@@ -206,7 +206,9 @@ Google account, connect yours once. See
 - **Manage your tokens in your settings.** Open [API & CLI](/settings/api)
   (it's also in the account menu) and look under **Personal access
   tokens**. You can see every token you've created, when each was last used
-  and when it expires. You can also revoke any token you no longer need.
+  and when it expires. The last-used time can lag when several
+  requests use the same token at once. You can revoke any token you no longer
+  need.
   A token's name is plain text of at most 200 characters: line breaks, tabs
   and invisible formatting characters are refused.
 - **Revoke right away if a token might have leaked.** Then generate a new

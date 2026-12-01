@@ -116,6 +116,9 @@ class FakeCatalog:
     def list_by_source(self, source_type):
         return [r for r in self.list_all() if r.get("source_type") == source_type]
 
+    def find_by_bq_path(self, dataset, table):
+        return next((r for r in self.list_all() if r["id"] == table), None)
+
 
 def _patch_catalog_factory(monkeypatch, factory) -> None:
     importlib.import_module("app.api.query")
@@ -1592,6 +1595,80 @@ def test_a_shared_artifact_refuses_a_version_whose_tables_its_account_cannot_rea
             older_head()
         assert exc.value.code == "identity_cannot_read"
     assert repos["pub"].get(pub["id"])["head_version"] == pub["head_version"]
+
+
+def test_a_shared_artifact_refuses_a_version_naming_a_table_outside_the_catalog(svc, repos, runner):
+    pub = _artifact(svc, repos, mode="shared")
+    with pytest.raises(ArtifactError) as exc:
+        _replace_head_queries(svc, repos, pub, [{"name": "ghost", "sql": "SELECT n FROM synced_but_unregistered"}])
+    assert exc.value.code == "identity_cannot_read" and exc.value.status == 409
+    assert exc.value.extra["tables"] == ["synced_but_unregistered (not in the table catalog)"]
+    assert repos["pub"].get(pub["id"])["head_version"] == pub["head_version"]
+    assert runner.calls == []
+
+
+def test_a_shared_artifact_accepts_ctes_table_functions_and_values_over_registered_tables(svc, repos):
+    pub = _artifact(svc, repos, mode="shared")
+    sql = (
+        "WITH recent AS (SELECT n FROM orders), "
+        "seq AS (SELECT range AS n FROM range(3)), "
+        "lit AS (SELECT * FROM (VALUES (1), (2)) AS v(n)) "
+        "SELECT r.n FROM recent r JOIN seq USING (n) JOIN lit USING (n) "
+        "CROSS JOIN unnest([1, 2]) AS u(x)"
+    )
+    pub = _replace_head_queries(svc, repos, pub, [{"name": "mixed", "sql": sql}])
+    assert pub["head_version"] == 2
+
+
+@pytest.mark.parametrize(
+    ("query", "refused"),
+    [
+        ({"sql": "SELECT * FROM `project.dataset.orders` JOIN ghost USING (id)"}, ["ghost (not in the table catalog)"]),
+        ({"sql": "WITH g AS (SELECT 1 AS id) SELECT * FROM `project.dataset.orders` JOIN g USING (id)"}, []),
+        (
+            {
+                "sql": "SELECT id FROM `project.dataset.orders` WHERE EXISTS (WITH ghost AS (SELECT 1) "
+                "SELECT * FROM ghost) UNION ALL SELECT id FROM ghost"
+            },
+            ["ghost (not in the table catalog)"],
+        ),
+        (
+            {
+                "sql": "SELECT * FROM `project.dataset.orders` MATCH_RECOGNIZE (PARTITION BY id ORDER BY ts "
+                "MEASURES 1 AS m PATTERN (a) DEFINE a AS true)"
+            },
+            [],
+        ),
+        (
+            {
+                "sql": "WITH RECURSIVE a AS (SELECT * FROM b), b AS (SELECT 1 AS id) "
+                "SELECT * FROM a CROSS JOIN `project.dataset.orders`"
+            },
+            [],
+        ),
+        ({"sql": "SELECT * FROM (SELECT 1 AS id), (SELECT 2 AS id), `project.sales.orders`"}, []),
+        ({"sql": "SELECT count(*) AS n FROM agnes_sessions"}, ["agnes_sessions (not in the table catalog)"]),
+        (
+            {"sql": "", "metric": {"id": "m1"}, "pin": {"table": "dropped_table"}},
+            ["dropped_table (not in the table catalog)"],
+        ),
+        ({"sql": "", "metric": {"id": "m1"}, "pin": {"table": "orders"}}, []),
+    ],
+)
+def test_the_backing_account_check_names_every_table_outside_the_catalog(live, query, refused):
+    from src.artifacts.queries import Manifest, Query
+
+    manifest = Manifest(queries=(Query(name="q", description=None, max_rows=None, **query),))
+    assert live.tables_unreadable_by("svc", manifest) == refused
+
+
+def test_an_internal_table_without_a_catalog_row_counts_only_for_workflow_resolution():
+    from app.api.query import UnresolvedTableDependency, resolve_table_dependencies
+
+    sql = "SELECT count(*) AS n FROM agnes_sessions"
+    assert resolve_table_dependencies(sql, catalog=FakeCatalog(), require_resolved=True) == ["agnes_sessions"]
+    with pytest.raises(UnresolvedTableDependency):
+        resolve_table_dependencies(sql, catalog=FakeCatalog(), require_registered=True)
 
 
 def test_a_query_the_head_no_longer_has_is_not_servable(svc, repos, live):
@@ -3336,11 +3413,11 @@ def test_a_reader_who_relies_on_a_data_approval_gets_no_row_check(svc, repos, ru
     monkeypatch.setattr("src.artifacts.audience.needs_approval", lambda artifact, reader: True)
     pub = _artifact(svc, repos, mode="shared")
     limits["max_rows_per_query"] = 1
-    runner.results["SELECT id FROM payroll"] = FakeResult(truncated=True)
+    runner.results["SELECT id FROM orders"] = FakeResult(truncated=True)
     runner.calls.clear()
 
     written = _publish(
-        svc, pub, [{"name": "probe", "sql": "SELECT id FROM payroll"}], data_reader=BrowserReader({"id": "u1"})
+        svc, pub, [{"name": "probe", "sql": "SELECT id FROM orders"}], data_reader=BrowserReader({"id": "u1"})
     )
 
     assert runner.calls == []

@@ -18,6 +18,9 @@
     unexpected_parameter: true
   };
   var ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+  var PARAM_FORMATS = {
+    year_month: { pattern: /^[0-9]{4}-(0[1-9]|1[0-2])$/, usage: "a year and month YYYY-MM with the month 01 to 12, such as 2026-01" }
+  };
   var LIMIT_CODES = {
     budget_exhausted: true,
     filtered_runs_quota_exhausted: true,
@@ -1604,6 +1607,10 @@
   function declarationProblem(step) {
     if (step.value === undefined) { return ""; }
     var specs = specsOf(step.targets, step.name);
+    for (var f = 0; f < specs.length; f++) {
+      var formatText = formatProblem(specs[f], step.value);
+      if (formatText) { return formatText; }
+    }
     var misfit = specs.some(function (spec) { return !fitsSpec(spec, step.value); });
     return misfit ? "That choice is outside what this report allows for " + step.name + ". Pick another value." : "";
   }
@@ -1612,8 +1619,17 @@
     return planProblem([{ name: name, value: value, targets: paramTargets(el), report: driverReport(el) }]);
   }
 
+  function formatProblem(spec, value) {
+    var format = spec && Object.prototype.hasOwnProperty.call(PARAM_FORMATS, spec.format) ? PARAM_FORMATS[spec.format] : null;
+    if (!format) { return ""; }
+    var members = Array.isArray(value) ? value : [value];
+    var misfit = members.some(function (member) { return typeof member !== "string" || !format.pattern.test(member); });
+    return misfit ? "parameter '" + spec.name + "' must be " + format.usage : "";
+  }
+
   function fitsSpec(spec, value) {
     if (!fitsDeclaration(spec, value)) { return false; }
+    if (formatProblem(spec, value)) { return false; }
     var members = Array.isArray(value) ? value : [value];
     if (Array.isArray(spec.allowed)) {
       var keys = spec.allowed.map(valueKey);

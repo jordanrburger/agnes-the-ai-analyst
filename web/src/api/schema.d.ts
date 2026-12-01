@@ -11519,6 +11519,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/brain-pages/learned": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["brain_learned_api_brain_pages_learned_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/brain-pages/pages/{artifact_id}/sentences": {
         parameters: {
             query?: never;
@@ -22041,10 +22057,26 @@ export interface paths {
         get: operations["get_agent_thread_api_v1_agent_threads__session_id__get"];
         put?: never;
         post?: never;
-        delete?: never;
+        delete: operations["delete_agent_thread_api_v1_agent_threads__session_id__delete"];
         options?: never;
         head?: never;
         patch: operations["update_agent_thread_api_v1_agent_threads__session_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/agent-threads/{session_id}/continue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["continue_agent_thread_api_v1_agent_threads__session_id__continue_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/agent-threads/{session_id}/read": {
@@ -33244,6 +33276,112 @@ export interface components {
                 [key: string]: number;
             };
         };
+        BrainLearnedContradictionOut: {
+            conversations: number;
+            current?: string | null;
+            current_by?: string[];
+            id: string;
+            item_id: string | null;
+            last_seen?: string | null;
+            newer?: string | null;
+            newer_by?: string[];
+            page?: components["schemas"]["BrainLearnedPageOut"] | null;
+            people: number;
+            question: string;
+            requested_at: string | null;
+            settle_url?: string | null;
+            used_in: number;
+        };
+        BrainLearnedDayOut: {
+            changed: number;
+            day: string;
+            learned: number;
+        };
+        BrainLearnedEventOut: {
+            at: string;
+            before?: string | null;
+            can_undo: boolean;
+            decided_by?: string | null;
+            fact: string;
+            id: string;
+            item_id: string | null;
+            kind: "learned" | "changed" | "removed" | "refused" | "settled";
+            page?: components["schemas"]["BrainLearnedPageOut"] | null;
+            reason?: string | null;
+            revision?: number | null;
+            sources: components["schemas"]["BrainLearnedSourceOut"][];
+        };
+        BrainLearnedGrownPageOut: {
+            facts: number;
+            title: string;
+            url: string;
+        };
+        BrainLearnedImprovementsOut: {
+            missing_data: number;
+            questions_shared?: number | null;
+            questions_single?: number | null;
+        };
+        BrainLearnedOut: {
+            contradictions: components["schemas"]["BrainLearnedContradictionOut"][];
+            daily: components["schemas"]["BrainLearnedDayOut"][];
+            days: number;
+            events: components["schemas"]["BrainLearnedEventOut"][];
+            events_cut: boolean;
+            improvements?: components["schemas"]["BrainLearnedImprovementsOut"] | null;
+            last_week: components["schemas"]["BrainLearnedTallyOut"];
+            pages: components["schemas"]["BrainLearnedGrownPageOut"][];
+            questions: components["schemas"]["BrainLearnedQuestionOut"][];
+            sees_refused: boolean;
+            settled: components["schemas"]["BrainLearnedSettledOut"][];
+            teachers: components["schemas"]["BrainLearnedTeacherOut"][];
+            week: components["schemas"]["BrainLearnedWeekOut"];
+        };
+        BrainLearnedPageOut: {
+            title: string;
+            url: string;
+        };
+        BrainLearnedQuestionOut: {
+            conversations: number;
+            href: string;
+            id: string;
+            last_seen: string | null;
+            people: number;
+            title: string;
+            who_decides?: string | null;
+            wordings: number;
+        };
+        BrainLearnedSettledOut: {
+            answer: string | null;
+            at: string;
+            decided_by: string | null;
+            id: string;
+            kind: "question" | "contradiction";
+            people: number;
+            title: string;
+        };
+        BrainLearnedSourceOut: {
+            conversation_url?: string | null;
+            name?: string | null;
+        };
+        BrainLearnedTallyOut: {
+            changed: number;
+            learned: number;
+            removed: number;
+            settled: number;
+        };
+        BrainLearnedTeacherOut: {
+            facts: number;
+            name: string;
+        };
+        BrainLearnedWeekOut: {
+            changed: number;
+            contradictions_open: number;
+            learned: number;
+            people: number;
+            refused?: number | null;
+            removed: number;
+            settled: number;
+        };
         BrainPageEntryOut: {
             id: string;
             in_short: string[];
@@ -34385,7 +34523,7 @@ export interface components {
             created_at?: string | null;
             files?: components["schemas"]["MessageFile"][] | null;
             id: string;
-            parts?: (components["schemas"]["MessageTextPart"] | components["schemas"]["MessageToolPart"] | components["schemas"]["MessageContextClearedPart"])[] | null;
+            parts?: (components["schemas"]["MessageTextPart"] | components["schemas"]["MessageToolPart"] | components["schemas"]["MessageContextClearedPart"] | components["schemas"]["MessageContinuedFromPart"])[] | null;
             role: string;
             sender_agent?: components["schemas"]["SenderAgent"] | null;
             sender_email?: string | null;
@@ -34927,6 +35065,7 @@ export interface components {
             size_label?: string | null;
             source_url?: string | null;
             tables?: components["schemas"]["CollectionFileTable"][];
+            typing_note?: string | null;
             via_collection: boolean;
             visibility: string;
         };
@@ -34972,6 +35111,7 @@ export interface components {
             reason?: string | null;
             size_bytes?: number | null;
             size_label: string;
+            typing_note?: string | null;
         };
         CollectionPageResponse: {
             can_edit: boolean;
@@ -35787,6 +35927,25 @@ export interface components {
             updated_at?: string | null;
             updated_by_user_id?: string | null;
         };
+        ContinueBody: {
+            through_turn_id: string;
+            title?: string | null;
+        };
+        ContinueOut: {
+            agent_id: string;
+            agent_post_seq: number;
+            agent_slug?: string | null;
+            closed_at?: string | null;
+            copied: number;
+            created_by?: string | null;
+            kind: string;
+            last_message_at?: string | null;
+            message_count: number;
+            read_seq: number;
+            session_id: string;
+            title?: string | null;
+            unread: boolean;
+        };
         ContinueTaskBody: {
             label: string;
             subject_id: string;
@@ -36101,7 +36260,7 @@ export interface components {
                 };
             } | null;
             connections?: string[] | null;
-            created_via?: "builder" | null;
+            created_via?: ("builder" | "agents_plus") | null;
             description?: string | null;
             graph_mode?: string | null;
             greeting?: string | null;
@@ -36378,7 +36537,7 @@ export interface components {
             tool_id?: string | null;
         };
         CreateTopicBody: {
-            title: string;
+            title?: string | null;
         };
         CreateTriggerRequest: {
             enabled: boolean;
@@ -43391,6 +43550,7 @@ export interface components {
             error: number;
             held: number;
             open: number;
+            questions_answered: number;
             rejected: number;
             remaining: number;
             repaired?: components["schemas"]["MemoryAutopilotRepairOut"];
@@ -43921,6 +44081,7 @@ export interface components {
             to: "memory";
         };
         MemoryRetireIn: {
+            expected_revision?: number | null;
             note?: string | null;
         };
         MemoryRetiredItemOut: {
@@ -44213,6 +44374,15 @@ export interface components {
             reason?: "length_limit" | null;
             sender_email?: string | null;
             type: "context_cleared";
+        } & {
+            [key: string]: unknown;
+        };
+        MessageContinuedFromPart: {
+            at: string;
+            source_message_id: string;
+            source_session_id: string;
+            source_title: string;
+            type: "continued_from";
         } & {
             [key: string]: unknown;
         };
@@ -46282,6 +46452,7 @@ export interface components {
             total: number;
             view_counts?: components["schemas"]["PeopleViewCounts"] | null;
             view_unavailable?: "not_in_directory" | null;
+            views?: string[];
         };
         PeopleSearchRow: {
             absences?: components["schemas"]["AbsenceOut"][] | null;
@@ -46300,6 +46471,7 @@ export interface components {
             manager?: components["schemas"]["app__api__people_models__PersonRefOut"] | null;
             matched_capability?: number | null;
             matched_responsibility?: number | null;
+            matched_views?: ("leads" | "agents" | "operations" | "coverage" | "away")[];
             name?: string | null;
             not_reported_by?: string | null;
             not_reported_since?: string | null;
@@ -48110,6 +48282,7 @@ export interface components {
             focus_id?: string | null;
             highlight_revealed: number;
             highlight_total: number;
+            highlights?: string[];
             nodes: components["schemas"]["ReportingLinesNode"][];
             outside_directory_count: number;
             root_ids: string[];
@@ -48136,6 +48309,7 @@ export interface components {
             fix_reason?: ("manager_not_listed" | "manager_cycle" | "deactivated" | "not_reported" | "no_manager" | "accountable_not_listed") | null;
             has_photo: boolean;
             highlight_below: number;
+            highlight_lenses?: ("my_unit" | "leads" | "agents" | "operations" | "coverage" | "access_group" | "away" | "needs_fixing")[];
             highlight_match: boolean;
             id: string;
             kind: "person" | "agent";
@@ -96203,6 +96377,49 @@ export interface operations {
             };
         };
     };
+    brain_learned_api_brain_pages_learned_get: {
+        parameters: {
+            query?: {
+                days?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrainLearnedOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     page_sentences_api_brain_pages_pages__artifact_id__sentences_get: {
         parameters: {
             query?: {
@@ -107577,7 +107794,7 @@ export interface operations {
         parameters: {
             query?: {
                 q?: string;
-                view?: "everyone" | "my_unit" | "leads" | "agents" | "operations" | "coverage" | "away";
+                view?: ("everyone" | "my_unit" | "leads" | "agents" | "operations" | "coverage" | "away")[];
                 unit?: string;
                 include_agents?: boolean;
                 limit?: number;
@@ -107723,7 +107940,7 @@ export interface operations {
                 focus?: string;
                 include_agents?: boolean;
                 roots_offset?: number;
-                highlight?: ("my_unit" | "leads" | "agents" | "needs_fixing" | "operations" | "coverage" | "access_group" | "away") | null;
+                highlight?: ("my_unit" | "leads" | "agents" | "needs_fixing" | "operations" | "coverage" | "access_group" | "away")[];
                 unit?: string;
                 access_group?: string[];
                 reveal?: boolean;
@@ -129917,6 +130134,47 @@ export interface operations {
             };
         };
     };
+    delete_agent_thread_api_v1_agent_threads__session_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     update_agent_thread_api_v1_agent_threads__session_id__patch: {
         parameters: {
             query?: never;
@@ -129940,6 +130198,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ThreadOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    continue_agent_thread_api_v1_agent_threads__session_id__continue_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ContinueBody"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContinueOut"];
                 };
             };
             401: {

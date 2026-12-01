@@ -199,6 +199,7 @@ export interface CapabilitiesPickerProps {
   onPlugins: (plugins: string[]) => void
   onConnections: (connections: string[]) => void
   onClose: () => void
+  pluginsOnly?: boolean
 }
 
 function ConnectionEmpty({ failed, isAdmin }: { failed: boolean; isAdmin: boolean }) {
@@ -224,17 +225,23 @@ export function CapabilitiesPicker({
   onPlugins,
   onConnections,
   onClose,
+  pluginsOnly = false,
 }: CapabilitiesPickerProps) {
   const searchId = useId()
   const [term, setTerm] = useState('')
+  const offered = pluginsOnly ? [] : connections
   const shownPlugins = plugins.filter((item) => pluginMatches(item, term))
-  const shownConnections = connections.filter((connection) => connectionMatches(connection, term))
-  const total = plugins.length + connections.length
+  const shownConnections = offered.filter((connection) => connectionMatches(connection, term))
+  const total = plugins.length + offered.length
   const searching = term.trim() !== ''
   return (
     <PickerShell
-      title="Add a plugin, skill or connection"
-      sub="Any plugin, skill or connected system (MCP server) available to you — not only the ones your agents already use."
+      title={pluginsOnly ? 'Add a skill or plugin' : 'Add a plugin, skill or connection'}
+      sub={
+        pluginsOnly
+          ? 'Any skill or plugin available to you, not only the ones your agents already use.'
+          : 'Any plugin, skill or connected system (MCP server) available to you — not only the ones your agents already use.'
+      }
       searchId={searchId}
       fill={total > FILL_ROWS}
       onClose={onClose}
@@ -243,7 +250,9 @@ export function CapabilitiesPicker({
         id={searchId}
         count={total}
         noun={{ one: 'item', other: 'items' }}
-        placeholder="Search plugins, skills & connections…"
+        placeholder={
+          pluginsOnly ? 'Search skills & plugins…' : 'Search plugins, skills & connections…'
+        }
         value={term}
         onChange={setTerm}
       />
@@ -309,7 +318,7 @@ export function CapabilitiesPicker({
           </IngredientRow>
         )
       })}
-      {connections.length === 0 && !searching && (
+      {!pluginsOnly && connections.length === 0 && !searching && (
         <ConnectionEmpty failed={connectionsFailed} isAdmin={isAdmin} />
       )}
       <RowText>

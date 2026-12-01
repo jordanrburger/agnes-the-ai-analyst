@@ -65,7 +65,7 @@ export const folderLabel = (file: CollectionFile): string => (file.path_segments
 export const fileNote = (file: CollectionFile): string => {
   const status = file.processing_status
   if (status === 'pending' || status === 'processing') return ''
-  if (status === 'indexed' && fileKind(file.file_type) === 'table') return ''
+  if (status === 'indexed' && fileKind(file.file_type) === 'table') return file.typing_note ?? ''
   return file.reason ?? ''
 }
 

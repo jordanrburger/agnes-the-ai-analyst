@@ -13120,6 +13120,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "narrowed by the tool allowlist. OFF by default. Takes effect on the next request."
             ),
         },
+        "agent_builder_retired": {
+            "kind": "bool",
+            "default": _flag_default("features", "agent_builder_retired", False),
+            "hint": (
+                "Retire the agent builder: + creates an agent that names itself after its job, the agent panel "
+                "sets it up and the rest is changed by asking the agent in its chat; builder links open the "
+                "agent's chat. OFF by default. "
+                "Takes effect on the next page load."
+            ),
+        },
         "simple_agents_list": {
             "kind": "bool",
             "default": _flag_default("features", "simple_agents_list", False),
@@ -13311,6 +13321,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "proposal with one model call (no checks, no domains), conflicts go to the people behind them as "
                 "decision cards, and conversations get company memory as Brain pages. OFF by default. Takes "
                 "effect on the next call."
+            ),
+        },
+        "brain_learned_page": {
+            "kind": "bool",
+            "default": _flag_default("features", "brain_learned_page", False),
+            "hint": (
+                "What the Brain learned: a page in the Brain Space that shows what changed in company memory and "
+                "why, with Undo for people who may retire memory and the refusals for admins. Needs Brain "
+                "pages on. OFF by default. Takes effect on the next page load."
             ),
         },
         "agent_instruction_proposals": {

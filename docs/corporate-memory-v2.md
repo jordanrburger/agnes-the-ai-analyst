@@ -2194,6 +2194,13 @@ storing. Off, every step below behaves as described in the rest of this document
    promotion of a personal note; one passed to its owners; one whose source files are unknown to the
    restricted-source manifest. `review._policy_allows` applies the same rule when the actor is
    `agnes-autopilot`.
+   **Answered questions** (`src/corporate_memory/answered_questions.py`). After Agnes stores a fact, and in each
+   sweep for facts of the last 14 days not checked yet (the proposal's payload key `questions_checked_at`, at most
+   20 facts a sweep), the open knowledge questions worded like the fact (at least two shared content words and
+   40% of the question's, at most 3) each get one model call (`memory_question_answered`, workload
+   `corporate_memory`) with the question, the fact and its 2 nearest stored items. A yes for this fact closes the
+   question group as `answered` by `agnes-autopilot`, with the model's sentence as the note. No question is
+   checked without a matching fact, so most facts cost no call. The sweep answer counts `questions_answered`.
 6. **No card for a company note.** In web chat the agent's `remember` call with `scope=organization` is allowed
    without an approval card (`approval_policy.autopilot_remember`, grant `brain_autopilot_remember`): the note is
    queued as a suggestion the judge decides, and the turn ends at once instead of waiting up to 5 minutes for a
