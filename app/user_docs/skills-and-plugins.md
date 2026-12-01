@@ -81,6 +81,7 @@ Once something is in your stack, it follows you:
   A hook can stop a tool call or add context, but it cannot approve one: a call
   that needs your approval still shows the approval card. Its hooks for other
   events are not loaded there.
+  A plugin you add or remove during a chat applies in a new conversation.
 - **Claude Code.** If you use {{ brand }} in Claude Code (see
   [The {{ brand }} CLI and Claude Code](/documentation/cli-and-claude-code)),
   your stack is delivered there as a plugin marketplace and kept up to date
