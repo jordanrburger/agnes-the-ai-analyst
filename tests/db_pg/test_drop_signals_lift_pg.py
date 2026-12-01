@@ -127,6 +127,7 @@ def pg_under_app(pg_engine, monkeypatch):
     [
         ("0707_drop_data_app_signals", "0706_data_app_screenshots"),
         ("0696_drop_data_app_signals", "0695_absences_view_one_account"),
+        ("0708_merge_drop_signals_lift", "0707_chat_message_copied_from"),
     ],
 )
 def test_a_database_stamped_at_an_old_drop_signals_id_is_repaired_to_head(pg_under_app, stranded, base):

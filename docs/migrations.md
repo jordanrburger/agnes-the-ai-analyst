@@ -761,7 +761,7 @@ to `(P, F)` with the application stopped, in one transaction:
 Never restamp a database the patch migrated: it is also at `F` but lacks those
 revisions. A database at any other revision upgrades without help.
 
-A build from before a lift names `F` with its old parents, so the lifted file gives the same id a different ancestry. To roll back to such a build from inside the image, pass both lines as the target, repeating `--target-rev` for `P` and for `F` (for the `0708_drop_data_app_signals` lift: `--target-rev 0707_chat_message_copied_from --target-rev 0708_drop_data_app_signals`), and check the dry run reverts only the empty merge. A lone `F` makes the helper revert everything on the main line that the release does not have.
+A build from before a lift names `F` with its old parents, so the lifted file gives the same id a different ancestry. To roll back from inside the image to such a build whose head is `F` itself, or a revision before `C`, pass both lines as the target, repeating `--target-rev` for `P` and for `F` (for the `0708_drop_data_app_signals` lift: `--target-rev 0707_chat_message_copied_from --target-rev 0708_drop_data_app_signals`), and check the dry run reverts only the empty merge. A lone `F` makes the helper revert everything on the main line that the release does not have. When the build's head is `C` or later, its own head id is enough, because `C` descends from both lines.
 
 The full procedure, with the commands for the pick and its checks, is the fleet's
 [hotfix reference](https://github.com/keboola/agnes-fleet/blob/main/.claude/skills/agnes-release/references/hotfix.md#a-patch-that-carries-a-migration).
