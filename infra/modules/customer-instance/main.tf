@@ -1263,6 +1263,23 @@ resource "google_compute_instance" "vm" {
     # installs, starts, fails every flush and the caller sees an absent host
     # rather than an error. Catch the missing secret name at plan time.
     precondition {
+      condition = alltrue([
+        for authority in [
+          for url in compact([try(each.value.search_models.embeddings_url, ""), try(each.value.search_models.reranker_url, "")]) :
+          { host = lower(regex("^https?://([^/?#]*)", url)[0]), port = startswith(url, "https") ? 443 : 80 }
+          ] : length(setintersection(
+            [
+              authority.host,
+              replace(authority.host, "/:[0-9]+$/", ""),
+              can(regex(":[0-9]+$", authority.host)) ? authority.host : "${authority.host}:${authority.port}",
+            ],
+            [for entry in split(",", var.llm_base_url_host_allowlist) : lower(entry)],
+        )) > 0
+      ])
+      error_message = "On instance ${each.value.name}, every search_models URL needs its host (or host:port) in llm_base_url_host_allowlist: the app refuses to call any other host."
+    }
+
+    precondition {
       condition     = !var.enable_datadog || var.datadog_api_key_secret != ""
       error_message = "enable_datadog = true requires datadog_api_key_secret (the Secret Manager secret NAME holding the agent's API key)."
     }

@@ -40,7 +40,7 @@ variable "prod_instance" {
     `search.reranker` into the FIRST-boot instance.yaml; an unset optional field
     keeps the application default, and `timeout_ms` goes into both sections. No
     API key is seeded: store it with `agnes admin search-key set --value-stdin`
-    before the first upload. Both hosts must be on
+    before the first upload. The plan refuses a URL whose host is not on
     `llm_base_url_host_allowlist`.
 
     `instance_slug` and `llm_vertex` seed the FIRST-boot instance.yaml, like the

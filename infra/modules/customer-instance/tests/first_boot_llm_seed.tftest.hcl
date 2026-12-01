@@ -153,6 +153,7 @@ run "search_models_seed_the_endpoint_without_a_key" {
   command = plan
 
   variables {
+    llm_base_url_host_allowlist = "models.example.com:443"
     prod_instance = {
       name = "agnes-prod"
       search_models = {
@@ -204,4 +205,21 @@ run "a_reranker_url_without_a_model_is_refused" {
   }
 
   expect_failures = [var.prod_instance]
+}
+
+run "a_search_model_host_off_the_allowlist_is_refused" {
+  command = plan
+
+  variables {
+    llm_base_url_host_allowlist = "models.example.com:8443"
+    prod_instance = {
+      name = "agnes-prod"
+      search_models = {
+        embeddings_url   = "https://models.example.com/v1/embeddings"
+        embeddings_model = "BAAI/bge-m3"
+      }
+    }
+  }
+
+  expect_failures = [google_compute_instance.vm]
 }
