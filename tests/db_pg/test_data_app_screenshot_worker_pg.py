@@ -535,8 +535,9 @@ def test_a_superseded_job_does_not_queue_the_wake_redeploy_that_replaced_it(pg):
     assert _run() == "superseded"
 
     assert repo.get(pg.app_id, woken) is None
-    assert app_screenshots.sweep()["queued_backfill"] == 0
     assert pg.specs == []
+    assert app_screenshots.sweep()["queued_backfill"] == 1
+    assert repo.get(pg.app_id, woken)["reason"] == "backfill"
 
 
 def test_a_deadline_expiry_is_audited_once_and_a_finish_that_changed_nothing_is_not(pg):
@@ -856,3 +857,37 @@ def test_a_first_screen_whose_own_data_request_failed_keeps_the_previous_picture
     _due(pg.app_id)
     assert _run() == "rendered"
     assert _picture(pg.app_id)["deployment_id"] == newer
+
+
+def test_the_sweep_takes_a_first_picture_of_an_app_that_only_woke_up_and_not_a_second_of_the_same_code(pg):
+    from app.render import app_screenshots
+    from src.repositories import data_app_screenshots_repo
+
+    woken = _deploy(pg.app_id, "wake-redeploy")
+    assert data_app_screenshots_repo().get(pg.app_id, woken) is None
+
+    assert app_screenshots.sweep()["queued_backfill"] == 1
+    assert _run() == "rendered"
+    assert _picture(pg.app_id)["deployment_id"] == woken
+
+    again = _deploy(pg.app_id, "wake-redeploy")
+    assert app_screenshots.sweep()["queued_backfill"] == 0
+    assert data_app_screenshots_repo().get(pg.app_id, again) is None
+
+
+def test_the_sweep_stops_queueing_code_whose_three_openings_are_spent(pg):
+    from app.render import app_screenshots
+    from src.repositories import data_app_screenshots_repo
+
+    woken = _deploy(pg.app_id, "wake-redeploy")
+    with data_app_screenshots_repo().engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO data_app_screenshots (app_id, deployment_id, status, reason, attempts, deadline_at) "
+                "VALUES (:a, :d, 'failed', 'backfill', 3, now())"
+            ),
+            {"a": pg.app_id, "d": woken},
+        )
+    _deploy(pg.app_id, "wake-redeploy")
+
+    assert app_screenshots.sweep()["queued_backfill"] == 0

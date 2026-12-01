@@ -199,7 +199,7 @@ def drain() -> int:
     return processed
 
 
-def _deployment_takes_picture(app_id: str, deployment_id: str) -> bool:
+def _deployment_takes_picture(app_id: str, deployment_id: str, *, wake: bool = False) -> bool:
     from src.repositories import data_app_deployments_repo
 
     deployment = data_app_deployments_repo().get(app_id, deployment_id)
@@ -207,12 +207,12 @@ def _deployment_takes_picture(app_id: str, deployment_id: str) -> bool:
         deployment is not None
         and deployment.get("state") == "succeeded"
         and deployment.get("mode") == "prod"
-        and deployment.get("trigger") != WAKE_TRIGGER
+        and (wake or deployment.get("trigger") != WAKE_TRIGGER)
     )
 
 
 def _enqueue(app_id: str, deployment_id: str, reason: str) -> bool:
-    if not _deployment_takes_picture(app_id, deployment_id):
+    if not _deployment_takes_picture(app_id, deployment_id, wake=reason == BACKFILL):
         return False
     repo = _repo()
     with repo.engine.begin() as conn:

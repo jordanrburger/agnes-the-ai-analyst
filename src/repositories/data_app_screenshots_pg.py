@@ -355,12 +355,12 @@ class DataAppScreenshotsPgRepository:
                     sa.text(
                         "SELECT a.id AS app_id, cur.id AS deployment_id FROM data_apps a "
                         "JOIN LATERAL ("
-                        "SELECT d.id, d.trigger FROM data_app_deployments d WHERE d.app_id = a.id AND d.mode = 'prod' "
+                        "SELECT d.id FROM data_app_deployments d WHERE d.app_id = a.id AND d.mode = 'prod' "
                         "AND d.state = 'succeeded' ORDER BY d.finished_at DESC NULLS LAST, d.started_at DESC LIMIT 1"
                         ") cur ON TRUE "
                         "WHERE a.state = 'running' AND a.trashed_at IS NULL AND COALESCE(a.is_draft, FALSE) = FALSE "
                         "AND a.repo_mode <> 'linked' AND COALESCE(a.deployed_sha, '') <> '' "
-                        "AND a.data_identity <> 'viewer' AND COALESCE(cur.trigger, '') <> :wake "
+                        "AND a.data_identity <> 'viewer' "
                         "AND NOT EXISTS (SELECT 1 FROM data_app_files f WHERE f.app_id = a.id "
                         "AND f.path ~ '^_cover[.](png|jpe?g|webp)$') "
                         "AND NOT EXISTS (SELECT 1 FROM data_app_screenshots s WHERE s.app_id = a.id "
@@ -368,9 +368,12 @@ class DataAppScreenshotsPgRepository:
                         "OR s.attempts >= :m)) "
                         "OR s.status IN ('queued', 'running') "
                         "OR (s.status = 'done' AND s.authority ->> 'deployed_sha' = a.deployed_sha))) "
+                        "AND (SELECT COALESCE(sum(s2.attempts), 0) FROM data_app_screenshots s2 "
+                        "JOIN data_app_deployments d2 ON d2.id = s2.deployment_id "
+                        "WHERE s2.app_id = a.id AND d2.sha = a.deployed_sha) < :m "
                         "ORDER BY a.last_request_at DESC NULLS LAST, a.id LIMIT :l"
                     ),
-                    {"l": int(limit), "wake": WAKE_TRIGGER, "m": CAPTURE_BUDGET},
+                    {"l": int(limit), "m": CAPTURE_BUDGET},
                 )
                 .mappings()
                 .all()
