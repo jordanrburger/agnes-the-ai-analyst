@@ -364,7 +364,7 @@ def test_the_daily_spend_cap_pauses_the_run_before_any_call(tmp_path, monkeypatc
         assert markdown == ""
         assert client.calls == []
         assert scan_ocr.run_disabled()["disabled_reason"] == reason
-        with pytest.raises(ScanOcrUnavailable):
+        with pytest.raises(scan_ocr.ScanOcrCapped):
             ScanTranscriber(settings, client=client, run_scoped=False).transcribe(_scan_pdf(tmp_path, name="up.pdf"))
 
 
@@ -449,6 +449,7 @@ def test_upload_scan_with_blank_pages_returns_no_text(tmp_path, monkeypatch):
     _enable(monkeypatch, _FakeClient(""), triage_enabled=True, preview_pages=1, min_pages=1)
     _fixed_provider(monkeypatch)
     assert scan_ocr.transcribe_upload_scan(_scan_pdf(tmp_path, pages=3)) == ""
+
 
 _CONTENT_FILTER_400 = (
     "Error code: 400 - {'type': 'error', 'error': {'type': 'invalid_request_error', "
