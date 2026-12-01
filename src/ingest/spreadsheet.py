@@ -37,6 +37,7 @@ class XlsxSchema(TypedDict):
     column_types: dict[str, str]
     legacy: bool
     sheet_name: NotRequired[str]
+    single_sheet: NotRequired[bool]
 
 
 class ExcelExtensionUnavailable(Exception):
@@ -318,8 +319,27 @@ def _open_typed_xlsx(
     return XlsxReader(f"(SELECT {projection} FROM {staging})", bool(fallback), fallback)
 
 
+def _read_xlsx_sheet(
+    conn, workbook: XlsxWorkbook, sheet: str | None, column_types: dict[str, str] | None, *, legacy: bool
+) -> XlsxReader:
+    if not legacy:
+        return _open_typed_xlsx(conn, workbook.path, sheet, column_types, workbook)
+    original = _open_legacy_xlsx(conn, workbook.path, sheet)
+    actual = xlsx_column_types(conn, original.relation)
+    matched = _match_column_types(list(actual), column_types)
+    if all(actual[name] == kind for name, kind in matched.items()):
+        if set(matched.values()) - {"VARCHAR"}:
+            _open_typed_xlsx(conn, workbook.path, sheet, column_types, workbook)
+        return original
+    if column_types and set(column_types.values()) == {"VARCHAR"}:
+        as_text = _relation(workbook.path, all_varchar=True, sheet=sheet)
+        _scan_completes(conn, as_text)
+        return XlsxReader(as_text, True)
+    return _open_typed_xlsx(conn, workbook.path, sheet, column_types, workbook)
+
+
 def _open_xlsx_in_worker(
-    conn, workbook: XlsxWorkbook, sheet: str | None, column_types: dict[str, str] | None
+    conn, workbook: XlsxWorkbook, sheet: str | None, column_types: dict[str, str] | None, *, legacy: bool
 ) -> XlsxReader:
     with _XLSX_WORKERS, TemporaryDirectory(prefix="agnes-xlsx-") as temp_dir:
         parquet = str(Path(temp_dir) / "sheet.parquet")
@@ -330,6 +350,7 @@ def _open_xlsx_in_worker(
                     "path": str(workbook.path.resolve()),
                     "sheet": sheet,
                     "column_types": column_types,
+                    "legacy": legacy,
                     "parquet": parquet,
                 },
                 timeout_sec=180,
@@ -346,7 +367,7 @@ def _open_xlsx_in_worker(
         staging = quote_ident(f"xlsx_{uuid4().hex}")
         conn.execute(f"CREATE TEMP TABLE {staging} AS SELECT * FROM read_parquet(?)", [parquet])
     fallback = tuple(result["fallback_columns"])
-    return XlsxReader(staging, bool(fallback), fallback)
+    return XlsxReader(staging, result["columns_read_as_text"], fallback)
 
 
 def open_xlsx(
@@ -366,25 +387,9 @@ def open_xlsx(
     try:
         book = workbook if workbook is not None else XlsxWorkbook(path)
         try:
-            large = book.expanded_bytes > _XLSX_LOCAL_BYTES
-            legacy_reader = None
-            if legacy:
-                original = _open_legacy_xlsx(conn, path, sheet)
-                actual = xlsx_column_types(conn, original.relation)
-                matched = _match_column_types(list(actual), column_types)
-                if all(actual[name] == kind for name, kind in matched.items()):
-                    if not set(matched.values()) - {"VARCHAR"}:
-                        return original
-                    legacy_reader = original
-                elif column_types and set(column_types.values()) == {"VARCHAR"}:
-                    as_text = _relation(path, all_varchar=True, sheet=sheet)
-                    _scan_completes(conn, as_text)
-                    return XlsxReader(as_text, True)
-            if large:
-                typed = _open_xlsx_in_worker(conn, book, sheet, column_types)
-            else:
-                typed = _open_typed_xlsx(conn, path, sheet, column_types, book)
-            return legacy_reader or typed
+            if book.expanded_bytes > _XLSX_LOCAL_BYTES:
+                return _open_xlsx_in_worker(conn, book, sheet, column_types, legacy=legacy)
+            return _read_xlsx_sheet(conn, book, sheet, column_types, legacy=legacy)
         finally:
             if workbook is None:
                 book.close()

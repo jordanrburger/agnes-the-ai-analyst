@@ -15,6 +15,7 @@ import contextlib
 import logging
 import re
 import zipfile
+from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -143,6 +144,7 @@ def existing_xlsx_schemas(table_ids: Sequence[str], known: dict[str, XlsxSchema]
                 continue
             if len(sheets) == 1 and len(table_ids) == 1:
                 schema["sheet_name"] = sheets[0]
+                schema["single_sheet"] = True
             elif sheets:
                 source = (
                     parquet.parent.parent.name.removeprefix("collection_") if parquet is not None else row["corpus_id"]
@@ -445,27 +447,38 @@ def _xlsx_table_targets(
     corpus_id: str, file_id: str, sheets: list[str | None], bases: list[str], schemas: dict[str, XlsxSchema]
 ) -> list[str]:
     if len(sheets) == len(schemas) == 1:
-        return list(schemas)
-    by_sheet = {
-        schema["sheet_name"].casefold(): table_id for table_id, schema in schemas.items() if "sheet_name" in schema
-    }
+        table_id, schema = next(iter(schemas.items()))
+        if schema.get("single_sheet"):
+            return [table_id]
+    by_sheet = {schema["sheet_name"]: table_id for table_id, schema in schemas.items() if "sheet_name" in schema}
+    by_case = {name.lower(): table_id for name, table_id in by_sheet.items()}
+    old_counts = Counter(name.lower() for name in by_sheet)
+    new_counts = Counter(sheet.lower() for sheet in sheets if sheet is not None)
     reserved = set(schemas) | {_table_id(corpus_id, file_id, base) for base in bases}
+    assigned: set[str] = set()
     room = _table_name_room(corpus_id, file_id)
     targets = []
     for sheet, base in zip(sheets, bases):
         candidate = _table_id(corpus_id, file_id, base)
-        matched = by_sheet.get(sheet.casefold()) if sheet is not None else None
-        if matched:
+        matched = None
+        if sheet is not None:
+            folded = sheet.lower()
+            matched = by_sheet.get(sheet)
+            if matched is None and old_counts[folded] == new_counts[folded] == 1:
+                matched = by_case[folded]
+        if matched and matched not in assigned:
             targets.append(matched)
+            assigned.add(matched)
             continue
         ordinal = 1
-        if candidate in schemas and "sheet_name" in schemas[candidate]:
+        if candidate in assigned or (candidate in schemas and "sheet_name" in schemas[candidate]):
             while candidate in reserved:
                 ordinal += 1
                 suffix = f"_{ordinal}"
                 candidate = _table_id(corpus_id, file_id, base[: max(room - len(suffix), 0)] + suffix)
             reserved.add(candidate)
         targets.append(candidate)
+        assigned.add(candidate)
     return targets
 
 
@@ -517,6 +530,7 @@ def ingest_tabular_detailed(
         schema = getattr(table_id, "xlsx_schema", None)
         if sheet is not None and schema is not None:
             schema["sheet_name"] = sheet
+            schema["single_sheet"] = True
         if not rebuild:
             _refresh_spreadsheet_sources(corpus_id, [table_id], rebuild=False)
         columns = getattr(table_id, "fallback_columns", ())
@@ -578,6 +592,7 @@ def ingest_tabular_detailed(
             schema = getattr(table, "xlsx_schema", None)
             if schema is not None:
                 schema["sheet_name"] = sheet
+                schema["single_sheet"] = False
             columns = getattr(table, "fallback_columns", ())
             if columns:
                 typing_notes.append(fallback_columns_note(columns, sheet=sheet))

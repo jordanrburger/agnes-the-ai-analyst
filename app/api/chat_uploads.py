@@ -346,6 +346,19 @@ def _contained_upload_file(uploads_dir: Path, file_path: Path) -> Path:
     return resolved
 
 
+def _remove_superseded_upload(email: str, superseded: dict) -> None:
+    with contextlib.suppress(OSError):
+        remove_upload_storage(email, superseded)
+    try:
+        from src.repositories import chat_upload_conversions_repo
+
+        chat_upload_conversions_repo().delete(str(superseded["id"]))
+    except RequiresPostgresBackend:
+        pass
+    except Exception:
+        logger.warning("chat upload: could not delete the conversion record of a superseded upload", exc_info=True)
+
+
 def _register_workspace_table(
     uploads_dir: Path,
     file_path: Path,
@@ -625,18 +638,7 @@ async def chat_upload(
         superseded = row.get("superseded") if isinstance(row, dict) else None
         if recorded and superseded:
             async with workspace_lock:
-                with contextlib.suppress(OSError):
-                    await critical_thread(remove_upload_storage, email, superseded)
-            try:
-                from src.repositories import chat_upload_conversions_repo
-
-                chat_upload_conversions_repo().delete(str(superseded["id"]))
-            except RequiresPostgresBackend:
-                pass
-            except Exception:
-                logger.warning(
-                    "chat upload: could not delete the conversion record of a superseded upload", exc_info=True
-                )
+                await critical_thread(_remove_superseded_upload, email, superseded)
 
         # --- optional table registration ------------------------------------
         resolved_table_name: str | None = None
