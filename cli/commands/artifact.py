@@ -162,7 +162,33 @@ def _names_missing_artifact(detail) -> bool:
     return detail.get("error") == "artifact_not_found" or message in _ARTIFACT_MISSING_MESSAGES
 
 
-def _fail(resp, *, ref: str | None = None) -> None:
+_DETAIL_LIST_LABELS = {"paths": "edited", "candidates": "candidate"}
+_DETAIL_LIST_SHOWN = 20
+
+
+def _detail_item_line(key: str, item: Any) -> str:
+    if not isinstance(item, dict):
+        return f"{_DETAIL_LIST_LABELS.get(key, key)}: {_safe(item)}"
+    text = item.get("error") or item.get("message")
+    if text is None:
+        return _safe(json.dumps(item, default=str))
+    where = item.get("name") or item.get("path")
+    if not where and item.get("index") is not None:
+        where = f"#{item['index']}"
+    return f"{_safe(where)}: {_safe(text)}" if where else _safe(text)
+
+
+def _echo_detail_lists(detail: dict) -> None:
+    for key, value in detail.items():
+        if not isinstance(value, list):
+            continue
+        for item in value[:_DETAIL_LIST_SHOWN]:
+            typer.echo(f"  {_detail_item_line(key, item)}", err=True)
+        if len(value) > _DETAIL_LIST_SHOWN:
+            typer.echo(f"  ... and {len(value) - _DETAIL_LIST_SHOWN} more {_safe(key)}", err=True)
+
+
+def _fail(resp, *, ref: str | None = None, as_json: bool = False) -> None:
     """Render a non-2xx response and exit(1). See module docstring for the
     two envelope shapes this has to handle."""
     try:
@@ -171,20 +197,19 @@ def _fail(resp, *, ref: str | None = None) -> None:
         body = None
     detail = body.get("detail") if isinstance(body, dict) else None
     names_artifact = _names_missing_artifact(detail)
+    if as_json:
+        if not isinstance(detail, dict):
+            message = detail if isinstance(detail, str) and detail else (resp.text or f"HTTP {resp.status_code}")
+            detail = {"error": f"http_{resp.status_code}", "message": message}
+        typer.echo(json.dumps({**detail, "status": resp.status_code}, indent=2, default=str))
+        raise typer.Exit(1)
     if isinstance(detail, dict):
         message = detail.get("message") or detail.get("error") or f"HTTP {resp.status_code}"
         typer.echo(f"Error: {message} (HTTP {resp.status_code})", err=True)
         hint = detail.get("hint")
         if hint:
             typer.echo(f"  hint: {hint}", err=True)
-        paths = detail.get("paths")
-        if isinstance(paths, list):
-            for item in paths[:20]:
-                typer.echo(f"  edited: {_safe(item)}", err=True)
-        candidates = detail.get("candidates")
-        if isinstance(candidates, list):
-            for item in candidates[:20]:
-                typer.echo(f"  candidate: {_safe(item)}", err=True)
+        _echo_detail_lists(detail)
     elif isinstance(detail, str) and detail:
         typer.echo(f"Error: {detail} (HTTP {resp.status_code})", err=True)
     elif isinstance(body, dict) and body.get("error"):
@@ -225,6 +250,46 @@ def _content_body(
     if markdown_source is not None:
         body["markdown_source"] = read_user_text(markdown_source)
     return body
+
+
+_COMPOSED_PAGE_MARKER = '<meta name="generator" content="agnes-composed/'
+
+
+def _base_text(artifact_id: str, base_version: int, representation: str, *, as_json: bool) -> tuple[str, str]:
+    first, text, _pages = _fetch_all_text(
+        artifact_id,
+        version=base_version,
+        representation=representation,
+        start=0,
+        page_size=_READ_LIMIT_MAX,
+        max_chars=_READ_ALL_MAX_CHARS,
+        as_json=as_json,
+    )
+    return str(first.get("representation") or ""), text
+
+
+def _base_page_body(artifact_id: str, base_version: int, *, as_json: bool) -> dict:
+    resp = api_get(f"{_BASE}/{artifact_id}/versions/{base_version}")
+    if resp.status_code != 200:
+        _fail(resp, ref=artifact_id, as_json=as_json)
+    source_type = resp.json().get("source_type")
+    if source_type not in ("html", "markdown"):
+        typer.echo(
+            f"v{base_version} is not an HTML or Markdown page; send its page with --html, --markdown or --parts.",
+            err=True,
+        )
+        raise typer.Exit(2)
+    kind, text = _base_text(artifact_id, base_version, "source", as_json=as_json)
+    if source_type == "markdown":
+        return {"markdown": text}
+    body: dict[str, Any] = {}
+    if kind == "source_markdown":
+        body["markdown_source"] = text
+        _kind, text = _base_text(artifact_id, base_version, "html", as_json=as_json)
+    if _COMPOSED_PAGE_MARKER in text:
+        typer.echo(f"v{base_version} was published from parts; send them again with --parts.", err=True)
+        raise typer.Exit(2)
+    return {"html": text, **body}
 
 
 def _print_notices(row: dict) -> None:
@@ -522,7 +587,7 @@ def create(
         body["properties"] = properties
     resp = api_post(_BASE, json=body)
     if resp.status_code != 201:
-        _fail(resp)
+        _fail(resp, as_json=as_json)
     _print_publish_result(resp.json(), as_json=as_json)
 
 
@@ -574,7 +639,10 @@ def _submit_version(
     as_json: bool,
     parts: Path | None = None,
 ) -> None:
-    body = _content_body(html, markdown, markdown_source, parts)
+    if html is None and markdown is None and markdown_source is None and parts is None and (queries or actions):
+        body = _base_page_body(artifact_id, base_version, as_json=as_json)
+    else:
+        body = _content_body(html, markdown, markdown_source, parts)
     body["base_version"] = base_version
     body["require_head"] = bool(require_head)
     if title is not None:
@@ -614,7 +682,7 @@ def _submit_version(
         body["properties"] = properties
     resp = api_post(f"{_BASE}/{artifact_id}/versions", json=body)
     if resp.status_code != 201:
-        _fail(resp, ref=artifact_id)
+        _fail(resp, ref=artifact_id, as_json=as_json)
     row = resp.json()
     if as_json:
         typer.echo(json.dumps(row, indent=2, default=str))
@@ -710,6 +778,7 @@ def update(
     """Publish a new version of an artifact (Editors only).
 
     Publish a new version — Editors only. Anyone else: `agnes artifact comment --file`.
+    With only --queries or --actions, the page of --base-version is sent again unchanged.
     """
     _submit_version(
         artifact_id,
@@ -1817,7 +1886,7 @@ def _note_html_available(body: dict, artifact_id: str) -> None:
         )
 
 
-def _read_all_pages(
+def _fetch_all_text(
     artifact_id: str,
     *,
     version: int | None,
@@ -1825,12 +1894,9 @@ def _read_all_pages(
     start: int,
     page_size: int,
     max_chars: int,
-    raw: bool,
-    as_json: bool,
-) -> None:
+    as_json: bool = False,
+) -> tuple[dict, str, int]:
     import hashlib
-
-    from src.artifacts.agent_access import UNTRUSTED_CONTENT_NOTICE, fence_untrusted
 
     pinned = version
     first: dict = {}
@@ -1843,7 +1909,7 @@ def _read_all_pages(
             params["version"] = pinned
         resp = api_get(f"{_BASE}/{artifact_id}/content", params=params)
         if resp.status_code != 200:
-            _fail(resp, ref=artifact_id)
+            _fail(resp, ref=artifact_id, as_json=as_json)
         body = resp.json()
         content = body.get("content") or ""
         if body.get("offset", expected) != expected:
@@ -1911,6 +1977,30 @@ def _read_all_pages(
         and hashlib.sha256(joined.encode("utf-8")).hexdigest() != expected_hash
     ):
         _read_all_refuse("hash_mismatch", "the joined text does not match the checksum the server reported")
+    return first, joined, len(pages)
+
+
+def _read_all_pages(
+    artifact_id: str,
+    *,
+    version: int | None,
+    representation: str,
+    start: int,
+    page_size: int,
+    max_chars: int,
+    raw: bool,
+    as_json: bool,
+) -> None:
+    from src.artifacts.agent_access import UNTRUSTED_CONTENT_NOTICE, fence_untrusted
+
+    first, joined, pages = _fetch_all_text(
+        artifact_id,
+        version=version,
+        representation=representation,
+        start=start,
+        page_size=page_size,
+        max_chars=max_chars,
+    )
     _note_html_available(first, artifact_id)
     if as_json:
         payload = {
@@ -1921,7 +2011,7 @@ def _read_all_pages(
             "next_offset": None,
             "untrusted": True,
             "notice": UNTRUSTED_CONTENT_NOTICE,
-            "pages": len(pages),
+            "pages": pages,
         }
         typer.echo(json.dumps(payload, indent=2, default=str))
         return

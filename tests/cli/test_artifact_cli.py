@@ -317,6 +317,62 @@ def test_update_always_sends_require_head_and_no_require_head_sends_false(runner
     assert api.calls[-1][2]["json"]["require_head"] is False
 
 
+def test_update_refusal_lists_each_finding_and_json_keeps_the_detail(runner, api, tmp_path):
+    html = tmp_path / "r.html"
+    html.write_text("<h1>hi</h1>")
+    detail = {
+        "error": "invalid_queries",
+        "message": "2 queries in this artifact cannot be published",
+        "findings": [
+            {"index": 0, "name": "by_country", "error": "at most 20 parameters are allowed"},
+            {"index": 1, "error": "names a remote table"},
+        ],
+    }
+    api.route("POST", "/api/artifacts/p1/versions", httpx.Response(422, json={"detail": detail}))
+    base = ["artifact", "update", "p1", "--html", str(html), "--base-version", "1"]
+    result = runner.invoke(app, base)
+    assert result.exit_code == 1
+    assert "  by_country: at most 20 parameters are allowed" in result.stderr.splitlines()
+    assert "  #1: names a remote table" in result.stderr.splitlines()
+    result = runner.invoke(app, [*base, "--json"])
+    assert result.exit_code == 1
+    assert json.loads(result.stdout) == {**detail, "status": 422}
+
+
+def test_update_with_only_queries_resends_the_base_page(runner, api, tmp_path):
+    queries = tmp_path / "queries.json"
+    queries.write_text(json.dumps({"queries": [{"name": "q", "sql": "SELECT 1"}]}))
+    pages = {"source": ("source_markdown", "# Notes"), "html": ("source_html", "<h1>Notes</h1>")}
+
+    def content(**kwargs):
+        params = kwargs["params"]
+        assert params["version"] == 4
+        kind, text = pages[params["representation"]]
+        return httpx.Response(
+            200,
+            json={
+                "version": 4,
+                "representation": kind,
+                "sha256": _sha(text),
+                "total_chars": len(text),
+                "offset": 0,
+                "truncated": False,
+                "content": text,
+            },
+        )
+
+    api.route("GET", "/api/artifacts/p1/versions/4", httpx.Response(200, json={"number": 4, "source_type": "html"}))
+    api.route("GET", "/api/artifacts/p1/content", content)
+    api.route("POST", "/api/artifacts/p1/versions", httpx.Response(201, json={"number": 5, "state": "live"}))
+    result = runner.invoke(app, ["artifact", "update", "p1", "--base-version", "4", "--queries", str(queries)])
+    assert result.exit_code == 0, result.output
+    posted = api.calls[-1][2]["json"]
+    assert posted["html"] == "<h1>Notes</h1>"
+    assert posted["markdown_source"] == "# Notes"
+    assert posted["base_version"] == 4 and posted["require_head"] is True
+    assert posted["queries"]["queries"][0]["name"] == "q"
+
+
 def test_data_shows_manifest(runner, api):
     api.route(
         "GET",
