@@ -533,7 +533,8 @@ def test_keboola_gpu_fills_the_endpoint_and_a_built_in_model_empties_it(seeded_a
     assert (endpoint_embeddings_config(), reranker_config()) == (None, None)
 
     save({"search": {"embeddings": {"builtin_model": "keboola-gpu"}}})
-    save({"search": yaml.safe_load((_state_dir() / "instance.yaml").read_text())["search"]})
+    exported = client.get("/api/admin/server-config/overlay", headers=auth).json()["sections"]
+    save({"search": exported["search"]})
     assert endpoint_embeddings_config().url == _PRESET["embeddings_url"]
     save({"search": {"embeddings": {"builtin_model": "bge-small"}}})
     assert (endpoint_embeddings_config(), reranker_config()) == (None, None)
