@@ -46670,6 +46670,7 @@ export interface components {
             consent: boolean;
             expires_at?: string | null;
             last_error_code?: string | null;
+            offer_after_s?: number | null;
             prepared_at?: string | null;
             reason?: string | null;
             state?: ("active" | "paused_signin" | "paused_failures" | "paused_budget" | "paused_capacity" | "paused_inactive" | "needs_reconsent") | null;
