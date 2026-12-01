@@ -140,7 +140,7 @@ class AdminTokenItem(TokenListItem):
     user_id: str
     user_email: Optional[str] = None
     last_used_ip: Optional[str] = None
-    scopes: str | None = Field(default=None, description="Stored personal access token scope, if set.")
+    scopes: str | None = Field(description="Stored personal access token scope. Null when no scope was stored.")
 
 
 def _audit(conn, actor: str, action: str, target: str, params=None):

@@ -10530,10 +10530,10 @@ a stored scope keeps working as before, as its owner.
 
 `GET /auth/admin/tokens` lists personal access tokens across the instance for
 admins. Each row includes `scopes`, the stored scope as a string, or `null` if
-the row has no stored scope. The value is returned as stored, including legacy
-values that can cause `401 pat_scope_forbidden`. The separate service-account
-token scope list (for example, `["read:data"]`) is returned by
-`GET /api/admin/service-accounts/{service_account_id}`.
+the row has no stored scope. The value is returned as stored. Legacy values
+can cause HTTP `401` with `{"detail": "Token scope does not allow this request"}`.
+The separate service-account token scope list (for example, `["read:data"]`)
+is returned by `GET /api/admin/service-accounts/{service_account_id}`.
 
 ### `POST /auth/tokens/telemetry` — telemetry-only token
 

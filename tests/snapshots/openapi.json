@@ -5947,7 +5947,7 @@
                 "type": "null"
               }
             ],
-            "description": "Stored personal access token scope, if set.",
+            "description": "Stored personal access token scope. Null when no scope was stored.",
             "title": "Scopes"
           },
           "surface": {
@@ -5986,7 +5986,8 @@
           "expires_at",
           "last_used_at",
           "revoked_at",
-          "user_id"
+          "user_id",
+          "scopes"
         ],
         "title": "AdminTokenItem",
         "type": "object"
