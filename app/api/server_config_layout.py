@@ -916,6 +916,15 @@ FIELDS: dict[str, _Field] = {
         "Before enabling, the operator must set persistent memory limits on every active "
         "container, including the HTTPS proxy and bots. Any uncapped container blocks new workloads.",
     },
+    "data_apps.home_number_refresh_minutes": {
+        "label": "Home app number refresh",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "unit": "minutes",
+        "help": "How long Home shows the last value of a number a hosted app declares before asking the app again, "
+        "5 to 1440 minutes. Anything else means 30.",
+    },
     "data_apps.alerts.cooldown_minutes": {
         "label": "App error alert cooldown",
         "area": "server",
