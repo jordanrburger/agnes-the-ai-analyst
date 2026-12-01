@@ -281,6 +281,10 @@ def _subject_id(signal: dict) -> str:
     return f"{signal.get('source')}/{signal.get('thread_id')}#{signal.get('signal_ordinal')}"
 
 
+def _asks(signal: dict) -> bool:
+    return signal.get("signal_kind") in SKIPPED_KINDS
+
+
 def _table_ids() -> list[str]:
     try:
         return [str(t["id"]) for t in table_registry_repo().list_all() if t.get("id")]
@@ -866,12 +870,16 @@ class _Run:
             place = str(stored.get("place") or "")
             states_rule = place == "brief" and bool(stored.get("states_rule"))
             touched = stored.get("proposal_id") if place == "brief" else None
+            if place == "question" and not _asks(signal):
+                return False, None
             if place == "question":
                 join_question(self, signal)
         elif placement is not None:
             self.stats["signals"] += 1
             touched = self._route(signal, placement)
             states_rule = placement.place == "brief" and placement.states_rule
+            if placement.place == "question" and not _asks(signal):
+                return False, None
         else:
             return False, None
         if states_rule:
@@ -912,7 +920,7 @@ class _Run:
             self._store(signal, placement, request_id)
         else:
             self._store(signal, placement)
-            if placement.place == "question":
+            if placement.place == "question" and _asks(signal):
                 join_question(self, signal)
         self.stats[f"placed_{placement.place}"] += 1
         return touched

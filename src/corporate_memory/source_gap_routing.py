@@ -253,7 +253,7 @@ def merge_source_gaps(gap_ids: list[str], *, actor_id: str) -> RoutedGap:
     return find_source_gap(merge_gaps(gap_ids, actor_id=actor_id))
 
 
-def merge_gaps(gap_ids: list[str], *, actor_id: str) -> str:
+def merge_gaps(gap_ids: list[str], *, actor_id: str, mark_target: dict[str, Any] | None = None) -> str:
     from src.repositories import improvement_proposals_repo, memory_items_repo
 
     rows = {row["id"]: row for row in (_open_gap(gap_id) for gap_id in dict.fromkeys(gap_ids))}
@@ -278,4 +278,6 @@ def merge_gaps(gap_ids: list[str], *, actor_id: str) -> str:
         if domains and not (target.get("payload") or {}).get("domain_ids"):
             repo.set_payload_value(target["id"], "domain_ids", list(domains), conn=conn)
             repo.set_payload_value(target["id"], PERSON_SET_KEY, person_set, conn=conn)
+        for key, value in (mark_target or {}).items():
+            repo.set_payload_value(target["id"], key, value, conn=conn)
     return str(target["id"])

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import logging
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 from app.worker.kinds_session_data_requests import file_found_report
@@ -21,14 +21,15 @@ from src.corporate_memory.source_gaps import SOURCE_GAP
 from src.knowledge_directive_scan import scan_for_agent_directives
 from src.repositories import improvement_proposals_repo, memory_items_repo, memory_signal_placements_repo
 from src.repositories.improvement_proposals_pg import OPEN_STATUSES, STATUS_EVALUATING, TARGET_KIND_SOURCE_GAP
-from src.repositories.memory_item_links_pg import PROMOTION_SOURCE
-from src.repositories.memory_signals_pg import ITEM_REPORT_SOURCE, KAI_MEMORY_SOURCE, ORIGIN_SESSION_ANALYSIS
+from src.repositories.memory_signals_pg import ORIGIN_SESSION_ANALYSIS
+from src.session_analysis.record import SOURCES as CONVERSATION_SOURCES
 
 logger = logging.getLogger(__name__)
 
 BRIEF_PENDING = "brief_pending"
+SORTED_AS = "sorted_as"
+CLOSING_PLACES = frozenset({"definition", "drop", "data_request"})
 CONVERSATION_EVIDENCE = "signal"
-OUTSIDE_SOURCES = frozenset({ITEM_REPORT_SOURCE, KAI_MEMORY_SOURCE, PROMOTION_SOURCE})
 COUNTS = ("gaps_sorted", "briefs_written", "gaps_merged", "gaps_closed", "questions_sorted")
 SIGNAL_KEYS = (
     "id",
@@ -73,7 +74,9 @@ def _signal(row: Mapping[str, Any]) -> dict[str, Any]:
 
 def _conversational(rows: Sequence[Mapping[str, Any]]) -> bool:
     return bool(rows) and all(
-        r.get("evidence_kind") == CONVERSATION_EVIDENCE and r.get("evidence_source") not in OUTSIDE_SOURCES
+        r.get("evidence_kind") == CONVERSATION_EVIDENCE
+        and r.get("evidence_source") in CONVERSATION_SOURCES
+        and bool(r.get("evidence_thread_id"))
         for r in rows
     )
 
@@ -98,6 +101,20 @@ def _stand_in(gap: Mapping[str, Any], row: Mapping[str, Any]) -> dict[str, Any]:
         "statement": str(payload.get("statement") or row.get("evidence_statement") or ""),
         "entities": list(payload.get("entities") or []),
         "origin": ORIGIN_SESSION_ANALYSIS,
+    }
+
+
+def _sorted(proposal: Mapping[str, Any]) -> bool:
+    payload = proposal.get("payload") or {}
+    return bool(payload.get(BRIEF_SUBJECT) or payload.get(SORTED_AS))
+
+
+def _remark(row: Mapping[str, Any], title: str) -> dict[str, Any]:
+    return {
+        "id": str(row.get("id") or row["evidence_id"]),
+        "subject": str(row.get("subject") or title),
+        "statement": str(row.get("evidence_statement") or ""),
+        "user_id": row.get("evidence_user_id"),
     }
 
 
@@ -139,7 +156,7 @@ class _Pass:
             (
                 p
                 for p in self.proposals.open_for_target_kind(TARGET_KIND_SOURCE_GAP, reader=reader)
-                if _open(p) and not (p.get("payload") or {}).get(BRIEF_SUBJECT)
+                if _open(p) and not _sorted(p)
             ),
             key=lambda p: (str(p.get("created_at") or ""), str(p["id"])),
         )
@@ -161,15 +178,24 @@ class _Pass:
         if stored is None:
             self.counts["gaps_sorted"] += 1
         scope = _scope(gap.get("payload") or {})
-        if placement.place != "brief":
+        if placement.place in CLOSING_PLACES:
             self._close(str(gap["id"]), placement, signals, scope, first)
             return
-        marked = self._mark_brief(str(gap["id"]), placement, signals, scope)
+        if placement.place != "brief":
+            self._mark(str(gap["id"]), {SORTED_AS: placement.place}, placement, signals, scope)
+            return
+        marks = {BRIEF_SUBJECT: placement.subject, BRIEF_KIND: placement.subject_kind, BRIEF_PENDING: True}
+        marked = self._mark(str(gap["id"]), marks, placement, signals, scope)
         if marked and signals and stored is None and placement.states_rule:
             self.run.handle({**first, "signal_kind": self.agent.RULE_KIND, self.agent.SORTED_KEY: True}, self.handled)
 
     def _place_all(
-        self, signals: Sequence[Mapping[str, Any]], placement: Placement, scope: str, proposal_id: str | None, conn: Any
+        self,
+        signals: Sequence[Mapping[str, Any]],
+        placement: Placement,
+        scope: str | Callable[[Mapping[str, Any]], str],
+        proposal_id: str | None,
+        conn: Any,
     ) -> None:
         for signal in signals:
             self.placements.place(
@@ -177,28 +203,30 @@ class _Pass:
                 place=placement.place,
                 subject_kind=placement.subject_kind,
                 subject=placement.subject,
-                scope=scope,
+                scope=scope if isinstance(scope, str) else scope(signal),
                 states_rule=placement.states_rule,
                 reason=placement.reason,
                 proposal_id=proposal_id,
                 conn=conn,
             )
 
-    def _mark_brief(self, gap_id: str, placement: Placement, signals: list[dict[str, Any]], scope: str) -> bool:
+    def _mark(
+        self,
+        gap_id: str,
+        marks: Mapping[str, Any],
+        placement: Placement,
+        signals: list[dict[str, Any]],
+        scope: str,
+    ) -> bool:
         with memory_items_repo().transaction() as conn:
             proposal = self.proposals.lock(gap_id, conn=conn)
-            if not _open(proposal) or (proposal.get("payload") or {}).get(BRIEF_SUBJECT):
+            if proposal is None or not _open(proposal) or _sorted(proposal):
                 return False
-            payload = {
-                **(proposal.get("payload") or {}),
-                BRIEF_SUBJECT: placement.subject,
-                BRIEF_KIND: placement.subject_kind,
-                BRIEF_PENDING: True,
-            }
+            payload = {**(proposal.get("payload") or {}), **marks}
             findings = list(proposal.get("directive_findings") or [])
             if not self.proposals.rewrite_payload(gap_id, payload=payload, directive_findings=findings, conn=conn):
                 return False
-            self._place_all(signals, placement, scope, gap_id, conn)
+            self._place_all(signals, placement, scope, gap_id if placement.place == "brief" else None, conn)
         return True
 
     def _close(
@@ -217,6 +245,8 @@ class _Pass:
                 self._place_all(signals, placement, scope, None, conn)
         except ReviewError as exc:
             logger.info("memory-improvement: backlog gap %s was not closed: %s", gap_id, exc.code)
+            with memory_items_repo().transaction() as conn:
+                self._place_all(signals, placement, scope, None, conn)
             return
         self.counts["gaps_closed"] += 1
         if placement.place != "data_request":
@@ -243,32 +273,38 @@ class _Pass:
                 )
 
     def _write_group(self, members: list[dict[str, Any]], placement: Placement) -> None:
+        if self.run.deadline - time.monotonic() < self.agent.MIN_CALL_SECONDS:
+            raise self.agent._Stop
         ids = [str(m["id"]) for m in members]
-        evidence = self.placements.gap_evidence(ids)
+        before = self.placements.gap_evidence(ids)
         target_id = ids[0]
         if len(ids) > 1:
             try:
-                target_id = merge_gaps(ids, actor_id=IMPROVEMENT_AGENT_ACTOR)
+                target_id = merge_gaps(ids, actor_id=IMPROVEMENT_AGENT_ACTOR, mark_target={BRIEF_PENDING: True})
             except SourceGapError as exc:
                 logger.info(
                     "memory-improvement: backlog briefs for %s were not merged: %s", placement.subject, exc.code
                 )
                 return
             self.counts["gaps_merged"] += len(ids) - 1
-            self._repoint(target_id, [i for i in ids if i != target_id], evidence)
+            self._repoint(target_id, [i for i in ids if i != target_id], before)
         target = next(m for m in members if str(m["id"]) == target_id)
-        written = not (target.get("payload") or {}).get(BRIEF_PENDING)
-        remarks = [
-            self._remark(m, evidence.get(str(m["id"])) or [])
-            for m in members
-            if str(m["id"]) != target_id or not written
-        ]
-        brief = self._write(remarks, placement, [target] if written else [])
+        payload = target.get("payload") or {}
+        written = not payload.get(BRIEF_PENDING)
+        own = {str(r["evidence_id"]) for r in before.get(target_id) or []}
+        rows = self.placements.gap_evidence([target_id]).get(target_id) or []
+        title = str(payload.get("title") or target.get("subject") or "")
+        remarks = [_remark(r, title) for r in rows if not written or str(r["evidence_id"]) not in own]
+        expected = str(payload.get("statement") or "")
+        brief = (
+            self._write(remarks, placement, [target] if written else [])
+            if remarks
+            else BriefText(None, title, expected)
+        )
         if brief is None:
             return
-        expected = str((target.get("payload") or {}).get("statement") or "")
         entities = [str(e) for m in members for e in (m.get("payload") or {}).get("entities") or []]
-        if self._rewrite(target_id, brief, expected, placement, entities):
+        if self._rewrite(target_id, brief, expected, placement, entities) and remarks:
             self.counts["briefs_written"] += 1
 
     def _repoint(self, target_id: str, merged: list[str], evidence: Mapping[str, list[dict[str, Any]]]) -> None:
@@ -276,16 +312,6 @@ class _Pass:
         for signal_id, row in self.placements.placed(signal_ids).items():
             if row.get("place") == "brief" and row.get("proposal_id") in merged:
                 self.placements.set_proposal(signal_id, target_id)
-
-    @staticmethod
-    def _remark(member: Mapping[str, Any], rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
-        payload = member.get("payload") or {}
-        return {
-            "id": next((str(r["id"]) for r in rows if r.get("id")), str(member["id"])),
-            "subject": str(payload.get("title") or member.get("subject") or ""),
-            "statement": str(payload.get("statement") or ""),
-            "user_id": next((r.get("evidence_user_id") for r in rows if r.get("evidence_user_id")), None),
-        }
 
     def _write(
         self, remarks: list[dict[str, Any]], placement: Placement, candidates: list[dict[str, Any]]
@@ -344,9 +370,8 @@ class _Pass:
         if placement is None:
             return
         self.counts["questions_sorted"] += 1
-        scope = self.run._author_scope(first).scope
         with memory_items_repo().transaction() as conn:
-            self._place_all(members, placement, scope, None, conn)
+            self._place_all(members, placement, lambda m: self.run._author_scope(m).scope, None, conn)
         if placement.place == "question":
             join_question(self.run, {"id": first["id"], "subject": group.subject}, keys=group.member_keys)
         elif placement.place == "data_request":

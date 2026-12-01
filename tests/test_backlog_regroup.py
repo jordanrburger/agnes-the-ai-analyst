@@ -32,6 +32,7 @@ def evidence(gap_id):
     signal_id = gap_id.replace("g", "s")
     return {
         "proposal_id": gap_id,
+        "evidence_id": f"e-{gap_id}",
         "evidence_kind": "signal",
         "evidence_source": "chat",
         "evidence_thread_id": f"t-{signal_id}",
@@ -146,8 +147,9 @@ class FakeWorld:
     def decide(self, proposal_id, *, decision, actor_id, note, policy_decision, within):
         self.proposals.rows[proposal_id]["status"] = "rejected"
 
-    def merge(self, gap_ids, *, actor_id):
+    def merge(self, gap_ids, *, actor_id, mark_target):
         target, *others = gap_ids
+        self.proposals.rows[target]["payload"].update(mark_target)
         for other in others:
             self.proposals.rows[other]["status"] = "merged"
             self.proposals.evidence[target] += self.proposals.evidence.pop(other)

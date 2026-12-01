@@ -9,6 +9,7 @@ from sqlalchemy.engine import Connection, Engine
 
 from src.models.memory_signals import MemorySignalPlacement
 from src.repositories.memory_open_questions_pg import question_key_sql
+from src.repositories.improvement_proposals_pg import NORMALIZED_SQL
 from src.repositories.session_taxonomy_pg import not_private_sql
 
 PLACES = ("definition", "brief", "question", "drop", "data_request")
@@ -64,12 +65,14 @@ class MemorySignalPlacementsPgRepository:
         if not proposal_ids:
             return {}
         stmt = sa.text(
-            "SELECT e.proposal_id, e.evidence_kind, e.source AS evidence_source, e.thread_id AS evidence_thread_id, "
+            "SELECT e.proposal_id, e.id AS evidence_id, e.evidence_kind, e.source AS evidence_source, "
+            "e.thread_id AS evidence_thread_id, "
             "e.user_id AS evidence_user_id, e.statement AS evidence_statement, ms.id, ms.source, ms.thread_id, "
             "ms.signal_ordinal, ms.conversation_end, ms.user_id, ms.signal_kind, ms.subject, ms.statement, "
             "ms.evidence_quote, ms.audience_hint, ms.entities, ms.origin, ms.confirmed_by_user, ms.approved_upstream, "
             "ms.agent_id FROM improvement_proposal_evidence e LEFT JOIN LATERAL (SELECT m.* FROM memory_signals m "
-            "WHERE m.source = e.source AND m.thread_id = e.thread_id AND m.statement = e.statement "
+            "WHERE m.source = e.source AND m.thread_id = e.thread_id "
+            f"AND {NORMALIZED_SQL.format('m.statement')} = {NORMALIZED_SQL.format('e.statement')} "
             "AND m.withdrawn_at IS NULL AND m.owner_user_id IS NULL "
             "ORDER BY m.prompt_version DESC, m.signal_ordinal, m.id LIMIT 1) ms ON TRUE "
             "WHERE e.proposal_id = ANY(:ids) AND e.withdrawn_at IS NULL "

@@ -85,12 +85,12 @@ _JUDGEMENT = sa.text(
     "WHERE p.target_kind = 'memory' AND e.evidence_kind = 'signal' AND e.signal_kind IS NOT NULL "
     "GROUP BY e.signal_kind ORDER BY e.signal_kind"
 )
-_NORMALIZED = "lower(regexp_replace(trim({}), '\\s+', ' ', 'g'))"
+NORMALIZED_SQL = "lower(regexp_replace(trim({}), '\\s+', ' ', 'g'))"
 _ORGANISATION_SCOPE = "(p.payload->>'scope' = 'all' OR p.payload->>'scope' ~ :group_scope)"
 _NO_BACKING_SIGNAL = (
     "NOT EXISTS (SELECT 1 FROM memory_signals s WHERE s.source = e.source AND s.thread_id = e.thread_id "
-    f"AND s.signal_kind = e.signal_kind AND {_NORMALIZED.format('s.statement')} = "
-    f"{_NORMALIZED.format('e.statement')})"
+    f"AND s.signal_kind = e.signal_kind AND {NORMALIZED_SQL.format('s.statement')} = "
+    f"{NORMALIZED_SQL.format('e.statement')})"
 )
 _UNBACKED_FILTER = (
     f"p.target_kind = '{TARGET_KIND_MEMORY}' AND p.status IN {_OPEN_SQL} AND {_ORGANISATION_SCOPE} "
