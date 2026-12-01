@@ -2446,8 +2446,7 @@ the grant closes when it is revoked or stops holding.
 anyone who may open the app, `private, no-cache` with an `ETag`, only while
 the switch is on, the app has no uploaded cover, is eligible, still runs the
 `deployed_sha` the picture was taken of (a wake keeps it; a deploy records the
-full commit id its target resolves to, and a value that is not a full commit id,
-left by an older deploy, only serves the picture of the current deployment) and still has the
+full commit id its target resolves to) and still has the
 data identity, owner and Service account it had when the picture was taken.
 `cover_url` prefers an uploaded cover, then the picture, then nothing, and
 `cover_source` says which (`author`, `rendered` or `null`). Deleting an app

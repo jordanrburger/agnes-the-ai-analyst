@@ -15,7 +15,7 @@
   (on). See [Data apps](/documentation/data-apps).
 
 ### Fixed
-- **Deploying a hosted data app by branch name records the commit it deployed.**
-  `POST /api/data-apps/{slug}/deploy` with a branch name such as `main` as
-  `sha` now records and serves the full commit id that name pointed at, so a
-  later deploy of the same branch after new commits counts as new code.
+- **Deploying a hosted data app by a short commit id records the full commit id.**
+  `POST /api/data-apps/{slug}/deploy` with an abbreviated commit id as `sha`
+  now records the full commit id it resolves to, the same value a deploy
+  without `sha` records, so one commit is always recorded the same way.
