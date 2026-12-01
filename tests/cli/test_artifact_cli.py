@@ -378,6 +378,13 @@ def test_update_refusal_lists_each_finding_and_json_keeps_the_detail(runner, ser
         "message": "Needs Postgres",
         "status": 501,
     }
+    invalid = [{"loc": ["body", "title"], "msg": "String should have at most 500 characters"}]
+    server.routes[("POST", "/api/artifacts/p1/versions")] = httpx.Response(422, json={"detail": invalid})
+    result = runner.invoke(app, base)
+    assert result.exit_code == 1
+    assert "  body.title: String should have at most 500 characters" in result.stderr.splitlines()
+    result = runner.invoke(app, [*base, "--json"])
+    assert json.loads(result.stdout)["errors"] == invalid
 
 
 def test_data_shows_manifest(runner, api):

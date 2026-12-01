@@ -168,14 +168,16 @@ _DETAIL_LIST_SHOWN = 20
 
 def _detail_item_line(key: str, item: Any) -> str:
     if not isinstance(item, dict):
-        return f"{_DETAIL_LIST_LABELS.get(key, key)}: {_safe(item)}"
-    text = item.get("error") or item.get("message")
+        return f"{terminal_plain(_DETAIL_LIST_LABELS.get(key, key))}: {terminal_plain(item)}"
+    text = item.get("error") or item.get("message") or item.get("msg")
     if text is None:
-        return _safe(json.dumps(item, default=str))
+        return terminal_plain(json.dumps(item, default=str))
     where = item.get("name") or item.get("path")
+    if not where and item.get("loc") is not None:
+        where = ".".join(str(part) for part in item["loc"])
     if not where and item.get("index") is not None:
         where = f"#{item['index']}"
-    return f"{_safe(where)}: {_safe(text)}" if where else _safe(text)
+    return f"{terminal_plain(where)}: {terminal_plain(text)}" if where else terminal_plain(text)
 
 
 def _echo_detail_lists(detail: dict) -> None:
@@ -185,7 +187,7 @@ def _echo_detail_lists(detail: dict) -> None:
         for item in value[:_DETAIL_LIST_SHOWN]:
             typer.echo(f"  {_detail_item_line(key, item)}", err=True)
         if len(value) > _DETAIL_LIST_SHOWN:
-            typer.echo(f"  ... and {len(value) - _DETAIL_LIST_SHOWN} more {_safe(key)}", err=True)
+            typer.echo(f"  ... and {len(value) - _DETAIL_LIST_SHOWN} more {terminal_plain(key)}", err=True)
 
 
 def _fail(resp, *, ref: str | None = None, as_json: bool = False) -> None:
@@ -200,6 +202,8 @@ def _fail(resp, *, ref: str | None = None, as_json: bool = False) -> None:
     if as_json:
         if isinstance(detail, dict):
             payload = dict(detail)
+        elif isinstance(detail, list):
+            payload = {"error": "invalid_request", "message": "the request was refused", "errors": detail}
         else:
             payload = {key: value for key, value in body.items() if key != "detail"} if isinstance(body, dict) else {}
             payload.setdefault("error", f"http_{resp.status_code}")
@@ -214,6 +218,9 @@ def _fail(resp, *, ref: str | None = None, as_json: bool = False) -> None:
         if hint:
             typer.echo(f"  hint: {hint}", err=True)
         _echo_detail_lists(detail)
+    elif isinstance(detail, list):
+        typer.echo(f"Error: the request was refused (HTTP {resp.status_code})", err=True)
+        _echo_detail_lists({"errors": detail})
     elif isinstance(detail, str) and detail:
         typer.echo(f"Error: {detail} (HTTP {resp.status_code})", err=True)
     elif isinstance(body, dict) and body.get("error"):
