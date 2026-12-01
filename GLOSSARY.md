@@ -1098,18 +1098,6 @@ _Avoid_: Audience (in text people read), visibility
 Company, for everything that reaches everyone, or a Memory Domain that is shared with groups and not with everyone. Who may read a Brain's pages follows the Brain live: Company any signed-in person, a domain Brain the people who receive that Memory Domain. A Memory Item in two domains appears on a page in both Brains.
 _Avoid_: reach, audience (in text people read), group Space
 
-**Settled by agreement**:
-How Brain autopilot settles a contradiction without a person: one Memory Item can have several competing versions, and the version that more people independently said (at least two, more than stood behind the stored item and more than any other version) is applied, and the others are closed. One person against the stored item, a tie, or an item a person already settled stays with people.
-_Avoid_: majority vote, auto-resolve, consensus (alone)
-
-**Brain Space**:
-The Space where one Brain reads company memory as Brain Pages: **Brain · Company** for what reaches everyone, **Brain · Finance** for the Finance Memory Domain. A person sees the Brain Space of every Brain they may read, and its index groups the Brain Pages by Memory Domain or function. Agnes Brain publishes and arranges it; Memory Items stay the truth behind it. There are no combined group Spaces.
-_Avoid_: Brain (the rail destination), knowledge base, wiki, Area
-
-**Brain Page**:
-One page about one subject, such as MRR, written by Agnes for people in plain prose as a Markdown page from at least three Memory Items (fewer when one is a whole procedure), with a short "In short" at the top. Brain Pages have origin `brain`, live apart from ordinary artifacts and are listed under the Brain menu. Where two people disagree, it says so and who said what. Agnes publishes and rewrites it when its memory changes; people never edit it, they comment.
-_Avoid_: Topic Page, Area, wiki page, article, Topic (a business concept in Brain)
-
 **What the Brain learned**:
 The page in the Brain Space (`/brain/learned`, behind the `brain_learned_page` switch) that tells what changed in company memory this week and why, read from recorded events rather than from page text. It shows the open contradictions (a Disputed Memory Item with an open decision request), most people first, and for admins **Improvements**: Open Knowledge Questions asked by several people, those asked once, and missing data (open source gaps). Each change in its feed is one kind: **Learned** (a new Memory Item), **Corrected** (its statement changed), **Removed** (retired), **Contradiction settled** or, for admins only, **Refused** (an Improvement Proposal that Agnes or a person rejected). **Undo** retires the Memory Item and is offered only to people who may retire it.
 _Avoid_: Changelog, activity log, history (alone), audit log

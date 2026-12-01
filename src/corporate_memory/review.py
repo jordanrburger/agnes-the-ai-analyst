@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from src.corporate_memory.agreement import AGREEMENT_KEY
 from src.corporate_memory.scope import MemoryReader
 
 import logging
@@ -277,10 +276,7 @@ def _autopilot_allows(conn: Connection, proposal: dict[str, Any], decision: str)
         proposal, target_scope=_target_scope(proposal, conn), manifest_unknown=manifest_blocks_auto(proposal)
     )
     if held == HELD_CONFLICT and decision == "reject":
-        payload = proposal.get("payload") or {}
-        agreement = payload.get(AGREEMENT_KEY)
-        lost = isinstance(agreement, dict) and bool(agreement.get("lost_to"))
-        return lost or not payload.get(SCREENED_KEY)
+        return not (proposal.get("payload") or {}).get(SCREENED_KEY)
     return held is None
 
 
@@ -326,8 +322,6 @@ def decide(
     as_new_item: bool = False,
     skill_applied: dict[str, Any] | None = None,
 ) -> dict:
-    from src.corporate_memory.autopilot import AUTOPILOT_ACTOR
-
     if decision not in ("approve", "reject"):
         raise ReviewError("invalid_decision", 422)
     if policy_decision not in POLICY_DECISIONS:
@@ -385,7 +379,7 @@ def decide(
         else:
             if decision == "approve" and edits and "new_text" in edits:
                 raise ReviewError("fields_not_editable", 422)
-            if decision == "approve" or actor_id == AUTOPILOT_ACTOR:
+            if decision == "approve":
                 _require_unchanged(proposal, expected_statement, expected_title)
             payload = merged_payload(original, edits) if decision == "approve" else original
             if decision == "approve":
@@ -433,9 +427,7 @@ def decide(
                 conn=conn,
             )
             if is_conflict(proposal):
-                closed_request = _close_conflict_request(
-                    conn, proposal_id, decision, actor_id, policy_decision, payload.get(AGREEMENT_KEY)
-                )
+                closed_request = _close_conflict_request(conn, proposal_id, decision, actor_id, policy_decision)
     if closed_request is not None:
         _announce_closed(closed_request, actor_id)
     if (
@@ -737,18 +729,11 @@ def _lock_conflict_request(conn: Connection, proposal_id: str) -> None:
 
 
 def _close_conflict_request(
-    conn: Connection,
-    proposal_id: str,
-    decision: str,
-    actor_id: str | None,
-    policy_decision: str,
-    agreement: dict[str, Any] | None = None,
+    conn: Connection, proposal_id: str, decision: str, actor_id: str | None, policy_decision: str
 ) -> dict[str, Any] | None:
     from src.repositories import decision_requests_repo
 
-    if agreement and agreement.get("note"):
-        note = f"Settled by agreement: {agreement['note']}"
-    elif policy_decision == "auto":
+    if policy_decision == "auto":
         note = "Applied automatically: the newer statement came from the knowledge's owner."
     elif decision == "approve":
         note = "Resolved in memory review: the newer statement was applied."

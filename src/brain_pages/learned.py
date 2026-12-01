@@ -221,7 +221,9 @@ def _event(
 
 
 def _scan(
-    fetch: Callable[[datetime | None], list[dict]], keep: Callable[[list[dict]], list[dict]], stamp_key: str
+    fetch: Callable[[datetime | None], list[dict]],
+    keep: Callable[[list[dict]], list[dict]],
+    stamp: Callable[[Mapping[str, Any]], Any],
 ) -> tuple[list[dict], bool]:
     shown: list[dict] = []
     seen: set[str] = set()
@@ -238,7 +240,7 @@ def _scan(
                 return shown, True
         if len(batch) < SOURCE_LIMIT:
             return shown, False
-        until = min(_stamp(r[stamp_key]) for r in rows)
+        until = min(_stamp(stamp(r)) for r in rows)
     return shown, True
 
 
@@ -267,7 +269,7 @@ def _visible_revisions(viewer: Viewer, since: datetime) -> tuple[list[dict], dic
     shown, cut = _scan(
         lambda until: repo.revisions_since(since, limit=SOURCE_LIMIT, reader=org_reader(), until=until),
         keep,
-        "created_at",
+        lambda row: row["created_at"],
     )
     return shown, current, cut
 
@@ -310,7 +312,7 @@ def _removed_events(viewer: Viewer, since: datetime) -> tuple[list[dict], bool]:
     shown, cut = _scan(
         lambda until: repo.retired_since(since, limit=SOURCE_LIMIT, reader=org_reader(), until=until),
         lambda rows: [row for row in rows if _item_visible(viewer, row)],
-        "retired_at",
+        lambda row: row["retired_at"],
     )
     proposals = _proposals(str(r["retired_by_proposal_id"]) for r in shown if r.get("retired_by_proposal_id"))
     sources = _sources(viewer, proposals)
@@ -568,17 +570,13 @@ def _grown_pages(events: Sequence[dict]) -> list[dict]:
     return sorted(tally.values(), key=lambda e: (-e["facts"], e["title"]))[:GROWTH_LIMIT]
 
 
-def _agreed(row: Mapping[str, Any], proposals: dict[str, dict]) -> bool:
-    from src.corporate_memory.autopilot import AUTOPILOT_ACTOR
-
-    proposal = proposals.get(str(row.get("origin_ref") or "")) or {}
-    return str(row.get("closed_by") or "") == AUTOPILOT_ACTOR and proposal.get("status") == "applied"
+def _settled_at(row: Mapping[str, Any]) -> Any:
+    return row.get("decided_at") or row.get("closed_at") or row.get("updated_at")
 
 
 def _settled_events(viewer: Viewer, since: datetime) -> tuple[list[dict], bool]:
-    from src.corporate_memory.autopilot import AUTOPILOT_ACTOR
     from src.repositories import company_decisions_repo, decision_requests_repo
-    from src.repositories.decision_requests_pg import DECIDED, WITHDRAWN
+    from src.repositories.decision_requests_pg import DECIDED
 
     repo = decision_requests_repo()
     proposals: dict[str, dict] = {}
@@ -588,34 +586,29 @@ def _settled_events(viewer: Viewer, since: datetime) -> tuple[list[dict], bool]:
         found_proposals, found_items = _conflict_items(rows)
         proposals.update(found_proposals)
         items.update(found_items)
-        eligible = [r for r in rows if r.get("status") == DECIDED or _agreed(r, proposals)]
-        return [r for r in eligible if _conflict_visible(viewer, r, _conflict_item(r, proposals, items), proposals)]
+        return [r for r in rows if _conflict_visible(viewer, r, _conflict_item(r, proposals, items), proposals)]
 
     shown, cut = _scan(
         lambda until: repo.memory_conflicts(
-            statuses=[DECIDED, WITHDRAWN], since=since, limit=SOURCE_LIMIT, until=until
+            statuses=[DECIDED], since=since, limit=SOURCE_LIMIT, until=until, by_settled=True
         ),
         keep,
-        "requested_at",
+        _settled_at,
     )
     decisions = company_decisions_repo().get_many(str(r["decision_id"]) for r in shown if r.get("decision_id"))
     events = []
     for row in shown:
         decision = decisions.get(str(row.get("decision_id") or "")) or {}
         item = _conflict_item(row, proposals, items)
-        agreed = row.get("status") == WITHDRAWN
-        statement = ((proposals.get(str(row.get("origin_ref") or "")) or {}).get("payload") or {}).get("statement")
         events.append(
             _event(
                 SETTLED,
                 event_id=f"settled:{row['id']}",
-                at=row.get("decided_at") or row.get("closed_at") or row.get("updated_at"),
-                fact=(statement if agreed else decision.get("statement")) or row.get("question") or "",
+                at=_settled_at(row),
+                fact=decision.get("statement") or row.get("question") or "",
                 item_id=str(item["id"]) if item else None,
-                reason=row.get("close_note") if agreed else decision.get("rationale") or row.get("close_note"),
-                decided_by=_decider(viewer, AUTOPILOT_ACTOR)
-                if agreed
-                else str(decision.get("decided_by_name") or "").strip() or None,
+                reason=decision.get("rationale") or row.get("close_note"),
+                decided_by=str(decision.get("decided_by_name") or "").strip() or None,
             )
         )
     return events, cut
