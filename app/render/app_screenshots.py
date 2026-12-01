@@ -281,7 +281,7 @@ def _log(row: Mapping[str, Any], *, outcome: str, render_s: float | None = None,
             "app_id": row.get("app_id"),
             "deployment_id": row.get("deployment_id"),
             "reason": row.get("reason"),
-            "attempt": row.get("attempts"),
+            "attempt": row.get("opened_attempt", row.get("attempts")),
             "render_s": render_s,
             "outcome": outcome,
             **extra,
@@ -453,6 +453,7 @@ def _capture(row: dict[str, Any], grant: grants.AppShotGrant, slug: str | None) 
             return "budget_spent"
         _log(row, outcome="discarded_lease_lost")
         return "discarded_lease_lost"
+    row["opened_attempt"] = int(row.get("attempts") or 0) + 1
     started = time.monotonic()
     try:
         result = runner_client.preview_shot(spec, timeout=spec["timeout_s"] + RUNNER_SLACK_S)
