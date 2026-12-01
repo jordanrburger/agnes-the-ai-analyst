@@ -72,6 +72,8 @@ def test_the_longest_prefix_wins_and_an_unmapped_test_falls_back_flagged(tmp_pat
             f"{domains_mod.REPO_ROOT.as_posix()}/candidate/tests/remote/test_mix.py::test_agent_x",
             "tests/remote/tests.remote.test_mix",
             "tests/remote/test_mix.pytest.py::test_x",
+            "tests/remote/codex/../test_mix.py::test_other",
+            "tests/remote/../codex/test_00_smoke.py::test_x",
             "tests/remote/test_new.py::test_x",
         )
     }
@@ -92,6 +94,8 @@ def test_the_longest_prefix_wins_and_an_unmapped_test_falls_back_flagged(tmp_pat
         f"{domains_mod.REPO_ROOT.as_posix()}/candidate/tests/remote/test_mix.py::test_agent_x": ("domain:agents", True),
         "tests/remote/tests.remote.test_mix": ("domain:shared", True),
         "tests/remote/test_mix.pytest.py::test_x": ("domain:shared", False),
+        "tests/remote/codex/../test_mix.py::test_other": ("domain:shared", True),
+        "tests/remote/../codex/test_00_smoke.py::test_x": ("domain:shared", False),
         "tests/remote/test_new.py::test_x": ("domain:shared", False),
     }
 
@@ -121,6 +125,7 @@ def test_an_unknown_label_a_duplicate_or_a_malformed_prefix_is_refused(tmp_path:
         ("version: 1", "version: 2026-02-30"),
         ("version: 1", "version: !!bool maybe"),
         ("version: 1", 'version: "\\UFFFFFFFF"'),
+        ("version: 1", "version: 0x" + "f" * 4000),
         ('"domain:brain"', '"brain"'),
         ('"domain:brain"', '"domain:brain\\n"'),
     ],

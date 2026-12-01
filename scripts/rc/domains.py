@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
+import posixpath
 import re
 import sys
 from collections.abc import Iterable, Mapping, Sequence
@@ -26,6 +27,7 @@ PATH_SEGMENT = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]*$")
 TEST_NAME_PREFIX = re.compile(r"^test_[A-Za-z0-9_]*$")
 LABEL_PATTERN = re.compile(r"^domain:[a-z0-9]+(?:-[a-z0-9]+)*$")
 PARAMETER_OPEN = "["
+SHOWN_VALUE_CHARS = 80
 
 EXIT_OK = 0
 EXIT_BAD = 1
@@ -34,6 +36,12 @@ EXIT_USAGE = 2
 
 class DomainError(Exception):
     pass
+
+
+def _show(value: object) -> str:
+    if isinstance(value, str) and len(value) <= SHOWN_VALUE_CHARS:
+        return repr(value)
+    return f"<{type(value).__name__}>"
 
 
 class _UniqueKeyLoader(yaml.SafeLoader):
@@ -48,9 +56,9 @@ def _construct_unique_mapping(loader: _UniqueKeyLoader, node: yaml.MappingNode, 
             raise DomainError(f"merge keys are not supported (line {line})")
         key = loader.construct_object(key_node, deep=deep)
         if not isinstance(key, (str, int)) or isinstance(key, bool):
-            raise DomainError(f"key {key!r} must be a string (line {line})")
+            raise DomainError(f"key {_show(key)} must be a string (line {line})")
         if key in seen:
-            raise DomainError(f"key {key!r} is declared twice (line {line})")
+            raise DomainError(f"key {_show(key)} is declared twice (line {line})")
         seen.add(key)
     return loader.construct_mapping(node, deep=deep)
 
@@ -111,6 +119,10 @@ def normalize(test_id: str) -> str:
         path = SUITE_PREFIX + path.rsplit(marker, 1)[1]
     if not path.startswith(SUITE_PREFIX):
         path = SUITE_PREFIX + path
+    path = posixpath.normpath(path)
+    path = path + "/" if path == SUITE_PREFIX.rstrip("/") else path
+    if not path.startswith(SUITE_PREFIX):
+        path = "../" + path
     if rest is None:
         return _module_record_path(path)
     return path + NODE_SEPARATOR + rest
@@ -166,7 +178,7 @@ def load_domains(path: Path = DEFAULT_DOMAINS) -> DomainMap:
     if not isinstance(raw, dict) or set(raw) != TOP_KEYS:
         raise DomainError(f"{path.name}: needs exactly the keys {sorted(TOP_KEYS)}")
     if type(raw["version"]) is not int or raw["version"] != SUPPORTED_VERSION:
-        raise DomainError(f"{path.name}: version {raw['version']!r} is not {SUPPORTED_VERSION}")
+        raise DomainError(f"{path.name}: version {_show(raw['version'])} is not {SUPPORTED_VERSION}")
     labels, fallback, prefixes = raw["labels"], raw["fallback"], raw["prefixes"]
     if (
         not isinstance(labels, dict)
@@ -178,16 +190,16 @@ def load_domains(path: Path = DEFAULT_DOMAINS) -> DomainMap:
     ):
         raise DomainError(f"{path.name}: 'labels' must map each domain:<name> label to a non-empty meaning")
     if not isinstance(fallback, str) or fallback not in labels:
-        raise DomainError(f"{path.name}: fallback {fallback!r} is not one of the labels")
+        raise DomainError(f"{path.name}: fallback {_show(fallback)} is not one of the labels")
     if not isinstance(prefixes, dict) or not prefixes:
         raise DomainError(f"{path.name}: 'prefixes' must be a non-empty mapping")
     problems = []
     for prefix, label in prefixes.items():
         shape = _prefix_problem(prefix) if isinstance(prefix, str) else "must be a string"
         if shape:
-            problems.append(f"{prefix!r}: {shape}")
+            problems.append(f"{_show(prefix)}: {shape}")
         if not isinstance(label, str) or label not in labels:
-            problems.append(f"{prefix!r}: {label!r} is not one of the labels")
+            problems.append(f"{_show(prefix)}: {_show(label)} is not one of the labels")
     if problems:
         raise DomainError(f"{path.name}: " + "; ".join(problems))
     return DomainMap(dict(labels), fallback, dict(prefixes))
