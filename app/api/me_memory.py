@@ -241,7 +241,7 @@ def list_notes(status: str | None = None, user: dict = Depends(current_user)) ->
 
 @router.post("/notes", status_code=201, response_model=NoteWritten)
 def create_note(body: NoteCreateRequest, user: dict = Depends(current_user)) -> dict[str, Any]:
-    """Save a Memory Note you confirmed outside a chat, for instance in a Claude Code or Codex session. `personal` is active at once; `organization` is suggested for everyone and is checked before anyone gets it: by Agnes within minutes under Brain autopilot (`checked_by` `agnes`), otherwise by a reviewer (`checked_by` `reviewer`). `client` and `client_session_id` record the session it came from."""
+    """Save a Memory Note you confirmed outside a chat, for instance in a Claude Code or Codex session. `personal` is active at once; `organization` is suggested for everyone and is checked before anyone gets it: automatically within minutes under Brain autopilot (`checked_by` `agnes`), otherwise by a reviewer (`checked_by` `reviewer`). `client` and `client_session_id` record the session it came from."""
     try:
         return write_personal_note(
             user=user,

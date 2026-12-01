@@ -124,7 +124,7 @@ def _next_step() -> str:
 
     if brain_decides_alone():
         return (
-            "went to the Brain: Agnes checks it within a few minutes and either adds it for everyone or turns it down, with nothing "
+            "went to the Brain: it is checked within a few minutes and either added for everyone or turned down, with nothing "
             "for the user to approve; do not say it is saved for them or waiting for a reviewer."
         )
     return "waits for a reviewer; do not say it is saved for them."

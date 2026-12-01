@@ -54,7 +54,7 @@ export function PromoteNoteDialog({
       title={agnesChecks ? 'Send to the Brain' : 'Suggest for everyone'}
       body={
         agnesChecks
-          ? 'Only the statement below goes to the Brain. Agnes checks it within a few minutes and either adds it for everyone or turns it down. The note leaves your notes once you send it.'
+          ? 'Only the statement below goes to the Brain. It is checked within a few minutes and either added for everyone or turned down. The note leaves your notes once you send it.'
           : leavesNotes
             ? "Only the statement below goes to your organization's reviewers. The note leaves your notes once you send it."
             : "Only the statement below goes to your organization's reviewers. Your note stays as it is, and you can withdraw the suggestion while it waits."

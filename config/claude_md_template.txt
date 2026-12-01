@@ -1019,7 +1019,7 @@ included. Nothing is saved until the person says so.
   the note's source and prints an undo command; repeat that line to the person.
 - A fact for the whole organization that the person stated ("our fiscal year
   starts in July") goes to `agnes memory notes suggest "<the fact>"` after the
-  same yes.{% if user_memory.autopilot %} Agnes checks it within a few minutes
+  same yes.{% if user_memory.autopilot %} It is checked within a few minutes
   and either adds it to the Brain for everyone or turns it down; nobody approves it. If it
   disagrees with what the Brain says now, the people behind each version are
   asked to pick. Say that, never that it is already saved or waits for a

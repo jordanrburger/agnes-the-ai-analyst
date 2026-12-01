@@ -19,7 +19,7 @@ By default the chat saves a note about you without asking. The line under the an
 
 The chat learns what you did with your next message, so it does not tell you later that an undone note is still saved.
 
-A note for everyone is never saved automatically: it waits for **Suggest for everyone** and a reviewer, or, with Brain autopilot, for Agnes's check (see below).
+A note for everyone is never saved automatically: it waits for **Suggest for everyone** and a reviewer, or, with Brain autopilot, for {{ brand }}'s check (see below).
 
 If you would rather decide on each note, choose **Ask before saving** on [Settings › My memory](/settings/memory); see [When the chat asks first](#when-the-chat-asks-first). To stop the chat remembering anything, choose **Don't remember** there.
 
@@ -46,7 +46,7 @@ Nothing is sent to reviewers until you press **Suggest for everyone**. A suggest
 
 Where your admin has turned on suggesting your own notes, **Suggest for everyone** first opens a short dialog with a version of the note written for everyone, without names or details about you. Edit it if you like, then press **Send for review**: only that statement goes to the reviewers. If no version could be drafted, the field is empty and you write one yourself.
 
-**When {{ brand }} keeps company memory up to date on its own** (Brain autopilot, see [Brain](/documentation/brain)), a fact for everyone does not wait for you. When you correct the chat or tell it something the whole company should know, it sends the fact to the Brain at once, and the line under the answer reads **Sent to the Brain. Agnes checks it within a few minutes and either adds it for everyone or turns it down.** There is nothing to choose and no reviewer. If the fact disagrees with what the Brain says now, nothing changes yet: the people behind each version are asked to pick. A note you suggest yourself with **Suggest for everyone** goes the same way, and its dialog offers **Send to the Brain**. Suggesting a note you already saved is still decided by a person.
+**When {{ brand }} keeps company memory up to date on its own** (Brain autopilot, see [Brain](/documentation/brain)), a fact for everyone does not wait for you. When you correct the chat or tell it something the whole company should know, it sends the fact to the Brain at once, and the line under the answer reads **Sent to the Brain. It is checked within a few minutes and either added for everyone or turned down.** There is nothing to choose and no reviewer. If the fact disagrees with what the Brain says now, nothing changes yet: the people behind each version are asked to pick. A note you suggest yourself with **Suggest for everyone** goes the same way, and its dialog offers **Send to the Brain**. Suggesting a note you already saved is still decided by a person.
 
 ## When the line asks you to check a note
 

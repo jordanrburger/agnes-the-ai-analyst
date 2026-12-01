@@ -148,7 +148,7 @@ export const outcomeCopy = (state: NoteState, note: UserNote, noUndo: boolean): 
       return replaces ? 'Undone. Your earlier note applies again.' : 'Removed.'
     case 'suggested':
       return autopilotOn()
-        ? 'Sent to the Brain. Agnes checks it within a few minutes and either adds it for everyone or turns it down.'
+        ? 'Sent to the Brain. It is checked within a few minutes and either added for everyone or turned down.'
         : 'Suggested for everyone. A reviewer decides whether everyone gets it.'
     case 'locked':
       return "Only the note's owner can change it."

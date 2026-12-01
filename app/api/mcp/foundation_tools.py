@@ -12576,7 +12576,7 @@ def register_foundation_tools(
         When the note waits for the user, they make the final choice on the line under your
         answer — **Save for me** or **Suggest for everyone**; the ``scope`` you pass only
         preselects one. When it is saved at once, the line reads **Remembered** with **Undo** and
-        **Edit**. Where Agnes decides on company knowledge by itself, a fact for everyone does not
+        **Edit**. Where company knowledge is decided automatically, a fact for everyone does not
         wait for the user: it goes straight to that check (``status`` ``suggested``) and the user has
         nothing to choose.
 
@@ -12603,7 +12603,7 @@ def register_foundation_tools(
         "Customer IDs use the CUST- prefix". Write it as a standalone statement that makes sense
         with no other context: a future reader sees only this sentence, not the conversation it came
         from. It is NOT visible immediately: it is checked before any conversation, including this
-        one, sees it, either by Agnes within a few minutes or by a reviewer, depending on the
+        one, sees it, either automatically within a few minutes or by a reviewer, depending on the
         instance. The result's ``message`` says which and what happens next; tell the user what it
         says, never that it is saved or known to everyone. Do NOT use it for session-specific details, one-off facts
         about the current task, or anything personal to this chat. Never call it to save something

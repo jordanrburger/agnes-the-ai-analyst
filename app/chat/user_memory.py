@@ -90,8 +90,8 @@ _ORGANIZATION_MESSAGE = (
 )
 
 AUTOPILOT_ORGANIZATION_MESSAGE = (
-    "Sent to the Brain; there is nothing for the user to choose or approve. Agnes checks it within a few minutes "
-    "and, when it is lasting company knowledge the user stated, adds it to the Brain for everyone who may see it; "
+    "Sent to the Brain; there is nothing for the user to choose or approve. It is checked within a few minutes "
+    "and, when it is lasting company knowledge the user stated, added to the Brain for everyone who may see it; "
     "otherwise it is not added. If it disagrees with what the Brain says now, nothing changes yet: the people "
     "behind each version are asked to pick one. Tell the user this in a sentence or two, and never say it is "
     "already saved, known to everyone, or waiting for a reviewer."
