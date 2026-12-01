@@ -374,23 +374,21 @@ class TestMarketplaceLifecycleTools:
         assert "/api/marketplace/curated/eng/reviewer/install" in post_urls[0]
         assert "/api/store/entities/ent_9/install" in post_urls[1]
 
-    @pytest.mark.parametrize("chat", [True, False])
-    def test_add_and_remove_tell_a_chat_caller_the_change_reaches_a_new_conversation(self, chat):
+    def test_add_and_remove_tell_a_chat_caller_the_change_reaches_a_new_conversation(self):
         from app.auth.jwt import create_access_token
 
         mod = _import_mod()
-        extra = {"scope": "chat", "chat_session_id": "chat-1"} if chat else None
-        token = create_access_token(user_id="u1", email="u1@example.com", extra_claims=extra)
-
-        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
-            tv.get.return_value = token
-            MC.return_value.__aenter__.return_value.post = AsyncMock(return_value=_mock_resp({}))
-            MC.return_value.__aenter__.return_value.delete = AsyncMock(return_value=_mock_resp({}))
-            added = _run(mod.marketplace_add("curated-eng/reviewer"))
-            removed = _run(mod.marketplace_remove("curated-eng/reviewer"))
-
-        for result in (added, removed):
-            assert ("/update-agnes-plugins" in result["next_step"]) is not chat
+        for chat in (True, False):
+            extra = {"scope": "chat", "chat_session_id": "chat-1"} if chat else None
+            token = create_access_token(user_id="u1", email="u1@example.com", extra_claims=extra)
+            with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+                tv.get.return_value = token
+                MC.return_value.__aenter__.return_value.post = AsyncMock(return_value=_mock_resp({}))
+                MC.return_value.__aenter__.return_value.delete = AsyncMock(return_value=_mock_resp({}))
+                added = _run(mod.marketplace_add("curated-eng/reviewer"))
+                removed = _run(mod.marketplace_remove("curated-eng/reviewer"))
+            for result in (added, removed):
+                assert ("/update-agnes-plugins" in result["next_step"]) is not chat
 
     def test_detail_with_a_wrong_id_names_the_accepted_forms(self):
         import httpx

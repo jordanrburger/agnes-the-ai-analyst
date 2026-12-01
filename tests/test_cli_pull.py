@@ -532,23 +532,12 @@ def test_data_commands_say_they_are_not_used_in_a_chat_sandbox(command, monkeypa
     assert "import-token" not in out
 
 
-@pytest.mark.parametrize(
-    "argv",
-    [
-        ["refresh-marketplace"],
-        ["refresh-marketplace", "--bootstrap"],
-        ["refresh-marketplace", "--check"],
-        ["update"],
-        ["onboard"],
-        ["global", "enable"],
-        ["auth", "import-token", "--token", "x.y.z"],
-    ],
-)
-def test_setup_commands_stop_in_a_chat_sandbox_before_any_network_or_subprocess(argv, monkeypatch):
+def test_setup_commands_stop_in_a_chat_sandbox_before_any_network_or_subprocess(monkeypatch):
     import subprocess
 
     import httpx
 
+    from cli.commands.marketplace import marketplace_app
     from cli.main import app
 
     def refuse(*_a, **_k):
@@ -560,26 +549,29 @@ def test_setup_commands_stop_in_a_chat_sandbox_before_any_network_or_subprocess(
     monkeypatch.setattr(subprocess, "Popen", refuse)
     monkeypatch.setattr(httpx.Client, "send", refuse)
     monkeypatch.setattr(httpx.AsyncClient, "send", refuse)
-    result = runner.invoke(app, argv)
-    assert result.exit_code == (1 if argv[0] == "auth" else 0), result.output
-    out = _clean(result.output)
-    assert "not used in a chat sandbox" in out
-    assert "/update-agnes-plugins" not in out and "--bootstrap" not in out
+    for argv, code in (
+        (["refresh-marketplace"], 0),
+        (["refresh-marketplace", "--bootstrap"], 0),
+        (["refresh-marketplace", "--check"], 0),
+        (["update"], 0),
+        (["onboard"], 0),
+        (["global", "enable"], 0),
+        (["auth", "import-token", "--token", "x.y.z"], 1),
+    ):
+        result = runner.invoke(app, argv)
+        assert result.exit_code == code, (argv, result.output)
+        out = _clean(result.output)
+        assert "not used in a chat sandbox" in out, argv
+        assert "/update-agnes-plugins" not in out and "--bootstrap" not in out, argv
 
-
-@pytest.mark.parametrize("sandbox", [True, False])
-def test_marketplace_add_and_remove_say_what_applies_the_change(sandbox, monkeypatch):
-    from cli.commands.marketplace import marketplace_app
-
-    if sandbox:
-        monkeypatch.setenv("AGNES_SESSION_ID", "chat-1")
-    else:
-        monkeypatch.delenv("AGNES_SESSION_ID", raising=False)
     with (
         patch("cli.commands.marketplace.api_post_json", return_value={}),
         patch("cli.commands.marketplace.api_delete", return_value=None),
     ):
-        for command in ("add", "remove"):
-            result = runner.invoke(marketplace_app, [command, "eng/reviewer"])
-            assert result.exit_code == 0, result.output
-            assert ("/update-agnes-plugins" in _clean(result.output)) is not sandbox
+        for sandbox in (True, False):
+            if not sandbox:
+                monkeypatch.delenv("AGNES_SESSION_ID")
+            for command in ("add", "remove"):
+                result = runner.invoke(marketplace_app, [command, "eng/reviewer"])
+                assert result.exit_code == 0, result.output
+                assert ("/update-agnes-plugins" in _clean(result.output)) is not sandbox
