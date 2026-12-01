@@ -105,9 +105,12 @@ def _conversation_agent(
 ) -> tuple[dict, dict]:
     if isinstance(user, PRINCIPAL_TYPES):
         raise HTTPException(status_code=403, detail=OWNER_CREDENTIAL_REQUIRED)
+    enabled = conversations_enabled()
     if agent_id_from_request(request) is not None:
+        if not enabled:
+            raise HTTPException(status_code=409, detail={"code": CONVERSATIONS_DISABLED_CODE})
         raise HTTPException(status_code=403, detail={"code": "agent_pat_not_allowed"})
-    home = None if conversations_enabled() else _home_or_disabled(user)
+    home = None if enabled else _home_or_disabled(user)
     agent = agents_repo().get_runnable_by_slug(user["id"], agent_id)
     if home is not None and (agent is None or str(agent["id"]) != home):
         raise HTTPException(status_code=409, detail={"code": CONVERSATIONS_DISABLED_CODE})

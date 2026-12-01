@@ -537,7 +537,7 @@ def test_a_home_made_outside_sign_in_is_pinned_and_listed_on_the_chats_page(tmp_
 
     app = SimpleNamespace(state=SimpleNamespace(chat_repo=chat_session_repo()))
     rows = build_chat_rows(app, users_repo().get_by_id("owner1"))
-    assert [row["id"] for row in rows] == [home.id]
+    assert [(row["id"], row["home"]) for row in rows] == [(home.id, True)]
 
 
 def test_cli_chat_reaches_the_home_with_agent_conversations_off(tmp_path, monkeypatch, pg_engine):
@@ -559,6 +559,11 @@ def test_cli_chat_reaches_the_home_with_agent_conversations_off(tmp_path, monkey
     assert named.status_code == 409 and named.json()["detail"]["code"] == "agent_conversations_disabled"
     rail = client.get("/api/v1/agent-conversations", headers=headers)
     assert rail.status_code == 409
+    from tests.db_pg.test_agent_run_transcript_pg import _mint_agent_pat
+
+    key = _mint_agent_pat("owner1", "owner@test.com", "ag-named")
+    keyed = client.get("/api/v1/agents/helper/conversation", headers=_auth(key))
+    assert keyed.status_code == 409 and keyed.json()["detail"]["code"] == "agent_conversations_disabled", keyed.text
 
 
 def _retired_chief_of_staff() -> str:
