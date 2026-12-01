@@ -29,7 +29,7 @@ from collections.abc import Callable
 from dataclasses import replace
 from typing import Any
 
-from src.ingest.chunking import chunk_text
+from src.ingest.chunking import chunks_as_stored
 from src.ingest.convert import docling_capability
 from src.ingest.document import SourceDocument, extract_document
 from src.ingest.pages import pdf_page_starts, source_kind, stored_source_name
@@ -100,8 +100,8 @@ def page_one_file(file_id: str, *, scan_ocr_never_used: bool = False) -> tuple[s
 
     repo = corpus_chunks_repo()
     stored = repo.list_chunk_pages(file_id)
-    fresh = chunk_text(extracted)
-    if [(c.ordinal, c.text) for c in fresh] != [(s["ordinal"], s["text"]) for s in stored]:
+    fresh = chunks_as_stored(extracted, [(s["ordinal"], s["text"]) for s in stored])
+    if fresh is None:
         return "changed", 0
     pages = {s["id"]: c.page for c, s in zip(fresh, stored) if s["page"] is None and c.page is not None}
     return "paged", repo.set_missing_pages(pages) if pages else 0

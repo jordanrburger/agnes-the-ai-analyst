@@ -1,0 +1,7 @@
+{
+  "apply": [
+    "0700_ensure_app_menu_sections",
+    "0709_artifact_prepared_numbers"
+  ],
+  "stamp": "0715_ontology_type_undo"
+}

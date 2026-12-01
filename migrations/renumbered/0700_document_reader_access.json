@@ -1,0 +1,15 @@
+{
+  "apply": [
+    "0700_clear_false_outside_marks",
+    "0701_app_menu_sections",
+    "0702_chunks_missing_embed_index",
+    "0703_corpus_chunk_embed_model",
+    "0704_schedule_tool_grants",
+    "0705_agent_app_append",
+    "0706_data_app_screenshots",
+    "0707_chat_message_copied_from",
+    "0708_drop_data_app_signals",
+    "0709_artifact_prepared_numbers"
+  ],
+  "stamp": "0710_document_reader_access"
+}

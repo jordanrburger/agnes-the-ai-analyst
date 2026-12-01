@@ -56,6 +56,8 @@ The flow offers:
 | Databricks | Live queries and materialized results, Unity Catalog |
 | SharePoint | Documents become Library collections, one per site, library or folder you pick. What to ask IT for, which folders to connect, the read model and the first crawl: [Admin guide: connecting SharePoint](/documentation/admin-sharepoint) |
 | Claude Enterprise | Per-person token usage and activity from the Claude Enterprise Analytics API, with a data package where each person sees only their own rows. Setup, the row rule and what the tables hold: [Admin guide: Claude Enterprise usage](/documentation/admin-claude-enterprise-usage) |
+| Google Drive | The Google Docs of one shared folder become documents in a Collection, kept current on a schedule. Setup, limits and what is synced: [Admin guide: Google Drive](/documentation/admin-google-drive) |
+| Confluence Cloud | Sync pages from one space with a service account or check access for each reader. See [Admin guide: Confluence Cloud](/documentation/admin-confluence). |
 | Jira | Real-time updates via webhooks. Site, account, project and refreshed fields in [Instance settings](/admin/server-config), API token and webhook secret in its Jira secrets card |
 | CSV and other files | No connector. Upload the file in the [Library](/library) (**Add**, **Upload files**) or from **CSV / files** in **Add data**. A CSV or Excel file becomes a table you can add to a data package |
 
@@ -1360,6 +1362,22 @@ does not always repeat itself: run the comparison once with the model that gave
 the stored answers to see that ceiling, then read a few of the disagreeing
 conversations before you route the task. Only `session_facets`
 can be compared.
+
+## Build the knowledge graph from a Collection
+
+The graph can be built from the documents of any Collection, not only from a
+SharePoint connection. Turn on **Extract facts from documents** and the knowledge
+graph in **Server configuration**, save an ontology, then run
+`agnes admin graph collection extract <collection-id>`. Only documents that are
+new or changed since the last run are read, a plain upload counts as a document,
+and the daily spend cap still applies. A Collection that a SharePoint connection
+feeds is refused: use `agnes admin sharepoint facts-extract` for it. The job runs in the extraction lane, so it stays queued unless a worker serves
+that lane: the `extraction-worker` service, or a worker with `extraction` in
+`AGNES_WORKER_LANES`. A worker split from the app has more requirements, listed in
+the multi-process section of the deployment guide. The command needs a
+full admin credential: the token a plain `agnes auth login` issues is refused. Use a
+full-surface personal access token, or run `agnes init --as-admin --server-url <url>`
+(add `--force` in a workspace that is already set up).
 
 ## Merge duplicate entities in the knowledge graph
 
