@@ -1140,6 +1140,7 @@ class ArtifactsService:
                 inherit_keywords=inherit_keywords,
                 publish_token=publish_token,
                 properties=properties,
+                summary_source=summary_source,
             )
 
         try:  # upload
@@ -2026,6 +2027,7 @@ class ArtifactsService:
         section_source_kind: str | None = None,
         check_row_cap: bool = True,
         data_reader: Any = None,
+        summary_source: str | None = None,
     ) -> dict:
         """Publish a new ``live`` version — Editors only (the owner, the
         ``manage`` level, an admin). Everyone else contributes a comment.
@@ -2178,6 +2180,7 @@ class ArtifactsService:
             queries=manifest,
             actions=sealed_actions,
             summary=checked["summary"],
+            summary_source=summary_source,
             keywords=keywords,
             inherit_keywords=keywords is None,
             rename_to=title.strip() if title is not None else None,

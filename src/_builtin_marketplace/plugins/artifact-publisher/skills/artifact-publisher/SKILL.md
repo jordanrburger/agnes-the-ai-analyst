@@ -81,6 +81,18 @@ artifact_edit(
   example "take version 30 and change the numbers"), edit it directly:
   `artifact_edit(id, base_version=<newest>, from_version=30, ops=[...])`
   publishes a new version built from version 30's page. No restore step.
+- When the person also wants a new title, summary or keywords, add one
+  `{"op": "set_meta", "title": "...", "summary": "...", "keywords": [...]}`
+  to the same `ops` (or send it alone; CLI `--title`, `--summary`,
+  `--keywords`): it lands in the same new version. Send only the fields
+  that change; the rest keep the newest version's values, also with
+  `from_version`. Keywords are a list, one word or phrase per item without
+  commas. `"summary": ""` clears the summary; `"keywords": []` (or `""`)
+  clears the keywords. Where automatic summaries are on, a cleared
+  summary may be written again later (with keywords, if the version has
+  none); keywords cleared while the summary is kept stay cleared. A title
+  cannot be
+  empty. Report the receipt's `metadata_changed` as part of its summary.
 - On any refusal (`companion_conflict`, `document_not_editable`,
   `text_not_found` you cannot resolve, `unsupported_op`) stop and tell the
   person what was refused. Never fall back to rewriting the whole page with

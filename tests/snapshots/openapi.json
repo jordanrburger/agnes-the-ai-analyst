@@ -70671,6 +70671,25 @@
             "title": "Markup Unchanged",
             "type": "boolean"
           },
+          "metadata_changed": {
+            "anyOf": [
+              {
+                "items": {
+                  "enum": [
+                    "title",
+                    "summary",
+                    "keywords"
+                  ],
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metadata Changed"
+          },
           "notice": {
             "title": "Notice",
             "type": "string"
@@ -71158,6 +71177,62 @@
                     "part"
                   ],
                   "title": "patch_part",
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "description": "Set the title, summary or keywords of the published version; a left-out field keeps the newest version's",
+                  "examples": [
+                    {
+                      "keywords": [
+                        "revenue",
+                        "emea"
+                      ],
+                      "op": "set_meta",
+                      "title": "Q3 revenue review"
+                    }
+                  ],
+                  "minProperties": 2,
+                  "properties": {
+                    "keywords": {
+                      "anyOf": [
+                        {
+                          "items": {
+                            "maxLength": 40,
+                            "pattern": "^(?:[^,\\u0000\\uD800-\\uDFFF]|[\\uD800-\\uDBFF][\\uDC00-\\uDFFF])*$",
+                            "type": "string"
+                          },
+                          "maxItems": 20,
+                          "type": "array"
+                        },
+                        {
+                          "maxLength": 0,
+                          "type": "string"
+                        }
+                      ],
+                      "description": "The new keywords as a list, each without commas; an empty list or empty string clears them"
+                    },
+                    "op": {
+                      "const": "set_meta"
+                    },
+                    "summary": {
+                      "description": "The new summary; an empty string clears it",
+                      "maxLength": 2000,
+                      "pattern": "^(?:[^\\u0000\\uD800-\\uDFFF]|[\\uD800-\\uDBFF][\\uDC00-\\uDFFF])*$",
+                      "type": "string"
+                    },
+                    "title": {
+                      "description": "The new title; it cannot be empty",
+                      "maxLength": 500,
+                      "minLength": 1,
+                      "pattern": "^(?=[\\s\\S]*\\S)(?:[^\\u0000\\uD800-\\uDFFF]|[\\uD800-\\uDBFF][\\uDC00-\\uDFFF])*$",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "op"
+                  ],
+                  "title": "set_meta",
                   "type": "object"
                 }
               ]
@@ -86087,10 +86162,6 @@
             "title": "Macos App Download",
             "type": "boolean"
           },
-          "mcp_connector_ui": {
-            "title": "Mcp Connector Ui",
-            "type": "boolean"
-          },
           "news_intro_html": {
             "title": "News Intro Html",
             "type": "string"
@@ -86132,7 +86203,6 @@
           "agents",
           "example_prompts",
           "setup_script",
-          "mcp_connector_ui",
           "cli_profile_name",
           "macos_app_download",
           "macos_app_connect_url"
@@ -251915,7 +251985,7 @@
     },
     "/api/artifacts/{artifact_id}/edits": {
       "post": {
-        "description": "Apply edit operations to one version of an HTML artifact and publish the result as the new version.\n\nEditor access or an agent content grant. `ops` holds the operations, each typed in the schema; on a\nsingle HTML page the only one is `{\"op\": \"replace_text\", \"old\": ..., \"new\": ...}` or `{\"op\": \"replace_text\", \"span\": ..., \"new\": ...}` with a\nspan id from `GET .../versions/{n}/outline`. `old` is text exactly as a reader sees it and must match once\ninside one text node; text in scripts, styles, comments, attributes, the page title, form fields, templates\nand SVG is never changed, and every byte outside the matched text stays as it was. `from_version` (default\n`base_version`) is the version whose page is edited; `base_version` must be the newest version\n(`409 base_not_head`). A Markdown companion is patched the same way or the edit is refused with\n`409 companion_conflict`. Every success answers with a server receipt: the hashes of the page and the\ncompanion before and after, whether markup stayed byte for byte, the number of text changes and, when the\nhead is pinned elsewhere, the version readers still see. Retrying with the same `idempotency_key` returns\nthe first receipt; the same key with a different request answers `409 idempotency_conflict`. An unknown\noperation answers `422 unsupported_op` listing the supported ones; an operation with a missing or unknown\nfield answers `422 invalid_edit` with that operation's `required_fields`, `optional_fields` and one valid\n`example`. The receipt's `summary` is one sentence ready to quote and its `notice` names the render step\n(`POST /api/render-jobs`), because how the page looks is not checked. Answers\n`404 artifact_content_and_design_separation_disabled` while the switch is off.\n\nOn a composed version the operations also include `set_text {block_id, text}`, `insert_block {html, after?,\nbefore?}`, `delete_block {block_id}`, `set_block {block_id, html}`, `set_data {dataset, json_pointer, value}`,\n`put_data {dataset, json}` (`json: null` removes the dataset) and `patch_part {part: design|behaviour, old,\nnew}`; they apply in order. `take {design?: N, behaviour?: N}` copies those parts from version N first and is\nrefused with `422 take_incompatible` when they refer to blocks, datasets or components the content lacks.\nThe composed receipt adds `design_unchanged`, `behaviour_unchanged`, `structure_unchanged`, `data_changed`\nand per-part hashes. A locked look answers `409 look_locked` when the design or behaviour part would change.\n\n`to` is `version` (default, the behaviour above) or `working_copy`: the edit then lands in the caller's private\nworking copy of this artifact, started from the newest version on the first edit, and nothing is published;\nreaders keep seeing the version they see now. It needs manage access (`403 insufficient_level` otherwise) and\ndoes not wait for a publish in flight. The answer is `{artifact_id, target: \"working_copy\",\nworking_copy_revision, base_version, head_version, head_pinned, readers_see_version, replayed, receipt}` with no\n`published_version`; the receipt's `summary` is one plain sentence ready to quote.\n`base_version` must be the version the working copy started from (`409 base_not_head` otherwise); `take` and\n`from_version` do not apply. Publish the copy with `POST .../working-copy/publish`. On a Markdown artifact the copy is the\nEditor's web-editor draft (needs `artifact_web_editor`) and only `replace_text` with `old` applies, the text on one\nline outside code, links and math (`409 text_not_found`, `409 text_ambiguous`). Needs the working-copy\nswitch (`404 artifact_agnes_panel_disabled` while it is off).",
+        "description": "Apply edit operations to one version of an HTML artifact and publish the result as the new version.\n\nEditor access or an agent content grant. `ops` holds the operations, each typed in the schema; on a\nsingle HTML page the only one is `{\"op\": \"replace_text\", \"old\": ..., \"new\": ...}` or `{\"op\": \"replace_text\", \"span\": ..., \"new\": ...}` with a\nspan id from `GET .../versions/{n}/outline`. `old` is text exactly as a reader sees it and must match once\ninside one text node; text in scripts, styles, comments, attributes, the page title, form fields, templates\nand SVG is never changed, and every byte outside the matched text stays as it was. `from_version` (default\n`base_version`) is the version whose page is edited; `base_version` must be the newest version\n(`409 base_not_head`). A Markdown companion is patched the same way or the edit is refused with\n`409 companion_conflict`. Every success answers with a server receipt: the hashes of the page and the\ncompanion before and after, whether markup stayed byte for byte, the number of text changes and, when the\nhead is pinned elsewhere, the version readers still see. Retrying with the same `idempotency_key` returns\nthe first receipt; the same key with a different request answers `409 idempotency_conflict`. An unknown\noperation answers `422 unsupported_op` listing the supported ones; an operation with a missing or unknown\nfield answers `422 invalid_edit` with that operation's `required_fields`, `optional_fields` and one valid\n`example`. The receipt's `summary` is one sentence ready to quote and its `notice` names the render step\n(`POST /api/render-jobs`), because how the page looks is not checked. Answers\n`404 artifact_content_and_design_separation_disabled` while the switch is off.\n\n`{\"op\": \"set_meta\", \"title\"?, \"summary\"?, \"keywords\"?}` (at most one per edit, on single HTML and composed\nversions) changes the published version's title, summary or keywords in the same new version as the other\noperations, or alone. The values not sent are the newest version's, never `from_version`'s; an empty\n`summary` or `keywords` clears it and an empty `title` answers `422 invalid_edit`. It never changes access,\ndata, mode or design. Sending a title needs Editor access. The receipt's `metadata_changed` lists the fields\nthat differ from the newest version. `to: working_copy` refuses it with `422 invalid_edit`.\n\nOn a composed version the operations also include `set_text {block_id, text}`, `insert_block {html, after?,\nbefore?}`, `delete_block {block_id}`, `set_block {block_id, html}`, `set_data {dataset, json_pointer, value}`,\n`put_data {dataset, json}` (`json: null` removes the dataset) and `patch_part {part: design|behaviour, old,\nnew}`; they apply in order. `take {design?: N, behaviour?: N}` copies those parts from version N first and is\nrefused with `422 take_incompatible` when they refer to blocks, datasets or components the content lacks.\nThe composed receipt adds `design_unchanged`, `behaviour_unchanged`, `structure_unchanged`, `data_changed`\nand per-part hashes. A locked look answers `409 look_locked` when the design or behaviour part would change.\n\n`to` is `version` (default, the behaviour above) or `working_copy`: the edit then lands in the caller's private\nworking copy of this artifact, started from the newest version on the first edit, and nothing is published;\nreaders keep seeing the version they see now. It needs manage access (`403 insufficient_level` otherwise) and\ndoes not wait for a publish in flight. The answer is `{artifact_id, target: \"working_copy\",\nworking_copy_revision, base_version, head_version, head_pinned, readers_see_version, replayed, receipt}` with no\n`published_version`; the receipt's `summary` is one plain sentence ready to quote.\n`base_version` must be the version the working copy started from (`409 base_not_head` otherwise); `take` and\n`from_version` do not apply. Publish the copy with `POST .../working-copy/publish`. On a Markdown artifact the copy is the\nEditor's web-editor draft (needs `artifact_web_editor`) and only `replace_text` with `old` applies, the text on one\nline outside code, links and math (`409 text_not_found`, `409 text_ambiguous`). Needs the working-copy\nswitch (`404 artifact_agnes_panel_disabled` while it is off).",
         "operationId": "create_edit_api_artifacts__artifact_id__edits_post",
         "parameters": [
           {
@@ -279680,7 +279750,7 @@
     },
     "/api/home": {
       "get": {
-        "description": "What the `/home` page shows the caller: whether they finished setup,\nthe agents the setup prompt can target, example prompts built from the\ndata they can query, the setup script for Claude Code, and the operator's\noverview and news intro as sanitized HTML, and what the connect and CLI\nsetup needs: whether the MCP connector is offered, the CLI profile name\nfor a second instance, and whether the macOS app is offered with its\nsign-in link.",
+        "description": "What the `/home` page shows the caller: whether they finished setup,\nthe agents the setup prompt can target, example prompts built from the\ndata they can query, the setup script for Claude Code, and the operator's\noverview and news intro as sanitized HTML, and what the connect and CLI\nsetup needs: the CLI profile name for a second instance, and whether the\nmacOS app is offered with its sign-in link.",
         "operationId": "get_home_api_home_get",
         "parameters": [
           {
@@ -347867,7 +347937,7 @@
     },
     "/me/ai-connector": {
       "get": {
-        "description": "AI Connector \u2014 consolidated into /home#connect.\n\nRedirects there unconditionally (302, not 301: a permanent redirect is\ncached by the browser forever, so it would be very hard to walk back if\nthe consolidation is revisited).\n\nChecked first (#1024): with the MCP connector UI hidden\n(``mcp.connector_ui_enabled: false`` \u2014 a VPN/intranet-only instance whose\ncloud-side MCP clients can never reach the endpoint), this whole page IS\nthe surface being hidden, so it bounces home instead.",
+        "description": "AI Connector \u2014 consolidated into /home#connect.\n\nRedirects there unconditionally (302, not 301: a permanent redirect is\ncached by the browser forever, so it would be very hard to walk back if\nthe consolidation is revisited).",
         "operationId": "me_ai_connector_page_me_ai_connector_get",
         "parameters": [
           {

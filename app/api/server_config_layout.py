@@ -4215,13 +4215,13 @@ FIELDS: dict[str, _Field] = {
         "way.",
     },
     "mcp.connector_ui_enabled": {
-        "label": "Show MCP connector pages",
+        "label": "Show cloud AI tool connectors",
         "area": "integrations",
         "group": "MCP access",
         "tier": "advanced",
-        "help": "Shows the pages where people connect AI tools via MCP. On by default. "
-        "Turn off if your instance is intranet-only and cloud tools cannot "
-        "reach it.",
+        "help": "Shows setup for Claude (claude.ai, Claude desktop) and ChatGPT, which "
+        "connect from their vendor's cloud. On by default. Turn off if your instance "
+        "is intranet-only; Claude Code, Cursor, VS Code and Codex setups stay.",
     },
     "features.mcp_edge_identity": {
         "label": "Trust an edge proxy's identity",
