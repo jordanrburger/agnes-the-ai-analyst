@@ -2622,3 +2622,57 @@ class TestAbsences:
         ):
             refused = client.get("/api/directory/people", params=bad, headers=viewer)
             assert refused.status_code == 422 and refused.json()["detail"]["error"] == "away_range_invalid"
+
+    def test_several_highlights_light_up_together_and_count_each_person_once(self, tmp_path, monkeypatch, pg_engine):
+        client, admin_token = _client(tmp_path, monkeypatch, pg_engine)
+        _seed_directory(client, admin_token)
+        day = self._day
+        r = client.put(
+            self.URL,
+            json={
+                "rows": [
+                    {"email": "admin@test.com", "start_date": day(-1), "end_date": day(1)},
+                    {"email": "petra@test.com", "start_date": day(-1), "end_date": day(1)},
+                ]
+            },
+            headers=_auth(admin_token),
+        )
+        assert r.status_code == 200, r.text
+        analyst = _auth(create_access_token("analyst1", "analyst@test.com"))
+        lines = client.get(
+            "/api/directory/reporting-lines",
+            params=[("depth", 2), ("highlight", "away"), ("highlight", "leads")],
+            headers=analyst,
+        ).json()
+        nodes = {n["email"]: n for n in lines["nodes"]}
+        assert lines["highlight_total"] == 2
+        assert nodes["admin@test.com"]["highlight_lenses"] == ["leads", "away"]
+        assert nodes["admin@test.com"]["highlight_below"] == 1
+        assert nodes["petra@test.com"]["highlight_lenses"] == ["away"]
+        assert nodes["analyst@test.com"]["highlight_lenses"] == [] and not nodes["analyst@test.com"]["highlight_match"]
+        mixed = client.get(
+            "/api/directory/reporting-lines", params=[("highlight", "my_unit"), ("highlight", "leads")], headers=analyst
+        )
+        assert (
+            mixed.status_code == 422 and mixed.json()["detail"]["error"] == "reporting_lines_highlight_not_combinable"
+        )
+        refused = client.get(
+            "/api/directory/reporting-lines",
+            params=[("highlight", "leads"), ("highlight", "needs_fixing")],
+            headers=analyst,
+        )
+        assert refused.status_code == 403
+        listed = client.get(
+            "/api/directory/people", params=[("view", "away"), ("view", "leads")], headers=analyst
+        ).json()
+        assert {row["key"]: row["matched_views"] for row in listed["data"]} == {
+            "admin@test.com": ["leads", "away"],
+            "petra@test.com": ["away"],
+        }
+        assert listed["total"] == 2
+        plain = client.get("/api/directory/people", headers=analyst).json()
+        assert all(row["matched_views"] == [] for row in plain["data"])
+        everyone = client.get(
+            "/api/directory/people", params=[("view", "everyone"), ("view", "leads")], headers=analyst
+        )
+        assert everyone.status_code == 422 and everyone.json()["detail"]["error"] == "people_view_not_combinable"

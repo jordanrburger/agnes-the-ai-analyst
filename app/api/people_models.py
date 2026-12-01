@@ -243,6 +243,10 @@ class PeopleSearchRow(BaseModel):
         default=None,
         description="With `view=operations`, how many agent questions were addressed to them in the last 7 days.",
     )
+    matched_views: list[Literal["leads", "agents", "operations", "coverage", "away"]] = Field(
+        default_factory=list,
+        description="The views asked for in `view` that this row matches, in a fixed order; empty with `everyone` or `my_unit`.",
+    )
     coverage_reason: Literal["agent_no_backup", "owner_deactivated", "no_backup", "only_holder"] | None = Field(
         default=None, description="With `view=coverage`, the gap; see `coverage_reason` of the reporting lines."
     )
@@ -368,6 +372,12 @@ class ReportingLinesNode(BaseModel):
     highlight_below: int = Field(
         default=0,
         description="With `highlight` or `unit`, how many matching nodes sit below this one at any depth, whether or not this answer includes them; 0 without either.",
+    )
+    highlight_lenses: list[
+        Literal["my_unit", "leads", "agents", "operations", "coverage", "access_group", "away", "needs_fixing"]
+    ] = Field(
+        default_factory=list,
+        description="The highlights asked for in `highlight` that this node matches, in a fixed order; empty when it matches none.",
     )
     fix_reason: (
         Literal[

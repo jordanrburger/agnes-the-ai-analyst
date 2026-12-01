@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import date
+from collections.abc import Sequence
 from typing import Any
 
 from src.directory.absences import ABSENCES_SHOWN_MAX, absences_between, away_by_email
@@ -118,11 +119,18 @@ def _needs(rows: list[dict[str, Any]], caller_id: str) -> None:
             r["agent"]["needs"] = "you" if r["_owner_id"] == caller_id else "owner"
 
 
+VIEW_ORDER = ("leads", "agents", "operations", "coverage", "away")
+
+
+class ViewNotCombinable(ValueError):
+    pass
+
+
 def search(
     user: dict[str, Any],
     *,
     q: str,
-    view: str,
+    views: Sequence[str] = ("everyone",),
     unit: list[str] | None,
     include_agents: bool,
     limit: int,
@@ -131,6 +139,11 @@ def search(
     admin: bool = False,
     away_range: tuple[date, date] | None = None,
 ) -> dict[str, Any]:
+    lit = [v for v in VIEW_ORDER if v in views]
+    plain = [v for v in dict.fromkeys(views) if v not in VIEW_ORDER]
+    if plain and len(plain) + len(lit) > 1:
+        raise ViewNotCombinable("everyone and my_unit do not combine with other views")
+    view = plain[0] if plain else ""
     caller_id = str(user.get("id") or "")
     caller_email = normalize_email(user.get("email"))
     directory = directory_repo()
@@ -300,10 +313,10 @@ def search(
         from src.people.coverage import gaps_for, window_start
 
         operations = agent_questions_repo().received_since(window_start())["by_user"]
-        if view == "coverage":
+        if "coverage" in lit:
             gaps = gaps_for(caller_id, admin=admin, agents_visible=agents_visible)
     for r in people:
-        if view == "operations" and operations.get(r["user_id"] or ""):
+        if "operations" in lit and operations.get(r["user_id"] or ""):
             r["operations_count"] = operations[r["user_id"]]
         if gaps is not None and r["user_id"] in gaps.people:
             r["coverage_reason"], r["coverage_detail"] = gaps.people[r["user_id"]][0]
@@ -332,16 +345,19 @@ def search(
         "coverage": len(covered) if gaps is not None else None,
         "away": len(away_now),
     }
-    if view == "agents":
-        matched = agent_rows
-    elif view == "operations":
-        matched = [r for r in people if "operations_count" in r]
-    elif view == "coverage":
-        matched = covered
-    elif view == "away":
-        matched = away_now
-    elif view == "leads":
-        matched = [r for r in people if r["_lead"]]
+    if lit:
+        of_view = {
+            "leads": {id(r) for r in people if r["_lead"]},
+            "agents": {id(r) for r in agent_rows},
+            "operations": {id(r) for r in people if "operations_count" in r},
+            "coverage": {id(r) for r in covered},
+            "away": {id(r) for r in away_now},
+        }
+        matched = []
+        for r in found:
+            r["matched_views"] = [v for v in lit if id(r) in of_view[v]]
+            if r["matched_views"]:
+                matched.append(r)
     elif view == "my_unit" and not own_scopes:
         matched = []
     else:
@@ -349,9 +365,10 @@ def search(
         if own_scopes:
             matched = [r for r in matched if _in_scope(r, own_scopes)]
     asked = " ".join(wanted)
+    by_questions = lit == ["operations"]
     matched.sort(
         key=lambda r: (
-            -r.get("operations_count", 0),
+            -r.get("operations_count", 0) if by_questions else 0,
             _named(r, asked),
             _tier(r),
             fold(r["name"] or r["email"] or r["key"]),
