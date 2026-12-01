@@ -127,7 +127,7 @@ user sees there, and when to send them.
   message, an unread dot until it is opened, and a separate mark when it
   needs them; the ⋯ menu or a right-click holds Mark as unread, Rename and
   Delete, **+** asks only for a name, and a magnifier opens search.
-- `/agents/build` — the agent builder: create a named, scoped agent over the
+- `/agents/build` — the agent builder (where the instance still has it): create a named, scoped agent over the
   user's own stack — identity, knowledge, capabilities, surfaces,
   schedules, boundaries. The model and other boundaries are admin-set
   (shown read-only); issuing a PAT for calling the agent as an API happens
@@ -137,9 +137,17 @@ user sees there, and when to send them.
   the phone number that reaches it, this month's usage) and *Instructions
   from artifact* (follow an artifact's latest version instead of the typed
   prompt; lists the artifact's Editors).
+- Where the instance retired the agent builder there is no builder or
+  settings page: `/agents/build` and `/agents/settings` open the agent's
+  chat (`/agents?open=<agent id>`). **+** on `/agents` creates a *New
+  agent* at once that asks for its job and names itself after it. The
+  agent's side panel sets it up (name, what it's for, instructions, what it
+  works with, schedules, where you reach it, Admin tools), and everything
+  else is changed by asking the agent in its chat. There is no *Save as
+  template*.
 - `/agents/schedules` — an old address that now opens `/agents`; there is
-  no separate schedules page. Editing and deleting schedules stays in the
-  builder.
+  no separate schedules page. Schedules are added and edited in the
+  agent's side panel (or in the builder where it still exists).
 - `/home` — the landing hub. For a user whose workspace is not set up yet
   it walks through the install; once onboarded it is a shortcut hub.
 - `/artifacts` — every Artifact (self-contained HTML/Markdown

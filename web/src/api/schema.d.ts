@@ -36185,7 +36185,7 @@ export interface components {
                 };
             } | null;
             connections?: string[] | null;
-            created_via?: "builder" | null;
+            created_via?: ("builder" | "agents_plus") | null;
             description?: string | null;
             graph_mode?: string | null;
             greeting?: string | null;

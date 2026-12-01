@@ -1,4 +1,5 @@
 import type { ApiClient } from './api/client'
+import { builderRetiredIn } from './features/agents-list/retired'
 import { dropGateAnswer, readArtifactForGate } from './artifactOpen'
 import {
   type Bootstrap,
@@ -420,18 +421,34 @@ export function offFor(
   return named ? { ...off, ...named[1] } : off
 }
 
+export function retiredBuilderTarget(search: URLSearchParams): string {
+  if (search.get('open')) {
+    const kept = new URLSearchParams()
+    for (const key of ['open', 'schedule'])
+      if (search.get(key)) kept.set(key, search.get(key) ?? '')
+    return `/agents?${kept.toString()}`
+  }
+  return '/agents'
+}
+
 export function clientRedirect(
   bootstrap: Bootstrap,
   entry: RouteEntry,
   search: URLSearchParams,
   pathname: string,
 ): string | null {
+  const retired = builderRetiredIn(bootstrap.switches)
   if (entry.redirect === 'agents_builder') {
+    if (retired) {
+      if (search.get('open') && search.get('section')) return retiredBuilderTarget(search)
+      return search.get('new') || search.get('template') ? '/agents' : null
+    }
     const opens =
       (search.get('open') && search.get('section')) ||
       AGENTS_BUILDER_KEYS.some((key) => search.get(key))
     return opens ? `/agents/build?${search.toString()}` : null
   }
+  if (entry.redirect === 'agent_builder' && retired) return retiredBuilderTarget(search)
   if (entry.redirect === 'library_named') {
     return libraryMoves(bootstrap, search) ? `${pathname}?${search.toString()}` : null
   }

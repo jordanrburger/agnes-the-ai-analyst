@@ -75,6 +75,7 @@ CATALOG: dict[str, RowInfo] = {
         agent_notify_sweep="Agent notifications",
         agent_task_sweep="Agent tasks",
         personal_agent_sweep="Personal agent sweep",
+        new_agent_cleanup="Unused new agents cleanup",
         workflow_sweep="Workflow schedules and checks",
         workflow_event_deliveries="Workflow event deliveries",
         monitoring_sweep="Monitoring sweep",

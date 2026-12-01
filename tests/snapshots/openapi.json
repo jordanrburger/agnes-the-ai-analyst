@@ -52575,7 +52575,10 @@
           "created_via": {
             "anyOf": [
               {
-                "const": "builder",
+                "enum": [
+                  "builder",
+                  "agents_plus"
+                ],
                 "type": "string"
               },
               {
