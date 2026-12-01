@@ -267,7 +267,9 @@ connect two SharePoint folders) and share each with its own team's group.
 
 **Everyone can read it.** One collection, shared with *Everyone*.
 
-**One extra group needs one document.** Share that file from its page.
+**One extra group needs one document.** Share that file from its page. The
+recipients can find it in the Library and in search. To let them browse the
+rest of the collection, share the collection with them too.
 
 **Let SharePoint decide.** The admin connects the SharePoint folders and
 switches the read model to *Document*. Each collection is shared with

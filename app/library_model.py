@@ -733,7 +733,7 @@ def _access_block(row: dict, auth: AuthContext, *, wire_kind: str) -> dict:
     from app.auth_context import CREDENTIAL_AGENT_PAT
 
     member = bool(row.get("stack_state") == "in_stack")
-    dispatch = LIBRARY_DISPATCH.get(wire_kind)
+    dispatch = None if row.get("standalone_file") else LIBRARY_DISPATCH.get(wire_kind)
     # A row's own `requirement` field defaults to "optional" even for kinds
     # with no admin-set tier at all (files, skills, agent templates) — so
     # "required" always means a real admin mandate, but "optional" alone
@@ -1434,6 +1434,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
         build_artefact_access_context,
         collection_visibility,
     )
+    from app.services.corpus_file_access import standalone_file_grants
     from app.services.semantic_layer_list import glossary_count_label as _glossary_count_label
     from app.services.semantic_layer_list import glossary_terms_count as _glossary_terms_count
     from app.web.library_index import (
@@ -1856,6 +1857,29 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
             items.append(row)
     except Exception as e:
         _lost("files and collections", e)
+
+    if _facts_scope is not None:
+        try:
+            listed_collections = {row["id"] for row in items}
+            for col, file in standalone_file_grants(_facts_scope, listed_collections):
+                owner_id = col.get("created_by") or ""
+                row = _library_child_row(
+                    file,
+                    col=col,
+                    origin=library_origin(col),
+                    ownership="shared_with_me",
+                    owner_label=owner_name.get(owner_id, "Someone"),
+                    owner_key=owner_id,
+                    visibility=file_visibility(file["id"]),
+                    stack_state="available",
+                    stack_title="",
+                    stack_pill="",
+                )
+                row.update(standalone_file=True, parent_id="", shareable=False, share_type=None)
+                turn_marks.note_files([file["id"]])
+                items.append(row)
+        except Exception as e:
+            _lost("files and collections", e)
 
     # ── Store entities the caller may see: SKILLS and PLUGINS ─────────────
     # The Library is the single source of truth for what a user can reach, so it
@@ -2956,7 +2980,11 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
         c["access"] = _access_block(c, auth, wire_kind=_wk)
         c["key"] = f"{_wk}:{c['id']}"
         _dispatch = LIBRARY_DISPATCH.get(_wk)
-        c["backing"] = {"service": _dispatch["service"] if _dispatch else None, "type": _wk}
+        c["backing"] = (
+            {"service": "collections", "type": "corpus_file"}
+            if c.get("standalone_file")
+            else {"service": _dispatch["service"] if _dispatch else None, "type": _wk}
+        )
         c["detail_path"] = c["href"]
         c["_wire_kind"] = _wk
 

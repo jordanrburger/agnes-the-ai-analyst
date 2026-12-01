@@ -343,6 +343,7 @@ class ReadScope:
     extra_corpora: frozenset[str] = frozenset()
     anchors: SourceAnchorGate | None = None
     managing: bool = False
+    direct_search_files: tuple[tuple[str, str], ...] = ()
 
     @property
     def sp_active(self) -> bool:
@@ -831,16 +832,19 @@ class ReadScope:
     def readable_files(self, alias: str) -> Sql:
         collection = self._collection_clause("rs_i.corpus_id")
         if self.sp_active:
-            return self._sharepoint_rows("corpus_files", "id", alias, [collection])
-        if collection.text == "TRUE":
-            return Sql(f"(SELECT * FROM corpus_files) AS {alias}")
-        return Sql(f"(SELECT * FROM corpus_files rs_i WHERE {collection.text}) AS {alias}", dict(collection.params))
+            rows = self._sharepoint_rows("corpus_files", "id", alias, [collection])
+        elif collection.text == "TRUE":
+            rows = Sql(f"(SELECT * FROM corpus_files) AS {alias}")
+        else:
+            rows = Sql(f"(SELECT * FROM corpus_files rs_i WHERE {collection.text}) AS {alias}", dict(collection.params))
+        return self._include_direct_search_files(rows, "corpus_files", "id", alias)
 
     def readable_chunks(self, alias: str) -> Sql:
         collection = self._collection_clause("rs_i.corpus_id")
         withheld = self._text_withheld_clause("rs_i.corpus_id")
         if self.sp_active:
-            return self._sharepoint_rows("corpus_chunks", "file_id", alias, [collection, withheld])
+            rows = self._sharepoint_rows("corpus_chunks", "file_id", alias, [collection, withheld])
+            return self._include_direct_search_files(rows, "corpus_chunks", "file_id", alias)
         return self.chunks_in_readable_collections(alias)
 
     def chunks_in_readable_collections(self, alias: str) -> Sql:
@@ -848,8 +852,23 @@ class ReadScope:
         withheld = self._text_withheld_clause("rs_i.corpus_id")
         where = _and(collection.text, withheld.text)
         if where == "TRUE":
-            return Sql(f"(SELECT * FROM corpus_chunks) AS {alias}")
-        return Sql(f"(SELECT * FROM corpus_chunks rs_i WHERE {where}) AS {alias}", merge_params(collection, withheld))
+            rows = Sql(f"(SELECT * FROM corpus_chunks) AS {alias}")
+        else:
+            rows = Sql(
+                f"(SELECT * FROM corpus_chunks rs_i WHERE {where}) AS {alias}", merge_params(collection, withheld)
+            )
+        return self._include_direct_search_files(rows, "corpus_chunks", "file_id", alias)
+
+    def _include_direct_search_files(self, rows: Sql, table: str, file_column: str, alias: str) -> Sql:
+        if not self.direct_search_files:
+            return rows
+        files, corpora = zip(*self.direct_search_files, strict=True)
+        return Sql(
+            f"(SELECT * FROM {rows.text} UNION ALL SELECT rs_d.* FROM {table} rs_d "
+            f"JOIN unnest(CAST(:rs_direct_files AS text[]), CAST(:rs_direct_corpora AS text[])) AS rs_g(file_id, corpus_id) "
+            f"ON rs_d.{file_column} = rs_g.file_id AND rs_d.corpus_id = rs_g.corpus_id) AS {alias}",
+            {**rows.params, "rs_direct_files": list(files), "rs_direct_corpora": list(corpora)},
+        )
 
     def _text_withheld_clause(self, column: str) -> Sql:
         withheld = self.text_withheld_collections

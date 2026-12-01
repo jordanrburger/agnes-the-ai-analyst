@@ -803,7 +803,7 @@ def _lexical_shortlist_ids(chunks: list[dict[str, Any]], query: str, *, limit: i
 
 def reaches_collections(scope: RetrievalScope) -> bool:
     readable = scope.accessible_collection_ids
-    return readable is None or bool(readable)
+    return readable is None or bool(readable or scope.direct_search_files)
 
 
 _LOOKUP_MIN_WORDS = 5
