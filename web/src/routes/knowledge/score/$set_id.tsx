@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { knowledgeNav } from '../../../features/knowledge/KnowledgeNav'
 import { useRun, useSet, type SetDetail } from '../../../features/brain-score/api'
 import { AttemptPanel } from '../../../features/brain-score/AttemptPanel'
+import { QuestionPanel } from '../../../features/brain-score/QuestionPanel'
 import { runSection } from '../../../features/brain-score/RunGrid'
 import { RunsPanel } from '../../../features/brain-score/RunsPanel'
 import { validateSetSearch, type SetSearch } from '../../../features/brain-score/search'
@@ -136,6 +137,16 @@ function BrainScoreSetRoute() {
               attemptId={search.attempt}
               onClose={() => open({})}
               onEditQuestion={(question) => open({ question })}
+            />
+          )}
+          {search.question && (
+            <QuestionPanel
+              api={api}
+              bootstrap={bootstrap}
+              set={set}
+              questionId={search.question}
+              onClose={() => open({})}
+              onSaved={(question) => open({ question })}
             />
           )}
           {search.runs && (

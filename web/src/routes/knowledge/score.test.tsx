@@ -156,6 +156,19 @@ beforeEach(() => {
     if (url.pathname === '/api/admin/brain-score/summary') return json(null)
     if (url.pathname === '/api/admin/brain-score/sets/s1') return json(world.set)
     if (url.pathname === '/api/admin/brain-score/runs/r1') return json(world.run)
+    if (url.pathname === '/api/admin/brain-score/sets/s1/questions' && asked.method === 'POST')
+      return json(
+        {
+          detail: [
+            {
+              loc: ['body', 'expected_text'],
+              msg: 'Say what the answer is, or that it should refuse.',
+              type: 'no_checkable_claim',
+            },
+          ],
+        },
+        422,
+      )
     const attempt = url.pathname.match(/^\/api\/admin\/brain-score\/attempts\/([^/]+)$/)
     if (attempt) {
       if (world.hold) await world.hold
@@ -232,5 +245,24 @@ describe('Brain Score set page', () => {
     ).toBeInTheDocument()
     expect(within(panel).queryByText(/412,000/)).toBeNull()
     expect(within(panel).queryByRole('button', { name: 'Conversation' })).toBeNull()
+  })
+
+  it('shows why an expected answer cannot be checked at that field', async () => {
+    mount('/knowledge/score/s1?question=new')
+    const panel = await screen.findByRole('dialog', { name: 'New question' })
+    await userEvent.type(
+      within(panel).getByRole('textbox', { name: 'Question' }),
+      'What was revenue in October?',
+    )
+    const expected = within(panel).getByRole('textbox', { name: 'Expected answer' })
+    await userEvent.type(expected, 'It went well')
+    await userEvent.click(within(panel).getByRole('button', { name: 'Save' }))
+    await waitFor(() =>
+      expect(expected).toHaveAccessibleDescription(
+        /Say what the answer is, or that it should refuse/,
+      ),
+    )
+    expect(expected).toHaveValue('It went well')
+    expect(screen.getByRole('dialog', { name: 'New question' })).toBeInTheDocument()
   })
 })
