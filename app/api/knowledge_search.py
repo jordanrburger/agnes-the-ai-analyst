@@ -305,7 +305,7 @@ def _empty_combined_hint(collections: int, tables: int, metrics: int, *, shared_
     # ones a caller can check against `collections_list` / `catalog`.
     documents = f"{collections} collection(s)"
     if shared_files:
-        documents += f" and {shared_files} individually shared file(s)"
+        documents += " and individually shared documents"
     scope = f"{documents} and {tables} table(s), plus knowledge notes and the glossary,"
     return (
         f"Searched {scope} and found no match. Everything shared with this account "
@@ -603,7 +603,7 @@ def knowledge_search(
         payload["degraded"] = degraded
         payload["degraded_note"] = " ".join(degraded_notes)
     if shared_files:
-        payload["shared_files_in_scope"] = shared_files
+        payload["shared_documents_in_scope"] = shared_files
     if not results:
         payload["searched_collections"] = len(corpus_ids)
         payload["searched_tables"] = len(tables)

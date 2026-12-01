@@ -9807,8 +9807,8 @@ value falls back to `oldest` rather than erroring. Every ordering carries an
 and without it a page boundary would repeat or skip rows.
 
 Both `GET /api/collections/search` and `GET /api/knowledge/search` include
-individually shared files in document search. `shared_files_in_scope` counts
-these files before any path or format filters. `searched_collections` and `searched_in` count
+individually shared documents in search. `shared_documents_in_scope` counts
+these documents before any path or format filters. `searched_collections` and `searched_in` count
 collections the caller can browse. An explicit `corpus_id` restricts the
 search to that collection and any individually shared files in it.
 
@@ -11562,9 +11562,9 @@ is the single derivation both the page and this API call; `agnes library
 list|show|add|remove` is the CLI façade, and `library_list`/`library_show`/
 `library_add`/`library_remove` are its MCP tool siblings.
 
-- `GET /api/library` — the caller's Library. A file shared on its own from a
-  collection the caller cannot browse appears as a `files` row with the file
-  ID and `backing.type: corpus_file`. Its detail path opens the file and its
+- `GET /api/library` — the caller's Library. A document shared on its own
+  from a collection the caller cannot browse appears as a `files` row with
+  its file ID and `backing.type: corpus_file`. Its detail path opens it and its
   access block offers no Stack action. The row detail includes `collection_id`
   and `collection_slug` for clients that open the file through the API. Query params: `tab`
   (`knowledge` | `capabilities`, omit for both), `section` (a section key,

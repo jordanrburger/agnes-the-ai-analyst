@@ -221,12 +221,11 @@ move the file to another collection, and the table follows it: people who can
 open the collection the file left lose the table, and people who can open the
 collection it joined get it.
 
-**Share one file** from the file's own page when one more group needs one
-document. Like a collection, a file is shared with groups or *Everyone*, by
-its owner or an admin. Recipients can find the file in the Library and in
-search, then open or download it. The rest of the collection still requires a
-collection grant. If you share many single files, consider splitting the
-collection.
+**Share one document** from its own page when one more group needs access.
+Its owner or an admin can share it with groups or *Everyone*. Recipients
+can find the document in the Library and in search, then open or download
+it. The rest of the collection still requires a collection grant. If you
+share many individual documents, consider splitting the collection.
 
 **Agents** read at most what their owner can read, and an admin's agent does
 not get the admin's access to everything. When someone else uses a shared
@@ -267,9 +266,9 @@ connect two SharePoint folders) and share each with its own team's group.
 
 **Everyone can read it.** One collection, shared with *Everyone*.
 
-**One extra group needs one document.** Share that file from its page. The
-recipients can find it in the Library and in search. To let them browse the
-rest of the collection, share the collection with them too.
+**One extra group needs one document.** Share that document from its page.
+The recipients can find it in the Library and in search. To let them browse
+the rest of the collection, share the collection with them too.
 
 **Let SharePoint decide.** The admin connects the SharePoint folders and
 switches the read model to *Document*. Each collection is shared with

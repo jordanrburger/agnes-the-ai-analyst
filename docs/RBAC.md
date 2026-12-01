@@ -438,8 +438,8 @@ everyone-scoped grant is always `read`. On the DuckDB app-state backend the
 column does not exist: every grant is `read`, owners and admins keep edit, and
 asking for `edit` answers the typed `501`.
 
-A standalone file grant makes the file discoverable in the Library and
-document search. Collection listings, folder browsing and collection Stack
+A grant on an individual Document makes it discoverable in the Library and
+in document search. Collection listings, folder browsing and collection Stack
 membership still require access to the collection. Document-mode SharePoint
 permissions and audience-class text gates also apply to search.
 

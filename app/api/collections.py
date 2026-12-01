@@ -416,7 +416,7 @@ def _empty_search_hint(
     if searched:
         sources.append("the selected collection" if corpus_id else f"{searched} accessible collection(s)")
     if shared_files:
-        sources.append("individually shared files")
+        sources.append("individually shared documents")
     scope = " and ".join(sources)
     indexing = (
         f"{still_indexing} of the searched collection(s) is still on its first sync and nothing in it is "
@@ -672,7 +672,7 @@ async def search_collections(
     payload["searched_in"] = await run_in_threadpool(_searched_in, allowed, path_prefix, formats)
     shared_files = len(scope.direct_search_files)
     if shared_files:
-        payload["shared_files_in_scope"] = shared_files
+        payload["shared_documents_in_scope"] = shared_files
     if meta["truncated"]:
         # The bounded candidate scan filled its cap — `min(knowledge.
         # retrieval.max_candidate_chunks, collections.search_max_chunks)`,
