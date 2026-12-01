@@ -5482,8 +5482,9 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "Artifact semantic search, nearby and similar passages take their candidates from the one search index "
             "(search_documents and search_vectors) instead of the artifact section index alone. Who may find which "
-            "artifact does not change. Only a copy that matches the section now is returned, so an artifact whose "
-            "copy into the index has not finished is not found by meaning. Applies once the index over search_vectors "
+            "artifact does not change. The index picks the candidates and the section table scores them. An artifact "
+            "whose copy into the index has not finished can be missed by the nearest pass; search still finds it when "
+            "it falls through to the exact pass. Applies once the index over search_vectors "
             "is built, which the artifact index job does; until then the section index answers. Needs "
             "`better_search` and pgvector; without pgvector nothing changes. Off: the section index answers, as "
             "before. Read on every search."
