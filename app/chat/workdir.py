@@ -1435,7 +1435,11 @@ class WorkdirManager:
         persona_email = persona.get("email") if isinstance(persona, dict) else None
         if not isinstance(persona_id, str) or not persona_id or not isinstance(persona_email, str) or not persona_email:
             raise ScoringPersonaUnavailable(chat_id)
-        return run_with_gate_state(persona_id, self._build_scoring_session_dir, session, persona)
+        try:
+            return run_with_gate_state(persona_id, self._build_scoring_session_dir, session, persona)
+        except BaseException:
+            self._remove_scoring_root(chat_id)
+            raise
 
     def _scoring_agent_profile(self, session, persona: dict) -> tuple[dict | None, ChatProfile | None]:
         agent_id = getattr(session, "agent_id", None)
@@ -1450,7 +1454,12 @@ class WorkdirManager:
             raise ScoringPersonaUnavailable(session.id)
         toolset = snapshot_for_chat(session.id, agent_row, str(persona["id"]), session.surface)
         profile = agent_profile.build_profile(
-            agent_row, surface=session.surface, user_email=persona["email"], toolset=toolset, session=session
+            agent_row,
+            surface=session.surface,
+            advertise_memory_write=False,
+            user_email=persona["email"],
+            toolset=toolset,
+            session=session,
         )
         return agent_row, profile
 

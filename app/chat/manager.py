@@ -190,6 +190,7 @@ from src.source_access.outside_text import session_id_is_outside_text, session_i
 from src.standing_instructions import capture as standing_capture
 
 if TYPE_CHECKING:  # import cost only where it is free
+    from app.auth.scoring_identity import ScoringBinding
     from app.chat.artifact_harvest import HarvestSummary
     from app.chat.computer_provider import ComputerSandboxProvider
 
@@ -3567,6 +3568,7 @@ class ChatManager:
         origin: str | None = None,
         delegated_from: str | None = None,
         private: bool = False,
+        scoring: ScoringBinding | None = None,
     ) -> ChatSession:
         """``keep_session_ids``: sessions the empty-session sweep below must
         spare for THIS create even though they are neither live nor the
@@ -3579,10 +3581,21 @@ class ChatManager:
         shared through the KV); ``profile_context_json`` is the companion's
         durable binding, persisted on the row (0171) and authoritative over
         the former for that profile — see ``app/chat/artifact_companion.py``."""
+        from app.auth import scoring_identity
+
+        if scoring is not None and user_email != scoring_identity.BRAIN_SCORE_RUNNER_USER_EMAIL:
+            raise ValueError("scoring_requires_runner")
+        if delegated_from is not None and await asyncio.to_thread(
+            scoring_identity.session_id_is_scoring, delegated_from
+        ):
+            raise ValueError("scoring_session_cannot_delegate")
         if agent_id:
             from src.voice.instructions import assert_email_may_use
 
-            await asyncio.to_thread(assert_email_may_use, user_email, agent_id)
+            agent_user_email = (
+                user_email if scoring is None else await asyncio.to_thread(scoring_identity.persona_email, scoring)
+            )
+            await asyncio.to_thread(assert_email_may_use, agent_user_email, agent_id)
         if not self._config.enabled:
             raise RuntimeError("chat.enabled is false")
         from src.workflows.agent_claims import assert_managed_session_allowed
@@ -3693,8 +3706,9 @@ class ChatManager:
             delegation_depth=delegation_depth,
             profile_context=profile_context_json,
             origin=origin if origin is not None else _default_origin_for_surface(surface, agent_id),
-            memory_off=memory_off,
+            memory_off=memory_off or scoring is not None,
             **_delegation_link(delegated_from, private),
+            **scoring_identity.session_columns(scoring),
         )
         # Record it in-process only where the backend cannot and the
         # fail-closed fallback would get it wrong — in practice an agent-API

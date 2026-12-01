@@ -33,13 +33,16 @@ import uuid
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
-from typing import Any, Optional
+from typing import TYPE_CHECKING, Any, Optional
 
 from app.chat import routing
 from app.chat.types import Surface
 from src.agent_runs import COMPLETION_UNVERIFIED, COMPLETIONS
 from src.repositories.agent_runs_pg import RunDispatchRefused
 from src.wallet.mandates import MandateSpec
+
+if TYPE_CHECKING:
+    from app.auth.scoring_identity import ScoringBinding
 
 logger = logging.getLogger(__name__)
 
@@ -279,6 +282,7 @@ async def run_one_shot(
     response_format: dict[str, Any] | None = None,
     profile_context_json: dict[str, Any] | None = None,
     background: bool = False,
+    scoring: ScoringBinding | None = None,
 ) -> dict[str, Any]:
     """Create a FRESH session, send ``prompt``, and wait up to
     ``timeout_s`` seconds for the turn to complete.
@@ -311,7 +315,12 @@ async def run_one_shot(
     resolve a question/approval instantly instead of waiting out the full
     approval timeout.
     """
-    if mandate is None and profile is None:
+    if scoring is not None:
+        from app.auth.scoring_identity import SCORING_ORIGIN
+
+        await _check_scoring_start(user_email, scoring)
+        origin, memory_off = SCORING_ORIGIN, True
+    elif mandate is None and profile is None:
         from app.chat import tool_runtime
 
         in_process = await asyncio.to_thread(tool_runtime.in_process_agent, agent_id)
@@ -338,73 +347,114 @@ async def run_one_shot(
         origin=origin,
         **({"memory_off": True} if memory_off else {}),
         **({"profile_context_json": profile_context_json} if profile_context_json is not None else {}),
+        **({"scoring": scoring} if scoring is not None else {}),
     )
     chat_id = session.id
-    if on_session_created is not None:
-        try:
-            await asyncio.to_thread(on_session_created, chat_id)
-        except (Exception, asyncio.CancelledError):
-            await _kill_abandoned(manager, chat_id, "one_shot_hook_refused", archive=True)
-            raise
-    if start_guard is not None:
-        try:
-            start_guard(chat_id)
-        except (Exception, asyncio.CancelledError):
-            await _kill_abandoned(manager, chat_id, "one_shot_start_refused", archive=True)
-            raise
-    if mandate is not None:
-        await _bind_mandate(manager, chat_id, agent_id, mandate, mandate_id, timeout_s)
-    turn_id: str | None = None
-    if bind_run is not None:
-        turn_id = str(uuid.uuid4())
-        await _bind_run_or_kill(manager, chat_id, turn_id, bind_run)
-    sink = HeadlessSink(expected_turn_id=turn_id)
     try:
-        await manager.attach(chat_id, sink, is_primary=True)
-    except (Exception, asyncio.CancelledError):
-        await _kill_abandoned(manager, chat_id, "one_shot_attach_failed", archive=True)
-        raise
-    turn_kwargs = {"turn_id": turn_id} if turn_id is not None else {}
-    if response_format is not None:
-        turn_kwargs["response_format"] = response_format
-    expect_run = getattr(manager, "expect_run", None)
-    if turn_id is not None and run_id and expect_run is not None:
-        expect_run(chat_id, turn_id, run_id)
+        if on_session_created is not None:
+            try:
+                await asyncio.to_thread(on_session_created, chat_id)
+            except (Exception, asyncio.CancelledError):
+                await _kill_abandoned(manager, chat_id, "one_shot_hook_refused", archive=True)
+                raise
+        if start_guard is not None:
+            try:
+                start_guard(chat_id)
+            except (Exception, asyncio.CancelledError):
+                await _kill_abandoned(manager, chat_id, "one_shot_start_refused", archive=True)
+                raise
+        if mandate is not None:
+            await _bind_mandate(manager, chat_id, agent_id, mandate, mandate_id, timeout_s)
+        turn_id: str | None = None
+        if bind_run is not None:
+            turn_id = str(uuid.uuid4())
+            await _bind_run_or_kill(manager, chat_id, turn_id, bind_run)
+        sink = HeadlessSink(expected_turn_id=turn_id)
+        try:
+            await manager.attach(chat_id, sink, is_primary=True)
+        except (Exception, asyncio.CancelledError):
+            await _kill_abandoned(manager, chat_id, "one_shot_attach_failed", archive=True)
+            raise
+        turn_kwargs = {"turn_id": turn_id} if turn_id is not None else {}
+        if response_format is not None:
+            turn_kwargs["response_format"] = response_format
+        expect_run = getattr(manager, "expect_run", None)
+        if turn_id is not None and run_id and expect_run is not None:
+            expect_run(chat_id, turn_id, run_id)
+        if scoring is not None:
+            from app.auth import scoring_identity
+
+            await asyncio.to_thread(scoring_identity.revalidate, scoring)
+        try:
+            await manager.send_user_message(chat_id, prompt, sender_email=user_email, **turn_kwargs)
+        except RunDispatchRefused:
+            try:
+                await manager.detach_sink(chat_id, sink)
+            except Exception:
+                logger.exception("headless: detach after a refused delivery failed for %s", chat_id)
+            raise
+        except (Exception, asyncio.CancelledError):
+            try:
+                await manager.detach_sink(chat_id, sink)
+            except Exception:
+                logger.exception("headless: detach after a failed delivery failed for %s", chat_id)
+            await _kill_abandoned(manager, chat_id, "one_shot_delivery_failed")
+            raise
+        timed_out = await _wait_for_sink(
+            manager,
+            chat_id,
+            sink,
+            timeout_s,
+            agent_id=agent_id,
+            owner_user_id=owner_user_id,
+        )
+        live = next((entry for entry in manager.list_live() if entry.chat_id == chat_id), None)
+        turn_ended = (
+            sink.turn_done if turn_id is not None else any(frame.get("type") == "done" for frame in sink.frames)
+        )
+        return {
+            "chat_id": chat_id,
+            "answer": sink.answer,
+            "timed_out": timed_out,
+            "turn_ended": turn_ended,
+            "error": sink.error,
+            "turn_id": turn_id,
+            "completion": sink.verified_completion(),
+            **_unattended_fields(live),
+        }
+    finally:
+        if scoring is not None:
+            await _end_scoring_attempt(manager, chat_id)
+
+
+async def _check_scoring_start(user_email: str, scoring: ScoringBinding) -> None:
+    from app.auth import scoring_identity
+    from app.auth.system_users import BRAIN_SCORE_RUNNER_USER_EMAIL
+
+    if user_email != BRAIN_SCORE_RUNNER_USER_EMAIL:
+        raise ValueError("scoring_requires_runner")
+    await asyncio.to_thread(scoring_identity.revalidate, scoring)
+
+
+async def _end_scoring_attempt(manager, chat_id: str) -> None:
+    from app.api.sandbox_foundation import drop_mcp_token
+
     try:
-        await manager.send_user_message(chat_id, prompt, sender_email=user_email, **turn_kwargs)
-    except RunDispatchRefused:
-        try:
-            await manager.detach_sink(chat_id, sink)
-        except Exception:
-            logger.exception("headless: detach after a refused delivery failed for %s", chat_id)
-        raise
-    except (Exception, asyncio.CancelledError):
-        try:
-            await manager.detach_sink(chat_id, sink)
-        except Exception:
-            logger.exception("headless: detach after a failed delivery failed for %s", chat_id)
-        await _kill_abandoned(manager, chat_id, "one_shot_delivery_failed")
-        raise
-    timed_out = await _wait_for_sink(
-        manager,
-        chat_id,
-        sink,
-        timeout_s,
-        agent_id=agent_id,
-        owner_user_id=owner_user_id,
-    )
-    live = next((entry for entry in manager.list_live() if entry.chat_id == chat_id), None)
-    turn_ended = sink.turn_done if turn_id is not None else any(frame.get("type") == "done" for frame in sink.frames)
-    return {
-        "chat_id": chat_id,
-        "answer": sink.answer,
-        "timed_out": timed_out,
-        "turn_ended": turn_ended,
-        "error": sink.error,
-        "turn_id": turn_id,
-        "completion": sink.verified_completion(),
-        **_unattended_fields(live),
-    }
+        await manager.kill(chat_id, reason="brain_score_attempt_done", revoke_preview_tokens=True)
+    except Exception:
+        logger.exception("headless: kill of a Brain Score attempt failed for %s", chat_id)
+    try:
+        await asyncio.to_thread(manager.archive_abandoned_session, chat_id)
+    except Exception:
+        logger.exception("headless: archiving a Brain Score attempt failed for %s", chat_id)
+    try:
+        await asyncio.to_thread(drop_mcp_token, chat_id)
+    except Exception:
+        logger.exception("headless: dropping the MCP token of a Brain Score attempt failed for %s", chat_id)
+    try:
+        await asyncio.to_thread(manager._workdir_mgr.purge_scoring_session_dir, chat_id)
+    except Exception:
+        logger.exception("headless: purging the workspace of a Brain Score attempt failed for %s", chat_id)
 
 
 async def _kill_abandoned(manager, chat_id: str, reason: str, *, archive: bool = False) -> None:

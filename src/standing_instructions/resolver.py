@@ -161,7 +161,10 @@ def for_session(session: Any) -> Snapshot | None:
     if not agent_id or (getattr(session, "profile", None) and not is_action_mode_session(session)):
         return None
     try:
-        person = person_id_for(session)
+        from app.auth.scoring_identity import binding_of_session
+
+        binding = binding_of_session(session)
+        person = binding.acting_user_id if binding is not None else person_id_for(session)
         if person is None:
             return None
         return resolve(

@@ -421,10 +421,10 @@ async def tail_ticket(
     if session is None:
         raise HTTPException(status_code=404, detail="session_not_found")
     if _withheld_from_admins(session):
-        _log_tail_withheld(admin["id"], chat_id)
+        await run_in_threadpool(_log_tail_withheld, admin["id"], chat_id)
         raise HTTPException(status_code=403, detail="transcript_withheld")
     if await run_in_threadpool(_scoring_withheld, session, admin["id"]):
-        _log_tail_withheld(admin["id"], chat_id)
+        await run_in_threadpool(_log_tail_withheld, admin["id"], chat_id)
         raise HTTPException(status_code=403, detail="transcript_withheld")
     if _tail_unrated(admin, chat_id):
         raise HTTPException(status_code=403, detail=_TAIL_PENDING)
@@ -444,7 +444,8 @@ async def admin_tail(ws: WebSocket, chat_id: str, ticket: str = ""):
         await ws.close(code=4503, reason="coordination_unavailable")
         return
     if user_id is None:
-        log_safe(
+        await asyncio.to_thread(
+            log_safe,
             user_id=None,
             action="chat.session.tail_rejected",
             resource=f"chat_session:{chat_id}",
@@ -455,7 +456,8 @@ async def admin_tail(ws: WebSocket, chat_id: str, ticket: str = ""):
         await ws.close(code=4401, reason="invalid_or_expired_ticket")
         return
     if super_admin_mode() and not await asyncio.to_thread(can_read_transcripts, user_id):
-        log_safe(
+        await asyncio.to_thread(
+            log_safe,
             user_id=user_id,
             action="chat.session.tail_rejected",
             resource=f"chat_session:{chat_id}",
@@ -474,11 +476,11 @@ async def admin_tail(ws: WebSocket, chat_id: str, ticket: str = ""):
         await ws.close(code=4404)
         return
     if _withheld_from_admins(s):
-        _log_tail_withheld(user_id, chat_id)
+        await asyncio.to_thread(_log_tail_withheld, user_id, chat_id)
         await ws.close(code=4403, reason="transcript_withheld")
         return
     if await asyncio.to_thread(_scoring_withheld, s, user_id):
-        _log_tail_withheld(user_id, chat_id)
+        await asyncio.to_thread(_log_tail_withheld, user_id, chat_id)
         await ws.close(code=4403, reason="transcript_withheld")
         return
     if await asyncio.to_thread(_tail_unrated_for, user_id, chat_id):
@@ -489,7 +491,8 @@ async def admin_tail(ws: WebSocket, chat_id: str, ticket: str = ""):
     # issuance (a separate POST) records that permission was granted; only
     # this row records that the content was actually watched, which is the
     # event a "who read whose conversation" question is really asking about.
-    log_safe(
+    await asyncio.to_thread(
+        log_safe,
         user_id=user_id,
         action="chat.session.tail_view",
         resource=f"chat_session:{chat_id}",

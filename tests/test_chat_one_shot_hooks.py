@@ -5,21 +5,40 @@ from types import SimpleNamespace
 
 import pytest
 
+from app.auth.scoring_identity import ScoringAuthorityLost, ScoringBinding, session_columns
+from app.auth.system_users import BRAIN_SCORE_RUNNER_USER_EMAIL as RUNNER
+from app.chat import tool_runtime
 from app.chat.headless import run_one_shot
+
+BINDING = ScoringBinding(run_id="run1", attempt_id="att1", initiator_user_id="admin1", acting_user_id="persona1")
 
 
 class _RecordingManager:
     def __init__(self) -> None:
         self.calls: list[str] = []
         self.create_kwargs: dict = {}
+        self.created: list[dict] = []
         self.killed: list[tuple[str, str]] = []
         self.archived: list[str] = []
+        self.purged: list[str] = []
+        self.in_process_calls: list[str | None] = []
         self._sink = None
+        self._workdir_mgr = SimpleNamespace(purge_scoring_session_dir=self.purged.append)
 
     async def create_session(self, **kwargs):
         self.calls.append("create_session")
         self.create_kwargs = kwargs
+        self.created.append({"id": "chat-1", **kwargs})
         return SimpleNamespace(id="chat-1")
+
+    def created_session(self, index: int) -> SimpleNamespace:
+        created = self.created[index]
+        return SimpleNamespace(
+            id=created["id"],
+            user_email=created["user_email"],
+            origin=created.get("origin"),
+            **session_columns(created.get("scoring")),
+        )
 
     async def attach(self, chat_id, sink, *, is_primary):
         self.calls.append("attach")
@@ -51,9 +70,38 @@ def fake_manager() -> _RecordingManager:
 
 
 def _run(manager, **kwargs):
-    return asyncio.run(
-        run_one_shot(manager, user_email="runner@system.local", agent_id=None, prompt="q", timeout_s=5, **kwargs)
-    )
+    kwargs.setdefault("user_email", "runner@system.local")
+    kwargs.setdefault("agent_id", None)
+    return asyncio.run(run_one_shot(manager, prompt="q", timeout_s=5, **kwargs))
+
+
+@pytest.fixture
+def dropped_tokens(monkeypatch) -> list[str]:
+    dropped: list[str] = []
+    monkeypatch.setattr("app.api.sandbox_foundation.drop_mcp_token", dropped.append)
+    return dropped
+
+
+@pytest.fixture
+def tools_runtime_agent(fake_manager, monkeypatch) -> str:
+    def in_process(agent_id):
+        fake_manager.in_process_calls.append(agent_id)
+        return {"id": agent_id}
+
+    monkeypatch.setattr(tool_runtime, "in_process_agent", in_process)
+    return "tools-agent"
+
+
+def _revalidate_failing_on(manager, failing_call: int):
+    seen = []
+
+    def revalidate(binding):
+        seen.append(binding.attempt_id)
+        manager.calls.append("revalidate")
+        if len(seen) == failing_call:
+            raise ScoringAuthorityLost("initiator_not_admin")
+
+    return revalidate
 
 
 def test_the_hook_runs_after_create_and_before_send(fake_manager):
@@ -89,3 +137,50 @@ def test_callers_that_pass_neither_see_no_change(fake_manager):
     assert fake_manager.calls == ["create_session", "attach", "send_user_message", "detach_sink"]
     assert fake_manager.killed == [] and fake_manager.archived == []
     assert (result["chat_id"], result["answer"], result["timed_out"]) == ("chat-1", "an answer", False)
+
+
+def test_scoring_binds_the_session_and_cleans_up(fake_manager, monkeypatch, dropped_tokens):
+    monkeypatch.setattr("app.auth.scoring_identity.revalidate", _revalidate_failing_on(fake_manager, 0))
+    result = _run(fake_manager, user_email=RUNNER, scoring=BINDING)
+    created = fake_manager.created[0]
+    assert created["scoring"] == BINDING and created["memory_off"] is True and created["origin"] == "brain_score"
+    assert fake_manager.calls[:5] == ["revalidate", "create_session", "attach", "revalidate", "send_user_message"]
+    assert fake_manager.killed == [("chat-1", "brain_score_attempt_done")]
+    assert fake_manager.archived == ["chat-1"]
+    assert dropped_tokens == ["chat-1"] and fake_manager.purged == ["chat-1"]
+    assert result["answer"] == "an answer"
+
+
+@pytest.mark.parametrize("failing_call", [1, 2])
+def test_scoring_stops_when_authority_is_lost(fake_manager, monkeypatch, dropped_tokens, failing_call):
+    monkeypatch.setattr("app.auth.scoring_identity.revalidate", _revalidate_failing_on(fake_manager, failing_call))
+    with pytest.raises(ScoringAuthorityLost):
+        _run(fake_manager, user_email=RUNNER, scoring=BINDING)
+    assert "send_user_message" not in fake_manager.calls
+    if failing_call == 1:
+        assert fake_manager.created == [] and fake_manager.killed == []
+    else:
+        assert fake_manager.archived == ["chat-1"] and fake_manager.purged == ["chat-1"]
+        assert dropped_tokens == ["chat-1"]
+
+
+def test_scoring_requires_the_runner(fake_manager):
+    with pytest.raises(ValueError, match="scoring_requires_runner"):
+        _run(fake_manager, user_email="analyst@test.com", scoring=BINDING)
+    assert fake_manager.created == []
+
+
+def test_scoring_never_takes_the_in_process_runtime(fake_manager, monkeypatch, dropped_tokens, tools_runtime_agent):
+    monkeypatch.setattr("app.auth.scoring_identity.revalidate", _revalidate_failing_on(fake_manager, 0))
+    _run(fake_manager, user_email=RUNNER, agent_id=tools_runtime_agent, scoring=BINDING)
+    assert fake_manager.created and fake_manager.in_process_calls == []
+    with pytest.raises(ValueError, match="scoring_requires_sandbox"):
+        asyncio.run(
+            tool_runtime.run_one_shot(
+                user_email="analyst@test.com",
+                agent={"id": tools_runtime_agent},
+                prompt="x",
+                timeout_s=1,
+                session=fake_manager.created_session(0),
+            )
+        )

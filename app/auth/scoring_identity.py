@@ -70,6 +70,17 @@ def binding_of_session(session: Any) -> ScoringBinding | None:
     )
 
 
+def session_columns(binding: ScoringBinding | None) -> dict[str, Any]:
+    if binding is None:
+        return {}
+    return {
+        "acting_user_id": binding.acting_user_id,
+        "brain_score_run_id": binding.run_id,
+        "brain_score_attempt_id": binding.attempt_id,
+        "initiator_user_id": binding.initiator_user_id,
+    }
+
+
 def run_as_persona(session: Any, fn: Callable[..., T], *args: Any) -> T:
     binding = binding_of_session(session)
     if binding is None:
@@ -159,6 +170,13 @@ def _persona_row(binding: ScoringBinding) -> dict:
     if persona is None:
         raise ScoringAuthorityLost("persona_missing")
     return persona
+
+
+def persona_email(binding: ScoringBinding) -> str:
+    email = _text(_persona_row(binding).get("email"))
+    if email is None:
+        raise ScoringAuthorityLost("persona_missing")
+    return email
 
 
 def session_is_scoring(session: Any) -> bool:
