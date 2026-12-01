@@ -37,6 +37,8 @@
   var flushTimer = null;
   var validity = new Map();
   var themeWatched = false;
+  var focusWatched = false;
+  var focusMoves = 0;
 
   var registry = [];
   var waiting = [];
@@ -715,6 +717,7 @@
         if (index >= 0) { registry.splice(index, 1); }
         validity = new Map();
         if (this._drill) { this._drill.adopted = false; }
+        this._lostFocus = null;
         if (teardown) { teardown(this); }
       }
 
@@ -922,6 +925,16 @@
     return el._shell ? el._shell.body : el;
   }
 
+  function sourceOf(el) {
+    return attr(el, "query") + "\u0000" + attr(el, "data") + "\u0000" + attr(el, "drill");
+  }
+
+  function watchFocus() {
+    if (focusWatched) { return; }
+    focusWatched = true;
+    document.addEventListener("focusin", function () { focusMoves += 1; }, true);
+  }
+
   function replace(el, child) {
     var host = bodyOf(el);
     var was = el._shell ? activeIn(host) : null;
@@ -936,12 +949,14 @@
       }
       var fallback = shellFocus(el);
       refocus(child, undefined, fallback);
-      if (was._drillKey !== undefined) { el._lostFocus = { key: was._drillKey, fallback: fallback }; }
+      if (was._drillKey !== undefined) {
+        el._lostFocus = { key: was._drillKey, fallback: fallback, moves: focusMoves, source: sourceOf(el) };
+      }
       return;
     }
     var lost = el._lostFocus;
     if (!lost) { return; }
-    if (document.activeElement !== lost.fallback) {
+    if (document.activeElement !== lost.fallback || focusMoves !== lost.moves || sourceOf(el) !== lost.source) {
       el._lostFocus = null;
       return;
     }
@@ -2015,6 +2030,7 @@
   }
 
   function drillShell(el) {
+    watchFocus();
     if (el._shell) { return; }
     var controls = node("div", "agnes-drill-bar");
     var state = node("span");

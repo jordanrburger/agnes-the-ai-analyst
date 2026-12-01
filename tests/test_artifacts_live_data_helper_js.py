@@ -1245,7 +1245,7 @@ class El {
   get firstChild() { return this.children[0] || null; }
   appendChild(c) { this.children.push(c); c.parentNode = this; return c; }
   removeChild(c) { this.children.splice(this.children.indexOf(c), 1); c.parentNode = null; return c; }
-  focus() { document.activeElement = this; }
+  focus() { document.activeElement = this; focusListeners.forEach(fn => fn({type: 'focusin', target: this})); }
   contains(n) { for (let at = n; at; at = at.parentNode) { if (at === this) { return true; } } return false; }
   setAttribute(k, v) { this.attrs[k] = String(v); }
   getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }
@@ -1265,6 +1265,7 @@ class El {
 }
 
 const byId = {};
+const focusListeners = [];
 const defined = {};
 const runs = [];
 const reads = [];
@@ -1273,7 +1274,8 @@ let entries = {};
 let tables = {};
 const document = {
   head: new El('head'), documentElement: new El('html'), readyState: 'complete',
-  createElement: tag => new El(tag), getElementById: id => byId[id] || null, addEventListener() {},
+  createElement: tag => new El(tag), getElementById: id => byId[id] || null,
+  addEventListener: (type, fn) => { if (type === 'focusin') { focusListeners.push(fn); } },
 };
 const timers = [];
 const charts = [];
@@ -2180,6 +2182,40 @@ const scenarios = {
     return {pending, back, moved: document.activeElement === selectOf(region)};
   },
 
+  async focus_memory_ends_when_the_reader_moves_or_the_query_changes() {
+    const REGION = {name: 'region', type: 'string', default: 'EU'};
+    entries = {src: {parameters: [REGION]}, other: {parameters: [REGION]}, kq: {parameters: [LIST]}};
+    tables = {src: {columns: ['account'], rows: [['A'], ['B']]}, other: {columns: ['account'], rows: [['A'], ['B']]}};
+    window.Agnes.run = (name, options) => {
+      runs.push({name, options: JSON.parse(JSON.stringify(options))});
+      return Promise.resolve(Object.assign({columns: ['value'], rows: [[2]]}, tables[name], {filters_echo: {params: options.params || {}}}));
+    };
+    make('agnes-kpi', {query: 'kq', value: 'value'}, 'k1');
+    const region = make('agnes-filter', {param: 'region', for: 't1', options: 'EU,US,APAC'});
+    const table = make('agnes-table', {query: 'src', drill: 'accounts'}, 't1');
+    await settle();
+    const choose = text => {
+      const select = selectOf(region);
+      select.value = find(select, n => n.tagName === 'OPTION' && n.text === text)[0].value;
+      select.fire('change');
+    };
+    await tap(table, 'A');
+    pickOf(table, 'B').focus();
+    choose('US');
+    const fallback = document.activeElement;
+    selectOf(region).focus();
+    fallback.focus();
+    await settle();
+    const returned = document.activeElement === fallback;
+    pickOf(table, 'B').focus();
+    choose('APAC');
+    const second = document.activeElement;
+    table.setAttribute('query', 'other');
+    table.update();
+    await settle();
+    return {returned, requeried: document.activeElement === second};
+  },
+
   async a_filter_waits_for_the_report_before_saying_nothing_takes_it() {
     let loaded = false;
     window.Agnes.freshness = () => (loaded ? {mode: 'viewer', queries: [{name: 's'}]} : {mode: 'none', queries: []});
@@ -2559,3 +2595,8 @@ def test_a_parent_click_cannot_clear_a_child_whose_column_went_missing():
 def test_focus_returns_to_the_same_row_when_its_result_comes_back():
     result = _filter("focus_returns_to_the_same_row_when_its_result_comes_back")
     assert result == {"pending": True, "back": True, "moved": True}
+
+
+def test_focus_memory_ends_when_the_reader_moves_or_the_query_changes():
+    result = _filter("focus_memory_ends_when_the_reader_moves_or_the_query_changes")
+    assert result == {"returned": True, "requeried": True}
