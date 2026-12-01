@@ -181,7 +181,7 @@ def _write_instance_config(text: str) -> None:
     (state / "instance.yaml").write_text(text)
 
 
-def _enable_scan_ocr() -> None:
+def _enable_upload_scan_ocr() -> None:
     import os
 
     state = Path(os.environ["DATA_DIR"]) / "state"
@@ -194,7 +194,7 @@ def test_scanned_pdf_upload_is_transcribed_when_scan_ocr_is_on(e2e_env, tmp_path
     from src.ingest.runner import ingest_file
     from src.repositories import corpus_chunks_repo
 
-    _enable_scan_ocr()
+    _enable_upload_scan_ocr()
     calls = []
     monkeypatch.setattr(
         scan_ocr,
@@ -322,7 +322,7 @@ def test_scanned_pdf_upload_with_failed_ocr_needs_review(e2e_env, tmp_path, monk
     from src.ingest.runner import ingest_file
     from src.repositories import corpus_files_repo
 
-    _enable_scan_ocr()
+    _enable_upload_scan_ocr()
 
     def _fail(path, *, source_path=None):
         raise scan_ocr.ScanOcrUnavailable("every page failed")
