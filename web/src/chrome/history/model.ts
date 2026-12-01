@@ -24,7 +24,10 @@ export function railSessions(sessions: SessionRow[], agentsOn: boolean): RailSes
     (s) =>
       s.message_count !== 0 &&
       s.agent_is_default !== false &&
-      !(agentsOn && ((s.agent_thread === 'main' && !s.agent_is_default) || s.agent_thread === 'topic')),
+      !(
+        agentsOn &&
+        ((s.agent_thread === 'main' && !s.agent_is_default) || s.agent_thread === 'topic')
+      ),
   )
   return {
     pinned: shown.filter((s) => s.pinned),
