@@ -165,9 +165,9 @@ const scenarios = {
     routes = {
       'GET /': [manifest],
       'GET /p/sh1/prepared': [[200, {prepared_at: '2026-12-02T06:12:00Z', expires_at: expires,
-        snapshots: {a: {columns: ['n'], rows: [['kept']]}}, refused: {}}]],
+        snapshots: {a: {columns: ['n'], rows: [['kept']], verification: {status: 'prepared'}}}, refused: {}}]],
       'POST /refresh': [[500, {error: 'refresh_failed'}]],
-      'GET /a': [[200, {columns: ['n'], rows: [['live']]}]],
+      'GET /a': [[200, {columns: ['n'], rows: [['live']], verification: {status: 'live'}}]],
     };
     const Agnes = load();
     await settle();
@@ -175,9 +175,10 @@ const scenarios = {
     await Agnes.refresh().catch(() => null);
     await settle();
     clock += 10000;
+    const verified = await Agnes.verification('a').then(v => (v && v.status) || null, e => e.code);
+    const readsAfterNote = count('GET /a');
     const after = (await Agnes.data('a')).rows;
-    const verified = (await Agnes.verification('a').then(() => 'read', e => e.code));
-    return {before, after, reads: count('GET /a'), verified, prepared: Agnes.freshness().prepared_at};
+    return {before, verified, readsAfterNote, after, prepared: Agnes.freshness().prepared_at};
   },
 
   async prepared_rows_serve_every_reader_of_a_query() {
@@ -1162,8 +1163,9 @@ def test_prepared_rows_are_never_served_after_an_audience_refusal():
     }
     expired = _run("expired_prepared_rows_go_back_to_live_data")
     assert expired["before"] == [["kept"]]
+    assert expired["verified"] == "live"
+    assert expired["readsAfterNote"] == 1
     assert expired["after"] == [["live"]]
-    assert expired["reads"] >= 1
     assert expired["prepared"] is None
 
 
