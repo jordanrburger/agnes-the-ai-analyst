@@ -13775,6 +13775,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/data-apps/{slug}/notifications/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["send_data_app_notification_api_data_apps__slug__notifications__key__put"];
+        post?: never;
+        delete: operations["close_data_app_notification_api_data_apps__slug__notifications__key__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/data-apps/{slug}/preview-grant": {
         parameters: {
             query?: never;
@@ -13898,54 +13914,6 @@ export interface paths {
         put: operations["set_data_app_secret_api_data_apps__slug__secrets__name__put"];
         post?: never;
         delete: operations["unset_data_app_secret_api_data_apps__slug__secrets__name__delete"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/data-apps/{slug}/signals": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["get_data_app_signals_api_data_apps__slug__signals_get"];
-        put: operations["publish_data_app_signals_api_data_apps__slug__signals_put"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/data-apps/{slug}/signals/follow": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put: operations["set_data_app_signals_follow_api_data_apps__slug__signals_follow_put"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/data-apps/{slug}/signals/snapshots": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["refresh_data_app_signals_api_data_apps__slug__signals_snapshots_post"];
-        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -17866,6 +17834,38 @@ export interface paths {
         put: operations["set_question_offers_api_me_preferences_question_offers_put"];
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/prepared-numbers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_prepared_numbers_api_me_prepared_numbers_get"];
+        put?: never;
+        post?: never;
+        delete: operations["switch_off_all_prepared_numbers_api_me_prepared_numbers_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/prepared-numbers/{artifact_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["prepared_numbers_state_api_me_prepared_numbers__artifact_id__get"];
+        put: operations["switch_on_prepared_numbers_api_me_prepared_numbers__artifact_id__put"];
+        post?: never;
+        delete: operations["switch_off_prepared_numbers_api_me_prepared_numbers__artifact_id__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -45039,6 +45039,14 @@ export interface components {
             email_mode?: unknown;
             muted_kinds?: unknown;
         };
+        NotificationIn: {
+            body?: string | null;
+            needs_you: boolean;
+            severity: string;
+            tab?: string | null;
+            title: string;
+            to: string;
+        };
         NotificationItem: {
             body?: string | null;
             created_at: string;
@@ -45061,6 +45069,12 @@ export interface components {
         NotificationList: {
             items: components["schemas"]["NotificationItem"][];
             next_cursor?: string | null;
+        };
+        NotificationSent: {
+            app: string;
+            key: string;
+            recipients: number;
+            to: string;
         };
         NumberNote: {
             change?: string | null;
@@ -46812,6 +46826,29 @@ export interface components {
         };
         PrepareStarted: {
             started: boolean;
+        };
+        PreparedNumbersItem: {
+            artifact_id: string;
+            last_error_code?: string | null;
+            last_open_at?: string | null;
+            prepared_at?: string | null;
+            state: "active" | "paused_signin" | "paused_failures" | "paused_budget" | "paused_capacity" | "paused_inactive" | "needs_reconsent";
+            switched_on_at: string;
+            title: string;
+        };
+        PreparedNumbersList: {
+            enabled: boolean;
+            items: components["schemas"]["PreparedNumbersItem"][];
+        };
+        PreparedNumbersState: {
+            available: boolean;
+            consent: boolean;
+            expires_at?: string | null;
+            last_error_code?: string | null;
+            offer_after_s?: number | null;
+            prepared_at?: string | null;
+            reason?: string | null;
+            state?: ("active" | "paused_signin" | "paused_failures" | "paused_budget" | "paused_capacity" | "paused_inactive" | "needs_reconsent") | null;
         };
         PreviewAgentRequest: {
             body: string;
@@ -51185,6 +51222,9 @@ export interface components {
             section: string;
             source: "default" | "changed" | "config_file" | "env";
             tier: "basic" | "advanced";
+            unavailable_options?: {
+                [key: string]: string;
+            } | null;
             unit?: string | null;
             value?: unknown;
         };
@@ -51784,14 +51824,6 @@ export interface components {
             requests: number;
             signal: string;
         };
-        SignalIn: {
-            body?: string | null;
-            id: string;
-            kind: string;
-            severity: string;
-            tab?: string | null;
-            title: string;
-        };
         SignalVolumeOut: {
             by_kind: {
                 [key: string]: number;
@@ -51799,39 +51831,6 @@ export interface components {
             by_origin: {
                 [key: string]: number;
             };
-        };
-        SignalsFollowBody: {
-            kinds?: string[] | null;
-        };
-        SignalsPublishBody: {
-            signals: components["schemas"]["SignalIn"][];
-        };
-        SignalsPublishOut: {
-            added: number;
-            app: string;
-            changed: number;
-            open: number;
-            resolved: number;
-        };
-        SignalsStateOut: {
-            app: string;
-            app_deployed: boolean;
-            app_state: string;
-            can_start: boolean;
-            declared: boolean;
-            following?: string[];
-            follows_all: boolean;
-            kinds?: {
-                [key: string]: unknown;
-            }[];
-            last_reported_at?: string | null;
-            last_reported_via?: string | null;
-            signals?: {
-                [key: string]: unknown;
-            }[];
-            source: string;
-        } & {
-            [key: string]: unknown;
         };
         SiteIn: {
             cookies?: components["schemas"]["CookieIn"][];
@@ -103809,6 +103808,96 @@ export interface operations {
             };
         };
     };
+    send_data_app_notification_api_data_apps__slug__notifications__key__put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NotificationIn"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationSent"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    close_data_app_notification_api_data_apps__slug__notifications__key__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     create_preview_grant_api_data_apps__slug__preview_grant_post: {
         parameters: {
             query?: never;
@@ -104241,186 +104330,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DataAppSecretUnsetOut"];
-                };
-            };
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_data_app_signals_api_data_apps__slug__signals_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                slug: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SignalsStateOut"];
-                };
-            };
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    publish_data_app_signals_api_data_apps__slug__signals_put: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                slug: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SignalsPublishBody"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SignalsPublishOut"];
-                };
-            };
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    set_data_app_signals_follow_api_data_apps__slug__signals_follow_put: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                slug: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SignalsFollowBody"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SignalsStateOut"];
-                };
-            };
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    refresh_data_app_signals_api_data_apps__slug__signals_snapshots_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                slug: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SignalsPublishOut"];
                 };
             };
             401: {
@@ -117314,6 +117223,213 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["QuestionOffers"];
                 };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_prepared_numbers_api_me_prepared_numbers_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreparedNumbersList"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    switch_off_all_prepared_numbers_api_me_prepared_numbers_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    prepared_numbers_state_api_me_prepared_numbers__artifact_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreparedNumbersState"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    switch_on_prepared_numbers_api_me_prepared_numbers__artifact_id__put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreparedNumbersState"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    switch_off_prepared_numbers_api_me_prepared_numbers__artifact_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             401: {
                 headers: {

@@ -541,9 +541,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/data-apps/{slug}/query-cost": ("app query-cost", "data_app_query_cost"),
     "/api/data-apps/{slug}/views": ("app views list", "data_app_views_list"),
     "/api/data-apps/{slug}/views/{view}/read": ("app views read", "data_app_view_read"),
-    "/api/data-apps/{slug}/signals": ("app signals list", "data_app_signals"),
-    "/api/data-apps/{slug}/signals/follow": ("app signals follow", "data_app_signals_follow"),
-    "/api/data-apps/{slug}/signals/snapshots": ("app signals refresh", "data_app_signals_refresh"),
+    "/api/data-apps/{slug}/notifications/{key}": ("app notifications send", "data_app_notify"),
     "/api/data-apps/{slug}/actions/{action}/call": ("app actions call", "data_app_action_call"),
     "/api/data-apps/{slug}/ui-commands": ("app ui run", "data_app_ui_command"),
     "/api/data-apps/{slug}/agent-access": ("app agent-info", "data_app_agent_info"),
@@ -5927,6 +5925,14 @@ _EXEMPT: dict[str, str] = {
     "/api/me/artifact-live-cursors": (
         "consent to being shown to other readers is given by the person in a browser, never by a tool (ART-6): "
         "personal access tokens and agents are refused"
+    ),
+    "/api/me/prepared-numbers": (
+        "consent to prepared numbers is given and listed only by the reader in their own browser session, never "
+        "by a tool: personal access tokens and agents are refused, and an agent may neither consent nor read them"
+    ),
+    "/api/me/prepared-numbers/{artifact_id}": (
+        "consent to prepared numbers is given only by the reader in their own browser session, never by a tool: "
+        "personal access tokens and agents are refused, and an agent may neither consent nor read them"
     ),
     "/api/artifacts/{artifact_id}/embed-codes": (
         "UI-only helper for the compare modal's side-by-side frames and the chat's "

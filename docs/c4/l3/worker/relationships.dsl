@@ -270,3 +270,4 @@ wkArtifactsJobs -> apiSearchModelClient "Embeds heading sections of home documen
 wkCrawler -> apiSharepointAccess "Authorizes folder ACL roots and filters per-caller reindex outcomes" "in-process"
 wkCrawler -> coordination "Folder reindex Graph calls share the resource-unit budget once a permission walk has started" "in-process or Redis"
 wkCrawler -> wkSpPermissions "Folder reindex hides a rewritten file's ACL Binding and writes it back unverified, requesting an sp-delta run" "in-process"
+wkRuntime -> apiArtifactsPreparedNumbers "artifacts-prepare (window, capacity, sweep) and artifacts-prepare-pair, one preparation at a time" "in-process"

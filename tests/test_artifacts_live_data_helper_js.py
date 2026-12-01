@@ -136,6 +136,20 @@ async function followRun(Agnes) {
 }
 
 const scenarios = {
+  async prepared_rows_are_dropped_on_a_refusal() {
+    const refused = [403, {error: 'audience_exceeded', reason: 'reader'}];
+    const manifest = [200, {...MANIFEST[1], prepared: {available: true, consent: true, state: 'active'}}];
+    routes = {'GET /': [manifest], 'GET /b': [refused], 'GET /a': [refused],
+      'GET /p/sh1/prepared': [[200, {prepared_at: '2026-12-02T06:12:00Z', snapshots: {a: {columns: ['n'], rows: [[7]]}}, refused: {}}]],
+      'POST /refresh?progressive=1': [refused], 'POST /refresh': [refused]};
+    const Agnes = load();
+    await settle();
+    const shownAt = Agnes.freshness().prepared_at;
+    const bySibling = await Agnes.data('b').catch(e => e.code);
+    const after = await Agnes.data('a').then(r => r.rows, e => e.code);
+    return {shownAt, bySibling, after, preparedAfter: Agnes.freshness().prepared_at};
+  },
+
   async audience_refusal_drops_rows() {
     const refused = [403, {error: 'audience_exceeded', reason: 'reader'}];
     routes = {'GET /': [MANIFEST], 'GET /a': [[200, {rows: [[1]], verification: {status: 'kept'}}]], 'GET /b': [refused]};
@@ -1263,6 +1277,14 @@ def test_a_refusal_drops_rows_and_a_refused_renewal_disconnects_and_asks_for_a_r
         "renewals": 0,
         "reads": 1,
     }
+
+
+def test_prepared_rows_are_never_served_after_an_audience_refusal():
+    result = _run("prepared_rows_are_dropped_on_a_refusal")
+    assert result["shownAt"] == "2026-12-02T06:12:00Z"
+    assert result["bySibling"] == "audience_exceeded"
+    assert result["after"] == "audience_exceeded"
+    assert result["preparedAfter"] is None
 
 
 def test_a_failed_renewal_is_retried_with_backoff_not_a_disconnect():

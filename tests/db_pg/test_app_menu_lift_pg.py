@@ -179,6 +179,17 @@ def test_a_database_stamped_at_an_old_passthrough_id_is_repaired_to_head(
             ),
             {"name": "fi_chart_of_accounts.coa_chart"},
         )
+        conn.execute(
+            sa.text("INSERT INTO file_corpora (id, slug, name, created_by) VALUES (:id, 'sales', 'Q4 Sales', 'tester')"),
+            {"id": "col_0123456789abcdef"},
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO table_registry (id, name, source_type, bucket, description) "
+                "VALUES ('upload_1', 'upload_1', 'collection', 'col_0123456789abcdef', :description)"
+            ),
+            {"description": "Uploaded file inventory in collection col_0123456789abcdef"},
+        )
         with Operations.context(MigrationContext.configure(conn)):
             script.get_revision(body).module.upgrade()
         conn.execute(sa.text("UPDATE alembic_version SET version_num = :v"), {"v": stranded})
@@ -195,4 +206,6 @@ def test_a_database_stamped_at_an_old_passthrough_id_is_repaired_to_head(
         name = conn.execute(
             sa.text("SELECT exposed_name FROM tool_registry WHERE tool_id = 'src_coa.coa_chart'")
         ).scalar()
+        description = conn.execute(sa.text("SELECT description FROM table_registry WHERE id = 'upload_1'")).scalar()
     assert name == "fi_chart_of_accounts_coa_chart"
+    assert description == "Uploaded file inventory in collection Q4 Sales"
