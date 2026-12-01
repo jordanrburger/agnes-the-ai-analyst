@@ -165,8 +165,7 @@ def _new_issue_body(group: Sequence[Mapping[str, Any]], fp: str, run: Run, regre
     lines: list[str] = []
     if regressed_from is not None:
         lines += [
-            f"An earlier fix regressed: [{regressed_from.identifier}]({regressed_from.url}) was closed "
-            "and the same test fails again.",
+            f"An earlier fix regressed: {_issue_ref(regressed_from)} was closed and the same test fails again.",
             "",
         ]
     lines += [_run_line(run), "", *_group_lines(group, run), "", f"{FINGERPRINT_PREFIX}{fp}", _finding_marker(run, fp)]
@@ -545,7 +544,11 @@ def execute(
 def _md_link(issue: Issue | None, fallback: str) -> str:
     if issue is None:
         return fallback
-    return f"[{issue.identifier}]({issue.url})"
+    return _issue_text(issue)
+
+
+def _issue_text(issue: Issue) -> str:
+    return f"[{issue.identifier}]({issue.url})" if issue.url.startswith("https://") else issue.identifier
 
 
 def render_summary(actions: Sequence[Action], outcome: Outcome, run: Run, mode: str) -> str:

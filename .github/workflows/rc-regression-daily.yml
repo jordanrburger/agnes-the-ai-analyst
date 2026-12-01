@@ -79,22 +79,31 @@ jobs:
         if: steps.hold.outputs.run == 'true'
         env:
           PROMOTION_RUN_ID: ${{ github.event.workflow_run.id }}
+          PROMOTION_RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           set -euo pipefail
           run_id="${PROMOTION_RUN_ID}"
+          attempt="${PROMOTION_RUN_ATTEMPT}"
           if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
             run_id="$(gh run list --workflow "${RC_PROMOTION_WORKFLOW}" --branch "${DEFAULT_BRANCH}" --status success --limit 1 \
               --json databaseId,event,headBranch \
               | jq -r --arg branch "${DEFAULT_BRANCH}" \
                 '[.[] | select(.headBranch == $branch and (.event == "schedule" or .event == "workflow_dispatch")) | .databaseId][0] // ""')"
           fi
+          if [ -n "${run_id}" ] && [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
+            attempt="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}" --jq .run_attempt)"
+          fi
           if [ -z "${run_id}" ]; then
             echo "::error::no successful ${RC_PROMOTION_WORKFLOW} run on ${DEFAULT_BRANCH} from a schedule or a manual dispatch; run Promote :daily first"
             exit 1
           fi
-          if ! gh run download "${run_id}" --name "${RC_PROMOTION_ARTIFACT}" --dir promotion; then
-            echo "::error::run ${run_id} of ${RC_PROMOTION_WORKFLOW} holds no ${RC_PROMOTION_ARTIFACT} artifact (expired or never written); run Promote :daily again"
+          if [[ ! "${attempt}" =~ ^[0-9]+$ ]]; then
+            echo "::error::run ${run_id} of ${RC_PROMOTION_WORKFLOW} names no attempt number"
+            exit 1
+          fi
+          if ! gh run download "${run_id}" --name "${RC_PROMOTION_ARTIFACT}-${attempt}" --dir promotion; then
+            echo "::error::attempt ${attempt} of run ${run_id} of ${RC_PROMOTION_WORKFLOW} holds no ${RC_PROMOTION_ARTIFACT}-${attempt} artifact (expired or never written); run Promote :daily again"
             exit 1
           fi
           tag="$(jq -er .tag promotion/daily-promotion.json)"

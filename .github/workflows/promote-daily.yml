@@ -151,9 +151,6 @@ jobs:
           docker buildx imagetools inspect "$REPO@$DIGEST" --format '{{json .Image}}' \
             | jq -r 'if has("config") then . else .["linux/amd64"] end | .config.Env[]' > image-env.txt
           TAG="$(sed -n 's/^AGNES_BUILD_TAG=//p' image-env.txt)"
-          if [ -z "$TAG" ] || [ "$TAG" = unknown ]; then
-            TAG="$(sed -n 's/^AGNES_TAG=//p' image-env.txt)"
-          fi
           COMMIT="$(sed -n 's/^AGNES_COMMIT_SHA=//p' image-env.txt)"
           rm -f image-env.txt
           if ! python3 scripts/rc/candidate_inputs.py --candidate-tag "$TAG" --candidate-digest "$DIGEST" \
@@ -172,7 +169,7 @@ jobs:
         if: steps.record.outputs.recorded == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: daily-promotion
+          name: daily-promotion-${{ github.run_attempt }}
           path: daily-promotion/daily-promotion.json
           retention-days: ${{ env.DAILY_PROMOTION_RETENTION_DAYS }}
           if-no-files-found: error

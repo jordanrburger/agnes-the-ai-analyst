@@ -1452,10 +1452,10 @@ candidate and "Daily regression" for the daily build.
   dispatcher and no `rc-regression.yml` run is unfinished) is in
   keboola/agnes-fleet `.claude/skills/agnes-release/references/fleet.md` §3.
   Next it reads the build the promotion put on `:daily` from the
-  `daily-promotion` artifact (`daily-promotion.json`: build tag, digest,
+  `daily-promotion-<attempt>` artifact of the promotion run's attempt (`daily-promotion.json`: build tag, digest,
   commit): `promote-daily.yml` resolves the source tag to a digest once, writes
-  the record from that digest's image config (`AGNES_BUILD_TAG`, or
-  `AGNES_TAG` for older images, and `AGNES_COMMIT_SHA`) and uploads it before it moves `:daily` and `:standard`
+  the record from that digest's image config (`AGNES_BUILD_TAG`,
+  `AGNES_COMMIT_SHA`) and uploads it before it moves `:daily` and `:standard`
   to exactly that digest, and keeps it for `DAILY_PROMOTION_RETENTION_DAYS`. A
   promotion that fails after the upload leaves a record, but its run is not
   successful, so nothing reads it. An image that names no valid build tag and
