@@ -317,7 +317,7 @@ export const ConnectionOfferCard = ({
       )}
     </ChatCard>
   )
-  if (!known || current.kind !== 'ready' || error) return cardView
+  if (!known || current.kind !== 'ready') return cardView
   return (
     <ChatFold
       summary={

@@ -73,8 +73,6 @@ export const CreatedAgentLink = ({
   const [busy, setBusy] = useState(false)
   const [failure, setFailure] = useState<Failure>(null)
   const [errorText, setErrorText] = useState('')
-  const [held, setHeld] = useState(false)
-  if (failure !== null && !held) setHeld(true)
 
   const refresh = useCallback(() => {
     void queryClient.invalidateQueries({ queryKey: ['agents-index'] })
@@ -232,7 +230,6 @@ export const CreatedAgentLink = ({
       )}
     </section>
   )
-  if (held || failure !== null) return view
   return (
     <ChatFold
       summary={
