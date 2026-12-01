@@ -1,0 +1,124 @@
+import { createFileRoute } from '@tanstack/react-router'
+import { useState } from 'react'
+import { knowledgeNav } from '../../../features/knowledge/KnowledgeNav'
+import { useRun, useSet, type SetDetail } from '../../../features/brain-score/api'
+import { validateSetSearch, type SetSearch } from '../../../features/brain-score/search'
+import {
+  AddPersonDialog,
+  ArchiveSetConfirm,
+  RemovePersonConfirm,
+  RenameSetDialog,
+} from '../../../features/brain-score/SetDialogs'
+import {
+  SET_NOT_FOUND,
+  runSection,
+  setAside,
+  setFacts,
+  setHeader,
+  setNoteItems,
+  useSetActions,
+} from '../../../features/brain-score/setView'
+import { DetailPage, Note, byUrgency } from '../../../patterns'
+import { useValidatedSearch } from '../../../useValidatedSearch'
+
+export const Route = createFileRoute('/knowledge/score/$set_id')({
+  validateSearch: validateSetSearch,
+  component: BrainScoreSetRoute,
+})
+
+type Dialog = 'run' | 'rename' | 'archive' | 'add-person'
+
+function BrainScoreSetRoute() {
+  const { api, bootstrap } = Route.useRouteContext()
+  const { set_id: setId } = Route.useParams()
+  const search = useValidatedSearch(Route)
+  const navigate = Route.useNavigate()
+  const query = useSet(api, setId)
+  const selectedRunId = search.run ?? query.data?.runs[0]?.id
+  const run = useRun(api, selectedRunId)
+  const actions = useSetActions(api, setId)
+  const [dialog, setDialog] = useState<Dialog | null>(null)
+  const [removing, setRemoving] = useState<string | null>(null)
+  const now = new Date()
+  const open = (next: Partial<SetSearch>) =>
+    void navigate({
+      search: (prev) => ({
+        ...(prev.run ? { run: prev.run } : {}),
+        ...(prev.show ? { show: prev.show } : {}),
+        ...next,
+      }),
+      resetScroll: false,
+    })
+  const addQuestion = () => open({ question: 'new' })
+  const set = query.data
+  return (
+    <DetailPage<SetDetail>
+      query={query}
+      nav={knowledgeNav(api, bootstrap)}
+      header={(s) => ({
+        ...setHeader(s, {
+          now,
+          busy: actions.busy,
+          addQuestion,
+          run: () => setDialog('run'),
+          rename: () => setDialog('rename'),
+          pin: () => actions.pin.mutate(),
+          archive: () => setDialog('archive'),
+          unarchive: () => actions.unarchive.mutate(),
+        }),
+        facts: setFacts(s, run.data),
+      })}
+      notes={(s) => {
+        const items = byUrgency(setNoteItems(s, run.data, open))
+        return items.length > 0 ? <Note items={items} /> : null
+      }}
+      sections={(s) => [runSection(s, selectedRunId, now, addQuestion)]}
+      aside={(s) =>
+        setAside(
+          s,
+          run.data,
+          {
+            selectedRunId,
+            open,
+            addPerson: () => setDialog('add-person'),
+            removePerson: setRemoving,
+          },
+          now,
+        )
+      }
+      stickyAside
+      loading="Loading set…"
+      notFound={SET_NOT_FOUND}
+    >
+      {set && (
+        <>
+          <RenameSetDialog
+            api={api}
+            set={set.set}
+            open={dialog === 'rename'}
+            onClose={() => setDialog(null)}
+          />
+          <ArchiveSetConfirm
+            api={api}
+            set={set.set}
+            open={dialog === 'archive'}
+            onClose={() => setDialog(null)}
+          />
+          <AddPersonDialog
+            api={api}
+            setId={setId}
+            personas={set.personas}
+            open={dialog === 'add-person'}
+            onClose={() => setDialog(null)}
+          />
+          <RemovePersonConfirm
+            api={api}
+            setId={setId}
+            persona={set.personas.find((p) => p.id === removing) ?? null}
+            onClose={() => setRemoving(null)}
+          />
+        </>
+      )}
+    </DetailPage>
+  )
+}

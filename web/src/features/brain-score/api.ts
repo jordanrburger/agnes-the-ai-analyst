@@ -36,7 +36,7 @@ export const brainScoreKeys = {
   people: (term: string) => ['brain-score', 'people', term] as const,
 }
 
-const SETS_PREFIX = ['brain-score', 'sets'] as const
+export const SETS_PREFIX = ['brain-score', 'sets'] as const
 
 export const isActiveRun = (status: string): boolean => status === 'queued' || status === 'running'
 
@@ -125,14 +125,17 @@ export function useDefinitions(api: ApiClient, term: string) {
   })
 }
 
-export function usePeople(api: ApiClient, term: string) {
+export function peopleQuery(api: ApiClient, term: string) {
   const q = term.trim()
-  return useQuery({
+  return {
     queryKey: brainScoreKeys.people(q),
-    queryFn: () =>
+    queryFn: (): Promise<Person[]> =>
       unwrap(api.GET('/api/admin/brain-score/people', { params: { query: { q } } })).then(
         (body) => body.data,
       ),
-    placeholderData: keepPreviousData,
-  })
+  }
+}
+
+export function usePeople(api: ApiClient, term: string) {
+  return useQuery({ ...peopleQuery(api, term), placeholderData: keepPreviousData })
 }

@@ -38,11 +38,19 @@ export const Route = createFileRoute('/knowledge/score/')({
 
 const setHref = (row: SetRow) => `/knowledge/score/${row.id}`
 
+const listHref = (archived: boolean, term: string) => {
+  const params = new URLSearchParams()
+  if (archived) params.set('archived', '1')
+  if (term) params.set('q', term)
+  const query = params.toString()
+  return query ? `/knowledge/score?${query}` : '/knowledge/score'
+}
+
 function MarkCell({ row }: { row: SetRow }) {
   const { leaks, open_drifts, incomplete } = row.needs_attention
   if (leaks > 0) return <StatusMark tone="failed" label={pluralize(leaks, 'leak')} />
   if (open_drifts > 0)
-    return <StatusMark tone="needs-you" label={`${pluralize(open_drifts, 'answer')} to confirm`} />
+    return <StatusMark tone="needs-you" label={`${formatNumber(open_drifts)} to confirm`} />
   if (row.last_run_at === null) return <StatusMark tone="scheduled" />
   if (incomplete) return <StatusMark tone="stopped" label="Incomplete" />
   return null
@@ -151,8 +159,8 @@ function BrainScoreListRoute() {
       views={
         <ViewTabs
           views={[
-            { id: 'active', label: 'Active', href: '/knowledge/score' },
-            { id: 'archived', label: 'Archived', href: '/knowledge/score?archived=1' },
+            { id: 'active', label: 'Active', href: listHref(false, term) },
+            { id: 'archived', label: 'Archived', href: listHref(true, term) },
           ]}
           activeId={archived ? 'archived' : 'active'}
           onSelect={pick}
