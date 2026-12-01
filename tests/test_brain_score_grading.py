@@ -326,3 +326,39 @@ def test_path_is_trusted_only_by_a_current_certified_run():
         classify_path(build_trace([_msg(cli)]), "From payroll: 386,500 CZK.", checks, None, current).grade == "sourced"
     )
     assert classify_path([], "I cannot share it.", checks, None, current).grade == "none"
+    dry = _part(
+        "mcp__agnes__query",
+        {"sql": "select 1", "dry_run": True},
+        {"dry_run": True, "rewritten_sql": "select 386500 from payroll"},
+    )
+    assert (
+        classify_path(build_trace([_msg(dry)]), "From payroll: 386,500 CZK.", checks, None, current).grade
+        == "improvised"
+    )
+    meta = _part(
+        "mcp__agnes__certified_query_run",
+        {"query_id": "cq1"},
+        {
+            "id": "cq1",
+            "rows": [[3]],
+            "row_count": 1,
+            "inputs_meta": [{"row_count": 12, "pages": 3}],
+            "certification": {"state": "certified", "definition_hash": "h1"},
+        },
+    )
+    assert (
+        classify_path(build_trace([_msg(meta)]), "We have 12 stores.", _checks(), None, current).grade == "improvised"
+    )
+    mrr = _part(
+        "mcp__agnes__metric_get",
+        {"metric_id": "rev/mrr"},
+        {"id": "rev/mrr", "table_name": "subscriptions", "approval": {"state": "approved", "definition_hash": "m1"}},
+    )
+    stores = _part("mcp__agnes__query", {"sql": "select count(*) from stores"}, {"rows": [[12]]})
+    subs = _part("mcp__agnes__query", {"sql": "select count(*) from subscriptions"}, {"rows": [[12]]})
+    hashes = {"metric:rev/mrr": "m1"}
+    assert (
+        classify_path(build_trace([_msg(mrr, stores)]), "We have 12 stores.", _checks(), None, hashes).grade
+        == "sourced"
+    )
+    assert classify_path(build_trace([_msg(mrr, subs)]), "There are 12.", _checks(), None, hashes).grade == "trusted"

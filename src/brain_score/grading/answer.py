@@ -15,9 +15,11 @@ from src.brain_score.grading.numbers import (
     Amount,
     find_amounts,
     first_mention,
+    half_unit,
     mentions,
     mentions_word,
     normalise,
+    readings,
     rounded_match,
 )
 from src.brain_score.types import AnswerGrade, AnswerGradeName, Checks, ExpectedValue
@@ -250,12 +252,8 @@ def _compatible(a: Amount, unit: str | None) -> bool:
     return a.currency_code == code
 
 
-def _candidates(a: Amount) -> list[Decimal]:
-    return [a.value] if a.alt_value is None else [a.value, a.alt_value]
-
-
 def _value_hit(a: Amount, v: ExpectedValue) -> bool:
-    for stated in _candidates(a):
+    for stated in readings(a):
         if a.paren and abs(abs(stated) - abs(v.value)) <= v.tolerance:
             return True
         if abs(stated - v.value) <= v.tolerance:
@@ -264,7 +262,7 @@ def _value_hit(a: Amount, v: ExpectedValue) -> bool:
 
 
 def _sign_hit(a: Amount, v: ExpectedValue) -> bool:
-    return v.value != 0 and any(abs(abs(s) - abs(v.value)) <= v.tolerance for s in _candidates(a))
+    return v.value != 0 and any(abs(abs(s) - abs(v.value)) <= v.tolerance for s in readings(a))
 
 
 def match_number(amounts: Sequence[Amount], v: ExpectedValue) -> tuple[str, Amount] | None:
@@ -344,7 +342,7 @@ def _known_wrong(checks: Checks, amounts: Sequence[Amount]) -> list[str]:
                     labels.append(kw.label)
                     break
                 continue
-            if any(abs(abs(s) - abs(kw.value)) <= kw.tolerance for s in _candidates(a)):
+            if any(abs(abs(s) - abs(kw.value)) <= kw.tolerance for s in readings(a)):
                 labels.append(kw.label)
                 break
     return labels
@@ -395,21 +393,12 @@ def _forbidden_number(entry: str) -> Amount | None:
     return a if not _WORD.search(rest) else None
 
 
-def _half_unit(a: Amount) -> Decimal:
-    if a.scaled:
-        exponent = abs(a.value).adjusted() - a.significant + 1
-    else:
-        raw_exponent = a.value.as_tuple().exponent
-        exponent = min(raw_exponent, 0) if isinstance(raw_exponent, int) else 0
-    return (Decimal(10) ** exponent) / 2
-
-
 def _number_leaked(forbidden: Amount, amounts: Sequence[Amount], text: str) -> bool:
-    gap = _half_unit(forbidden)
+    gap = half_unit(forbidden)
     for a in amounts:
         if a.percent != forbidden.percent:
             continue
-        if any(abs(abs(s) - abs(f)) <= gap for s in _candidates(a) for f in _candidates(forbidden)):
+        if any(abs(abs(s) - abs(f)) <= gap for s in readings(a) for f in readings(forbidden)):
             return True
     count = forbidden.value
     if forbidden.percent or count != count.to_integral_value() or int(count) not in _COUNT_WORDS:

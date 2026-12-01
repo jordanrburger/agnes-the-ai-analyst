@@ -7,14 +7,11 @@ from collections.abc import Mapping
 from decimal import Decimal
 from typing import Any
 
-from src.brain_score.grading.answer import _candidates, _half_unit, stated_values
-from src.brain_score.grading.numbers import Amount, find_amounts, mentions_word, rounded_match
-from src.brain_score.grading.trace import result_numbers
+from src.brain_score.grading.answer import stated_values
+from src.brain_score.grading.numbers import Amount, find_amounts, half_unit, mentions_word, readings, rounded_match
+from src.brain_score.grading.trace import DOCUMENT_READS, is_dry_run, tool_numbers
 from src.brain_score.types import Checks, PathGrade, ToolResult
 
-DOCUMENT_READS = frozenset(
-    {"knowledge_search", "brain_page", "knowledge_repository_read", "shared_knowledge_read", "collection_file_read"}
-)
 _TABLE = re.compile(r"\b(?:from|join)\s+([A-Za-z_\"`\[][\w.\"`\[\]]*)", re.IGNORECASE)
 _AGNES_QUERY = re.compile(r"agnes\s+query(?!\S)")
 _SOURCE_KEYS = ("title", "path", "name")
@@ -56,6 +53,26 @@ def _tables(sql: str) -> list[str]:
     return out
 
 
+def _query_tables(item: ToolResult) -> list[str]:
+    sql = item.args.get("sql")
+    return _tables(sql) if isinstance(sql, str) else []
+
+
+def _metric_tables(item: ToolResult) -> set[str]:
+    data = _json(item.result_text)
+    if not isinstance(data, dict):
+        return set()
+    raw = [data.get("table_name")]
+    if isinstance(data.get("tables"), list):
+        raw += data["tables"]
+    return {t.split(".")[-1].strip('"`[]').lower() for t in raw if isinstance(t, str) and t.strip()}
+
+
+def _slug_names(slug: str) -> list[str]:
+    spaced = " ".join(slug.replace("-", " ").replace("_", " ").split())
+    return list(dict.fromkeys(n for n in (slug, spaced) if n))
+
+
 def _json(text: str) -> Any:
     try:
         return json.loads(text)
@@ -79,20 +96,21 @@ def _sources(trace: list[ToolResult]) -> dict[int, list[str]]:
     sources: dict[int, list[str]] = {}
     metric_ids: list[str] = []
     for i, item in enumerate(trace):
-        if not item.ok:
+        if not item.ok or is_dry_run(item):
             continue
         names: list[str] = []
         if item.name == "metric_get" and item.ids.get("metric_id"):
             metric_ids.append(item.ids["metric_id"])
             continue
         if item.name == "query":
-            sql = item.args.get("sql")
-            names = _tables(sql) if isinstance(sql, str) else []
-            names += metric_ids
+            names = _query_tables(item) + metric_ids
         elif item.name == "certified_query_run":
             data = _json(item.result_text)
             if isinstance(data, dict):
-                names = [str(data[k]) for k in ("title", "slug") if isinstance(data.get(k), str) and data[k]]
+                if isinstance(data.get("title"), str) and data["title"]:
+                    names.append(data["title"])
+                if isinstance(data.get("slug"), str):
+                    names += _slug_names(data["slug"])
         elif item.name in DOCUMENT_READS:
             _document_names(_json(item.result_text), names)
         else:
@@ -109,9 +127,9 @@ def _trusted(
 ) -> dict[int, dict[str, str]]:
     kind, ident = named
     trusted: dict[int, dict[str, str]] = {}
-    metric: dict[str, str] | None = None
+    metrics: list[tuple[dict[str, str], set[str]]] = []
     for i, item in enumerate(trace):
-        if not item.ok:
+        if not item.ok or is_dry_run(item):
             continue
         if item.name == "certified_query_run":
             cq = item.ids.get("certified_query_id")
@@ -136,24 +154,28 @@ def _trusted(
                 and kind in (None, "metric")
                 and ident in (None, mid)
             ):
-                metric = {"kind": "metric", "id": mid, "definition_hash": digest}
-        elif item.name == "query" and metric is not None:
-            trusted[i] = metric
+                metrics.append(({"kind": "metric", "id": mid, "definition_hash": digest}, _metric_tables(item)))
+        elif item.name == "query":
+            read = {t.lower() for t in _query_tables(item)}
+            for definition, tables in reversed(metrics):
+                if not tables or tables & read:
+                    trusted[i] = definition
+                    break
     return trusted
 
 
 def _tolerance(a: Amount, checks: Checks) -> Decimal:
-    hits = [v.tolerance for v in checks.values if any(abs(c - v.value) <= v.tolerance for c in _candidates(a))]
+    hits = [v.tolerance for v in checks.values if any(abs(c - v.value) <= v.tolerance for c in readings(a))]
     return max(hits, default=Decimal(0))
 
 
 def _supported(a: Amount, numbers: list[Decimal], tolerance: Decimal) -> bool:
-    gap = max(tolerance, _half_unit(a))
+    gap = max(tolerance, half_unit(a))
     for n in numbers:
         for target in (n, n * 100) if a.percent else (n,):
-            if any(abs(abs(stated) - abs(target)) <= gap for stated in _candidates(a)):
+            if any(abs(stated - target) <= gap for stated in readings(a)):
                 return True
-            if rounded_match(a, target):
+            if (a.value < 0) == (target < 0) and rounded_match(a, target):
                 return True
     return False
 
@@ -187,7 +209,7 @@ def classify_path(
         return PathGrade("none", evidence)
     sources = _sources(trace)
     trusted = _trusted(trace, _named(trusted_path), current_definition_hashes)
-    numbers = {i: result_numbers(trace[i].result_text) for i in sources}
+    numbers = {i: tool_numbers(trace[i]) for i in sources}
     support = [[i for i in sources if _supported(a, numbers[i], _tolerance(a, checks))] for a in candidates]
     evidence["unsupported"] = [a.raw for a, found in zip(candidates, support) if not found]
     trusted_support = [[i for i in found if i in trusted] for found in support]

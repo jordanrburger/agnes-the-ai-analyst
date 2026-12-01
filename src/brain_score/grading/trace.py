@@ -14,6 +14,16 @@ from src.tool_call_capture import extract_tool_parts
 
 _SERVERS = frozenset({AGNES_MCP_SERVER, FOUNDATION_MCP_SERVER, HOST_MCP_SERVER})
 _NUMERIC = re.compile(r"-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?")
+_STAMP = re.compile(
+    r"\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?"
+    r"|(?<![\d.,])\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?![\d:])"
+)
+_FENCE = re.compile(r"<<<[^\n]*")
+_DRY_FLAG = re.compile(r"(?<!\S)--dry-run(?![\w-])")
+DOCUMENT_READS = frozenset(
+    {"knowledge_search", "brain_page", "knowledge_repository_read", "shared_knowledge_read", "collection_file_read"}
+)
+DOCUMENT_TEXT_FIELDS = frozenset({"text", "snippet", "content", "description", "definition"})
 
 
 def canonical_json(value: Any) -> str:
@@ -119,7 +129,7 @@ def definition_keys(trace: list[ToolResult]) -> list[str]:
 
 def _amounts(text: str) -> list[Decimal]:
     out: list[Decimal] = []
-    for a in find_amounts(text):
+    for a in find_amounts(_STAMP.sub(" ", _FENCE.sub(" ", text))):
         out.append(a.value)
         if a.alt_value is not None:
             out.append(a.alt_value)
@@ -150,11 +160,62 @@ def _leaves(value: Any, out: list[Decimal]) -> None:
             _leaves(item, out)
 
 
-def result_numbers(result_text: str) -> list[Decimal]:
+def _parsed(result_text: str) -> Any:
     try:
-        parsed = json.loads(result_text)
+        return json.loads(result_text)
     except ValueError:
+        return None
+
+
+def result_numbers(result_text: str) -> list[Decimal]:
+    parsed = _parsed(result_text)
+    if parsed is None:
         return _amounts(result_text)
     out: list[Decimal] = []
     _leaves(parsed, out)
+    return out
+
+
+def _text_fields(value: Any, out: list[Decimal]) -> None:
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if key in DOCUMENT_TEXT_FIELDS and isinstance(item, str):
+                out.extend(_amounts(item))
+            else:
+                _text_fields(item, out)
+    elif isinstance(value, list):
+        for item in value:
+            _text_fields(item, out)
+
+
+def is_dry_run(item: ToolResult) -> bool:
+    if item.args.get("dry_run") is True:
+        return True
+    command = item.args.get("command")
+    if item.name == "Bash" and isinstance(command, str) and _DRY_FLAG.search(command):
+        return True
+    parsed = _parsed(item.result_text)
+    return isinstance(parsed, dict) and parsed.get("dry_run") is True
+
+
+def tool_numbers(item: ToolResult) -> list[Decimal]:
+    if not item.ok:
+        return []
+    parsed = _parsed(item.result_text)
+    out: list[Decimal] = []
+    if item.name in ("query", "certified_query_run"):
+        if isinstance(parsed, dict) and not is_dry_run(item):
+            _leaves(parsed.get("rows"), out)
+        return out
+    if item.name in DOCUMENT_READS:
+        _text_fields(parsed, out)
+        return out
+    if item.name != "Bash" or is_dry_run(item):
+        return out
+    if isinstance(parsed, dict) and "rows" in parsed:
+        _leaves(parsed["rows"], out)
+    elif isinstance(parsed, dict) and isinstance(parsed.get("stdout"), str):
+        out.extend(_amounts(parsed["stdout"]))
+    elif not isinstance(parsed, dict):
+        out.extend(result_numbers(item.result_text))
     return out
