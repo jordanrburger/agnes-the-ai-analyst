@@ -8506,7 +8506,8 @@ def register_foundation_tools(
         A truncated answer includes ``truncated_reason`` (``limit``,
         ``row_ceiling`` or ``size_cap``) and its value in ``truncated_limit``.
         Increase ``limit`` for a request cutoff. Filter the rows or ask an admin
-        to raise ``query.max_rows`` for a server row ceiling. Select fewer columns
+        to raise ``query.max_rows`` for a server row ceiling. Increase ``limit``
+        as needed after that change. Select fewer columns
         or filter the rows for the ``query.max_result_bytes`` size cap.
         ``truncation_note`` repeats the applicable guidance when it fits.
         ``row_scope`` is present when a table this query touched has an
@@ -8554,7 +8555,7 @@ def register_foundation_tools(
                 timeout=query_timeout_s() + _QUERY_TOOL_GRACE_S,
             )
             _raise_for_status_with_detail(r)
-            return ensure_query_output_size(r.json())
+            return await asyncio.to_thread(lambda: ensure_query_output_size(r.json()))
 
     @tool(read_only=True, idempotent=True)
     async def effective_access(table: str = "") -> dict:

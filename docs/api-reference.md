@@ -13761,7 +13761,7 @@ When a row is left out, the answer includes `truncated: true`,
 | Reason | Value | How to return more |
 |--------|-------|--------------------|
 | `limit` | Request limit in rows (default 1000) | Increase the request's `limit`. |
-| `row_ceiling` | Server ceiling `query.max_rows` in rows (default 1000000), when the requested limit meets or exceeds it | Filter the rows or ask an admin to raise the ceiling. |
+| `row_ceiling` | Server ceiling `query.max_rows` in rows (default 1000000), when the requested limit meets or exceeds it | Filter the rows or ask an admin to raise the ceiling. Increase the request limit as needed afterward. |
 | `size_cap` | Approximate size cap `query.max_result_bytes` in bytes (default 256 MiB) | Select fewer columns, filter the rows, or ask an admin to raise the cap. |
 
 The result reports the first limit that prevents another row from being

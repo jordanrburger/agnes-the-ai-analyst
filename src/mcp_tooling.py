@@ -74,15 +74,19 @@ def ensure_output_size(
     computes over a silently-incomplete result.
     """
     effective = max_output_chars() if cap is None else cap
-    if effective <= 0:
-        return payload
-    size = len(json.dumps(payload, default=str))
-    if size > effective:
-        raise MCPOutputTooLarge(
-            f"{tool_name} response is ~{size:,} chars, over the {effective:,}-char "
-            f"output cap. Narrow the request: {hint}."
-        )
+    _checked_output_size(payload, tool_name, effective, hint=hint)
     return payload
+
+
+def _checked_output_size(payload: Any, tool_name: str, cap: int, *, hint: str = QUERY_NARROW_HINT) -> int:
+    if cap <= 0:
+        return 0
+    size = len(json.dumps(payload, default=str))
+    if size > cap:
+        raise MCPOutputTooLarge(
+            f"{tool_name} response is ~{size:,} chars, over the {cap:,}-char output cap. Narrow the request: {hint}."
+        )
+    return size
 
 
 # How many advisory warnings survive the shrink in
@@ -111,21 +115,24 @@ def ensure_query_output_size(payload: Any) -> Any:
     Shared by both MCP query surfaces (HTTP foundation + CLI stdio) so a
     borderline result cannot fail on one transport and succeed on the other.
     """
-    output = _fit_query_output(payload)
+    cap = max_output_chars()
+    output, size = _fit_query_output(payload, cap)
     if isinstance(output, dict) and (hint := query_truncation_hint(output)):
-        try:
-            return ensure_output_size({**output, "truncation_note": hint}, "query")
-        except MCPOutputTooLarge:
-            pass
+        note = {"truncation_note": hint}
+        if cap <= 0 or size + len(json.dumps(note)) <= cap:
+            return {**output, **note}
     return output
 
 
-def _fit_query_output(payload: Any) -> Any:
+def _fit_query_output(payload: Any, cap: int) -> tuple[Any, int]:
+    def fit(candidate: Any) -> tuple[Any, int]:
+        return candidate, _checked_output_size(candidate, "query", cap)
+
     if not isinstance(payload, dict) or not isinstance(payload.get("semantic_validation"), dict):
-        return ensure_output_size(payload, "query")
+        return fit(payload)
     advisory: dict = payload["semantic_validation"]
     try:
-        return ensure_output_size(payload, "query")
+        return fit(payload)
     except MCPOutputTooLarge:
         pass
 
@@ -150,12 +157,12 @@ def _fit_query_output(payload: Any) -> Any:
         ),
     }
     try:
-        return ensure_output_size({**payload, "semantic_validation": shrunk}, "query")
+        return fit({**payload, "semantic_validation": shrunk})
     except MCPOutputTooLarge:
         pass
     # The rows are what is big. Drop the advisory entirely and let the
     # pre-existing guard speak about the result itself.
-    return ensure_output_size({**payload, "semantic_validation": None}, "query")
+    return fit({**payload, "semantic_validation": None})
 
 
 # ── search-result compaction ───────────────────────────────────────────────────

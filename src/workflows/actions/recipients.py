@@ -185,9 +185,18 @@ class AgnesRecipients:
             reason = snapshot.get("truncated_reason")
             limit = snapshot.get("truncated_limit")
             if reason == "row_ceiling" and limit is not None:
+                if limit >= data_sources.MAX_ROWS:
+                    guidance = (
+                        f"Narrow the query to its fixed limit of {data_sources.MAX_ROWS:,} rows "
+                        f"and at most {cap:,} recipients."
+                    )
+                elif limit >= cap:
+                    guidance = f"Narrow the query to fit the step limit of {cap:,} recipients."
+                else:
+                    guidance = "Narrow the query or ask an admin to raise the ceiling."
                 message = (
                     f"The recipient query reached the server row ceiling query.max_rows of {limit:,}. "
-                    "Nobody was contacted. Narrow the query or ask an admin to raise the ceiling."
+                    f"Nobody was contacted. {guidance}"
                 )
             elif reason == "size_cap" and limit is not None:
                 message = (

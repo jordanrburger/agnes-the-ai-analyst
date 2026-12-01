@@ -595,7 +595,7 @@ workflow runs once for each person on the list.
   by default). A longer list stops the run before anyone is contacted. Narrow the query or raise the step limit.
   If the recipient query hits the server
   row ceiling or the result size cap first, the run names that cap. Filter the rows, select fewer columns for a
-  size cap, or ask an admin to raise the server row ceiling.
+  size cap, or ask an admin to raise a lower server row ceiling when the list also fits the step limit.
   Rows without a key or a valid address, and the same person twice, are left out and listed.
 - **Each person once.** Give the send `dedupe_by: $<item>.key` so a person is contacted once; put a date or a week
   into the key in your query to contact them again later.

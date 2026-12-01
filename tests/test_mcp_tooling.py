@@ -192,8 +192,12 @@ class TestEnsureQueryOutputSize:
             "truncated_limit": 1,
         }
         monkeypatch.setenv(MAX_OUTPUT_CHARS_ENV, "1000")
-        assert "query.max_rows (1 row)" in ensure_query_output_size(payload)["truncation_note"]
-        monkeypatch.setenv(MAX_OUTPUT_CHARS_ENV, str(len(json.dumps(payload))))
+        with_note = ensure_query_output_size(payload)
+        assert "query.max_rows (1 row)" in with_note["truncation_note"]
+        exact_fit = len(json.dumps(with_note))
+        monkeypatch.setenv(MAX_OUTPUT_CHARS_ENV, str(exact_fit))
+        assert ensure_query_output_size(payload) == with_note
+        monkeypatch.setenv(MAX_OUTPUT_CHARS_ENV, str(exact_fit - 1))
         assert ensure_query_output_size(payload) == payload
 
     def test_only_the_advisory_is_shortened_when_that_is_enough(self, monkeypatch):

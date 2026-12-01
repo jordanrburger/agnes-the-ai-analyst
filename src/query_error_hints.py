@@ -40,7 +40,7 @@ def query_truncation_hint(result: Mapping[str, object], *, limit_option: str = "
         case "row_ceiling":
             return (
                 f"Server row ceiling query.max_rows ({cap:,} {row_unit}) reached. "
-                "Filter the rows or ask an admin to raise it."
+                f"Filter the rows or ask an admin to raise it. Increase {limit_option} as needed after the ceiling changes."
             )
         case "size_cap":
             byte_unit = "byte" if cap == 1 else "bytes"

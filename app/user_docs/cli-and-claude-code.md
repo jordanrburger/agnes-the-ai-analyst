@@ -300,7 +300,8 @@ When a server answer is truncated, the CLI prints the limit and its value
 on stderr. Increase `--limit` if you reached the requested row count. If you
 reached the server row ceiling (`query.max_rows`) or answer size cap
 (`query.max_result_bytes`), narrow the query or ask an admin to raise the
-setting. The MCP `query` tool returns the reason and value, and repeats the guidance when it fits.
+setting. If the server row ceiling increases, raise `--limit` too when it still caps the answer.
+The MCP `query` tool returns the reason and value, and repeats the guidance when it fits.
 
 **Use snapshots for big remote tables.** Rather than querying a huge remote
 table over and over, copy just the part you need to your computer:
