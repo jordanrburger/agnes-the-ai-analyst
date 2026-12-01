@@ -1,6 +1,6 @@
 import { Button, ButtonInline, Checkbox, FormGroup, Label, Select, Textarea } from '@keboola/design'
 import { useEffect, useId, useMemo, useState } from 'react'
-import { FactList, Note, ReadMore, Timestamp, type Fact } from '../../patterns'
+import { AppLink, FactList, Note, ReadMore, Timestamp, type Fact } from '../../patterns'
 import { ProseInline } from '../../patterns/ProseView'
 import {
   buildAnswer,
@@ -165,6 +165,7 @@ function DecisionForm({
 }
 
 const SHORT_VALUE_CHARS = 80
+const SHORT_LABEL_CHARS = 12
 
 function isShort(value: string): boolean {
   return !value.includes('\n') && value.length <= SHORT_VALUE_CHARS
@@ -220,12 +221,26 @@ function TaskQuestion({ task }: { task: WorkflowTask }) {
               label: part.label,
               value: <PartValue value={part.value} crowded={group.parts.length > 2} />,
             }))}
-            layout={group.parts.every((part) => isShort(part.value)) ? 'properties' : 'stacked'}
+            layout={
+              group.parts.every(
+                (part) => isShort(part.value) && part.label.length <= SHORT_LABEL_CHARS,
+              )
+                ? 'properties'
+                : 'stacked'
+            }
             label="What this question is about"
           />
         ),
       )}
     </>
+  )
+}
+
+export function OpenRunButton({ href }: { href: string }) {
+  return (
+    <Button asChild variant="secondary">
+      <AppLink href={href}>Open the run</AppLink>
+    </Button>
   )
 }
 

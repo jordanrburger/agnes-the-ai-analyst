@@ -3,7 +3,7 @@ import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useMemo } from 'react'
 import { workflowsApi } from '../../features/workflows/api'
 import { TASK_KEY } from '../../features/workflows/keys'
-import { TaskAnswerForm } from '../../features/workflows/TaskAnswerForm'
+import { OpenRunButton, TaskAnswerForm } from '../../features/workflows/TaskAnswerForm'
 import { useAnswerTask } from '../../features/workflows/useAnswerTask'
 import type { WorkflowTask } from '../../features/workflows/types'
 import { AppLink, DetailPage, LoadFailed, Note, StateView } from '../../patterns'
@@ -35,10 +35,8 @@ function WorkflowTaskRoute() {
           facts: [
             ...(step && workflow ? [{ label: 'Workflow', value: workflow }] : []),
             ...(step ? [] : [{ label: 'Step', value: task.step }]),
-            ...(task.run_url
-              ? [{ label: 'Run', value: <AppLink href={task.run_url}>Open the run</AppLink> }]
-              : []),
           ],
+          secondaryAction: task.run_url ? <OpenRunButton href={task.run_url} /> : undefined,
         }
       }}
       sections={(task) => [
