@@ -60,4 +60,5 @@ def test_learned_page_shows_what_each_viewer_may_read(pages, monkeypatch):  # no
     assert admin["week"]["refused"] == 1
     assert next(e for e in admin["events"] if e["item_id"] == pages.ids["revenue"])["can_undo"] is True
     assert len(admin["daily"]) == 14 and sum(d["learned"] for d in admin["daily"]) == admin["week"]["learned"]
-    assert body["hot"] == [] and body["week"]["questions_open"] is None
+    assert body["questions"] == [] and body["improvements"] is None
+    assert admin["improvements"] == {"questions_shared": 0, "questions_single": 0, "missing_data": 0}

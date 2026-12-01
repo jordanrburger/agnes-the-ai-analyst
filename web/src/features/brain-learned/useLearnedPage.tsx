@@ -1,4 +1,4 @@
-import { Button } from '@keboola/design'
+import { Button, ButtonInline } from '@keboola/design'
 import { BookCheck, CheckCheck, FileText, Users } from '@keboola/design/icons'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState, type ReactNode } from 'react'
@@ -31,18 +31,23 @@ import {
   type Learned,
   type LearnedEvent,
 } from './api'
-import { delta, hotMeta, storyFollow, storyLine } from './story'
+import { delta, reachMeta, storyFollow, storyLine } from './story'
 
-type Hot = Learned['hot'][number]
+type Contradiction = Learned['contradictions'][number]
+type Question = Learned['questions'][number]
 
 export const LEARNED_COPY = {
   title: 'What the Brain learned',
   eyebrow: 'This week in the Brain',
   week: 'This week',
-  hot: 'What people are trying to settle',
-  noHot: 'Nothing waits for a decision',
-  noHotBody:
-    'When a new statement disagrees with what the Brain says, or many people keep asking something it cannot answer, it shows up here first.',
+  contradictions: 'Contradictions',
+  noContradictions: 'Nothing contradicts the Brain',
+  improvements: 'Improvements',
+  noQuestions: 'No question asked by more than one person',
+  noQuestionsBody:
+    'When several people ask Agnes the same thing and the Brain has no answer, the question shows up here first.',
+  noContradictionsBody:
+    'When a new statement disagrees with what the Brain says, it shows up here with who said each version.',
   settled: 'Settled this week',
   noSettled: 'Nothing settled yet',
   noSettledBody: 'Decisions made here show up so people know they can ask about them.',
@@ -55,14 +60,21 @@ export const LEARNED_COPY = {
 } as const
 
 export const PAGE_SIZE = 25
+export const CONTRADICTIONS_SHOWN = 5
 
 export const DEFINITIONS = {
   learned:
     'New facts the Brain stored this week, from what people taught or corrected in their conversations.',
   corrected:
     'Facts the Brain already had whose statement changed this week, because someone said otherwise.',
-  waiting:
-    'Things only a person can settle: a new statement that disagrees with what the Brain says, and, for admins, questions people keep asking that the Brain cannot answer.',
+  contradictions:
+    'A new statement that disagrees with what the Brain says. If one person disagrees, it waits for people. When more people independently say the new version than stood behind the old one, Agnes applies it.',
+  questionsShared:
+    'Questions two or more people asked that the Brain could not answer. These are usually the decisions the business is wrestling with right now.',
+  questionsSingle:
+    'Questions one person asked that the Brain could not answer. Agnes closes them on its own once a stored fact answers them.',
+  missingData:
+    'Facts that point at data the Brain cannot reach yet, such as a table or system that is not connected.',
   settled:
     'Contradictions and open questions someone decided this week. The Brain now gives the decided answer.',
 } as const
@@ -203,62 +215,97 @@ function eventFeed(
   )
 }
 
-function hotFacts(hot: Hot, now: Date): Fact[] {
-  const currentBy = hot.current_by ?? []
-  const newerBy = hot.newer_by ?? []
-  if (hot.kind === 'contradiction')
-    return [
-      {
-        label: currentBy.length
-          ? `In the Brain now, from ${currentBy.join(' and ')}`
-          : 'In the Brain now',
-        value: hot.current ?? '',
-      },
-      {
-        label: newerBy.length ? `New, from ${newerBy.join(' and ')}` : 'New statement',
-        value: hot.newer ?? '',
-      },
-      { label: 'Why it matters', value: hotMeta(hot) || 'Raised this week' },
-    ]
+function contradictionFacts(row: Contradiction): Fact[] {
+  const currentBy = row.current_by ?? []
+  const newerBy = row.newer_by ?? []
   return [
-    { label: 'Asked by', value: hotMeta(hot) || 'One person' },
-    ...(hot.last_seen ? [{ label: 'Last asked', value: momentText(hot.last_seen, now) }] : []),
-    { label: 'Who decides', value: hot.who_decides ? `${hot.who_decides} owners` : 'An admin' },
+    {
+      label: currentBy.length
+        ? `In the Brain now, from ${currentBy.join(' and ')}`
+        : 'In the Brain now',
+      value: row.current ?? '',
+    },
+    {
+      label: newerBy.length ? `New, from ${newerBy.join(' and ')}` : 'New statement',
+      value: row.newer ?? '',
+    },
+    { label: 'Why it matters', value: reachMeta(row) || 'Raised this week' },
   ]
 }
 
-function HotLead({ hot, now, open }: { hot: Hot; now: Date; open: (href: string) => void }) {
+const contradictionHref = (row: Contradiction) => row.settle_url ?? row.page?.url ?? null
+
+function ContradictionLead({ row, open }: { row: Contradiction; open: (href: string) => void }) {
+  const href = contradictionHref(row)
   return (
     <LandingCard
-      title={hot.title}
-      link={hot.page ? { label: 'Open in the Brain', href: hot.page.url } : undefined}
+      title={row.question}
+      link={row.page ? { label: 'Open in the Brain', href: row.page.url } : undefined}
     >
-      <FactList layout="stacked" label={hot.title} facts={hotFacts(hot, now)} />
-      {hot.href ? (
-        <Button variant="primary" onClick={() => open(hot.href!)}>
-          {hot.kind === 'contradiction' ? 'Settle it' : 'Answer it'}
+      <FactList layout="stacked" label={row.question} facts={contradictionFacts(row)} />
+      {href && row.settle_url ? (
+        <Button variant="primary" onClick={() => open(href)}>
+          Settle it
         </Button>
       ) : null}
     </LandingCard>
   )
 }
 
-function hotRows(rest: Hot[], now: Date, open: (href: string) => void) {
-  return rest.map((hot) => {
+function contradictionRows(rows: Contradiction[], now: Date, open: (href: string) => void) {
+  return rows.map((row) => {
+    const href = contradictionHref(row)
     const base = {
-      id: hot.id,
-      tone: 'needs-you' as const,
-      title: hot.title,
-      context: hotMeta(hot) || undefined,
-      when: hot.last_seen ? momentText(hot.last_seen, now) : undefined,
+      id: row.id,
+      tone: (row.settle_url ? 'needs-you' : 'waiting') as 'needs-you' | 'waiting',
+      title: row.question,
+      context: reachMeta(row) || undefined,
+      when: row.last_seen ? momentText(row.last_seen, now) : undefined,
     }
-    return hot.href ? { ...base, onOpen: () => open(hot.href!) } : base
+    return href ? { ...base, onOpen: () => open(href) } : base
   })
+}
+
+function questionRows(rows: Question[], now: Date, open: (href: string) => void) {
+  return rows.map((row) => ({
+    id: row.id,
+    tone: 'needs-you' as const,
+    title: row.title,
+    context: [reachMeta(row), row.who_decides ? `${row.who_decides} decides` : null]
+      .filter(Boolean)
+      .join(' · '),
+    when: row.last_seen ? momentText(row.last_seen, now) : undefined,
+    onOpen: () => open(row.href),
+  }))
+}
+
+function improvementCards(improvements: NonNullable<Learned['improvements']>) {
+  return (
+    <MetricCardGrid label={LEARNED_COPY.improvements} columns={3}>
+      <MetricCard
+        label="Asked by several people"
+        info={DEFINITIONS.questionsShared}
+        value={improvements.questions_shared}
+        href="/admin/improvement/questions"
+      />
+      <MetricCard
+        label="Asked once"
+        info={DEFINITIONS.questionsSingle}
+        value={improvements.questions_single}
+        href="/admin/improvement/questions"
+      />
+      <MetricCard
+        label="Missing data"
+        info={DEFINITIONS.missingData}
+        value={improvements.missing_data}
+        href="/admin/improvement/source-gaps"
+      />
+    </MetricCardGrid>
+  )
 }
 
 function weekCards(data: Learned) {
   const { week, last_week: before, daily } = data
-  const waiting = (week.questions_open ?? 0) + week.contradictions_open
   return (
     <MetricCardGrid label={LEARNED_COPY.week} columns={4}>
       <MetricCard
@@ -276,14 +323,9 @@ function weekCards(data: Learned) {
         spark={daily.map((d) => d.changed)}
       />
       <MetricCard
-        label="Waiting for a decision"
-        info={DEFINITIONS.waiting}
-        value={waiting}
-        foot={
-          week.contradictions_open
-            ? pluralize(week.contradictions_open, 'contradiction')
-            : undefined
-        }
+        label="Contradictions"
+        info={DEFINITIONS.contradictions}
+        value={week.contradictions_open}
       />
       <MetricCard label="Settled" info={DEFINITIONS.settled} value={data.settled.length} />
     </MetricCardGrid>
@@ -335,6 +377,7 @@ export function useLearnedPage(
   const client = useMemo(() => brainLearnedApi(api), [api])
   const queryClient = useQueryClient()
   const [undoing, setUndoing] = useState<LearnedEvent | null>(null)
+  const [allContradictions, setAllContradictions] = useState(false)
   const query = useQuery({
     queryKey: [...LEARNED_QUERY_KEY, 30],
     queryFn: () => client.learned(30),
@@ -375,23 +418,57 @@ export function useLearnedPage(
       data.events.filter((event) => event.kind !== 'refused'),
       { ...feedProps, empty: LEARNED_COPY.noChanges },
     )
-    const [lead, ...rest] = data.hot
-    const waiting = (data.week.questions_open ?? 0) + data.week.contradictions_open
+    const [lead, ...rest] = data.contradictions
+    const shownRest = allContradictions ? rest : rest.slice(0, CONTRADICTIONS_SHOWN - 1)
+    const hiddenCount = rest.length - shownRest.length
     return (
       <>
         {weekCards(data)}
-        <LandingSection id="settle" title={LEARNED_COPY.hot} count={waiting}>
+        <LandingSection
+          id="contradictions"
+          title={LEARNED_COPY.contradictions}
+          count={data.contradictions.length}
+        >
           {lead ? (
-            <HotLead hot={lead} now={now} open={open} />
+            <ContradictionLead row={lead} open={open} />
           ) : (
-            <SectionEmpty icon={<CheckCheck />} title={LEARNED_COPY.noHot}>
-              {LEARNED_COPY.noHotBody}
+            <SectionEmpty icon={<CheckCheck />} title={LEARNED_COPY.noContradictions}>
+              {LEARNED_COPY.noContradictionsBody}
             </SectionEmpty>
           )}
-          {rest.length ? (
-            <ActivityList label={LEARNED_COPY.hot} items={hotRows(rest, now, open)} />
+          {shownRest.length ? (
+            <ActivityList
+              label={LEARNED_COPY.contradictions}
+              items={contradictionRows(shownRest, now, open)}
+            />
+          ) : null}
+          {hiddenCount > 0 || allContradictions ? (
+            <ButtonInline color="link" onClick={() => setAllContradictions(!allContradictions)}>
+              {allContradictions
+                ? 'Show fewer'
+                : `Show all ${pluralize(data.contradictions.length, 'contradiction')}`}
+            </ButtonInline>
           ) : null}
         </LandingSection>
+        {data.improvements ? (
+          <LandingSection
+            id="improvements"
+            title={LEARNED_COPY.improvements}
+            count={data.improvements.questions_shared || undefined}
+          >
+            {improvementCards(data.improvements)}
+            {data.questions.length ? (
+              <ActivityList
+                label="Questions asked by several people"
+                items={questionRows(data.questions, now, open)}
+              />
+            ) : (
+              <SectionEmpty icon={<Users />} title={LEARNED_COPY.noQuestions}>
+                {LEARNED_COPY.noQuestionsBody}
+              </SectionEmpty>
+            )}
+          </LandingSection>
+        ) : null}
         <LandingCardGrid>
           <LandingCard title={LEARNED_COPY.settled} count={data.settled.length || undefined}>
             {data.settled.length ? (

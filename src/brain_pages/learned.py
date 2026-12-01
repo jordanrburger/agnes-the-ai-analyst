@@ -12,7 +12,8 @@ SWITCH = "brain_learned_page"
 PAGE_PATH = "/brain/learned"
 WEEK = timedelta(days=7)
 FORTNIGHT = timedelta(days=14)
-HOT_LIMIT = 5
+QUESTIONS_SHOWN = 10
+SHARED_PEOPLE = 2
 GROWTH_LIMIT = 6
 QUESTION = "question"
 CONTRADICTION = "contradiction"
@@ -398,52 +399,38 @@ def _domain_name(domain_id: str | None, names: dict[str, str]) -> str | None:
     return names.get(domain_id) if domain_id else None
 
 
-def _hot(open_questions: Sequence[Any], conflicts: Sequence[dict], names: dict[str, str]) -> list[dict]:
-    found: list[dict] = []
-    for group in open_questions:
-        if not getattr(group, "is_question", True):
-            continue
-        found.append(
-            {
-                "id": f"question:{group.question_id}",
-                "kind": QUESTION,
-                "title": _question_title(group.subject),
-                "people": int(group.distinct_users),
-                "conversations": int(group.conversations),
-                "wordings": max(len(group.wordings), 1),
-                "last_seen": group.last_seen_at,
-                "who_decides": _domain_name(group.domain_id, names),
-                "href": f"/admin/improvement/questions?open={quote(group.question_id, safe='')}",
-                "current": None,
-                "current_by": [],
-                "newer": None,
-                "newer_by": [],
-                "used_in": 0,
-                "page": None,
-            }
-        )
-    for conflict in conflicts:
-        found.append(
-            {
-                "id": f"contradiction:{conflict['id']}",
-                "kind": CONTRADICTION,
-                "title": conflict["question"],
-                "people": conflict["people"],
-                "conversations": conflict["conversations"],
-                "wordings": 1,
-                "last_seen": conflict["last_seen"],
-                "who_decides": None,
-                "href": conflict["settle_url"] or (conflict["page"] or {}).get("url"),
-                "current": conflict["current"],
-                "current_by": conflict["current_by"],
-                "newer": conflict["newer"],
-                "newer_by": conflict["newer_by"],
-                "used_in": conflict["used_in"],
-                "page": conflict["page"],
-            }
-        )
-    found.sort(key=lambda h: (h["people"], h["conversations"], h["used_in"], _stamp(h["last_seen"])), reverse=True)
-    return found[:HOT_LIMIT]
+def _question_row(group: Any, names: dict[str, str]) -> dict:
+    return {
+        "id": f"question:{group.question_id}",
+        "title": _question_title(group.subject),
+        "people": int(group.distinct_users),
+        "conversations": int(group.conversations),
+        "wordings": max(len(group.wordings), 1),
+        "last_seen": group.last_seen_at,
+        "who_decides": _domain_name(group.domain_id, names),
+        "href": f"/admin/improvement/questions?open={quote(group.question_id, safe='')}",
+    }
+
+
+def _shared_questions(open_questions: Sequence[Any], names: dict[str, str]) -> list[dict]:
+    shared = [g for g in open_questions if getattr(g, "is_question", True) and int(g.distinct_users) >= SHARED_PEOPLE]
+    shared.sort(key=lambda g: (int(g.distinct_users), int(g.conversations), _stamp(g.last_seen_at)), reverse=True)
+    return [_question_row(g, names) for g in shared[:QUESTIONS_SHOWN]]
+
+
+def _improvements(viewer: Viewer, open_questions: Sequence[Any]) -> dict[str, int] | None:
+    from src.repositories import improvement_proposals_repo
+    from src.repositories.improvement_proposals_pg import TARGET_KIND_SOURCE_GAP
+
+    if not viewer.admin:
+        return None
+    asked = [g for g in open_questions if getattr(g, "is_question", True)]
+    shared = sum(1 for g in asked if int(g.distinct_users) >= SHARED_PEOPLE)
+    return {
+        "questions_shared": shared,
+        "questions_single": len(asked) - shared,
+        "missing_data": improvement_proposals_repo().count_open(TARGET_KIND_SOURCE_GAP, reader=org_reader()),
+    }
 
 
 def _settled_questions(viewer: Viewer, closed: Sequence[Any], week_start: datetime) -> list[dict]:
@@ -498,27 +485,38 @@ def _grown_pages(events: Sequence[dict]) -> list[dict]:
     return sorted(tally.values(), key=lambda e: (-e["facts"], e["title"]))[:GROWTH_LIMIT]
 
 
-def _settled_events(viewer: Viewer, since: datetime) -> list[dict]:
-    from src.repositories import company_decisions_repo, decision_requests_repo
-    from src.repositories.decision_requests_pg import DECIDED
+def _agreed(row: Mapping[str, Any], proposals: dict[str, dict]) -> bool:
+    from src.corporate_memory.autopilot import AUTOPILOT_ACTOR
 
-    rows = decision_requests_repo().memory_conflicts(statuses=[DECIDED], since=since, limit=SOURCE_LIMIT)
+    proposal = proposals.get(str(row.get("origin_ref") or "")) or {}
+    return str(row.get("closed_by") or "") == AUTOPILOT_ACTOR and proposal.get("status") == "applied"
+
+
+def _settled_events(viewer: Viewer, since: datetime) -> list[dict]:
+    from src.corporate_memory.autopilot import AUTOPILOT_NAME
+    from src.repositories import company_decisions_repo, decision_requests_repo
+    from src.repositories.decision_requests_pg import DECIDED, WITHDRAWN
+
+    rows = decision_requests_repo().memory_conflicts(statuses=[DECIDED, WITHDRAWN], since=since, limit=SOURCE_LIMIT)
     proposals, items = _conflict_items(rows)
+    rows = [r for r in rows if r.get("status") == DECIDED or _agreed(r, proposals)]
     shown = [r for r in rows if _conflict_visible(viewer, r, _conflict_item(r, proposals, items))]
     decisions = company_decisions_repo().get_many(str(r["decision_id"]) for r in shown if r.get("decision_id"))
     events = []
     for row in shown:
         decision = decisions.get(str(row.get("decision_id") or "")) or {}
         item = _conflict_item(row, proposals, items)
+        agreed = row.get("status") == WITHDRAWN
+        statement = ((proposals.get(str(row.get("origin_ref") or "")) or {}).get("payload") or {}).get("statement")
         events.append(
             _event(
                 SETTLED,
                 event_id=f"settled:{row['id']}",
                 at=row.get("decided_at") or row.get("closed_at") or row.get("updated_at"),
-                fact=decision.get("statement") or row.get("question") or "",
+                fact=(statement if agreed else decision.get("statement")) or row.get("question") or "",
                 item_id=str(item["id"]) if item else None,
-                reason=decision.get("rationale") or row.get("close_note"),
-                decided_by=str(decision.get("decided_by_name") or "").strip() or None,
+                reason=row.get("close_note") if agreed else decision.get("rationale") or row.get("close_note"),
+                decided_by=AUTOPILOT_NAME if agreed else str(decision.get("decided_by_name") or "").strip() or None,
             )
         )
     return events
@@ -556,6 +554,7 @@ def learned(user: dict, *, days: int, now: datetime | None = None) -> dict[str, 
     ]
     events.sort(key=lambda e: (_stamp(e["at"]), e["id"]), reverse=True)
     conflicts = _open_conflicts(viewer, week_start)
+    conflicts.sort(key=lambda c: (c["people"], c["conversations"], c["used_in"], _stamp(c["last_seen"])), reverse=True)
     _attach_pages(viewer, [*events, *conflicts])
     open_questions, closed_questions = _questions(viewer)
     names = domain_names() if open_questions else {}
@@ -590,12 +589,12 @@ def learned(user: dict, *, days: int, now: datetime | None = None) -> dict[str, 
             **tally(recent),
             REFUSED: sum(1 for e in recent if e["kind"] == REFUSED) if viewer.admin else None,
             "contradictions_open": len(conflicts),
-            "questions_open": len(open_questions) if viewer.admin else None,
             "people": people,
         },
         "last_week": tally(before),
         "daily": _daily(events, moment),
-        "hot": _hot(open_questions, conflicts, names),
+        "questions": _shared_questions(open_questions, names),
+        "improvements": _improvements(viewer, open_questions),
         "settled": settled,
         "teachers": teachers,
         "pages": _grown_pages(recent),

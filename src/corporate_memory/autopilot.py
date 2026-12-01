@@ -46,8 +46,11 @@ def held_for_people(
     from src.corporate_memory.policy import DEFINED_TERMS_KEY, holds_promotion, widened_scope
     from src.repositories.improvement_proposals_pg import PASSED_TO_OWNERS_KEY
 
+    from src.corporate_memory.agreement import AGREEMENT_KEY
+
     payload = proposal.get("payload") or {}
-    if is_conflict(proposal) or proposal.get("action") == "resolve_conflict" or payload.get("conflict_item_ids"):
+    conflict = is_conflict(proposal) or proposal.get("action") == "resolve_conflict" or payload.get("conflict_item_ids")
+    if conflict and not payload.get(AGREEMENT_KEY):
         return HELD_CONFLICT
     if payload.get(DEFINED_TERMS_KEY):
         return HELD_DEFINED_TERMS
@@ -181,6 +184,12 @@ def settle(proposal_id: str, judging: Judging | None = None) -> Settled:
     if held is not None:
         if held == HELD_CONFLICT:
             file_for_proposal(proposal_id)
+            agreed = _settle_by_agreement(str(proposal.get("target_id") or ""))
+            if agreed is not None:
+                _answer_questions(agreed.item_id, judging)
+            if agreed is not None and proposal_id in (agreed.applied, *agreed.closed):
+                outcome = APPROVED if proposal_id == agreed.applied else REJECTED
+                return done(outcome, agreed.note, agreed.item_id)
         return done("held", held)
     if evidence_withdrawn(proposal_id):
         return done("skipped", "evidence withdrawn")
@@ -230,10 +239,43 @@ def settle(proposal_id: str, judging: Judging | None = None) -> Settled:
     settled = done(APPROVED if verdict.approve else REJECTED, verdict.reason, item.get("id"))
     settled.trimmed = edits is not None
     _audit(settled, proposal)
+    if settled.outcome == APPROVED and settled.item_id:
+        _answer_questions(settled.item_id, judging)
     logger.info(
         "brain autopilot: proposal %s %s in %.1fs: %s", proposal_id, settled.outcome, settled.seconds, verdict.reason
     )
     return settled
+
+
+def _answer_questions(item_id: str, judging: Judging) -> None:
+    from src.corporate_memory.answered_questions import after_store
+
+    try:
+        after_store(item_id, judging)
+    except Exception:
+        logger.exception("brain: open questions answered by %s could not be checked; the next sweep retries", item_id)
+
+
+def _sweep_questions(judging: Judging) -> int:
+    from src.corporate_memory.answered_questions import sweep as sweep_answered
+
+    try:
+        return len(sweep_answered(judging))
+    except Exception:
+        logger.exception("brain: open questions could not be checked against stored facts")
+        return 0
+
+
+def _settle_by_agreement(item_id: str):
+    from src.corporate_memory.agreement import settle_by_agreement
+
+    if not item_id:
+        return None
+    try:
+        return settle_by_agreement(item_id)
+    except Exception:
+        logger.exception("brain agreement: item %s could not be checked; the next sweep retries", item_id)
+        return None
 
 
 def _edited_meanwhile(proposal_id: str, statement: str) -> bool:
@@ -352,7 +394,9 @@ def sweep(*, limit: int = SWEEP_LIMIT, deadline: float | None = None, extractor=
         result = settle_quietly(proposal_id, judging)
         if result is None or result.outcome in (APPROVED, REJECTED, "error"):
             judged += 1
-    return _summary(judging, opened=len(ids), remaining=remaining)
+    summary = _summary(judging, opened=len(ids), remaining=remaining)
+    summary["questions_answered"] = _sweep_questions(judging)
+    return summary
 
 
 def improve_at_once(source: str, thread_id: str, status: Any) -> bool:

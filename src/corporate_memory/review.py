@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from src.corporate_memory.agreement import AGREEMENT_KEY
 from src.corporate_memory.scope import MemoryReader
 
 import logging
@@ -424,7 +425,9 @@ def decide(
                 conn=conn,
             )
             if is_conflict(proposal):
-                closed_request = _close_conflict_request(conn, proposal_id, decision, actor_id, policy_decision)
+                closed_request = _close_conflict_request(
+                    conn, proposal_id, decision, actor_id, policy_decision, payload.get(AGREEMENT_KEY)
+                )
     if closed_request is not None:
         _announce_closed(closed_request, actor_id)
     if (
@@ -726,11 +729,18 @@ def _lock_conflict_request(conn: Connection, proposal_id: str) -> None:
 
 
 def _close_conflict_request(
-    conn: Connection, proposal_id: str, decision: str, actor_id: str | None, policy_decision: str
+    conn: Connection,
+    proposal_id: str,
+    decision: str,
+    actor_id: str | None,
+    policy_decision: str,
+    agreement: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
     from src.repositories import decision_requests_repo
 
-    if policy_decision == "auto":
+    if agreement and agreement.get("note"):
+        note = f"Settled by agreement: {agreement['note']}"
+    elif policy_decision == "auto":
         note = "Applied automatically: the newer statement came from the knowledge's owner."
     elif decision == "approve":
         note = "Resolved in memory review: the newer statement was applied."

@@ -71,9 +71,6 @@ class BrainLearnedWeekOut(BaseModel):
     settled: int
     refused: int | None = Field(None, description="Null for a caller who is not an admin.")
     contradictions_open: int
-    questions_open: int | None = Field(
-        None, description="Open knowledge questions; null for a caller who is not an admin."
-    )
     people: int = Field(0, description="People who taught the facts learned or changed this week.")
 
 
@@ -90,24 +87,21 @@ class BrainLearnedDayOut(BaseModel):
     changed: int
 
 
-class BrainLearnedHotOut(BaseModel):
+class BrainLearnedQuestionOut(BaseModel):
     id: str
-    kind: Literal["question", "contradiction"] = Field(
-        description="`question` (an open knowledge question; admins only) or `contradiction`."
-    )
     title: str
-    people: int = Field(description="Distinct people who ran into it.")
+    people: int = Field(description="Distinct people who asked it.")
     conversations: int
     wordings: int = Field(description="How many different wordings of the question were grouped into it.")
     last_seen: datetime | None
     who_decides: str | None = Field(None, description="The memory domain that owns the question, when it has one.")
-    href: str | None = Field(None, description="Where the caller settles or answers it.")
-    current: str | None = None
-    current_by: list[str] = Field(default_factory=list)
-    newer: str | None = None
-    newer_by: list[str] = Field(default_factory=list)
-    used_in: int = 0
-    page: BrainLearnedPageOut | None = None
+    href: str = Field(description="The question in Admin > Improvement.")
+
+
+class BrainLearnedImprovementsOut(BaseModel):
+    questions_shared: int = Field(description="Open knowledge questions asked by two or more people.")
+    questions_single: int = Field(description="Open knowledge questions asked by one person.")
+    missing_data: int = Field(description="Open source gaps: facts that point at data the Brain cannot reach.")
 
 
 class BrainLearnedSettledOut(BaseModel):
@@ -136,14 +130,17 @@ class BrainLearnedOut(BaseModel):
     week: BrainLearnedWeekOut = Field(description="Counts over the last seven days.")
     last_week: BrainLearnedTallyOut = Field(description="The same counts for the seven days before.")
     daily: list[BrainLearnedDayOut] = Field(description="Facts learned and changed per day over the last 14 days.")
-    hot: list[BrainLearnedHotOut] = Field(
-        description="What the company is trying to settle right now, most people first: open knowledge questions "
-        "(admins only) and open contradictions, at most five."
+    questions: list[BrainLearnedQuestionOut] = Field(
+        description="Open knowledge questions asked by two or more people, most people first, at most ten; empty "
+        "for a caller who is not an admin."
+    )
+    improvements: BrainLearnedImprovementsOut | None = Field(
+        None, description="Counts of what waits in Admin > Improvement; null for a caller who is not an admin."
     )
     settled: list[BrainLearnedSettledOut] = Field(description="Questions and contradictions settled this week.")
     teachers: list[BrainLearnedTeacherOut] = Field(description="Who taught the most facts this week.")
     pages: list[BrainLearnedGrownPageOut] = Field(description="The Brain pages that grew the most this week.")
-    contradictions: list[BrainLearnedContradictionOut] = Field(description="Open contradictions, newest first.")
+    contradictions: list[BrainLearnedContradictionOut] = Field(description="Open contradictions, most people first.")
     events: list[BrainLearnedEventOut] = Field(description="What changed over `days`, newest first.")
     sees_refused: bool
 

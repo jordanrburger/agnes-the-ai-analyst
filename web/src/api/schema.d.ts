@@ -33011,31 +33011,20 @@ export interface components {
             title: string;
             url: string;
         };
-        BrainLearnedHotOut: {
-            conversations: number;
-            current?: string | null;
-            current_by?: string[];
-            href?: string | null;
-            id: string;
-            kind: "question" | "contradiction";
-            last_seen: string | null;
-            newer?: string | null;
-            newer_by?: string[];
-            page?: components["schemas"]["BrainLearnedPageOut"] | null;
-            people: number;
-            title: string;
-            used_in: number;
-            who_decides?: string | null;
-            wordings: number;
+        BrainLearnedImprovementsOut: {
+            missing_data: number;
+            questions_shared: number;
+            questions_single: number;
         };
         BrainLearnedOut: {
             contradictions: components["schemas"]["BrainLearnedContradictionOut"][];
             daily: components["schemas"]["BrainLearnedDayOut"][];
             days: number;
             events: components["schemas"]["BrainLearnedEventOut"][];
-            hot: components["schemas"]["BrainLearnedHotOut"][];
+            improvements?: components["schemas"]["BrainLearnedImprovementsOut"] | null;
             last_week: components["schemas"]["BrainLearnedTallyOut"];
             pages: components["schemas"]["BrainLearnedGrownPageOut"][];
+            questions: components["schemas"]["BrainLearnedQuestionOut"][];
             sees_refused: boolean;
             settled: components["schemas"]["BrainLearnedSettledOut"][];
             teachers: components["schemas"]["BrainLearnedTeacherOut"][];
@@ -33044,6 +33033,16 @@ export interface components {
         BrainLearnedPageOut: {
             title: string;
             url: string;
+        };
+        BrainLearnedQuestionOut: {
+            conversations: number;
+            href: string;
+            id: string;
+            last_seen: string | null;
+            people: number;
+            title: string;
+            who_decides?: string | null;
+            wordings: number;
         };
         BrainLearnedSettledOut: {
             answer: string | null;
@@ -33073,7 +33072,6 @@ export interface components {
             contradictions_open: number;
             learned: number;
             people: number;
-            questions_open?: number | null;
             refused?: number | null;
             removed: number;
             settled: number;
@@ -43079,6 +43077,7 @@ export interface components {
             error: number;
             held: number;
             open: number;
+            questions_answered: number;
             rejected: number;
             remaining: number;
             results: components["schemas"]["MemoryAutopilotResultOut"][];

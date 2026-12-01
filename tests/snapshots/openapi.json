@@ -33067,143 +33067,36 @@
         "title": "BrainLearnedGrownPageOut",
         "type": "object"
       },
-      "BrainLearnedHotOut": {
+      "BrainLearnedImprovementsOut": {
         "properties": {
-          "conversations": {
-            "title": "Conversations",
+          "missing_data": {
+            "description": "Open source gaps: facts that point at data the Brain cannot reach.",
+            "title": "Missing Data",
             "type": "integer"
           },
-          "current": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Current"
-          },
-          "current_by": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Current By",
-            "type": "array"
-          },
-          "href": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Where the caller settles or answers it.",
-            "title": "Href"
-          },
-          "id": {
-            "title": "Id",
-            "type": "string"
-          },
-          "kind": {
-            "description": "`question` (an open knowledge question; admins only) or `contradiction`.",
-            "enum": [
-              "question",
-              "contradiction"
-            ],
-            "title": "Kind",
-            "type": "string"
-          },
-          "last_seen": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Last Seen"
-          },
-          "newer": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Newer"
-          },
-          "newer_by": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Newer By",
-            "type": "array"
-          },
-          "page": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/BrainLearnedPageOut"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "people": {
-            "description": "Distinct people who ran into it.",
-            "title": "People",
+          "questions_shared": {
+            "description": "Open knowledge questions asked by two or more people.",
+            "title": "Questions Shared",
             "type": "integer"
           },
-          "title": {
-            "title": "Title",
-            "type": "string"
-          },
-          "used_in": {
-            "default": 0,
-            "title": "Used In",
-            "type": "integer"
-          },
-          "who_decides": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "The memory domain that owns the question, when it has one.",
-            "title": "Who Decides"
-          },
-          "wordings": {
-            "description": "How many different wordings of the question were grouped into it.",
-            "title": "Wordings",
+          "questions_single": {
+            "description": "Open knowledge questions asked by one person.",
+            "title": "Questions Single",
             "type": "integer"
           }
         },
         "required": [
-          "id",
-          "kind",
-          "title",
-          "people",
-          "conversations",
-          "wordings",
-          "last_seen"
+          "questions_shared",
+          "questions_single",
+          "missing_data"
         ],
-        "title": "BrainLearnedHotOut",
+        "title": "BrainLearnedImprovementsOut",
         "type": "object"
       },
       "BrainLearnedOut": {
         "properties": {
           "contradictions": {
-            "description": "Open contradictions, newest first.",
+            "description": "Open contradictions, most people first.",
             "items": {
               "$ref": "#/components/schemas/BrainLearnedContradictionOut"
             },
@@ -33230,13 +33123,16 @@
             "title": "Events",
             "type": "array"
           },
-          "hot": {
-            "description": "What the company is trying to settle right now, most people first: open knowledge questions (admins only) and open contradictions, at most five.",
-            "items": {
-              "$ref": "#/components/schemas/BrainLearnedHotOut"
-            },
-            "title": "Hot",
-            "type": "array"
+          "improvements": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BrainLearnedImprovementsOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Counts of what waits in Admin > Improvement; null for a caller who is not an admin."
           },
           "last_week": {
             "$ref": "#/components/schemas/BrainLearnedTallyOut",
@@ -33248,6 +33144,14 @@
               "$ref": "#/components/schemas/BrainLearnedGrownPageOut"
             },
             "title": "Pages",
+            "type": "array"
+          },
+          "questions": {
+            "description": "Open knowledge questions asked by two or more people, most people first, at most ten; empty for a caller who is not an admin.",
+            "items": {
+              "$ref": "#/components/schemas/BrainLearnedQuestionOut"
+            },
+            "title": "Questions",
             "type": "array"
           },
           "sees_refused": {
@@ -33280,7 +33184,7 @@
           "week",
           "last_week",
           "daily",
-          "hot",
+          "questions",
           "settled",
           "teachers",
           "pages",
@@ -33307,6 +33211,72 @@
           "title"
         ],
         "title": "BrainLearnedPageOut",
+        "type": "object"
+      },
+      "BrainLearnedQuestionOut": {
+        "properties": {
+          "conversations": {
+            "title": "Conversations",
+            "type": "integer"
+          },
+          "href": {
+            "description": "The question in Admin > Improvement.",
+            "title": "Href",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "last_seen": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Seen"
+          },
+          "people": {
+            "description": "Distinct people who asked it.",
+            "title": "People",
+            "type": "integer"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "who_decides": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The memory domain that owns the question, when it has one.",
+            "title": "Who Decides"
+          },
+          "wordings": {
+            "description": "How many different wordings of the question were grouped into it.",
+            "title": "Wordings",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "people",
+          "conversations",
+          "wordings",
+          "last_seen",
+          "href"
+        ],
+        "title": "BrainLearnedQuestionOut",
         "type": "object"
       },
       "BrainLearnedSettledOut": {
@@ -33466,18 +33436,6 @@
             "description": "People who taught the facts learned or changed this week.",
             "title": "People",
             "type": "integer"
-          },
-          "questions_open": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Open knowledge questions; null for a caller who is not an admin.",
-            "title": "Questions Open"
           },
           "refused": {
             "anyOf": [
@@ -100091,6 +100049,12 @@
           },
           "open": {
             "title": "Open",
+            "type": "integer"
+          },
+          "questions_answered": {
+            "default": 0,
+            "description": "Open knowledge questions this run closed because a stored fact answers them.",
+            "title": "Questions Answered",
             "type": "integer"
           },
           "rejected": {

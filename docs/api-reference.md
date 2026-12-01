@@ -12508,17 +12508,19 @@ access token.
   What the Brain learned: what changed in company memory and why, from
   recorded events, never from a diff of page text. `?days=` (1 to 90, default
   30) is how far back `events` go. The answer is `{days, week, contradictions,
-  events, sees_refused, last_week, daily, hot, settled, teachers, pages}`:
+  events, sees_refused, last_week, daily, questions, improvements, settled, teachers,
+  pages}`:
   `week` counts the last seven days (`learned`, `changed`, `removed`,
-  `settled`, `refused` and `questions_open` (`null` unless the caller is an
-  admin), `contradictions_open` and `people` who taught); `last_week` has the
-  same counts for the seven days before; `daily` counts facts learned and
-  changed per UTC day over 14 days; `hot` is at most five things people are
-  trying to settle, most people first: open contradictions and, for admins,
-  open knowledge questions (`{id, kind, title, people, conversations,
-  wordings, last_seen, who_decides, href, current, current_by, newer,
-  newer_by, used_in, page}`); `settled` lists questions and contradictions
-  decided this week; `teachers` and `pages` rank who taught and which Brain
+  `settled`, `refused` (`null` unless the caller is an admin),
+  `contradictions_open` and `people` who taught); `last_week` has the same
+  counts for the seven days before; `daily` counts facts learned and changed
+  per UTC day over 14 days; `contradictions` come most people first;
+  `questions` are the open knowledge questions asked by two or more people,
+  at most ten (admins only) (`{id, title, people, conversations, wordings,
+  last_seen, who_decides, href}`); `improvements` counts
+  `questions_shared`, `questions_single` and `missing_data` (open source
+  gaps), `null` unless the caller is an admin; `settled` lists questions and
+  contradictions decided this week; `teachers` and `pages` rank who taught and which Brain
   pages grew this week; `contradictions` are the open conflicts
   between stored memory and a new statement (`{id, question, item_id, current,
   requested_at, settle_url, page}`, `settle_url` the decide page only when the
@@ -13311,8 +13313,9 @@ model call each: an approved one is stored with `decided_by`
 reason in `decision_note`. A conflict, a proposal naming an agreed metric or
 glossary term, or one that widens an item is held for people instead (a
 conflict also gets its decision request). With `"rejected": true` it instead
-reopens up to `limit` proposals Agnes rejected and judges them again. The answer counts `approved`,
-`rejected`, `held`, `skipped` and `error`, gives `open` and `remaining` (open
+reopens up to `limit` proposals Agnes rejected and judges them again. A conflict whose newer version
+more people back than the stored item is settled by agreement (see `docs/corporate-memory-v2.md`). The answer counts `approved`,
+`rejected`, `held`, `skipped` and `error`, `questions_answered` (open knowledge questions the run closed because a stored fact answers them), gives `open` and `remaining` (open
 proposals this run did not reach) and one row per proposal in `results`
 (`proposal_id`, `outcome`, `reason`, `item_id`, `seconds`, and `trimmed` when
 Agnes stored a statement shortened to the person's own words). CLI:

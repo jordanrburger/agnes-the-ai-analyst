@@ -20,10 +20,10 @@ export function storyLine(data: Learned): string {
 }
 
 export function storyFollow(data: Learned): string | null {
-  const open = (data.week.questions_open ?? 0) + data.week.contradictions_open
-  const top = data.hot[0]
+  const open = data.week.contradictions_open
+  const top = data.contradictions[0]
   if (!open || !top) return null
-  return `${pluralize(open, 'thing waits', 'things wait')} for a decision. The one most people run into: ${top.title}`
+  return `${pluralize(open, 'contradiction waits', 'contradictions wait')} for people. The one most people are behind: ${top.question}`
 }
 
 export function delta(now: number, before: number): DeltaChipProps | undefined {
@@ -39,11 +39,18 @@ export function delta(now: number, before: number): DeltaChipProps | undefined {
   }
 }
 
-export function hotMeta(hot: Learned['hot'][number]): string {
+interface Reach {
+  people?: number
+  conversations?: number
+  wordings?: number
+  used_in?: number
+}
+
+export function reachMeta(reach: Reach): string {
   const parts: string[] = []
-  if (hot.people) parts.push(`${pluralize(hot.people, 'person', 'people')}`)
-  if (hot.conversations) parts.push(pluralize(hot.conversations, 'conversation'))
-  if (hot.wordings > 1) parts.push(`asked ${hot.wordings} different ways`)
-  if (hot.used_in) parts.push(`used in ${pluralize(hot.used_in, 'answer')} this week`)
+  if (reach.people) parts.push(pluralize(reach.people, 'person', 'people'))
+  if (reach.conversations) parts.push(pluralize(reach.conversations, 'conversation'))
+  if (reach.wordings && reach.wordings > 1) parts.push(`asked ${reach.wordings} different ways`)
+  if (reach.used_in) parts.push(`used in ${pluralize(reach.used_in, 'answer')} this week`)
   return parts.join(' · ')
 }
