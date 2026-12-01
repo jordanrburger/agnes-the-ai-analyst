@@ -451,22 +451,23 @@ def _xlsx_table_targets(
         if schema.get("single_sheet"):
             return [table_id]
     by_sheet = {schema["sheet_name"]: table_id for table_id, schema in schemas.items() if "sheet_name" in schema}
-    by_case = {name.lower(): table_id for name, table_id in by_sheet.items()}
-    old_counts = Counter(name.lower() for name in by_sheet)
-    new_counts = Counter(sheet.lower() for sheet in sheets if sheet is not None)
+    exact = [by_sheet.pop(sheet, None) if sheet is not None else None for sheet in sheets]
+    by_case = {name.casefold(): table_id for name, table_id in by_sheet.items()}
+    old_counts = Counter(name.casefold() for name in by_sheet)
+    new_counts = Counter(
+        sheet.casefold() for sheet, table_id in zip(sheets, exact) if sheet is not None and not table_id
+    )
     reserved = set(schemas) | {_table_id(corpus_id, file_id, base) for base in bases}
-    assigned: set[str] = set()
+    assigned = {table_id for table_id in exact if table_id is not None}
     room = _table_name_room(corpus_id, file_id)
     targets = []
-    for sheet, base in zip(sheets, bases):
+    for sheet, base, matched in zip(sheets, bases, exact):
         candidate = _table_id(corpus_id, file_id, base)
-        matched = None
-        if sheet is not None:
-            folded = sheet.lower()
-            matched = by_sheet.get(sheet)
-            if matched is None and old_counts[folded] == new_counts[folded] == 1:
+        if matched is None and sheet is not None:
+            folded = sheet.casefold()
+            if old_counts[folded] == new_counts[folded] == 1:
                 matched = by_case[folded]
-        if matched and matched not in assigned:
+        if matched:
             targets.append(matched)
             assigned.add(matched)
             continue
