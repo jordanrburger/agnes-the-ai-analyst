@@ -133,6 +133,7 @@ class StatusProbe:
     on: tuple[int, ...]
     off_code: str | None = None
     method: str = "GET"
+    on_code: str | None = None
 
 
 @dataclass(frozen=True)
@@ -350,7 +351,14 @@ SWEEP: dict[str, SweptFlag] = {
         ("features", "agent_workflows_engine"),
         (
             StatusProbe("admin", "/api/workflows", (404,), (200,), off_code="feature_disabled"),
-            StatusProbe("analyst_a", "/api/workflows", (404,), (404,), off_code="feature_disabled"),
+            StatusProbe(
+                "analyst_a",
+                "/api/workflows",
+                (404,),
+                (404,),
+                off_code="feature_disabled",
+                on_code="feature_disabled",
+            ),
         ),
         surface_needs_on=("artifacts",),
     ),
@@ -735,6 +743,9 @@ def _probe_mismatches(probes: tuple[Probe, ...], clients, slug_prefix: str, *, o
             code = error_code(response)
             if response.status_code not in allowed:
                 mismatches.append(f"{where}: status {response.status_code}, expected one of {allowed}")
+            elif on and probe.on_code is not None:
+                if code != probe.on_code:
+                    mismatches.append(f"{where}: detail {code!r}, expected {probe.on_code!r}")
             elif probe.off_code and (code == probe.off_code) is on:
                 mismatches.append(f"{where}: detail {code!r}, off-state code is {probe.off_code!r}")
         elif isinstance(probe, MarkerProbe):
