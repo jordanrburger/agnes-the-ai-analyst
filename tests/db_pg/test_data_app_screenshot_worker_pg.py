@@ -136,13 +136,13 @@ def _picture(app_id: str) -> dict | None:
     return data_app_screenshots_repo().pictures([app_id]).get(app_id)
 
 
-def _wait_until(predicate, timeout: float = 30.0) -> None:
+def _wait_until(predicate, timeout: float = 30.0, why=lambda: "") -> None:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if predicate():
             return
         time.sleep(0.05)
-    pytest.fail("the workers did not get there in time")
+    pytest.fail(f"the workers did not get there in time {why()}")
 
 
 def _workers_idle() -> bool:
@@ -217,6 +217,7 @@ def world(state_backend, seeded_app_both, monkeypatch, tmp_path):
         owner=seeded_app_both["analyst_token"],
         admin=seeded_app_both["admin_token"],
         real_kick=real_kick,
+        state=tmp_path / "state",
     )
 
     def preview_shot(spec: dict, *, timeout: float) -> dict:
@@ -611,8 +612,19 @@ def test_the_sweep_deletes_old_pictures_nothing_refers_to_and_keeps_the_rest(pg)
 
 
 def _artifact_not_yet_queued(world, monkeypatch) -> str:
-    from app import switches
+    from app import instance_config, switches
     from tests.artifacts.fakes import FakeObjectStore
+
+    (world.state / "instance.yaml").write_text(
+        yaml.dump(
+            {
+                "data_apps": {"enabled": True, "subdomain_base": BASE},
+                "render": {"previews": {"enabled": True}},
+                "artifacts": {"enabled": True, "host": "hub.agnes.example.com", "external_access": "allow"},
+            }
+        )
+    )
+    instance_config._instance_config = None
 
     artifacts_store = FakeObjectStore()
     monkeypatch.setattr("src.artifacts.store.artifacts_object_store", lambda: artifacts_store)
@@ -643,18 +655,9 @@ def test_an_artifact_preview_queued_during_an_app_screenshot_runs_right_after_it
     other = _app("hr")
     order: list[str] = []
     queued: list[str] = []
-    real_process = previews.process
-
-    def preview_job(row: dict) -> str:
-        order.append("artifact")
-        return real_process(row)
-
-    monkeypatch.setattr(previews, "process", preview_job)
 
     def respond(spec: dict) -> dict:
-        if not spec.get("cookies"):
-            return _result()
-        order.append(spec["url"].split("/")[2].split(".")[0])
+        order.append(spec["url"].split("/")[2].split(".")[0] if spec.get("cookies") else "artifact")
         if not queued:
             assert artifact_previews_repo().enqueue(artifact_id, 1, "new_version")
             previews.kick()
@@ -665,9 +668,12 @@ def test_an_artifact_preview_queued_during_an_app_screenshot_runs_right_after_it
     pg.respond = respond
     _deploy(pg.app_id)
 
-    _wait_until(lambda: len(order) == 3 and _workers_idle())
+    _wait_until(
+        lambda: len(order) == 3 and _workers_idle(),
+        why=lambda: f"runner saw {order}, preview row {artifact_previews_repo().get(artifact_id, 1)}",
+    )
     assert order == [SLUG, "artifact", "hr"]
-    assert artifact_previews_repo().get(artifact_id, 1)["status"] != "queued"
+    assert artifact_previews_repo().get(artifact_id, 1)["status"] == "done"
     assert (_picture(other) or {}).get("deployment_id") == queued[0]
 
 
