@@ -21,6 +21,7 @@ import {
 } from '../../patterns'
 import { LandingCard, LandingCardGrid, LandingSection } from '../../patterns/LandingPage'
 import { calendarDay } from '../../patterns/moment'
+import { QUESTIONS_PATH, SOURCE_GAPS_PATH } from '../improvement/paths'
 import { pluralize } from '../../patterns/pluralize'
 import { SectionEmpty } from '../../patterns/SectionEmpty'
 import { toast } from '../../patterns/toast'
@@ -230,6 +231,9 @@ function contradictionFacts(row: Contradiction): Fact[] {
       value: row.newer ?? '',
     },
     { label: 'Why it matters', value: reachMeta(row) || 'Raised this week' },
+    ...(row.settle_url
+      ? []
+      : [{ label: 'Who settles it', value: 'The people behind each version, or an admin' }]),
   ]
 }
 
@@ -269,7 +273,7 @@ function contradictionRows(rows: Contradiction[], now: Date, open: (href: string
 function questionRows(rows: Question[], now: Date, open: (href: string) => void) {
   return rows.map((row) => ({
     id: row.id,
-    tone: 'needs-you' as const,
+    tone: 'ready' as const,
     title: row.title,
     context: [reachMeta(row), row.who_decides ? `${row.who_decides} decides` : null]
       .filter(Boolean)
@@ -286,19 +290,18 @@ function improvementCards(improvements: NonNullable<Learned['improvements']>) {
         label="Asked by several people"
         info={DEFINITIONS.questionsShared}
         value={improvements.questions_shared}
-        href="/admin/improvement/questions"
+        href={QUESTIONS_PATH}
       />
       <MetricCard
         label="Asked once"
         info={DEFINITIONS.questionsSingle}
         value={improvements.questions_single}
-        href="/admin/improvement/questions"
       />
       <MetricCard
         label="Missing data"
         info={DEFINITIONS.missingData}
         value={improvements.missing_data}
-        href="/admin/improvement/source-gaps"
+        href={SOURCE_GAPS_PATH}
       />
     </MetricCardGrid>
   )
@@ -451,11 +454,7 @@ export function useLearnedPage(
           ) : null}
         </LandingSection>
         {data.improvements ? (
-          <LandingSection
-            id="improvements"
-            title={LEARNED_COPY.improvements}
-            count={data.improvements.questions_shared || undefined}
-          >
+          <LandingSection id="improvements" title={LEARNED_COPY.improvements}>
             {improvementCards(data.improvements)}
             {data.questions.length ? (
               <ActivityList
