@@ -272,7 +272,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("command", choices=("resolve", "check"))
     parser.add_argument("tests", nargs="*")
     parser.add_argument("--domains", type=Path, default=DEFAULT_DOMAINS)
-    args = parser.parse_args(argv)
+    args = parser.parse_intermixed_args(argv)
     if args.command == "check" and args.tests:
         parser.error("check takes no test ids")
     if args.command == "resolve" and not args.tests:
