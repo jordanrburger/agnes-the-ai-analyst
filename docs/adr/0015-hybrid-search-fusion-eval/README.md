@@ -52,15 +52,15 @@ The same setup with variants that decide whether, or how strongly, the re-ranker
 |---|---|---|---|---|
 | raw | 19 | 58 | 26 | 500 |
 | raw+rerank (replace) | 28 | 50 | 30 | 195 |
-| raw+blend0.5 (half fused, half re-ranker) | 25 | 57 | 29 | 500 |
-| raw+blend0.7 | 30 | 57 | 31 | 319 |
+| blend 0.5 (half min-max fused score, half raw re-ranker score) | 25 | 57 | 29 | 500 |
+| blend 0.7 | 30 | 57 | 31 | 319 |
 | raw+gate+rerank | 28 | 58 | 26 | 500 |
 
 The gate (`retrieval._is_lookup_query`) skips the re-ranker for a query with a digit, fewer than five words or mostly
 capitalised words. With it, replacing the order loses nothing on any set and file MRR on English paraphrases goes from
-0.469 to 0.597 (hit@10 48 to 52). A blend keeps losing: at 0.7 the bulk corpus falls to 319. On Czech and Slovak
+0.469 to 0.597 (hit@10 48 to 52). A blend keeps losing: at 0.7 the bulk corpus falls to 319. The blends mixed the model score as returned, not rescaled, and are no longer in the harness. On Czech and Slovak
 paraphrases the gate lets 43 of 60 through and hit@1 goes from 4 to 6 (the candidate set, 28 to 29 of 60, is the
-ceiling there). The gate was chosen after seeing these query sets, so run it on a set of your own before the switch is turned on.
+ceiling there). The harness admits every chunk that shares a query term, while the product applies a relevance floor before re-ranking, so the passages the re-ranker sees differ a little. The gate was chosen after seeing these query sets, so run it on a set of your own before the switch is turned on.
 `features.collections_rerank` stays off by default and applies the gate.
 
 ## Query sets

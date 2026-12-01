@@ -995,6 +995,7 @@ def test_search_reranks_the_candidates_and_keeps_the_order_when_the_reranker_fai
         "which invoice payment terms apply to INV-42",
         "invoice payment terms apply",
         "which Invoice Payment terms apply",
+        "what\u2019s the invoice payment",
     )
     questions = (
         "which invoice payment terms apply",

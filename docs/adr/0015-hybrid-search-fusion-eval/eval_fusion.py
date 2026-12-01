@@ -21,15 +21,7 @@ from src.ingest import embeddings as local_embeddings
 from tests.remote import _corpus
 
 MODES = ("lexical-only", "minmax", "raw", "max", "floor0.3")
-RERANK_MODES = (
-    "raw+rerank",
-    "raw+blend0.3",
-    "raw+blend0.5",
-    "raw+blend0.7",
-    "raw+gate+rerank",
-    "raw+gate+blend0.5",
-    "raw+gate+blend0.7",
-)
+RERANK_MODES = ("raw+rerank", "raw+gate+rerank")
 RERANK_FALLBACKS = collections.Counter()
 BULK_RUNS = ((4101, 50), (4303, 50), (5001, 50), (5002, 50), (5003, 50), (5004, 100), (5005, 150))
 
@@ -89,16 +81,11 @@ def rerank_scores(candidates: list[dict], head: list[int], query: str) -> list[f
         return None
 
 
-def reorder(mode: str, order: list[int], fused: list[float], scores: list[float] | None, query: str) -> list[int]:
-    gated = "+gate+" in mode
-    if scores is None or (gated and r._is_lookup_query(query)):
+def reorder(mode: str, order: list[int], scores: list[float] | None, query: str) -> list[int]:
+    if scores is None or (mode == "raw+gate+rerank" and r._is_lookup_query(query)):
         return order
     head, tail = order[: len(scores)], order[len(scores) :]
-    kind = mode.rsplit("+", 1)[1]
-    weight = 1.0 if kind == "rerank" else float(kind.removeprefix("blend"))
-    values = r._minmax_normalize([fused[j] for j in head])
-    blended = [(1 - weight) * values[i] + weight * scores[i] for i in range(len(head))]
-    ranked = sorted(range(len(head)), key=lambda i: (-blended[i], i))
+    ranked = sorted(range(len(head)), key=lambda i: (-scores[i], i))
     return [head[i] for i in ranked] + tail
 
 
@@ -150,7 +137,7 @@ def ranked_files(chunks: list[dict], query: str, k: int) -> dict[str, tuple[list
             fused = [0.5 * a + 0.5 * b for a, b in zip(lex_norm, vector_component(mode.split("+")[0], cosines))]
         order = sorted(range(len(candidates)), key=lambda j: (-fused[j], candidates[j]["id"]))
         if mode in RERANK_MODES:
-            order = reorder(mode, order, fused, scores, query)
+            order = reorder(mode, order, scores, query)
         all_files = list(dict.fromkeys(candidates[j]["file_id"] for j in order))
         top_files = list(dict.fromkeys(candidates[j]["file_id"] for j in order[:k]))
         out[mode] = (top_files, all_files, r._confidence([fused[j] for j in order], distinct))

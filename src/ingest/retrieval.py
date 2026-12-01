@@ -813,7 +813,7 @@ _LOOKUP_NAME_SHARE = 0.34
 def _is_lookup_query(query: str) -> bool:
     if any(ch.isdigit() for ch in query):
         return True
-    words = re.findall(r"\w[\w'-]*", query)
+    words = re.findall(r"\w[\w'\u2019-]*", query)
     if len(words) < _LOOKUP_MIN_WORDS:
         return True
     return sum(w[0].isupper() for w in words[1:]) / (len(words) - 1) >= _LOOKUP_NAME_SHARE
