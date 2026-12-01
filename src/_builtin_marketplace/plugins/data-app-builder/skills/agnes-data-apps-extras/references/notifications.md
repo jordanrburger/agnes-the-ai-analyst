@@ -3,7 +3,7 @@
 An app can send a message to the Inbox of its owner, or of the admins, when something
 happens that a person should know: a check failed, a report is ready, a payment waits for
 approval, a number went out of range. Each one is an **app notification**: an item in the
-Inbox that opens the app (or one of its tabs). It is not an alert, which Agnes sends about a
+Inbox that opens the app (or one of its tabs). It is not an alert, which the platform sends about a
 deploy or an error. The feature sits behind the **Agent access to data apps** switch
 (`agent_data_app_access`); until an admin turns it on, every route below answers
 `404 agent_data_app_access_disabled`.
@@ -63,7 +63,7 @@ DELETE $AGNES_URL/api/data-apps/$AGNES_APP_SLUG/notifications/<key>
 Authorization: Bearer $AGNES_TOKEN
 ```
 
-Closing a key that was never sent, or is already closed, is not an error. Agnes keeps no list
+Closing a key that was never sent, or is already closed, is not an error. The platform keeps no list
 of what the app has sent, so the app decides what is still open: a job that checks the state
 sends the open ones and closes the ones that cleared.
 
