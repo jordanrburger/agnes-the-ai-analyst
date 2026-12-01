@@ -318,7 +318,7 @@ async def run_one_shot(
     if scoring is not None:
         from app.auth.scoring_identity import SCORING_ORIGIN
 
-        await _check_scoring_start(user_email, scoring)
+        await _check_scoring_start(user_email, scoring, mandate=mandate, profile=profile)
         origin, memory_off = SCORING_ORIGIN, True
     elif mandate is None and profile is None:
         from app.chat import tool_runtime
@@ -382,9 +382,7 @@ async def run_one_shot(
         if turn_id is not None and run_id and expect_run is not None:
             expect_run(chat_id, turn_id, run_id)
         if scoring is not None:
-            from app.auth import scoring_identity
-
-            await asyncio.to_thread(scoring_identity.revalidate, scoring)
+            await asyncio.to_thread(_revalidate_fresh, scoring)
         try:
             await manager.send_user_message(chat_id, prompt, sender_email=user_email, **turn_kwargs)
         except RunDispatchRefused:
@@ -424,21 +422,50 @@ async def run_one_shot(
         }
     finally:
         if scoring is not None:
-            await _end_scoring_attempt(manager, chat_id)
+            await _finish_scoring_attempt(manager, chat_id)
 
 
-async def _check_scoring_start(user_email: str, scoring: ScoringBinding) -> None:
+def _revalidate_fresh(scoring: ScoringBinding) -> None:
     from app.auth import scoring_identity
+    from src.request_memo import without_request_memo
+
+    with without_request_memo():
+        scoring_identity.revalidate(scoring)
+
+
+async def _check_scoring_start(
+    user_email: str, scoring: ScoringBinding, *, mandate: MandateSpec | None, profile: str | None
+) -> None:
     from app.auth.system_users import BRAIN_SCORE_RUNNER_USER_EMAIL
 
     if user_email != BRAIN_SCORE_RUNNER_USER_EMAIL:
         raise ValueError("scoring_requires_runner")
-    await asyncio.to_thread(scoring_identity.revalidate, scoring)
+    if mandate is not None:
+        raise ValueError("scoring_refuses_mandate")
+    if profile is not None:
+        raise ValueError("scoring_refuses_profile")
+    await asyncio.to_thread(_revalidate_fresh, scoring)
+
+
+async def _finish_scoring_attempt(manager, chat_id: str) -> None:
+    cleanup = asyncio.create_task(_end_scoring_attempt(manager, chat_id))
+    interrupted: asyncio.CancelledError | None = None
+    while not cleanup.done():
+        try:
+            await asyncio.shield(cleanup)
+        except asyncio.CancelledError as exc:
+            interrupted = exc
+    if interrupted is not None:
+        raise interrupted
 
 
 async def _end_scoring_attempt(manager, chat_id: str) -> None:
     from app.api.sandbox_foundation import drop_mcp_token
 
+    try:
+        await asyncio.to_thread(drop_mcp_token, chat_id)
+    except Exception:
+        logger.exception("headless: dropping the MCP token of a Brain Score attempt failed for %s", chat_id)
     try:
         await manager.kill(chat_id, reason="brain_score_attempt_done", revoke_preview_tokens=True)
     except Exception:
@@ -447,10 +474,6 @@ async def _end_scoring_attempt(manager, chat_id: str) -> None:
         await asyncio.to_thread(manager.archive_abandoned_session, chat_id)
     except Exception:
         logger.exception("headless: archiving a Brain Score attempt failed for %s", chat_id)
-    try:
-        await asyncio.to_thread(drop_mcp_token, chat_id)
-    except Exception:
-        logger.exception("headless: dropping the MCP token of a Brain Score attempt failed for %s", chat_id)
     try:
         await asyncio.to_thread(manager._workdir_mgr.purge_scoring_session_dir, chat_id)
     except Exception:

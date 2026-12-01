@@ -417,6 +417,30 @@ def test_mint_refuses_a_non_passthrough_or_foreign_agent(scoring_world):
             assert refused.value.status_code == 401 and refused.value.detail == "scoring_agent_not_passthrough"
 
 
+def test_create_and_message_refuse_outside_the_runner_or_from_an_attempt(scoring_world):
+    import asyncio
+
+    from app.auth.scoring_identity import binding_of_session
+    from app.chat.manager import ChatManager
+    from app.chat.types import Surface
+    from src.agent_messages.service import MessageRefused, check_session_kind
+    from src.repositories import chat_session_repo
+
+    attempt = chat_session_repo().get_session(scoring_world.session_id)
+    manager = SimpleNamespace(_config=SimpleNamespace(enabled=False))
+    for kwargs, code in (
+        ({"scoring": binding_of_session(attempt)}, "scoring_requires_runner"),
+        ({"delegated_from": attempt.id}, "scoring_session_cannot_delegate"),
+    ):
+        with pytest.raises(ValueError, match=code):
+            asyncio.run(
+                ChatManager.create_session(manager, user_email="analyst@test.com", surface=Surface.API, **kwargs)
+            )
+    with pytest.raises(MessageRefused) as refused:
+        check_session_kind(attempt)
+    assert refused.value.code == "brain_score_attempt"
+
+
 def test_mint_refuses_a_runner_session_without_a_binding(scoring_world):
     from app.api import broker, sandbox_foundation
     from app.auth.system_users import BRAIN_SCORE_RUNNER_USER_EMAIL

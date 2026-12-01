@@ -3585,10 +3585,8 @@ class ChatManager:
 
         if scoring is not None and user_email != scoring_identity.BRAIN_SCORE_RUNNER_USER_EMAIL:
             raise ValueError("scoring_requires_runner")
-        if delegated_from is not None and await asyncio.to_thread(
-            scoring_identity.session_id_is_scoring, delegated_from
-        ):
-            raise ValueError("scoring_session_cannot_delegate")
+        if delegated_from is not None:
+            await asyncio.to_thread(scoring_identity.refuse_scoring_parent, delegated_from)
         if agent_id:
             from src.voice.instructions import assert_email_may_use
 
@@ -9456,9 +9454,12 @@ class ChatManager:
             )
 
         try:
+            from app.auth.scoring_identity import session_is_scoring
             from app.chat import artifact_harvest
             from app.chat.artifact_harvest import chat_session_budget, harvest_session_artifacts
 
+            if getattr(self._live.get(session_id), "scoring", False):
+                return _skip("brain_score_attempt")
             if artifact_harvest.object_store() is None:
                 # Nowhere to put the bytes (signed-URL distribution not
                 # configured). Checked FIRST — before even reading the
@@ -9476,6 +9477,8 @@ class ChatManager:
 
             session = self._repo.get_session(session_id)
             agent_id = getattr(session, "agent_id", None)
+            if session_is_scoring(session):
+                return _skip("brain_score_attempt")
 
             owner_email = getattr(session, "user_email", None)
             if not owner_email:

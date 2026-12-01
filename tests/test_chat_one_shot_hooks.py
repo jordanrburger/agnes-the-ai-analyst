@@ -23,6 +23,8 @@ class _RecordingManager:
         self.purged: list[str] = []
         self.in_process_calls: list[str | None] = []
         self._sink = None
+        self.hold_send = False
+        self.cleanup_started = asyncio.Event()
         self._workdir_mgr = SimpleNamespace(purge_scoring_session_dir=self.purged.append)
 
     async def create_session(self, **kwargs):
@@ -46,6 +48,8 @@ class _RecordingManager:
 
     async def send_user_message(self, chat_id, prompt, *, sender_email, **kwargs):
         self.calls.append("send_user_message")
+        if self.hold_send:
+            await asyncio.sleep(3600)
         await self._sink.send_json({"type": "assistant_message", "content": "an answer"})
         await self._sink.send_json({"type": "done"})
 
@@ -58,6 +62,9 @@ class _RecordingManager:
     async def kill(self, chat_id, *, reason, revoke_preview_tokens=True):
         self.calls.append("kill")
         self.killed.append((chat_id, reason))
+        if reason == "brain_score_attempt_done" and self.hold_send:
+            self.cleanup_started.set()
+            await asyncio.sleep(0.05)
 
     def archive_abandoned_session(self, chat_id):
         self.calls.append("archive")
@@ -151,22 +158,48 @@ def test_scoring_binds_the_session_and_cleans_up(fake_manager, monkeypatch, drop
     assert result["answer"] == "an answer"
 
 
-@pytest.mark.parametrize("failing_call", [1, 2])
-def test_scoring_stops_when_authority_is_lost(fake_manager, monkeypatch, dropped_tokens, failing_call):
+async def _cancelled_twice(manager) -> None:
+    task = asyncio.create_task(
+        run_one_shot(manager, user_email=RUNNER, agent_id=None, prompt="q", timeout_s=5, scoring=BINDING)
+    )
+    while "send_user_message" not in manager.calls:
+        await asyncio.sleep(0)
+    task.cancel()
+    await manager.cleanup_started.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+
+@pytest.mark.parametrize("stop", ["before_create", "before_send", "cancelled_twice"])
+def test_scoring_stops_when_authority_is_lost(fake_manager, monkeypatch, dropped_tokens, stop):
+    failing_call = {"before_create": 1, "before_send": 2, "cancelled_twice": 0}[stop]
     monkeypatch.setattr("app.auth.scoring_identity.revalidate", _revalidate_failing_on(fake_manager, failing_call))
-    with pytest.raises(ScoringAuthorityLost):
-        _run(fake_manager, user_email=RUNNER, scoring=BINDING)
-    assert "send_user_message" not in fake_manager.calls
-    if failing_call == 1:
+    if stop == "cancelled_twice":
+        fake_manager.hold_send = True
+        asyncio.run(_cancelled_twice(fake_manager))
+    else:
+        with pytest.raises(ScoringAuthorityLost):
+            _run(fake_manager, user_email=RUNNER, scoring=BINDING)
+        assert "send_user_message" not in fake_manager.calls
+    if stop == "before_create":
         assert fake_manager.created == [] and fake_manager.killed == []
     else:
         assert fake_manager.archived == ["chat-1"] and fake_manager.purged == ["chat-1"]
         assert dropped_tokens == ["chat-1"]
 
 
-def test_scoring_requires_the_runner(fake_manager):
-    with pytest.raises(ValueError, match="scoring_requires_runner"):
-        _run(fake_manager, user_email="analyst@test.com", scoring=BINDING)
+@pytest.mark.parametrize(
+    ("kwargs", "code"),
+    [
+        ({"user_email": "analyst@test.com"}, "scoring_requires_runner"),
+        ({"user_email": RUNNER, "profile": "some-profile"}, "scoring_refuses_profile"),
+        ({"user_email": RUNNER, "mandate": object()}, "scoring_refuses_mandate"),
+    ],
+)
+def test_scoring_requires_the_runner(fake_manager, kwargs, code):
+    with pytest.raises(ValueError, match=code):
+        _run(fake_manager, scoring=BINDING, **kwargs)
     assert fake_manager.created == []
 
 

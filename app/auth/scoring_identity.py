@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Callable
 from contextvars import ContextVar, Token
@@ -9,6 +10,8 @@ from typing import Any, TypeVar
 from app.auth.system_users import BRAIN_SCORE_RUNNER_USER_EMAIL
 
 T = TypeVar("T")
+
+logger = logging.getLogger(__name__)
 
 SCORING_CLAIM = "brain_score"
 SCORING_VIA = "brain_score"
@@ -196,6 +199,18 @@ def session_id_is_scoring(session_id: str | None) -> bool:
         return session_is_scoring(chat_session_repo().get_session(session_id))
     except Exception:
         return True
+
+
+def refuse_scoring_parent(session_id: str) -> None:
+    from src.repositories import chat_session_repo
+
+    try:
+        parent = chat_session_repo().get_session(session_id)
+    except Exception as exc:
+        logger.warning("the parent %s of a delegated session could not be read", session_id)
+        raise ValueError("delegation_parent_unreadable") from exc
+    if session_is_scoring(parent):
+        raise ValueError("scoring_session_cannot_delegate")
 
 
 def scoring_mint_identity(session: Any) -> tuple[dict, dict] | None:
