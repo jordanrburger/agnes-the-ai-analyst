@@ -2413,7 +2413,9 @@ below). The `ingest` lane (8 slots) runs no jobs: it drains the telemetry inbox
 queues behind the light lane (`app/worker/otlp_inbox_drain.py`). A process that lists lanes explicitly and omits `agent` never runs
 `agent_response` jobs. A process that runs `light` also spawns the implicit `workflow` lane, which runs only
 `workflow-run` jobs with `workflows.run_slots` slots (default 2, read on every poll); it is not an
-`AGNES_WORKER_LANES` token, the same way `interactive` comes with `extraction`. Mirrors `AGNES_ROLE`'s
+`AGNES_WORKER_LANES` token, the same way `interactive` comes with `extraction`. A process that runs `light` also
+spawns the implicit `person` lane (2 slots), which runs only `artifacts-filtered-run`, so a reader's filtered run
+never waits behind a long light-lane job such as `knowledge-packaging` or `artifacts-index`. Mirrors `AGNES_ROLE`'s
 env-var convention, including failing loudly on an unknown token.
 
 **Kinds registry** (`app/worker/kinds.py::register_all_kinds()`,

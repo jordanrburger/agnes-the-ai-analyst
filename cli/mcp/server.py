@@ -1287,6 +1287,7 @@ def list_my_issues(status: str = issue_status_filter.DEFAULT, limit: int = 50, q
     status: active (not resolved, the default) | open | awaiting_customer |
     resolved | all. ``awaiting_customer`` is set by the support tracker or
     staff and means the reporter is the one being waited on.
+    limit: Max rows to return. Request at least 1. The connected server caps it at 500.
     q: only reports whose title or message holds every word, ignoring case
     and accents; ``#N`` also matches report N.
 

@@ -12855,7 +12855,9 @@ def register_foundation_tools(
         When the note waits for the user, they make the final choice on the line under your
         answer — **Save for me** or **Suggest for everyone**; the ``scope`` you pass only
         preselects one. When it is saved at once, the line reads **Remembered** with **Undo** and
-        **Edit**.
+        **Edit**. Where company knowledge is decided automatically, a fact for everyone does not
+        wait for the user: it goes straight to that check (``status`` ``suggested``) and the user has
+        nothing to choose.
 
         ``scope="personal"`` (the default) is for a standing preference about how this person wants
         answers (units, language, level of detail, preferred breakdowns), for what they work on
@@ -12879,15 +12881,16 @@ def register_foundation_tools(
         "Our fiscal year starts in July", "Always exclude test orders from revenue calculations",
         "Customer IDs use the CUST- prefix". Write it as a standalone statement that makes sense
         with no other context: a future reader sees only this sentence, not the conversation it came
-        from. It is NOT visible immediately: it is queued for a reviewer to approve before any
-        conversation, including this one, sees it. Tell the user it is queued for review, never that
-        it is saved or known to everyone. Do NOT use it for session-specific details, one-off facts
+        from. It is NOT visible immediately: it is checked before any conversation, including this
+        one, sees it, either automatically within a few minutes or by a reviewer, depending on the
+        instance. The result's ``message`` says which and what happens next; tell the user what it
+        says, never that it is saved or known to everyone. Do NOT use it for session-specific details, one-off facts
         about the current task, or anything personal to this chat. Never call it to save something
         the user has not stated as a general fact — do not infer or guess at organizational
         conventions. At most once per fact, and never for something you were already given as your
         organization's knowledge, unless the user corrects it: a correction of an organization memory
         item (shown as "Memory item <id>") is the corrected fact suggested with ``scope="organization"``
-        and no ``replaces``; reviewers weigh it against the item, and the item's owner decides.
+        and no ``replaces``; it is weighed against the item before anything changes.
 
         Facts about the data and the business go to ``organization``; preferences, working context
         and the people the user works with go to ``personal``. At most one note per answer for each
@@ -12937,7 +12940,8 @@ def register_foundation_tools(
         From a laptop session there is no line either: call it only after the person answered yes to
         "shall I remember this in Agnes?". A ``personal`` note is then saved at once (``status``
         ``active``; the person takes it back with ``agnes memory notes remove <id>`` or on their notes
-        page) and an ``organization`` fact is queued for a reviewer (``status`` ``suggested``). Pass
+        page) and an ``organization`` fact goes to the check (``status`` ``suggested``); its ``message``
+        says what happens next. Pass
         ``client`` and ``client_session_id`` when you know them; they are refused when that session is
         someone else's. It mirrors ``POST /api/me/memory/notes`` and ``agnes memory notes add|suggest``.
         """
@@ -13100,7 +13104,7 @@ def register_foundation_tools(
                 ``awaiting_customer`` is set by the support tracker or staff and means the
                 reporter is the one being waited on; ``active`` covers it and ``open``
                 both, which is why it is the default rather than ``open``.
-            limit: Max rows to return.
+            limit: Max rows to return. Must be at least 1. The server caps it at 500.
             q: Only reports whose title or message holds every word, ignoring case and accents; ``#N`` also
                 matches report N.
 
@@ -13192,7 +13196,7 @@ def register_foundation_tools(
 
         Args:
             status: active (not resolved) | open | awaiting_customer | resolved | all.
-            limit: Max rows to return.
+            limit: Max rows to return. Must be at least 1. The server caps it at 500.
             q: Only reports whose title, message or reporter holds every word, ignoring case and accents;
                 ``#N`` also matches report N.
 
@@ -13434,7 +13438,7 @@ def register_foundation_tools(
 
         Args:
             status: active (not resolved) | open | awaiting_customer | resolved | all.
-            limit: Max rows to return.
+            limit: Max rows to return. Must be at least 1. The server caps it at 500.
             q: Only reports whose title, message or reporter holds every word, ignoring case and accents;
                 ``#N`` also matches report N.
 
@@ -13569,7 +13573,7 @@ def register_foundation_tools(
 
         Args:
             status: active (not resolved) | open | awaiting_customer | resolved | all.
-            limit: Max rows to return.
+            limit: Max rows to return. Must be at least 1. The server caps it at 500.
             q: Only reports whose title, message or reporter email holds every word, ignoring case and
                 accents; ``#N`` also matches report N.
 

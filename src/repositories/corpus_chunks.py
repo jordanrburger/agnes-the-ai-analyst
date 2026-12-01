@@ -69,14 +69,19 @@ _SELECT_CC_NO_EMBED = ", ".join(f"cc.{c}" for c in _COLS_NO_EMBED)
 _MAX_ILIKE_TERMS = 16
 
 
-def _collection_clause(scope: RetrievalScope, column: str) -> tuple[str, list[Any]]:
+def _collection_clause(scope: RetrievalScope, column: str, file_column: str | None = None) -> tuple[str, list[Any]]:
     readable = scope.accessible_collection_ids
     if readable is None:
         return "TRUE", []
-    if not readable:
-        return "FALSE", []
     ids = sorted(readable)
-    return f"{column} IN ({', '.join('?' for _ in ids)})", ids
+    predicate = f"{column} IN ({', '.join('?' for _ in ids)})" if ids else "FALSE"
+    if not (file_column and scope.direct_search_files):
+        return predicate, ids
+    files, corpora = zip(*scope.direct_search_files, strict=True)
+    return (
+        f"({predicate} OR ({file_column}, {column}) IN (SELECT unnest(?), unnest(?)))",
+        [*ids, list(files), list(corpora)],
+    )
 
 
 def _ilike_terms(text: str) -> list[str]:
@@ -329,7 +334,7 @@ class CorpusChunksRepository:
 
         Only the scope's collection set is applied here.
         """
-        collection_sql, params = _collection_clause(scope, "corpus_id")
+        collection_sql, params = _collection_clause(scope, "corpus_id", "file_id")
         where_extra = ""
         if query_terms:
             term_clause = " OR ".join("text ILIKE ?" for _ in query_terms)
@@ -355,7 +360,7 @@ class CorpusChunksRepository:
         """Cheap ``COUNT(*)`` over the scope's collections — the precheck that
         decides whether ``list_for_corpora`` needs the cap/prefilter path
         (#2151)."""
-        collection_sql, params = _collection_clause(scope, "corpus_id")
+        collection_sql, params = _collection_clause(scope, "corpus_id", "file_id")
         row = self.conn.execute(f"SELECT COUNT(*) FROM corpus_chunks WHERE {collection_sql}", params).fetchone()
         return int(row[0]) if row else 0
 
@@ -386,7 +391,7 @@ class CorpusChunksRepository:
         if not ids:
             return {}
         placeholders = ", ".join("?" for _ in ids)
-        collection_sql, collection_params = _collection_clause(scope, "corpus_id")
+        collection_sql, collection_params = _collection_clause(scope, "corpus_id", "file_id")
         rows = self.conn.execute(
             f"SELECT id, embedding FROM corpus_chunks WHERE id IN ({placeholders}) AND {collection_sql}",
             list(ids) + collection_params,
@@ -571,7 +576,7 @@ class CorpusChunksRepository:
         ``row[0]`` — ``id``, the first column of ``_SELECT_NO_EMBED`` —
         without materializing a dict per candidate it may discard.
         """
-        collection_sql, collection_params = _collection_clause(scope, "corpus_id")
+        collection_sql, collection_params = _collection_clause(scope, "corpus_id", "file_id")
         term_clause = " OR ".join("text ILIKE ?" for _ in terms)
         scope_sql, scope_params = self._path_prefix_clause(scope, path_prefix, alias="", formats=formats)
         params: list[Any] = collection_params + [f"%{t}%" for t in terms] + scope_params + [limit]
@@ -621,8 +626,8 @@ class CorpusChunksRepository:
         """
         if not terms:
             return []
-        chunk_sql, chunk_params = _collection_clause(scope, "cc.corpus_id")
-        file_sql, file_params = _collection_clause(scope, "cf.corpus_id")
+        chunk_sql, chunk_params = _collection_clause(scope, "cc.corpus_id", "cc.file_id")
+        file_sql, file_params = _collection_clause(scope, "cf.corpus_id", "cf.id")
         term_clause = " OR ".join("cf.filename ILIKE ?" for _ in terms)
         matched_terms = " + ".join("CAST(cf.filename ILIKE ? AS INTEGER)" for _ in terms)
         scope_sql, scope_params = self._path_prefix_clause(scope, path_prefix, alias="cc", formats=formats)
@@ -660,7 +665,7 @@ class CorpusChunksRepository:
         if not prefix and not exts:
             return "", []
         col = f"{alias}.file_id" if alias else "file_id"
-        collection_sql, collection_params = _collection_clause(scope, "corpus_id")
+        collection_sql, collection_params = _collection_clause(scope, "corpus_id", "id")
         where = collection_sql
         params: list[Any] = list(collection_params)
         if prefix:

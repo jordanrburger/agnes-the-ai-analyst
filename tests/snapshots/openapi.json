@@ -5876,7 +5876,7 @@
         "type": "object"
       },
       "AdminTokenItem": {
-        "description": "Admin list row: adds owner identity + last IP for incident response.",
+        "description": "Admin list row with owner identity, last IP and stored scope.",
         "properties": {
           "created_at": {
             "title": "Created At",
@@ -5938,6 +5938,18 @@
             ],
             "title": "Revoked At"
           },
+          "scopes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Stored personal access token scope. Null when no scope was stored.",
+            "title": "Scopes"
+          },
           "surface": {
             "anyOf": [
               {
@@ -5974,7 +5986,8 @@
           "expires_at",
           "last_used_at",
           "revoked_at",
-          "user_id"
+          "user_id",
+          "scopes"
         ],
         "title": "AdminTokenItem",
         "type": "object"
@@ -112516,6 +112529,21 @@
             "title": "Agent Id",
             "type": "string"
           },
+          "checked_by": {
+            "anyOf": [
+              {
+                "enum": [
+                  "agnes",
+                  "reviewer"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checked By"
+          },
           "client": {
             "anyOf": [
               {
@@ -208598,6 +208626,7 @@
             "required": false,
             "schema": {
               "default": 100,
+              "minimum": 1,
               "title": "Limit",
               "type": "integer"
             }
@@ -278628,6 +278657,7 @@
             "required": false,
             "schema": {
               "default": 100,
+              "minimum": 1,
               "title": "Limit",
               "type": "integer"
             }
@@ -278727,6 +278757,7 @@
             "required": false,
             "schema": {
               "default": 50,
+              "minimum": 1,
               "title": "Limit",
               "type": "integer"
             }
@@ -278826,6 +278857,7 @@
             "required": false,
             "schema": {
               "default": 50,
+              "minimum": 1,
               "title": "Limit",
               "type": "integer"
             }
@@ -288470,7 +288502,7 @@
         ]
       },
       "post": {
-        "description": "Save a Memory Note you confirmed outside a chat, for instance in a Claude Code or Codex session. `personal` is active at once; `organization` is suggested for everyone and waits for a reviewer. `client` and `client_session_id` record the session it came from.",
+        "description": "Save a Memory Note you confirmed outside a chat, for instance in a Claude Code or Codex session. `personal` is active at once; `organization` is suggested for everyone and is checked before anyone gets it: automatically within minutes under Brain autopilot (`checked_by` `agnes`), otherwise by a reviewer (`checked_by` `reviewer`). `client` and `client_session_id` record the session it came from.",
         "operationId": "create_note_api_me_memory_notes_post",
         "parameters": [
           {
@@ -331038,7 +331070,7 @@
     },
     "/api/v1/sessions/{session_id}/memories": {
       "post": {
-        "description": "Write a note into the calling session's memory notebook.\n\nReturns `{\"id\", \"status\"}`. With the default personal scope `status` is\n`pending` or `active`, following the notebook's write mode. With\n`scope: organization` the fact is recorded as an unconfirmed signal for a\nreviewer and `status` is `queued_for_review`; it answers `501\norganization_scope_unavailable` while corporate memory or session analysis\nis off, or the instance runs on the DuckDB backend.",
+        "description": "Write a note into the calling session's memory notebook.\n\nReturns `{\"id\", \"status\"}`. With the default personal scope `status` is\n`pending` or `active`, following the notebook's write mode. With\n`scope: organization` the fact is recorded as an unconfirmed signal for\nreview (automatically within minutes under Brain autopilot, otherwise by\na reviewer) and `status` is `queued_for_review`; it answers `501\norganization_scope_unavailable` while corporate memory or session analysis\nis off, or the instance runs on the DuckDB backend.",
         "operationId": "remember_api_v1_sessions__session_id__memories_post",
         "parameters": [
           {

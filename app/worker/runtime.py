@@ -145,6 +145,7 @@ from app.worker.registry import (
     INTERACTIVE_LANE,
     JOB_KINDS,
     LIGHT_LANE,
+    PERSON_LANE,
     WORKFLOW_LANE,
     Deferred,
     HandedOff,
@@ -231,9 +232,13 @@ _LANE_CONCURRENCY: dict[str, int] = {
 }
 
 _INTERACTIVE_CONCURRENCY = 2
+_PERSON_CONCURRENCY = 2
 _DEFAULT_WORKFLOW_SLOTS = 2
 _MAX_WORKFLOW_SLOTS = 16
-_IMPLICIT_LANES: dict[str, str] = {EXTRACTION_LANE: INTERACTIVE_LANE, LIGHT_LANE: WORKFLOW_LANE}
+_IMPLICIT_LANES: dict[str, tuple[str, ...]] = {
+    EXTRACTION_LANE: (INTERACTIVE_LANE,),
+    LIGHT_LANE: (WORKFLOW_LANE, PERSON_LANE),
+}
 
 
 def workflow_slots() -> int:
@@ -257,7 +262,7 @@ def _slot_open(lane: str, index: int) -> bool:
 
 
 def spawned_lanes(lanes: tuple[str, ...]) -> tuple[str, ...]:
-    return lanes + tuple(_IMPLICIT_LANES[lane] for lane in lanes if lane in _IMPLICIT_LANES)
+    return lanes + tuple(implicit for lane in lanes for implicit in _IMPLICIT_LANES.get(lane, ()))
 
 
 #: Floor on the heartbeat cadence so a misconfigured/very short
@@ -1484,6 +1489,7 @@ async def worker_loop(*, worker_id: str, poll_interval_s: float = 5.0) -> None:
         EXTRACTION_LANE: _extraction_concurrency(),
         INTERACTIVE_LANE: _INTERACTIVE_CONCURRENCY,
         WORKFLOW_LANE: _MAX_WORKFLOW_SLOTS,
+        PERSON_LANE: _PERSON_CONCURRENCY,
     }
     in_flight: dict[str, _InFlightJob] = {}
     worker_executor = ThreadPoolExecutor(

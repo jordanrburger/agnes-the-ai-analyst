@@ -29560,6 +29560,7 @@ export interface components {
             name: string;
             prefix: string;
             revoked_at: string | null;
+            scopes: string | null;
             surface: string | null;
             user_email?: string | null;
             user_id: string;
@@ -45036,6 +45037,7 @@ export interface components {
         };
         NoteWritten: {
             agent_id: string;
+            checked_by?: ("agnes" | "reviewer") | null;
             client?: string | null;
             client_session_id?: string | null;
             flags: {

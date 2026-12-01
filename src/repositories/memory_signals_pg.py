@@ -437,6 +437,7 @@ class MemorySignalsPgRepository:
         subject: str,
         statement: str,
         pii_findings: list[str],
+        evidence_quote: str = "",
     ) -> dict[str, Any] | None:
         from src.repositories.memory_notes_pg import mark_suggested, pending_note_for_suggestion
 
@@ -458,6 +459,7 @@ class MemorySignalsPgRepository:
                     turn_id=note.source_turn_id,
                     capture_id=note.id,
                     agent_id=note.agent_id,
+                    evidence_quote=evidence_quote,
                 ),
             )
             if signal is None:

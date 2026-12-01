@@ -32,6 +32,7 @@ unaffected.
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import logging
 import re
 import threading
@@ -421,8 +422,30 @@ def list_collections(
     return payload
 
 
+def _document_search_scope(user, scope: ReadScope, corpus_id: str | None = None) -> tuple[ReadScope, list[str]]:
+    from app.services.corpus_file_access import standalone_file_grants
+    from src.audience_classes import text_withheld_collection_ids
+
+    allowed = _accessible_corpus_ids(user)
+    if corpus_id is not None:
+        allowed = [cid for cid in allowed if cid == corpus_id]
+    grants = standalone_file_grants(scope, allowed, corpus_id=corpus_id)
+    narrowed = scope.narrowed(allowed)
+    if not grants:
+        return narrowed, allowed
+    withheld = text_withheld_collection_ids(user, {parent["id"] for parent, _ in grants})
+    direct_files = tuple((row["id"], parent["id"]) for parent, row in grants if parent["id"] not in withheld)
+    return dataclasses.replace(narrowed, direct_search_files=direct_files), allowed
+
+
 def _empty_search_hint(
-    searched: int, corpus_id: str | None, *, still_indexing: int = 0, formats: list[str] | None = None
+    searched: int,
+    corpus_id: str | None,
+    *,
+    still_indexing: int = 0,
+    formats: list[str] | None = None,
+    shared_files: int = 0,
+    path_prefix: str | None = None,
 ) -> str:
     """Why an empty search is empty, in terms the caller can act on.
 
@@ -439,7 +462,7 @@ def _empty_search_hint(
       - there is no wildcard — ``*`` and ``""`` return nothing, not
         everything, so "show me what is in here" has no query form.
     """
-    if searched == 0:
+    if searched == 0 and not shared_files:
         if corpus_id:
             return (
                 "That collection is not accessible to you, so nothing was searched. "
@@ -450,31 +473,51 @@ def _empty_search_hint(
             "This is an access question, not a query one — call collections_list to confirm, "
             "then ask an admin to grant a collection."
         )
-    scope = "the selected collection" if corpus_id else f"{searched} accessible collection(s)"
+    sources = []
+    if searched:
+        sources.append("the selected collection" if corpus_id else f"{searched} accessible collection(s)")
+    if shared_files:
+        sources.append("individually shared documents")
+    scope = " and ".join(sources)
     indexing = (
         f"{still_indexing} of the searched collection(s) is still on its first sync and nothing in it is "
         "searchable yet, so the document may be there: say so briefly and suggest trying again later. "
         if still_indexing
         else ""
     )
+    location = f"under the selected folder in {scope}" if path_prefix else f"in {scope}"
     if formats:
         listed = ", ".join(ext.upper() for ext in formats)
+        outcome = (
+            f"Searched for {listed} documents {location}"
+            if shared_files
+            else f"Searched only {listed} files {location}"
+        )
         return indexing + (
-            f"Searched only {listed} files in {scope} and found no match. Files in other "
+            f"{outcome} and found no match. Files in other "
             "formats were not searched, so the document may be one of them: search again "
             "without the format filter before concluding it is not there."
         )
-    return indexing + (
-        f"Searched {scope} and found no match. Everything shared with this account "
-        "was searched, so an empty result is NOT evidence that access is missing — "
-        "far more often it is the wording. (This cannot speak for anything that "
-        "has not been shared with you: a term naming that will not match here "
-        "either.) "
-        "Note: matching is whole word (`test` will not find "
-        "`Testovaci`) and there is no wildcard (`*` and an empty query return nothing). "
-        "File names are searched too, as a fallback when no document body matches — so "
-        "nothing here matched either. Try a distinctive word you expect inside the "
-        "document, or call collection_get to list the files first."
+    if path_prefix:
+        outcome = f"Found no match {location}. Try searching without the folder filter. "
+    else:
+        outcome = (
+            f"Searched {scope} and found no match. Everything shared with this account "
+            "was searched, so an empty result is NOT evidence that access is missing — "
+            "far more often it is the wording. (This cannot speak for anything that "
+            "has not been shared with you: a term naming that will not match here "
+            "either.) "
+        )
+    return (
+        indexing
+        + outcome
+        + (
+            "Note: matching is whole word (`test` will not find "
+            "`Testovaci`) and there is no wildcard (`*` and an empty query return nothing). "
+            "File names are searched too, as a fallback when no document body matches — so "
+            "nothing here matched either. Try a distinctive word you expect inside the "
+            "document, or call collection_get to list the files first."
+        )
     )
 
 
@@ -600,7 +643,6 @@ async def search_collections(
         search_with_meta,
     )
 
-    allowed = _accessible_corpus_ids(user)
     # A BLANK `corpus_id` means "no filter", not "the collection whose id is
     # the empty string". `is not None` accepted `?corpus_id=` — which every
     # HTML form and most clients send for an unset optional — narrowed the
@@ -609,9 +651,6 @@ async def search_collections(
     # shared with them: the exact wrong conclusion this change set exists to
     # prevent, produced by the fix for it. (Devin Review on this PR.)
     corpus_id = corpus_id or None
-    if corpus_id is not None:
-        allowed = [c for c in allowed if c == corpus_id]
-    scope = scope.narrowed(allowed)
     # Same "blank means no filter" rule as `corpus_id` above: `?path_prefix=`
     # is what an unset optional looks like on the wire, and treating it as a
     # real prefix would scope the search to files whose path starts with the
@@ -621,6 +660,7 @@ async def search_collections(
     formats = _clean_formats(format)
     k = max(1, min(k, 50))
     try:
+        scope, allowed = await run_in_threadpool(_document_search_scope, user, scope, corpus_id)
         # #2151: search_with_meta does a DB fetch + pure-Python IDF/cosine
         # ranking over up to `collections.search_max_chunks` rows — real CPU
         # + I/O work that must not run inline on the event loop and block
@@ -666,7 +706,7 @@ async def search_collections(
         # server-side, never as the anonymous 500 the app-wide catch-all
         # would otherwise turn it into. Anything else (a real bug) still
         # propagates unchanged.
-        logger.warning("collections search unavailable (corpora=%s): %s", allowed, exc)
+        logger.warning("collections search unavailable (collection=%s): %s", corpus_id, exc)
         raise HTTPException(
             status_code=503,
             detail={
@@ -701,6 +741,9 @@ async def search_collections(
     if meta.get("ontology_terms"):
         payload["ontology_terms"] = meta["ontology_terms"]
     payload["searched_in"] = await run_in_threadpool(_searched_in, allowed, path_prefix, formats)
+    shared_files = len(scope.direct_search_files)
+    if shared_files:
+        payload["shared_documents_in_scope"] = shared_files
     if meta["truncated"]:
         # The bounded candidate scan filled its cap — `min(knowledge.
         # retrieval.max_candidate_chunks, collections.search_max_chunks)`,
@@ -735,7 +778,14 @@ async def search_collections(
         if syncing:
             payload["still_indexing"] = len(syncing)
             payload["still_indexing_names"] = syncing[:_SEARCHED_NAMES_SHOWN]
-        payload["hint"] = _empty_search_hint(len(allowed), corpus_id, still_indexing=len(syncing), formats=formats)
+        payload["hint"] = _empty_search_hint(
+            len(allowed),
+            corpus_id,
+            still_indexing=len(syncing),
+            formats=formats,
+            shared_files=shared_files,
+            path_prefix=path_prefix,
+        )
     return payload
 
 
