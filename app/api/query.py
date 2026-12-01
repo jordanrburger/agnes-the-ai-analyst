@@ -4910,6 +4910,10 @@ class UnresolvedTableDependency(Exception):
         super().__init__(f"could not resolve table reference {reference!r}")
 
 
+class UnverifiableTableDependency(UnresolvedTableDependency):
+    pass
+
+
 #: Remote-extension pseudo-catalogs; each has a path pass of its own below.
 _PATH_PREFIXES = frozenset({"bq", "sf", "kbc", "dbx"})
 
@@ -5065,9 +5069,7 @@ def resolve_table_dependencies(
             if cat or schema not in _PLAIN_SCHEMAS:
                 raise UnresolvedTableDependency(".".join(p for p in (cat, schema, table) if p))
             if (require_resolved or require_registered) and schema not in ("information_schema", "pg_catalog"):
-                known = {i.lower() for i in ids} | skipped
-                known |= {str(r.get("name") or "").lower() for r in rows if str(r.get("id") or "") in ids}
-                if table.lower() not in known:
+                if table.lower() not in _registered_names(ids, rows) | skipped:
                     raise UnresolvedTableDependency(table)
     else:
         masked = mask_backticks(_mask_sql_for_guard(text_lower, mask_comments=True))
@@ -5076,7 +5078,31 @@ def resolve_table_dependencies(
                 raise UnresolvedTableDependency(m.group(0))
         if require_resolved:
             _require_bigquery_relations_resolved(text, ids, repo)
+        elif require_registered:
+            _require_bare_names_registered(text, _registered_names(ids, rows) | skipped)
     return ids
+
+
+def _registered_names(ids: list[str], rows: list[dict]) -> set[str]:
+    matched = [r for r in rows if str(r.get("id") or "") in ids]
+    return {str(r.get("id") or "").lower() for r in matched} | {str(r.get("name") or "").lower() for r in matched}
+
+
+def _require_bare_names_registered(text: str, known: set[str]) -> None:
+    import sqlglot
+    from sqlglot import exp
+
+    try:
+        statements = [t for t in sqlglot.parse(text, read="bigquery") if t is not None]
+    except sqlglot.errors.SqlglotError:
+        raise UnverifiableTableDependency("statement") from None
+    for statement in statements:
+        ctes = {cte.alias_or_name.lower() for cte in statement.find_all(exp.CTE)}
+        for table in statement.find_all(exp.Table):
+            if not isinstance(table.this, exp.Identifier) or not table.name or table.db or table.catalog:
+                continue
+            if table.name.lower() not in ctes and table.name.lower() not in known:
+                raise UnresolvedTableDependency(table.name)
 
 
 def _require_bigquery_relations_resolved(text: str, ids: list[str], repo) -> None:

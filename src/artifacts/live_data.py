@@ -2272,13 +2272,16 @@ class LiveDataService:
         return run_unnarrowed(lambda: self._tables_unreadable_by(identity_user_id, manifest))
 
     def _tables_unreadable_by(self, identity_user_id: str, manifest: Manifest | None) -> list[str]:
-        from app.api.query import UnresolvedTableDependency
+        from app.api.query import UnresolvedTableDependency, UnverifiableTableDependency
 
         identity = self.users.get_by_id(identity_user_id) or {"id": identity_user_id}
         missing: list[str] = []
         for query in manifest.queries if manifest is not None else ():
             try:
                 tables = self._query_table_ids(query, registered=True)
+            except UnverifiableTableDependency:
+                missing.append(f"{query.name} (its tables could not be resolved)")
+                continue
             except UnresolvedTableDependency as exc:
                 missing.append(f"{exc.reference} (not in the table catalog)")
                 continue
@@ -2308,10 +2311,20 @@ class LiveDataService:
             tables = query.pinned_tables
             if not tables:
                 raise ValueError("a pinned query without a pin names no table")
+            if registered:
+                self._require_registered_ids(tables)
             return tables
         return self._query_tables(
             reader_params.table_sql(query) if query.parameters else query.sql, frozenset(), registered
         )
+
+    def _require_registered_ids(self, table_ids: list[str]) -> None:
+        from app.api.query import UnresolvedTableDependency
+
+        known = {str(r.get("id") or "") for r in self.catalog.list_all()}
+        missing = next((t for t in table_ids if t not in known), None)
+        if missing is not None:
+            raise UnresolvedTableDependency(missing)
 
     def _certified_tables(self, query: Any, *, registered: bool = False) -> list[str]:
         state = certified_entries.current(query)
