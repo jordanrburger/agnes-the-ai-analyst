@@ -569,7 +569,7 @@ class CorpusChunksPgRepository:
             if len(embedding) != dim:
                 raise ValueError(f"embedding must be {dim}-dim, got {len(embedding)}")
         written: list[str] = []
-        if model is not None:
+        if model is not None and self._legacy_column_may_hold_another_dimension(model, dim):
             with self._engine.begin() as conn:
                 for chunk_id, embedding in vectors.items():
                     result = conn.execute(

@@ -1,7 +1,7 @@
 """corpus_chunks.embedding_model and corpus_chunk_reuse: which model made a vector, and the vectors kept across a content replace
 
-Revision ID: 0702_corpus_chunk_embed_model
-Revises: 0701_app_menu_sections
+Revision ID: 0703_corpus_chunk_embed_model
+Revises: 0702_chunks_missing_embed_index
 Create Date: 2026-11-30
 """
 
@@ -13,8 +13,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0702_corpus_chunk_embed_model"
-down_revision: str | Sequence[str] | None = "0701_app_menu_sections"
+revision: str = "0703_corpus_chunk_embed_model"
+down_revision: str | Sequence[str] | None = "0702_chunks_missing_embed_index"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
