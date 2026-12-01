@@ -266,7 +266,7 @@ def serving_model_key() -> str:
 
 
 def fingerprint_vector_key() -> str | None:
-    return None if _endpoint_config() is not None else vector_model_key()
+    return None if search_endpoint() is not None else vector_model_key()
 
 
 def vector_model_key() -> str | None:

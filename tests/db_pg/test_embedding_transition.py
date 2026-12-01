@@ -607,6 +607,7 @@ def test_an_endpoint_fills_beside_the_builtin_vectors_then_takes_over_and_rolls_
     world, embedding_endpoint, builtin_extra, monkeypatch
 ):
     from src.ingest import embedding_backfill
+    from src.knowledge_packaging import corpus_fingerprint
 
     served, settings = embedding_endpoint
     served["dims"] = settings[("embeddings", "dimensions")] = 1024
@@ -634,9 +635,11 @@ def test_an_endpoint_fills_beside_the_builtin_vectors_then_takes_over_and_rolls_
         assert conn.execute(sa.text("SELECT chunk_id, model FROM corpus_chunk_vectors")).all() == [("ck1", key)]
 
     _chunk(world, "ck4", None)
+    held_package = corpus_fingerprint("c1")
     switched = embedding_backfill.backfill_missing_embeddings()
     assert (switched["embedded"], switched["rest_seconds"]) == (1, embedding_backfill.CATCH_UP_SECONDS)
     assert state.search() == key
+    assert corpus_fingerprint("c1") != held_package
     assert _vectors(chunks, ["ck1", "ck2"]) == {"ck1": "endpoint", "ck2": "endpoint"}
     asked = len(served["requests"])
     emb.embed_query("q")
