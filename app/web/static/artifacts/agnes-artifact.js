@@ -55,6 +55,8 @@
   var progressUrl = "/p/" + encodeURIComponent(share) + "/fetch-progress";
   var preparedUrl = "/p/" + encodeURIComponent(share) + "/prepared";
   var preparedShown = null;
+  var preparedRows = Object.create(null);
+  var preparedEpoch = -1;
   var preparedGate = null;
   var preparedOpen = null;
   var lastRefreshMs = null;
@@ -447,7 +449,16 @@
       var snapshots = body && body.snapshots && typeof body.snapshots === "object" ? body.snapshots : {};
       var names = Object.keys(snapshots);
       if (!body || !body.prepared_at || !names.length) { return false; }
-      seedEntries({ snapshots: snapshots, refused: {}, omitted: [] });
+      var kept = 0;
+      for (var i = 0; i < names.length; i++) {
+        var entry = snapshots[names[i]];
+        if (entry && typeof entry === "object" && Array.isArray(entry.rows) && Array.isArray(entry.columns)) {
+          preparedRows[names[i]] = entry;
+          kept += 1;
+        }
+      }
+      if (!kept) { return false; }
+      preparedEpoch = disclosureEpoch;
       preparedShown = { at: body.prepared_at, names: names };
       return true;
     }, function () { return false; });
@@ -781,6 +792,13 @@
     cache = {};
     cacheGeneration += 1;
     releaseSeeds();
+    preparedRows = Object.create(null);
+  }
+
+  function preparedRead(name) {
+    if (disconnected || preparedEpoch !== disclosureEpoch) { return null; }
+    if (!Object.prototype.hasOwnProperty.call(preparedRows, name)) { return null; }
+    return { promise: Promise.resolve(copyBody(preparedRows[name])), at: Date.now() };
   }
 
   function seedFromRefresh(body) {
@@ -867,6 +885,8 @@
     if (seed && delivering) { delivering[name] = seed; }
     if (seed && pass) { pass.delivered[name] = seed; }
     if (seed) { return seedRead(seed, name); }
+    var prepared = preparedRead(name);
+    if (prepared) { return prepared; }
     if (pass && pass.progressive && !disconnected) {
       var kept = Object.prototype.hasOwnProperty.call(cache, name) && cache[name] ? { body: cache[name], at: fetchedAt[name] || 0 } : null;
       if (kept && !(kept.body.verification && seedLapsed(kept))) {
