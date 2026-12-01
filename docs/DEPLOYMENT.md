@@ -167,6 +167,69 @@ match (`ALTER SYSTEM SET max_connections = ...; SELECT pg_reload_conf();` —
 reload) — the module's constant is a safe default for the common case, not a
 hard ceiling.
 
+### Sizing by document volume
+
+What a VM needs when Collections and the knowledge graph hold many documents.
+The container and Postgres limits follow from the VM (*Sizing from the VM*), so
+the choice left to the operator is the machine type and the data disk.
+
+| Documents | Database | Source files | Data disk | Machine type (vCPU / GiB) | Basis |
+|---|---|---|---|---|---|
+| 10k | 6 GB | 1 GB | 50 GB | `e2-standard-8` (8 / 32) | extrapolated |
+| 100k | 60 GB | 12 GB | 250 GB | `e2-highmem-8` (8 / 64) | extrapolated |
+| 500k | 290 GB | 60 GB | 1 TB | `n2d-highmem-16` (16 / 128) | extrapolated, near the measured volume |
+| 1M | 580 GB | 120 GB | 2 TB | `n2d-highmem-32` (32 / 256) | extrapolated |
+
+The database column assumes every document is searchable and has facts in the
+graph. The data disk leaves room for local backups, for the second copy of the
+database that the weekly full-restore check creates, and for a rebuild of the
+largest table; a longer backup retention needs more.
+
+**What was measured.** One instance on 2026-12-01: about 370,000 files, 19
+million chunks, 30,000 files with graph facts and 1.3 million claims, a 146 GB
+database on 32 vCPU / 251 GiB. Sizes are decimal GB.
+
+| Per 100,000 documents | Value |
+|---|---|
+| `corpus_chunks` with its indexes (about 51 chunks per file, 6.3 KB per chunk) | 32 GB |
+| `corpus_files` with its indexes | 0.4 GB |
+| Graph tables, per 100,000 files with facts (4.9 KB per claim, 42 claims per file) | 21 GB |
+| Everything else (run history, jobs, audit log) | about 5 GB |
+| Source files on the data disk | about 12 GB |
+| Extraction tokens, per 100,000 documents read | 1.14 billion in, 0.1 billion out |
+
+Most chunks on that instance had no embedding when last counted. A full set adds about 1.5 KB per
+chunk for a 384-dimension model and 4 KB for a 1,024-dimension one, plus a
+vector index where pgvector is used (computed, not measured). The search index
+mirror (`search_index_mirror`) is not in these sizes; its own disk guard
+estimates about 14 KiB per Collection chunk.
+
+**Load on the measured VM.** Over 14 days the CPU was busy 19 % at the 95th
+percentile and memory use peaked at 24 %, with `shared_buffers` at 12 GB.
+During nine days of fact extraction the `extraction-worker` containers
+together used 1.8 CPU cores at the 95th percentile and
+the largest worker 3 GiB of memory: extraction waits for the model, so adding
+CPU does not speed it up. Its knobs are in *Sizing an extraction instance*.
+
+**Graph reads** at 1.3 million claims, over 30 days, p50 / p95: `graph.edges`
+1.8 s / 14 s, `graph.search` 0.6 s / 3.5 s, `graph.neighbors` 0.2 s / 1.3 s,
+`graph.claims` 0.1 s / 0.4 s. Listing edges is the read that comes closest to
+its statement timeout as a graph grows.
+
+Not measured: WAL written by extraction, the batch transport against the
+synchronous one, `graph.aggregate` latency, and any second volume.
+
+**Check an instance against these numbers.** The script reads sizes, token
+counts and read latencies, changes nothing, and marks a value more than 1.5
+times the documented one as `OVER`. Below 10,000 files fixed overhead dominates
+and it does not compare. File and chunk counts are Postgres estimates, so after
+a bulk import run `ANALYZE corpus_files, corpus_chunks` first.
+
+```bash
+docker compose exec -T app cat /app/scripts/ops/graph_sizing_check.sql \
+  | docker compose exec -T postgres psql -U agnes -d agnes
+```
+
 ### Pinning the proxy and Postgres images
 
 The reverse proxy runs `caddy:2-alpine` and every Postgres side-car (the
@@ -2417,10 +2480,15 @@ backend apart from spending each one-shot ticket. A role-split deployment
 therefore routes the reader host's `/p/*/presence/*` paths (ticket,
 visibility, choice page and socket) to the gateway, the same way the main site
 pins chat and notifications: both `Caddyfile` and
-`deploy/caddy/Caddyfile.mtier` carry an `@presence` matcher in their reader-host
-block. Readers only see each other when their sockets sit in the same process,
+`deploy/caddy/Caddyfile.mtier` carry an `@reader_gateway` matcher in their
+reader-host block. Readers only see each other when their sockets sit in the same process,
 so the gateway that serves them runs one uvicorn worker. A restart closes every
 cursor socket with `1012` and the readers' pages reconnect on their own.
+
+The same matcher pins `/p/*/data/refresh` and `/p/*/data/refresh/*` to the
+gateway: a per-reader refresh started with `?progressive=1` is tracked in the
+memory of the process that accepted it, and the page polls that process for
+each finished entry. A restart loses the run and the page starts a new one.
 
 ### Chat LLM credential failures (runbook)
 

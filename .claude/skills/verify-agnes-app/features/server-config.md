@@ -9,6 +9,7 @@ history with who made it.
 - `config-save-live` saves a setting whose effect is `live`.
 - `config-history` lists the change with the before and after value.
 - `config-export` exports the overlay as YAML.
+- `config-cleanup` refuses unknown keys and lets an admin remove leftovers from the overlay.
 - `config-search` finds settings without changing configuration, including queries in non-Latin scripts.
 
 ## How to get to it (user POV)
@@ -51,6 +52,16 @@ Preconditions:
   text and screenshots of no matches, cleared search and a successful result
   at desktop width, 768 px and in dark theme. Export and history must be
   unchanged after these search-only actions.
+
+- **Clean up saved settings.** Seed the disposable overlay with
+  `features: {verify_leftover: true}`, `voice: {outbound: {verify_typo: 1}}`
+  and `corporate_memory_v2: {auto_audience_hints: [verify-invalid]}`.
+  On the Instance settings overview, open **Review stored settings**.
+  Stage **Remove** for each path, then use **Review and save**. Reload the
+  page and read `GET /api/admin/server-config/overlay` again. The paths
+  should be gone from `stored_issues` and from the overlay file.
+  POST a new `chat.verify_typo` or `voice.outbound.verify_typo`. Both
+  should answer 422 with the path, and the saved overlay should be unchanged.
 
 ## Gotchas
 

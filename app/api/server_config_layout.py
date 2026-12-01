@@ -1982,6 +1982,16 @@ FIELDS: dict[str, _Field] = {
         "A larger result is refused. Results are parsed in server memory on every read, so raise it only "
         "as far as reports need.",
     },
+    "artifacts.limits.publish_row_check_s": {
+        "label": "Row check time at publish",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "How long publishing a report with shared data may spend running its new or changed queries "
+        "once, 1 to 20 seconds, so the publish answers within the CLI and MCP timeouts. A query over its row cap stops the publish; one the check cannot finish in "
+        "time is published with a warning.",
+    },
     "artifacts.limits.max_filtered_cache_bytes_per_artifact": {
         "label": "Filtered result cache per report",
         "area": "server",
@@ -4893,7 +4903,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Databricks",
         "tier": "advanced",
         "unit": "seconds",
-        "help": "How long a saved Databricks query may run before it is cancelled and marked failed. 0 turns it off.",
+        "help": "How long a saved Databricks query may run before it is cancelled and marked failed. Must be above 0. Default 900 seconds.",
     },
     "data_source.databricks.max_bytes_per_remote_query": {
         "label": "Remote query result cap",
@@ -5490,18 +5500,6 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "A person asks the chat to share an artifact with people or groups, and in their own live chat it "
         "is shared at once with an Undo. Sharing with everyone still asks. Off by default.",
-        "control": "toggle",
-    },
-    "features.chat_passthrough_read_only_autoallow": {
-        "label": "Read-only connected tools run without asking",
-        "area": "ai",
-        "group": "Agents",
-        "tier": "advanced",
-        "help": "A connected-service tool that an admin marked read-only (Admin > MCP sources > a source > "
-        "Registered tools for this source, Mark read-only) runs without an "
-        "approval card, also in runs nobody watches. Tools marked read-only only by their own server still ask. "
-        "Has no effect on the legacy DuckDB app-state backend, which does not store the admin's mark. "
-        "Off by default.",
         "control": "toggle",
     },
     "features.agent_opens_ready": {
@@ -7054,6 +7052,16 @@ FIELDS: dict[str, _Field] = {
         "instead of its owner's.",
         "control": "toggle",
     },
+    "features.data_app_screenshots": {
+        "label": "App screenshots",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "help": "After each new deployment reaches running, the server takes an app screenshot of the app's first "
+        "screen and shows it on the app's card, unless the author uploaded a cover. Off takes no new app "
+        "screenshots and cards show only author covers.",
+        "control": "toggle",
+    },
     "features.service_accounts_v2": {
         "label": "Service accounts for automations",
         "area": "access",
@@ -7528,6 +7536,14 @@ FIELDS: dict[str, _Field] = {
         "unit": "KB",
         "display_scale": 1024,
         "help": "Longer queries are refused, because checking them costs too much time and memory.",
+    },
+    "query.max_rows": {
+        "label": "Max rows per query answer",
+        "area": "costs",
+        "group": "Query limits",
+        "tier": "advanced",
+        "unit": "rows",
+        "help": "A query answer returns up to this many rows. Larger request limits are clamped to this ceiling.",
     },
     "query.max_result_bytes": {
         "label": "Max query answer size",

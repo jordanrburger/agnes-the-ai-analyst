@@ -193,6 +193,17 @@ redeploys the app, and only works on a Postgres-backed Agnes instance. Bring
 this up only if the user asks for per-viewer personalization; don't offer it
 unprompted.
 
+## 3c. Mark the first screen as ready
+
+After each new deployment the server opens the app and keeps an app screenshot
+of its first screen for the app's card. Mark that screen as drawn, so the app
+screenshot waits for the real content instead of a loading state: set
+`window.__agnesReady = true` once the first data has rendered (the
+`nodejs-dashboard` scaffold does this in `src/App.tsx`), or add
+`<meta name="agnes-ready">` to a page that is complete when served. In
+Streamlit, end the first screen with
+`st.markdown('<meta name="agnes-ready">', unsafe_allow_html=True)`.
+
 ## 4. Visual-quality bar, chat voice, jargon ban
 
 - Real React + Vite + Tailwind. Charting libraries come from npm
@@ -473,5 +484,5 @@ read `references/signals.md` before writing any of it.
 - `references/signals.md` — telling people what needs them: kinds in
   `agnes-config/views.json`, reporting open signals from a scheduled job,
   the optional read-only source action, and how people choose what they see.
-- `references/app-roles.md` — roles inside the app: Agnes passes the signed `X-Agnes-Viewer` header, the app maps
+- `references/app-roles.md` — roles inside the app: the server passes the signed `X-Agnes-Viewer` header, the app maps
   the viewer to its own roles and checks them on the server.

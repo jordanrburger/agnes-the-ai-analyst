@@ -140,8 +140,8 @@ def _line(note_id: str, before: State, now: State) -> str:
         return f"{note} was deleted by the user. {gone}"
     if status == SUGGESTED:
         return (
-            f"{note} was suggested for everyone by the user. It left their personal notes and waits for a "
-            "reviewer; do not say it is saved for them."
+            f"{note} was suggested for everyone by the user. It left their personal notes and is checked before "
+            "anyone gets it; do not say it is saved for them."
         )
     reads = f" It now reads: {_quoted(now[2])}" if now[1] != before[1] else ""
     if status == PENDING:

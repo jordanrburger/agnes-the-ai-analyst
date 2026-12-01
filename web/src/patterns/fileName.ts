@@ -1,7 +1,7 @@
+import storedFileName from '../../../src/stored_file_name.json'
 import { shortDate, toDate, type MomentInput } from './moment'
 
-const STORED_NAME =
-  /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{32})(?:-(\d{8})-\d{6}(?:-\d+)?)?(?:\.[a-z0-9]{1,8})?$/i
+const STORED_NAME = new RegExp(storedFileName.pattern, 'i')
 
 const STAMPED_NAME = /^(.+)-(\d{8})-\d{6}-\d+(\.[a-z0-9]{1,8})?$/i
 
@@ -51,5 +51,5 @@ export function readableFileName(
   }
   const stamp = match[1]
   const date = toDate(at) ?? (stamp ? stampDate(stamp) : null)
-  return date ? `${label} uploaded ${shortDate(date, now)}` : `${label} upload`
+  return date ? `${label} ${storedFileName.uploaded} ${shortDate(date, now)}` : `${label} upload`
 }

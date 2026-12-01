@@ -15,6 +15,7 @@ import {
   validateSearch,
 } from '../../features/artifacts-filters/state'
 import { termParams } from '../../patterns/listState'
+import { useValidatedSearch } from '../../useValidatedSearch'
 
 const routeSearch = (raw: Record<string, unknown>): FiltersSearch & { copies_q?: string } => ({
   ...validateSearch(raw),
@@ -28,7 +29,7 @@ export const Route = createFileRoute('/artifacts/')({
 
 function ArtifactsFiltersRoute() {
   const { api, bootstrap } = Route.useRouteContext()
-  const routed = Route.useSearch()
+  const routed = useValidatedSearch(Route)
   const isAdmin = bootstrap.user.is_admin
   const recentlyOpened = bootstrap.switches?.artifact_recently_opened === true
   const me = bootstrap.user.id ? String(bootstrap.user.id) : null

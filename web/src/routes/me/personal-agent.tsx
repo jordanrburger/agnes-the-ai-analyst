@@ -9,6 +9,7 @@ import { standingApi } from '../../features/personal-agent/standing'
 import { DetailPage } from '../../patterns'
 import { useFormSections, type FormValues } from '../../patterns/FormPage'
 import { toast } from '../../patterns/toast'
+import { useValidatedSearch } from '../../useValidatedSearch'
 
 export const Route = createFileRoute('/me/personal-agent')({
   validateSearch: (raw: Record<string, unknown>): { digest?: string; from?: string } => ({
@@ -23,7 +24,7 @@ function PersonalAgentRoute() {
   const api = useMemo(() => personalAgentApi(client), [client])
   const standing = useMemo(() => standingApi(client), [client])
   const queryClient = useQueryClient()
-  const { digest: digestId, from } = Route.useSearch()
+  const { digest: digestId, from } = useValidatedSearch(Route)
   const form = useFormSections()
   const status = useQuery({ queryKey: agentKeys.status, queryFn: api.status })
   const settings = useQuery({ queryKey: agentKeys.settings, queryFn: api.settings })

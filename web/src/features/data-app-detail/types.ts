@@ -184,6 +184,7 @@ export interface AgentRef {
 export interface AgentAccess {
   enabled: boolean
   allowed_agents?: AgentRef[] | null
+  append_agents?: AgentRef[]
   status: AgentAccessStatus
   problems: AgentAccessProblem[]
   synced_at: string | null

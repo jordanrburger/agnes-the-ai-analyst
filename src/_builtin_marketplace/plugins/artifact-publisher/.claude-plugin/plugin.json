@@ -1,5 +1,5 @@
 {
   "name": "artifact-publisher",
   "description": "Publish HTML/Markdown Artifacts, multi-page documents and thematic Spaces to Agnes — stable reader links, HTML Pages with Markdown companions, breadcrumbs, optional navigation headers, cards/compact/list homepages, atomic curation, versions, sharing, comments, live data and explicit agent content editing grants, plus changing text, a sentence or a number in an existing artifact without touching its look. Use for reports, diagrams, dashboards, charts, maps, data tables, visual Pages, space organization, bounded reading and artifact-collaboration.",
-  "version": "1.15.5"
+  "version": "1.17.0"
 }

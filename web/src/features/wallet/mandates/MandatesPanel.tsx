@@ -142,7 +142,7 @@ export function MandatesPanel({
     mandate: search.mandate,
     q: search.q,
   }
-  const { term, setTerm } = useUrlSearchTerm()
+  const { term, setTerm } = useUrlSearchTerm('q', { search })
   const mandates = useInfiniteQuery({
     queryKey: mandatesKeys.list(query),
     queryFn: ({ pageParam }) => client.list(query, pageParam),

@@ -1,7 +1,33 @@
-import type { ReactNode } from 'react'
+import { ButtonInline } from '@keboola/design'
+import { ChevronDown, ChevronRight } from '@keboola/design/icons'
+import { type ReactNode, useState } from 'react'
 import { AgentAvatar, type AgentAvatarState } from './AgentAvatar'
 import { AppLink } from './AppLink'
 import './ChatCards.css'
+
+export function ChatFold({ summary, children }: { summary: ReactNode; children: ReactNode }) {
+  const [open, setOpen] = useState(false)
+  const Chevron = open ? ChevronDown : ChevronRight
+  return (
+    <div className="tw:flex tw:flex-col tw:gap-2" data-chat-fold>
+      <div className="tw:flex tw:justify-center">
+        <ButtonInline
+          color="muted"
+          variant="link-reverse"
+          className="chat-fold__toggle"
+          aria-expanded={open}
+          onClick={() => setOpen(!open)}
+        >
+          <span className="chat-fold__summary">
+            {summary}
+            <Chevron aria-hidden className="tw:size-4" />
+          </span>
+        </ButtonInline>
+      </div>
+      {open && children}
+    </div>
+  )
+}
 
 export function ChatCard({
   label,

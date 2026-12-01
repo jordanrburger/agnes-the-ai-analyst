@@ -9,6 +9,7 @@ from argon2 import PasswordHasher
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 from pydantic import BaseModel
 
+from app.api._display_name import DISPLAY_NAME_MAX_LEN, require_visible_display_name
 from app.auth.access import is_user_admin
 from app.auth.dependencies import _get_db, get_current_user
 from app.auth.group_sources import group_labels
@@ -244,11 +245,18 @@ async def bootstrap(
         repo.update(id=user_id, password_hash=password_hash)
         _audit(user_id, "bootstrap_activated_seed")
     else:
+        name = body.name or _local
+        if len(name) > DISPLAY_NAME_MAX_LEN:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Display name cannot be longer than {DISPLAY_NAME_MAX_LEN} characters",
+            )
+        require_visible_display_name(name)
         user_id = str(uuid.uuid4())
         repo.create(
             id=user_id,
             email=normalized_email,
-            name=body.name or normalized_email.split("@")[0],
+            name=name,
             password_hash=password_hash,
         )
         _audit(user_id, "bootstrap_completed")

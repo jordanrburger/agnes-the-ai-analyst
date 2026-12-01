@@ -182,9 +182,9 @@ The configuration panel's sections:
 
 The builder's **Name** field takes up to 40 characters. Through the API or
 `agnes agent create` / `agnes agent update`, a name is one line of at most
-120 characters, without control characters, invisible formatting marks or
-invalid Unicode, and a description is at most 500 characters; a request that breaks either rule is
-refused and says which. A schedule's name follows the same rule for line
+120 characters with at least one visible character. Control characters, invisible
+formatting marks and invalid Unicode are refused. A description is at most
+500 characters. A schedule's name follows the same rule for line
 breaks, control characters and invalid Unicode. Accents and emoji remain valid
 in these names. Agent template names also reject invalid Unicode.
 The monthly token cap cannot be negative. A cap of 0 is a real cap: every run
@@ -365,8 +365,8 @@ again. Automatic result delivery stays inside Agnes.
 
 You see one saved result if delivery has to retry. Earlier progress updates
 remain separate. The saved message replaces its temporary result card once it
-loads; **Show in chat** finds that message, and **Copy answer** and **Save as
-artifact** act on the result itself. Reloading keeps the saved result and its
+loads; **Show in chat** finds that message, and **Copy** and **Run details**
+in its **⋯** menu act on the result itself. Reloading keeps the saved result and its
 link to the run. If posting is delayed, the completed run
 still keeps its answer in **Run details**. A posting problem does not repeat
 the check.
@@ -692,36 +692,23 @@ or `--each-person <connection>`.
 ## The simple agents list
 
 Where your administrator has switched on the simple agents list, the list on
-[Agents](/agents) starts with Agnes, on her own above the others with a star
+[Agents](/agents) starts with {{ brand }}, on her own above the others with a star
 on her picture, because she is your default agent. Opening her shows your one lasting
 conversation with her in the middle of the page; it stays there and never
 shows among **Chats**. Below her are your other agents in one list, ordered by
 the newest message from you or another agent, its opening message, or the
 newest finished run: an agent that just received work, such as a handoff, or
-that Agnes just created for you, moves up under Agnes.
+that {{ brand }} just created for you, moves up under {{ brand }}.
 Changing an agent's settings doesn't move it. Each row shows the agent's
 picture, name and a one-line preview of its last message. A dot and a bold
 name mean it posted something you haven't read yet, including the greeting of
-an agent Agnes created for you; opening the agent clears it. A separate mark shows when it needs you: a question, a failed run or one
+an agent {{ brand }} created for you; opening the agent clears it. A separate mark shows when it needs you: a question, a failed run or one
 running too long. The **⋯** menu, or a right-click on the row, has **Mark as
 unread** (**Mark as read** while it is unread) and, on your own agents,
 **Rename** and **Delete**. **+** asks for a name, and Enter creates the agent
 and opens its chat; with no name it gets one. The magnifier next to **+**
 opens a search box. The list shows no hint about **Admin → Agents** to
 admins.
-
-In this list, agents other people shared with you show only once you add
-them or write to them directly (in chat or a Slack or Teams DM), so it holds your own agents and the shared ones you
-use. **Shared
-with you** at the bottom of the list says how many agents are shared with you
-and how many of them are in your list; it opens all of them, each with
-**Add** or **Remove**. Click an agent's name there to open it without adding
-it. A shared agent in your list has **Remove from your list** in its **⋯**
-menu, and a shared agent you opened from a link has **Add to your list** in
-the menu at the top of its page. Removing an agent from your list changes
-only your list: the agent stays shared with you, its link still works and you
-can still reach it in chat, Slack or the CLI; writing to it again does not
-bring it back, only **Add** does.
 
 ## The agent panel
 

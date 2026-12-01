@@ -49,13 +49,5 @@ export function agentPageMenu(agent: AgentIndexRow, actions: AgentMenuActions): 
     ...(owner && named && agent.deletable
       ? [{ label: 'Delete…', danger: true, onSelect: actions.remove }]
       : []),
-    ...(actions.listing && isRecipient(agent)
-      ? [
-          {
-            label: agent.listed === false ? 'Add to your list' : 'Remove from your list',
-            onSelect: actions.listing,
-          },
-        ]
-      : []),
   ]
 }

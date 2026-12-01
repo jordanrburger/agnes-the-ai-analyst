@@ -11,6 +11,7 @@ import {
   validateSearch as classicValidateSearch,
 } from '../../features/library-classic/state'
 import { pluginsDestinationOn } from '../../features/library-classic/switch'
+import { useValidatedSearch } from '../../useValidatedSearch'
 
 type RouteSearch = Record<string, string | 1 | undefined>
 
@@ -51,7 +52,7 @@ function DataPackagesRoute() {
 
 function usePluginsEraDestination(): DestinationView {
   const { api, bootstrap } = Route.useRouteContext()
-  const raw = Route.useSearch()
+  const raw = useValidatedSearch(Route)
   const search = useMemo(() => validateSearch(raw), [raw])
   const navigate = Route.useNavigate()
   const library = useLibraryPage({
@@ -74,7 +75,7 @@ function usePluginsEraDestination(): DestinationView {
 
 function useClassicDestination(): DestinationView {
   const { api, bootstrap } = Route.useRouteContext()
-  const raw = Route.useSearch()
+  const raw = useValidatedSearch(Route)
   const search = useMemo(() => classicValidateSearch(raw), [raw])
   const navigate = Route.useNavigate()
   const library = useClassicLibraryPage({

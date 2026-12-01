@@ -31,3 +31,15 @@ export function newDecisionPath(supersedes?: string): string {
   const path = `${DECISIONS_PATH}/new`
   return supersedes ? `${path}?supersedes=${encodeURIComponent(supersedes)}` : path
 }
+
+export const AGREED_SUFFIX = ', by agreement'
+
+export const deciderLabel = (
+  row: Pick<Decision, 'decided_by_user_id' | 'decided_by_name'>,
+  viewerId: string | null,
+): string =>
+  viewerId !== null &&
+  row.decided_by_user_id === viewerId &&
+  !row.decided_by_name.endsWith(AGREED_SUFFIX)
+    ? 'You'
+    : row.decided_by_name

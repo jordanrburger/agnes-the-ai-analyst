@@ -1058,10 +1058,18 @@ def _context_skill(agent_row: dict, *, advertise_memory_write: bool = True) -> s
             "```\n"
         )
         if organization_capture_available():
+            from app.chat.user_memory import brain_decides_alone
+
             lines.append(
                 "For a company-wide fact the user stated (a business rule, a definition), "
-                'add `"scope": "organization"`: it is queued for a reviewer, never saved directly, '
-                "so tell the user it is queued for review.\n"
+                'add `"scope": "organization"`: '
+                + (
+                    "it is checked within a few minutes and either added to the Brain for everyone or turned down, with "
+                    "nothing for the user to approve; if it disagrees with what the Brain says now, people are asked "
+                    "to pick first. Tell the user that, never that it is already saved.\n"
+                    if brain_decides_alone()
+                    else "it is queued for a reviewer, never saved directly, so tell the user it is queued for review.\n"
+                )
             )
     return "".join(lines)
 

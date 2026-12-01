@@ -1527,6 +1527,7 @@ def context(request: Request) -> Response:
                 "/p/{share_id}/data",
                 "/p/{share_id}/data/{name}",
                 "/p/{share_id}/data/refresh",
+                "/p/{share_id}/data/refresh/{run_id}",
                 "/p/{share_id}/data/auto-refresh",
                 "/p/{share_id}/data/jobs/{job_id}",
                 "/p/{share_id}/data/token",
@@ -2182,7 +2183,7 @@ def _menu_tail(
                     else:
                         edit_url = manage_url + "?" + urlencode({"edit": "1", "page": str(page["id"])})
                     edit_label = (
-                        f"Edit with {get_instance_brand_short() or 'Agnes'}" if entry.route == "agnes" else "Edit"
+                        f"Edit with {get_instance_brand_short()}" if entry.route == "agnes" else "Edit"
                     )
     context_query = pages.space_context_query(space_parent) if space_parent else {}
     nearby_url = _nearby_url(ctx, page, context_query) if "nearby" not in hidden else None
@@ -6208,9 +6209,19 @@ def _viewer_refresh_answer(request: Request, ctx: DataContext, live: Any, answer
         return _encoded_object([*empty, ("refused", [_compact(refused)]), ("omitted", [b"[]"])])
     if _runs_with_own_sign_in(live.manifest(ctx.artifact)):
         live.require_person_session(ctx.artifact, ctx.user, request)
+    served, refused = _served_split(ctx, live, None)
+    kept = {name: entry for name, entry in raw.items() if name not in refused}
+    return _bounded_seed(live, meta, served, refused, kept)
+
+
+def _without_rows(entry: Any) -> Any:
+    return {key: value for key, value in entry.items() if key != "rows"} if isinstance(entry, dict) else entry
+
+
+def _served_split(ctx: DataContext, live: Any, names: list[str] | None) -> tuple[dict[str, dict], dict[str, dict]]:
     served: dict[str, dict] = {}
-    refused = {}
-    for name, snapshot in live.viewer_snapshots(ctx.artifact, viewer=ctx.user).items():
+    refused: dict[str, dict] = {}
+    for name, snapshot in live.viewer_snapshots(ctx.artifact, viewer=ctx.user, names=names).items():
         entry = _served_snapshot(ctx, name, snapshot)
         capped = row_cap.refused_snapshot(entry)
         if entry is None:
@@ -6219,24 +6230,90 @@ def _viewer_refresh_answer(request: Request, ctx: DataContext, live: Any, answer
             refused[name] = _refusal(capped)
         else:
             served[name] = entry
-    results = _encoded_object(
-        [(name, _encoded_entry(entry, None) or []) for name, entry in raw.items() if name not in refused]
-    )
-    head = [*meta, ("results", results)]
+    return served, refused
+
+
+def _row_pieces(rows: list) -> list[bytes]:
+    pieces: list[bytes] = []
+    start, step = 0, 1
+    while start < len(rows):
+        chunk = _compact(rows[start : start + step])[1:-1]
+        pieces.append(b"," + chunk if start else chunk)
+        start += step
+        step = max(1, min(_ENCODE_CHUNK_ROWS, step * _ENCODE_CHUNK_BYTES // max(len(chunk), 1)))
+    return pieces
+
+
+def _around_rows(entry: dict, rows: list[bytes]) -> list[bytes]:
+    head = _compact({key: value for key, value in entry.items() if key != "rows"})
+    return [head[:-1] + (b',"rows":[' if len(head) > 2 else b'"rows":['), *rows, b"]}"]
+
+
+class _Results:
+    def __init__(self, results: dict[str, Any] | None) -> None:
+        self.entries = results or {}
+        self.rows = {
+            name: _row_pieces(entry["rows"])
+            for name, entry in self.entries.items()
+            if isinstance(entry, dict) and isinstance(entry.get("rows"), list)
+        }
+        self.full = {
+            name: _around_rows(entry, self.rows[name]) if name in self.rows else (_encoded_entry(entry, None) or [])
+            for name, entry in self.entries.items()
+        }
+        self.stub = {
+            name: [_compact(_without_rows(entry))] if name in self.rows else self.full[name]
+            for name, entry in self.entries.items()
+        }
+
+    def saving(self, name: str) -> int:
+        if name not in self.entries:
+            return 0
+        return _wire_size(self.full[name]) - _wire_size(self.stub[name])
+
+    def same_rows(self, name: str, snapshot: dict) -> bool:
+        return name in self.rows and snapshot.get("rows") == self.entries[name]["rows"]
+
+    def member(self, seeded: set[str]) -> tuple[str, list[bytes]]:
+        members = [(name, self.stub[name] if name in seeded else self.full[name]) for name in self.entries]
+        return ("results", _encoded_object(members))
+
+
+def _bounded_seed(
+    live: Any,
+    head: list[tuple[str, list[bytes]]],
+    served: dict[str, dict],
+    refused: dict[str, dict],
+    results: dict[str, Any] | None = None,
+) -> list[bytes]:
+    encoded = _Results(results)
+    full = [*head, encoded.member(set())] if results is not None else head
     tail = [("refused", [_compact(refused)])]
-    reserved = _encoded_object([*head, ("snapshots", [b"{}"]), *tail, ("omitted", [_compact(sorted(served))])])
+    reserved = _encoded_object([*full, ("snapshots", [b"{}"]), *tail, ("omitted", [_compact(sorted(served))])])
     room = int(live.limits.get("max_result_bytes") or 0) - _wire_size(reserved)
     snapshots: list[bytes] = []
+    seeded: set[str] = set()
     omitted: list[str] = []
     for name in sorted(served, key=lambda n: (served[n].get("row_count") or 0, n)):
         key = (b"," if snapshots else b"") + _compact(name) + b":"
-        pieces = _encoded_entry(served[name], room - len(key)) if room > len(key) else None
+        saving = encoded.saving(name)
+        pieces: list[bytes] | None
+        if encoded.same_rows(name, served[name]):
+            pieces = _around_rows(served[name], encoded.rows[name])
+            if len(key) + _wire_size(pieces) - saving > room:
+                pieces = None
+        else:
+            budget = room + saving - len(key)
+            pieces = _encoded_entry(served[name], budget) if budget > 0 else None
         if pieces is None:
             omitted.append(name)
             continue
-        room -= len(key) + _wire_size(pieces)
+        room -= len(key) + _wire_size(pieces) - saving
         snapshots += [key, *pieces]
+        seeded.add(name)
     omitted.sort()
+    if results is not None:
+        head = [*head, encoded.member(seeded)]
     members = [*head, ("snapshots", [b"{", *snapshots, b"}"]), *tail, ("omitted", [_compact(omitted)])]
     return _encoded_object(members)
 
@@ -6262,15 +6339,18 @@ def _data_body(pieces: list[bytes]) -> Response:
 
 
 @router.post("/p/{share_id}/data/refresh", dependencies=[Depends(_require_host_scope)])
-def data_refresh(request: Request, ctx: DataContext = _DATA, live=_LIVE) -> Response:
+def data_refresh(request: Request, progressive: bool = False, ctx: DataContext = _DATA, live=_LIVE) -> Response:
     """Ask for fresh data, in whichever way this artifact's mode allows.
 
     ``shared`` never runs the queries on the request thread: it enqueues ONE
     deduplicated worker job under the backing account and answers ``202``
     with the job id, because ten readers pressing Refresh are one query run
     and a reader's browser is not a place to hold a 60-second query open.
-    ``viewer`` must run inline — the rows are that reader's own and nothing
-    else could produce them — and answers ``200``.
+    ``viewer`` runs as that reader — the rows are that reader's own and
+    nothing else could produce them. Inline it answers ``200`` with the rows;
+    with ``?progressive=1`` it answers ``202 {run_id, sequence,
+    poll_after_ms, lease_s}`` at once and the run continues in this process,
+    followed through ``GET /p/{share_id}/data/refresh/{run_id}``.
 
     Inside the cadence, neither is an error: the answer is the last result
     plus ``next_allowed_at``, because the caller is a panel rendering itself,
@@ -6289,6 +6369,21 @@ def data_refresh(request: Request, ctx: DataContext = _DATA, live=_LIVE) -> Resp
             raise hold_error(hold)
         if _runs_with_own_sign_in(live.manifest(ctx.artifact)):
             live.require_person_session(ctx.artifact, ctx.user, request)
+        if progressive:
+            from app.artifacts import viewer_refresh_runs
+
+            run = viewer_refresh_runs.start(ctx, live, request)
+            if run is not None:
+                return _data_json(
+                    {
+                        "run_id": run.id,
+                        "status": "running",
+                        "sequence": 0,
+                        "poll_after_ms": viewer_refresh_runs.POLL_AFTER_MS,
+                        "lease_s": viewer_refresh_runs.LEASE_S,
+                    },
+                    status_code=202,
+                )
         answer = live.refresh_viewer(ctx.artifact, viewer=ctx.user)
         return _data_body(_viewer_refresh_answer(request, ctx, live, answer))
     from src.artifacts.live_data import shared_refresh_pending
@@ -6327,6 +6422,50 @@ def data_refresh(request: Request, ctx: DataContext = _DATA, live=_LIVE) -> Resp
         },
         status_code=202,
     )
+
+
+@router.get("/p/{share_id}/data/refresh/{run_id}", dependencies=[Depends(_require_host_scope)])
+def data_refresh_progress(
+    run_id: str,
+    request: Request,
+    after: int = Query(0, ge=0, le=1000000),
+    ctx: DataContext = _DATA,
+    live=_LIVE,
+) -> Response:
+    """How far this reader's progressive ``viewer`` refresh has got.
+
+    The run id only locates the run: it answers only to a token of the same
+    reader, artifact, rendered version, query set and session binding that
+    started it, and every call re-takes the checks a refresh takes. Each
+    call keeps the run alive; with no call for ``lease_s`` it schedules no
+    more queries. ``completed`` names the entries committed since
+    ``after``; ``snapshots``, ``refused`` and ``omitted`` describe those
+    entries exactly as the refresh answer does.
+    """
+    if (ctx.artifact.get("data_mode") or "none") != "viewer":
+        raise ArtifactError("refresh_run_unknown", 404, "no such refresh for this page")
+    return _data_body(_viewer_progress_answer(request, ctx, live, run_id, after))
+
+
+@read_once_per_request
+def _viewer_progress_answer(request: Request, ctx: DataContext, live: Any, run_id: str, after: int) -> list[bytes]:
+    from app.artifacts import viewer_refresh_runs
+
+    hold = _viewer_hold(ctx)
+    if hold:
+        from src.artifacts.code_review import hold_error
+
+        raise hold_error(hold)
+    live.require_person_session(ctx.artifact, ctx.user, request)
+    run = viewer_refresh_runs.find(run_id, ctx)
+    run.saw(ctx.claims)
+    run.touch()
+    progress = run.progress(after)
+    names = progress.pop("completed")
+    served, refused = _served_split(ctx, live, names) if names else ({}, {})
+    head = [(key, [_compact(value)]) for key, value in progress.items()]
+    head += [("completed", [_compact(names)]), ("poll_after_ms", [_compact(viewer_refresh_runs.POLL_AFTER_MS)])]
+    return _bounded_seed(live, head, served, refused)
 
 
 @router.post("/p/{share_id}/data/auto-refresh", dependencies=[Depends(_require_host_scope)])

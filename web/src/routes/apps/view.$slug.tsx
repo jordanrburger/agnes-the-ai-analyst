@@ -87,7 +87,9 @@ import { sectionOf, sectionTabIds } from '../../features/app-menu/model'
 import { useAppMenu } from '../../features/app-menu/useAppMenu'
 import { pageSwitchItems } from '../../features/data-app-view/pageSwitcher'
 import { LeaveGuard } from '../../patterns/leaveGuard'
+import { brandNames } from '../../brand'
 import { useNarrow, type ComposerHandle } from '../../patterns'
+import { useValidatedSearch } from '../../useValidatedSearch'
 
 interface ViewSearch {
   tab?: string
@@ -133,9 +135,9 @@ function DataAppViewRoute() {
   const client = dataAppDetailApi(api)
   const on = bootstrap.switches?.data_app_viewer === true
   const agentAccessOn = bootstrap.switches?.agent_data_app_access === true
-  const search = Route.useSearch()
+  const search = useValidatedSearch(Route)
   const pinsOn = agentAccessOn
-  const brand = bootstrap.instance.brand_short || 'Agnes'
+  const brand = brandNames(bootstrap.instance).short
   const canChat = agentAccessOn && bootstrap.user.can_chat === true
   const [panel, setPanel] = useState<string | null>(null)
   const wakingSince = useRef<number | null>(null)

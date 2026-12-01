@@ -23,6 +23,7 @@ import {
 } from '../../../features/store-moderation/columns'
 import type { ShareRequestItem } from '../../../features/store-moderation/types'
 import { humanError } from '../../../api/errorMessages'
+import { useValidatedSearch } from '../../../useValidatedSearch'
 
 const SHARES_PARAM = 'shares_q'
 const REQUESTS_PARAM = 'requests_q'
@@ -79,9 +80,9 @@ function StoreModerationRoute() {
   const client = useMemo(() => storeModerationApi(api), [api])
   const queryClient = useQueryClient()
   const [writing, setWriting] = useState<readonly string[]>([])
-  const { shares_q: sharesQ, requests_q: requestsQ } = Route.useSearch()
-  const sharesSearch = useUrlSearchTerm(SHARES_PARAM)
-  const requestsSearch = useUrlSearchTerm(REQUESTS_PARAM)
+  const { shares_q: sharesQ, requests_q: requestsQ } = useValidatedSearch(Route)
+  const sharesSearch = useUrlSearchTerm(SHARES_PARAM, { search: { q: sharesQ } })
+  const requestsSearch = useUrlSearchTerm(REQUESTS_PARAM, { search: { q: requestsQ } })
   const beginWrite = (target: string) => setWriting((current) => [...current, target])
   const endWrite = (target: string) => setWriting((current) => without(current, target))
 

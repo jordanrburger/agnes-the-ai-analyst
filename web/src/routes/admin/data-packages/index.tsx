@@ -34,6 +34,7 @@ import {
   packageRowActions,
 } from '../../../features/data-packages-index/columns'
 import { pluralize } from '../../../patterns/pluralize'
+import { useValidatedSearch } from '../../../useValidatedSearch'
 
 const FACET_KEYS = ['shared', 'contents', 'tier', 'cat'] as const
 type FacetKey = (typeof FACET_KEYS)[number]
@@ -99,7 +100,7 @@ function DataPackagesIndexRoute() {
   const client = useMemo(() => overviewApi(api), [api])
   const q = useQuery({ queryKey: ['data-packages-overview'], queryFn: () => client.get() })
   const navigate = Route.useNavigate()
-  const search = Route.useSearch()
+  const search = useValidatedSearch(Route)
   const { group, order } = search
   const setDisplay = (next: DataPackagesSearch) =>
     void navigate({ resetScroll: false, search: (prev) => ({ ...prev, ...next }), replace: true })

@@ -712,6 +712,10 @@ _Avoid_: Drill-down, ad-hoc query, slicer
 A typed value, such as the From and To dates of a period or a list of accounts, that an Artifact author declares on a query of their own SQL, with a default and bounds, and a reader picks in the report. A list parameter holds several values as a set; an empty list means all only where the SQL guards for it. Each choice is a Filtered run of that query; the published numbers use the defaults, and the result stays unverified because the SQL is the author's.
 _Avoid_: Variable, prompt, input field
 
+**Click to filter**:
+A bar chart or table in an Artifact that sets a Reader parameter from the bar or row a reader clicks, so the report's other numbers follow; the clicked chart or table keeps its own bars or rows and marks the picked ones, and *Reset* returns to the published default. Each click is a Filtered run of the affected queries. In markup it is the `drill` attribute; in prose say "click to filter".
+_Avoid_: Drill-down, cross-filter, slicer
+
 **Execution scope**:
 Whether access policies or row filters narrowed what one run of a query could read for the person it ran as. It is recorded conservatively: an applied policy or row filter counts as scoped even if it removed no row, and it says nothing about restrictions applied upstream of Agnes. A Verified number computed under a narrowed scope covers only the rows that person may see.
 _Avoid_: Row scope, data slice
@@ -1014,6 +1018,10 @@ _Avoid_: Job permission, job scope, job role
 The record of how often an App was opened and by whom, shown as Usage on the App's page. An open is a signed-in person loading the App's page, counted at most once per person per 15 minutes; assets, background requests and a waking App's holding page are not opens. Who opened it is recorded only while Usage tracking is on, which the owner, a Collaborator or an Admin switches on per App, and only they see it. How many times it was opened, without names, is its Open count. Not Access analytics, which is the Artifact equivalent.
 _Avoid_: Telemetry, readership, views, hits, page views
 
+**App screenshot**:
+The image of an App's first screen that Agnes takes after a new deployment reaches running (at most three openings per deployed code) and shows on the App's card, unless its owner uploaded a cover image, which always wins. Agnes opens the App as a neutral visitor with no name, email or groups, and only for an App that reads data as its owner or a Service account. An app screenshot stops showing when the App changes owner or the identity it reads data as, or when new code is deployed (waking a sleeping App keeps it).
+_Avoid_: Thumbnail, preview image (alone), snapshot (that is a stored copy of data)
+
 **App criticality**:
 How much an App matters to the people who use it, 1 (most critical), 2 or 3 (the default). The owner or an Admin sets it in the App's settings. Autoscaling grows a more critical App sooner and lets it reach a larger size.
 _Avoid_: Priority, importance, tier, SLA
@@ -1109,6 +1117,10 @@ _Avoid_: Topic Page, Area, wiki page, article, Topic (a business concept in Brai
 **Source Note**:
 The small marker in the margin of a Brain Page next to a sentence. Clicking it opens a card with who said it and when; the words themselves show only to Domain Owners of the item's domain and admins, and the link to the conversation only to people who may open it.
 _Avoid_: Footnote, citation, Sources table
+
+**From the Brain line**:
+The line under a web chat answer that used a Brain Page: "From the Brain", the page's title as a link and, while the fact the answer used was taught or last changed in the last 30 days, "taught by" the person who last changed it and how long ago. One line per page, at most three. It shows only when the answer linked the page, cited a fact on it, or named it after opening it, never because the page was loaded at the start of the conversation.
+_Avoid_: citation, Brain badge, answer source
 
 **Suggested Change**:
 How an open Improvement Proposal on a sentence of a Brain Page is shown: beside the page, with the current and the suggested text and its checks, only to the people who may decide it (the item's Domain Owners and admins), who accept or reject it there. It is not page content for other readers, and it is the same proposal that waits on the Review page, not a second object. A person's comment on a sentence, or text they put forward with Suggest text, becomes one after the improvement agent and the checks have looked at it.

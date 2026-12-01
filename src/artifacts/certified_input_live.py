@@ -376,6 +376,7 @@ class Run:
     ttl_s: int
     enforcement_mode: str
     run_id: str = ""
+    watch: Any = None
 
     def entry(self, values: dict[str, Any], bound: Bound) -> dict[str, Any]:
         return {
@@ -410,7 +411,7 @@ def refresh(run: Run) -> dict[str, dict]:
         if workers <= 1:
             ran = [_refresh_one(run, query, plan.timing) for query, plan in zip(due, plans, strict=True)]
         else:
-            order = _order(plans)
+            order = _order(plans, workers if run.watch is not None else len(plans))
             started = [(due[index], plans[index].timing) for index in order]
             contexts = [contextvars.copy_context() for _ in due]
             with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="artifact-certified-input") as pool:
@@ -457,7 +458,7 @@ def _plan(artifact_id: Any, query: Any) -> Plan:
         return Plan()
 
 
-def _order(plans: list[Plan]) -> list[int]:
+def _order(plans: list[Plan], workers: int) -> list[int]:
     expected = [entry_timings.estimate(plan.timing) or plan.hint_s for plan in plans]
     ranked = sorted(range(len(plans)), key=lambda index: -expected[index])
     claimed: set[str] = set()
@@ -466,10 +467,40 @@ def _order(plans: list[Plan]) -> list[int]:
         plan = plans[index]
         replays[index] = plan.only_walks and bool(plan.walks) and plan.walks <= claimed
         claimed |= plan.walks
-    return sorted(ranked, key=replays.__getitem__)
+    leaders = [index for index in ranked if not replays[index]]
+    long_run = max(1, workers - 1)
+    mixed: list[int] = []
+    low, high = 0, len(leaders) - 1
+    while low <= high:
+        for _ in range(long_run):
+            if low > high:
+                break
+            mixed.append(leaders[low])
+            low += 1
+        if low <= high:
+            mixed.append(leaders[high])
+            high -= 1
+    return mixed + [index for index in ranked if replays[index]]
+
+
+STOPPED = "refresh_stopped"
 
 
 def _refresh_one(run: Run, query: Any, timing: str | None = None) -> dict:
+    entry = _refresh_entry(run, query, timing)
+    if run.watch is not None:
+        run.watch.committed(query.name)
+    return entry
+
+
+def _stopped(run: Run) -> dict:
+    return run.failed(
+        Failure(BUSY, STOPPED, "this refresh stopped before these numbers were fetched; refresh again"),
+        Bound("", ""),
+    )
+
+
+def _refresh_entry(run: Run, query: Any, timing: str | None = None) -> dict:
     live = run.live
     key = _key(run.artifact, run.manifest, run.viewer, query.name)
     lease = f"{LEASE_PREFIX}:{fetch_live._digest(key)[:32]}"
@@ -495,7 +526,18 @@ def _refresh_one(run: Run, query: Any, timing: str | None = None) -> dict:
         done = _cached_one(live, run.artifact, run.manifest, run.viewer, query)
         if done is not None and str(done.get("committed_at") or "") >= run.attempt:
             return done
+        if run.watch is not None and not run.watch.proceed():
+            return _stopped(run)
         entry, lines, seconds = _execute(run, query)
+        if entry.get("reason") == STOPPED:
+            return entry
+        if lines is None and run.watch is not None and not run.watch.proceed():
+            return entry
+        if run.watch is not None and not run.watch.holds():
+            return run.failed(
+                Failure(CHANGED, "access_changed", "your access changed while these numbers were fetched"),
+                Bound("", ""),
+            )
         committed = _commit(run, query, key, entry, lines)
         if (
             timing is not None
@@ -693,7 +735,14 @@ def _compute(
     before = live._read_versions(dependencies)
     started = time.monotonic()
     try:
-        fetched = query_inputs.fetch(state.definition, state.specs, state.values, viewer, query_inputs.RUN_ARTIFACT)
+        fetched = query_inputs.fetch(
+            state.definition,
+            state.specs,
+            state.values,
+            viewer,
+            query_inputs.RUN_ARTIFACT,
+            run.watch.proceed if run.watch is not None else None,
+        )
     except CertifiedQueryError as exc:
         return failure_of(exc, state)
     except Exception:
@@ -704,6 +753,8 @@ def _compute(
     seconds = time.monotonic() - started
     try:
         with live.viewer_query_slot(viewer), bq_references.collect_source_bases() as bases:
+            if run.watch is not None and not run.watch.proceed():
+                return Failure(BUSY, STOPPED, "this refresh stopped before these numbers were computed")
             sql_started = time.monotonic()
             result = live._run(query, viewer, http_request=run.http_request, sql=sql, inputs=fetched.relations)
             seconds += time.monotonic() - sql_started

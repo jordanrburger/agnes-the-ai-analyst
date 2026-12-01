@@ -63,7 +63,6 @@ import { canAddConnection } from '../../features/chat-connections/access'
 import { refreshAbout } from '../../features/agent-panel-compact/useSettingsSave'
 import { COMPACT_DOCK_QUERY } from '../../features/agent-panel-compact/model'
 import { AgentsList } from '../../features/agents-list/AgentsList'
-import { SharedAgentsDialog } from '../../features/agents-list/SharedAgentsDialog'
 import { SimpleAgentsList } from '../../features/agents-list/SimpleAgentsList'
 import { NewAgentDialog } from '../../features/agents-list/NewAgentDialog'
 import {
@@ -140,7 +139,10 @@ import { applyFacets } from '../../patterns/facets'
 import { matchesAllTerms } from '../../patterns/quickFilter'
 import { humanError } from '../../api/errorMessages'
 import { clearWhenChanged } from '../../patterns/listState'
+import { brandNames } from '../../brand'
 import { defaultAgentChatPath } from '../../features/chat-connections/returnParams'
+import { stringifySearch } from '../../searchParams'
+import { useValidatedSearch } from '../../useValidatedSearch'
 
 type AgentsSearch = {
   q?: string
@@ -252,7 +254,7 @@ function writeFlag(key: string) {
 
 function AgentsRoute() {
   const { api, bootstrap } = Route.useRouteContext()
-  const search = Route.useSearch()
+  const search = useValidatedSearch(Route)
   const navigate = Route.useNavigate()
   const router = useRouter()
   const drawerPushed = useRef(false)
@@ -275,7 +277,7 @@ function AgentsRoute() {
   const client = useMemo(() => agentsListApi(api), [api])
   const queryClient = useQueryClient()
   const connectionMarks = bootstrap.switches?.agent_chat_setup === true
-  const brand = bootstrap.instance.brand_short || bootstrap.instance.brand || 'Agnes'
+  const brand = brandNames(bootstrap.instance).short
   const userId = bootstrap.user.id ?? bootstrap.user.email ?? ''
   const landingHeld = useRef(false)
 
@@ -375,8 +377,6 @@ function AgentsRoute() {
   const { openLook, lookDialog } = useAgentLook(client, brand)
   const [sharingTemplate, setSharingTemplate] = useState<{ id: string; name: string } | null>(null)
   const [deleting, setDeleting] = useState<AgentIndexRow | null>(null)
-  const [sharedOpen, setSharedOpen] = useState(false)
-  const [listingError, setListingError] = useState<string | undefined>()
   const [picking, setPicking] = useState(false)
   const [picked, setPicked] = useState<string | null>(null)
   const [editingTemplate, setEditingTemplate] = useState<AgentTemplateDetail | null>(null)
@@ -493,19 +493,9 @@ function AgentsRoute() {
   const simpleRows = useMemo(
     () =>
       simpleList
-        ? simpleListOrder(
-            defaultAgent,
-            (agents ?? []).filter((a) => a.listed !== false),
-            latestActivity(activity, runActivity),
-            brand,
-          )
+        ? simpleListOrder(defaultAgent, agents ?? [], latestActivity(activity, runActivity), brand)
         : [],
     [simpleList, defaultAgent, agents, activity, runActivity, brand],
-  )
-  const listable = simpleList && Boolean(index.data?.listing_available)
-  const sharedAgents = useMemo(
-    () => (listable ? (agents ?? []).filter(isRecipient) : []),
-    [listable, agents],
   )
   const openable = useMemo(
     () => (agnesHere && defaultAgent && agents ? [defaultAgent, ...agents] : agents),
@@ -653,7 +643,7 @@ function AgentsRoute() {
 
   useEffect(() => {
     try {
-      const keep = new URLSearchParams(window.location.search)
+      const keep = { ...search }
       for (const key of [
         'open',
         'share',
@@ -663,10 +653,10 @@ function AgentsRoute() {
         'focus',
         'owner',
         'drawer',
-      ]) {
-        keep.delete(key)
+      ] as const) {
+        delete keep[key]
       }
-      sessionStorage.setItem('agnes.agents.listSearch', keep.toString())
+      sessionStorage.setItem('agnes.agents.listSearch', stringifySearch(keep).slice(1))
     } catch {
       return
     }
@@ -693,47 +683,6 @@ function AgentsRoute() {
     },
     onError: (e: Error) => toast('Could not delete the agent: ' + humanError(e), 'error'),
   })
-
-  const setListedIn = (agentId: string, listed: boolean) =>
-    queryClient.setQueryData(QUERY_KEY, (old: typeof index.data) =>
-      old
-        ? { ...old, agents: old.agents.map((a) => (a.id === agentId ? { ...a, listed } : a)) }
-        : old,
-    )
-  const listing = useMutation({
-    mutationFn: ({ agent, listed }: { agent: AgentIndexRow; listed: boolean }) =>
-      client.setListed(agent.id, listed),
-    onMutate: ({ agent, listed }) => {
-      setListingError(undefined)
-      setListedIn(agent.id, listed)
-    },
-    onSuccess: (_, { agent, listed }) => {
-      const name = agentDisplayName(agent, brand)
-      toast(
-        listed ? `Added “${name}” to your list.` : `Removed “${name}” from your list.`,
-        'success',
-        {
-          action: { label: 'Undo', onClick: () => toggleListed(agent, !listed) },
-        },
-      )
-    },
-    onError: (e: Error, { agent, listed }) => {
-      setListedIn(agent.id, !listed)
-      const message = 'Could not change your list: ' + humanError(e)
-      if (sharedOpen) setListingError(message)
-      else toast(message, 'error')
-    },
-    onSettled: () => void queryClient.invalidateQueries({ queryKey: QUERY_KEY }),
-  })
-  const toggleListed = (agent: AgentIndexRow, listed: boolean) => listing.mutate({ agent, listed })
-  const listingItems = (agent: AgentIndexRow): OverflowMenuItem[] =>
-    listable && isRecipient(agent)
-      ? [
-          agent.listed === false
-            ? { label: 'Add to your list', onSelect: () => toggleListed(agent, true) }
-            : { label: 'Remove from your list', onSelect: () => toggleListed(agent, false) },
-        ]
-      : []
 
   const duplicate = useMutation({
     mutationFn: (agent: AgentIndexRow) => client.duplicate(agent.id),
@@ -885,7 +834,6 @@ function AgentsRoute() {
       ...(own && agent.deletable
         ? [{ label: 'Delete…', danger: true, onSelect: () => openDelete(agent) }]
         : []),
-      ...listingItems(agent),
     ]
   }
 
@@ -942,7 +890,7 @@ function AgentsRoute() {
     if (agent.deletable && agent.ownership.kind === 'mine') {
       items.push({ label: 'Delete', danger: true, onSelect: () => openDelete(agent) })
     }
-    return [...items, ...listingItems(agent)]
+    return items
   }
 
   const scheduled = useMemo(() => new Set(schedulesByAgent.keys()), [schedulesByAgent])
@@ -1467,11 +1415,6 @@ function AgentsRoute() {
       onRename={(agent, name) => rename.mutate({ agent, name })}
       renamingId={renamingId}
       onRenameDone={() => setRenamingId(null)}
-      shared={{
-        total: sharedAgents.length,
-        listed: sharedAgents.filter((a) => a.listed !== false).length,
-      }}
-      onShared={() => setSharedOpen(true)}
     />
   ) : (
     <AgentsList
@@ -1692,11 +1635,6 @@ function AgentsRoute() {
         onDelete={
           openAgent.deletable && openAgent.ownership.kind === 'mine'
             ? () => openDelete(openAgent)
-            : undefined
-        }
-        onListing={
-          listable && isRecipient(openAgent)
-            ? () => toggleListed(openAgent, openAgent.listed === false)
             : undefined
         }
         onSchedulesChanged={() => {
@@ -1941,23 +1879,6 @@ function AgentsRoute() {
           restoreFocus()
         }}
         onConfirm={() => deleting && remove.mutate(deleting)}
-      />
-      <SharedAgentsDialog
-        key={sharedOpen ? 'open' : 'closed'}
-        open={sharedOpen}
-        brand={brand}
-        agents={sharedAgents}
-        error={listingError}
-        onToggle={toggleListed}
-        onOpen={(agent) => {
-          setSharedOpen(false)
-          setListingError(undefined)
-          openAgentById(agent.id)
-        }}
-        onDismiss={() => {
-          setSharedOpen(false)
-          setListingError(undefined)
-        }}
       />
       <NewAgentDialog
         open={naming}

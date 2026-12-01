@@ -15,6 +15,8 @@ anonymous or guest reader never gets one" each get their own test.
 from __future__ import annotations
 
 import json
+import threading
+import time
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
@@ -63,6 +65,8 @@ class FakeLive:
         self.cache = None
         self.limits: dict = {"max_result_bytes": 5242880}
         self.on_refresh = None
+        self.on_watch = None
+        self.viewer_results: dict | None = None
 
     def manifest_for(self, artifact: dict, *, viewer: dict | None = None) -> dict:
         return {
@@ -78,8 +82,11 @@ class FakeLive:
     def snapshot(self, artifact: dict, name: str, *, viewer: dict | None = None):
         return self.snapshots.get(name)
 
-    def viewer_snapshots(self, artifact: dict, *, viewer: dict) -> dict:
-        return dict(self.snapshots)
+    def viewer_snapshots(self, artifact: dict, *, viewer: dict, names=None) -> dict:
+        return {name: entry for name, entry in self.snapshots.items() if names is None or name in names}
+
+    def refuse_view_as_passthrough(self, artifact: dict, viewer) -> None:
+        return None
 
     def can_refresh(self, artifact: dict, viewer: dict | None = None) -> bool:
         return self.allowed
@@ -106,14 +113,18 @@ class FakeLive:
         self.shared_runs.append(actor_user_id)
         return {"generation": 4, "results": {}, "next_allowed_at": None, "refreshed": True}
 
-    def refresh_viewer(self, artifact: dict, *, viewer: dict) -> dict:
+    def refresh_viewer(self, artifact: dict, *, viewer: dict, http_request=None, watch=None) -> dict:
         self.viewer_runs.append(viewer)
-        self.snapshots["revenue"] = {**self.snapshots["revenue"], "rows": [[7]], "generation": 0}
+        if "revenue" in self.snapshots:
+            self.snapshots["revenue"] = {**self.snapshots["revenue"], "rows": [[7]], "generation": 0}
         if self.on_refresh is not None:
             self.on_refresh()
+        if watch is not None and self.on_watch is not None:
+            self.on_watch(watch)
         return {
             "generation": 0,
-            "results": {"revenue": {"columns": ["n"], "rows": [[7]], "row_count": 1, "truncated": False}},
+            "results": self.viewer_results
+            or {"revenue": {"columns": ["n"], "rows": [[7]], "row_count": 1, "truncated": False}},
             "refreshed_at": "2026-09-22T10:05:00+00:00",
             "next_allowed_at": None,
             "refreshed": True,
@@ -331,7 +342,7 @@ def test_an_approved_viewer_version_serves_rows(data_client, reader_state, live,
     manifest = data_client.get(f"/p/{SHARE}/data", headers=_auth(token)).json()
     assert manifest["held"] is None and manifest["viewer_id"] == READER
     response = data_client.post(f"/p/{SHARE}/data/refresh", headers=_auth(token))
-    assert response.status_code == 200 and response.json()["results"]["revenue"]["rows"] == [[7]]
+    assert response.status_code == 200 and response.json()["snapshots"]["revenue"]["rows"] == [[7]]
 
 
 @pytest.mark.parametrize("refusal", ["held", "closed"])
@@ -392,7 +403,28 @@ def test_a_viewer_refresh_keeps_the_whole_answer_within_the_size_bound(data_clie
     assert len(response.content) <= cap
     assert sorted(body["snapshots"]) == ["medium", "revenue", "tiny"] and body["omitted"] == ["big", "wide"]
     assert body["snapshots"]["medium"] == medium and body["snapshots"]["revenue"]["rows"] == [[7]]
-    assert body["results"]["revenue"]["rows"] == [[7]]
+    assert body["results"]["revenue"]["row_count"] == 1 and "rows" not in body["results"]["revenue"]
+    assert response.text.count('"rows":[[7]]') == 1
+
+    rows = {name: [[name * 40, n] for n in range(count)] for name, count in (("a", 30), ("b", 60))}
+    live.viewer_results = {
+        name: {"columns": ["v", "n"], "rows": rows[name], "row_count": len(rows[name]), "truncated": False}
+        for name in rows
+    }
+    live.snapshots = {name: {**small, "rows": rows[name], "row_count": len(rows[name])} for name in rows}
+    live.limits = {"max_result_bytes": 0}
+    unseeded = data_client.post(f"/p/{SHARE}/data/refresh", headers=_auth(token))
+    assert unseeded.json()["snapshots"] == {} and unseeded.json()["omitted"] == ["a", "b"]
+    for slack in (10, len(json.dumps(small)) // 2):
+        live.limits = {"max_result_bytes": len(unseeded.content) + slack}
+        seeded = data_client.post(f"/p/{SHARE}/data/refresh", headers=_auth(token))
+        assert len(seeded.content) <= len(unseeded.content) + slack
+        body = seeded.json()
+        for name in rows:
+            assert (name in body["snapshots"]) != ("rows" in body["results"][name])
+    live.limits = {"max_result_bytes": 10 * len(unseeded.content)}
+    generous = data_client.post(f"/p/{SHARE}/data/refresh", headers=_auth(token))
+    assert sorted(generous.json()["snapshots"]) == ["a", "b"] and generous.json()["omitted"] == []
 
 
 def test_shared_mode_never_consults_the_viewer_gate(data_client, reader_state, live, review):
@@ -447,7 +479,7 @@ def test_a_viewer_refresh_runs_as_the_caller_and_returns_the_rows(data_client, r
     token = _token(reader_state["artifact"])
     response = data_client.post(f"/p/{SHARE}/data/refresh", headers=_auth(token))
     assert response.status_code == 200, response.text
-    assert response.json()["results"]["revenue"]["rows"] == [[7]]
+    assert response.json()["snapshots"]["revenue"]["rows"] == [[7]]
     assert [v["id"] for v in live.viewer_runs] == [READER]
 
 
@@ -463,6 +495,199 @@ def test_a_refresh_from_the_sandboxed_document_is_accepted(data_client, reader_s
     assert response.headers["access-control-allow-origin"] == "null"
     assert "access-control-allow-credentials" not in response.headers
     assert "origin" in response.headers["vary"].lower()
+
+
+@pytest.fixture
+def runs(monkeypatch):
+    from app.artifacts import viewer_refresh_runs
+
+    monkeypatch.setattr(viewer_refresh_runs, "_ACTIVE", {})
+    monkeypatch.setattr(viewer_refresh_runs, "_RUNS", viewer_refresh_runs.OrderedDict())
+    monkeypatch.setattr(viewer_refresh_runs, "_EXECUTING", {})
+    return viewer_refresh_runs
+
+
+def _start_run(data_client, token: str) -> str:
+    response = data_client.post(f"/p/{SHARE}/data/refresh?progressive=1", headers=_auth(token))
+    assert response.status_code == 202, response.text
+    assert response.json()["status"] == "running"
+    return response.json()["run_id"]
+
+
+def _ended(runs, run_id: str):
+    deadline = time.monotonic() + 5
+    while runs._RUNS[run_id].status == "running" and time.monotonic() < deadline:
+        time.sleep(0.01)
+    return runs._RUNS[run_id]
+
+
+@pytest.mark.parametrize("stranger", ["another_session", "another_reader"])
+def test_a_refresh_run_answers_only_the_page_session_that_started_it(data_client, reader_state, live, runs, stranger):
+    _viewer(reader_state, live)
+    gate = threading.Event()
+    live.on_watch = lambda watch: gate.wait(5)
+    run_id = _start_run(data_client, _token(reader_state["artifact"]))
+    if stranger == "another_session":
+        other = _token(
+            reader_state["artifact"],
+            binding={"sb": "cookie", "sms": int(time.time() * 1000) - 1, "sadm": READER, "rsid": "rs-other"},
+        )
+    else:
+        other = _token(reader_state["artifact"], user_id="svc")
+    refused = data_client.get(f"/p/{SHARE}/data/refresh/{run_id}", headers=_auth(other))
+    gate.set()
+    assert (refused.status_code, refused.json()["error"]) == (404, "refresh_run_unknown")
+    assert "revenue" not in refused.text
+
+
+@pytest.mark.parametrize("change", ["session_revoked", "version_held"])
+def test_a_refresh_run_stops_and_its_poll_is_refused_once_the_reader_loses_access(
+    data_client, reader_state, live, review, runs, monkeypatch, change
+):
+    _viewer(reader_state, live)
+    gate = threading.Event()
+    seen: dict = {}
+
+    def observe(watch) -> None:
+        gate.wait(5)
+        seen["proceed"] = watch.proceed()
+
+    live.on_watch = observe
+    token = _token(reader_state["artifact"], version_number=1)
+    run_id = _start_run(data_client, token)
+    if change == "session_revoked":
+        monkeypatch.setattr("app.artifacts.reader_auth.reader_session_ended", lambda rsid: True)
+    else:
+        review.hold = _HOLDS["flagged"]
+    poll = data_client.get(f"/p/{SHARE}/data/refresh/{run_id}", headers=_auth(token))
+    gate.set()
+    run = _ended(runs, run_id)
+    expected = (403, "invalid_data_token") if change == "session_revoked" else (409, "code_review_flagged")
+    assert (poll.status_code, poll.json()["error"]) == expected
+    assert seen == {"proceed": False}
+    assert run.status == "stopped" and run.refusal["body"]["error"] == expected[1]
+
+
+def test_a_refresh_run_stops_once_its_newest_data_token_has_expired(data_client, reader_state, live, runs, monkeypatch):
+    _viewer(reader_state, live)
+    seen: dict = {}
+
+    def certified_phase(watch) -> None:
+        seen["before"] = watch.proceed()
+        monkeypatch.setattr(runs, "_wall", lambda: watch.run.token_exp + 1)
+        seen["after"] = watch.proceed()
+
+    live.on_watch = certified_phase
+    run = _ended(runs, _start_run(data_client, _token(reader_state["artifact"])))
+    assert seen == {"before": True, "after": False}
+    assert run.refusal["body"]["error"] == "invalid_data_token"
+
+
+def test_an_abandoned_run_still_running_counts_against_the_readers_limit(
+    data_client, reader_state, live, runs, monkeypatch
+):
+    from types import SimpleNamespace
+
+    _viewer(reader_state, live)
+    now = [1000.0]
+    monkeypatch.setattr(runs, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    monkeypatch.setattr(runs, "MAX_ACTIVE_PER_READER", 1)
+    gate = threading.Event()
+    live.on_watch = lambda watch: gate.wait(5)
+    token = _token(reader_state["artifact"])
+    first = _start_run(data_client, token)
+    now[0] += runs.LEASE_S + 1
+    again = data_client.post(f"/p/{SHARE}/data/refresh?progressive=1", headers=_auth(token))
+    executing = list(runs._EXECUTING)
+    gate.set()
+    assert again.status_code == 200 and "run_id" not in again.json()
+    assert executing == [first]
+    _ended(runs, first)
+
+
+def test_a_refresh_run_stops_when_group_access_ends_even_inside_the_refresh_cache(
+    data_client, reader_state, live, runs, monkeypatch
+):
+    from src.refresh_auth_cache import refresh_scope
+
+    class Members:
+        _memo_backing = object()
+
+        def __init__(self) -> None:
+            self.groups = {READER: {"g-sales"}}
+
+        def list_groups_for_user(self, user_id: str) -> list[str]:
+            return sorted(self.groups.get(user_id, set()))
+
+    members = Members()
+
+    def group_ids(user_id: str, conn=None) -> set[str]:
+        from src import refresh_auth_cache
+
+        return refresh_auth_cache.group_ids(members, user_id)
+
+    monkeypatch.setattr("app.auth.access._user_group_ids", group_ids)
+    monkeypatch.setattr("app.artifacts.access.everyone_column_active", lambda artifact: False)
+    monkeypatch.setattr(
+        reader_state["repo"], "level_for_groups", lambda artifact_id, groups: "read" if "g-sales" in groups else None
+    )
+    _viewer(reader_state, live)
+    seen: dict = {}
+    from types import SimpleNamespace
+
+    now = [1000.0]
+    monkeypatch.setattr(runs, "time", SimpleNamespace(monotonic=lambda: now[0]))
+
+    def certified_phase(watch) -> None:
+        with refresh_scope(watch.ctx.user):
+            seen["before"] = watch.proceed()
+            members.groups[READER] = set()
+            seen["within"] = watch.proceed()
+            seen["final"] = watch.confirm()
+            seen["later"] = watch.proceed()
+
+    live.on_watch = certified_phase
+    run = _ended(runs, _start_run(data_client, _token(reader_state["artifact"])))
+    assert seen == {"before": True, "within": True, "final": False, "later": False}
+    assert run.status == "stopped" and run.refusal["status"] == 404
+
+
+def test_a_refresh_run_sees_a_held_version_once_its_recheck_window_has_passed(
+    data_client, reader_state, live, review, runs, monkeypatch
+):
+    from types import SimpleNamespace
+
+    _viewer(reader_state, live)
+    now = [1000.0]
+    monkeypatch.setattr(runs, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    seen: dict = {}
+
+    def certified_phase(watch) -> None:
+        seen["before"] = watch.proceed()
+        review.hold = _HOLDS["flagged"]
+        seen["within"] = watch.proceed()
+        now[0] += runs.AUTHORITY_RECHECK_S + 1
+        seen["after"] = watch.proceed()
+
+    live.on_watch = certified_phase
+    run = _ended(runs, _start_run(data_client, _token(reader_state["artifact"], version_number=1)))
+    assert seen == {"before": True, "within": True, "after": False}
+    assert run.refusal["body"]["error"] == "code_review_flagged"
+
+
+def test_signing_out_stops_a_refresh_run_at_its_next_step(data_client, reader_state, live, runs, monkeypatch):
+    _viewer(reader_state, live)
+    seen: dict = {}
+
+    def certified_phase(watch) -> None:
+        seen["before"] = watch.proceed()
+        monkeypatch.setattr("app.artifacts.reader_auth.reader_session_ended", lambda rsid: True)
+        seen["next"] = watch.proceed()
+
+    live.on_watch = certified_phase
+    run = _ended(runs, _start_run(data_client, _token(reader_state["artifact"])))
+    assert seen == {"before": True, "next": False}
+    assert run.refusal["body"]["error"] == "invalid_data_token"
 
 
 @pytest.mark.parametrize("path", ["/data", "/data/revenue", "/data/refresh", "/data/jobs/job_1", "/fetch-progress"])

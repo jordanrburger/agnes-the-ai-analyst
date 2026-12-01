@@ -15,6 +15,8 @@ import { WorkspaceHelp } from '../../features/admin-data-sources/WorkspaceHelp'
 import { useSourceActions } from '../../features/admin-data-sources/SourceActions'
 import type { DataSource } from '../../features/admin-data-sources/types'
 import { humanError } from '../../api/errorMessages'
+import { brandNames } from '../../brand'
+import { useValidatedSearch } from '../../useValidatedSearch'
 
 const ADD_HREF = '/admin/data-sources?add=1'
 
@@ -58,7 +60,7 @@ export const Route = createFileRoute('/admin/data-sources')({
 function AdminDataSourcesRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => adminDataSourcesApi(api), [api])
-  const search = Route.useSearch()
+  const search = useValidatedSearch(Route)
   const navigate = Route.useNavigate()
   const queryClient = useQueryClient()
   const overview = useQuery({
@@ -93,7 +95,7 @@ function AdminDataSourcesRoute() {
         title: 'Sources',
         subtitle: (
           <>
-            Where the tables come from — the sources {bootstrap.instance.brand || 'Agnes'} pulls
+            Where the tables come from — the sources {brandNames(bootstrap.instance).full} pulls
             from, what it registered, and how those tables reach people. Looking to connect an MCP
             server instead? See <AppLink href="/admin/mcp-sources">MCP sources</AppLink> — the tools
             an agent calls at runtime.
@@ -186,7 +188,7 @@ function AdminDataSourcesRoute() {
           client={client}
           sources={overview.data?.sources ?? []}
           initial={initialChoice(search.add === undefined ? undefined : String(search.add))}
-          brand={bootstrap.instance.brand || 'Agnes'}
+          brand={brandNames(bootstrap.instance).full}
           fromPackageBuilder={fromPackageBuilder}
           onSharePoint={() => setSearch({ add: undefined, sharepoint: 'new', sp: undefined })}
           onClaudeEnterprise={() => setSearch({ add: undefined, claude: 'new' })}

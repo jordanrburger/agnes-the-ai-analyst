@@ -46,6 +46,14 @@ Preconditions:
   `… — not in your agents' stack`; `show` reads `Access  : Add to my agents`
   and `stack_count   : 0`.
 
+- **Find a file shared on its own.** As the owner, upload two text files to a
+  private collection and share one with the member's group from the file's
+  page. Sign in as the member. Find the shared file under Knowledge → Files
+  and open it. Search by its filename and by a word in its body with
+  `GET /api/collections/search`. Search for the other file by the same two
+  methods and confirm it is absent. Confirm the parent collection stays
+  absent from `GET /api/collections` for the member.
+
 ## Gotchas
 
 - The page opens on the Knowledge tab, which is empty on a fresh instance.

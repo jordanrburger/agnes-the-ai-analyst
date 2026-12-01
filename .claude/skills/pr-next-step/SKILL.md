@@ -87,7 +87,8 @@ anything, so nothing merges half-fixed. The classifier leads you back to
 | `devin-retried` | WAIT 10 min | no `Devin Review` status on the head, and a `/devin review` comment newer than the last push | Wait. Nothing 10 min after the comment: escalate. |
 | `devin-not-started` | WAIT 10 min | no `Devin Review` status on the head created after the last push | Wait. After 10 min the verdict turns ACT: ask once, `gh pr comment <N> --body '/devin review'` (the state then becomes `devin-retried`). |
 | `devin-analysing` | WAIT 15 min | `Devin Review` is `pending` ("Analyzing your changes") | Wait. Seen: 1–8 min. After 15 min: escalate. |
-| `devin-errored` | ESCALATE | `Devin Review` is neither pending nor success | Tell the human you work for. |
+| `devin-diff-too-large` | ACT | `Devin Review` says `diff exceeds the size limit`, and the PR is not approved | Split the PR ([how](../../../CONTRIBUTING.md#keep-a-pr-small-enough-for-devin)). Reopening the same diff does not help, and a manual approval is not the fallback: only the person you work for chooses it, after hearing what a split costs. |
+| `devin-errored` | ESCALATE | `Devin Review` is neither pending nor success, and not an approved PR over the size limit (that one goes on to the merge states) | Tell the human you work for. |
 | `devin-skipped` | ESCALATE | `Devin Review` is success but Devin did not analyse the head (e.g. "Full review skipped: … no credits"), and the PR is not approved | The bridge will not approve it. Tell the human you work for: a person has to review and approve the PR. |
 | `devin-settling` | WAIT 2 min | `Devin Review` turned success less than 120 s ago | Devin posts a findings review just before it flips the status; give it the same 120 s the bridge does. |
 | `devin-findings-open` | ACT | an unresolved thread opened by Devin whose last comment is Devin's | Fix the finding and push, or reply in the thread why no change is needed and then resolve it yourself. |

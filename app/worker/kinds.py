@@ -274,6 +274,7 @@ from app.worker.registry import (
     INTERACTIVE_LANE,
     JOB_KINDS,
     LIGHT_LANE,
+    PERSON_LANE,
     WORKFLOW_LANE,
     ClaimContext,
     Deferred,
@@ -2794,10 +2795,10 @@ def _run_computers_idle_sweep(payload: dict) -> dict:
 
 
 def _run_render_sweep(payload: dict) -> dict:
-    from app.render import previews
+    from app.render import app_screenshots, previews
     from app.render.service import sweep
 
-    return {**sweep(), "previews": previews.sweep()}
+    return {**sweep(), "previews": previews.sweep(), "app_screenshots": app_screenshots.sweep()}
 
 
 def _run_sharepoint_origin_classify(payload: dict):
@@ -3642,7 +3643,7 @@ def register_all_kinds() -> None:
         JobKind(
             name="artifacts-filtered-run",
             handler=_run_artifacts_filtered_run,
-            lane=LIGHT_LANE,
+            lane=PERSON_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=60,
         )

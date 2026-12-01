@@ -320,6 +320,7 @@ __all__ = [
     # App-owned tables for hosted data apps (write-back declarations) —
     # Postgres-only
     "data_app_deployments_repo",
+    "data_app_screenshots_repo",
     "data_app_jobs_repo",
     "access_policy_writers_repo",
     "data_app_usage_repo",
@@ -465,7 +466,6 @@ __all__ = [
     "app_menu_sections_repo",
     "data_app_signals_repo",
     "agent_flags_repo",
-    "user_agent_listings_repo",
     "monitoring_repo",
     "agent_voice_extensions_repo",
     "user_phone_pins_repo",
@@ -1321,6 +1321,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "data_app_deployments": {
         PG: ("src.repositories.data_app_deployments_pg", "DataAppDeploymentsPgRepository"),
     },
+    "data_app_screenshots": {
+        PG: ("src.repositories.data_app_screenshots_pg", "DataAppScreenshotsPgRepository"),
+    },
     "access_policy_writers": {
         PG: ("src.repositories.access_policy_writers_pg", "AccessPolicyWritersPgRepository"),
     },
@@ -1743,9 +1746,6 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "agent_flags": {
         PG: ("src.repositories.agent_flags_pg", "AgentFlagsPgRepository"),
-    },
-    "user_agent_listings": {
-        PG: ("src.repositories.user_agent_listings_pg", "UserAgentListingsPgRepository"),
     },
     "monitoring": {
         PG: ("src.repositories.monitoring_pg", "MonitoringPgRepository"),
@@ -2684,6 +2684,10 @@ def data_app_deployments_repo() -> Any:
     return _build("data_app_deployments")
 
 
+def data_app_screenshots_repo() -> Any:
+    return _build("data_app_screenshots")
+
+
 def data_app_jobs_repo() -> Any:
     return _build("data_app_jobs")
 
@@ -3225,10 +3229,6 @@ def data_app_signals_repo() -> Any:
 
 def agent_flags_repo() -> Any:
     return _build("agent_flags")
-
-
-def user_agent_listings_repo() -> Any:
-    return _build("user_agent_listings")
 
 
 def monitoring_repo() -> Any:

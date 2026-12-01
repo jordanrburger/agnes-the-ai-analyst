@@ -76,6 +76,25 @@ def _enqueue() -> bool:
 
 
 INVALID_ORGANIZATION_NOTE = "invalid_organization_note"
+QUOTE_MAX_CHARS = 2000
+
+
+def persons_words(note: Mapping[str, Any]) -> str:
+    session_id, turn_id = note.get("source_session_id"), note.get("source_turn_id")
+    if not session_id or not turn_id:
+        return ""
+    try:
+        from app.chat.artifact_selection import question_of
+        from src.repositories import chat_message_repo
+
+        turn = chat_message_repo().list_messages_for_turn(str(session_id), str(turn_id))
+        asked = next((m for m in turn if m.role == "user" and m.content), None)
+        return question_of(asked.content).strip()[:QUOTE_MAX_CHARS] if asked is not None else ""
+    except Exception:
+        logger.warning(
+            "explicit capture: the person's words for note %s could not be read", note.get("id"), exc_info=True
+        )
+        return ""
 
 
 def not_suggestable(note: Mapping[str, Any]) -> bool:
@@ -99,7 +118,9 @@ def suggest_memory_note(*, note: dict, user_id: str, content: str | None, cfg) -
         raise SuggestRefused(exc.status, exc.code) from exc
     signals = memory_signals_repo()
     since = datetime.now(UTC) - timedelta(hours=1)
-    recent = signals.count_direct_since(origin="explicit_capture", user_id=user_id, since=since, reader=MemoryReader.organisation())
+    recent = signals.count_direct_since(
+        origin="explicit_capture", user_id=user_id, since=since, reader=MemoryReader.organisation()
+    )
     if recent >= cfg.agent_memory_writes_per_hour:
         raise SuggestRefused(429, "memory_rate_limited")
     prepared = prepare_statement(content if content is not None else note["content"])
@@ -111,6 +132,7 @@ def suggest_memory_note(*, note: dict, user_id: str, content: str | None, cfg) -
             subject=prepared.subject,
             statement=prepared.statement,
             pii_findings=prepared.pii_findings,
+            evidence_quote=redact_contact_details(persons_words(note)),
         )
     except ScopeMoveRefused as exc:
         raise SuggestRefused(exc.status, exc.code) from exc

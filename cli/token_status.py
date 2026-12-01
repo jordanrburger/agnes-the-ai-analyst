@@ -127,10 +127,8 @@ def format_duration(days: float) -> str:
 
 
 def format_nudge(days_left: float, *, service_account: Optional[str] = None) -> str:
-    """One-line stderr warning. `days_left` may be negative (already expired)."""
+    """One-line renewal warning for a token approaching expiry."""
     action = service_account_renewal_hint(service_account) if service_account else "run `agnes auth login` to renew"
-    if days_left <= 0:
-        return f"agnes: token has expired — {action}."
     return f"agnes: token expires in {format_duration(days_left)} — {action}."
 
 
@@ -190,7 +188,7 @@ def maybe_print_nudge(*, now: Optional[datetime] = None) -> bool:
 
     Silent (returns False, never raises) when: the nudge is disabled
     (`AGNES_TOKEN_RENEW_DAYS=0`), there's no stored token, the expiry can't
-    be decoded, the token isn't inside the renewal window yet, or we
+    be decoded, the token is expired or outside the renewal window, or we
     already nudged today (UTC calendar day, via the marker file).
     """
     try:
@@ -201,7 +199,7 @@ def maybe_print_nudge(*, now: Optional[datetime] = None) -> bool:
         if not token:
             return False
         left = days_remaining(token, now=now)
-        if left is None or left > renew_days:
+        if left is None or not 0 < left <= renew_days:
             return False
         today = _today_utc(now)
         if _last_nudged_date() == today:

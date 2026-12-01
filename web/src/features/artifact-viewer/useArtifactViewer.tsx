@@ -196,6 +196,7 @@ import {
   type Publisher,
 } from '../agnes-panel/workingCopy'
 import { backTarget, stepBackOut, visitAt } from './backTarget'
+import { brandNames } from '../../brand'
 
 const EmbeddedEditor = lazy(() =>
   import('../artifact-editor/EmbeddedEditor').then((m) => ({ default: m.EmbeddedEditor })),
@@ -317,7 +318,7 @@ export function useArtifactViewer(
   bootstrap: Bootstrap,
   id: string,
   enabled = true,
-  search: SpaceSearch = {},
+  search: SpaceSearch & { q?: string } = {},
 ): ArtifactViewerState {
   const client = useMemo(() => viewerApi(api, id), [api, id])
   const narrow = useNarrow('(max-width: 767px)')
@@ -691,7 +692,7 @@ export function useArtifactViewer(
       queryClient.invalidateQueries({ queryKey: DETAIL_KEYS.contentsPages(id) }),
     ])
 
-  const brand = bootstrap.instance.brand_short || 'Agnes'
+  const brand = brandNames(bootstrap.instance).short
   const router = useRouter()
   const historyIndex = router.history.location.state.__TSR_index
   const [entry, setEntry] = useState({ id, index: historyIndex })
@@ -2791,6 +2792,7 @@ export function useArtifactViewer(
             shareId={a.share_id}
             trail={trail.pending ? null : trail.steps.map((s) => s.shareId)}
             first={spaceHome.data}
+            q={search.q}
             summary={a.head_summary}
             onSettings={at(a.viewer?.level, 'manage') ? () => setSettings('pd-space') : undefined}
             staticPreviews={bootstrap.artifacts?.static_previews === true}

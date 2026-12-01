@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Note, StateView } from '../../patterns'
 import { DialogShell } from '../../patterns/DialogShell'
+import { autopilotOn } from '../improvement/autopilot'
 
 export const MAX_STATEMENT = 600
 
@@ -45,15 +46,18 @@ export function PromoteNoteDialog({
   const tooLong = text.length > MAX_STATEMENT
   const ready = draft.isSuccess || draft.isError
   const drafted = Boolean(draft.data?.statement)
+  const agnesChecks = leavesNotes && autopilotOn()
 
   return (
     <DialogShell
       open
-      title="Suggest for everyone"
+      title={agnesChecks ? 'Send to the Brain' : 'Suggest for everyone'}
       body={
-        leavesNotes
-          ? "Only the statement below goes to your organization's reviewers. The note leaves your notes once you send it."
-          : "Only the statement below goes to your organization's reviewers. Your note stays as it is, and you can withdraw the suggestion while it waits."
+        agnesChecks
+          ? 'Only the statement below goes to the Brain. It is checked within a few minutes and either added for everyone or turned down. The note leaves your notes once you send it.'
+          : leavesNotes
+            ? "Only the statement below goes to your organization's reviewers. The note leaves your notes once you send it."
+            : "Only the statement below goes to your organization's reviewers. Your note stays as it is, and you can withdraw the suggestion while it waits."
       }
       initialFocusId={STATEMENT_ID}
       error={error}
@@ -76,7 +80,7 @@ export function PromoteNoteDialog({
             }
             onClick={() => onSubmit(text)}
           >
-            {busy ? 'Sending…' : 'Send for review'}
+            {busy ? 'Sending…' : agnesChecks ? 'Send to the Brain' : 'Send for review'}
           </Button>
         </>
       }
