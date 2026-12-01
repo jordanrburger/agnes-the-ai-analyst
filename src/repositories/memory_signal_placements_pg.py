@@ -8,6 +8,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Connection, Engine
 
 from src.models.memory_signals import MemorySignalPlacement
+from src.repositories.memory_open_questions_pg import question_key_sql
 from src.repositories.session_taxonomy_pg import not_private_sql
 
 PLACES = ("definition", "brief", "question", "drop", "data_request")
@@ -58,6 +59,41 @@ class MemorySignalPlacementsPgRepository:
         stmt = sa.select(self._t).where(self._t.c.signal_id.in_(list(signal_ids)))
         with self._engine.connect() as conn:
             return {row["signal_id"]: dict(row) for row in conn.execute(stmt).mappings()}
+
+    def gap_evidence(self, proposal_ids: Sequence[str]) -> dict[str, list[dict[str, Any]]]:
+        if not proposal_ids:
+            return {}
+        stmt = sa.text(
+            "SELECT e.proposal_id, e.evidence_kind, e.source AS evidence_source, e.thread_id AS evidence_thread_id, "
+            "e.user_id AS evidence_user_id, e.statement AS evidence_statement, ms.id, ms.source, ms.thread_id, "
+            "ms.signal_ordinal, ms.conversation_end, ms.user_id, ms.signal_kind, ms.subject, ms.statement, "
+            "ms.evidence_quote, ms.audience_hint, ms.entities, ms.origin, ms.confirmed_by_user, ms.approved_upstream, "
+            "ms.agent_id FROM improvement_proposal_evidence e LEFT JOIN LATERAL (SELECT m.* FROM memory_signals m "
+            "WHERE m.source = e.source AND m.thread_id = e.thread_id AND m.statement = e.statement "
+            "AND m.withdrawn_at IS NULL AND m.owner_user_id IS NULL "
+            "ORDER BY m.prompt_version DESC, m.signal_ordinal, m.id LIMIT 1) ms ON TRUE "
+            "WHERE e.proposal_id = ANY(:ids) AND e.withdrawn_at IS NULL "
+            "ORDER BY e.proposal_id, e.created_at, e.id"
+        )
+        found: dict[str, list[dict[str, Any]]] = {}
+        with self._engine.connect() as conn:
+            for row in conn.execute(stmt, {"ids": list(proposal_ids)}).mappings():
+                found.setdefault(str(row["proposal_id"]), []).append(dict(row))
+        return found
+
+    def unplaced_questions(self) -> list[dict[str, Any]]:
+        stmt = sa.text(
+            "SELECT ms.id, ms.source, ms.thread_id, ms.signal_ordinal, ms.conversation_end, ms.user_id, "
+            "ms.signal_kind, ms.subject, ms.statement, ms.entities, ms.origin, "
+            f"{question_key_sql('ms.subject')} AS k FROM memory_signals ms "
+            "WHERE ms.signal_kind = 'knowledge_missing' AND ms.origin = 'session_analysis' "
+            "AND ms.withdrawn_at IS NULL AND ms.owner_user_id IS NULL "
+            "AND NOT EXISTS (SELECT 1 FROM memory_signal_placements p WHERE p.signal_id = ms.id) "
+            f"AND {not_private_sql('ms')} "
+            "ORDER BY ms.created_at, ms.id"
+        )
+        with self._engine.connect() as conn:
+            return [dict(row) for row in conn.execute(stmt).mappings()]
 
     def set_proposal(self, signal_id: str, proposal_id: str, conn: Connection | None = None) -> None:
         stmt = sa.update(self._t).where(self._t.c.signal_id == signal_id).values(proposal_id=proposal_id)

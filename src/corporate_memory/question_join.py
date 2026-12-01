@@ -81,18 +81,21 @@ def normalised_key(subject: str) -> str:
     return re.sub(r"\s+", " ", subject.strip()).lower()
 
 
-def pin_into(group: OpenQuestion, key: str) -> None:
-    memory_open_questions_repo().pin([*group.member_keys, key], _pin_id(group), updated_by=IMPROVEMENT_AGENT_ACTOR)
+def pin_into(group: OpenQuestion, *keys: str) -> None:
+    memory_open_questions_repo().pin(
+        list(dict.fromkeys([*group.member_keys, *keys])), _pin_id(group), updated_by=IMPROVEMENT_AGENT_ACTOR
+    )
 
 
-def join_question(run: Any, signal: dict) -> str | None:
+def join_question(run: Any, signal: dict, *, keys: Sequence[str] = ()) -> str | None:
     from src.corporate_memory import improvement_agent as agent
 
     subject = " ".join(str(signal.get("subject") or "").split())
     if not subject:
         return None
     key = normalised_key(subject)
-    groups = [g for g in open_groups() if key not in g.member_keys]
+    own = {key, *keys}
+    groups = [g for g in open_groups() if not own & set(g.member_keys)]
     candidates = question_shortlist(subject, groups)
     if not candidates:
         return None
@@ -106,6 +109,6 @@ def join_question(run: Any, signal: dict) -> str | None:
     if picked is None:
         return None
     group = next(g for g in candidates if g.question_id == picked)
-    pin_into(group, key)
+    pin_into(group, key, *keys)
     run.stats["questions_joined"] = run.stats.get("questions_joined", 0) + 1
     return picked

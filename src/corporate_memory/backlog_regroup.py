@@ -1,0 +1,385 @@
+from __future__ import annotations
+
+import logging
+import time
+from collections.abc import Mapping, Sequence
+from typing import Any
+
+from app.worker.kinds_session_data_requests import file_found_report
+from connectors.llm.exceptions import LLMRateLimitError, LLMTimeoutError
+from src.corporate_memory.briefs import BRIEF_KIND, BRIEF_SUBJECT, BriefText, write_brief
+from src.corporate_memory.improvement_decision import ACCOUNT_LEVEL_LLM_ERRORS
+from src.corporate_memory.improvement_prompt import STATEMENT_FINDING
+from src.corporate_memory.open_questions import open_groups
+from src.corporate_memory.policy import IMPROVEMENT_AGENT_ACTOR
+from src.corporate_memory.question_join import join_question
+from src.corporate_memory.remark_sort import Placement
+from src.corporate_memory.review import ReviewError, decide
+from src.corporate_memory.scope import ALL, MemoryReader
+from src.corporate_memory.source_gap_routing import SourceGapError, merge_gaps
+from src.corporate_memory.source_gaps import SOURCE_GAP
+from src.knowledge_directive_scan import scan_for_agent_directives
+from src.repositories import improvement_proposals_repo, memory_items_repo, memory_signal_placements_repo
+from src.repositories.improvement_proposals_pg import OPEN_STATUSES, STATUS_EVALUATING, TARGET_KIND_SOURCE_GAP
+from src.repositories.memory_item_links_pg import PROMOTION_SOURCE
+from src.repositories.memory_signals_pg import ITEM_REPORT_SOURCE, KAI_MEMORY_SOURCE, ORIGIN_SESSION_ANALYSIS
+
+logger = logging.getLogger(__name__)
+
+BRIEF_PENDING = "brief_pending"
+CONVERSATION_EVIDENCE = "signal"
+OUTSIDE_SOURCES = frozenset({ITEM_REPORT_SOURCE, KAI_MEMORY_SOURCE, PROMOTION_SOURCE})
+COUNTS = ("gaps_sorted", "briefs_written", "gaps_merged", "gaps_closed", "questions_sorted")
+SIGNAL_KEYS = (
+    "id",
+    "source",
+    "thread_id",
+    "signal_ordinal",
+    "conversation_end",
+    "user_id",
+    "signal_kind",
+    "subject",
+    "statement",
+    "evidence_quote",
+    "audience_hint",
+    "entities",
+    "origin",
+    "confirmed_by_user",
+    "approved_upstream",
+    "agent_id",
+)
+
+
+def _scope(payload: Mapping[str, Any]) -> str:
+    return str(payload.get("scope") or ALL)
+
+
+def _open(proposal: Mapping[str, Any] | None) -> bool:
+    return (
+        proposal is not None
+        and proposal.get("target_kind", TARGET_KIND_SOURCE_GAP) == TARGET_KIND_SOURCE_GAP
+        and proposal.get("status") in OPEN_STATUSES
+        and proposal.get("status") != STATUS_EVALUATING
+    )
+
+
+def _same_text(left: Any, right: Any) -> bool:
+    return " ".join(str(left or "").split()) == " ".join(str(right or "").split())
+
+
+def _signal(row: Mapping[str, Any]) -> dict[str, Any]:
+    return {key: row.get(key) for key in SIGNAL_KEYS}
+
+
+def _conversational(rows: Sequence[Mapping[str, Any]]) -> bool:
+    return bool(rows) and all(
+        r.get("evidence_kind") == CONVERSATION_EVIDENCE and r.get("evidence_source") not in OUTSIDE_SOURCES
+        for r in rows
+    )
+
+
+def _sortable(rows: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    found: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        if row.get("id") and row.get("origin") == ORIGIN_SESSION_ANALYSIS and row.get("signal_kind") == SOURCE_GAP:
+            found.setdefault(str(row["id"]), _signal(row))
+    return list(found.values())
+
+
+def _stand_in(gap: Mapping[str, Any], row: Mapping[str, Any]) -> dict[str, Any]:
+    payload = gap.get("payload") or {}
+    return {
+        "id": str(gap["id"]),
+        "source": row.get("evidence_source"),
+        "thread_id": row.get("evidence_thread_id"),
+        "user_id": row.get("evidence_user_id"),
+        "signal_kind": SOURCE_GAP,
+        "subject": str(payload.get("title") or gap.get("subject") or ""),
+        "statement": str(payload.get("statement") or row.get("evidence_statement") or ""),
+        "entities": list(payload.get("entities") or []),
+        "origin": ORIGIN_SESSION_ANALYSIS,
+    }
+
+
+def _stored(row: Mapping[str, Any]) -> Placement:
+    return Placement(
+        str(row.get("place") or ""),
+        row.get("subject_kind"),
+        row.get("subject"),
+        bool(row.get("states_rule")),
+        str(row.get("reason") or ""),
+    )
+
+
+class _Pass:
+    def __init__(self, run: Any, agent: Any, counts: dict[str, int]) -> None:
+        self.run = run
+        self.agent = agent
+        self.counts = counts
+        self.proposals = improvement_proposals_repo()
+        self.placements = memory_signal_placements_repo()
+        self.handled: set[tuple[str, str]] = set()
+
+    def go(self) -> None:
+        self._gaps()
+        self._regroup()
+        self._questions()
+
+    def _guarded(self, what: str, step: Any, *args: Any) -> None:
+        try:
+            step(*args)
+        except (self.agent._Stop, *ACCOUNT_LEVEL_LLM_ERRORS):
+            raise
+        except Exception:
+            logger.exception("memory-improvement: the backlog pass could not handle %s; it is retried next run", what)
+
+    def _gaps(self) -> None:
+        reader = MemoryReader.organisation()
+        backlog = sorted(
+            (
+                p
+                for p in self.proposals.open_for_target_kind(TARGET_KIND_SOURCE_GAP, reader=reader)
+                if _open(p) and not (p.get("payload") or {}).get(BRIEF_SUBJECT)
+            ),
+            key=lambda p: (str(p.get("created_at") or ""), str(p["id"])),
+        )
+        evidence = self.placements.gap_evidence([str(p["id"]) for p in backlog])
+        for gap in backlog:
+            self._guarded(f"gap {gap['id']}", self._sort_gap, gap, evidence.get(str(gap["id"])) or [])
+
+    def _sort_gap(self, gap: dict[str, Any], rows: list[dict[str, Any]]) -> None:
+        if not _conversational(rows):
+            return
+        signals = _sortable(rows)
+        if not signals and any(r.get("id") for r in rows):
+            return
+        first = signals[0] if signals else _stand_in(gap, rows[0])
+        stored = self.placements.placed([first["id"]]).get(first["id"]) if signals else None
+        placement = _stored(stored) if stored is not None else self.run._sort(first)
+        if placement is None:
+            return
+        if stored is None:
+            self.counts["gaps_sorted"] += 1
+        scope = _scope(gap.get("payload") or {})
+        if placement.place != "brief":
+            self._close(str(gap["id"]), placement, signals, scope, first)
+            return
+        marked = self._mark_brief(str(gap["id"]), placement, signals, scope)
+        if marked and signals and stored is None and placement.states_rule:
+            self.run.handle({**first, "signal_kind": self.agent.RULE_KIND, self.agent.SORTED_KEY: True}, self.handled)
+
+    def _place_all(
+        self, signals: Sequence[Mapping[str, Any]], placement: Placement, scope: str, proposal_id: str | None, conn: Any
+    ) -> None:
+        for signal in signals:
+            self.placements.place(
+                str(signal["id"]),
+                place=placement.place,
+                subject_kind=placement.subject_kind,
+                subject=placement.subject,
+                scope=scope,
+                states_rule=placement.states_rule,
+                reason=placement.reason,
+                proposal_id=proposal_id,
+                conn=conn,
+            )
+
+    def _mark_brief(self, gap_id: str, placement: Placement, signals: list[dict[str, Any]], scope: str) -> bool:
+        with memory_items_repo().transaction() as conn:
+            proposal = self.proposals.lock(gap_id, conn=conn)
+            if not _open(proposal) or (proposal.get("payload") or {}).get(BRIEF_SUBJECT):
+                return False
+            payload = {
+                **(proposal.get("payload") or {}),
+                BRIEF_SUBJECT: placement.subject,
+                BRIEF_KIND: placement.subject_kind,
+                BRIEF_PENDING: True,
+            }
+            findings = list(proposal.get("directive_findings") or [])
+            if not self.proposals.rewrite_payload(gap_id, payload=payload, directive_findings=findings, conn=conn):
+                return False
+            self._place_all(signals, placement, scope, gap_id, conn)
+        return True
+
+    def _close(
+        self, gap_id: str, placement: Placement, signals: list[dict[str, Any]], scope: str, first: dict[str, Any]
+    ) -> None:
+        try:
+            with memory_items_repo().transaction() as conn:
+                decide(
+                    gap_id,
+                    decision="reject",
+                    actor_id=IMPROVEMENT_AGENT_ACTOR,
+                    note=f"Placed as {placement.place} by the Brain",
+                    policy_decision="auto",
+                    within=conn,
+                )
+                self._place_all(signals, placement, scope, None, conn)
+        except ReviewError as exc:
+            logger.info("memory-improvement: backlog gap %s was not closed: %s", gap_id, exc.code)
+            return
+        self.counts["gaps_closed"] += 1
+        if placement.place != "data_request":
+            return
+        request_id = file_found_report(first, placement.subject or str(first.get("subject") or ""))
+        if request_id is not None and signals:
+            self.placements.set_proposal(str(first["id"]), request_id)
+
+    def _regroup(self) -> None:
+        reader = MemoryReader.organisation()
+        groups: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
+        for proposal in sorted(
+            self.proposals.open_for_target_kind(TARGET_KIND_SOURCE_GAP, reader=reader),
+            key=lambda p: (str(p.get("created_at") or ""), str(p["id"])),
+        ):
+            payload = proposal.get("payload") or {}
+            if _open(proposal) and payload.get(BRIEF_SUBJECT) and payload.get(BRIEF_KIND):
+                key = (str(payload[BRIEF_KIND]), str(payload[BRIEF_SUBJECT]), _scope(payload))
+                groups.setdefault(key, []).append(proposal)
+        for (kind, subject, _), members in groups.items():
+            if len(members) > 1 or any((m.get("payload") or {}).get(BRIEF_PENDING) for m in members):
+                self._guarded(
+                    f"brief {subject}", self._write_group, members, Placement("brief", kind, subject, False, "")
+                )
+
+    def _write_group(self, members: list[dict[str, Any]], placement: Placement) -> None:
+        ids = [str(m["id"]) for m in members]
+        evidence = self.placements.gap_evidence(ids)
+        target_id = ids[0]
+        if len(ids) > 1:
+            try:
+                target_id = merge_gaps(ids, actor_id=IMPROVEMENT_AGENT_ACTOR)
+            except SourceGapError as exc:
+                logger.info(
+                    "memory-improvement: backlog briefs for %s were not merged: %s", placement.subject, exc.code
+                )
+                return
+            self.counts["gaps_merged"] += len(ids) - 1
+            self._repoint(target_id, [i for i in ids if i != target_id], evidence)
+        target = next(m for m in members if str(m["id"]) == target_id)
+        written = not (target.get("payload") or {}).get(BRIEF_PENDING)
+        remarks = [
+            self._remark(m, evidence.get(str(m["id"])) or [])
+            for m in members
+            if str(m["id"]) != target_id or not written
+        ]
+        brief = self._write(remarks, placement, [target] if written else [])
+        if brief is None:
+            return
+        expected = str((target.get("payload") or {}).get("statement") or "")
+        entities = [str(e) for m in members for e in (m.get("payload") or {}).get("entities") or []]
+        if self._rewrite(target_id, brief, expected, placement, entities):
+            self.counts["briefs_written"] += 1
+
+    def _repoint(self, target_id: str, merged: list[str], evidence: Mapping[str, list[dict[str, Any]]]) -> None:
+        signal_ids = [str(r["id"]) for gap_id in merged for r in evidence.get(gap_id) or [] if r.get("id")]
+        for signal_id, row in self.placements.placed(signal_ids).items():
+            if row.get("place") == "brief" and row.get("proposal_id") in merged:
+                self.placements.set_proposal(signal_id, target_id)
+
+    @staticmethod
+    def _remark(member: Mapping[str, Any], rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+        payload = member.get("payload") or {}
+        return {
+            "id": next((str(r["id"]) for r in rows if r.get("id")), str(member["id"])),
+            "subject": str(payload.get("title") or member.get("subject") or ""),
+            "statement": str(payload.get("statement") or ""),
+            "user_id": next((r.get("evidence_user_id") for r in rows if r.get("evidence_user_id")), None),
+        }
+
+    def _write(
+        self, remarks: list[dict[str, Any]], placement: Placement, candidates: list[dict[str, Any]]
+    ) -> BriefText | None:
+        remaining = self.run.deadline - time.monotonic()
+        if remaining < self.agent.MIN_CALL_SECONDS:
+            raise self.agent._Stop
+        try:
+            return write_brief(
+                self.run.extractor, remarks=remarks, placement=placement, candidates=candidates, timeout_s=remaining
+            )
+        except (LLMRateLimitError, LLMTimeoutError) as exc:
+            raise self.agent._Stop from exc
+
+    def _rewrite(self, gap_id: str, brief: BriefText, expected: str, placement: Placement, entities: list[str]) -> bool:
+        with memory_items_repo().transaction() as conn:
+            proposal = self.proposals.lock(gap_id, conn=conn)
+            if not _open(proposal):
+                return False
+            payload = dict(proposal.get("payload") or {})
+            if not _same_text(expected, payload.get("statement")):
+                return False
+            payload.pop(BRIEF_PENDING, None)
+            merged_entities = list(dict.fromkeys([*(payload.get("entities") or []), *entities]))
+            rewritten = {
+                **payload,
+                "title": brief.title,
+                "statement": brief.statement,
+                "entities": merged_entities,
+                BRIEF_SUBJECT: placement.subject,
+                BRIEF_KIND: placement.subject_kind,
+            }
+            route = self.agent._gap_route(STATEMENT_FINDING, merged_entities, placement.subject_kind)
+            rewritten["gap_kind"] = route["gap_kind"]
+            for key, value in route.items():
+                rewritten.setdefault(key, value)
+            findings = [f.to_dict() for f in scan_for_agent_directives(brief.statement)]
+            return bool(
+                self.proposals.rewrite_payload(gap_id, payload=rewritten, directive_findings=findings, conn=conn)
+            )
+
+    def _questions(self) -> None:
+        unplaced: dict[str, list[dict[str, Any]]] = {}
+        for row in self.placements.unplaced_questions():
+            unplaced.setdefault(str(row["k"]), []).append(row)
+        if not unplaced:
+            return
+        for group in open_groups():
+            members = [row for key in group.member_keys for row in unplaced.get(key, [])]
+            if members:
+                self._guarded(f"question {group.question_id}", self._sort_group, group, members)
+
+    def _sort_group(self, group: Any, members: list[dict[str, Any]]) -> None:
+        first = {**_signal(members[0]), "subject": group.subject}
+        placement = self.run._sort(first)
+        if placement is None:
+            return
+        self.counts["questions_sorted"] += 1
+        scope = self.run._author_scope(first).scope
+        with memory_items_repo().transaction() as conn:
+            self._place_all(members, placement, scope, None, conn)
+        if placement.place == "question":
+            join_question(self.run, {"id": first["id"], "subject": group.subject}, keys=group.member_keys)
+        elif placement.place == "data_request":
+            request_id = file_found_report(members[0], placement.subject or group.subject)
+            if request_id is not None:
+                self.placements.set_proposal(str(first["id"]), request_id)
+        elif placement.place == "brief":
+            self._join_brief(first, members, placement)
+
+    def _join_brief(self, first: dict[str, Any], members: list[dict[str, Any]], placement: Placement) -> None:
+        from src.corporate_memory.briefs import join_brief
+
+        proposal_id = join_brief(self.run, _signal(members[0]), placement)
+        if proposal_id is None:
+            return
+        for member in members[1:]:
+            self.placements.set_proposal(str(member["id"]), proposal_id)
+        if placement.states_rule:
+            self.run.handle(
+                {**_signal(members[0]), "signal_kind": self.agent.RULE_KIND, self.agent.SORTED_KEY: True}, self.handled
+            )
+
+
+def regroup_backlog(run: Any, *, budget_s: float) -> dict[str, int]:
+    from src.corporate_memory import improvement_agent as agent
+
+    counts = dict.fromkeys(COUNTS, 0)
+    kept = run.deadline
+    run.deadline = min(kept, time.monotonic() + max(budget_s, 0.0))
+    try:
+        _Pass(run, agent, counts).go()
+    except agent._Stop:
+        run.stats["stopped_early"] = True
+    finally:
+        run.deadline = kept
+    return counts

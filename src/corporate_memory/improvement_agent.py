@@ -13,6 +13,7 @@ from app.worker.kinds_session_data_requests import file_found_report
 from src.anonymization import redact_contact_details
 from src.company_decisions.memory_conflicts import file_for_proposal
 from src.corporate_memory.autopilot import APPROVED, REJECTED, Judging, autopilot_on, settle_quietly
+from src.corporate_memory.backlog_regroup import regroup_backlog
 from src.corporate_memory.briefs import join_brief
 from src.corporate_memory.check_recovery import same_as_item
 from src.corporate_memory.conflict_owner import (
@@ -1257,14 +1258,19 @@ def run_improvement(
 ) -> dict:
     run = _Run(extractor, deadline=deadline, policy=policy, embed=embed)
     repo = memory_signals_repo()
+    backlog: dict[str, int] | None = None
     try:
         run.drain_direct(repo, max_signals)
         if not direct_only and not run.stats["stopped_early"]:
             run.drain(repo, max_signals)
+        if run.autopilot and not direct_only and not run.stats["stopped_early"]:
+            backlog = regroup_backlog(run, budget_s=run.deadline - time.monotonic())
     except ACCOUNT_LEVEL_LLM_ERRORS:
         logger.warning("memory-improvement: stopped by an account-level model error after %s", run.snapshot())
         raise
     stats = run.snapshot()
+    if backlog is not None:
+        stats["backlog"] = backlog
     from src.corporate_memory.agent_capture import route_pending_agents
 
     stats["personal_notes_routed"] = route_pending_personal()["written"]
