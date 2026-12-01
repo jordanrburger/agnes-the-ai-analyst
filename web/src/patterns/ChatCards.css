@@ -1,3 +1,23 @@
+.chat-fold__toggle {
+  height: auto;
+  min-height: 0;
+  max-height: none;
+  max-width: calc(100% - 8px);
+  white-space: normal;
+}
+
+.chat-fold__summary {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  text-align: center;
+}
+
 .chat-card {
   container-type: inline-size;
   display: flex;
