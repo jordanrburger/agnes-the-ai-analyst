@@ -745,6 +745,8 @@ def _compute(
         )
     before = live._read_versions(dependencies)
     started = time.monotonic()
+    from src.artifacts.mcp_fetch import call_gate
+
     try:
         fetched = query_inputs.fetch(
             state.definition,
@@ -752,7 +754,7 @@ def _compute(
             state.values,
             viewer,
             query_inputs.RUN_ARTIFACT,
-            run.watch.proceed if run.watch is not None else None,
+            call_gate(run.watch),
         )
     except CertifiedQueryError as exc:
         return failure_of(exc, state)

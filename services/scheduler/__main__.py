@@ -1539,6 +1539,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
         "kind": "artifacts-expiry-reminders",
         "idempotency_key": "artifacts-expiry-reminders",
     },
+    "artifacts-prepare": {
+        "kind": "artifacts-prepare",
+        "idempotency_key": "artifacts-prepare",
+    },
     "capability-evidence": {
         "kind": "capability-evidence",
         "idempotency_key": "capability-evidence",
@@ -2354,6 +2358,18 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 "POST",
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["artifacts-expiry-reminders"],
+            )
+        )
+
+    if expiry_sched is not None:
+        jobs.append(
+            (
+                "artifacts-prepare",
+                expiry_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["artifacts-prepare"],
             )
         )
 

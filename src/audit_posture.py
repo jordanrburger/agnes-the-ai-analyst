@@ -1492,6 +1492,9 @@ POSTURE: dict[str, str] = {
     "POST /api/me/recent-artifacts/remove": "artifact.recent.remove",
     "PUT /api/me/recent-artifacts/settings": "artifact.recent.settings_update",
     "PUT /api/me/artifact-live-cursors": "user.artifact_live_cursors.update",
+    "PUT /api/me/prepared-numbers/{artifact_id}": "artifact.prepared_numbers.consent_on",
+    "DELETE /api/me/prepared-numbers/{artifact_id}": "artifact.prepared_numbers.consent_off",
+    "DELETE /api/me/prepared-numbers": "artifact.prepared_numbers.consent_off",
     "POST /api/artifacts/{artifact_id}/opened": "exempt:noise",
     "PATCH /api/me/personal-agent/settings": "personal_agent.settings.update",
     "POST /api/me/personal-agent/missed": "personal_agent.missed.report",
@@ -1630,6 +1633,7 @@ POSTURE: dict[str, str] = {
     "POST /_pub/p/{share_id}/similar": "artifact.read",
     "POST /_pub/p/{share_id}/presence/visibility": "user.artifact_live_cursors.update",
     "POST /_pub/p/{share_id}/presence/choice": "user.artifact_live_cursors.update",
+    "POST /_pub/p/{share_id}/prepared/consent": "artifact.prepared_numbers.consent_on",
     # Signing out of the reader host ends a session the handoff started, so
     # it carries the matching auth action (written by the handler, only when
     # there was a session to end).
@@ -2065,6 +2069,11 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/me/phone-calls": "exempt:self",
     "GET /api/me/preferences/language": "exempt:self",
     "GET /_pub/p/{share_id}/presence/choice": "exempt:self",
+    "GET /_pub/p/{share_id}/prepared/consent": "exempt:self",
+    "GET /_pub/p/{share_id}/prepared/state": "exempt:self",
+    "GET /_pub/p/{share_id}/prepared": "artifact.prepared_numbers.read",
+    "GET /api/me/prepared-numbers": "exempt:self",
+    "GET /api/me/prepared-numbers/{artifact_id}": "exempt:self",
     "GET /api/me/preferences/artifact-comment-emails": "exempt:self",
     "GET /api/me/preferences/google-chat-notifications": "exempt:self",
     "GET /api/me/preferences/question-offers": "exempt:self",
@@ -3233,6 +3242,7 @@ READ_SELF_AUDITING: frozenset[str] = frozenset(
         "GET /api/v1/computers/{computer_id}/login-store/extension/values",
         "GET /api/me/knowledge-repository/search",
         "GET /api/artifacts/thumbs",
+        "GET /_pub/p/{share_id}/prepared",
         "GET /api/v2/marketplace/skill",
         "GET /api/me/knowledge-repository/files/{path:path}",
         "GET /api/me/knowledge-repository/links",
@@ -3577,6 +3587,8 @@ JOB_POSTURE: dict[str, str] = {
     # Expiry reminders (spec 2026-09-26 §1): content-free sends to the owner
     # (and Editors), URL webhooks and the chosen agent; no row of its own.
     "artifacts-expiry-reminders": "job.run",
+    "artifacts-prepare": "job.run",
+    "artifacts-prepare-pair": "artifact.prepared_numbers.prepare",
     "artifacts-access-ends": "job.run",
     "certified-queries-check": "job.run",
     "certified-query-recertified": "job.run",

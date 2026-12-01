@@ -791,6 +791,12 @@ def _refresh_stopped() -> AdmissionRefused:
     return AdmissionRefused(UNAVAILABLE, "refresh_stopped", "this refresh stopped, so no further call was made")
 
 
+def call_gate(watch: Any) -> Callable[[], bool] | None:
+    if watch is None:
+        return None
+    return getattr(watch, "admits_call", None) or watch.proceed
+
+
 def while_proceeding(admit: AdmitFn, proceed: Callable[[], bool] | None) -> AdmitFn:
     return admit if proceed is None else _WhileProceeding(admit, proceed)
 
