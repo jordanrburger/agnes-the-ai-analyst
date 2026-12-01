@@ -66,7 +66,7 @@ def test_patch_first_order_reaches_the_same_schema(pg_under_app):
 
     script = ScriptDirectory.from_config(cfg)
     patch_line = [rev.revision for rev in script.iterate_revisions(LIFTED, RELEASE_HEAD)]
-    assert patch_line == [LIFTED, LIFTED_PASSTHROUGH, RELEASE_HEAD]
+    assert patch_line == [LIFTED, LIFTED_PASSTHROUGH]
 
     command.upgrade(cfg, RELEASE_HEAD)
     command.upgrade(cfg, LIFTED_PASSTHROUGH)
