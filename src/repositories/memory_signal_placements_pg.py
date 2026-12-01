@@ -7,7 +7,8 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Connection, Engine
 
-from src.models.memory_signals import MemorySignal, MemorySignalPlacement
+from src.models.memory_signals import MemorySignalPlacement
+from src.repositories.session_taxonomy_pg import not_private_sql
 
 PLACES = ("definition", "brief", "question", "drop", "data_request")
 SUBJECT_KINDS = ("existing_table", "new_table", "access")
@@ -17,7 +18,6 @@ class MemorySignalPlacementsPgRepository:
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
         self._t = MemorySignalPlacement.__table__
-        self._signals = MemorySignal.__table__
 
     def place(
         self,
@@ -45,11 +45,12 @@ class MemorySignalPlacementsPgRepository:
                 proposal_id=proposal_id,
             )
             .on_conflict_do_nothing(index_elements=["signal_id"])
+            .returning(self._t.c.signal_id)
         )
         if conn is not None:
-            return conn.execute(stmt).rowcount > 0
+            return conn.execute(stmt).first() is not None
         with self._engine.begin() as own:
-            return own.execute(stmt).rowcount > 0
+            return own.execute(stmt).first() is not None
 
     def placed(self, signal_ids: Sequence[str]) -> dict[str, dict[str, Any]]:
         if not signal_ids:
@@ -67,27 +68,19 @@ class MemorySignalPlacementsPgRepository:
             own.execute(stmt)
 
     def open_definitions(self) -> list[dict[str, Any]]:
-        stmt = (
-            sa.select(
-                self._t,
-                self._signals.c.subject.label("signal_subject"),
-                self._signals.c.statement,
-                self._signals.c.user_id,
-                self._signals.c.source,
-                self._signals.c.thread_id,
-            )
-            .select_from(self._t.join(self._signals, self._signals.c.id == self._t.c.signal_id))
-            .where(self._t.c.place == "definition", self._t.c.settled_at.is_(None))
-            .order_by(self._t.c.placed_at, self._t.c.signal_id)
+        stmt = sa.text(
+            "SELECT p.signal_id, p.place, p.subject_kind, p.subject AS placement_subject, p.scope, p.states_rule, "
+            "p.reason, p.proposal_id, p.topic_id, p.settled_at, p.placed_at, "
+            "ms.subject, ms.statement, ms.user_id, ms.source, ms.thread_id "
+            "FROM memory_signal_placements p JOIN memory_signals ms ON ms.id = p.signal_id "
+            "WHERE p.place = 'definition' AND p.settled_at IS NULL "
+            "AND ms.withdrawn_at IS NULL AND ms.owner_user_id IS NULL "
+            "AND ms.origin NOT IN ('personal_capture', 'personal_decline', 'agent_capture', 'agent_decline') "
+            f"AND {not_private_sql('ms')} "
+            "ORDER BY p.placed_at, p.signal_id"
         )
         with self._engine.connect() as conn:
-            rows = []
-            for row in conn.execute(stmt).mappings():
-                item = dict(row)
-                item["placement_subject"] = item["subject"]
-                item["subject"] = item.pop("signal_subject")
-                rows.append(item)
-            return rows
+            return [dict(row) for row in conn.execute(stmt).mappings()]
 
     def set_topic(self, signal_ids: Sequence[str], topic_id: str | None) -> None:
         if not signal_ids:
