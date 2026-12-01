@@ -268,11 +268,11 @@ function RunLegend() {
       </span>
       <span className={item}>
         <StatusMark bare tone="failed" />
-        wrong or leak
+        wrong, leak or failed
       </span>
       <span className={item}>
         <StatusMark bare tone="needs-you" />
-        answer changed
+        answer changed or needs a look
       </span>
       <span className={item}>
         <StatusMark bare tone="found" />
