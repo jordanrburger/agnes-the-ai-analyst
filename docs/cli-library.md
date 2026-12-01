@@ -37,7 +37,9 @@ edited, which is never silently treated as "start again".
 - `TERM` / `--query` searches server-side over the caller's own rows the way
   the Library page's search box does: every word must appear, in any order, in
   a row's name, description, type, owner, tags or match terms (a data
-  package's table names and ids), ignoring case and accents.
+  package's table names and ids), ignoring case and accents. For a stored
+  file, use its raw name or the readable name without the date, for example
+  `agnes library list "Image uploaded"`.
 - `--tab` narrows to `knowledge` or `capabilities`; omit for both.
 - `--section` narrows to one section key (e.g. `data_package`, `plugin`,
   `recipe`).

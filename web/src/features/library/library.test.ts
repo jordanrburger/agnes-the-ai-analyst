@@ -17,7 +17,7 @@ import { ApiError } from '../../api/errors'
 import { libraryApi } from './api'
 import { dropKind, dragOf } from './drag'
 import { discardDraft, readDrafts } from './drafts'
-import { buildFacets } from './facets'
+import { buildFacets, matchesTerm } from './facets'
 import { entry, row, SECTION } from './fixtures'
 import { applyFacets } from '../../patterns/facets'
 import {
@@ -110,6 +110,19 @@ describe('library list state', () => {
 })
 
 describe('library display names and owners', () => {
+  it('searches stored files by their raw name and server match terms', () => {
+    const name = '0123456789abcdef0123456789abcdef.png'
+    const file = entry(
+      'stored',
+      { type_label: 'Image', added_iso: '2001-02-13T12:00:00', match_terms: 'Image uploaded' },
+      { name },
+    )
+    expect(displayName(file)).toMatch(/^Image uploaded .+/)
+    expect(matchesTerm(file, 'image uploaded')).toBe(true)
+    expect(matchesTerm(file, name)).toBe(true)
+    expect(matchesTerm(file, displayName(file))).toBe(false)
+  })
+
   it('shows readable names for skill slugs and one wording for the organization', () => {
     expect(humanize('sql-reviewer')).toBe('SQL reviewer')
     expect(humanize('renewal-prep')).toBe('Renewal prep')
