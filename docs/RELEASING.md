@@ -1487,7 +1487,10 @@ candidate and "Daily regression" for the daily build.
     daily run cannot touch qa-baseline during a release. Two gaps remain, so
     never start a daily run by hand during a hold: a direct dispatch still
     enters the shared concurrency group before S0 refuses it and can replace
-    a queued release run, and "Re-run failed jobs" reuses a passed S0. Validates the inputs, requires the target instance's `/api/version` to
+    a queued release run, and "Re-run failed jobs" reuses a passed S0. A manual promotion or
+    rollback of `:daily` while a daily run is testing qa-butter is not
+    detected: later shards test the new build under the old candidate's name,
+    so do not move `:daily` by hand while a daily run is in progress. Validates the inputs, requires the target instance's `/api/version` to
     name the candidate's build tag (the digest is recorded as handed over, not
     checked against the instance), reads qa-baseline's version to learn the
     previous release `<prev>` (refusing a qa-baseline that runs the candidate),
