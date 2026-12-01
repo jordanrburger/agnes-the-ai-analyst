@@ -33,7 +33,7 @@ from app.auth.access import is_unrestricted_admin
 from app.auth.dependencies import _get_db, get_current_user
 from app.auth.session_principal import PRINCIPAL_TYPES, ChannelPrincipal
 from app.auth.super_admin import can_read_audit_log, can_read_transcripts, reads_transcript_derived
-from app.instance_config import get_value
+from app.instance_config import _warn_once, get_value
 from app.serialization import AgnesJSONResponse
 from app.services.restricted_tables import policy_restricted_tables
 from connectors.bigquery.access import (
@@ -860,14 +860,23 @@ def _default_remote_query_cap_bytes() -> int:
 DEFAULT_MAX_QUERY_ROWS = 1_000_000
 
 
-def _max_query_rows() -> int:
-    configured = get_value("query", "max_rows")
-    if configured is not None:
-        return configured if type(configured) is int and configured > 0 else DEFAULT_MAX_QUERY_ROWS
+def _default_max_query_rows() -> int:
     try:
         return max(1, int(os.environ.get("AGNES_MAX_QUERY_ROWS", str(DEFAULT_MAX_QUERY_ROWS))))
     except ValueError:
         return DEFAULT_MAX_QUERY_ROWS
+
+
+def _max_query_rows() -> int:
+    configured = get_value("query", "max_rows")
+    if type(configured) is int and configured > 0:
+        return configured
+    if configured is not None:
+        _warn_once(
+            "query.max_rows",
+            "query.max_rows must be a positive integer. Using AGNES_MAX_QUERY_ROWS or the built-in default.",
+        )
+    return _default_max_query_rows()
 
 
 class QueryRequest(BaseModel):

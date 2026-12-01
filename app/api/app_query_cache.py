@@ -283,5 +283,6 @@ def run_for_app(
         return alone()
     versions = table_versions(tables) if tables else None
     rules = table_rules(tables) if tables else None
-    key = (scope, sql, limit, row_ceiling, max_result_bytes(), versions, rules)
+    row_limit = min(limit, row_ceiling) if row_ceiling is not None else limit
+    key = (scope, sql, row_limit, row_limit < limit, max_result_bytes(), versions, rules)
     return app_query_cache.run(key, ttl, versions is not None and rules is not None, compute)

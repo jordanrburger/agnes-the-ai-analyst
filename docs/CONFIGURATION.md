@@ -576,12 +576,13 @@ non-positive or non-numeric value falls back to the default.
 | Approximate size of the rows one query answer carries, in bytes | `query.max_result_bytes` | `268435456` (256 MiB) | `src.result_rows.max_result_bytes()` |
 
 `query.max_rows` clamps the request's `limit`. It must be a positive
-integer. An invalid value in `instance.yaml` uses the built-in default.
-When the key is unset, existing deployments still use `AGNES_MAX_QUERY_ROWS`
-with its original parsing. Set `query.max_rows` in Server config or in
-`instance.yaml` to take over live, then remove the legacy variable from the
-deployment configuration. The admin editor displays the effective fallback
-until the key is saved.
+integer. When the key is unset or invalid, existing deployments still use
+`AGNES_MAX_QUERY_ROWS` with its original parsing, then the built-in default
+if needed. An invalid value in `instance.yaml` logs a warning once per
+process. Set `query.max_rows` in Server config or in `instance.yaml` to take
+over live, then remove the legacy variable from the deployment configuration.
+Server config offers the legacy fallback or the built-in default as the
+reset value when the static file leaves this key unset.
 
 The cap covers `POST /api/query` (and every caller of the same code: the MCP
 `query` tool, `agnes query` on the server, artifact live data, certified

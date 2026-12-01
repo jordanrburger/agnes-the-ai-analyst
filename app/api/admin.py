@@ -15546,11 +15546,11 @@ def _known_fields_resolved() -> dict:
     """
     import copy
 
-    from app.api.query import _max_query_rows
+    from app.api.query import _default_max_query_rows
     from app.instance_config import MCP_OAUTH_REDIRECT_URI_DEFAULTS, preset_flag_default, preset_knob_default
 
     fields = copy.deepcopy(_KNOWN_FIELDS)
-    fields["query"]["max_rows"]["default"] = _max_query_rows()
+    fields["query"]["max_rows"]["default"] = _default_max_query_rows()
     fields["mcp"]["oauth_redirect_uri_allowlist"]["default"] = list(MCP_OAUTH_REDIRECT_URI_DEFAULTS)
     fields["features"]["stack_auto_membership"]["default"] = preset_flag_default("stack_auto_membership")
     fields["instance"]["theme"]["default"] = preset_knob_default("theme")
