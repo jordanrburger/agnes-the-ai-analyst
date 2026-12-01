@@ -540,6 +540,27 @@ def test_a_home_made_outside_sign_in_is_pinned_and_listed_on_the_chats_page(tmp_
     assert [row["id"] for row in rows] == [home.id]
 
 
+def test_cli_chat_reaches_the_home_with_agent_conversations_off(tmp_path, monkeypatch, pg_engine):
+    _switches(monkeypatch, "chief_of_staff", "agent_profiles")
+    client, _ = _pg_client(tmp_path, monkeypatch, pg_engine)
+    tokens = _make_owner_and_group()
+    from app.api import agent_conversations
+    from src.chief_of_staff.provisioning import ensure_chief_of_staff
+    from src.repositories import agents_repo
+
+    monkeypatch.setattr(agent_conversations, "can_access", lambda *args: True)
+    headers = _auth(tokens["owner_token"])
+    default = ensure_chief_of_staff("owner1")
+    agents_repo().create(id="ag-named", owner_user_id="owner1", name="Helper", slug="helper")
+
+    home = client.get(f"/api/v1/agents/{default['slug']}/conversation", headers=headers)
+    assert home.status_code == 404 and home.json()["detail"]["code"] == "conversation_not_found", home.text
+    named = client.get("/api/v1/agents/helper/conversation", headers=headers)
+    assert named.status_code == 409 and named.json()["detail"]["code"] == "agent_conversations_disabled"
+    rail = client.get("/api/v1/agent-conversations", headers=headers)
+    assert rail.status_code == 409
+
+
 def _retired_chief_of_staff() -> str:
     from src.db_pg import get_engine
     from src.repositories import agents_repo, personal_agents_repo
