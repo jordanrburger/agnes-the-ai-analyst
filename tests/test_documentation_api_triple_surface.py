@@ -3749,6 +3749,13 @@ _EXEMPT: dict[str, str] = {
         "MCP-exposed per the 'admin credential-provisioning writes' standing "
         "exemption in CONTRIBUTING.md: the request body carries the Storage token"
     ),
+    "/api/me/home-events": (
+        "the Home page's own channel for reporting that a person opened Home or "
+        "opened a number or a Needs you item from it — no CLI command and no MCP "
+        "tool, because only the web page knows what was on screen and clicked; a "
+        "person or an agent never invokes it. It records only the layout, what was "
+        "opened and a closed kind, never a title, an id or a value"
+    ),
     "/api/me/product-events": (
         "the local MCP bridge's own channel for reporting a tool call it served "
         "itself (`cli/mcp/server.py` is the only caller) — no CLI command, because "
@@ -4517,6 +4524,7 @@ _EXEMPT: dict[str, str] = {
     # and renders the prompt read-only.
     "/api/admin/agents/{agent_id}/prompt-binding": _AGENT_PROMPT_BINDING_REASON,
     "/api/admin/agents/prompt-bindings": _AGENT_PROMPT_BINDING_REASON,
+    "/api/admin/adoption/home": _ADOPTION_REASON,
     "/api/admin/adoption/kpis": _ADOPTION_REASON,
     "/api/admin/adoption/series": _ADOPTION_REASON,
     "/api/admin/adoption/top-skills": _ADOPTION_REASON,

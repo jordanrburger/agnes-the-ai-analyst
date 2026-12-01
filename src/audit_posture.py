@@ -1653,6 +1653,7 @@ POSTURE: dict[str, str] = {
     "PUT /api/admin/product-events/endpoint-secret": "product_events.endpoint_secret.set",
     "DELETE /api/admin/product-events/endpoint-secret": "product_events.endpoint_secret.clear",
     "POST /api/me/product-events": "exempt:noise",
+    "POST /api/me/home-events": "exempt:noise",
     "POST /api/admin/ops-export/runs": "ops_export.run_requested",
     "POST /api/admin/ops-export/setup": "ops_export.setup",
     "PUT /api/admin/ops-export/token": "ops_export.token.set",
@@ -1836,6 +1837,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/store/submissions/{submission_id}/detail": "exempt:ui_support",
     "GET /api/admin/store/verification-requests": "exempt:ui_support",
     # -- app.api.admin_adoption --
+    "GET /api/admin/adoption/home": "adoption.home",
     "GET /api/admin/adoption/kpis": "adoption.kpis",
     "GET /api/admin/adoption/series": "exempt:ui_support",
     "GET /api/admin/adoption/top-skills": "exempt:ui_support",

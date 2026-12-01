@@ -1729,7 +1729,8 @@ is off nothing is measured. It needs a Postgres-backed instance.
   part of a name to narrow the list. With super admin mode on, this page and
   Session analysis need Transcript access, like every other way of reading
   other people's conversations.
-- [Adoption](/admin/adoption): who is using {{ brand }}, and how often.
+- [Adoption](/admin/adoption): who is using {{ brand }}, and how often, including
+  who opens Home and acts from it.
   Its windows are calendar days in UTC: Today, the last 7 and the last 30.
   Tokens, cost and prompts are the ones each person sees on their own
   Activity page, counted on the day they happened (on an instance that keeps

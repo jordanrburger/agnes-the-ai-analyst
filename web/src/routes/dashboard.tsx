@@ -15,6 +15,7 @@ import { DEFAULT_LAYOUT, useHomeLayout, type HomeLayout } from '../features/dash
 import { usePinOrderSnapshot } from '../features/dashboard/Tiles'
 import { firstName, greeting } from '../features/dashboard/model'
 import { MonitoringHome } from '../features/dashboard/MonitoringHome'
+import { useHomeEvents } from '../features/dashboard/homeEvents'
 import { readRememberedPlace, returnPlace } from '../features/artifacts-filters/rememberedPlace'
 import { usePrepareArtifacts } from '../features/dashboard/prepareArtifacts'
 import { routeEntryFor } from '../bootstrap'
@@ -85,6 +86,11 @@ function DashboardRoute() {
   )
   const { layout, update } = useHomeLayout(bootstrap.user.id ?? '', remote)
   const [arranging, setArranging] = useState(false)
+  useHomeEvents(api, {
+    layout: column ? 'focus' : 'classic',
+    enabled: Boolean(bootstrap.user.id) && !embedded && !bootstrap.framed,
+    paused: arranging,
+  })
   const [before, setBefore] = useState<HomeLayout | null>(null)
   const pinOrder = usePinOrderSnapshot(client)
   const [pinsBefore, setPinsBefore] = useState<string[] | undefined>(undefined)

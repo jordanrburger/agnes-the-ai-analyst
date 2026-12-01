@@ -6077,6 +6077,195 @@
         "title": "AdoptionDay",
         "type": "object"
       },
+      "AdoptionHomeKind": {
+        "properties": {
+          "item": {
+            "enum": [
+              "number",
+              "needs_you"
+            ],
+            "title": "Item",
+            "type": "string"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
+          "opens": {
+            "title": "Opens",
+            "type": "integer"
+          },
+          "people": {
+            "title": "People",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "item",
+          "kind",
+          "opens",
+          "people"
+        ],
+        "title": "AdoptionHomeKind",
+        "type": "object"
+      },
+      "AdoptionHomePerson": {
+        "properties": {
+          "days": {
+            "title": "Days",
+            "type": "integer"
+          },
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "last_seen": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Seen"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "opens": {
+            "title": "Opens",
+            "type": "integer"
+          },
+          "user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Id"
+          },
+          "visits": {
+            "title": "Visits",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "user_id",
+          "name",
+          "email",
+          "days",
+          "visits",
+          "opens",
+          "last_seen"
+        ],
+        "title": "AdoptionHomePerson",
+        "type": "object"
+      },
+      "AdoptionHomeResponse": {
+        "properties": {
+          "acted_people": {
+            "title": "Acted People",
+            "type": "integer"
+          },
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "kinds": {
+            "items": {
+              "$ref": "#/components/schemas/AdoptionHomeKind"
+            },
+            "title": "Kinds",
+            "type": "array"
+          },
+          "opens": {
+            "title": "Opens",
+            "type": "integer"
+          },
+          "people": {
+            "title": "People",
+            "type": "integer"
+          },
+          "persons": {
+            "items": {
+              "$ref": "#/components/schemas/AdoptionHomePerson"
+            },
+            "title": "Persons",
+            "type": "array"
+          },
+          "persons_truncated": {
+            "title": "Persons Truncated",
+            "type": "boolean"
+          },
+          "pins_added": {
+            "title": "Pins Added",
+            "type": "integer"
+          },
+          "pins_removed": {
+            "title": "Pins Removed",
+            "type": "integer"
+          },
+          "recording": {
+            "title": "Recording",
+            "type": "boolean"
+          },
+          "visits": {
+            "title": "Visits",
+            "type": "integer"
+          },
+          "window": {
+            "enum": [
+              "24h",
+              "7d",
+              "30d"
+            ],
+            "title": "Window",
+            "type": "string"
+          }
+        },
+        "required": [
+          "window",
+          "available",
+          "recording",
+          "people",
+          "visits",
+          "acted_people",
+          "opens",
+          "pins_added",
+          "pins_removed",
+          "kinds",
+          "persons",
+          "persons_truncated"
+        ],
+        "title": "AdoptionHomeResponse",
+        "type": "object"
+      },
       "AdoptionKpisResponse": {
         "properties": {
           "active_hours": {
@@ -83483,6 +83672,81 @@
           "connect_guide"
         ],
         "title": "HomeAgent",
+        "type": "object"
+      },
+      "HomeEventRecord": {
+        "properties": {
+          "event": {
+            "enum": [
+              "home.viewed",
+              "home.item_opened"
+            ],
+            "title": "Event",
+            "type": "string"
+          },
+          "item": {
+            "anyOf": [
+              {
+                "enum": [
+                  "number",
+                  "needs_you"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Item"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "artifact",
+                  "metric",
+                  "usage",
+                  "check",
+                  "approval",
+                  "question",
+                  "finding",
+                  "task",
+                  "review",
+                  "mention",
+                  "access",
+                  "agent",
+                  "meeting",
+                  "signal",
+                  "other"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
+          "layout": {
+            "anyOf": [
+              {
+                "enum": [
+                  "focus",
+                  "classic"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Layout"
+          }
+        },
+        "required": [
+          "event"
+        ],
+        "title": "HomeEventRecord",
         "type": "object"
       },
       "HomeLayoutBody": {
@@ -191155,6 +191419,82 @@
         ]
       }
     },
+    "/api/admin/adoption/home": {
+      "get": {
+        "description": "How people use Home in the window: who opened it and on how many days, who\nopened a number or a Needs you item from it, which kinds, and pins added or\nremoved. Read from the product events: ``available`` is false on an instance\nwithout Postgres, where nothing is recorded, and ``recording`` is false while\nproduct events are off (rows recorded before still count). ``persons`` lists\nat most 500 people, most days on Home first; ``persons_truncated`` is true\nwhen more used Home in the window. ``q`` narrows ``persons`` to people whose\nname or e-mail contains every word, ignoring case and accents; the totals\nand kinds always cover everyone.",
+        "operationId": "adoption_home_api_admin_adoption_home_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "window",
+            "required": false,
+            "schema": {
+              "default": "7d",
+              "title": "Window",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdoptionHomeResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Adoption Home",
+        "tags": [
+          "admin-adoption"
+        ]
+      }
+    },
     "/api/admin/adoption/kpis": {
       "get": {
         "description": "Headline adoption numbers for the selected window.\n\n``cost_usd`` prices the window's tokens through the shared read model\n(``app.services.usage_stats``), so the figure here is the same one\n/me/activity shows its owner.",
@@ -284214,6 +284554,65 @@
         "summary": "Get External Identity",
         "tags": [
           "me"
+        ]
+      }
+    },
+    "/api/me/home-events": {
+      "post": {
+        "description": "Record that a person opened Home, or opened a number or a Needs you item\nfrom it. The server stamps the time and the person; only the layout, what\nwas opened and its kind travel, never a title, an id or a value. Opening Home\nagain in the same quarter of an hour counts once. Credentials that are not a\nperson's are ignored, and so is every call where product events are off\n(including an instance without Postgres). 600 per user per hour.",
+        "operationId": "record_home_event_api_me_home_events_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HomeEventRecord"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Record Home Event",
+        "tags": [
+          "product-events"
         ]
       }
     },
