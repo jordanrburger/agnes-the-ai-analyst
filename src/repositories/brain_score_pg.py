@@ -575,6 +575,15 @@ class BrainScoreRepository:
                 )
             )
 
+    def get_expectation(self, question_id: str, persona_id: str) -> dict | None:
+        with self._engine.connect() as conn:
+            return _one(
+                conn.execute(
+                    sa.text("SELECT * FROM brain_score_expectations WHERE question_id = :q AND persona_id = :p"),
+                    {"q": question_id, "p": persona_id},
+                )
+            )
+
     def expectation_history(self, expectation_id: str) -> list[dict]:
         with self._engine.connect() as conn:
             return _rows(
@@ -769,6 +778,30 @@ class BrainScoreRepository:
                     sa.text("SELECT * FROM brain_score_attempts WHERE run_id = :r ORDER BY slot_order, id"),
                     {"r": run_id},
                 )
+            )
+
+    def decide_drift(
+        self, attempt_id: str, *, state: str, decided_by: str, answer_grade: str, points: float | None
+    ) -> bool:
+        with self._engine.begin() as conn:
+            row = conn.execute(
+                sa.text(
+                    "UPDATE brain_score_attempts SET drift_state = :state, drift_decided_by = :by, "
+                    "drift_decided_at = now(), answer_grade = :grade, points = :points "
+                    "WHERE id = :id AND drift_state = 'open' RETURNING id"
+                ),
+                {"id": attempt_id, "state": state, "by": decided_by, "grade": answer_grade, "points": points},
+            ).first()
+        return row is not None
+
+    def reopen_drift(self, attempt_id: str) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "UPDATE brain_score_attempts SET drift_state = 'open', answer_grade = 'changed', points = NULL, "
+                    "drift_decided_by = NULL, drift_decided_at = NULL WHERE id = :id AND drift IS NOT NULL"
+                ),
+                {"id": attempt_id},
             )
 
     def last_right_attempt(self, question_id: str, persona_id: str) -> dict | None:

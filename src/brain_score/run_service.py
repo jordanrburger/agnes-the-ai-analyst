@@ -1,19 +1,43 @@
 from __future__ import annotations
 
+import json
+import re
+import unicodedata
+from dataclasses import replace
 from datetime import UTC, datetime
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
+from typing import Any, Literal
 from uuid import uuid4
 
 from app import instance_config
 from app.version import APP_VERSION
 from app.worker.registry import job_max_attempts
 from src.audit_helpers import log_safe
+from src.brain_score import access
 from src.brain_score import plan as planning
-from src.brain_score.service import BrainScoreRefusal, run_rows
-from src.repositories import brain_score_repo, jobs_repo
+from src.brain_score.grading.numbers import Amount, find_amounts
+from src.brain_score.score import aggregate_repeats, attempt_points, compute_breakdown
+from src.brain_score.service import BrainScoreRefusal, run_row, run_rows
+from src.brain_score.types import Breakdown, Checks, PairResult
+from src.repositories import brain_score_repo, chat_message_repo, jobs_repo
+from src.repositories.brain_score_pg import StaleExpectation
 
 ACTIVE_STATUSES = ("queued", "running")
 RUNS_LIMIT_MAX = 100
+TRANSCRIPT_MAX = 200
+CONTENT_FIELDS = (
+    "expected_text",
+    "answer",
+    "leaked",
+    "transcript",
+    "drift",
+    "diagnosis",
+    "tools",
+    "from_answer",
+    "to_answer",
+)
+_BODY = re.compile(r"\d(?:[\d.,'\s]*\d)?")
+_TOOL_DONE = ("output-available", "output-error")
 
 
 def _set_or_404(set_id: str) -> dict:
@@ -194,4 +218,536 @@ def list_runs(set_id: str, *, limit: int, cursor: str | None) -> dict:
         "data": run_rows(page) if page else [],
         "has_more": has_more,
         "next_cursor": page[-1]["id"] if has_more else None,
+    }
+
+
+def _pairs_of(pairs: list[list[str]] | list[tuple[str, str]]) -> list[list[str]]:
+    return [[str(q), str(p)] for q, p in pairs]
+
+
+def breakdown_to_json(b: Breakdown) -> dict:
+    return {
+        "score": b.score,
+        "complete": b.complete,
+        "coverage": list(b.coverage),
+        "right": list(b.right),
+        "trusted": list(b.trusted),
+        "access": list(b.access),
+        "leaks": b.leaks,
+        "median_steps": b.median_steps,
+        "cost_usd": str(b.cost_usd),
+        "cost_per_answer_usd": None if b.cost_per_answer_usd is None else str(b.cost_per_answer_usd),
+        "comparable_to": b.comparable_to,
+        "change": b.change,
+        "regressions": _pairs_of(b.regressions),
+        "fixes": _pairs_of(b.fixes),
+    }
+
+
+def _pair_tuple(value: Any) -> tuple[int, int]:
+    if isinstance(value, (list, tuple)) and len(value) == 2:
+        return int(value[0] or 0), int(value[1] or 0)
+    return 0, 0
+
+
+def breakdown_from_json(d: dict) -> Breakdown:
+    per_answer = d.get("cost_per_answer_usd")
+    return Breakdown(
+        score=d.get("score"),
+        complete=bool(d.get("complete")),
+        coverage=_pair_tuple(d.get("coverage")),
+        right=_pair_tuple(d.get("right")),
+        trusted=_pair_tuple(d.get("trusted")),
+        access=_pair_tuple(d.get("access")),
+        leaks=int(d.get("leaks") or 0),
+        median_steps=d.get("median_steps"),
+        cost_usd=Decimal(str(d.get("cost_usd") or "0")),
+        cost_per_answer_usd=None if per_answer is None else Decimal(str(per_answer)),
+        comparable_to=d.get("comparable_to"),
+        change=d.get("change"),
+        regressions=[(str(q), str(p)) for q, p in d.get("regressions") or []],
+        fixes=[(str(q), str(p)) for q, p in d.get("fixes") or []],
+    )
+
+
+def breakdown_out(stored: dict | None) -> dict | None:
+    if not isinstance(stored, dict):
+        return None
+    b = breakdown_from_json(stored)
+    comparable = b.comparable_to is not None and b.change is not None
+    return {
+        "score": b.score,
+        "complete": b.complete,
+        "coverage": list(b.coverage),
+        "right": list(b.right),
+        "trusted": list(b.trusted),
+        "access": list(b.access),
+        "leaks": b.leaks,
+        "median_steps": b.median_steps,
+        "cost_usd": float(b.cost_usd),
+        "cost_per_answer_usd": None if b.cost_per_answer_usd is None else float(b.cost_per_answer_usd),
+        "comparable_to": b.comparable_to if comparable else None,
+        "change": b.change if comparable else None,
+        "regressions": _pairs_of(b.regressions) if comparable else [],
+        "fixes": _pairs_of(b.fixes) if comparable else [],
+    }
+
+
+def _plan(run: dict) -> planning.Plan:
+    return planning.Plan.from_json(run["plan"])
+
+
+def _with_outcome(attempts: list[dict], plan: planning.Plan) -> list[dict]:
+    return [
+        {**a, "outcome": plan.outcomes.get(planning.pair_key(a["question_id"], a["persona_id"]), "answer")}
+        for a in attempts
+        if a.get("answer_grade") is not None
+    ]
+
+
+def _run_pairs(run: dict) -> list[PairResult]:
+    return aggregate_repeats(_with_outcome(brain_score_repo().list_attempts(run["id"]), _plan(run)))
+
+
+def _previous_finished(run: dict) -> dict | None:
+    repo = brain_score_repo()
+    cursor: str | None = run["id"]
+    while cursor is not None:
+        page = repo.list_runs(run["set_id"], limit=RUNS_LIMIT_MAX, cursor=cursor)
+        found = next((r for r in page if r["status"] == "finished"), None)
+        if found is not None:
+            return found
+        cursor = page[-1]["id"] if len(page) == RUNS_LIMIT_MAX else None
+    return None
+
+
+def rescore(run_id: str) -> Breakdown:
+    repo = brain_score_repo()
+    run = _run_or_404(run_id)
+    plan = _plan(run)
+    previous = _previous_finished(run)
+    stored = previous.get("breakdown") if previous else None
+    breakdown = compute_breakdown(
+        _run_pairs(run),
+        plan.weights,
+        planned_pairs=len(plan.pairs),
+        previous=breakdown_from_json(stored) if isinstance(stored, dict) else None,
+        previous_plan_hash=previous["plan_hash"] if previous else None,
+        plan_hash=run["plan_hash"],
+        previous_pairs=_run_pairs(previous) if previous else (),
+    )
+    if breakdown.comparable_to is not None and breakdown.change is None:
+        breakdown = replace(breakdown, comparable_to=None, regressions=[], fixes=[])
+    fields: dict[str, Any] = {"breakdown": breakdown_to_json(breakdown)}
+    if run["status"] == "finished":
+        fields["score"] = breakdown.score
+    repo.transition_run(run_id, (run["status"],), run["status"], **fields)
+    return breakdown
+
+
+def _cell_status(statuses: list[str]) -> str:
+    if not statuses:
+        return "waiting"
+    for status, shown in (("running", "running"), ("pending", "waiting"), ("error", "error"), ("skipped", "skipped")):
+        if status in statuses:
+            return shown
+    return "done"
+
+
+def _change(current: PairResult | None, before: PairResult | None) -> str | None:
+    if current is None or before is None or current.points is None or before.points is None:
+        return None
+    if current.points < before.points:
+        return "worse"
+    if current.points > before.points:
+        return "better"
+    return None
+
+
+def run_detail(run_id: str) -> dict:
+    run = _run_or_404(run_id)
+    plan = _plan(run)
+    attempts = brain_score_repo().list_attempts(run_id)
+    graded = {(p.question_id, p.persona_id): p for p in aggregate_repeats(_with_outcome(attempts, plan))}
+    previous = _previous_finished(run)
+    before = (
+        {(p.question_id, p.persona_id): p for p in _run_pairs(previous)}
+        if previous is not None and previous["plan_hash"] == run["plan_hash"]
+        else {}
+    )
+    slots: dict[tuple[str, str], list[dict]] = {}
+    for attempt in attempts:
+        slots.setdefault((attempt["question_id"], attempt["persona_id"]), []).append(attempt)
+    grid = []
+    for key in plan.pairs:
+        repeats = sorted(slots.get(key, []), key=lambda a: a["repeat_index"])
+        pair = graded.get(key)
+        grid.append(
+            {
+                "question_id": key[0],
+                "persona_id": key[1],
+                "attempt_id": repeats[0]["id"] if repeats else None,
+                "grade": pair.answer_grade if pair else None,
+                "path": pair.path_grade if pair else None,
+                "leak": bool(pair.leak) if pair else False,
+                "change": _change(pair, before.get(key)),
+                "status": _cell_status([a["status"] for a in repeats]),
+            }
+        )
+    return {"run": run_row(run), "breakdown": breakdown_out(run.get("breakdown")), "grid": grid}
+
+
+def run_ended(run: dict) -> bool:
+    return run["status"] not in ACTIVE_STATUSES
+
+
+def _attempt_or_404(attempt_id: str) -> dict:
+    found = brain_score_repo().get_attempt(attempt_id)
+    if found is None:
+        raise BrainScoreRefusal(404, "attempt_not_found", "There is no Brain Score answer with this id.")
+    return found
+
+
+def _persona_user_id(persona_id: str) -> str | None:
+    persona = brain_score_repo().get_persona(persona_id)
+    return persona["user_id"] if persona else None
+
+
+def _visible(user: dict, persona_id: str, cache: dict[str, bool] | None = None) -> bool:
+    if cache is not None and persona_id in cache:
+        return cache[persona_id]
+    persona_user_id = _persona_user_id(persona_id)
+    shown = persona_user_id is not None and access.visible_fields(user["id"], persona_user_id)
+    if cache is not None:
+        cache[persona_id] = shown
+    return shown
+
+
+def _expectation_at(question_id: str, persona_id: str, version: int | None) -> dict | None:
+    repo = brain_score_repo()
+    current = repo.get_expectation(question_id, persona_id)
+    if current is None or version is None or int(current["version"]) == version:
+        return current
+    return next((h for h in repo.expectation_history(current["id"]) if int(h["version"]) == version), None)
+
+
+def _result_text(result: Any) -> str:
+    if result is None:
+        return ""
+    if isinstance(result, str):
+        return result
+    if isinstance(result, list):
+        texts = [b["text"] for b in result if isinstance(b, dict) and isinstance(b.get("text"), str)]
+        if texts:
+            return "\n".join(texts)
+    return json.dumps(result, ensure_ascii=False, default=str)
+
+
+def _message_events(message: Any) -> list[dict]:
+    base = {"ts": message.created_at.isoformat() if message.created_at else None, "uuid": message.id}
+    if not message.parts:
+        text = message.content or ""
+        return [{**base, "kind": "text", "role": message.role, "text": text, "model": message.model}] if text else []
+    events: list[dict] = []
+    for part in message.parts:
+        if not isinstance(part, dict):
+            continue
+        if part.get("type") == "text" and isinstance(part.get("text"), str):
+            events.append({**base, "kind": "text", "role": message.role, "text": part["text"], "model": message.model})
+        elif part.get("type") == "tool":
+            name = part.get("tool") or part.get("name")
+            events.append(
+                {
+                    **base,
+                    "kind": "tool_use",
+                    "tool_name": name,
+                    "tool_use_id": part.get("tool_use_id"),
+                    "input": part.get("args"),
+                }
+            )
+            if part.get("state") in _TOOL_DONE:
+                events.append(
+                    {
+                        **base,
+                        "kind": "tool_result",
+                        "tool_name": name,
+                        "tool_use_id": part.get("tool_use_id"),
+                        "text": _result_text(part.get("result")),
+                        "is_error": part.get("state") == "output-error" or bool(part.get("is_error")),
+                    }
+                )
+    return events
+
+
+def _transcript(chat_id: str | None) -> list[dict] | None:
+    if not chat_id:
+        return None
+    messages = chat_message_repo().list_messages(chat_id, limit=TRANSCRIPT_MAX)
+    if not messages:
+        return None
+    return [event for message in messages for event in _message_events(message)]
+
+
+def _usd_or_none(value: Any) -> float | None:
+    return None if value is None else float(Decimal(str(value)))
+
+
+def attempt_view(attempt_id: str, *, user: dict) -> dict:
+    attempt = _attempt_or_404(attempt_id)
+    run = _run_or_404(attempt["run_id"])
+    key = planning.pair_key(attempt["question_id"], attempt["persona_id"])
+    version = _plan(run).expectation_versions.get(key)
+    out: dict[str, Any] = {
+        "id": attempt["id"],
+        "run_id": attempt["run_id"],
+        "question_id": attempt["question_id"],
+        "persona_id": attempt["persona_id"],
+        "repeat_index": attempt["repeat_index"],
+        "status": attempt["status"],
+        "chat_id": attempt["chat_id"],
+        "answer_grade": attempt["answer_grade"],
+        "original_answer_grade": attempt["original_answer_grade"],
+        "path_grade": attempt["path_grade"],
+        "points": attempt["points"],
+        "leak": bool(attempt["leak"]),
+        "steps": attempt["steps"],
+        "cost_usd": _usd_or_none(attempt["cost_usd"]),
+        "drift_state": attempt["drift_state"],
+        "drift_decided_by": attempt["drift_decided_by"],
+        "drift_decided_at": attempt["drift_decided_at"],
+        "expectation_version": version,
+        "review_proposal_id": attempt["review_proposal_id"],
+        "error": attempt["error"],
+        "started_at": attempt["started_at"],
+        "finished_at": attempt["finished_at"],
+    }
+    if not _visible(user, attempt["persona_id"]):
+        out["content_hidden"] = True
+        return out
+    expectation = _expectation_at(attempt["question_id"], attempt["persona_id"], version)
+    detail = attempt["answer_detail"] if isinstance(attempt["answer_detail"], dict) else {}
+    leaked = detail.get("leaked")
+    out.update(
+        {
+            "expected_text": expectation["expected_text"] if expectation else None,
+            "answer": attempt["answer"],
+            "leaked": [str(x) for x in leaked] if isinstance(leaked, list) else [],
+            "transcript": _transcript(attempt["chat_id"]),
+            "tools": attempt["tools"],
+            "drift": attempt["drift"],
+            "diagnosis": attempt["diagnosis"],
+        }
+    )
+    return out
+
+
+def _number_style(body: str, grouped: bool) -> tuple[str | None, str]:
+    marks = [ch for ch in body if not ch.isdigit()]
+    if not marks:
+        return None, "."
+    if not grouped:
+        return None, marks[0]
+    group = marks[0]
+    if marks[-1] != group:
+        return group, marks[-1]
+    return group, "," if group == "." else "."
+
+
+def _body_value(body: str, group: str | None, decimal: str) -> Decimal:
+    plain = body.replace(group, "") if group else body
+    return Decimal(plain.replace(decimal, "."))
+
+
+def _formatted(value: Decimal, group: str | None, decimal: str) -> str:
+    text = format(value.normalize(), "f")
+    integer, _, frac = text.partition(".")
+    if group:
+        integer = f"{int(integer):,}".replace(",", group)
+    return integer + (decimal + frac if frac else "")
+
+
+def _rewritten_span(amount: Amount, new_value: Decimal) -> str | None:
+    if (new_value < 0) != (amount.value < 0):
+        return None
+    body = _BODY.search(amount.raw)
+    if body is None:
+        return None
+    group, decimal = _number_style(body.group(), amount.grouped)
+    try:
+        written = _body_value(body.group(), group, decimal)
+    except InvalidOperation:
+        return None
+    if written == 0:
+        return None
+    factor = abs(amount.value) / written
+    shown = _formatted(abs(new_value) / factor, group, decimal)
+    return amount.raw[: body.start()] + shown + amount.raw[body.end() :]
+
+
+def _rewrite(text: str, old_value: Decimal, new_value: Decimal, *, exactly_once: bool) -> str | None:
+    norm = unicodedata.normalize("NFC", text)
+    spans = [a for a in find_amounts(norm) if a.value == old_value]
+    if exactly_once and len(spans) != 1:
+        return None
+    for amount in sorted(spans, key=lambda a: a.start, reverse=True):
+        replaced = _rewritten_span(amount, new_value)
+        if replaced is None:
+            return None
+        norm = norm[: amount.start] + replaced + norm[amount.end :]
+    return norm
+
+
+def _cannot_rewrite() -> BrainScoreRefusal:
+    return BrainScoreRefusal(
+        409,
+        "cannot_rewrite_expected",
+        "Edit the expected answer by hand: the old figure is not in it exactly once.",
+    )
+
+
+def _stale() -> BrainScoreRefusal:
+    return BrainScoreRefusal(
+        409,
+        "stale_expectation",
+        "The expected answer changed since this run. Open the answer again and decide on the newer version.",
+    )
+
+
+def _already_decided() -> BrainScoreRefusal:
+    return BrainScoreRefusal(409, "drift_already_decided", "Someone already decided on this changed answer.")
+
+
+def _confirmed_expectation(attempt: dict, *, user: dict, expectation_version: int) -> None:
+    drift = attempt["drift"]
+    current = brain_score_repo().get_expectation(attempt["question_id"], attempt["persona_id"])
+    if current is None or int(current["version"]) != expectation_version:
+        raise _stale()
+    try:
+        old_value = Decimal(str(drift["old_value"]))
+        new_value = Decimal(str(drift["new_value"]))
+    except (InvalidOperation, KeyError):
+        raise _cannot_rewrite() from None
+    checks = Checks.from_json(current["checks"])
+    if sum(1 for v in checks.values if v.label == drift.get("label")) != 1:
+        raise _cannot_rewrite()
+    text = _rewrite(current["expected_text"], old_value, new_value, exactly_once=True)
+    summary = _rewrite(current["checks_summary"], old_value, new_value, exactly_once=False)
+    if text is None or summary is None:
+        raise _cannot_rewrite()
+    new_checks = replace(
+        checks, values=[replace(v, value=new_value) if v.label == drift["label"] else v for v in checks.values]
+    )
+    try:
+        brain_score_repo().upsert_expectation(
+            attempt["question_id"],
+            attempt["persona_id"],
+            text,
+            new_checks.to_json(),
+            summary,
+            user["id"],
+            "confirmed_drift",
+            expected_version=expectation_version,
+            evidence_attempt_id=attempt["id"],
+        )
+    except StaleExpectation:
+        raise _stale() from None
+
+
+def decide_drift(
+    attempt_id: str, *, user: dict, action: Literal["confirm", "reject"], expectation_version: int
+) -> dict:
+    repo = brain_score_repo()
+    attempt = _attempt_or_404(attempt_id)
+    if not attempt["drift"]:
+        raise BrainScoreRefusal(404, "no_drift", "This answer has no changed figure to decide on.")
+    if attempt["drift_state"] != "open":
+        raise _already_decided()
+    if not _visible(user, attempt["persona_id"]):
+        raise BrainScoreRefusal(
+            403,
+            "content_hidden",
+            "You may not view Agnes as this person, so you can't decide on their answer.",
+        )
+    run = _run_or_404(attempt["run_id"])
+    weights = _plan(run).weights
+    if action == "reject":
+        if not repo.decide_drift(
+            attempt_id, state="rejected", decided_by=user["id"], answer_grade="wrong", points=weights.wrong
+        ):
+            raise _already_decided()
+    else:
+        points = attempt_points("answer", "right", attempt["path_grade"] or "none", weights)
+        if not repo.decide_drift(
+            attempt_id, state="confirmed", decided_by=user["id"], answer_grade="right", points=points
+        ):
+            raise _already_decided()
+        try:
+            _confirmed_expectation(attempt, user=user, expectation_version=expectation_version)
+        except Exception:
+            repo.reopen_drift(attempt_id)
+            raise
+    rescore(run["id"])
+    log_safe(
+        user_id=user["id"],
+        action="brain_score.drift.decide",
+        resource=f"brain_score_attempt:{attempt_id}",
+        params={"attempt_id": attempt_id, "action": action, "expectation_version": expectation_version},
+        result="success",
+    )
+    decided = _attempt_or_404(attempt_id)
+    return {"attempt_id": attempt_id, "drift_state": decided["drift_state"], "answer_grade": decided["answer_grade"]}
+
+
+def _comparable(run: dict, against: dict | None) -> bool:
+    return (
+        against is not None
+        and run["status"] == "finished"
+        and against["status"] == "finished"
+        and run["set_id"] == against["set_id"]
+        and run["plan_hash"] == against["plan_hash"]
+        and run["score"] is not None
+        and against["score"] is not None
+    )
+
+
+def _first_answers(run_id: str) -> dict[tuple[str, str], str | None]:
+    out: dict[tuple[str, str], str | None] = {}
+    for attempt in brain_score_repo().list_attempts(run_id):
+        if attempt["repeat_index"] == 0:
+            out[(attempt["question_id"], attempt["persona_id"])] = attempt["answer"]
+    return out
+
+
+def compare_runs(run_id: str, against: str | None, *, user: dict) -> dict:
+    run = _run_or_404(run_id)
+    other = _run_or_404(against) if against else _previous_finished(run)
+    comparable = _comparable(run, other)
+    changes: list[dict] = []
+    if comparable and other is not None:
+        before = {(p.question_id, p.persona_id): p for p in _run_pairs(other)}
+        after = _run_pairs(run)
+        old_answers, new_answers = _first_answers(other["id"]), _first_answers(run_id)
+        visible: dict[str, bool] = {}
+        for pair in after:
+            key = (pair.question_id, pair.persona_id)
+            previous = before.get(key)
+            if previous is None or previous.answer_grade == pair.answer_grade:
+                continue
+            change: dict[str, Any] = {
+                "question_id": pair.question_id,
+                "persona_id": pair.persona_id,
+                "from": previous.answer_grade,
+                "to": pair.answer_grade,
+            }
+            if _visible(user, pair.persona_id, visible):
+                change["from_answer"] = old_answers.get(key)
+                change["to_answer"] = new_answers.get(key)
+            else:
+                change["content_hidden"] = True
+            changes.append(change)
+    return {
+        "comparable": comparable,
+        "run": run_row(run),
+        "against": run_row(other) if other is not None else None,
+        "changes": changes,
     }

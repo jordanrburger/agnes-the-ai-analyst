@@ -68,6 +68,7 @@ POSTURE: dict[str, str] = {
     "DELETE /api/admin/brain-score/personas/{persona_id}": "brain_score_persona.remove",
     "POST /api/admin/brain-score/sets/{set_id}/runs": "brain_score.run.start",
     "POST /api/admin/brain-score/runs/{run_id}/cancel": "brain_score.run.cancel",
+    "POST /api/admin/brain-score/attempts/{attempt_id}/drift": "brain_score.drift.decide",
     "POST /api/v1/monitoring/sets": "monitoring.set_saved",
     "PUT /api/v1/monitoring/sets/{set_id}": "monitoring.set_saved",
     "DELETE /api/v1/monitoring/sets/{set_id}": "monitoring.set_deleted",
@@ -1737,6 +1738,9 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/brain-score/people": "exempt:ui_support",
     "GET /api/admin/brain-score/definitions": "exempt:ui_support",
     "GET /api/admin/brain-score/sets/{set_id}/runs": "exempt:ui_support",
+    "GET /api/admin/brain-score/runs/{run_id}": "brain_score.run.read",
+    "GET /api/admin/brain-score/attempts/{attempt_id}": "brain_score.attempt.read",
+    "GET /api/admin/brain-score/compare": "brain_score.run.compare",
     "GET /api/v1/monitoring/sets": "monitoring.read",
     "GET /api/v1/monitoring/sets/{set_id}": "monitoring.read",
     "GET /api/v1/monitoring/selection": "monitoring.read",
@@ -3242,6 +3246,7 @@ READ_POSTURE: dict[str, str] = {
 # ---------------------------------------------------------------------------
 READ_SELF_AUDITING: frozenset[str] = frozenset(
     {
+        "GET /api/admin/brain-score/runs/{run_id}",
         "GET /api/chat/admin-changes/{change_id}",
         "GET /api/data-apps/{slug}/code/tree",
         "GET /api/data-apps/{slug}/code/file",

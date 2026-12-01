@@ -6330,6 +6330,21 @@ _EXEMPT: dict[str, str] = {
         "stops a paid run started as other people; CLI `agnes brain-score runs cancel`; no MCP tool under the "
         "spending-authority exemption (CONTRIBUTING.md → API coverage)."
     ),
+    "/api/admin/brain-score/runs/{run_id}": (
+        "Brain Score run detail; CLI `agnes brain-score runs show` and MCP `brain_score_run_show` land with the "
+        "run CLI and MCP tools of the same change, which move this path to _COHORT."
+    ),
+    "/api/admin/brain-score/compare": (
+        "Brain Score compare; CLI `agnes brain-score compare` and MCP `brain_score_compare` land with the run CLI "
+        "and MCP tools of the same change, which move this path to _COHORT."
+    ),
+    "/api/admin/brain-score/attempts/{attempt_id}": (
+        "one person's answer; CLI `runs show --attempt`; MCP stays at grades, spec §7"
+    ),
+    "/api/admin/brain-score/attempts/{attempt_id}/drift": (
+        "changes a person's expected answer; CLI `drift confirm|reject`; human-only like the spending-authority "
+        "exemption"
+    ),
 }
 
 

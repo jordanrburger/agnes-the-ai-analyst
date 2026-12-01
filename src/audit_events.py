@@ -6577,6 +6577,26 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "An admin cancelled a Brain Score run.",
     ),
+    "brain_score.run.read": AuditEvent(
+        "brain_score.run.read",
+        "read",
+        "An admin read a finished Brain Score run and its grid.",
+    ),
+    "brain_score.attempt.read": AuditEvent(
+        "brain_score.attempt.read",
+        "read",
+        "An admin read one Brain Score answer, with its content when allowed to view as that person.",
+    ),
+    "brain_score.run.compare": AuditEvent(
+        "brain_score.run.compare",
+        "read",
+        "An admin compared two Brain Score runs.",
+    ),
+    "brain_score.drift.decide": AuditEvent(
+        "brain_score.drift.decide",
+        "mutation",
+        "An admin confirmed or rejected a changed Brain Score answer.",
+    ),
 }
 
 
