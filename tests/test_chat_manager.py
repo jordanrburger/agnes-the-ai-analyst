@@ -3097,6 +3097,61 @@ def test_idle_ttl_pauses_instead_of_kills(tmp_path):
     asyncio.run(_run())
 
 
+def test_idle_ttl_reaper_does_not_pause_a_session_mid_resume(tmp_path):
+    """Regression: `_resume_live` sets the session ACTIVE and then writes the
+    fresh ticket to the sandbox's stdin. A reaper tick in that window used to
+    see an ACTIVE session with the pre-pause `last_activity` and pause the
+    container again, so the stdin write failed with docker 409 and the chat
+    failed to open. The reaper must leave a session alone while its
+    `_resume_lock` is held, and a resume must count as activity."""
+
+    async def _run():
+        from datetime import datetime as _dt
+        from datetime import timedelta
+
+        mgr = _make_pause_manager(tmp_path, linger_seconds=0)
+        monkeypatch_workdir(mgr)
+        provider = mgr._provider
+        s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
+        ws = FakeWS()
+        attach_task = asyncio.create_task(mgr.attach(s.id, ws))
+        await _wait_until(lambda: s.id in mgr._live)
+        live = mgr._live[s.id]
+        live.sinks = []
+        live.last_activity = _dt.now(UTC) - timedelta(hours=2)
+
+        original_config = mgr._config
+
+        class _PatchedConfig:
+            def __getattr__(self, name):
+                if name == "idle_ttl_seconds":
+                    return 60
+                return getattr(original_config, name)
+
+        mgr._config = _PatchedConfig()
+        async with live._resume_lock:
+            await mgr._reap_once()
+        mgr._config = original_config
+        assert live.state == SessionState.ACTIVE
+        assert not provider.paused, "a session mid-resume must not be paused by the idle reaper"
+
+        await mgr._pause_live(live)
+        assert live.state == SessionState.PAUSED
+        live.last_activity = _dt.now(UTC) - timedelta(hours=2)
+        await mgr._resume_live(live)
+        assert live.state == SessionState.ACTIVE
+        assert (_dt.now(UTC) - live.last_activity).total_seconds() < 60, "a resume must refresh last_activity"
+
+        await mgr.kill(s.id, reason="test_done")
+        attach_task.cancel()
+        try:
+            await attach_task
+        except (asyncio.CancelledError, Exception):
+            pass
+
+    asyncio.run(_run())
+
+
 def test_idle_ttl_kill_mode_spares_in_flight_turn(tmp_path):
     """on_detach='kill': the idle-TTL reaper must NOT kill a session with a
     turn still in flight — including one parked on a pending question/

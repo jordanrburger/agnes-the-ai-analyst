@@ -6540,6 +6540,7 @@ class ChatManager:
                 # Another caller already resumed this session while we were
                 # waiting for the lock — nothing left to do.
                 return
+            live.last_activity = datetime.now(UTC)
             if self._leaving_computer(live, None):
                 return
             session = self._repo.get_session(live.chat_id)
@@ -15332,6 +15333,8 @@ class ChatManager:
                 # leaves the session permanently unusable but never freed.
                 to_kill.append((chat_id, "max_session_seconds"))
                 continue
+            if live._resume_lock.locked():
+                continue
             # Idle TTL: last_activity recency check.
             if (now - live.last_activity).total_seconds() > idle_cutoff:
                 if self._config.on_detach != "pause":
@@ -15381,7 +15384,7 @@ class ChatManager:
 
         for chat_id in to_pause:
             live = self._live.get(chat_id)
-            if live is not None:
+            if live is not None and not live._resume_lock.locked():
                 try:
                     await self._pause_live(live)
                 except Exception:
