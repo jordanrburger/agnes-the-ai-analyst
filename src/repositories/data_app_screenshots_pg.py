@@ -317,7 +317,8 @@ class DataAppScreenshotsPgRepository:
                         "AND NOT EXISTS (SELECT 1 FROM data_app_files f WHERE f.app_id = a.id "
                         "AND f.path ~ '^_cover[.](png|jpe?g|webp)$') "
                         "AND NOT EXISTS (SELECT 1 FROM data_app_screenshots s WHERE s.app_id = a.id "
-                        "AND (s.deployment_id = cur.id OR s.status IN ('queued', 'running') "
+                        "AND ((s.deployment_id = cur.id AND s.status NOT IN ('superseded', 'cancelled')) "
+                        "OR s.status IN ('queued', 'running') "
                         "OR (s.status = 'done' AND s.authority ->> 'deployed_sha' = a.deployed_sha))) "
                         "ORDER BY a.last_request_at DESC NULLS LAST, a.id LIMIT :l"
                     ),
