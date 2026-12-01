@@ -2179,18 +2179,20 @@ storing. Off, every step below behaves as described in the rest of this document
    restricted-source manifest. `review._policy_allows` applies the same rule when the actor is
    `agnes-autopilot`.
    **Settled by agreement** (`src/corporate_memory/agreement.py`). Every time a conflict is touched (a new
-   version, or new evidence for one), `settle_by_agreement` counts the distinct people behind the stored item
-   (`memory_items_repo().teachers`) and behind each open conflicting version of it (the evidence `user_id`s of
-   its `resolve_conflict` proposals, grouped by statement; a person who now backs a new version no longer counts
-   for the stored one, and a report on the item is evidence like any other). One stored item can have several
-   competing versions. The version with the most people wins when it has at least 2 people
-   (`MIN_PEOPLE`), more than the stored item and more than every other version: its proposal is approved as
-   `agnes-autopilot` with `policy_decision` `auto` and the payload key `settled_by_agreement`
-   (`{people, stored, note}`), which lifts the conflict hold for that one decision; every other open version is
-   rejected with a note naming the winner, and each decision request closes with "Settled by agreement: …".
-   One person against the stored item, a tie, or fewer people than the stored side changes nothing. Once a
-   person decided a conflict about the item (a decided `memory_conflict` decision request whose proposal was not
-   decided by Agnes), Agnes never settles that item by agreement again; new versions go to people.
+   report joins it, or the sweep reaches it), `settle_by_agreement` collects what each person said against the
+   stored item: the statement on each of their evidence rows of the open conflict proposals, plus the
+   `other_versions` a later report added. People who taught the stored item count for it, unless they now say
+   something else. Only when at least 2 people stand against the stored item, and more than stand behind it, is
+   one model call (`memory_agreement_versions`) made to group their statements into versions (the same answer
+   in other words is one version); identical wordings need no call. The version with the most people wins when
+   it has at least 2 (`MIN_PEOPLE`), more than the stored item and more than every other version: its
+   proposal is approved as `agnes-autopilot` with `policy_decision` `auto`, the winning wording as the
+   statement when it differs, and the payload key `settled_by_agreement` (`{people, stored, note}`), which lifts
+   the conflict hold for that one decision; any other open conflict proposal on the item is rejected with a note
+   naming the winner, and each decision request closes with "Settled by agreement: …". One person against the
+   stored item, a tie, or fewer people than the stored side changes nothing. Once a person decided a conflict
+   about the item (a decided `memory_conflict` decision request whose proposal was not decided by Agnes),
+   Agnes never settles that item by agreement again; new versions go to people.
    **Answered questions** (`src/corporate_memory/answered_questions.py`). After Agnes stores a fact, and in each
    sweep for facts of the last 14 days not checked yet (the proposal's payload key `questions_checked_at`, at most
    20 facts a sweep), the open knowledge questions worded like the fact (at least two shared content words and

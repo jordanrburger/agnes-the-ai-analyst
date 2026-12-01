@@ -184,7 +184,7 @@ def settle(proposal_id: str, judging: Judging | None = None) -> Settled:
     if held is not None:
         if held == HELD_CONFLICT:
             file_for_proposal(proposal_id)
-            agreed = _settle_by_agreement(str(proposal.get("target_id") or ""))
+            agreed = _settle_by_agreement(str(proposal.get("target_id") or ""), judging)
             if agreed is not None:
                 _answer_questions(agreed.item_id, judging)
             if agreed is not None and proposal_id in (agreed.applied, *agreed.closed):
@@ -266,13 +266,13 @@ def _sweep_questions(judging: Judging) -> int:
         return 0
 
 
-def _settle_by_agreement(item_id: str):
+def _settle_by_agreement(item_id: str, judging: Judging):
     from src.corporate_memory.agreement import settle_by_agreement
 
     if not item_id:
         return None
     try:
-        return settle_by_agreement(item_id)
+        return settle_by_agreement(item_id, extractor=judging.extractor)
     except Exception:
         logger.exception("brain agreement: item %s could not be checked; the next sweep retries", item_id)
         return None
