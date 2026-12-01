@@ -226,7 +226,7 @@ class AgentsPgRepository:
 
         agent = self.get_by_id(slug, include_managed=include_managed)
         if agent is None or agent.get("deleted_at") is not None:
-            return None
+            return self._merged_into(user_id, slug)
         if agent["owner_user_id"] == user_id:
             return agent
 
@@ -239,6 +239,24 @@ class AgentsPgRepository:
         if agent["id"] in granted_ids:
             return agent
         return None
+
+    def _merged_into(self, user_id: str, ref: str) -> Optional[Dict[str, Any]]:
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        "SELECT live.* FROM agents AS gone "
+                        "JOIN personal_agents AS p ON p.merged_agent_id = gone.id AND p.user_id = gone.owner_user_id "
+                        "JOIN agents AS live ON live.id = p.agent_id AND live.deleted_at IS NULL "
+                        "WHERE gone.owner_user_id = :owner AND gone.deleted_at IS NOT NULL "
+                        "AND (gone.id = :ref OR gone.slug = :ref)"
+                    ),
+                    {"owner": user_id, "ref": ref},
+                )
+                .mappings()
+                .first()
+            )
+        return dict(row) if row else None
 
     def list_for_user(self, owner_user_id: str, *, include_managed: bool = False) -> List[Dict[str, Any]]:
         """Every agent this user owns — EXCEPT scratch rows.

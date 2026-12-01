@@ -4,8 +4,6 @@ import logging
 from pathlib import Path
 from typing import Any
 
-from src.agent_instruction_history import RevisionMeta
-
 log = logging.getLogger(__name__)
 
 SWITCH = "chief_of_staff"
@@ -51,6 +49,14 @@ def instructions() -> str:
     return INSTRUCTIONS_PATH.read_text(encoding="utf-8").strip()
 
 
+def display_name(agent: dict[str, Any]) -> str:
+    if agent.get("is_default"):
+        from app.instance_config import get_instance_brand
+
+        return get_instance_brand() or NAME
+    return str(agent.get("name") or NAME)
+
+
 def owner_label(owner: dict[str, Any]) -> str:
     return str(owner.get("name") or "").strip() or str(owner.get("email") or "this person")
 
@@ -71,45 +77,6 @@ def _eligible(owner: dict[str, Any] | None) -> bool:
     return in_audience(str(owner["id"]))[0]
 
 
-def _free_slug(owner_user_id: str) -> str:
-    from src.repositories import agents_repo
-
-    agents = agents_repo()
-    index = 1
-    while True:
-        slug = SLUG if index == 1 else f"{SLUG}-{index}"
-        if agents.get_by_slug(owner_user_id, slug, include_deleted=True) is None:
-            return slug
-        index += 1
-
-
-def _create(owner: dict[str, Any]) -> dict[str, Any] | None:
-    from app.agent_avatar import new_agent_id
-    from src.repositories import agents_repo
-
-    user_id = str(owner["id"])
-    repo = agents_repo()
-    named = [a for a in repo.list_for_admin() if not a.get("is_default")]
-    agent_id = new_agent_id(
-        (a["id"] for a in named if str(a["owner_user_id"]) == user_id),
-        (a["id"] for a in named if str(a["owner_user_id"]) != user_id),
-    )
-    repo.create(
-        id=agent_id,
-        owner_user_id=user_id,
-        name=NAME,
-        slug=_free_slug(user_id),
-        description=description_for(owner),
-        system_prompt=instructions(),
-        tone="concise",
-        greeting=GREETING,
-        status="ready",
-        revision=RevisionMeta(source="import"),
-    )
-    apply_presets(agent_id, user_id)
-    return repo.get_by_id(agent_id)
-
-
 def apply_presets(agent_id: str, owner_user_id: str) -> list[dict[str, Any]]:
     from app.agent_template_presets import plan_presets
     from src.repositories import agent_connection_sign_ins_repo
@@ -126,33 +93,39 @@ def apply_presets(agent_id: str, owner_user_id: str) -> list[dict[str, Any]]:
     return list(plan["applied"])
 
 
-def _artifact_defaults() -> tuple[str, frozenset[str]]:
-    from src.personal_agent.provisioning import AGENT_INSTRUCTIONS, AGENT_NAME, PREVIOUS_AGENT_INSTRUCTIONS
+def _artifact_defaults() -> frozenset[str]:
+    from src.personal_agent.provisioning import AGENT_INSTRUCTIONS, PREVIOUS_AGENT_INSTRUCTIONS
 
-    return AGENT_NAME, frozenset({AGENT_INSTRUCTIONS, *PREVIOUS_AGENT_INSTRUCTIONS})
+    return frozenset({AGENT_INSTRUCTIONS, *PREVIOUS_AGENT_INSTRUCTIONS})
 
 
-def _upgrade(agent: dict[str, Any], owner: dict[str, Any]) -> dict[str, Any]:
-    from src.repositories import agents_repo
-
-    artifact_name, artifact_prompts = _artifact_defaults()
-    fields: dict[str, Any] = {}
-    if agent.get("name") == artifact_name:
-        fields["name"] = NAME
-        fields["description"] = description_for(owner)
-        fields["greeting"] = GREETING
+def _edited_instructions(agent: dict[str, Any]) -> str | None:
     prompt = str(agent.get("system_prompt") or "").strip()
-    if not prompt or prompt in artifact_prompts:
-        fields["system_prompt"] = instructions()
-    if agent.get("memory_write_mode") == "off":
-        fields["memory_write_mode"] = "propose"
-    if not fields:
-        return agent
-    revision = RevisionMeta(source="import") if "system_prompt" in fields else None
-    agents_repo().update(str(agent["id"]), revision=revision, **fields)
-    if "name" in fields:
-        apply_presets(str(agent["id"]), str(owner["id"]))
-    return agents_repo().get_by_id(str(agent["id"])) or agent
+    if not prompt or prompt == instructions() or prompt in _artifact_defaults():
+        return None
+    return prompt
+
+
+def _merge(conn: Any, owner: dict[str, Any], retired: dict[str, Any], default: dict[str, Any]) -> dict[str, int]:
+    from src.repositories import memory_notes_repo, personal_agents_repo, standing_instructions_repo
+
+    user_id = str(owner["id"])
+    counts = personal_agents_repo().merge_agent_on(
+        conn,
+        user_id=user_id,
+        owner_email=str(owner.get("email") or ""),
+        from_agent_id=str(retired["id"]),
+        into_agent=default,
+    )
+    notes = memory_notes_repo().move_agent_notes_on(conn, agent_id=str(retired["id"]), user_id=user_id)
+    counts.update({f"notes_{key}": value for key, value in notes.items() if value})
+    edited = _edited_instructions(retired)
+    if edited is not None:
+        standing_instructions_repo().add_moved_on(
+            conn, agent_id=str(default["id"]), person_user_id=user_id, text=edited
+        )
+        counts["instructions_moved"] = 1
+    return counts
 
 
 def bound_agent(user_id: str) -> dict[str, Any] | None:
@@ -185,34 +158,33 @@ def ensure_chief_of_staff(user_id: str) -> dict[str, Any] | None:
     if not _eligible(owner):
         return None
     assert owner is not None
-    bound = bound_agent(user_id)
-    if bound is not None:
-        return _upgrade(bound, owner)
+    agents = agents_repo()
+    default = agents.get_or_create_default(user_id)
+    binding = binding_for(user_id)
+    if binding is not None and str(binding["agent_id"]) == str(default["id"]):
+        return default
     bindings = personal_agents_repo()
-    created = False
+    action: str | None = None
+    params: dict[str, Any] = {}
     with bindings.engine.begin() as conn:
         bindings.lock_user(conn, user_id)
         binding = bindings.get_in(conn, user_id)
-        agent = agents_repo().get_by_id(str(binding["agent_id"])) if binding else None
-        if not _live_owned(agent, user_id):
-            agent = _create(owner)
-            if agent is None:
-                return None
-            created = True
-            if binding is None:
-                bindings.insert(conn, user_id, str(agent["id"]))
-            else:
-                bindings.rebind(conn, user_id, str(agent["id"]))
-    assert agent is not None
-    if created:
-        _audit(
-            user_id,
-            "chief_of_staff.bound",
-            str(agent["id"]),
-            {"replaced_agent_id": str(binding["agent_id"]) if binding else None},
-        )
-        return agent
-    return _upgrade(agent, owner)
+        previous = agents.get_by_id(str(binding["agent_id"])) if binding else None
+        if binding is None:
+            bindings.insert(conn, user_id, str(default["id"]))
+            action = "chief_of_staff.bound"
+        elif str(binding["agent_id"]) == str(default["id"]):
+            pass
+        elif previous is not None and _live_owned(previous, user_id) and not previous.get("is_default"):
+            action = "chief_of_staff.merged"
+            params = {"merged_agent_id": str(previous["id"]), "moved": _merge(conn, owner, previous, default)}
+        else:
+            bindings.rebind(conn, user_id, str(default["id"]))
+            action = "chief_of_staff.bound"
+            params = {"replaced_agent_id": str(binding["agent_id"])}
+    if action is not None:
+        _audit(user_id, action, str(default["id"]), params)
+    return agents.get_by_id(str(default["id"])) or default
 
 
 def ensure_if_enabled(user_id: str) -> dict[str, Any] | None:
@@ -235,9 +207,10 @@ def home_route(user_id: str) -> str | None:
     agent = ensure_if_enabled(user_id)
     if agent is None or _operator_home_route():
         return None
-    from urllib.parse import quote
+    from src.personal_agent.conversation import link, resolve_main
 
-    return f"/agents?open={quote(str(agent['id']), safe='')}"
+    session_id = resolve_main(str(user_id))
+    return link(session_id) if session_id else "/chat"
 
 
 def is_chief_of_staff(agent: dict[str, Any]) -> bool:
@@ -278,6 +251,24 @@ def owner_section(agent: dict[str, Any]) -> str:
         f"accounts, data access and memory. Below, {first} is the person who owns you.\n\n"
         f"## About {name}\n\n{about}\n\n"
     )
+
+
+def default_craft(agent: dict[str, Any] | None) -> str:
+    if not agent or not agent.get("is_default") or agent.get("deleted_at") is not None:
+        return ""
+    try:
+        if not is_chief_of_staff(agent):
+            return ""
+        from src.chief_of_staff.making import making_section
+        from src.chief_of_staff.setup import guide_section
+
+        intro = owner_section(agent)
+        guide = guide_section(agent)
+        making = making_section(agent)
+    except Exception:
+        log.warning("chief of staff: craft unavailable for %s", agent.get("id"), exc_info=True)
+        return ""
+    return f"# Your role: Chief of Staff\n\n{intro}{instructions()}\n{guide}{making}"
 
 
 def _audit(user_id: str, action: str, agent_id: str, params: dict[str, Any]) -> None:

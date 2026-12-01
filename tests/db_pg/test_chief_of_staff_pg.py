@@ -22,55 +22,114 @@ def test_off_answers_disabled(tmp_path, monkeypatch, pg_engine):
     assert resp.json()["detail"]["code"] == "chief_of_staff_disabled"
 
 
-def test_artifact_agent_becomes_the_undeletable_chief_of_staff(tmp_path, monkeypatch, pg_engine):
-    _switches(monkeypatch, "personal_artifact_agent", "chief_of_staff")
+def test_the_default_agent_becomes_the_chief_of_staff_and_absorbs_the_old_one(tmp_path, monkeypatch, pg_engine):
+    _switches(monkeypatch, "chief_of_staff", "agent_conversations")
     client, _ = _pg_client(tmp_path, monkeypatch, pg_engine)
     tokens = _make_owner_and_group()
-    from app.chat.agent_profile import build_profile
-    from src.chief_of_staff.provisioning import NAME, instructions
-    from src.personal_agent.provisioning import ensure_personal_agent
-    from src.repositories import agents_repo
+    import sqlalchemy as sa
 
-    artifact = ensure_personal_agent("owner1")
+    from app.chat.types import Surface
+
+    from src.chief_of_staff.provisioning import default_craft, ensure_chief_of_staff
+    from src.db_pg import get_engine
+    from src.repositories import (
+        agent_conversation_repo,
+        agent_schedules_repo,
+        agents_repo,
+        chat_session_repo,
+        memory_notes_repo,
+        personal_agents_repo,
+        standing_instructions_repo,
+    )
+    from src.corporate_memory.scope import MemoryReader
+
+    agents_repo().create(
+        id="ag-old-cos",
+        owner_user_id="owner1",
+        name="Chief of Staff",
+        slug="chief-of-staff",
+        status="ready",
+        system_prompt="Always answer in Czech.",
+    )
+    with get_engine().begin() as conn:
+        personal_agents_repo().insert(conn, "owner1", "ag-old-cos")
+    personal_agents_repo().set_about("owner1", "I lead the data team.")
+    home, _ = agent_conversation_repo().ensure_main(user_email="owner@test.com", agent_id="ag-old-cos")
+    plain = chat_session_repo().create_session(user_email="owner@test.com", surface=Surface.WEB, agent_id="ag-old-cos")
+    agent_schedules_repo().create(
+        id="s-brief", agent_id="ag-old-cos", name="Morning brief", schedule="daily 08:00", prompt="Brief me."
+    )
+    reader = MemoryReader.notebook_of_agent("ag-old-cos")
+    for n, text in enumerate(("Q4 plan is due on Friday.", "Dana runs the finance team.")):
+        memory_notes_repo().create(
+            id=f"note-{n}",
+            scope="agent:ag-old-cos/user:owner1",
+            content=text,
+            status="active",
+            created_by="owner1",
+            reader=reader,
+        )
+    memory_notes_repo().create(
+        id="note-mine",
+        scope="user:owner1",
+        content="Dana runs the finance team.",
+        status="active",
+        created_by="owner1",
+        reader=MemoryReader.notebook_of_user("owner1"),
+    )
+
     headers = _auth(tokens["owner_token"])
-
     mine = client.get("/api/v1/me/chief-of-staff", headers=headers)
     assert mine.status_code == 200, mine.text
-    assert mine.json()["id"] == artifact["agent_id"]
-    agent = agents_repo().get_by_id(artifact["agent_id"])
-    assert agent["name"] == NAME
-    assert agent["system_prompt"] == instructions()
-    assert agent["memory_write_mode"] == "propose"
-    assert client.get("/api/v1/me/chief-of-staff", headers=headers).json()["id"] == artifact["agent_id"]
+    default = agents_repo().get_or_create_default("owner1")
+    assert mine.json()["id"] == default["id"]
+    assert mine.json()["about"] == "I lead the data team."
 
-    about = client.put("/api/v1/me/chief-of-staff/about", headers=headers, json={"about": "I lead the data team."})
-    assert about.status_code == 200, about.text
-    assert about.json()["about"] == "I lead the data team."
-    profile = build_profile(agents_repo().get_by_id(artifact["agent_id"]), surface="web")
-    assert profile is not None
-    assert "You are the Chief of Staff of Owner (owner@test.com)" in profile.claude_md
-    assert "I lead the data team." in profile.claude_md
+    binding = personal_agents_repo().get("owner1")
+    assert (binding["agent_id"], binding["merged_agent_id"]) == (default["id"], "ag-old-cos")
+    assert agents_repo().get_by_id("ag-old-cos")["deleted_at"] is not None
+    moved_home = chat_session_repo().get_session(home.id)
+    assert (moved_home.agent_id, moved_home.agent_thread) == (default["id"], "main")
+    assert moved_home.pinned_at is not None
+    moved_plain = chat_session_repo().get_session(plain.id)
+    assert (moved_plain.agent_id, moved_plain.agent_thread) == (default["id"], None)
+    assert agent_schedules_repo().get_by_name(default["id"], "Morning brief") is not None
+    notebook = memory_notes_repo().list(reader=MemoryReader.notebook_of_user("owner1"))
+    active = sorted(n["content"] for n in notebook if n["status"] == "active")
+    assert active == ["Dana runs the finance team.", "Q4 plan is due on Friday."]
+    moved = standing_instructions_repo().list_active(default["id"], "owner1")
+    assert [m["text"] for m in moved] == ["Always answer in Czech."]
+    assert agents_repo().get_runnable_by_slug("owner1", "chief-of-staff")["id"] == default["id"]
 
-    listed = client.get("/api/v1/agents", headers=headers).json()["data"]
-    row = next(r for r in listed if r["id"] == artifact["agent_id"])
-    assert row["personal_agent"] is True
-    assert row["card"]["management"]["delete"]["available"] is False
+    craft = default_craft(agents_repo().get_by_id(default["id"]))
+    assert "You are the Chief of Staff of Owner (owner@test.com)" in craft
+    assert "I lead the data team." in craft
 
-    refused = client.delete(f"/api/v1/agents/{artifact['agent_id']}", headers=headers)
-    assert refused.status_code == 409
-    assert refused.json()["detail"]["code"] == "chief_of_staff_undeletable"
+    with get_engine().connect() as conn:
+        merges = conn.execute(sa.text("SELECT params FROM audit_log WHERE action = 'chief_of_staff.merged'")).all()
+    assert len(merges) == 1
+    assert ensure_chief_of_staff("owner1")["id"] == default["id"]
+    with get_engine().connect() as conn:
+        again = conn.execute(sa.text("SELECT count(*) FROM audit_log WHERE action LIKE 'chief_of_staff.%'")).scalar()
+    assert again == 1
+
+    listed = chat_session_repo().list_sessions(
+        "owner@test.com", hide_agent_threads=("main", "topic"), keep_main_of=default["id"]
+    )
+    assert [row.id for row in listed][:2] == [home.id, plain.id]
 
 
-def test_new_person_gets_one_and_the_audience_decides(tmp_path, monkeypatch, pg_engine):
+def test_new_person_gets_their_default_and_the_audience_decides(tmp_path, monkeypatch, pg_engine):
     _switches(monkeypatch, "chief_of_staff")
     client, _ = _pg_client(tmp_path, monkeypatch, pg_engine)
     tokens = _make_owner_and_group(group_name="no-cos")
     from src.personal_agent import audience
-    from src.repositories import personal_agents_repo
+    from src.repositories import agents_repo, personal_agents_repo
 
     mine = client.get("/api/v1/me/chief-of-staff", headers=_auth(tokens["grantee_token"]))
     assert mine.status_code == 200, mine.text
-    assert mine.json()["slug"] == "chief-of-staff"
+    assert mine.json()["id"] == agents_repo().get_or_create_default("grantee1")["id"]
+    assert mine.json()["name"] == "Agnes"
     assert personal_agents_repo().get("grantee1")["agent_id"] == mine.json()["id"]
 
     real = audience.setting
@@ -80,20 +139,18 @@ def test_new_person_gets_one_and_the_audience_decides(tmp_path, monkeypatch, pg_
     assert excluded.json()["detail"]["code"] == "chief_of_staff_not_available"
 
 
-def test_landing_is_onboarding_then_the_chief_of_staff_unless_the_operator_set_a_home(tmp_path, monkeypatch, pg_engine):
+def test_landing_is_onboarding_then_chat_unless_the_operator_set_a_home(tmp_path, monkeypatch, pg_engine):
     _switches(monkeypatch, "chief_of_staff")
     _pg_client(tmp_path, monkeypatch, pg_engine)
     _make_owner_and_group()
     monkeypatch.delenv("AGNES_HOME_ROUTE", raising=False)
     from app.auth._common import resolve_post_login_redirect
-    from src.repositories import personal_agents_repo, users_repo
+    from src.repositories import users_repo
 
     assert resolve_post_login_redirect("owner1") == "/home#connect"
-    bound = personal_agents_repo().get("owner1")["agent_id"]
 
     users_repo().update("owner1", onboarded=True)
-    landing = resolve_post_login_redirect("owner1")
-    assert landing == f"/agents?open={bound}"
+    assert resolve_post_login_redirect("owner1").startswith("/chat")
 
     monkeypatch.setenv("AGNES_HOME_ROUTE", "/catalog")
     assert resolve_post_login_redirect("owner1") == "/catalog"
@@ -265,18 +322,18 @@ def test_the_chief_of_staff_carries_the_craft_only_while_agent_chat_setup_is_on(
     client, _ = _pg_client(tmp_path, monkeypatch, pg_engine)
     tokens = _make_owner_and_group()
     from app import switches
-    from app.chat.agent_profile import build_profile
     from src.agent_craft import craft_text
     from src.chief_of_staff.making import SECTION_TITLE
+    from src.chief_of_staff.provisioning import default_craft
     from src.repositories import agents_repo
 
     mine = client.get("/api/v1/me/chief-of-staff", headers=_auth(tokens["owner_token"]))
     assert mine.status_code == 200, mine.text
     agent = agents_repo().get_by_id(mine.json()["id"])
-    on = build_profile(agent, surface="web")
-    assert on is not None and SECTION_TITLE in on.claude_md and craft_text() in on.claude_md
+    on = default_craft(agent)
+    assert SECTION_TITLE in on and craft_text() in on
 
     real = switches.switch_value
     monkeypatch.setattr(switches, "switch_value", lambda name: name != "agent_chat_setup" and real(name))
-    off = build_profile(agent, surface="web")
-    assert off is not None and SECTION_TITLE not in off.claude_md and craft_text() not in off.claude_md
+    off = default_craft(agent)
+    assert off and SECTION_TITLE not in off and craft_text() not in off

@@ -8,6 +8,27 @@ from sqlalchemy.engine import Connection, Engine
 from src.agent_instruction_history import RevisionMeta, audit_revision, record_revision_on
 
 
+_UNIQUE_NAME_TABLES = ("agent_schedules", "agent_triggers")
+_PLAIN_TABLES = (
+    "agent_runs",
+    "agent_schedule_proposals",
+    "agent_questions",
+    "standing_instructions",
+    "copilot_background_runs",
+    "agent_artifacts",
+    "agent_webhooks",
+    "monitoring_sets",
+    "report_action_runs",
+    "personal_access_tokens",
+)
+_KEYED_TABLES: dict[str, tuple[str, ...]] = {
+    "agent_tool_approvals": ("grant_key",),
+    "agent_contacts": ("user_id",),
+    "agent_credentials": ("binding_kind", "binding_ref"),
+    "user_agent_admin_tools": ("user_id",),
+}
+
+
 class PersonalAgentsPgRepository:
     def __init__(self, engine: Engine):
         self._engine = engine
@@ -64,9 +85,104 @@ class PersonalAgentsPgRepository:
 
     def rebind(self, conn: Connection, user_id: str, agent_id: str) -> None:
         conn.execute(
-            sa.text("UPDATE personal_agents SET agent_id = :aid, updated_at = CURRENT_TIMESTAMP WHERE user_id = :uid"),
+            sa.text(
+                "UPDATE personal_agents SET agent_id = :aid, updated_at = CURRENT_TIMESTAMP, "
+                "state = CASE WHEN paused_reason = 'agent_deleted' THEN 'active' ELSE state END, "
+                "paused_reason = CASE WHEN paused_reason = 'agent_deleted' THEN NULL ELSE paused_reason END "
+                "WHERE user_id = :uid"
+            ),
             {"uid": user_id, "aid": agent_id},
         )
+
+    def merged_into(self, agent_id: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(sa.text("SELECT * FROM personal_agents WHERE merged_agent_id = :aid"), {"aid": agent_id})
+                .mappings()
+                .first()
+            )
+        return dict(row) if row else None
+
+    def merge_agent_on(
+        self, conn: Connection, *, user_id: str, owner_email: str, from_agent_id: str, into_agent: dict[str, Any]
+    ) -> dict[str, int]:
+        into = str(into_agent["id"])
+        moved = {"from": from_agent_id, "into": into}
+        counts: dict[str, int] = {}
+        home = conn.execute(
+            sa.text(
+                "SELECT id FROM chat_sessions WHERE user_email = :email AND agent_id = :into AND agent_thread = 'main'"
+            ),
+            {"email": owner_email, "into": into},
+        ).first()
+        counts["home_conversation"] = 0
+        if home is None:
+            counts["home_conversation"] = conn.execute(
+                sa.text(
+                    "UPDATE chat_sessions SET agent_id = :into, pinned_at = COALESCE(pinned_at, CURRENT_TIMESTAMP) "
+                    "WHERE agent_id = :from AND agent_thread = 'main' AND user_email = :email"
+                ),
+                {**moved, "email": owner_email},
+            ).rowcount
+        counts["conversations"] = (
+            conn.execute(
+                sa.text("UPDATE chat_sessions SET agent_id = :into, agent_thread = NULL WHERE agent_id = :from"), moved
+            ).rowcount
+            + counts["home_conversation"]
+        )
+        for table in _UNIQUE_NAME_TABLES:
+            conn.execute(
+                sa.text(
+                    f"UPDATE {table} AS t SET name = left(t.name || ' (Chief of Staff)', 200) "
+                    f"WHERE t.agent_id = :from AND EXISTS (SELECT 1 FROM {table} o "
+                    "WHERE o.agent_id = :into AND o.name = t.name)"
+                ),
+                moved,
+            )
+            counts[table] = conn.execute(
+                sa.text(f"UPDATE {table} SET agent_id = :into WHERE agent_id = :from"), moved
+            ).rowcount
+        for table in _PLAIN_TABLES:
+            counts[table] = conn.execute(
+                sa.text(f"UPDATE {table} SET agent_id = :into WHERE agent_id = :from"), moved
+            ).rowcount
+        for table, keys in _KEYED_TABLES.items():
+            same = " AND ".join(f"o.{key} = t.{key}" for key in keys)
+            counts[table] = conn.execute(
+                sa.text(
+                    f"UPDATE {table} AS t SET agent_id = :into WHERE t.agent_id = :from "
+                    f"AND NOT EXISTS (SELECT 1 FROM {table} o WHERE o.agent_id = :into AND {same})"
+                ),
+                moved,
+            ).rowcount
+        counts["agent_tasks"] = conn.execute(
+            sa.text(
+                "UPDATE agent_tasks AS t SET agent_id = :into WHERE t.agent_id = :from AND ("
+                "t.state NOT IN ('queued', 'running', 'waiting_for_answer') OR NOT EXISTS ("
+                "SELECT 1 FROM agent_tasks o WHERE o.agent_id = :into "
+                "AND o.state IN ('queued', 'running', 'waiting_for_answer') "
+                "AND (o.subject_id = t.subject_id OR (o.state = 'running' AND t.state = 'running'))))"
+            ),
+            moved,
+        ).rowcount
+        counts["artifact_watch_channels"] = conn.execute(
+            sa.text("UPDATE artifact_watch_channels SET agent_id = :into, agent_slug = :slug WHERE agent_id = :from"),
+            {**moved, "slug": str(into_agent.get("slug") or "")},
+        ).rowcount
+        conn.execute(
+            sa.text(
+                "UPDATE personal_agents SET agent_id = :into, merged_agent_id = :from, updated_at = CURRENT_TIMESTAMP, "
+                "state = CASE WHEN paused_reason = 'agent_deleted' THEN 'active' ELSE state END, "
+                "paused_reason = CASE WHEN paused_reason = 'agent_deleted' THEN NULL ELSE paused_reason END "
+                "WHERE user_id = :uid"
+            ),
+            {**moved, "uid": user_id},
+        )
+        conn.execute(
+            sa.text("UPDATE agents SET deleted_at = CURRENT_TIMESTAMP WHERE id = :from AND deleted_at IS NULL"),
+            moved,
+        )
+        return {key: value for key, value in counts.items() if value}
 
     def set_about(self, user_id: str, about: str) -> None:
         with self._engine.begin() as conn:
@@ -110,7 +226,7 @@ class PersonalAgentsPgRepository:
             stale = conn.execute(
                 sa.text(
                     "SELECT id, system_prompt FROM agents "
-                    "WHERE id IN (SELECT agent_id FROM personal_agents) "
+                    "WHERE id IN (SELECT agent_id FROM personal_agents) AND NOT is_default "
                     "AND (system_prompt IS NULL OR btrim(system_prompt) = '' "
                     "OR system_prompt = ANY(CAST(:previous AS TEXT[]))) "
                     "ORDER BY id FOR UPDATE"
