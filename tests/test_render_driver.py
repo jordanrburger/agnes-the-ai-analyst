@@ -332,7 +332,7 @@ def test_every_viewport_is_opened_and_captured_when_the_reserve_exceeds_a_short_
 
 @pytest.mark.parametrize("outcome", ["ready", "failed"])
 def test_a_first_read_that_asks_for_a_refresh_is_a_finding_only_when_the_query_did_not_load(clock, outcome):
-    data_url = "https://hub.agnes.example.com/p/s/data/sales"
+    data_url = "https://hub/p/s/data/sales"
     query = [{"name": "sales", "state": outcome, "rows": 1 if outcome == "ready" else None, "generation": 1}]
     browser = _Browser(clock, [lambda elapsed: _state(settled=True, generation=1, queries=query)])
     browser.emit = [
@@ -347,16 +347,14 @@ def test_a_first_read_that_asks_for_a_refresh_is_a_finding_only_when_the_query_d
         ),
         (
             "response",
-            SimpleNamespace(
-                status=409, url="https://hub.agnes.example.com/p/s/data/refresh", request=SimpleNamespace(method="POST")
-            ),
+            SimpleNamespace(status=409, url="https://hub/p/s/data/refresh", request=SimpleNamespace(method="POST")),
         ),
     ]
 
     (result,) = asyncio.run(driver.render_all(browser, _spec(1), clock.now + 60, []))
 
     reported = [item["url"] for item in result["failed_requests"]]
-    assert "https://hub.agnes.example.com/p/s/data/refresh" in reported
+    assert "https://hub/p/s/data/refresh" in reported
     assert (data_url in reported) is (outcome == "failed")
     assert bool(result["console_errors"]) is (outcome == "failed")
 
