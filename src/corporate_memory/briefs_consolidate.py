@@ -17,8 +17,8 @@ CONSOLIDATE_PURPOSE = "brief_consolidate"
 CONSOLIDATED = "consolidated"
 CONSOLIDATE_ATTEMPTS = "consolidate_attempts"
 ACCESS = "access"
-MAX_CONSOLIDATE_BRIEFS = 300
-MAX_CONSOLIDATE_TOKENS = 6000
+MAX_CONSOLIDATE_BRIEFS = 150
+MAX_CONSOLIDATE_TOKENS = 12000
 _DELIMITER = re.compile(r"\b(?:BEGIN|END)\s+DATA\b", re.IGNORECASE)
 _REF = re.compile(r"\[\s*\d+\s*\]")
 
@@ -126,6 +126,7 @@ def consolidate_briefs(
                 schema_name="memory_brief_consolidate",
                 system=CONSOLIDATE_SYSTEM,
                 timeout_s=timeout_s,
+                disable_thinking=True,
             )
     except PER_CALL_LLM_ERRORS:
         return None

@@ -29,7 +29,7 @@ from src.repositories.improvement_proposals_pg import (
 BRIEF_SUBJECT = "brief_subject"
 BRIEF_KIND = "brief_kind"
 BRIEF_PURPOSE = "brief_write"
-MAX_BRIEF_TOKENS = 1500
+MAX_BRIEF_TOKENS = 3000
 MAX_BRIEF_CHARS = 4000
 MAX_SHORTLIST = 5
 FOLLOWS_BRIEF_KEY = "follows_brief"
@@ -207,6 +207,7 @@ def write_brief(
                 schema_name="memory_brief_write",
                 system=BRIEF_SYSTEM,
                 timeout_s=timeout_s,
+                disable_thinking=True,
             )
     except PER_CALL_LLM_ERRORS:
         return None
