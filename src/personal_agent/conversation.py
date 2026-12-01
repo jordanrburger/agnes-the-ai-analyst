@@ -74,11 +74,7 @@ def resolve_main(user_id: str) -> str | None:
         from src.voice.instructions import assert_email_may_use
 
         assert_email_may_use(email, agent_id)
-        session, created = agent_conversation_repo().ensure_main(user_email=email, agent_id=agent_id)
-        if created and is_home(agent_id):
-            from src.repositories import chat_session_repo
-
-            chat_session_repo().set_pinned(session.id, True)
+        session, _ = agent_conversation_repo().ensure_main(user_email=email, agent_id=agent_id)
     except Exception:
         log.warning("personal agent: no main conversation to deliver into", exc_info=True)
         return None
