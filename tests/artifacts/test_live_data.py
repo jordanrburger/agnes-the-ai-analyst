@@ -114,6 +114,9 @@ class FakeCatalog:
     def list_by_source(self, source_type):
         return [r for r in self.list_all() if r.get("source_type") == source_type]
 
+    def find_by_bq_path(self, dataset, table):
+        return next((r for r in self.list_all() if r["id"] == table), None)
+
 
 def _patch_catalog_factory(monkeypatch, factory) -> None:
     importlib.import_module("app.api.query")
@@ -1551,6 +1554,26 @@ def test_a_shared_artifact_accepts_ctes_table_functions_and_values_over_register
     )
     pub = _replace_head_queries(svc, repos, pub, [{"name": "mixed", "sql": sql}])
     assert pub["head_version"] == 2
+
+
+@pytest.mark.parametrize(
+    ("query", "refused"),
+    [
+        ({"sql": "SELECT * FROM `project.dataset.orders` JOIN ghost USING (id)"}, ["ghost (not in the table catalog)"]),
+        ({"sql": "WITH g AS (SELECT 1 AS id) SELECT * FROM `project.dataset.orders` JOIN g USING (id)"}, []),
+        ({"sql": "SELECT count(*) AS n FROM agnes_sessions"}, ["agnes_sessions (not in the table catalog)"]),
+        (
+            {"sql": "", "metric": {"id": "m1"}, "pin": {"table": "dropped_table"}},
+            ["dropped_table (not in the table catalog)"],
+        ),
+        ({"sql": "", "metric": {"id": "m1"}, "pin": {"table": "orders"}}, []),
+    ],
+)
+def test_the_backing_account_check_names_every_table_outside_the_catalog(live, query, refused):
+    from src.artifacts.queries import Manifest, Query
+
+    manifest = Manifest(queries=(Query(name="q", description=None, max_rows=None, **query),))
+    assert live.tables_unreadable_by("svc", manifest) == refused
 
 
 def test_a_query_the_head_no_longer_has_is_not_servable(svc, repos, live):
