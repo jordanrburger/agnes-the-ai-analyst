@@ -139,6 +139,18 @@ function startTitle(run: PassRun, title: string): string {
   return title
 }
 
+export function withRunStart<T extends { id: string; title: string }>(
+  nodes: readonly T[],
+  startId: string | undefined,
+  run: PassRun,
+): T[] {
+  return nodes.map((node) => {
+    if (node.id !== startId) return node
+    const title = startTitle(run, node.title)
+    return title === node.title ? node : { ...node, title }
+  })
+}
+
 function startWho(run: PassRun): string {
   if (run.trigger_kind === 'schedule') return 'Schedule'
   if (run.initiator_name) return `Started by ${run.initiator_name}`

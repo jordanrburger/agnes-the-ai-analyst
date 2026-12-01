@@ -65,7 +65,8 @@ import {
   invocationWord,
   isOpen,
   isSettled,
-  listOrNone,
+  pathFacts,
+  rerunProblemText,
   modeLabel,
   previewOf,
   receiptWord,
@@ -433,14 +434,9 @@ function StepDetail({
   )
 }
 
-function PathsFacts({ paths }: { paths: RunPaths }) {
-  const facts: Fact[] = [
-    { label: 'Ran', value: listOrNone(paths.exercised) },
-    { label: 'Did not run', value: listOrNone(paths.not_exercised) },
-    { label: 'Writes only pretended', value: listOrNone(paths.simulated_writes) },
-    { label: 'Used saved outputs', value: listOrNone(paths.seeded) },
-    { label: 'Already done before', value: listOrNone(paths.deduped) },
-  ]
+function PathsFacts({ paths, titles }: { paths: RunPaths; titles: StepTitles }) {
+  const facts: Fact[] = pathFacts(paths, titles)
+  if (facts.length === 0) return <p className="tw:m-0 tw:text-sm">No step ran.</p>
   return <FactList facts={facts} layout="properties" label="What this run covered" />
 }
 
@@ -1053,7 +1049,7 @@ export function RunDetail({
       )}
       {rerunState?.problem && rerunState.run_id == null && (
         <Note tone="neutral" heading="Run again from the failed step is not offered">
-          {rerunState.problem.message}
+          {rerunProblemText(rerunState.problem)}
         </Note>
       )}
     </>
@@ -1155,7 +1151,7 @@ export function RunDetail({
           title="What this test run covered"
           description="Steps it reached and steps it did not, so you know what is still untested."
         >
-          <PathsFacts paths={paths} />
+          <PathsFacts paths={paths} titles={titles} />
         </SectionCard>
       )}
       <div ref={stepsRef} style={{ scrollMarginTop: '6rem' }}>

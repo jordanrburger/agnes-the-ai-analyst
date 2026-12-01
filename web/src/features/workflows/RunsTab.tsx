@@ -29,6 +29,7 @@ import { RUNS_KEY, RUNS_PAGE } from './keys'
 import { workflowRunHref } from './paths'
 import { RunsFilterBar } from './RunsFilterBar'
 import { RunDetail } from './RunDetail'
+import { shortRunId } from './RunStrip'
 import { useNow } from './useNow'
 import { useRuns, useRunsSummary } from './useRuns'
 import { useStartForm } from './useStartForm'
@@ -256,6 +257,16 @@ export function RunsTab({
     summary.isSuccess &&
     !summary.data.has_runs
   const lastShown = shown[shown.length - 1]
+  const startedWord = (run: WorkflowRun) => {
+    const when = dateTime(run.started_at ?? run.created_at)
+    const twin = shown.some(
+      (other) =>
+        other.id !== run.id &&
+        modeLabel(other) === modeLabel(run) &&
+        dateTime(other.started_at ?? other.created_at) === when,
+    )
+    return twin ? `${when} · ${shortRunId(run.id)}` : when
+  }
   const replayMenu = (run: WorkflowRun) =>
     canReplay && show.active_activation_id
       ? {
@@ -323,7 +334,7 @@ export function RunsTab({
       ]
         .filter(Boolean)
         .join(' · '),
-      when: dateTime(run.started_at ?? run.created_at),
+      when: startedWord(run),
       outcome: mark.label,
       onOpen: () => openRun(run.id),
       ...replayMenu(run),

@@ -16,6 +16,7 @@ import type {
   RunCost,
   RunConsole,
   RunInvocation,
+  RunPaths,
   RunsSummary,
   RunStep,
   WorkflowRun,
@@ -55,8 +56,6 @@ export function runMark(run: Pick<WorkflowRun, 'state' | 'cancel_requested_at'>)
       return { tone: 'needs-you', label: STATUS_WORDS['needs-you'] }
     case 'rejected':
       return { tone: 'failed', label: STATUS_WORDS.failed }
-    case 'succeeded':
-      return { tone: 'stopped', label: FINISHED_WORD }
     default:
       return runStatus(run.state)
   }
@@ -452,8 +451,53 @@ export const invocationWord = (state: string) => INVOCATION_WORDS[state] ?? stat
 export const attemptWord = (state: string) => ATTEMPT_WORDS[state] ?? state
 export const receiptWord = (state: string) => RECEIPT_WORDS[state] ?? state
 
-export function listOrNone(names: string[]): string {
-  return names.length > 0 ? names.join(', ') : 'None'
+export function stepListText(names: readonly string[], titles?: StepTitles): string {
+  return [...new Set(names.map((name) => titles?.get(name) ?? humanize(name)))].join(', ')
+}
+
+export const PATH_GROUPS: readonly { key: keyof Omit<RunPaths, 'mode'>; label: string }[] = [
+  { key: 'exercised', label: 'Ran' },
+  { key: 'not_exercised', label: 'Did not run' },
+  { key: 'simulated_writes', label: 'Writes only pretended' },
+  { key: 'seeded', label: 'Used saved outputs' },
+  { key: 'deduped', label: 'Already done before' },
+]
+
+export function pathFacts(
+  paths: RunPaths | null | undefined,
+  titles?: StepTitles,
+): { label: string; value: string }[] {
+  if (!paths) return []
+  return PATH_GROUPS.flatMap(({ key, label }) => {
+    const names = paths[key] ?? []
+    return names.length > 0 ? [{ label, value: stepListText(names, titles) }] : []
+  })
+}
+
+const RERUN_PROBLEMS: Record<string, string> = {
+  version_changed:
+    'The workflow was activated again, or its authority changed, after this run. Start a new run instead.',
+  workflow_paused: 'The workflow is paused. Resume it first.',
+  feature_disabled: 'Workflows are turned off on this instance.',
+  failed_in_nested:
+    'This run stopped inside a nested workflow. Running it again from there is not supported yet.',
+  failed_in_rework:
+    'This run stopped inside a rework block. Running it again from there is not supported yet.',
+}
+
+export function readableSentence(text: string): string {
+  const parts = text
+    .trim()
+    .split(/;\s+/)
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+  if (parts.length === 0) return ''
+  return parts.map((part) => (/[.!?]$/.test(part) ? part : `${part}.`)).join(' ')
+}
+
+export function rerunProblemText(problem: { code: string; message: string }): string {
+  return RERUN_PROBLEMS[problem.code] ?? readableSentence(problem.message)
 }
 
 export function runElapsed(
