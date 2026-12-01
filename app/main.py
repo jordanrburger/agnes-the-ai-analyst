@@ -71,10 +71,11 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, RedirectResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.sessions import SessionMiddleware
+from starlette.types import ASGIApp
 
 from app.legacy_cli import upgrade_required_response
 from app.middleware.gzip import ContentTypeGZipMiddleware
-from app.middleware.request_id import RequestIdMiddleware
+from app.middleware.request_id import PRESERVE_ERROR_BODY, RequestIdMiddleware, preserve_error_body
 from app.version import APP_VERSION, MIN_COMPAT_CLI_VERSION, server_capabilities
 
 
@@ -3380,10 +3381,15 @@ def _toolbar_show_callback(request, settings) -> bool:
     return True
 
 
+class AgnesApp(FastAPI):
+    def build_middleware_stack(self) -> ASGIApp:
+        return RequestIdMiddleware(super().build_middleware_stack())
+
+
 def create_app() -> FastAPI:
     from app.serialization import AgnesJSONResponse
 
-    app = FastAPI(
+    app = AgnesApp(
         title="AI Harness",
         description="Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
         version=APP_VERSION,
@@ -3798,29 +3804,10 @@ def create_app() -> FastAPI:
 
     app.add_middleware(AuditFallbackMiddleware)
 
-    # Audit-timing + request-meta contextvars (pure ASGI, zero hot-path
-    # overhead) — lets AuditRepository.log() auto-fill duration_ms,
-    # client_ip and correlation_id for every HTTP-triggered audit write;
-    # see src/audit_context.py. Added BEFORE RequestIdMiddleware below so
-    # RequestIdMiddleware ends up the more OUTER of the two (see the next
-    # comment) and this middleware can read request_id_var already set.
     from app.middleware.audit_timing import AuditTimingMiddleware
 
     app.add_middleware(AuditTimingMiddleware)
 
-    # RequestIdMiddleware mounted LAST (of this pair) — Starlette inserts
-    # middleware at index 0, so the last add_middleware call ends up
-    # OUTERMOST and runs FIRST per request. The request_id ContextVar is
-    # set before any downstream middleware or handler runs (including
-    # AuditTimingMiddleware just above, which reads it for correlation_id),
-    # and every response gets the x-request-id header.
-    app.add_middleware(RequestIdMiddleware)
-
-    # HTTP request metrics (three-plane wave 2D, task 1) — registered as an
-    # `@app.middleware("http")` function (not add_middleware) so it becomes
-    # the true OUTERMOST layer, even later than RequestIdMiddleware above:
-    # duration then captures the full per-request latency including every
-    # other middleware (gzip, CORS, session, rate limiting, request-id).
     # Skips METRICS_PATH itself — scraping must never grow the series it's
     # reading. Uses the FastAPI-matched route TEMPLATE
     # (request.scope["route"].path), never the raw path, to keep label
@@ -4740,9 +4727,10 @@ def create_app() -> FastAPI:
 
         user = await _resolve_error_user(request)
         error_page = await run_in_threadpool(error_page_payload, request.url.path, user, code, message, traceback_str)
-        return await run_in_threadpool(
+        page = await run_in_threadpool(
             lambda: render_state_shell(request, user, f"Error {code}", error_page=error_page)
         )
+        return preserve_error_body(request.scope, page)
 
     @app.exception_handler(RequestValidationError)
     async def _validation_error_handler(request, exc: RequestValidationError):
@@ -5115,12 +5103,7 @@ def create_app() -> FastAPI:
         import os as _os
         import traceback as _tb
 
-        from app.logging_config import request_id_var
-
-        request_id = request_id_var.get() or request.scope.get("agnes_request_id")
-        request_id_var.set(request_id)
-        headers = {"x-request-id": request_id} if request_id else None
-
+        request.scope.get("state", {}).pop(PRESERVE_ERROR_BODY, None)
         logger.error("Unhandled exception on %s %s", request.method, redact_secret_path(request.url.path), exc_info=exc)
 
         path_is_api = _is_api_path(request)
@@ -5134,20 +5117,14 @@ def create_app() -> FastAPI:
             # connection strings. Match the JSON branch's debug_on guard.
             # Devin BUG_0001 on PR #136 (b1c6ee9 review).
             visible_message = str(exc) if debug_on else "Internal server error"
-            page = await _render_error(request, 500, visible_message, tb_str)
-            if headers:
-                page.headers.update(headers)
-            return page
+            return await _render_error(request, 500, visible_message, tb_str)
 
         from fastapi.responses import JSONResponse
 
-        body: dict[str, str | None] = {
-            "detail": "Internal server error",
-            "request_id": request_id,
-        }
+        body = {"detail": "Internal server error"}
         if debug_on:
             body["error"] = str(exc)
-        return JSONResponse(body, status_code=500, headers=headers)
+        return JSONResponse(body, status_code=500)
 
     _patch_openapi_auth_errors(app)
 

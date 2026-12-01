@@ -146,7 +146,8 @@
     "0712_sharepoint_reader_binding",
     "0713_search_fp_no_endpoint",
     "0714_ontology_draft_questions",
-    "0715_ontology_type_undo"
+    "0715_ontology_type_undo",
+    "0716_memory_signal_placements"
   ],
-  "stamp": "0716_account_merges"
+  "stamp": "0717_account_merges"
 }

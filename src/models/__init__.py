@@ -286,6 +286,7 @@ from src.models.memory_signals import (
     MemoryQuestionAsk,
     MemorySignal,
     MemorySignalCapture,
+    MemorySignalPlacement,
 )
 from src.models.misc import (
     NewsTemplate,
@@ -777,6 +778,7 @@ __all__ = [
     "MemoryQuestionAsk",
     "MemorySignal",
     "MemorySignalCapture",
+    "MemorySignalPlacement",
     "MetricDefinition",
     "NewsTemplate",
     "Notification",

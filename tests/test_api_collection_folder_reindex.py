@@ -313,4 +313,5 @@ def test_a_crawl_level_graph_failure_answers_502_not_500(seeded_app, resolver, m
     resp = seeded_app["client"].post(
         f"/api/collections/{cid}/folder-reindex", json={"path": "Reports/Q1"}, headers=_auth(seeded_app["admin_token"])
     )
-    assert (resp.status_code, resp.json()) == (502, {"error": "sharepoint_unavailable"})
+    assert resp.status_code == 502
+    assert resp.json() == {"error": "sharepoint_unavailable", "request_id": resp.headers["x-request-id"]}

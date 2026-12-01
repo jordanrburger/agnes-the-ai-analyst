@@ -370,6 +370,7 @@ def test_a_foundation_ticket_reaches_the_foundation_transport_as_the_chat_user(s
     assert sent[0]["url"] == "/api/mcp/http/"
     assert sent[0]["content"] == b'{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
     assert "x-forwarded-for" not in {k.lower() for k in sent[0]["headers"]}
+    assert sent[0]["headers"]["x-request-id"] == resp.headers["x-request-id"]
 
     token = sent[0]["headers"]["Authorization"].removeprefix("Bearer ")
     claims = verify_token(token)

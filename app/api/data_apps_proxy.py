@@ -92,6 +92,7 @@ from app.auth.rate_limit import limiter as _rate_limiter
 from app.auth.session_binding import request_chat_session_id
 from app.coordination.base import CoordinationUnavailable
 from app.coordination.factory import coordination
+from app.middleware.request_id import preserve_error_body
 from app.render import app_screenshot_grants
 from app.render.app_screenshot_grants import AppShotPass
 from src.auth_error_literals import MISSING_AUTH_HEADER_DETAIL
@@ -968,7 +969,7 @@ async def _proxy(
     for set_cookie in resp.headers.get_list("set-cookie"):
         if not _cookie_leaves_app_host(set_cookie, host, app_path, default_path_in_app):
             response.headers.append("set-cookie", set_cookie)
-    return response
+    return preserve_error_body(request.scope, response)
 
 
 async def _stream_object(stream) -> AsyncIterator[bytes]:

@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from src.brain_pages import load
+from src.brain_pages.unsettled import as_items
 from src.brain_pages.write import TITLE_CHARS, clean, item_line
 
 logger = logging.getLogger(__name__)
@@ -147,6 +148,7 @@ def _audit_page(page: dict, record: dict, extractor: Any, context: _Context) -> 
     items = _recorded_items(record)
     conflicts = context.conflicts(items, str(page["audience_key"]))
     items = [{**i, "conflicts": conflicts.get(i["id"], [])} for i in items]
+    items += as_items([str(line) for line in record.get("unsettled") or []])
     with llm_context(workload="corporate_memory", purpose=PURPOSE, subject_id=str(page["artifact_id"])[:200]):
         answer = extractor.extract_json(
             _prompt(str(page["title"]), items, record),
