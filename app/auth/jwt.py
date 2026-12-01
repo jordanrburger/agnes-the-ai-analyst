@@ -140,6 +140,9 @@ def _refuse_if_service_account_session(user_id: str, typ: str) -> None:
         raise ServiceAccountInteractiveLoginError(user_id)
 
 
+ISSUED_AT_MICROS_CLAIM = "iat_us"
+
+
 def create_access_token(
     user_id: str,
     email: str,
@@ -171,11 +174,13 @@ def create_access_token(
     row (issue #1534) — see :func:`_refuse_if_service_account_session`.
     """
     _refuse_if_service_account_session(user_id, typ)
+    issued = datetime.now(timezone.utc)
     payload = {
         "sub": user_id,
         "email": email,
         "typ": typ,
-        "iat": datetime.now(timezone.utc),
+        "iat": issued,
+        ISSUED_AT_MICROS_CLAIM: int(issued.timestamp() * 1_000_000),
         "jti": token_id or uuid.uuid4().hex,
     }
     if not omit_exp:
@@ -183,7 +188,7 @@ def create_access_token(
             expires_delta or timedelta(hours=ACCESS_TOKEN_EXPIRE_HOURS)
         )
     if extra_claims:
-        _reserved = {"sub", "email", "typ", "iat", "jti", "exp"}
+        _reserved = {"sub", "email", "typ", "iat", ISSUED_AT_MICROS_CLAIM, "jti", "exp"}
         for k, v in extra_claims.items():
             if k in _reserved:
                 continue

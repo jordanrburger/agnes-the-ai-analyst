@@ -15,6 +15,7 @@ TABLE_OWNERS = {
     "src/repositories/artifact_prepared_numbers_pg.py",
     "src/models/artifact_prepared_numbers.py",
     "scripts/migrate_duckdb_to_pg/__init__.py",
+    "src/accounts/references.py",
 }
 REPO_USERS = {
     "src/repositories/__init__.py",

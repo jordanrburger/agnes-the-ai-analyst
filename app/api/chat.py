@@ -132,7 +132,7 @@ from app.chat.brain_sources import BrainSourceResolver, attach_brain_sources
 from app.chat.record_sources import RecordClaimResolver, attach_record_sources
 from app.chat.replay import GapReplayGate, replay_since
 from app.chat.sandbox_runner_client import SandboxRunnerError, SandboxRunnerUnavailable
-from app.chat.session_export import PERMANENT_DELETE_KILL_REASON
+from src.session_purge import PERMANENT_DELETE_KILL_REASON
 from app.chat.session_status import read_session_status, read_session_statuses, status_channel
 from app.chat.skills_catalog import (
     BUNDLED_TEMPLATE_DIR,
@@ -2206,6 +2206,10 @@ async def open_in_full_chat(
     source = repo.get_session(chat_id)
     if source is None or source.user_email != user["email"]:
         raise HTTPException(404)
+    from src.sharepoint_access.dependencies import managed_session_files
+
+    if await asyncio.to_thread(managed_session_files, [chat_id]):
+        raise HTTPException(status_code=409, detail="managed_document_conversation_cannot_be_copied")
     if not repo.profile_context_supported:
         raise RequiresPostgresBackend("artifact companion chat (chat_sessions.profile_context)")
     if not is_companion_session(source):
@@ -2463,6 +2467,8 @@ def get_follow_up_suggestion(
     repo = _get_repo(request)
     s = repo.get_session(chat_id)
     if s is None or s.user_email != user["email"]:
+        raise HTTPException(404)
+    if session_audience.hidden_under_view_as(s, user):
         raise HTTPException(404)
     from app.instance_config import get_agent_data_app_access_enabled
 
@@ -3202,11 +3208,14 @@ async def set_session_archived(
     return {"id": chat_id, "archived": body.archived}
 
 
-def fence_runs_before_teardown(session_ids: list[str], *, user_id: str | None = None) -> None:
+def fence_runs_before_teardown(
+    session_ids: list[str], *, user_id: str | None = None, canceller: str | None = None
+) -> None:
     from src.repositories import agent_runs_repo
+    from src.repositories.agent_runs_pg import SESSION_PURGE_CANCELLER
 
     try:
-        agent_runs_repo().fence_sessions(session_ids, user_id=user_id)
+        agent_runs_repo().fence_sessions(session_ids, user_id=user_id, canceller=canceller or SESSION_PURGE_CANCELLER)
     except RequiresPostgresBackend:
         return
     except Exception:
@@ -3217,8 +3226,10 @@ def fence_runs_before_teardown(session_ids: list[str], *, user_id: str | None = 
         ) from None
 
 
-async def tear_down_for_purge(request: Request, chat_id: str) -> tuple[bool, str]:
-    return await _kill_quietly(request, chat_id, reason=PERMANENT_DELETE_KILL_REASON, confirm=True)
+async def tear_down_for_purge(
+    request: Request, chat_id: str, *, reason: str = PERMANENT_DELETE_KILL_REASON
+) -> tuple[bool, str]:
+    return await _kill_quietly(request, chat_id, reason=reason, confirm=True)
 
 
 @router.delete("/sessions/{chat_id}/permanent", status_code=204)
@@ -3430,6 +3441,8 @@ def _ticket_role(request: Request, chat_id: str, user: dict) -> Literal["owner",
     repo = _get_repo(request)
     s = repo.get_session(chat_id)
     if s is None or s.user_email != user["email"]:
+        raise HTTPException(404)
+    if session_audience.hidden_under_view_as(s, user):
         raise HTTPException(404)
     if is_agent_thread(s) and not main_conversation_runnable(s):
         return "revoked"
@@ -5441,7 +5454,15 @@ async def _read_during_attach(
         for task in (reading, attaching):
             if not task.done():
                 task.cancel()
-        await asyncio.gather(reading, attaching, return_exceptions=True)
+        with anyio.CancelScope(shield=True):
+            try:
+                await asyncio.wait({reading, attaching})
+            except asyncio.CancelledError:
+                await asyncio.wait({reading, attaching})
+                raise
+        for task in (reading, attaching):
+            if not task.cancelled():
+                task.exception()
 
 
 def _release_selection_after_admission(staging: SelectionImageStaging, completion: Future[Admission]) -> None:
@@ -5701,6 +5722,12 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
         await ws.close(code=4401, reason="invalid_or_expired_ticket")
         return
     chat_id_v, user_email, by_person, by_agent, answered_from = consumed
+
+    from src.sharepoint_access.dependencies import managed_session_files
+
+    if await asyncio.to_thread(managed_session_files, [chat_id_v]):
+        await ws.close(code=4403, reason="managed_documents_require_direct_read")
+        return
 
     await ws.accept()
     mgr: ChatManager = ws.app.state.chat_manager

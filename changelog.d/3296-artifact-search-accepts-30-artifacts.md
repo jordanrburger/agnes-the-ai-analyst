@@ -1,0 +1,2 @@
+### Changed
+- **Artifact search with `better_search` on stops at 30 nearest artifacts instead of 100.** A search that finds 30 readable artifacts among the nearest sections no longer widens to 1,000 or 2,000 sections and no longer runs the exact scan, which takes over a second on 46,000 sections. The candidates are what the nearest pass found, at least 30, so results deeper in the list can differ from before and paging can end earlier. A reader who can see fewer than 30 matching artifacts still gets the exact scan.

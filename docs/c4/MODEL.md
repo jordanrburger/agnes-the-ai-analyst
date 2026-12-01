@@ -25,7 +25,10 @@ Source-available, self-hosted AI harness: governed data access, agent profiles w
   - → `databricks` Databricks — Warehouse materialization and per-query remote execution
   - → `snowflake` Snowflake — Remote rows and materialized SQL
   - → `claudeAnalytics` Claude Enterprise Analytics API — Per-user token usage and engagement
+  - → `googleDrive` Google Drive — Syncs shared folders and verifies enrolled readers’ document access
   - → `jira` Atlassian Jira — Fetches issues, SLA fields and organizations
+  - → `confluenceCloud` Confluence Cloud — Reads pages and attachments under delegated source identities
+  - → `domino` HCL Domino — Reads Notes documents and attachments under delegated Domino reader identities
   - → `sharepoint` Microsoft SharePoint — Delta crawl, permissions and change subscriptions
   - → `entra` Microsoft Entra ID — Signs users in; group sync; app-only Graph tokens
   - → `googleWorkspace` Google Workspace — Signs users in; group sync; passthrough OAuth
@@ -287,6 +290,7 @@ REST routers, server-rendered pages and the MCP servers. Every router is mounted
   - → `analytics` Analytics plane — Answers read-only queries; some requests rebuild one source [DuckDB]
   - → `extracts` Extracts tree — Serves the parquet downloads Caddy does not; writes Jira, collection, MCP-materialized and data-app table extracts [File]
   - → `coordination` Coordination backend — Rate limits, caches, leases, notifications [in-process or Redis]
+  - → `httpErrorWorker` HTTP error JSON worker — Sends large error JSON and its request ID and receives the annotated bytes [stdio]
   - → `stateDisk` Instance data disk — Config overlay, uploads, clones, collection files and queued backend-switch jobs [File]
   - → `worker` role: worker — Queues jobs [job queue]
   - → `gateway` role: gateway — MCP tools' chat, agent and session-file calls on an instance split into processes [HTTP]
@@ -376,7 +380,7 @@ instance.yaml (the static file plus the admin-writable overlay, re-read when its
 
 *Component · Python, Starlette*
 
-The middleware wrapping every route on every role: request id, audit timing and fallback, security headers, the Origin and Sec-Fetch-Site CSRF gate, view-as read-only refusal, admin-gate-closed tokens, the artifacts body cap, gzip, and the data-app subdomain rewrite to /apps/\<slug>. Streaming paths stay outside response buffering.
+The middleware wrapping every route on every role: request id, audit timing and fallback, security headers, the Origin and Sec-Fetch-Site CSRF gate, view-as read-only refusal, admin-gate-closed tokens, the artifacts body cap, gzip, and the data-app subdomain rewrite to /apps/\<slug>. The middleware adds the current request ID to Agnes-generated HTTP 5xx bodies and response headers. HEAD carries the ID in its header. SCIM and upstream errors keep their bodies and carry the Agnes ID in the header. Streaming success responses stay outside response buffering.
 
 - Uses:
   - → `apiAccess` Access gates — Refuses every non-read under view-as [in-process]
@@ -385,6 +389,7 @@ The middleware wrapping every route on every role: request id, audit timing and 
   - → `apiSourceAccess` BigQuery enforcement modes — Opens a per-request enforcement snapshot [in-process]
   - → `appState` App state — Writes the route's declared audit action when the handler wrote none [SQL]
   - → `apiAudit` Audit log — Request audit context, declared route posture and fallback writes [in-process]
+  - → `httpErrorWorker` HTTP error JSON worker — Sends error JSON above 1 MiB with the request ID for annotation [stdio]
 - Used by:
   - ← `apiAppFactory` App factory and process roles — Registers the middleware stack [in-process]
 
@@ -998,13 +1003,14 @@ Corporate memory: memory domains, memory signals, the proposal review queue and 
 
 *Component · FastAPI*
 
-Collections (upload, ingest, folder reindex), the SharePoint connect wizard and extraction observability, the Graph change-notification receiver, and the fact graph and ontology builder. On a process without the worker role derived-table purge and rebuild are queued, so the api plane does not write analytics.
+Collections (upload, ingest, folder reindex), the SharePoint connect wizard and extraction observability, the Graph change-notification receiver, and the fact graph and ontology builder. Explicit pilot Collections apply revision-bound reader permissions before search and direct file delivery. Cited exhaustive list, sum and join requests recheck the whole visible snapshot before release. On a process without the worker role derived-table purge and rebuild are queued, so the api plane does not write analytics.
 
 - Uses:
   - → `apiCollectionsIngest` Collections ingestion — Ingests uploads when the process holds the worker role [in-process]
   - → `gwFileIntake` File intake and previews — Upload type allowlists [in-process]
   - → `wkRuntime` Job runtime — Queues collections-purge, corpus-extraction, facts and, for a walked drive, sp-delta and sp-content-delta jobs; a directory change notification records a directory read request and queues sp-directory-delta; an admin membership refresh marks Membership Snapshots due now and queues the users part [job queue]
   - → `wkLlmClient` LLM extraction client — Ontology drafting [in-process]
+  - → `wkFacts` Fact extraction — Ontology builder impact: documents already read and their cost estimate [in-process]
   - → `sharepoint` Microsoft SharePoint — Site and drive listing; change subscriptions; live sensitivity-label probe of one file [Microsoft Graph]
   - → `analytics` Analytics plane — Purges and rebuilds derived tables when the process holds the worker role [DuckDB]
   - → `stateDisk` Instance data disk — Uploaded collection files [File]
@@ -1018,6 +1024,7 @@ Collections (upload, ingest, folder reindex), the SharePoint connect wizard and 
   - ← `sharepoint` Microsoft SharePoint — Change notifications [HTTPS]
   - ← `entra` Microsoft Entra ID — Change notifications on /groups and /users (Membership Change Tracking) [HTTPS]
   - ← `wkRuntime` Job runtime — collections-purge runs the derived-table purge [in-process]
+  - ← `wkDriveSync` Scheduled document sync — Purges documents removed from their source scope [in-process]
   - ← `wkCrawler` SharePoint crawler — Upserts and purges corpus file rows and sweeps fact orphans [in-process]
   - ← `wkFacts` Fact extraction — Ships facts through the facts ingest core [in-process]
   - ← `cliKnowledge` Knowledge, semantics and sources commands — Collections and the fact graph [HTTPS]
@@ -1043,8 +1050,10 @@ ingest_file routes one file: tabular files become parquet published atomically u
 - Used by:
   - ← `apiCollectionsApi` Collections and fact graph API — Ingests uploads when the process holds the worker role [in-process]
   - ← `gwChatApi` Chat API — Saves a session file or chat upload to the Library [in-process]
+  - ← `wkDocumentSources` Document source synchronization — Indexes prepared document projections [in-process]
   - ← `wkRuntime` Job runtime — collections-purge re-ingests the file [in-process]
   - ← `wkRuntime` Job runtime — collections-rebuild rebuilds a collection once for the table files waiting on it [in-process]
+  - ← `wkDriveSync` Scheduled document sync — Ingests prepared documents with original source links [in-process]
   - ← `wkCrawler` SharePoint crawler — Ingests the converted document [in-process]
 
 ##### Knowledge search — `apiKnowledgeSearch`
@@ -2244,6 +2253,7 @@ Live chat and agent sessions: per-conversation executors, the turn pump, streame
   - → `computersRunner` computers-runner — Starts the computer; runs the session; stdin and frame stream [HTTP]
   - → `appState` App state — Chat sessions, messages, agent runs and usage [SQL]
   - → `coordination` Coordination backend — Routing leases, replay streams, notification pub/sub [in-process or Redis]
+  - → `httpErrorWorker` HTTP error JSON worker — Sends large error JSON and its request ID and receives the annotated bytes [stdio]
   - → `stateDisk` Instance data disk — Per-user and per-session workspaces [File]
   - → `api` role: api — In-process calls into shared api code: broker policy, artifacts, repositories [in-process]
   - → `worker` role: worker — Queues agent_response and agent_run jobs [job queue]
@@ -2629,6 +2639,7 @@ Durable jobs with lease and heartbeat: the data path (connectors, orchestrator, 
   - → `extracts` Extracts tree — Connectors write the extract.duckdb contract [File]
   - → `analytics` Analytics plane — Rebuilds master views under the rebuild mutex [DuckDB]
   - → `coordination` Coordination backend — Singleton leases for some job kinds; publishes notify:{user} [in-process or Redis]
+  - → `httpErrorWorker` HTTP error JSON worker — Sends large error JSON and its request ID and receives the annotated bytes [stdio]
   - → `stateDisk` Instance data disk — Marketplace clones, packaged knowledge, collected sessions [File]
   - → `appsRunner` apps-runner — Starts, polls, stops and removes App job containers; checks the preview service and takes queued artifact preview screenshots [HTTP]
 - Used by:
@@ -2649,6 +2660,7 @@ Durable jobs: lane slots claim with claim_next (FOR UPDATE SKIP LOCKED, a fresh 
   - → `apiManifest` Distribution and sync API — data-refresh runs the \_run_sync body [in-process]
   - → `wkOrchestrator` SyncOrchestrator — analytics-rebuild, analytics-migrate, jira-refresh, ducklake-maintenance [in-process]
   - → `wkMirror` Object store and distribution mirror — distribution-mirror after every successful data-refresh [in-process]
+  - → `wkDocumentSources` Document source synchronization — Runs delegated reader refresh jobs [in-process]
   - → `wkCrawler` SharePoint crawler — corpus-extraction, folder reindex, ACL sync [in-process]
   - → `wkFacts` Fact extraction — sharepoint-facts-extraction [in-process]
   - → `wkMarketplaceSync` Marketplace sync — marketplaces-sync [in-process]
@@ -2933,6 +2945,19 @@ Pulls daily per-user token usage and engagement from the Claude Enterprise Analy
   - → `appState` App state — Connection secrets and table_registry [SQL]
   - → `wkExtractContract` Extract contract and remote-attach gate — Atomic publish and connection resolution [in-process]
 
+##### Scheduled document sync — `wkDriveSync`
+
+*Component · Python, LangChain, httpx*
+
+The document-source-sync job checks due Google Drive and Confluence Cloud service-account connections. Each source verifies its configured scope, lists documents with pagination, and prepares page or document text for Collections ingestion. A failed inventory preserves existing documents. A mass removal requires confirmation. Credentials come from the connection vault on every run.
+
+- Uses:
+  - → `googleDrive` Google Drive — Lists a folder and exports its Google Docs as text [HTTPS REST]
+  - → `confluenceCloud` Confluence Cloud — Reads the configured space and its pages through the Atlassian API gateway [HTTPS REST]
+  - → `apiCollectionsIngest` Collections ingestion — Ingests prepared documents with original source links [in-process]
+  - → `apiCollectionsApi` Collections and fact graph API — Purges documents removed from their source scope [in-process]
+  - → `appState` App state — Connection state, service credentials and document mappings [SQL]
+
 ##### SyncOrchestrator — `wkOrchestrator`
 
 *Component · Python, DuckDB*
@@ -3075,13 +3100,32 @@ Keeps a drive whose permissions have been read current. A change notification or
 - Used by:
   - ← `wkRuntime` Job runtime — sp-delta, sp-content-delta, sp-acl-refresh, sp-reconcile, sp-freshness-dispatch, sp-directory-delta [in-process]
 
+##### Document source synchronization — `wkDocumentSources`
+
+*Component · Python, HTTPS, PostgreSQL*
+
+Worker jobs reconcile an approved source scope in the identity of one bound reader. A publication points to indexed file revisions, expires after a bounded interval and is withdrawn on credential or connection changes. Delegated SharePoint reads also bind the current Entra identity and original scope policy. Supported workbooks retain typed cell evidence. Native text can retain literal spans from an operator-approved Reviewed Evidence Manifest on the data volume. Both forms of evidence are bound to the readable revision.
+
+- Uses:
+  - → `sharepoint` Microsoft SharePoint — Reads the bound reader’s approved folder, file revisions and content [Microsoft Graph]
+  - → `entra` Microsoft Entra ID — Exchanges a delegated refresh token and verifies its reader and tenant [OAuth 2.0, Microsoft Graph]
+  - → `googleDrive` Google Drive — Reads a delegated reader’s Google Drive inventory, file versions and exports [HTTPS]
+  - → `confluenceCloud` Confluence Cloud — Reads a delegated reader’s pages and attachment revisions [HTTPS]
+  - → `domino` HCL Domino — Reads a delegated reader’s authorized view, notes and attachments [HTTPS]
+  - → `wkConvert` Document conversion — Prepares authorized documents and attachments [in-process]
+  - → `apiCollectionsIngest` Collections ingestion — Indexes prepared document projections [in-process]
+  - → `appState` App state — Reads scoped vault secrets and publishes revision-bound reader access [SQL]
+- Used by:
+  - ← `wkRuntime` Job runtime — Runs delegated reader refresh jobs [in-process]
+
 ##### Document conversion — `wkConvert`
 
 *Component · Python*
 
-The one document-to-markdown converter behind every ingest path: Docling or markitdown for Office, LibreOffice resave for legacy formats, pypdfium2 with heading and table reconstruction for PDF, LLM OCR for scans without a text layer, vision transcription for images. It reports a deterministic error class rather than emitting wrong structure.
+The one document-to-markdown converter behind every ingest path: Docling or markitdown for Office, LibreOffice resave for legacy formats, pypdfium2 with heading and table reconstruction for PDF, page-selective offline Docling OCR for selected scopes and vision OCR for legacy scan paths, vision transcription for images. It reports a deterministic error class rather than emitting wrong structure.
 
 - Uses:
+  - → `documentOcrRunner` Optional document OCR runner — Sends authorized PDF bytes and selected page numbers for optional instance-local CPU OCR [Unix socket]
   - → `anthropic` Anthropic API — Scan OCR and image transcription [HTTPS]
   - → `vertex` Google Vertex AI — Scan OCR and image transcription on Vertex [HTTPS]
   - → `wkAnonymize` Anonymization — Builds its LLM client through the anonymization client factory [in-process]
@@ -3090,6 +3134,8 @@ The one document-to-markdown converter behind every ingest path: Docling or mark
 - Used by:
   - ← `apiCollectionsIngest` Collections ingestion — Text extraction [in-process]
   - ← `gwFileIntake` File intake and previews — Converts a deck to PDF with LibreOffice [in-process]
+  - ← `wkDocumentSources` Document source synchronization — Prepares authorized documents and attachments [in-process]
+  - ← `documentOcrRunner` Optional document OCR runner — Produces digest-bound staged OCR results for offline batches [File]
   - ← `wkCrawler` SharePoint crawler — Converts each file to markdown [in-process]
 
 ##### Anonymization — `wkAnonymize`
@@ -3127,6 +3173,7 @@ The LLM stage after a crawl: each document is read once with one system prompt p
   - → `appState` App state — Graph facts, the LLM response cache and per-connection facts state [SQL]
   - → `wkAnonymize` Anonymization — Builds its LLM client and retry classification through the anonymization client factory [in-process]
 - Used by:
+  - ← `apiCollectionsApi` Collections and fact graph API — Ontology builder impact: documents already read and their cost estimate [in-process]
   - ← `wkRuntime` Job runtime — sharepoint-facts-extraction [in-process]
   - ← `wkCrawler` SharePoint crawler — Starts the facts pass after a crawl [in-process]
   - ← `wkConvert` Document conversion — Classifies and records provider rate-limit conditions [in-process]
@@ -3365,6 +3412,17 @@ Behind the brain_pages switch: the brain-pages-sync job (every five minutes; pay
   - → `appState` App state — Subjects, item assignments, restructure history, per-sentence sources, comment links and audit findings; reads memory items and proposals [SQL]
 - Used by:
   - ← `wkRuntime` Job runtime — brain-pages-sync, brain-pages-settle and brain-pages-audit [in-process]
+
+### Optional document OCR runner — `documentOcrRunner`
+
+*Container · Python, Docling.rs, ONNX Runtime*
+
+Isolated Docling CPU service for instance-local OCR requests. The same offline runner can process an operator-staged PDF batch with CUDA when provisioned on a GPU host. It receives PDF bytes and requested pages, and has no source credentials or publication authority.
+
+- Uses:
+  - → `wkConvert` Document conversion — Produces digest-bound staged OCR results for offline batches [File]
+- Used by:
+  - ← `wkConvert` Document conversion — Sends authorized PDF bytes and selected page numbers for optional instance-local CPU OCR [Unix socket]
 
 ### Scheduler — `scheduler`
 
@@ -3666,6 +3724,18 @@ Short-lived Python child process for each large worksheet read. Inspects the wor
   - ← `apiCollectionsIngest` Collections ingestion — Reads large Excel sheets and returns typed parquet before replacing a table [subprocess, stdio, files]
   - ← `gwChatApi` Chat API — Reads large Excel uploads registered as chat workspace tables [subprocess, stdio, files]
 
+### HTTP error JSON worker — `httpErrorWorker`
+
+*Container · Python, AnyIO*
+
+Reusable Python child processes that annotate Agnes-generated JSON server errors above 1 MiB. The web process passes response bytes and the resolved request ID over pipes. AnyIO starts workers on demand and terminates an active worker when its call is cancelled.
+
+- Used by:
+  - ← `api` role: api — Sends large error JSON and its request ID and receives the annotated bytes [stdio]
+  - ← `gateway` role: gateway — Sends large error JSON and its request ID and receives the annotated bytes [stdio]
+  - ← `worker` role: worker — Sends large error JSON and its request ID and receives the annotated bytes [stdio]
+  - ← `apiMiddleware` HTTP middleware — Sends error JSON above 1 MiB with the request ID for annotation [stdio]
+
 ### Hosted data app — `dataApp`
 
 *Container · Docker*
@@ -3850,6 +3920,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `gwContributedChannels` Contributed channels and Collaborative Sessions — chat_channel_contributions, guard rails, invitations, member requests, tool calls and artifact grants [SQL]
   - ← `gwSharingRules` Sharing Rules and colleagues — agent_exchange_policies [SQL]
   - ← `wkRuntime` Job runtime — claim_next, heartbeat, complete and fail on jobs; LISTEN agnes_jobs wakeup [SQL]
+  - ← `wkDocumentSources` Document source synchronization — Reads scoped vault secrets and publishes revision-bound reader access [SQL]
   - ← `wkKnowledgeRepositoryIndex` Personal Knowledge Repository index — knowledge_repository_files, \_chunks and \_links rows and indexed_sha [SQL]
   - ← `wkPush` Push delivery — Devices, delivery ledger, pending Inbox notifications, artifacts, workflows and agents for access checks, PATs, sessions and the signing keys in the vault [SQL]
   - ← `wkProductJobs` Agent, support, voice and wallet jobs — agent_job_protocol, agent_runs, historical scheduled-result messages and receipts, the agent notify outbox, agent tasks and questions, issue_triage and issue_responder_moves, the Issue Connector feed events it numbers and purges, wallet and voice call rows [SQL]
@@ -3863,6 +3934,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `wkDatabricks` Databricks connector — table_registry and source_connections [SQL]
   - ← `wkSnowflake` Snowflake connector — Connection secrets and table_registry [SQL]
   - ← `wkClaudeEnterprise` Claude Enterprise connector — Connection secrets and table_registry [SQL]
+  - ← `wkDriveSync` Scheduled document sync — Connection state, service credentials and document mappings [SQL]
   - ← `wkOrchestrator` SyncOrchestrator — sync_state, view ownership and the rebuild advisory lease [SQL]
   - ← `wkExtractContract` Extract contract and remote-attach gate — source_connections, connection secrets and remote table_registry rows [SQL]
   - ← `wkProfiler` Data profiler — Reads the metric-to-table map [SQL]
@@ -4353,9 +4425,10 @@ The cloud computer a Grok Bot works on. It reads skills only from its own skill 
 - **Databricks** — `databricks`: SQL warehouse through the Statement Execution API; Unity Catalog metric views. Linked to: `agnes`, `apiDuckdbSessions`, `apiQuery`, `apiSemanticEngine`, `apiSourceConnections`, `wkDatabricks`, `wkOrchestrator`.
 - **Snowflake** — `snowflake`: Attached through DuckDB's snowflake extension for remote rows and materialized SQL; semantic views. Linked to: `agnes`, `apiDuckdbSessions`, `apiQuery`, `apiSemanticEngine`, `apiSourceConnections`, `wkOrchestrator`, `wkSnowflake`.
 - **Claude Enterprise Analytics API** — `claudeAnalytics`: Anthropic REST API read with an Analytics API key: per-user token usage and engagement of a Claude Enterprise organization; no prompt content. Linked to: `agnes`, `wkClaudeEnterprise`.
+- **Google Drive** — `googleDrive`: Drive v3 REST API for syncing a shared folder under a service account or verifying the file inventory and revisions of an enrolled reader. Linked to: `agnes`, `wkDocumentSources`, `wkDriveSync`.
 - **Atlassian Jira** — `jira`: HMAC-signed webhooks plus REST fetches, SLA polls and consistency checks. Linked to: `agnes`, `apiJiraConnector`, `apiSourceConnections`, `apiWorkflows`.
-- **Microsoft SharePoint** — `sharepoint`: Per-drive Graph delta crawl with change notifications; item permissions mirrored into grants. Linked to: `agnes`, `apiCollectionsApi`, `wkCrawler`, `wkSpFreshness`, `wkSpPermissions`.
-- **Microsoft Entra ID** — `entra`: Single-tenant OIDC sign-in, Graph group sync at sign-in and from the Entra group source, and app-only tokens for SharePoint. Linked to: `agnes`, `apiAuthProviders`, `apiCollectionsApi`, `apiDirectorySync`, `apiGroupSync`, `apiIdentityApi`, `wkCrawler`, `wkSpFreshness`, `wkSpPermissions`.
+- **Microsoft SharePoint** — `sharepoint`: Per-drive Graph delta crawl with change notifications; item permissions mirrored into grants. Linked to: `agnes`, `apiCollectionsApi`, `wkCrawler`, `wkDocumentSources`, `wkSpFreshness`, `wkSpPermissions`.
+- **Microsoft Entra ID** — `entra`: Single-tenant OIDC sign-in, Graph group sync at sign-in and from the Entra group source, and app-only tokens for SharePoint. Linked to: `agnes`, `apiAuthProviders`, `apiCollectionsApi`, `apiDirectorySync`, `apiGroupSync`, `apiIdentityApi`, `wkCrawler`, `wkDocumentSources`, `wkSpFreshness`, `wkSpPermissions`.
 - **Google Workspace** — `googleWorkspace`: OIDC sign-in, Admin SDK group sync at sign-in and on a 15-minute staleness check, per-user OAuth for BigQuery passthrough. Linked to: `agnes`, `apiAuthProviders`, `apiDirectorySync`, `apiGroupSync`, `apiSourceAccess`, `apiSourceConnections`.
 - **OIDC identity provider** — `oidcIdp`: Okta or another OIDC provider configured at runtime for sign-in; the Okta Management API for group sync. Linked to: `agnes`, `apiAuthProviders`, `apiDirectorySync`, `apiGroupSync`, `apiIdentityApi`.
 - **Anthropic API** — `anthropic`: Claude models, reached through the broker or by server-side components. Linked to: `agnes`, `apiBroker`, `gwChatManager`, `gwToolRuntime`, `gwTurnHandoff`, `wkAnonymize`, `wkConvert`, `wkFacts`, `wkLlmClient`, `wkPersonalAgent`, `wkWorkflowWatcher`.
@@ -4401,3 +4474,5 @@ The cloud computer a Grok Bot works on. It reads skills only from its own skill 
 - **iPhone app** — `iphoneApp`: The native Agnes app for an iPhone: signs in through the browser approval with PKCE, holds its own PAT, chats with the user's agents and registers its APNs device token to receive push notifications. A network-free notification service extension applies each alert's badge count to a SQLite badge store in the App Group container it shares with the app (counts per push binding, no tokens), so the icon badge stays current while the app is closed. Saves artifacts with their Pages on the phone, per server and person, and shows them without a connection in a reader that can send nothing out. Linked to: `analyst`, `apns`, `appleAssociatedDomains`, `caddy`.
 - **Identity-aware edge proxy** — `edgeIdentityProxy`: A proxy such as Cloudflare Access in front of Agnes's MCP endpoint: signs a person in with the company identity provider, forwards each MCP call with a signed identity assertion, and publishes the public keys that verify it. Linked to: `apiMcp`, `mcpClients`.
 - **MCP client** — `mcpClients`: An MCP-capable tool such as Claude Desktop or Cursor connected to Agnes's MCP server with OAuth 2.1 or a PAT. Linked to: `agnes`, `apiMcp`, `caddy`, `edgeIdentityProxy`.
+- **Confluence Cloud** — `confluenceCloud`: Pages and attachments in configured workspaces. Linked to: `agnes`, `wkDocumentSources`, `wkDriveSync`.
+- **HCL Domino** — `domino`: Authorized Notes views, document fields and attachments exposed through Domino REST API. Linked to: `agnes`, `wkDocumentSources`.

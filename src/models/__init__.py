@@ -10,6 +10,8 @@ from ``src.db_pg`` and adds it to the ``__all__`` re-export below.
 from __future__ import annotations
 
 from src.models.access_policy_revisions import AccessPolicyRevision
+from src.models.account_email_changes import AccountEmailChange
+from src.models.account_merges import AccountMerge
 from src.models.admin_queue_notification_state import AdminQueueNotificationState
 from src.models.agent_notify_outbox import AgentNotifyOutbox
 from src.models.agent_credentials import AgentCredential
@@ -124,7 +126,17 @@ from src.models.client_sessions import (
     OtlpInboxRow,
     TelemetryBatch,
 )
-from src.models.collections import CorpusChunk, CorpusFile, CorpusFileEvent, CorpusFileSource, FileCorpus
+from src.models.collections import (
+    CorpusChunk,
+    CorpusFile,
+    CorpusFileEvent,
+    CorpusFileSource,
+    DocumentReaderAccess,
+    DocumentReaderFile,
+    DocumentReaderWorkbook,
+    DocumentSourceCollection,
+    FileCorpus,
+)
 from src.models.company_decisions import CompanyDecision, DecisionOffer
 from src.models.config import GlossaryTerm, InstanceTemplate, MetricDefinition, PersonalAccessToken
 from src.models.connections import ConnectionSecret, SourceConnection
@@ -274,6 +286,7 @@ from src.models.memory_signals import (
     MemoryQuestionAsk,
     MemorySignal,
     MemorySignalCapture,
+    MemorySignalPlacement,
 )
 from src.models.misc import (
     NewsTemplate,
@@ -497,6 +510,8 @@ __all__ = [
     "WalletNotice",
     "WalletPurchase",
     "AccessPolicyRevision",
+    "AccountEmailChange",
+    "AccountMerge",
     "Agent",
     "AgentArtifact",
     "AgentCredential",
@@ -622,6 +637,10 @@ __all__ = [
     "CorpusFile",
     "CorpusFileEvent",
     "CorpusFileSource",
+    "DocumentReaderAccess",
+    "DocumentReaderFile",
+    "DocumentReaderWorkbook",
+    "DocumentSourceCollection",
     "Correction",
     "DataApp",
     "AgentFlag",
@@ -759,6 +778,7 @@ __all__ = [
     "MemoryQuestionAsk",
     "MemorySignal",
     "MemorySignalCapture",
+    "MemorySignalPlacement",
     "MetricDefinition",
     "NewsTemplate",
     "Notification",

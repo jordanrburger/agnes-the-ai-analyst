@@ -65,7 +65,7 @@ def static_sql_problem(sql: Any) -> str | None:
 
 def _identity(table_id: str, row: Mapping[str, Any] | None) -> str:
     stamp = row.get("registered_at") if row else None
-    text = stamp.isoformat() if hasattr(stamp, "isoformat") else (str(stamp) if stamp else "")
+    text = stamp.isoformat() if stamp is not None and hasattr(stamp, "isoformat") else (str(stamp) if stamp else "")
     return f"{table_id}@{text}"
 
 
@@ -137,13 +137,14 @@ def owner_can_read_table(user_id: str, table_id: str) -> bool:
 
 
 def owner_can_read_collection(user_id: str, collection_id: str) -> bool:
+    from src.ingest.document_source_access import reserved_connection_id
     from src.repositories import file_corpora_repo, users_repo
     from src.sharepoint_access.scope import read_scope_for_request
 
     user = users_repo().get_by_id(user_id)
     if user is None or user.get("active") is False:
         return False
-    if file_corpora_repo().get(collection_id) is None:
+    if reserved_connection_id(collection_id) or file_corpora_repo().get(collection_id) is None:
         return False
     return bool(_as_run_owner(lambda: read_scope_for_request(user).can_read_corpus(collection_id)))
 
@@ -279,12 +280,13 @@ def search_collection(
     user_id: str, collection_id: str, query: str, top_k: int, *, with_file_id: bool = False
 ) -> list[dict[str, Any]]:
     from src.audience_classes import text_withheld_collection_ids
+    from src.ingest.document_source_access import reserved_connection_id
     from src.ingest.retrieval import search_with_meta
     from src.sharepoint_access.scope import read_scope_for_request
 
     user = owner_user(user_id)
     scope = read_scope_for_request(user)
-    if not scope.can_read_corpus(collection_id):
+    if reserved_connection_id(collection_id) or not scope.can_read_corpus(collection_id):
         raise ActionRefused("the workflow owner cannot read this collection", code="collection_not_readable")
     if collection_id in text_withheld_collection_ids(user, [collection_id]):
         return []

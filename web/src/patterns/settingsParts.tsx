@@ -330,7 +330,7 @@ export function readable(n: number, unit?: string | null): string | null {
   return n >= 10000 ? formatNumber(n) : null
 }
 
-function TextAreaControl({ item, id, value, disabled, onChange }: ControlProps) {
+function TextAreaControl({ item, id, value, entry, disabled, onChange }: ControlProps) {
   const asText = (v: SettingValue): string =>
     item.kind === 'list'
       ? Array.isArray(v)
@@ -341,27 +341,30 @@ function TextAreaControl({ item, id, value, disabled, onChange }: ControlProps) 
         : JSON.stringify(v, null, 2)
   const [text, setText] = useState(asText(value))
   const [focused, setFocused] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const invalid = entry?.invalid
+  const hasError = !!invalid
+  const displayed = invalid?.text ?? text
   const serialized = JSON.stringify(value)
   useEffect(() => {
-    if (!focused) setText(asText(value))
+    if (!focused || hasError) setText(asText(value))
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [serialized, focused])
+  }, [serialized, focused, hasError])
   return (
     <>
       <Textarea
         id={id}
-        value={text}
+        value={displayed}
         disabled={disabled}
+        aria-invalid={hasError || undefined}
+        aria-describedby={invalid ? `${id}-error` : undefined}
         className={item.kind === 'list' ? undefined : 'settings__code'}
-        minRows={Math.min(14, Math.max(item.kind === 'list' ? 2 : 3, text.split('\n').length))}
+        minRows={Math.min(14, Math.max(item.kind === 'list' ? 2 : 3, displayed.split('\n').length))}
         placeholder={item.example ?? (item.kind === 'list' ? 'One item per line' : '{ }')}
         onFocus={() => setFocused(true)}
         onBlur={() => setFocused(false)}
         onValueChange={(next: string) => {
-          setText(next)
           if (item.kind === 'list') {
-            setError(null)
+            setText(next)
             return onChange({
               value: next
                 .split('\n')
@@ -370,28 +373,29 @@ function TextAreaControl({ item, id, value, disabled, onChange }: ControlProps) 
             })
           }
           if (!next.trim()) {
-            setError(null)
+            setText(next)
             return onChange({ value: null })
           }
+          let parsed: SettingValue
           try {
-            const parsed = JSON.parse(next) as SettingValue
-            if (
-              item.kind === 'map' &&
-              (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed))
-            ) {
-              setError('Needs a { "key": "value" } object. Nothing is changed until it is.')
-              return
-            }
-            onChange({ value: parsed })
-            setError(null)
+            parsed = JSON.parse(next) as SettingValue
           } catch {
-            setError('Not valid JSON yet. Nothing is changed until it is.')
+            return onChange({ invalid: { text: next, message: 'Enter valid JSON.' } })
           }
+          if (
+            item.kind === 'map' &&
+            (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed))
+          )
+            return onChange({
+              invalid: { text: next, message: 'Enter a JSON object, such as { "key": "value" }.' },
+            })
+          setText(next)
+          onChange({ value: parsed })
         }}
       />
-      {error && (
-        <p className="settings__error" role="alert">
-          {error}
+      {invalid && (
+        <p id={`${id}-error`} className="settings__error" role="alert">
+          {invalid.message}
         </p>
       )}
     </>

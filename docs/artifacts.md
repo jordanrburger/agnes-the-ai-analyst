@@ -3498,18 +3498,19 @@ ms: wall clock, and thread CPU as `<stage>_cpu`. The stages are `before`, `setup
 `GET /api/artifacts?q=` (and MCP `artifact_list`, CLI `agnes artifact list`) ranked by
 relevance then: embeds the query (`search.embeddings.timeout_ms`) while the 100 best word
 matches of the query are fetched (ids, titles and summaries only, under the list's own
-visibility predicate and filters), takes the 100 artifacts whose best section is closest
+visibility predicate and filters), takes up to 100 artifacts whose best section is closest
 to the query among the artifacts the caller may list, under the same predicate
 (`_list_view_where`, restricted agent and shared-session scope included), and fuses both
 lists by reciprocal rank (k 60, weight 1.0 for meaning, 0.3 for words). When the HNSW
 index for the configured dimensions is valid, the closest artifacts come from the 400
 nearest sections of the index (`hnsw.ef_search` set for the transaction), the caller's
 access predicate is applied to that small set, and every section of the surviving
-artifacts is scored exactly; when fewer than 100 readable artifacts survive, it retries
+artifacts is scored exactly; when fewer than 30 readable artifacts survive, it retries
 with the 1,000 nearest sections (2,000 with `features.artifact_search_index`, where
 `hnsw.ef_search` stays at 1,000) and then falls back to the exact scan under the access
-predicate, so no unreadable artifact ever reaches re-ranking or the answer. When the
-nearest passes found readable artifacts (word matches alone do not count), the exact scan gets half of the time left; if the
+predicate, so no unreadable artifact ever reaches re-ranking or the answer. The
+candidates are what the nearest pass found, at least 30 when it stops there, so
+paging can end before 200 results. When the nearest passes found readable artifacts (word matches alone do not count), the exact scan gets half of the time left; if the
 deadline cuts it, those artifacts answer with `partial: true`. Without the index the exact
 scan runs directly. The one search index only picks the nearest sections: every score comes
 from the section table. The nearest pass of Nearby and Similar sections still leaves out an
@@ -9137,6 +9138,30 @@ runs every example and a set of edge payloads through both and requires the same
 that refuses NUL characters and lone surrogates, which the server cannot store; dataset values (`value`, `json`) are
 any JSON and are checked by the server alone.
 
+- **Metadata in the same edit.** `{"op": "set_meta", "title"?, "summary"?, "keywords"?}` (at most one per edit,
+  single HTML and composed alike) sets the published version's title, summary and keywords in the same version as
+  the other operations, through the same `submit_version` call, `base_version` precondition, idempotency key and
+  receipt; alone it publishes a version whose page is the `from_version` page. Only these three fields exist:
+  access, data identity, data mode and design system have no field, and an unknown field is `422 invalid_edit`.
+  The values come from the newest version (the base), never from `from_version`: a left-out field keeps the
+  newest version's value and its provenance (a generated summary stays generated, `summary_source` `llm`), an
+  empty `summary` (or an empty `keywords` list or string) clears it, and an empty or blank `title` is
+  `422 invalid_edit`. Where automatic summaries are on, the summarizer may write a new summary for a version whose
+  summary was cleared, and keywords with it when the version has none (`set_llm_summary` fills only an empty
+  summary and an empty keyword list); keywords cleared while the version keeps a summary stay cleared, because
+  the summarizer skips a version that has one. `keywords` is a list of at most 20
+  words or phrases of at most 40 characters each, without commas (the CLI splits `--keywords` on commas); the
+  title's whitespace is collapsed before it is compiled into a composed page, so the page and the stored title
+  agree. A text replacement that changes nothing is accepted when the same edit changes metadata. A sent title is
+  always applied to the new version and renames the
+  artifact when that version becomes the head. It needs Editor access like any title change: checked before the
+  upload and again under the artifact row lock at commit with the caller's current authority, so a downgrade
+  during the upload publishes nothing; a content-grant agent may set the summary and keywords only. The
+  receipt's `metadata_changed` lists the fields whose value differs from the newest version's title, summary and
+  keywords; a `set_meta` that changes nothing with no other operation is `422 invalid_edit`.
+  `to: working_copy` refuses it. Like every edit it needs the `artifact_content_and_design_separation` switch;
+  versions already published keep their metadata when the switch is turned off.
+
 - **Outline.** `GET /api/artifacts/{id}/versions/{n}/outline` (CLI `agnes artifact outline`, MCP `artifact_outline`,
   any reader, paged in the standard `data`/`has_more`/`next_cursor` envelope) lists the editable text spans of a
   version: the trimmed decoded text of each text node the scanner
@@ -9993,6 +10018,13 @@ in `src/artifacts/viewer_authors.py`.
   caller fails the test until its author reads this rule. Which actor such a
   caller passes is still a review item, since no structural check can tell a
   target owner from a source author.
+  The one exception is an account merge: the merged account and the
+  survivor are one person, so the merge re-attributes the merged account's
+  versions, page versions, admin review overrides (`admin:<id>`) and data
+  identity to the survivor in `ArtifactsService.reattribute_merged_author`,
+  which only the account merge calls (`src/accounts/merge.py`, through the
+  `artifact_authorship` handler). Its repository write is in the same guard:
+  no other function may call `reattribute_author`.
 - **ART-3 — Viewer data is served only while the version's author is
   approved.** Checked against current group membership on every read
   (`version_author_approved`); removing someone from the group holds the data

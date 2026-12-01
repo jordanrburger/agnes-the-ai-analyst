@@ -170,6 +170,7 @@ __all__ = [
     "corpus_files_repo",
     "corpus_chunks_repo",
     "corpus_file_sources_repo",
+    "document_reader_access_repo",
     "corpus_file_events_repo",
     # Node graph over Collections
     "graph_repo",
@@ -191,6 +192,8 @@ __all__ = [
     # External SSO login (design 2026-08-28)
     "sso_config_repo",
     "user_external_identities_repo",
+    "account_merges_repo",
+    "account_email_changes_repo",
     # Agent registry (v103) — the Library's agent items
     "agents_repo",
     "agent_instruction_revisions_repo",
@@ -246,6 +249,7 @@ __all__ = [
     # Corporate-memory detection run logs (issue #1971 Part 3) — Postgres-only
     "memory_detection_runs_repo",
     "memory_signals_repo",
+    "memory_signal_placements_repo",
     "semantic_annotations_repo",
     "semantic_dataset_links_repo",
     "memory_items_repo",
@@ -822,6 +826,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     # Crawler-anchor mapping (fact-graph-over-Collections §6 prerequisite) —
     # PG-only, A3 ratchet: no DuckDB backend.
+    "document_reader_access": {
+        PG: ("src.repositories.document_reader_access_pg", "DocumentReaderAccessPgRepository"),
+    },
     "corpus_file_sources": {
         PG: ("src.repositories.corpus_file_sources_pg", "CorpusFileSourcesPgRepository"),
     },
@@ -899,6 +906,12 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "user_external_identities": {
         PG: ("src.repositories.user_external_identities_pg", "UserExternalIdentitiesPgRepository"),
+    },
+    "account_merges": {
+        PG: ("src.repositories.account_merges_pg", "AccountMergesPgRepository"),
+    },
+    "account_email_changes": {
+        PG: ("src.repositories.account_email_changes_pg", "AccountEmailChangesPgRepository"),
     },
     "connection_access_requests": {
         PG: ("src.repositories.connection_access_requests_pg", "ConnectionAccessRequestsPgRepository"),
@@ -1125,6 +1138,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "memory_signals": {
         PG: ("src.repositories.memory_signals_pg", "MemorySignalsPgRepository"),
+    },
+    "memory_signal_placements": {
+        PG: ("src.repositories.memory_signal_placements_pg", "MemorySignalPlacementsPgRepository"),
     },
     "semantic_annotations": {
         PG: ("src.repositories.semantic_annotations_pg", "SemanticAnnotationsPgRepository"),
@@ -2127,6 +2143,10 @@ def corpus_chunks_repo() -> Any:
     return _build("corpus_chunks")
 
 
+def document_reader_access_repo() -> Any:
+    return _build("document_reader_access")
+
+
 def corpus_file_sources_repo() -> Any:
     """Crawler-anchor mapping (fact-graph-over-Collections §6). PG-only —
     raises ``RequiresPostgresBackend`` on a DuckDB-backed instance."""
@@ -2232,6 +2252,14 @@ def user_external_identities_repo() -> Any:
     (design 2026-08-28). PG-only — raises ``RequiresPostgresBackend`` on a
     DuckDB-backed instance."""
     return _build("user_external_identities")
+
+
+def account_merges_repo() -> Any:
+    return _build("account_merges")
+
+
+def account_email_changes_repo() -> Any:
+    return _build("account_email_changes")
 
 
 def connection_access_requests_repo() -> Any:
@@ -2391,6 +2419,10 @@ def memory_detection_runs_repo() -> Any:
 
 def memory_signals_repo() -> Any:
     return _build("memory_signals")
+
+
+def memory_signal_placements_repo() -> Any:
+    return _build("memory_signal_placements")
 
 
 def semantic_annotations_repo() -> Any:

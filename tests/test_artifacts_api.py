@@ -292,7 +292,10 @@ class FakeArtifactsRepo:
         inherit_keywords=False,
         properties=None,
         workbook_key=None,
+        summary_source=None,
     ) -> None:
+        from src.repositories.artifacts_pg import _summary_source
+
         if inherit_keywords and keywords is None:
             head = self._versions.get((artifact_id, self._pubs[artifact_id].get("head_version")))
             keywords = list(head.get("keywords") or []) if head else None
@@ -300,7 +303,7 @@ class FakeArtifactsRepo:
             "summary": summary,
             "keywords": keywords,
             "properties": properties or {},
-            "summary_source": "author" if summary else None,
+            "summary_source": _summary_source(summary, summary_source),
             "artifact_id": artifact_id,
             "number": number,
             "state": "reserved",

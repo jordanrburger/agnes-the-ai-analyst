@@ -111,6 +111,10 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "agent_notify_outbox": ["key"],
     "agent_thread_post_receipts": ["producer_key"],
     "user_memory_settings": ["user_id"],
+    "document_reader_access": ["connection_id", "user_id"],
+    "document_reader_files": ["connection_id", "user_id", "file_id"],
+    "document_reader_workbooks": ["file_id"],
+    "document_source_collections": ["collection_id"],
     "session_classification_chunks": ["source", "thread_id", "idx"],
     "session_sensitivity_answers": ["sha256", "model", "questions"],
     "session_sensitivity_state": ["key"],
@@ -397,6 +401,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "memory_check_attempts": ["session_id"],
     "memory_open_questions": ["question_key"],
     "memory_open_question_groups": ["question_key"],
+    "memory_signal_placements": ["signal_id"],
     "agent_job_bindings": ["job_id"],
     "copilot_background_runs": ["job_id"],
     "agent_turn_outcomes": ["chat_id", "turn_id"],
@@ -432,12 +437,18 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "chat_channel_contribution_guard_rails": ["contribution_id", "position"],
     "chat_channel_contribution_uses": ["contribution_id", "turn_id"],
     "chat_channel_artifact_grants": ["channel_id", "user_id", "artifact_id"],
+    "account_merges": ["merged_user_id"],
+    "account_email_changes": ["user_id"],
 }
 
 
 # ---------------------------------------------------------------------------
 # Task builder
 # ---------------------------------------------------------------------------
+
+
+def primary_key_columns(table) -> list[str]:
+    return _PK_COLUMNS.get(table.name) or [c.name for c in table.primary_key.columns] or ["id"]
 
 
 def build_task_list() -> list[GenericCopyTask]:
@@ -456,7 +467,7 @@ def build_task_list() -> list[GenericCopyTask]:
         if explicit is not None:
             tasks.append(explicit)
         else:
-            pk_cols = _PK_COLUMNS.get(table.name, ["id"])
+            pk_cols = primary_key_columns(table)
             tasks.append(GenericCopyTask(table_name=table.name, pk_columns=pk_cols))
     return tasks
 

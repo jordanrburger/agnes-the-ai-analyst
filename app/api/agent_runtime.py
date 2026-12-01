@@ -21,8 +21,9 @@ the agent's owner — a shared agent's rows are filtered per grantee.
 
 Idempotency (`Idempotency-Key` header): scoped to `(key, owner, agent)` —
 see `src/repositories/idempotency.py`. A replay with an identical raw-body
-hash returns the stored response verbatim (same status, same body, `answer`
-NOT re-generated); a replay with a different body under the same key is
+hash returns the stored result without running the agent again. The HTTP
+middleware attaches the current request ID to 5xx responses. A replay with a
+different body under the same key is
 `409 idempotency_key_reuse`. A key is RESERVED (via `idempotency_repo()
 .reserve()`) immediately after the initial `get()` miss, before either the
 sync run or the background enqueue — this closes the double-execution
@@ -970,10 +971,6 @@ async def _create_agent_response_impl(
             if existing["status_code"] == 503:
                 # A stored 503 is the evaluator outage (below); its replay says when to try again too.
                 response.headers["Retry-After"] = str(_EVALUATOR_RETRY_AFTER_S)
-            # The replayed body deliberately keeps the ORIGINAL call's
-            # `request_id` (byte-identical replay contract) — it will differ
-            # from the current call's `x-request-id` header, which the
-            # middleware always stamps fresh per request.
             return json.loads(existing["response_body"])
 
     if len(effective_input) > chat_message_max_chars():

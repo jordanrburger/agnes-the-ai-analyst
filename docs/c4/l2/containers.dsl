@@ -18,6 +18,10 @@ worker = container "role: worker" "Durable jobs with lease and heartbeat: the da
     !include ../l3/worker/components.dsl
 }
 
+documentOcrRunner = container "Optional document OCR runner" "Isolated Docling CPU service for instance-local OCR requests. The same offline runner can process an operator-staged PDF batch with CUDA when provisioned on a GPU host. It receives PDF bytes and requested pages, and has no source credentials or publication authority." "Python, Docling.rs, ONNX Runtime" {
+    tags "Infrastructure"
+}
+
 scheduler = container "Scheduler" "No database of its own: calls /api/admin/run-* and other REST endpoints on offset cadences with a bearer token over the compose network, reads its rows from the instance.yaml overlay and keeps only its last-run timestamps on the data disk." "Python" {
     tags "Infrastructure"
 }
@@ -111,6 +115,10 @@ sheetEngineWorker = container "Sheet engine worker" "Short-lived Python child pr
 }
 
 xlsxParser = container "Excel ingest parser" "Short-lived Python child process for each large worksheet read. Inspects the worksheet cells, keeps compatible column types, and hands typed parquet and the names of mixed columns back to the caller. Excel archive expansion and DuckDB memory are bounded, the parser uses a disposable working directory, each caller process runs at most two of these children at once, and the process group is killed at the deadline." "Python, openpyxl, DuckDB" {
+    tags "Ephemeral"
+}
+
+httpErrorWorker = container "HTTP error JSON worker" "Reusable Python child processes that annotate Agnes-generated JSON server errors above 1 MiB. The web process passes response bytes and the resolved request ID over pipes. AnyIO starts workers on demand and terminates an active worker when its call is cancelled." "Python, AnyIO" {
     tags "Ephemeral"
 }
 

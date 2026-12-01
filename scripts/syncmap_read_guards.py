@@ -31,6 +31,7 @@ _CORPUS_FILES_UNSCOPED = _Methods(
         "has_files_outside_sharepoint",
         "count_by_storage_path",
         "status_counts_for_corpora",
+        "in_flight_counts_for_corpora",
         "top_folder_status_counts",
         "extension_status_counts",
         "search_across_corpora",
@@ -52,6 +53,8 @@ _CORPUS_CHUNKS_UNSCOPED = _Methods(
         "has_missing_embeddings",
         "stored_models",
         "drop_retired_vectors",
+        "list_files_missing_pages",
+        "list_chunk_pages",
     )
 )
 _CORPUS_FILES_COLLECTION_ONLY = _Methods(("list_for_corpora", "subfolders"))
@@ -59,11 +62,13 @@ _CORPUS_CHUNKS_COLLECTION_ONLY = _Methods(
     (
         "count_for_corpora",
         "list_embeddings_for_ids",
+        "file_ids_with_text",
         "_path_prefix_clause",
     )
 )
 _CORPUS_FILE_SOURCES_UNSCOPED = _Methods(
     (
+        "anchor_documents",
         "files_for_doc",
         "first_corpus_by_doc_id",
         "get",
@@ -73,6 +78,7 @@ _CORPUS_FILE_SOURCES_UNSCOPED = _Methods(
         "resolve",
         "resolve_doc_labels",
         "source_modified_at_for",
+        "stable_ids",
     )
 )
 
@@ -112,6 +118,16 @@ READ_GUARD_ALLOW: dict[str, dict[str, tuple]] = {
             "scripts/graph/rebuild_typed_values.py",
         ),
         "functions": (
+            *_pairs("src/sharepoint_access/graph_ingest.py", "resolve_ordinary_document"),
+            *_pairs(
+                "src/repositories/document_reader_access_pg.py",
+                "DocumentReaderAccessPgRepository.reserve_collection",
+                "DocumentReaderAccessPgRepository._release_empty_reservation",
+                "DocumentReaderAccessPgRepository.publish",
+                "DocumentReaderAccessPgRepository.set_workbook_evidence",
+                "DocumentReaderAccessPgRepository.visible_file_ids",
+                "DocumentReaderAccessPgRepository.file_hashes",
+            ),
             *_pairs(
                 "src/repositories/graph_pg.py",
                 "GraphPgRepository.add_alias_source",
@@ -165,6 +181,7 @@ READ_GUARD_ALLOW: dict[str, dict[str, tuple]] = {
                 *_CORPUS_FILES_UNSCOPED.format("CorpusFilesRepository"),
                 *_CORPUS_FILES_COLLECTION_ONLY.format("CorpusFilesRepository"),
             ),
+            *_pairs("src/search/collection_mirror.py", "sync_chunks", "sync_chunk_vectors"),
             *_pairs(
                 "src/repositories/corpus_chunks_pg.py",
                 *_CORPUS_CHUNKS_UNSCOPED.format("CorpusChunksPgRepository"),
@@ -211,6 +228,7 @@ READ_GUARD_ALLOW: dict[str, dict[str, tuple]] = {
     "sp_tables": {
         "prefixes": (
             "src/repositories/__init__.py",
+            "src/accounts/references.py",
             "src/sharepoint_access/predicate.py",
             "src/sharepoint_access/dependencies.py",
             "src/repositories/sharepoint_acl_pg.py",

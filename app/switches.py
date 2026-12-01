@@ -3274,6 +3274,9 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
+            "Deprecated: the ontology is no longer an input of ingestion (crawl, conversion, chunking and "
+            "embedding never read it); this stage stays only until the ontology search map "
+            "(features.ontology_query_map) replaces it, and no new feature builds on it. "
             "The LLM stage of the built-in extraction pipeline "
             "(connectors/sharepoint/facts_extraction.py) — after a successful crawl, read "
             "each newly ingested prose document and turn it into evidence-carrying graph "
@@ -5733,6 +5736,25 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="ontology_query_map",
+        purpose="rollout",
+        issue=8225,
+        introduced="2026-11-25",
+        config_keys=("features", "ontology_query_map"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Uses the saved ontology as a map when a Collection is searched: a question that names an ontology "
+            "term, or one of its synonyms, is also searched with the term's other names, and the answer lists the "
+            "terms it used. Nothing is stored per passage, so changing the ontology changes the next search at no "
+            "cost and no document is read again. Off: Collections search ignores the ontology."
+        ),
+    ),
+    Switch(
         name="agent_git_github_app",
         purpose="rollout",
         issue=2762,
@@ -6223,6 +6245,27 @@ SWITCHES: tuple[Switch, ...] = (
             "data_app_jobs_disabled`, but runs already running are still recorded, stopped at their time limit and "
             "their containers and tokens removed; a deploy still reads and stores the file. Postgres only. Read on "
             "every request."
+        ),
+    ),
+    Switch(
+        name="account_email_change_and_merge",
+        purpose="rollout",
+        issue=7221,
+        introduced="2026-11-11",
+        config_keys=("features", "account_email_change_and_merge"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "An admin can change an account's email and merge a duplicate account into the original "
+            "(POST /api/users/{user_id}/email, POST /api/users/{user_id}/merge, agnes admin change-email, "
+            "agnes admin merge-accounts), and an account linked through the External SSO Sign-in takes the "
+            "email its identity provider asserts at sign-in when no other account holds it and neither "
+            "address is privileged. Off: both endpoints answer 404 feature_disabled and SSO sign-in keeps "
+            "the account's email (drift is only logged). Postgres only. Live, read on every request."
         ),
     ),
     Switch(

@@ -394,6 +394,12 @@ def _keywords(value: Any) -> list[str]:
     return [str(k) for k in value] if isinstance(value, list) else []
 
 
+def _summary_source(summary: str | None, source: str | None) -> str | None:
+    if not summary:
+        return None
+    return source if source in ("author", "llm") else "author"
+
+
 def _json(value: Any) -> str | None:
     return json.dumps(value) if value is not None else None
 
@@ -1765,6 +1771,7 @@ class ArtifactsPgRepository:
         include_ids: Collection[str] = (),
         dimensions: int | None = None,
         ann_sections: int = 400,
+        ann_enough: int | None = None,
         include_pages: bool = True,
         memory: Callable[[int, bool], dict[str, Any]] | None = None,
         memory_deadline: float | None = None,
@@ -1818,13 +1825,14 @@ class ArtifactsPgRepository:
                     _enable_iterative_scan(conn)
                 widest = _ANN_MAX_INDEX_SECTIONS if index_model else _ANN_MAX_SECTIONS
                 first = max(1, min(int(ann_sections), widest))
+                enough = min(params["limit"], ann_enough or params["limit"])
                 for ann in dict.fromkeys((first, widest)):
                     conn.execute(
                         sa.text("SELECT set_config('hnsw.ef_search', :ef, true)"), {"ef": str(hnsw_ef_search(ann))}
                     )
                     statement = _semantic_candidates_sql(where, dims, pages=include_pages, index_model=index_model)
                     rows = conn.execute(sa.text(statement), {**params, "ann": ann}).mappings().all()
-                    if sum(1 for r in rows if r["in_top"] and r["rn"] == 1) >= params["limit"]:
+                    if sum(1 for r in rows if r["in_top"] and r["rn"] == 1) >= enough:
                         return _semantic_entries(rows)
             statement = _semantic_candidates_sql(where, None, pages=include_pages)
             remaining = statement_budget_ms()
@@ -3227,6 +3235,22 @@ class ArtifactsPgRepository:
         ).scalar()
         return int(n) if n is not None else None
 
+    def reattribute_author(self, conn: Connection, merged_id: str, survivor_id: str) -> int:
+        params = {
+            "merged": merged_id,
+            "survivor": survivor_id,
+            "merged_reviewer": f"admin:{merged_id}",
+            "survivor_reviewer": f"admin:{survivor_id}",
+        }
+        statements = (
+            "UPDATE artifact_versions SET author_user_id = :survivor WHERE author_user_id = :merged",
+            "UPDATE artifact_page_versions SET author_user_id = :survivor WHERE author_user_id = :merged",
+            "UPDATE artifact_versions SET code_review_reviewer = :survivor_reviewer "
+            "WHERE code_review_reviewer = :merged_reviewer",
+            "UPDATE artifacts SET data_identity_user_id = :survivor WHERE data_identity_user_id = :merged",
+        )
+        return sum(int(conn.execute(sa.text(sql), params).rowcount or 0) for sql in statements)
+
     def reserve_version(
         self,
         conn: Connection,
@@ -3253,6 +3277,7 @@ class ArtifactsPgRepository:
         inherit_keywords: bool = False,
         properties: dict[str, Any] | None = None,
         workbook_key: str | None = None,
+        summary_source: str | None = None,
     ) -> None:
         """Write the ``reserved`` row that claims the object keys.
 
@@ -3298,7 +3323,7 @@ class ArtifactsPgRepository:
                 "properties": json.dumps(properties),
                 "summary": summary,
                 "keywords": _json(keywords),
-                "ssource": "author" if summary else None,
+                "ssource": _summary_source(summary, summary_source),
                 "ptoken": publish_token,
                 "pid": artifact_id,
                 "n": number,

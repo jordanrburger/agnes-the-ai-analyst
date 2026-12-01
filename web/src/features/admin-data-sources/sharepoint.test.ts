@@ -93,6 +93,32 @@ describe('sharepoint', () => {
     ).rejects.toBeInstanceOf(ConnectionSaveError)
   })
 
+  it('stores the CPU profile when explicitly saving a scope with a legacy GPU profile', () => {
+    const legacy = {
+      source_scope_id: 'item1',
+      preparation_profile: 'docling-cuda',
+      anonymize: false,
+      anonymization_declared: false,
+      group_ids: [],
+      include_excluded_subtrees: false,
+      no_group_warning: false,
+      tiered: false,
+    } satisfies SpScope
+    const standard = { ...legacy, preparation_profile: 'default' } satisfies SpScope
+
+    expect(scopeBody('item1', 'Site / Docs', legacy, { anonymize: true })).toMatchObject({
+      anonymize: true,
+      preparation_profile: 'docling-cpu',
+    })
+    expect(
+      scopeBody('item1', 'Site / Docs', legacy, { preparation_profile: 'default' }),
+    ).toHaveProperty('preparation_profile', 'default')
+    expect(scopeBody('item1', 'Site / Docs', standard, { anonymize: true })).not.toHaveProperty(
+      'preparation_profile',
+    )
+    expect(legacy.preparation_profile).toBe('docling-cuda')
+  })
+
   it('keeps a scope’s own settings when re-confirming it, and falls back to saved sites', async () => {
     const existing = {
       source_scope_id: 'item1',

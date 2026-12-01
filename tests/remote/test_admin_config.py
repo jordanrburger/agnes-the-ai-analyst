@@ -39,6 +39,11 @@ CUSTOM_SCRIPTS: ConfigPath = ("instance", "custom_scripts")
 SHAREPOINT_FLEET_RUNS = "/api/admin/sharepoint/extraction/runs"
 AUTONOMOUS_AGENT_SWITCHES = ("autonomous_agent", "agent_conversations", "agent_topics", "agent_job_durable_runs")
 EXCLUDED_FROM_SWEEP = {
+    "account_email_change_and_merge": (
+        "gates the POST routes that change an account's email or merge two accounts; they need a super admin "
+        "when super admin mode is on, which the admin persona need not be, and a shared instance has no "
+        "account the sweep may rename or merge"
+    ),
     "unit_groups": (
         "its routes are admin-only and sit behind the people and directory switches too, which the sweep's personas "
         "do not hold; covered by tests/db_pg/test_unit_groups_pg.py"
@@ -617,6 +622,7 @@ SWEEP: dict[str, SweptFlag] = {
     "graph_write_time_resolution": SweptFlag(("features", "graph_write_time_resolution")),
     "graph_auto_reconcile": SweptFlag(("features", "graph_auto_reconcile")),
     "graph_word_order_key": SweptFlag(("features", "graph_word_order_key")),
+    "ontology_query_map": SweptFlag(("features", "ontology_query_map")),
     "mcp_source_instructions": SweptFlag(
         ("features", "mcp_source_instructions"),
         (StatusProbe("analyst_a", "/api/mcp/passthrough/instructions", (404,), (200,)),),

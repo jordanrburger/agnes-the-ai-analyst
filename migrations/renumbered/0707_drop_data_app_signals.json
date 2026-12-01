@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0707_chat_message_copied_from"
+    "0707_chat_message_copied_from",
+    "0709_artifact_prepared_numbers"
   ],
-  "stamp": "0708_drop_data_app_signals"
+  "stamp": "0709_artifact_prepared_numbers"
 }

@@ -294,7 +294,7 @@ def test_unexpected_service_failure_is_503_without_detail(env, monkeypatch, erro
     monkeypatch.setattr("app.api.wallet_purchases.wallet_service", Broken)
     r = env["client"].post("/api/v1/wallet/purchases", headers=_chat_headers(session_id), json=_body())
     assert r.status_code == 503
-    assert r.json() == {"error": "purchase_failed"}
+    assert r.json() == {"error": "purchase_failed", "request_id": r.headers["x-request-id"]}
 
 
 def test_invalid_method_and_url_are_422_before_the_service(env, monkeypatch):
@@ -321,7 +321,7 @@ def test_chain_unavailable_is_503_without_detail(env):
     env["chain"].unavailable = True
     r = env["client"].post("/api/v1/wallet/purchases", headers=_chat_headers(session_id), json=_body())
     assert r.status_code == 503
-    assert r.json() == {"error": "chain_unavailable"}
+    assert r.json() == {"error": "chain_unavailable", "request_id": r.headers["x-request-id"]}
 
 
 def test_same_key_after_chain_unavailable_is_402_purchase_released_naming_it(env):
@@ -331,7 +331,7 @@ def test_same_key_after_chain_unavailable_is_402_purchase_released_naming_it(env
     body = _body()
     first = env["client"].post("/api/v1/wallet/purchases", headers=_chat_headers(session_id), json=body)
     assert first.status_code == 503
-    assert first.json() == {"error": "chain_unavailable"}
+    assert first.json() == {"error": "chain_unavailable", "request_id": first.headers["x-request-id"]}
     env["chain"].unavailable = False
     again = env["client"].post("/api/v1/wallet/purchases", headers=_chat_headers(session_id), json=body)
     assert again.status_code == 402
