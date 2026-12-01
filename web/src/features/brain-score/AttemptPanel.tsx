@@ -362,7 +362,7 @@ function Footer({
     items.push(
       <span key="sent" className="tw:flex tw:items-center tw:gap-2 tw:text-sm">
         <span className="tw:text-muted-foreground">Sent to review</span>
-        {proposal !== 'pending' && <AppLink href={proposalHref(proposal)}>Open</AppLink>}
+        <AppLink href={proposalHref(proposal)}>Open</AppLink>
       </span>,
     )
   } else if (attempt.diagnosis) {

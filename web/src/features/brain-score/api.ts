@@ -42,9 +42,7 @@ export interface AttemptDrift {
   returned_text: string
 }
 
-export interface ReviewSent {
-  proposal_id: string
-}
+export type ReviewSent = Schemas['BrainScoreReviewOut']
 
 export const brainScoreAvailable = (bootstrap: Pick<Bootstrap, 'switches' | 'user'>): boolean =>
   bootstrap.user.is_admin === true &&
@@ -156,12 +154,9 @@ export const attemptTranscript = (attempt: AttemptDetail): TranscriptEvent[] | n
 
 export function sendToReview(api: ApiClient, attemptId: string): Promise<ReviewSent> {
   return unwrap(
-    api.POST(
-      '/api/admin/brain-score/attempts/{attempt_id}/review' as never,
-      {
-        params: { path: { attempt_id: attemptId } },
-      } as never,
-    ) as unknown as Promise<{ data?: ReviewSent; error?: unknown; response: Response }>,
+    api.POST('/api/admin/brain-score/attempts/{attempt_id}/review', {
+      params: { path: { attempt_id: attemptId } },
+    }),
   )
 }
 
