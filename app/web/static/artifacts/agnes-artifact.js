@@ -1052,6 +1052,7 @@
       record.state = outcome.state;
       record.reason = outcome.reason;
       record.rows = outcome.rows;
+      record.at = Date.now();
       if (byName[variant] === record) { requestLog.generation += 1; }
     };
     promise.then(function (body) { done(bodyOutcome(body)); }, function (error) {
@@ -1104,9 +1105,14 @@
     bindings.forEach(function (binding) { binding.queries.forEach(add); });
     return names.map(function (name) {
       var worst = null;
+      var doneAt = 0;
+      var seenAt = function (at) { if (typeof at === "number" && at > doneAt) { doneAt = at; } };
       var byName = requestLog.latest[name];
       if (byName) {
-        Object.keys(byName).forEach(function (variant) { worst = worse(worst, byName[variant]); });
+        Object.keys(byName).forEach(function (variant) {
+          worst = worse(worst, byName[variant]);
+          seenAt(byName[variant].at);
+        });
       }
       bindings.forEach(function (binding) {
         if (binding.queries.indexOf(name) < 0) { return; }
@@ -1116,6 +1122,7 @@
         }
         binding.outcomes.forEach(function (outcome) {
           if (!outcome || String(outcome.name) !== name || !(outcome.state in STATE_RANK)) { return; }
+          seenAt(outcome.at);
           worst = worse(worst, {
             state: outcome.state,
             reason: outcome.reason ? String(outcome.reason).slice(0, 64) : null,
@@ -1124,7 +1131,10 @@
         });
       });
       if (!worst) { return { name: name, state: "not_requested", reason: null, rows: null, generation: null }; }
-      return { name: name, state: worst.state, reason: worst.reason, rows: worst.rows, generation: requestLog.touched[name] || null };
+      return {
+        name: name, state: worst.state, reason: worst.reason, rows: worst.rows,
+        generation: requestLog.touched[name] || null, done_at: doneAt || null
+      };
     });
   }
 

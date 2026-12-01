@@ -60,13 +60,14 @@ def test_page_supplied_query_text_reaches_the_terminal_without_control_sequences
         {
             "state": "failed",
             "reason": "\x1b]0;owned\x07boom",
-            "queries": [{"name": "\x1b[2J\x1b[31msales\x9b", "state": "failed", "reason": "bad\rline"}],
+            "queries": [{"name": "\x1b[2J\x1b[31msales\x9b\u202e", "state": "failed", "reason": "bad\rline\u2066"}],
         },
         "  ",
     )
 
     out = capsys.readouterr().out
     assert "\x1b" not in out and "\x9b" not in out and "\r" not in out and "\x07" not in out
+    assert "\u202e" not in out and "\u2066" not in out
     assert "sales failed: badline" in out
 
 
@@ -79,7 +80,7 @@ def test_page_supplied_query_names_are_stored_without_control_characters():
             "has_data": True,
             "settled": True,
             "manifest": {"state": "ready"},
-            "queries": [{"name": "\x1b[31msales", "state": "failed", "reason": "x\x9by"}],
+            "queries": [{"name": "\x1b[31msales\u202e", "state": "failed", "reason": "x\x9b\u200fy"}],
         },
     }
 

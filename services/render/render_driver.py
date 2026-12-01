@@ -48,9 +48,8 @@ _ARGS = [
     "--no-default-browser-check",
     "--disable-features=DnsOverHttps,MediaRouter,OptimizationHints",
 ]
-_DATA_READ_PATH = re.compile(r"^/p/[^/]+/data/([^/]+)$")
 _RESERVE_SHARE = 0.5
-_DATA_ROUTE_NAMES = frozenset({"refresh", "token", "auto-refresh"})
+DATA_PROBE_S = 1.0
 _JWT = re.compile(r"eyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]*")
 _BEARER = re.compile(r"(bearer\s+)[A-Za-z0-9._~+/=-]+", re.IGNORECASE)
 
@@ -93,6 +92,10 @@ def _clip(text: str, secrets: tuple[str, ...] = ()) -> str:
 
 def _now() -> float:
     return time.monotonic()
+
+
+def _wall_ms() -> float:
+    return time.time() * 1000
 
 
 def _push(bucket: list, item) -> None:
@@ -244,6 +247,35 @@ async def capture(
     return png, {**live, "unstable": True}
 
 
+async def _refusal_code(resp, deadline: float) -> str | None:
+    limit = min(EVALUATE_LIMIT_S, deadline - SAFETY_S - _now())
+    if limit <= 0:
+        return None
+    try:
+        body = await asyncio.wait_for(resp.json(), timeout=limit)
+    except Exception:  # noqa: BLE001
+        return None
+    code = body.get("error") if isinstance(body, dict) else None
+    return code if isinstance(code, str) else None
+
+
+async def _recovered_reads(held: list, live: dict, deadline: float, page_errors: list) -> set[str]:
+    done = {
+        str(q.get("name")): q
+        for q in (live.get("observed") or {}).get("queries") or []
+        if isinstance(q, dict) and q.get("state") == "ready"
+    }
+    recovered: set[str] = set()
+    for query, entry, resp, at in held:
+        landed = done.get(query)
+        done_at = landed.get("done_at") if landed else None
+        if not isinstance(done_at, (int, float)) or done_at < at:
+            continue
+        if await _refusal_code(resp, deadline) == "refresh_required":
+            recovered.add(entry["url"])
+    return recovered
+
+
 async def render_one(browser, target: dict, spec: dict, deadline: float, remaining: int = 1) -> dict:
     secrets = tuple(str(c.get("value") or "") for c in spec.get("cookies") or [])
     console_errors: list[str] = []
@@ -251,21 +283,31 @@ async def render_one(browser, target: dict, spec: dict, deadline: float, remaini
     failed: list[dict] = []
     own_host = (urlsplit(str(target["url"])).hostname or "").lower()
     own_host_server_error = False
-    handled: list[tuple[str, str, object]] = []
-    count = max(1, int(remaining))
-    share = max(0.0, deadline - _now()) / count
+    target_parts = urlsplit(str(target["url"]))
+    own_origin = (target_parts.scheme.lower(), target_parts.netloc.lower())
+    segments = target_parts.path.split("/")
+    data_base = f"/p/{segments[2]}/data/" if len(segments) > 2 and segments[1] == "p" and segments[2] else None
+    held_responses: list[tuple[str, dict, object, float]] = []
+    held_console: list[tuple[str, str]] = []
+    skipped = {"label": target["label"], "width": target["width"], "height": target["height"], "skipped": "deadline"}
+    viewport_floor = SAFETY_S + CAPTURE_RESERVE_S + DATA_PROBE_S
+    left_s = max(0.0, deadline - _now())
+    if left_s < viewport_floor:
+        return skipped
+    count = max(1, min(int(remaining), int(left_s // viewport_floor)))
+    share = left_s / count
     reserve = min(float(spec.get("capture_reserve_s") or DEFAULT_CAPTURE_RESERVE_S), share * _RESERVE_SHARE)
-    later = reserve * (count - 1)
+    later = max(reserve, viewport_floor) * (count - 1)
 
     def refresh_request(url: object, status: int, method: str = "GET") -> str | None:
-        if status != 409 or method != "GET":
+        if status != 409 or method != "GET" or data_base is None:
             return None
         parts = urlsplit(str(url))
-        if (parts.hostname or "").lower() != own_host:
+        if (parts.scheme.lower(), parts.netloc.lower()) != own_origin or not parts.path.startswith(data_base):
             return None
-        match = _DATA_READ_PATH.match(parts.path)
-        name = unquote(match.group(1)) if match else None
-        return None if name in _DATA_ROUTE_NAMES else name
+        rest = parts.path[len(data_base) :]
+        name = unquote(rest) if rest and "/" not in rest else None
+        return name
 
     context = await browser.new_context(
         viewport={"width": int(target["width"]), "height": int(target["height"])},
@@ -287,7 +329,7 @@ async def render_one(browser, target: dict, spec: dict, deadline: float, remaini
             url = location.get("url") if isinstance(location, dict) else None
             query = refresh_request(url, 409) if url and "409" in str(msg.text) else None
             if query is not None:
-                handled.append(("console", query, _clip(msg.text, secrets)))
+                held_console.append((str(url), _clip(msg.text, secrets)))
                 return
             _push(console_errors, _clip(msg.text, secrets))
 
@@ -299,7 +341,7 @@ async def render_one(browser, target: dict, spec: dict, deadline: float, remaini
             query = refresh_request(resp.url, int(resp.status), method)
             entry = {"url": scrub(redact(resp.url), secrets), "status": int(resp.status)}
             if query is not None:
-                handled.append(("response", query, entry))
+                held_responses.append((query, entry, resp, _wall_ms()))
             elif resp.status >= 400:
                 _push(failed, entry)
 
@@ -314,15 +356,10 @@ async def render_one(browser, target: dict, spec: dict, deadline: float, remaini
         page.on("requestfailed", on_failed)
         page.on("response", on_response)
         wait_ms = 15000 if spec.get("wait_ms") is None else int(spec["wait_ms"])
-        budget_ms = min(max(1000, wait_ms), _left_ms(deadline, later + SAFETY_S + MIN_SCREENSHOT_MS / 1000))
+        budget_ms = min(max(1000, wait_ms), _left_ms(deadline, later + viewport_floor))
         ready, timed_out, status = False, False, None
         if budget_ms < MIN_SCREENSHOT_MS:
-            return {
-                "label": target["label"],
-                "width": target["width"],
-                "height": target["height"],
-                "skipped": "deadline",
-            }
+            return skipped
         try:
             response = await page.goto(target["url"], wait_until="load", timeout=budget_ms)
             status = response.status if response is not None else None
@@ -345,7 +382,7 @@ async def render_one(browser, target: dict, spec: dict, deadline: float, remaini
             settle_ms = min(SETTLE_MS, _left_ms(deadline, later + reserve))
             if settle_ms > 0:
                 await page.wait_for_timeout(settle_ms)
-        until = deadline - reserve * max(1, int(remaining))
+        until = deadline - later - reserve
         live: dict = {"runtime": False}
         if ready:
             live = await wait_for_data(page, until, deadline, page_errors)
@@ -361,15 +398,13 @@ async def render_one(browser, target: dict, spec: dict, deadline: float, remaini
             height = min(int(metrics.get("document_height") or target["height"]), MAX_FULL_PAGE_HEIGHT)
             shot_args.update({"full_page": True, "clip": {"x": 0, "y": 0, "width": target["width"], "height": height}})
         png, live = await capture(page, shot_args, deadline, until, live, page_errors)
-        states = {
-            str(q.get("name")): q.get("state")
-            for q in (live.get("observed") or {}).get("queries") or []
-            if isinstance(q, dict)
-        }
-        for kind, query, item in handled:
-            if states.get(query) == "ready":
-                continue
-            _push(failed if kind == "response" else console_errors, item)
+        recovered = await _recovered_reads(held_responses, live, deadline, page_errors)
+        for query, entry, _resp, _at in held_responses:
+            if entry["url"] not in recovered:
+                _push(failed, entry)
+        for url, text in held_console:
+            if scrub(redact(url), secrets) not in recovered:
+                _push(console_errors, text)
         return {
             "label": target["label"],
             "width": target["width"],
