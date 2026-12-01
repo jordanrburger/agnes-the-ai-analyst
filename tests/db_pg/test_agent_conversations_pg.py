@@ -1464,6 +1464,8 @@ def test_first_user_message_skips_copies(world):
 def test_corpus_export_keeps_copies_and_analysis_reads_only_typed(world):
     from datetime import UTC, datetime, timedelta
 
+    from dataclasses import replace
+
     from src.conversation_export import ConversationExportRepoBundle, records_for_session_ids
     from src.repositories import agent_conversation_repo, chat_message_repo, chat_session_repo
 
@@ -1490,6 +1492,15 @@ def test_corpus_export_keeps_copies_and_analysis_reads_only_typed(world):
     assert [m["copied_from_message_id"] for m in exported] == ["msg_source", None]
     analysed = records_for_session_ids(bundle, [topic.id], typed_only=True)
     assert [m["content"] for m in analysed[0]["messages_json"]] == ["typed question"]
+    checked: list[list[str]] = []
+
+    def _view(session_id, rows):
+        checked.append([m.content for m in rows])
+        return rows, {}
+
+    viewed = records_for_session_ids(replace(bundle, message_view=_view), [topic.id], typed_only=True)
+    assert checked == [["copied question", "typed question"]]
+    assert [m["content"] for m in viewed[0]["messages_json"]] == ["typed question"]
 
 
 _TURN_SEQ = itertools.count(1)
@@ -1573,6 +1584,21 @@ def test_continue_respects_clear(world, topics_on):
     assert r.status_code == 201, r.text
     msgs = chat_message_repo().list_messages(r.json()["session_id"])
     assert [m.content for m in msgs if m.role != "system"] == ["Q3", "A3"]
+
+
+def test_continue_from_a_private_conversation_keeps_the_copy_private(world, topics_on):
+    from src.repositories import agent_conversation_repo
+
+    main = _main_with_two_turns(world)
+    with agent_conversation_repo().engine.begin() as conn:
+        conn.execute(sa.text("UPDATE chat_sessions SET private_since = now() WHERE id = :id"), {"id": main.id})
+    r = _continue(world, main.id, "turn_1")
+    assert r.status_code == 201, r.text
+    with agent_conversation_repo().engine.connect() as conn:
+        private_since = conn.execute(
+            sa.text("SELECT private_since FROM chat_sessions WHERE id = :id"), {"id": r.json()["session_id"]}
+        ).scalar()
+    assert private_since is not None
 
 
 def test_continue_unknown_turn_404(world, topics_on):

@@ -208,6 +208,8 @@ def _pseudonymize_parts(parts: list[dict] | None, fn: Callable[[str], str]) -> l
         p = dict(part)
         if p.get("type") == "text" and isinstance(p.get("text"), str):
             p["text"] = fn(p["text"]) if p["text"] else p["text"]
+        elif p.get("type") == "continued_from" and isinstance(p.get("source_title"), str):
+            p["source_title"] = fn(p["source_title"]) if p["source_title"] else p["source_title"]
         elif p.get("type") == "tool":
             if "args" in p:
                 p["args"] = _walk_strings(p["args"], fn)
@@ -809,8 +811,6 @@ def iter_conversations(
 
     session_ids = [r["id"] for r in rows]
     messages_by_session = repo_bundle.messages.list_for_sessions(session_ids)
-    if typed_only:
-        messages_by_session = _typed_only(messages_by_session)
     totals_by_session = repo_bundle.calls.totals_for_sessions(session_ids)
     statuses_by_session = repo_bundle.calls.statuses_for_sessions(session_ids)
     feedback_by_session = repo_bundle.feedback.list_for_sessions(session_ids)
@@ -829,7 +829,7 @@ def iter_conversations(
             "user_id": _resolve_user_id(repo_bundle, row.get("user_email")),
         }
         shown, hidden = _viewed(repo_bundle, sid, messages_by_session.get(sid, []))
-        messages = _messages_to_dicts(shown)
+        messages = _messages_to_dicts(_typed(shown) if typed_only else shown)
         calls = None
         if sid in totals_by_session:
             calls = {**totals_by_session[sid], **statuses_by_session.get(sid, {})}
@@ -849,11 +849,8 @@ def iter_conversations(
     return records, next_cursor, keys
 
 
-def _typed_only(messages_by_session: dict[str, list[Any]]) -> dict[str, list[Any]]:
-    return {
-        sid: [m for m in messages if not getattr(m, "copied_from_message_id", None)]
-        for sid, messages in messages_by_session.items()
-    }
+def _typed(messages: list[Any]) -> list[Any]:
+    return [m for m in messages if not getattr(m, "copied_from_message_id", None)]
 
 
 def records_for_session_ids(
@@ -901,8 +898,6 @@ def records_for_session_ids(
         return []
 
     messages_by_session = repo_bundle.messages.list_for_sessions(resolved_ids)
-    if typed_only:
-        messages_by_session = _typed_only(messages_by_session)
     totals_by_session = repo_bundle.calls.totals_for_sessions(resolved_ids)
     statuses_by_session = repo_bundle.calls.statuses_for_sessions(resolved_ids)
     feedback_by_session = repo_bundle.feedback.list_for_sessions(resolved_ids)
@@ -928,7 +923,7 @@ def records_for_session_ids(
             "user_id": _resolve_user_id(repo_bundle, getattr(session, "user_email", None)),
         }
         shown, hidden = _viewed(repo_bundle, sid, messages_by_session.get(sid, []))
-        messages = _messages_to_dicts(shown)
+        messages = _messages_to_dicts(_typed(shown) if typed_only else shown)
         calls = None
         if sid in totals_by_session:
             calls = {**totals_by_session[sid], **statuses_by_session.get(sid, {})}

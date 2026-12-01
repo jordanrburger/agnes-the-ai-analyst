@@ -648,6 +648,7 @@ class AgentConversationPgRepository:
         limit: int,
         messages: list[ChatMessage],
         marker_parts: list[dict],
+        source_session_id: str,
     ) -> tuple[ChatSession, int]:
         turns: dict[str, str] = {}
         with self._engine.begin() as conn:
@@ -661,6 +662,14 @@ class AgentConversationPgRepository:
                 title=title,
                 created_by="person",
                 limit=limit,
+            )
+            conn.execute(
+                sa.text(
+                    "UPDATE chat_sessions t SET private_since = s.private_since, "
+                    "knowledge_repository_touched_at = s.knowledge_repository_touched_at "
+                    "FROM chat_sessions s WHERE t.id = :id AND s.id = :source"
+                ),
+                {"id": session_id, "source": source_session_id},
             )
             for message in messages:
                 turn_id = None

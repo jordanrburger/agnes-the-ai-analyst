@@ -30,7 +30,12 @@ from src.audit_helpers import log_safe
 from src.plain_text import is_plain_text
 from src.repositories import agent_conversation_repo, agents_repo, chat_message_repo, chat_turns_repo
 from src.repositories.agent_conversations_pg import TopicHasTask, TopicLimitReached, TopicNotFound, TurnRunning
-from src.voice.instructions import InstructionAccessDenied, InstructionsUnavailable, assert_email_may_use
+from src.voice.instructions import (
+    ACCESS_DENIED_MESSAGE,
+    InstructionAccessDenied,
+    InstructionsUnavailable,
+    assert_email_may_use,
+)
 
 THREADS_MAX_PAGE_SIZE = 200
 
@@ -224,7 +229,7 @@ def create_agent_topic(
             limit=max_open_topics(),
         )
     except InstructionAccessDenied as exc:
-        raise HTTPException(status_code=403, detail={"code": exc.code, "message": str(exc)}) from exc
+        raise HTTPException(status_code=403, detail={"code": exc.code, "message": ACCESS_DENIED_MESSAGE}) from exc
     except InstructionsUnavailable as exc:
         raise HTTPException(status_code=503, detail={"code": exc.code, "message": exc.message}) from exc
     except TopicLimitReached as exc:
@@ -353,6 +358,7 @@ def continue_agent_thread(
             title=body.title,
             limit=max_open_topics(),
             messages=messages,
+            source_session_id=thread.id,
             marker_parts=continued_marker_parts(
                 source_session_id=thread.id,
                 source_message_id=answer.id,
@@ -361,7 +367,7 @@ def continue_agent_thread(
             ),
         )
     except InstructionAccessDenied as exc:
-        raise HTTPException(status_code=403, detail={"code": exc.code, "message": str(exc)}) from exc
+        raise HTTPException(status_code=403, detail={"code": exc.code, "message": ACCESS_DENIED_MESSAGE}) from exc
     except InstructionsUnavailable as exc:
         raise HTTPException(status_code=503, detail={"code": exc.code, "message": exc.message}) from exc
     except TopicLimitReached as exc:
