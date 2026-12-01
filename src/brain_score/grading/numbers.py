@@ -173,6 +173,19 @@ def find_amounts(text: str) -> list[Amount]:
     return out
 
 
+def readings(a: Amount) -> list[Decimal]:
+    return [a.value] if a.alt_value is None else [a.value, a.alt_value]
+
+
+def half_unit(a: Amount) -> Decimal:
+    if a.scaled:
+        exponent = abs(a.value).adjusted() - a.significant + 1
+    else:
+        raw_exponent = a.value.as_tuple().exponent
+        exponent = min(raw_exponent, 0) if isinstance(raw_exponent, int) else 0
+    return (Decimal(10) ** exponent) / 2
+
+
 def rounded_match(amount: Amount, truth: Decimal) -> bool:
     if truth == 0 or not amount.scaled:
         return False
