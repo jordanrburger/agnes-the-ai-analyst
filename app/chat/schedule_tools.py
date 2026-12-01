@@ -95,7 +95,17 @@ def _brand() -> str:
     return get_instance_brand_short()
 
 
-def _foundation(bare: str, result: ScheduleTools, requested: str) -> bool:
+def _held(key: str, agent_id: str) -> bool:
+    from app.chat.tool_approvals import _approved_keys
+
+    try:
+        return key in _approved_keys(agent_id)
+    except Exception:
+        logger.warning("schedule tools: the approval lookup for agent %s failed", agent_id, exc_info=True)
+        return False
+
+
+def _foundation(bare: str, result: ScheduleTools, requested: str, agent_id: str) -> bool:
     from app.api.mcp.foundation_tools import FOUNDATION_TOOL_NAMES
     from app.chat import approval_level
     from app.chat.tool_approvals import approvable_native_foundation_tool_names
@@ -107,7 +117,11 @@ def _foundation(bare: str, result: ScheduleTools, requested: str) -> bool:
     elif approval_level.is_critical(bare, None):
         result.blockers.append(_blocker(requested, _brand(), "always_asks", ALWAYS_ASKS))
     elif bare in approvable_native_foundation_tool_names():
-        result.grants.append({"key": f"agnes:{bare}", "name": bare, "source": _brand(), "mutating": True})
+        key = f"agnes:{bare}"
+        grant = {"key": key, "name": bare, "source": _brand(), "mutating": True}
+        if _held(key, agent_id):
+            grant["standing"] = True
+        result.grants.append(grant)
     return True
 
 
@@ -194,7 +208,7 @@ def check_schedule_tools(
             result.blockers.append(_blocker(requested, None, "approval_ambiguous", AMBIGUOUS))
         elif rows:
             _passthrough(rows[0], result, requested, agent_id)
-        elif not _foundation(bare, result, requested) and not _built_in(bare):
+        elif not _foundation(bare, result, requested, agent_id) and not _built_in(bare):
             result.blockers.append(_blocker(requested, None, "unknown_tool", UNKNOWN_TOOL))
     _check_apps(agent_id, owner_user_id, clean_apps(apps), result)
     result.grants = list({grant["key"]: grant for grant in result.grants}.values())

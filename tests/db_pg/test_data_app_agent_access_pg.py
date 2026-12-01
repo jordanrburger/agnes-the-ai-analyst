@@ -105,3 +105,22 @@ def test_a_change_to_the_write_list_applies_to_the_list_as_it_is_stored(pg_engin
     assert changed["append_agent_ids"] == ["a1", "b1", "a3"]
     assert repo.set_access(app_id, append_remove=["zz"], **kwargs)["append_agent_ids"] == ["a1", "b1", "a3"]
     assert repo.set_access(app_id, **kwargs)["append_agent_ids"] == ["a1", "b1", "a3"]
+
+
+def test_a_replacement_cannot_bring_back_a_grant_revoked_after_it_was_read(pg_engine_at_head):
+    app_id = _app(pg_engine_at_head)
+    repo = DataAppAgentAccessPgRepository(pg_engine_at_head)
+    kwargs = {"enabled": None, "agent_ids": None, "set_agents": False, "updated_by": "owner1"}
+    repo.set_access(app_id, append_add=["a1", "p1"], **kwargs)
+    repo.set_access(app_id, append_remove=["p1"], **kwargs)
+    replaced = repo.set_access(
+        app_id, append_agent_ids=["a1", "p1", "n1"], set_append=True, append_keep=["a1", "p1"], **kwargs
+    )
+    assert replaced["append_agent_ids"] == ["a1", "n1"]
+    second = _other_app(pg_engine_at_head)
+    fresh = repo.set_access(second, append_agent_ids=["p1", "n1"], set_append=True, append_keep=["p1"], **kwargs)
+    assert fresh["append_agent_ids"] == ["n1"]
+
+
+def _other_app(engine) -> str:
+    return DataAppsPgRepository(engine).create(slug="demo2", name="Demo 2", owner_user_id="owner1")

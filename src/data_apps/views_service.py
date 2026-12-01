@@ -329,12 +329,18 @@ def set_agent_access(
         agents = _resolve_agent_refs(agents, user_id)
     touches_writers = any(arg is not UNSET for arg in (append_agents, append_add, append_remove))
     writers = _stored_writers(row) if touches_writers else frozenset()
+    keep: list[str] = []
     if append_agents is not UNSET:
+        keep = [str(r) for r in dict.fromkeys(append_agents or []) if str(r) in writers]
         append_agents = _resolve_agent_refs(append_agents or [], user_id, writers)
     if append_add is not UNSET:
-        append_add = _resolve_agent_refs(append_add or [], user_id, writers)
+        append_add = _resolve_agent_refs([r for r in append_add or [] if str(r) not in writers], user_id)
     if append_remove is not UNSET:
         append_remove = _removable_ids([str(r) for r in append_remove or []], user_id, writers)
+    if append_add is not UNSET and append_remove is not UNSET:
+        overlap = [i for i in append_add if i in append_remove]
+        if overlap:
+            raise ViewAccessError("overlapping_append_agents", 422, {"agents": overlap})
     stored = _repo().set_access(
         str(row["id"]),
         enabled=enabled,
@@ -345,6 +351,7 @@ def set_agent_access(
         set_append=append_agents is not UNSET,
         append_add=None if append_add is UNSET else append_add,
         append_remove=None if append_remove is UNSET else append_remove,
+        append_keep=keep,
     )
     return public_state(agent_access_state(row, stored))
 

@@ -279,6 +279,7 @@ class TestAgentAllowlist:
                 "set_append": False,
                 "append_add": None,
                 "append_remove": None,
+                "append_keep": [],
             }
         ]
 
@@ -303,7 +304,10 @@ class TestAgentAllowlist:
         monkeypatch.setattr("src.repositories.agents_repo", lambda: Agents())
         row = {"id": "a1", "slug": "demo"}
         views_service.set_agent_access(row, None, "u1", append_add=["private1", "mine"], append_remove=["private1"])
-        assert calls[0]["append_add"] == ["private1", "m1"] and calls[0]["append_remove"] == ["private1"]
+        assert calls[0]["append_add"] == ["m1"] and calls[0]["append_remove"] == ["private1"]
+        with pytest.raises(views_service.ViewAccessError) as overlap:
+            views_service.set_agent_access(row, None, "u1", append_add=["mine"], append_remove=["mine"])
+        assert overlap.value.code == "overlapping_append_agents" and overlap.value.status == 422
         with pytest.raises(views_service.ViewAccessError) as refused:
             views_service.set_agent_access(row, None, "u1", append_add=["stranger"])
         assert refused.value.detail == {"agents": ["stranger"]}
@@ -572,6 +576,7 @@ class _FakeAccessRepo:
         set_append=False,
         append_add=None,
         append_remove=None,
+        append_keep=None,
     ):
         entry = self.store.setdefault(app_id, {"enabled": False})
         if enabled is not None:
