@@ -13,7 +13,8 @@ recent errors.
 
 If a server error shows a **Reference**, include it in your report. For an API
 or MCP request, use the `X-Request-ID` response header. The JSON error body
-carries the same value as `request_id`.
+carries the same value as `request_id` for standard {{ brand }} errors.
+For SCIM and errors relayed from another service, use the response header.
 
 The form includes a screenshot of the page by default. Turn it off if the page
 shows something you don't want to share: on some instances, anyone in the

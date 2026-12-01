@@ -37,7 +37,9 @@ the `request_id_var` ContextVar so logs and the response carry the same ID.
 Agnes HTTP 5xx responses include that ID as `request_id` in JSON or as a
 reference in HTML and plain text. If Agnes cannot safely annotate the error
 body, it returns a generic JSON error with the same status and request ID.
-HEAD responses carry the ID in the header.
+HEAD responses, SCIM errors, and responses relayed from upstream services
+carry the Agnes request ID in the header. SCIM and upstream bodies retain
+their original format.
 
 ## Debug toolbar
 

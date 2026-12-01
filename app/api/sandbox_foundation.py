@@ -10,6 +10,7 @@ from fastapi.responses import StreamingResponse
 
 from app.auth.mcp_oauth import NATIVE_SANDBOX_BROKER_CLIENT_ID
 from app.auth.pat_resolver import ADMIN_GATE_CLOSED_CLAIM
+from app.middleware.request_id import preserve_error_body
 from src.repositories import chat_session_repo
 
 _MCP_STREAMABLE_PATH = "/api/mcp/http/"
@@ -165,9 +166,10 @@ async def _forward_mcp_request(request: Request, token: str) -> Response:
                 with contextlib.suppress(Exception):
                     await client.aclose()
 
-    return StreamingResponse(
+    response = StreamingResponse(
         _body_iter(),
         status_code=upstream.status_code,
         headers=passthrough_headers,
         media_type=upstream.headers.get("content-type"),
     )
+    return preserve_error_body(request.scope, response)

@@ -5,14 +5,14 @@ import logging
 import uuid
 
 from starlette.concurrency import run_in_threadpool
-from starlette.datastructures import MutableHeaders
-from starlette.responses import JSONResponse
+from starlette.datastructures import Headers, MutableHeaders
+from starlette.responses import JSONResponse, Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.logging_config import request_id_var
 
 _MAX_RID_LEN = 64
-_MAX_ERROR_BODY = 256 * 1024
+PRESERVE_ERROR_BODY = "agnes_preserve_error_body"
 _ALLOWED = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_")
 _BODY_HEADERS = (
     "content-length",
@@ -24,6 +24,20 @@ _BODY_HEADERS = (
     "content-digest",
 )
 logger = logging.getLogger(__name__)
+
+
+def preserve_error_body(scope: Scope, response: Response) -> Response:
+    if 500 <= response.status_code < 600:
+        scope[PRESERVE_ERROR_BODY] = True
+    return response
+
+
+def should_annotate_error(scope: Scope, status: int, headers: Headers) -> bool:
+    return (
+        500 <= status < 600
+        and not scope.get(PRESERVE_ERROR_BODY)
+        and headers.get("content-type", "").partition(";")[0].strip().lower() != "application/scim+json"
+    )
 
 
 def _sanitize(rid: str) -> str:
@@ -39,7 +53,7 @@ def _json_error(body: bytes, rid: str) -> bytes:
     return bytes(JSONResponse(data).body)
 
 
-async def _error_body(headers: MutableHeaders, body: bytes, rid: str) -> tuple[str, bytes]:
+async def _error_body(headers: MutableHeaders, body: bytes, rid: str, status: int) -> tuple[str, bytes]:
     content_type = headers.get("content-type", "")
     media_type = content_type.partition(";")[0].strip().lower()
     if body and headers.get("content-encoding", "identity") == "identity":
@@ -49,15 +63,13 @@ async def _error_body(headers: MutableHeaders, body: bytes, rid: str) -> tuple[s
             except (ValueError, RecursionError):
                 pass
         if media_type == "text/html":
-            request_id_field = b'"request_id":' + json.dumps(rid).encode()
-            if request_id_field not in body:
-                reference = f"<p>Reference: {rid}</p>".encode()
-                end = body.lower().rfind(b"</body>")
-                body = body + reference if end == -1 else body[:end] + reference + body[end:]
-            return content_type, body
+            reference = f"<p>Reference: {rid}</p>".encode()
+            end = body.lower().rfind(b"</body>")
+            return content_type, body + reference if end == -1 else body[:end] + reference + body[end:]
         if media_type == "text/plain":
             return content_type, body + f"\nReference: {rid}\n".encode()
-    return "application/json", bytes(JSONResponse({"detail": "Internal server error", "request_id": rid}).body)
+    detail = "Internal server error" if status == 500 else "Server error"
+    return "application/json", bytes(JSONResponse({"detail": detail, "request_id": rid}).body)
 
 
 class RequestIdMiddleware:
@@ -81,12 +93,13 @@ class RequestIdMiddleware:
         started = False
         pending: Message | None = None
         error_body = bytearray()
+        declared_length = 0
         replaced = False
 
         async def send_error(start: Message, body: bytes) -> None:
             nonlocal started, pending, replaced
             headers = MutableHeaders(scope=start)
-            content_type, content = await _error_body(headers, body, rid)
+            content_type, content = await _error_body(headers, body, rid, start["status"])
             for name in _BODY_HEADERS:
                 del headers[name]
             headers["content-type"] = content_type
@@ -98,27 +111,35 @@ class RequestIdMiddleware:
             await send({"type": "http.response.body", "body": content if scope["method"] != "HEAD" else b""})
 
         async def send_wrapper(message: Message) -> None:
-            nonlocal pending, started
+            nonlocal declared_length, pending, started
             kind = message["type"]
             if replaced:
                 return
             if kind == "http.response.start":
+                message.setdefault("headers", [])
                 headers = MutableHeaders(scope=message)
                 headers["x-request-id"] = rid
-                if 500 <= message["status"] < 600:
+                if should_annotate_error(scope, message["status"], headers):
                     if scope["method"] != "HEAD":
                         pending = message
+                        try:
+                            declared_length = int(headers.get("content-length", "0"))
+                        except ValueError:
+                            declared_length = 0
                         return
                     del headers["content-length"]
                 started = True
             elif pending is not None and kind == "http.response.body":
                 chunk = message.get("body", b"")
-                if len(error_body) + len(chunk) > _MAX_ERROR_BODY:
-                    await send_error(pending, b"")
-                else:
+                if not message.get("more_body", False):
+                    if error_body:
+                        error_body.extend(chunk)
+                        chunk = error_body
+                    await send_error(pending, bytes(chunk))
+                elif declared_length and len(error_body) + len(chunk) <= declared_length:
                     error_body.extend(chunk)
-                    if not message.get("more_body", False):
-                        await send_error(pending, bytes(error_body))
+                else:
+                    await send_error(pending, b"")
                 return
             elif pending is not None and kind == "http.response.pathsend":
                 await send_error(pending, b"")

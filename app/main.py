@@ -75,7 +75,7 @@ from starlette.types import ASGIApp
 
 from app.legacy_cli import upgrade_required_response
 from app.middleware.gzip import ContentTypeGZipMiddleware
-from app.middleware.request_id import RequestIdMiddleware
+from app.middleware.request_id import PRESERVE_ERROR_BODY, RequestIdMiddleware, preserve_error_body
 from app.version import APP_VERSION, MIN_COMPAT_CLI_VERSION, server_capabilities
 
 
@@ -4729,9 +4729,10 @@ def create_app() -> FastAPI:
 
         user = await _resolve_error_user(request)
         error_page = await run_in_threadpool(error_page_payload, request.url.path, user, code, message, traceback_str)
-        return await run_in_threadpool(
+        page = await run_in_threadpool(
             lambda: render_state_shell(request, user, f"Error {code}", error_page=error_page)
         )
+        return preserve_error_body(request.scope, page)
 
     @app.exception_handler(RequestValidationError)
     async def _validation_error_handler(request, exc: RequestValidationError):
@@ -5104,6 +5105,7 @@ def create_app() -> FastAPI:
         import os as _os
         import traceback as _tb
 
+        request.scope.pop(PRESERVE_ERROR_BODY, None)
         logger.error("Unhandled exception on %s %s", request.method, redact_secret_path(request.url.path), exc_info=exc)
 
         path_is_api = _is_api_path(request)

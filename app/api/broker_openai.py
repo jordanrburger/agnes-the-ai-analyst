@@ -21,6 +21,7 @@ from app.api import broker_answer_cap
 from app.api.broker_agent_policy import usage_accumulator
 from app.chat.copilot_policy import OPENAI_COMPLETIONS_WIRE, OPENAI_RESPONSES_WIRE
 from app.chat.turn_usage import add_turn_usage
+from app.middleware.request_id import preserve_error_body
 from src.observability import otel as _otel
 from src.observability.llm_record import usage_from_openai, usage_from_openai_responses
 from src.repositories import chat_session_repo
@@ -688,7 +689,7 @@ async def forward(request: Request, row: dict[str, Any], wire: str) -> Response:
         ),
     )
     await respond(summary, resp.status_code, True, False)
-    return broker._to_response(resp, budget_headers)
+    return preserve_error_body(request.scope, broker._to_response(resp, budget_headers))
 
 
 async def _passthrough(

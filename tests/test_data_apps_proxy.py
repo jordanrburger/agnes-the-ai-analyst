@@ -15,6 +15,7 @@ respx-like `.calls[i].request` shape for readability.
 
 from __future__ import annotations
 
+import gzip
 import hashlib
 import uuid
 from datetime import UTC
@@ -342,6 +343,30 @@ def test_running_app_is_proxied(client_granted, fake_runner, respx_upstream, run
     assert r.status_code == 200, r.text
     assert r.text == "hello from app"
     assert respx_upstream.calls[0].request.headers["x-forwarded-prefix"] == "/apps/s"
+
+
+def test_proxy_preserves_a_compressed_upstream_5xx(proxy_env, fake_runner, running_app, monkeypatch):
+    from app.api import data_apps_proxy
+
+    encoded = gzip.compress(b"<html><body>The hosted app is unavailable.</body></html>")
+
+    def upstream(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            502,
+            headers={"content-type": "text/html", "content-encoding": "gzip", "etag": '"upstream"'},
+            stream=_AsyncByteStream([encoded[:12], encoded[12:]]),
+        )
+
+    monkeypatch.setattr(
+        data_apps_proxy, "_upstream_client", lambda: httpx.AsyncClient(transport=httpx.MockTransport(upstream))
+    )
+    headers = {"Authorization": f"Bearer {proxy_env['owner_pat']}", "x-request-id": "agnes-809"}
+    with proxy_env["client"].stream("GET", "/apps/s/hello", headers=headers) as response:
+        assert response.status_code == 502
+        assert response.headers["x-request-id"] == "agnes-809"
+        assert response.headers["etag"] == '"upstream"'
+        assert response.headers["content-encoding"] == "gzip"
+        assert b"".join(response.iter_raw()) == encoded
 
 
 def test_proxy_strips_hop_by_hop_headers(client_granted, fake_runner, respx_upstream, running_app):
