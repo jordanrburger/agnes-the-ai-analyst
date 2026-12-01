@@ -71,31 +71,33 @@ def _is_active(row: dict | None) -> bool:
 
 
 def _check_authority(binding: ScoringBinding) -> None:
-    from app.auth.admin_gate import person_is_admin
+    from app.auth.access import is_user_admin
     from app.auth.view_as import viewer_still_permitted
     from src.repositories import users_repo
+    from src.service_accounts import is_person
 
     users = users_repo()
     if not _is_active(users.get_by_id(binding.initiator_user_id)):
         raise ScoringAuthorityLost("initiator_inactive")
-    if not person_is_admin(binding.initiator_user_id):
+    if not is_user_admin(binding.initiator_user_id):
         raise ScoringAuthorityLost("initiator_not_admin")
     if not viewer_still_permitted(binding.initiator_user_id, binding.acting_user_id):
         raise ScoringAuthorityLost("viewer_not_permitted")
     persona = users.get_by_id(binding.acting_user_id)
-    if persona is None:
+    if persona is None or not is_person(persona):
         raise ScoringAuthorityLost("persona_missing")
     if not _is_active(persona):
         raise ScoringAuthorityLost("persona_inactive")
 
 
 def revalidate(binding: ScoringBinding) -> None:
+    from app.auth.admin_gate import run_with_gate_state
     from src.audit_helpers import log_safe
     from src.request_memo import memoized
 
     key = ("brain_score_revalidate", binding.attempt_id, binding.initiator_user_id, binding.acting_user_id)
     try:
-        memoized(key, lambda: _check_authority(binding))
+        memoized(key, lambda: run_with_gate_state(None, _check_authority, binding))
     except ScoringAuthorityLost as lost:
         log_safe(
             action="brain_score.authority_lost",
@@ -111,11 +113,25 @@ def revalidate(binding: ScoringBinding) -> None:
         raise
 
 
+def _owned_by_runner(session: Any) -> bool:
+    if session.user_email != BRAIN_SCORE_RUNNER_USER_EMAIL:
+        return False
+    from src.repositories import users_repo
+    from src.service_accounts import SYSTEM_IDENTITY_KIND
+
+    owner = users_repo().get_by_email(BRAIN_SCORE_RUNNER_USER_EMAIL)
+    return (
+        owner is not None
+        and owner.get("email") == BRAIN_SCORE_RUNNER_USER_EMAIL
+        and owner.get("kind") == SYSTEM_IDENTITY_KIND
+    )
+
+
 def checked_binding(session: Any, claims_binding: ScoringBinding | None) -> ScoringBinding:
     if session is None or session.archived:
         raise ScoringAuthorityLost("session_closed")
     binding = binding_of_session(session)
-    if binding is None or not is_scoring_runner(session.user_email):
+    if binding is None or not _owned_by_runner(session):
         raise ScoringAuthorityLost("binding_mismatch")
     if claims_binding is not None and binding != claims_binding:
         raise ScoringAuthorityLost("binding_mismatch")
@@ -192,4 +208,4 @@ def request_allowed(method: str, path: str) -> bool:
 
 
 def tool_allowed(name: str, read_only: bool) -> bool:
-    return read_only and name.rsplit("__", 1)[-1] not in SCORING_REFUSED_READ_TOOLS
+    return bool(read_only) and name.rsplit("__", 1)[-1] not in SCORING_REFUSED_READ_TOOLS

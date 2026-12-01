@@ -20,8 +20,7 @@ pulling in a heavier dependency chain.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from typing import Any
+from typing import Any, Mapping, Optional
 
 # The two values the PG-only `users.kind` column may hold. 'human' is the
 # column's own server default — every pre-existing row, and every row created
@@ -52,7 +51,7 @@ SYSTEM_IDENTITY_EMAILS = (
 )
 
 
-def is_service_account(user: Mapping[str, Any] | None) -> bool:
+def is_service_account(user: Optional[Mapping[str, Any]]) -> bool:
     """Whether *user* (a ``users`` row dict, or ``None``) is a service account.
 
     Safe to call with a DuckDB-backed row too: that backend has no ``kind``
@@ -67,7 +66,7 @@ def is_service_account(user: Mapping[str, Any] | None) -> bool:
     return user.get("kind") == SERVICE_ACCOUNT_KIND
 
 
-def is_system_identity(user: Mapping[str, Any] | None) -> bool:
+def is_system_identity(user: Optional[Mapping[str, Any]]) -> bool:
     """Whether *user* is an identity Agnes seeded for itself.
 
     Reads the ``kind`` column first and falls back to the email, so the
@@ -82,7 +81,7 @@ def is_system_identity(user: Mapping[str, Any] | None) -> bool:
     return (user.get("email") or "").strip().lower() in SYSTEM_IDENTITY_EMAILS
 
 
-def is_person(user: Mapping[str, Any] | None) -> bool:
+def is_person(user: Optional[Mapping[str, Any]]) -> bool:
     """Whether *user* is an account a person signs in as — the population
     ``scope='everyone'`` reaches, and the one "every account" counts.
 

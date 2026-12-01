@@ -33,7 +33,7 @@ import logging
 import time
 import uuid
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -44,7 +44,7 @@ SEMANTIC_DRAFTER_USER_EMAIL = "semantic-drafter@system.local"
 SEMANTIC_DRAFTER_USER_NAME = "Semantic Drafter"
 
 
-def ensure_semantic_drafter_user(conn: object | None = None) -> dict:
+def ensure_semantic_drafter_user(conn: Optional[object] = None) -> dict:
     """Idempotently provision the semantic-drafter user — no group
     membership beyond whatever ``Everyone``/default RBAC a plain user gets.
 
@@ -78,7 +78,7 @@ MEMORY_CURATOR_USER_EMAIL = "memory-curator@system.local"
 MEMORY_CURATOR_USER_NAME = "Memory Curator"
 
 
-def ensure_memory_curator_user(conn: object | None = None) -> dict:
+def ensure_memory_curator_user(conn: Optional[object] = None) -> dict:
     """Idempotently provision the memory-curator service user.
 
     Same shape as :func:`ensure_semantic_drafter_user` — ``conn`` is accepted
@@ -138,11 +138,11 @@ MEMORY_CHECK_RUNNER_USER_EMAIL = "memory-check-runner@system.local"
 MEMORY_CHECK_RUNNER_USER_NAME = "Memory Check Runner"
 
 
-def is_check_runner(email: str | None) -> bool:
+def is_check_runner(email: Optional[str]) -> bool:
     return (email or "").strip().lower() == MEMORY_CHECK_RUNNER_USER_EMAIL
 
 
-def ensure_memory_check_runner_user(conn: object | None = None) -> dict:
+def ensure_memory_check_runner_user(conn: Optional[object] = None) -> dict:
     from src.repositories import users_repo
 
     users = users_repo()
@@ -223,7 +223,7 @@ def is_brain_artifact(artifact: Mapping[str, Any]) -> bool:
     return artifact.get("origin") == BRAIN_ORIGIN
 
 
-def ensure_brain_user(conn: object | None = None) -> dict:
+def ensure_brain_user(conn: Optional[object] = None) -> dict:
     from src.repositories import users_repo
     from src.service_accounts import SYSTEM_IDENTITY_KIND
 

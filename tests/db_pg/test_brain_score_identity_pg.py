@@ -69,3 +69,19 @@ def test_demoted_initiator_or_deactivated_persona_fails_revalidate(scoring_world
     with pytest.raises(ScoringAuthorityLost) as lost:
         revalidate(binding)
     assert lost.value.reason == "persona_inactive"
+
+
+def test_initiator_as_themselves_passes_under_a_closed_gate_and_a_system_persona_does_not(
+    scoring_world, super_admin_on
+):
+    from app.auth.admin_gate import close_for_request, reset_for_request
+
+    super_admin_on(["admin@test.com"])
+    closed = close_for_request(INITIATOR)
+    try:
+        revalidate(ScoringBinding("run1", "att2", INITIATOR, INITIATOR))
+    finally:
+        reset_for_request(closed)
+    with pytest.raises(ScoringAuthorityLost) as lost:
+        revalidate(ScoringBinding("run1", "att3", INITIATOR, scoring_world.runner["id"]))
+    assert lost.value.reason == "persona_missing"
