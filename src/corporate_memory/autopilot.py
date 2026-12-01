@@ -24,6 +24,7 @@ REJECTED = "rejected"
 SWEEP_LIMIT = 20
 MAX_SWEEP_LIMIT = 200
 JUDGE_TIMEOUT_SECONDS = 60.0
+REPAIRABLE_CHARS = 600
 TRIMMED_NOTE = "Kept only what the person said."
 REPAIRED_NOTE = "Kept what the stored fact already said."
 GONE_NOTE = "The stored item it disputes is no longer in the Brain."
@@ -47,8 +48,13 @@ def held_for_people(
     from src.corporate_memory.policy import DEFINED_TERMS_KEY, holds_promotion, widened_scope
     from src.repositories.improvement_proposals_pg import PASSED_TO_OWNERS_KEY
 
+    from src.corporate_memory.agreement import AGREEMENT_KEY
+
     payload = proposal.get("payload") or {}
-    if is_conflict(proposal) or proposal.get("action") == "resolve_conflict" or payload.get("conflict_item_ids"):
+    conflict = is_conflict(proposal) or proposal.get("action") == "resolve_conflict" or payload.get("conflict_item_ids")
+    agreement = payload.get(AGREEMENT_KEY)
+    agreed = isinstance(agreement, dict) and not agreement.get("lost_to")
+    if conflict and not agreed:
         return HELD_CONFLICT
     if payload.get(DEFINED_TERMS_KEY):
         return HELD_DEFINED_TERMS
@@ -137,22 +143,26 @@ def _target(proposal: dict[str, Any]) -> dict[str, Any] | None:
     return memory_items_repo().get(str(target_id), reader=MemoryReader.organisation())
 
 
-def _audit(settled: Settled, proposal: dict[str, Any]) -> None:
+def audit_decision(proposal_id: str, *, approve: bool, proposal: dict[str, Any], item_id: str | None) -> None:
     from src.audit_helpers import log_safe
 
     log_safe(
         user_id=None,
         action="memory.proposal_decide",
-        resource=f"improvement_proposal:{settled.proposal_id}",
+        resource=f"improvement_proposal:{proposal_id}",
         params={
-            "decision": "approve" if settled.outcome == APPROVED else "reject",
+            "decision": "approve" if approve else "reject",
             "action": proposal.get("action"),
-            "item_id": settled.item_id,
+            "item_id": item_id,
             "decided_as": "autopilot",
         },
         result="success",
         client_kind="system",
     )
+
+
+def _audit(settled: Settled, proposal: dict[str, Any]) -> None:
+    audit_decision(settled.proposal_id, approve=settled.outcome == APPROVED, proposal=proposal, item_id=settled.item_id)
 
 
 def settle(proposal_id: str, judging: Judging | None = None) -> Settled:
@@ -272,8 +282,17 @@ def _hold_conflict(proposal: dict[str, Any], judging: Judging, done: Callable[..
     from src.corporate_memory.conflict_reports import SCREENED_KEY, is_held
     from src.repositories import improvement_proposals_repo
 
+    from src.corporate_memory.agreement import AGREEMENT_KEY
+
     proposal_id = str(proposal["id"])
     payload = proposal.get("payload") or {}
+    agreement = payload.get(AGREEMENT_KEY)
+    if isinstance(agreement, dict) and agreement.get("lost_to"):
+        repo = improvement_proposals_repo()
+        repo.set_payload_value(proposal_id, AGREEMENT_KEY, None)
+        repo.set_payload_value(proposal_id, SCREENED_KEY, None)
+        payload = {k: v for k, v in payload.items() if k not in (AGREEMENT_KEY, SCREENED_KEY)}
+        proposal = {**proposal, "payload": payload}
     if not payload.get(SCREENED_KEY) and is_held(proposal):
         improvement_proposals_repo().set_payload_value(proposal_id, SCREENED_KEY, True)
     elif not is_held(proposal):
@@ -288,6 +307,12 @@ def _hold_conflict(proposal: dict[str, Any], judging: Judging, done: Callable[..
             return _reject(proposal, verdict.reason, done)
         improvement_proposals_repo().set_payload_value(proposal_id, SCREENED_KEY, True)
     file_for_proposal(proposal_id)
+    agreed = _settle_by_agreement(str(proposal.get("target_id") or ""), judging)
+    if agreed is not None:
+        _answer_questions(agreed.item_id, judging)
+        if proposal_id in (agreed.applied, *agreed.closed):
+            outcome = APPROVED if proposal_id == agreed.applied else REJECTED
+            return done(outcome, agreed.note, agreed.item_id)
     return done("held", HELD_CONFLICT)
 
 
@@ -310,6 +335,54 @@ def _sweep_questions(judging: Judging, deadline: float | None = None) -> int:
     except Exception:
         logger.exception("brain: open questions could not be checked against stored facts")
         return 0
+
+
+def _settle_by_agreement(item_id: str, judging: Judging):
+    from src.corporate_memory.agreement import settle_by_agreement
+
+    if not item_id:
+        return None
+
+    def prepare(proposal: dict[str, Any], statement: str, backers: dict[str, str]) -> str | None:
+        from src.corporate_memory.ai_judge import MAX_REPAIRED_CHARS, repair, screen_conflict
+        from src.corporate_memory.conflict_reports import SCREENED_KEY
+        from src.repositories import improvement_proposals_repo
+        from src.repositories.improvement_proposals_pg import normalise_statement
+
+        fresh = improvement_proposals_repo().get(str(proposal["id"]), reader=MemoryReader.organisation()) or proposal
+        payload = fresh.get("payload") or {}
+        wanted = {u: normalise_statement(said) for u, said in backers.items()}
+        evidence = [
+            e
+            for e in fresh.get("evidence") or []
+            if normalise_statement(str(e.get("statement") or "")) == wanted.get(str(e.get("user_id") or ""), None)
+        ]
+        heard = {str(e.get("user_id") or "") for e in evidence}
+        evidence += [{"user_id": u, "statement": said} for u, said in backers.items() if u not in heard]
+        target = _target(fresh)
+        if target is None or len(str(target.get("statement") or "")) > REPAIRABLE_CHARS:
+            return None
+        candidate = {**fresh, "evidence": evidence, "payload": {**payload, "statement": statement}}
+        kept = repair(judging.model(), candidate, target=target, timeout_s=JUDGE_TIMEOUT_SECONDS)
+        if not kept or len(kept) >= MAX_REPAIRED_CHARS:
+            return None
+        if normalise_statement(kept) == normalise_statement(str(payload.get("statement") or "")) and payload.get(
+            SCREENED_KEY
+        ):
+            return kept
+        verdict = screen_conflict(
+            judging.model(),
+            {**candidate, "payload": {**payload, "statement": kept}},
+            target=target,
+            timeout_s=JUDGE_TIMEOUT_SECONDS,
+        )
+        return kept if verdict is not None and verdict.approve else None
+
+    try:
+        return settle_by_agreement(item_id, model=judging.model, prepare=prepare)
+    except Exception:
+        logger.exception("brain agreement: item %s could not be checked; the next sweep retries", item_id)
+        return None
 
 
 def _edited_meanwhile(proposal_id: str, statement: str) -> bool:

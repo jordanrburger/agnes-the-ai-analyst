@@ -13579,7 +13579,8 @@ model call each: an approved one is stored with `decided_by`
 reason in `decision_note`. A conflict, a proposal naming an agreed metric or
 glossary term, or one that widens an item is held for people instead (a
 conflict also gets its decision request). With `"rejected": true` it instead
-reopens up to `limit` proposals Agnes rejected and judges them again. The answer counts `approved`,
+reopens up to `limit` proposals Agnes rejected and judges them again. A conflict whose newer version
+more people back than the stored item is settled by agreement (see `docs/corporate-memory-v2.md`). The answer counts `approved`,
 `rejected`, `held`, `skipped` and `error`, `questions_answered` (open knowledge questions the run closed because a stored fact answers them), gives `open` and `remaining` (open
 proposals this run did not reach) and one row per proposal in `results`
 (`proposal_id`, `outcome`, `reason`, `item_id`, `seconds`, and `trimmed` when
