@@ -242,6 +242,13 @@ agnes store status <id> --wait           # follow the review; a blocked one list
 agnes store mine                         # download a copy of what you have published
 ```
 
+To back up Store items, use `agnes admin store pull --out backup.zip`.
+An admin can restore the ZIP with `agnes admin store push backup.zip`.
+A bundle can contain up to 10,000 ZIP members, including its manifest, and can
+be up to 200 MiB both compressed and unpacked. If a backup exceeds either
+limit, narrow the export using `--type`, `--category`, `--owner` or `--search`
+and save each ZIP separately.
+
 ## Writing a good skill
 
 - **One purpose per skill.** A skill that solves one clear problem is easier

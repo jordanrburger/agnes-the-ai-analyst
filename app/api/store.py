@@ -154,6 +154,8 @@ MAX_ZIP_UNCOMPRESSED = 200 * 1024 * 1024  # 200 MB
 # thousands of tiny files and exhaust inodes / stall extraction on the data
 # volume. Generous: real skill/agent/plugin trees are well under a thousand.
 MAX_ZIP_ENTRIES = 2000
+MAX_BUNDLE_ZIP_ENTRIES = 10_000
+MAX_BUNDLE_ZIP_SIZE = MAX_ZIP_SIZE * 4
 
 
 def _plugin_name_length_error(type_: str, name: str, username: str) -> str | None:
@@ -1281,12 +1283,28 @@ def _replace_tree(source: Path, target: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
-def _safe_zip_extract(zf: zipfile.ZipFile, dest: Path) -> None:
+def _check_zip_entry_count(count: int, max_entries: int) -> None:
+    if count > max_entries:
+        raise HTTPException(
+            status_code=413,
+            detail=f"zip_too_many_entries (max {max_entries})",
+        )
+
+
+def _check_zip_uncompressed_size(size: int) -> None:
+    if size > MAX_ZIP_UNCOMPRESSED:
+        raise HTTPException(
+            status_code=413,
+            detail=f"zip_too_large_uncompressed (max {MAX_ZIP_UNCOMPRESSED // 1024 // 1024}MB)",
+        )
+
+
+def _safe_zip_extract(zf: zipfile.ZipFile, dest: Path, *, max_entries: int = MAX_ZIP_ENTRIES) -> None:
     """Extract ``zf`` into ``dest`` while rejecting unsafe members.
 
     Four guards:
 
-    1. Entry-count cap — refuse archives with more than ``MAX_ZIP_ENTRIES``
+    1. Entry-count cap — refuse archives with more than ``max_entries``
        members. The size caps don't bound member count; a small ZIP can
        hold hundreds of thousands of tiny files and exhaust inodes.
     2. Path traversal (zip-slip) — refuse absolute paths or ``..`` segments.
@@ -1300,11 +1318,7 @@ def _safe_zip_extract(zf: zipfile.ZipFile, dest: Path) -> None:
        guard is needed for the stdlib path.
     """
     members = zf.infolist()
-    if len(members) > MAX_ZIP_ENTRIES:
-        raise HTTPException(
-            status_code=413,
-            detail=f"zip_too_many_entries (max {MAX_ZIP_ENTRIES})",
-        )
+    _check_zip_entry_count(len(members), max_entries)
     dest_resolved = dest.resolve()
     total_uncompressed = 0
     for member in members:
@@ -1324,11 +1338,7 @@ def _safe_zip_extract(zf: zipfile.ZipFile, dest: Path) -> None:
         # honest-malicious case (large declared sizes) and is the last
         # cheap fence before extractall touches the disk.
         total_uncompressed += int(member.file_size or 0)
-        if total_uncompressed > MAX_ZIP_UNCOMPRESSED:
-            raise HTTPException(
-                status_code=413,
-                detail=f"zip_too_large_uncompressed (max {MAX_ZIP_UNCOMPRESSED // 1024 // 1024}MB)",
-            )
+        _check_zip_uncompressed_size(total_uncompressed)
 
     zf.extractall(dest)
 
@@ -5945,39 +5955,39 @@ def _resolve_owner_emails(owner_ids: list[str]) -> dict:
     return users_repo().get_by_ids(list(owner_ids))
 
 
-def _walk_entity_files(entity_id: str) -> list[tuple[str, Path]]:
+def _walk_entity_files(entity_id: str) -> Iterator[tuple[str, Path]]:
     """Return [(arcname, abs_path)] for every file under
     ``${DATA_DIR}/store/<entity_id>/`` that should land in the bundle.
 
-    Both ``plugin/`` and ``assets/`` subtrees are included. Output is
-    sorted by arcname so the resulting ZIP is byte-deterministic.
+    Both ``plugin/`` and ``assets/`` subtrees are included.
     """
-    out: list[tuple[str, Path]] = []
     root = _entity_dir(entity_id)
     if not root.is_dir():
-        return out
-    for f in sorted(p for p in root.rglob("*") if p.is_file()):
+        return
+    for f in root.rglob("*"):
         rel = f.relative_to(root).as_posix()
         # Only ship plugin/ and assets/ subtrees — anything else under the
         # entity dir is internal scratch and shouldn't enter the bundle.
         first = rel.split("/", 1)[0] if "/" in rel else rel
-        if first not in ("plugin", "assets"):
-            continue
-        arc = f"entities/{entity_id}/{rel}"
-        out.append((arc, f))
-    return sorted(out, key=lambda t: t[0])
+        if first in ("plugin", "assets") and f.is_file():
+            yield f"entities/{entity_id}/{rel}", f
 
 
-def _build_bundle_zip(
-    conn: duckdb.DuckDBPyConnection,
-    entries: list[dict],
-) -> bytes:
+def _bundle_zip_info(arcname: str) -> zipfile.ZipInfo:
+    info = zipfile.ZipInfo(filename=arcname, date_time=BUNDLE_DETERMINISTIC_TIMESTAMP)
+    info.compress_type = zipfile.ZIP_DEFLATED
+    info.external_attr = 0o644 << 16
+    return info
+
+
+def _build_bundle_zip(entries: list[dict]) -> bytes:
     """Build the deterministic ZIP from a list of store_entities rows.
 
     Entries arrive already filtered (per the caller's query). We resolve
     owner_email in one bulk roundtrip to keep the export path off the
     O(N) per-row query path.
     """
+    _check_zip_entry_count(len(entries), MAX_BUNDLE_ZIP_ENTRIES)
     owner_emails = _resolve_owner_emails(list({e["owner_user_id"] for e in entries}))
     bundle_entries: list[dict] = []
     for e in sorted(entries, key=lambda r: r["id"]):
@@ -6009,21 +6019,31 @@ def _build_bundle_zip(
         "entries": bundle_entries,
     }
 
-    members: list[tuple[str, bytes]] = [
-        ("manifest.json", json.dumps(manifest, indent=2, sort_keys=False).encode("utf-8"))
-    ]
+    manifest_data = json.dumps(manifest, indent=2, sort_keys=False).encode("utf-8")
+    total_uncompressed = len(manifest_data)
+    _check_zip_uncompressed_size(total_uncompressed)
+
+    members: list[tuple[str, Path]] = []
     for entry in bundle_entries:
-        for arc, abs_path in _walk_entity_files(entry["entity_id"]):
-            members.append((arc, abs_path.read_bytes()))
+        for member in _walk_entity_files(entry["entity_id"]):
+            _check_zip_entry_count(len(members) + 2, MAX_BUNDLE_ZIP_ENTRIES)
+            members.append(member)
     members.sort(key=lambda m: m[0])
 
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        for arc, data in members:
-            info = zipfile.ZipInfo(filename=arc, date_time=BUNDLE_DETERMINISTIC_TIMESTAMP)
-            info.compress_type = zipfile.ZIP_DEFLATED
-            info.external_attr = 0o644 << 16
-            zf.writestr(info, data)
+        for arcname, path in members:
+            with path.open("rb") as source, zf.open(_bundle_zip_info(arcname), "w") as member_file:
+                while chunk := source.read(_CHUNK_SIZE):
+                    total_uncompressed += len(chunk)
+                    _check_zip_uncompressed_size(total_uncompressed)
+                    member_file.write(chunk)
+        zf.writestr(_bundle_zip_info("manifest.json"), manifest_data)
+    if buf.tell() > MAX_BUNDLE_ZIP_SIZE:
+        raise HTTPException(
+            status_code=413,
+            detail=f"file_too_large (max {MAX_BUNDLE_ZIP_SIZE // 1024 // 1024}MB)",
+        )
     return buf.getvalue()
 
 
@@ -6123,7 +6143,7 @@ def _export_bundle_sync(
             or item.get("owner_user_id") == user["id"]
             or admin_reads_entity(item, user, conn)
         ]
-    payload = _build_bundle_zip(conn, items)
+    payload = _build_bundle_zip(items)
     log_safe(
         user_id=user["id"],
         action="store.bundle_download",
@@ -6330,7 +6350,7 @@ async def import_bundle(
         raise HTTPException(status_code=400, detail="invalid_mode")
 
     async with _bundle_import_lock:
-        extract_root = Path(tempfile.mkdtemp(prefix="agnes_store_import_"))
+        extract_root = Path(await run_in_threadpool(tempfile.mkdtemp, prefix="agnes_store_import_"))
         try:
             entries = await run_in_threadpool(_extract_import_bundle, file, extract_root)
 
@@ -6394,11 +6414,11 @@ _bundle_import_lock = asyncio.Lock()
 
 
 def _extract_import_bundle(file: UploadFile, extract_root: Path) -> list:
-    tmp, _ = _copy_upload_to_temp(file, MAX_ZIP_SIZE * 4, suffix=".zip")
+    tmp, _ = _copy_upload_to_temp(file, MAX_BUNDLE_ZIP_SIZE, suffix=".zip")
     tmp.close()
     try:
         with zipfile.ZipFile(tmp.name, "r") as zf:
-            _safe_zip_extract(zf, extract_root)
+            _safe_zip_extract(zf, extract_root, max_entries=MAX_BUNDLE_ZIP_ENTRIES)
     except zipfile.BadZipFile as exc:
         raise HTTPException(status_code=422, detail="zip_invalid") from exc
     finally:
@@ -6419,6 +6439,7 @@ def _extract_import_bundle(file: UploadFile, extract_root: Path) -> list:
     entries = manifest.get("entries") or []
     if not isinstance(entries, list):
         raise HTTPException(status_code=422, detail="manifest_entries_invalid")
+    _check_zip_entry_count(len(entries), MAX_BUNDLE_ZIP_ENTRIES)
     return entries
 
 
