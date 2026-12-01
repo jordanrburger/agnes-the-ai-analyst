@@ -89,8 +89,10 @@ def _improve_conversation(payload: dict) -> dict | Deferred:
     return {"status": "ok", **stats, "checks": checks}
 
 
-def _continue_backlog(backlog: dict | None) -> bool:
-    if not backlog or not backlog.get(UNFINISHED) or not any(backlog.get(key) for key in COUNTS):
+def _continue_backlog(backlog: dict | None, *, backlog_only: bool) -> bool:
+    if not backlog or not backlog.get(UNFINISHED):
+        return False
+    if backlog_only and not any(backlog.get(key) for key in COUNTS):
         return False
     try:
         row = jobs_repo().enqueue(
@@ -161,7 +163,7 @@ def run_corporate_memory_improve(payload: dict) -> dict | Deferred:
         backlog_only=backlog_only,
     )
     if stats.get("backlog") is not None:
-        stats["backlog_continued"] = _continue_backlog(stats["backlog"])
+        stats["backlog_continued"] = _continue_backlog(stats["backlog"], backlog_only=backlog_only)
     if autopilot_on():
         return {"status": "ok", **stats, "autopilot": _autopilot_sweep(direct_only or backlog_only)}
     try:
