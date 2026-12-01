@@ -108,4 +108,11 @@ describe('AgentAccessBlock', () => {
     expect(await screen.findByText(/No agent can read this app/)).toBeTruthy()
     expect(screen.queryByText(/^Ready/)).toBeNull()
   })
+
+  it('offers the write list apart from the read setting, even with reading off', async () => {
+    renderBlock(false, fakeApi({ ...ACCESS, enabled: false, status: 'off', append_agents: [] }))
+    expect(await screen.findByText("Agents that may write to this app's tables")).toBeTruthy()
+    expect(screen.getByText(/Reading and writing are separate/)).toBeTruthy()
+    expect(screen.queryByText('Limit to these agents')).toBeNull()
+  })
 })

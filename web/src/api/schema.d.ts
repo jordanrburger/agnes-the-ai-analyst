@@ -29644,6 +29644,9 @@ export interface components {
                 [key: string]: unknown;
             }[] | null;
             app: string;
+            append_agents?: {
+                [key: string]: unknown;
+            }[];
             charts?: {
                 [key: string]: unknown;
             }[];
@@ -46870,6 +46873,7 @@ export interface components {
         };
         ProposeScheduleRequest: {
             action: "create" | "update" | "pause" | "resume" | "delete";
+            apps?: string[] | null;
             name?: string | null;
             prompt?: string | null;
             schedule?: string | null;
@@ -56197,6 +56201,7 @@ export interface components {
         };
         _AgentAccessBody: {
             allowed_agents?: string[] | null;
+            append_agents?: string[] | null;
             enabled?: boolean | null;
         };
         _AppendRowsBody: {

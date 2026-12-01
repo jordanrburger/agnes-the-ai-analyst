@@ -607,6 +607,82 @@ function AgentAudience({
   )
 }
 
+function AgentWriters({
+  api,
+  slug,
+  access,
+}: {
+  api: ApiClient
+  slug: string
+  access: AgentAccess
+}) {
+  const client = useMemo(() => dataAppDetailApi(api), [api])
+  const queryClient = useQueryClient()
+  const key = AGENT_ACCESS_QUERY_KEY(slug)
+  const writers = useMemo(() => access.append_agents ?? [], [access.append_agents])
+  const options = useQuery({
+    queryKey: ['data-app-agent-options'],
+    queryFn: () => client.agentOptions(),
+    retry: false,
+  })
+  const save = useMutation({
+    meta: { errorShownInline: true },
+    mutationFn: (ids: string[]) => client.setAppendAgents(slug, ids),
+    onSuccess: (data, ids) => {
+      toast(
+        ids.length === 0
+          ? "No agent can write to this app's tables."
+          : "The agents that can write to this app's tables are saved.",
+        'success',
+      )
+      if (data) queryClient.setQueryData(key, data)
+      void queryClient.invalidateQueries({ queryKey: key })
+    },
+    onError: (error) => toast.error(`Couldn't change the agents. ${humanError(error)} Try again.`),
+  })
+  const picker = useMemo(
+    () =>
+      multiPicker([
+        ...(options.data ?? []).map((a) => ({
+          value: a.id,
+          label: a.name,
+          detail: a.slug ?? undefined,
+        })),
+        ...writers
+          .filter((a) => !(options.data ?? []).some((o) => o.id === a.id))
+          .map((a) => ({ value: a.id, label: a.name })),
+      ]),
+    [options.data, writers],
+  )
+  return (
+    <SettingRow
+      label="Agents that may write to this app's tables"
+      description="Reading and writing are separate. An agent that can read this app cannot add rows to its tables unless it is on this list, whatever the read setting says. A schedule that adds rows to this app is put on the list when it is saved."
+      layout="stacked"
+      control={({ controlId, descriptionId }) => (
+        <div className="tw:flex tw:flex-col tw:gap-2">
+          <MultiCombobox<string, PickerGroup>
+            {...picker}
+            id={controlId}
+            aria-describedby={descriptionId}
+            aria-label="Agents that may write to this app's tables"
+            value={writers.map((a) => a.id)}
+            disabled={save.isPending || options.isPending}
+            placeholder={
+              writers.length ? 'Add another agent' : 'No agent can write. Search agents, then pick'
+            }
+            allowClear
+            onValueChange={(next) => save.mutate(next)}
+          />
+          {options.isError && (
+            <Note tone="warn">{`Couldn't load your agents. ${humanError(options.error)}`}</Note>
+          )}
+        </div>
+      )}
+    />
+  )
+}
+
 export function AgentAccessBlock({
   api,
   slug,
@@ -697,6 +773,7 @@ export function AgentAccessBlock({
         )}
       />
       {access.enabled && <AgentAudience api={api} slug={slug} access={access} isAdmin={isAdmin} />}
+      <AgentWriters api={api} slug={slug} access={access} />
       <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-x-3 tw:gap-y-2">
         <Button
           type="button"

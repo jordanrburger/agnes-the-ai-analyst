@@ -347,6 +347,17 @@ export function dataAppDetailApi(api: ApiClient) {
           response: Response
         }>,
       ),
+    setAppendAgents: (slug: string, appendAgents: string[]): Promise<AgentAccess> =>
+      unwrap(
+        api.PUT('/api/data-apps/{slug}/agent-access', {
+          params: { path: { slug } },
+          body: { append_agents: appendAgents },
+        } as never) as unknown as Promise<{
+          data?: AgentAccess
+          error?: unknown
+          response: Response
+        }>,
+      ),
     agentOptions: async (): Promise<AgentRef[]> => {
       const out = (await unwrap(
         api.GET('/api/v1/agents', {
