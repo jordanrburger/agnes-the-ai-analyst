@@ -6561,7 +6561,9 @@ def _prepared_consent_reader(ctx: ReaderContext) -> tuple[dict, dict]:
     user = users_repo().get_by_id(str(ctx.actor["id"])) if ctx.actor else None
     if user is None:
         raise NotFound("no such page")
-    return ctx.artifact, user
+    from src.artifacts.code_review import reader_view
+
+    return reader_view(ctx.artifact), user
 
 
 @router.get("/p/{share_id}/prepared/consent", dependencies=[Depends(_require_host_scope)])

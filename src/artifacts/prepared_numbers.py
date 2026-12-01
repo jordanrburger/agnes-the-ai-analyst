@@ -957,7 +957,7 @@ def schedule(now: datetime | None = None) -> dict[str, Any]:
         return {"status": "idle", **swept}
     repo = _repo()
     chosen, skipped, inactive = plan(
-        repo.list_consents(),
+        [consent for consent in repo.list_consents() if consent.get("planned_on") != day],
         now=now,
         zone=zone,
         inactive_days=inactive_working_days(),
@@ -978,6 +978,8 @@ def schedule(now: datetime | None = None) -> dict[str, Any]:
     enqueued = 0
     for candidate in chosen:
         key = f"{PREPARE_PAIR_KIND}:{candidate.artifact_id}:{candidate.user_id}:{day}"
+        if not repo.mark_planned(candidate.artifact_id, candidate.user_id, candidate.generation, day):
+            continue
         try:
             row = jobs.enqueue(
                 PREPARE_PAIR_KIND,

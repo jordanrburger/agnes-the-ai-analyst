@@ -9,7 +9,8 @@ from sqlalchemy.engine import Connection, Engine
 
 _CONSENT_COLUMNS = (
     "artifact_id, user_id, generation, computation_digest, data_mode, credential_identity, source_ids, state, "
-    "failure_count, last_call_count, last_open_at, last_prepared_at, last_error_code, created_at, updated_at"
+    "failure_count, last_call_count, last_open_at, last_prepared_at, last_error_code, planned_on, created_at, "
+    "updated_at"
 )
 _RESUMED_BY_OPEN = ("paused_failures", "paused_budget", "paused_inactive", "paused_capacity")
 
@@ -214,6 +215,18 @@ class ArtifactPreparedNumbersPgRepository:
                     "calls": call_count,
                     "now": now,
                 },
+            ).rowcount
+        return bool(changed)
+
+    def mark_planned(self, artifact_id: str, user_id: str, generation: int, day: str) -> bool:
+        with self._engine.begin() as conn:
+            changed = conn.execute(
+                sa.text(
+                    "UPDATE artifact_prepared_consents SET planned_on = :day, updated_at = now() "
+                    "WHERE artifact_id = :aid AND user_id = :uid AND generation = :gen "
+                    "AND (planned_on IS NULL OR planned_on <> :day)"
+                ),
+                {"aid": artifact_id, "uid": user_id, "gen": generation, "day": day},
             ).rowcount
         return bool(changed)
 

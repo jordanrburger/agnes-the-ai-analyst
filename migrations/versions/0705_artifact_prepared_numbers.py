@@ -45,6 +45,7 @@ def upgrade() -> None:
         sa.Column("last_open_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("last_prepared_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("last_error_code", sa.Text(), nullable=True),
+        sa.Column("planned_on", sa.Text(), nullable=True),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.text("now()")),
         sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.text("now()")),
         sa.PrimaryKeyConstraint("artifact_id", "user_id", name="pk_artifact_prepared_consents"),

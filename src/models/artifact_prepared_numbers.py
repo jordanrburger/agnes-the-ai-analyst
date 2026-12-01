@@ -54,6 +54,7 @@ class ArtifactPreparedConsent(Base):
     last_open_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_prepared_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_error_code: Mapped[str | None] = mapped_column(Text, nullable=True)
+    planned_on: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
 
