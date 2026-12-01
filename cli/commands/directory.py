@@ -308,6 +308,8 @@ def search(
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()
+    if len(views) > 1 and any("matched_views" not in row for row in body.get("data") or []):
+        typer.echo(_OLDER_SERVER.format(flag="--view"), err=True)
     if as_json:
         typer.echo(json.dumps(body, indent=2))
         return
@@ -318,7 +320,10 @@ def search(
     if body.get("directory_empty"):
         typer.echo("No directory has been imported yet; only accounts are listed.")
     for row in body.get("data") or []:
-        typer.echo(_row_line(row))
+        line = _row_line(row)
+        if len(views) > 1 and row.get("matched_views"):
+            line += " · lit for " + ", ".join(row["matched_views"])
+        typer.echo(line)
         for absence in row.get("absences") or []:
             typer.echo(_absence_line(absence))
         if row.get("absences_truncated"):
@@ -672,6 +677,11 @@ def _line_node(node: dict, focus_id: str | None) -> str:
     return marker + " · ".join(parts)
 
 
+_OLDER_SERVER = (
+    "Warning: this server answers one {flag} at a time; the result may cover only one of them. "
+    "Ask for each one separately, or update the server."
+)
+
 _LENSES = ("my_unit", "leads", "agents", "needs_fixing", "operations", "coverage", "access_group", "away")
 
 
@@ -770,6 +780,8 @@ def reporting_lines(
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()
+    if len(lenses) > 1 and any("highlight_lenses" not in node for node in body.get("nodes") or []):
+        typer.echo(_OLDER_SERVER.format(flag="--highlight"), err=True)
     if as_json:
         typer.echo(json.dumps(body, indent=2))
         return

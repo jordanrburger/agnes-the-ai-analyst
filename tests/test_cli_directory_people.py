@@ -154,7 +154,7 @@ def test_reporting_lines_passes_the_lens_and_marks_matches(monkeypatch):
     monkeypatch.setattr("cli.commands.directory.api_get", fake)
     args = ["reporting-lines", "--highlight", "leads", "--unit", "Eng / Platform", "--reveal", "--reveal-offset", "200"]
     out = CliRunner().invoke(directory_app, args).output
-    assert sent["highlight"] == "leads"
+    assert sent["highlight"] == ["leads"]
     assert sent["unit"] == "Eng / Platform"
     assert sent["reveal"] == "true"
     assert sent["reveal_offset"] == 200
@@ -384,7 +384,7 @@ def test_reporting_lines_access_group_implies_the_lens(monkeypatch):
     monkeypatch.setattr("cli.commands.directory.api_get", fake)
     result = CliRunner().invoke(directory_app, ["reporting-lines", "--access-group", "g1"])
     assert result.exit_code == 0, result.output
-    assert seen["highlight"] == "access_group" and seen["access_group"] == ["g1"]
+    assert seen["highlight"] == ["access_group"] and seen["access_group"] == ["g1"]
     result = CliRunner().invoke(directory_app, ["reporting-lines", "--access-group", "g1", "--access-group", "g2"])
     assert result.exit_code == 0, result.output
     assert seen["access_group"] == ["g1", "g2"]
@@ -398,3 +398,14 @@ def test_a_unit_answered_without_the_people_section_lists_its_members(monkeypatc
     assert result.exit_code == 0, result.output
     assert "1 directly in it" in result.output
     assert "Ann" in result.output
+
+
+def test_several_views_say_what_each_row_is_lit_for_and_warn_on_an_older_server(monkeypatch):
+    row = {**_CARD, "kind": "person", "key": "ann@example.com", "responsibilities": []}
+    lit = {"data": [{**row, "matched_views": ["leads", "away"]}], "total": 1}
+    out = _run(monkeypatch, "api_get", Reply(200, lit), ["search", "--view", "leads", "--view", "away"])
+    assert "lit for leads, away" in out.output
+    old = _run(
+        monkeypatch, "api_get", Reply(200, {"data": [row], "total": 1}), ["search", "--view", "leads", "--view", "away"]
+    )
+    assert "answers one --view at a time" in old.output

@@ -271,4 +271,17 @@ describe('a chart with several highlights lit', () => {
     expect(node?.note).toMatch(/2 matches below$/)
     expect(lensNoun({ groups: ['leads', 'away'] })).toEqual(['match', 'matches'])
   })
+
+  it('keeps the question tint on a card lit for Agent questions beside another highlight', () => {
+    const asked = line('person:ben', null, 0, {
+      highlight_match: true,
+      highlight_lenses: ['operations'],
+      operations_count: 12,
+    })
+    const one = { nodes: new Map([[asked.id, asked]]), children: new Map(), roots: [asked.id] }
+    const node = toChartTree(one, undefined, { groups: ['leads', 'operations'] }).nodes.get(
+      asked.id,
+    )
+    expect(node?.heat).toBeGreaterThan(0)
+  })
 })

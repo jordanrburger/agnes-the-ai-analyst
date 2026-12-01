@@ -512,11 +512,16 @@ describe('Not in the directory on the List', () => {
     })
     search.body = {
       ...SEARCH,
-      data: [row('in@x.test', 'Inside Lead', true), row('out@x.test', 'Outside Lead', false)],
-      total: 2,
+      data: [
+        row('in@x.test', 'Inside Lead', true),
+        row('out@x.test', 'Outside Lead', false),
+        { ...row('ag1', 'Unplaced Agent', false), kind: 'agent', email: null },
+      ],
+      total: 3,
     }
-    mount('/people?view=list&who=unit&unit=%21outside&hl=leads,groups&groups=g1')
+    mount('/people?view=list&who=unit&unit=%21outside&hl=leads,agents,groups&groups=g1')
     expect(await screen.findByText('Outside Lead')).toBeTruthy()
     expect(screen.queryByText('Inside Lead')).toBeNull()
+    expect(screen.queryByText('Unplaced Agent')).toBeNull()
   })
 })

@@ -284,7 +284,7 @@ function chartNode(
         : fix || personStatusLabel(node)
           ? 'warning'
           : undefined,
-    heat: single === 'operations' ? heatOf(node.operations_count) : undefined,
+    heat: by('operations') ? heatOf(node.operations_count) : undefined,
     muted: layer ? !lit : on && !node.highlight_match,
     dots: groupDots(memberOf),
     dotsLabel,

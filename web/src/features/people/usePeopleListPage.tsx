@@ -57,7 +57,7 @@ function narrow(
 ): PeopleSearchRow[] {
   const prefix = unit && !outside ? unitPathOf(unit) : undefined
   return rows
-    .filter((row) => (outside ? !row.in_directory : true))
+    .filter((row) => (outside ? row.kind === 'person' && !row.in_directory : true))
     .filter((row) => {
       const path = placedUnitPath(row, units) ?? []
       if (prefix && !prefix.every((part, index) => path[index] === part)) return false
