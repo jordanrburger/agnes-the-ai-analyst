@@ -89,30 +89,31 @@ export function AppNoticePanel({
   )
 
   if (app.isPending) return <StateView state="loading" message="Loading the notification…" />
+  const stored = (
+    <OutcomeView
+      mark={mark}
+      title={item.title}
+      description={
+        <>
+          {appName || slug} · sent <Timestamp value={item.created_at} now={now} />
+        </>
+      }
+      footnote={
+        handled
+          ? 'This item is closed. It stays here as a record.'
+          : 'The app is not available to you, so this is the message it sent.'
+      }
+    >
+      <div className="tw:flex tw:flex-col tw:items-center tw:gap-3">
+        {handled ? <span>{item.resolution ?? 'The app closed this.'}</span> : null}
+        {detail ? <p className="tw:m-0 tw:max-w-prose tw:whitespace-pre-wrap">{detail}</p> : null}
+      </div>
+    </OutcomeView>
+  )
   if (app.isError) {
     const status = app.error instanceof ApiError ? app.error.status : 0
-    if (status === 404 && handled) {
-      return (
-        <OutcomeView
-          mark={mark}
-          title={item.title}
-          description={
-            <>
-              {appName || slug} · sent <Timestamp value={item.created_at} now={now} />
-            </>
-          }
-          footnote="This item is closed. It stays here as a record."
-        >
-          <div className="tw:flex tw:flex-col tw:items-center tw:gap-3">
-            <span>{item.resolution ?? 'The app closed this.'}</span>
-            {detail ? (
-              <p className="tw:m-0 tw:max-w-prose tw:whitespace-pre-wrap">{detail}</p>
-            ) : null}
-          </div>
-        </OutcomeView>
-      )
-    }
-    if (status === 403 || status === 404) return <Unavailable />
+    if (status === 403 || (status === 404 && handled)) return stored
+    if (status === 404) return <Unavailable />
     return (
       <StateView
         state="failed"
@@ -125,6 +126,7 @@ export function AppNoticePanel({
       />
     )
   }
+  if (item.target_id && app.data.id && !item.target_id.startsWith(`${app.data.id}:`)) return stored
 
   const name = appName || app.data.name || slug
   const running = REACHABLE.includes(app.data.state ?? '')

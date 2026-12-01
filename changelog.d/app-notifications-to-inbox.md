@@ -10,3 +10,5 @@
 ### Removed
 - **The Signals section of an app page and the `signals` kinds in `agnes-config/views.json`.** They are replaced by the
   notification endpoint above; the signals tables are dropped and their Inbox items are deleted.
+  An app whose job still publishes signals must be updated to call `PUT /api/data-apps/{slug}/notifications/{key}` and
+  redeployed: until then its signals stop reaching the Inbox.

@@ -45,7 +45,8 @@ Content-Type: application/json
   `._:-`, up to 100 characters, never two periods in a row. Derive it from the subject (`invoice-4411`,
   `bank-match-2026-11`), never from a time or a counter. Sending the same key again updates
   the same Inbox item and reopens it if it was closed, so a job that runs every hour does not
-  pile up copies and a recurring problem comes back as the same item.
+  pile up copies and a recurring problem comes back as the same item. One key goes to one audience: to change
+  who gets a notice, close the key and send it again, and never send one key to two audiences at once.
 - **`title`**: one line saying what is wrong, up to 200 characters ("Two bank items have no
   match"). **`body`**: the detail, up to 380. **`severity`**: `info` (default), `warning` or
   `critical`. **`tab`**: a tab id of the app to open (lowercase letters, digits, `_-`).

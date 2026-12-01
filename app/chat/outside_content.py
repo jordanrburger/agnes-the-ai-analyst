@@ -414,6 +414,8 @@ def classify_result(tool: str, arguments: dict, result_text: str) -> list[Source
         return [Source(True, "local", tool)]
     if tool.startswith(STDIO_AGNES_PREFIX):
         name = tool[len(STDIO_AGNES_PREFIX) :]
+        if name == "notifications_list" and "app_notice" in result_text:
+            return [Source(False, "exchange", name)]
         if name in stdio_static_tool_names():
             origin = foundation_origin(name)
             if origin in ("web", "exchange", "connector"):
@@ -422,6 +424,8 @@ def classify_result(tool: str, arguments: dict, result_text: str) -> list[Source
         return _connector_sources(name, tool, None, result_text, stdio_connector_source_id)
     if tool.startswith(FOUNDATION_CLAUDE_PREFIX):
         name = tool[len(FOUNDATION_CLAUDE_PREFIX) :]
+        if name == "notifications_list" and "app_notice" in result_text:
+            return [Source(False, "exchange", name)]
         origin = foundation_origin(name)
         if origin == "agnes":
             return [Source(True, "agnes", name)]

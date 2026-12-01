@@ -51,8 +51,8 @@ def _require_inbox() -> None:
     notifications_inbox_repo()
 
 
-def _sender(request: Request, user: Any, slug: str) -> tuple[dict[str, Any], str, str]:
-    row = _get_row_or_404(slug, user=user)
+def _sender(request: Request, user: Any, slug: str, *, closing: bool = False) -> tuple[dict[str, Any], str, str]:
+    row = _get_row_or_404(slug, user=user, allow_trashed=closing)
     unsupported = HTTPException(
         status_code=409,
         detail={
@@ -90,7 +90,7 @@ async def send_data_app_notification(
     payload: NotificationIn,
     user: Any = Depends(get_current_user),
 ):
-    _gate()
+    await run_in_threadpool(_gate)
     await run_in_threadpool(_require_inbox)
     row, via, actor_id = await run_in_threadpool(_sender, request, user, slug)
     try:
@@ -124,9 +124,9 @@ async def send_data_app_notification(
 )
 @_rate_limiter.limit("120/minute")
 async def close_data_app_notification(request: Request, slug: str, key: str, user: Any = Depends(get_current_user)):
-    _gate()
+    await run_in_threadpool(_gate)
     await run_in_threadpool(_require_inbox)
-    row, via, actor_id = await run_in_threadpool(_sender, request, user, slug)
+    row, via, actor_id = await run_in_threadpool(lambda: _sender(request, user, slug, closing=True))
     try:
         notifications_service.check_key(key)
     except notifications_service.NotificationError as exc:

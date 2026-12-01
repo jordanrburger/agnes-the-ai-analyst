@@ -4216,7 +4216,8 @@ def _notifications_fail(resp, slug: str) -> None:
         _not_found(slug)
     if isinstance(raw, dict) and raw.get("error"):
         message = raw.get("message") or raw["error"]
-        typer.echo(f"Failed: {message}", err=True)
+        extra = ", ".join(f"{k}: {v}" for k, v in raw.items() if k not in ("error", "message"))
+        typer.echo(f"Failed: {message}" + (f" ({extra})" if extra else ""), err=True)
         raise typer.Exit(1)
     _fail(resp)
 

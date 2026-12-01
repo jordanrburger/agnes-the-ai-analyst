@@ -332,12 +332,20 @@ class NotificationsInboxPgRepository:
             )
             return _signalled(int(result.rowcount or 0), CLOSED)
 
-    def open_target_pairs(self, kind: str, target_type: str, *, target_id: str | None = None) -> list[tuple[str, str]]:
+    def open_target_pairs(
+        self, kind: str, target_type: str, *, target_id: str | None = None, target_prefix: str | None = None
+    ) -> list[tuple[str, str]]:
         with self._engine.connect() as conn:
-            return self.open_target_pairs_on(conn, kind, target_type, target_id=target_id)
+            return self.open_target_pairs_on(conn, kind, target_type, target_id=target_id, target_prefix=target_prefix)
 
     def open_target_pairs_on(
-        self, conn: Connection, kind: str, target_type: str, *, target_id: str | None = None
+        self,
+        conn: Connection,
+        kind: str,
+        target_type: str,
+        *,
+        target_id: str | None = None,
+        target_prefix: str | None = None,
     ) -> list[tuple[str, str]]:
         sql = (
             "SELECT user_id, target_id FROM notifications "
@@ -347,6 +355,9 @@ class NotificationsInboxPgRepository:
         if target_id is not None:
             sql += " AND target_id = :tid"
             params["tid"] = target_id
+        if target_prefix is not None:
+            sql += " AND starts_with(target_id, :tp)"
+            params["tp"] = target_prefix
         rows = conn.execute(sa.text(sql), params).all()
         return [(str(user_id), str(target)) for user_id, target in rows]
 
