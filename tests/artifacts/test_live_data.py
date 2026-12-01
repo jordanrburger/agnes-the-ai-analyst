@@ -2845,7 +2845,7 @@ def test_a_check_that_cannot_run_lets_the_publish_through_with_a_warning(svc, re
     pub = _artifact(svc, repos, mode="shared")
     limits["publish_row_check_s"] = 3
     runner.results["SELECT 3 AS n FROM orders"] = TimeoutError("the warehouse did not answer in time")
-    ticks = iter([0.0, 0.0, 10.0])
+    ticks = iter([0.0, 0.0, 0.0, 10.0])
     monkeypatch.setattr("src.artifacts.publish_row_check.monotonic", lambda: next(ticks, 10.0))
 
     written = _publish(
@@ -2916,3 +2916,66 @@ def test_an_over_cap_refresh_that_lost_the_fence_tells_nobody(svc, repos, live, 
 
     assert out.get("superseded") is True
     assert sent == []
+
+
+def test_a_publish_that_inherits_an_older_over_cap_bundle_is_refused(svc, repos, runner, limits):
+    pub = _artifact(svc, repos, mode="shared")
+    _publish(svc, pub, [QUERIES[0], {"name": "regions", "sql": "SELECT 3 AS n FROM orders"}])
+    limits["max_rows_per_query"] = 1
+    runner.results["SELECT 2 AS n FROM orders"] = FakeResult(truncated=True)
+    runner.calls.clear()
+
+    with pytest.raises(ArtifactError) as exc:
+        svc.submit_version(
+            actor={"id": "u1"},
+            artifact_id=pub["id"],
+            content={"html": "<p>c</p>"},
+            note=None,
+            base_version=1,
+            title=None,
+            design_system_ref=None,
+            require_head=False,
+        )
+
+    assert exc.value.code == "row_cap_exceeded" and "'regions'" in exc.value.message
+    assert [c["sql"] for c in runner.calls] == ["SELECT 2 AS n FROM orders"]
+    assert repos["pub"].get(pub["id"])["head_version"] == 2
+
+
+def test_a_check_slower_than_its_deadline_lets_the_publish_through_on_time(svc, repos, runner, limits, monkeypatch):
+    import threading
+    import time
+
+    pub = _artifact(svc, repos, mode="shared")
+    limits["publish_row_check_s"] = 1
+    release = threading.Event()
+    real = runner.run
+
+    def slow(sql, **kwargs):
+        release.wait(10)
+        return real(sql, **kwargs)
+
+    monkeypatch.setattr(runner, "run", slow)
+    started = time.monotonic()
+    try:
+        written = _publish(svc, pub, [{"name": "revenue", "sql": "SELECT 3 AS n FROM orders"}])
+    finally:
+        release.set()
+
+    assert time.monotonic() - started < 5
+    assert repos["pub"].get(pub["id"])["head_version"] == written["number"]
+    [warning] = written["warnings"]
+    assert (warning["code"], warning["query"]) == ("row_check_unavailable", "revenue")
+    assert "deadline" in warning["reason"]
+
+
+def test_a_spent_daily_version_quota_refuses_before_any_query_runs(svc, repos, runner, limits):
+    pub = _artifact(svc, repos, mode="shared")
+    limits["max_versions_per_day"] = 1
+    runner.calls.clear()
+
+    with pytest.raises(ArtifactError) as exc:
+        _publish(svc, pub, [{"name": "revenue", "sql": "SELECT 3 AS n FROM orders"}])
+
+    assert exc.value.code == "quota_exceeded"
+    assert runner.calls == []

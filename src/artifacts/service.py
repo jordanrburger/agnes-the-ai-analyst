@@ -1829,6 +1829,7 @@ class ArtifactsService:
         identity_user_id: str | None,
         candidate: Manifest | None,
         head: Callable[[], Manifest | None] | None,
+        before_run: Callable[[], None] | None = None,
     ) -> list[dict[str, Any]]:
         if candidate is None or not candidate.queries or data_mode not in ("shared", "viewer"):
             return []
@@ -1844,7 +1845,14 @@ class ArtifactsService:
             identity_user_id=identity_user_id,
             candidate=candidate,
             head=current,
+            before_run=before_run,
         )
+
+    def _precheck_version_room(self, artifact_id: str, actor: Any) -> None:
+        self._check_retention(artifact_id, "live")
+        cap = self.limits["max_versions_per_day"]
+        if self.repo.read_counter("versions", f"{artifact_id}:{self._actor_key(actor)}", _utc_day()) >= cap:
+            raise QuotaExceeded(f"daily version limit ({cap}) reached for this artifact", hint=DAILY_VERSION_HINT)
 
     def _creation_origin(self, actor: Any, system_origin: str | None) -> str:
         if system_origin is None:
@@ -2093,11 +2101,13 @@ class ArtifactsService:
             sealed_actions = self._inherited_actions(base, manifest)
         else:
             sealed_actions = self._sealed_actions(checked["actions"], manifest, actor)
+        unchanged = checked["queries"] is None and base["number"] == artifact.get("head_version")
         row_check = self._publish_row_check(
             artifact.get("data_mode"),
             artifact.get("data_identity_user_id"),
-            manifest if checked["queries"] is not None else None,
+            None if unchanged else manifest,
             lambda: self._head_manifest(artifact),
+            before_run=lambda: self._precheck_version_room(artifact_id, actor),
         )
         # An explicit title renames the artifact too — the same Editor could
         # do it through settings, and an `update --title` that published the

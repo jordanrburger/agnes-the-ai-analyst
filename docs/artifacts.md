@@ -1061,9 +1061,15 @@ a lapsed entry) does not stop the publish: the response lists it in
 `warnings` as `{code: "row_check_unavailable", query, reason}`, and readers
 are still protected by the runtime rule. In `viewer` mode nothing is run,
 because each reader's rows differ; a publish that changed queries carries one
-warning with `query: null` saying so. A publish that sends no `queries`
-(text-only, the web editor, pages, workflows) inherits the bundle and runs
-nothing; `set_head` (restoring a version) and transfer import are not
+warning with `query: null` saying so. The bundle compared is the one the
+version will carry, so a publish that sends no `queries` on an older base
+(`require_head=false`) is checked against the head like any other; one on
+the head's own version (text-only, the web editor, pages, workflows) runs
+nothing. The deadline bounds the whole check, which runs on a worker thread:
+when it runs out the publish proceeds with a warning for every query not yet
+checked, and a query that finished after it counts as not checked. Before
+any query runs, the daily version quota and the live version cap are
+checked, so a publish they would refuse runs nothing; `set_head` (restoring a version) and transfer import are not
 checked. When a committed shared refresh — one that won the refresh fence —
 turns a query from servable into over its cap, the artifact's owner gets one
 inbox notification (`artifact_row_cap`, event key

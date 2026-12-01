@@ -1,7 +1,13 @@
 from __future__ import annotations
 
+import contextvars
 import hashlib
 import json
+import math
+import threading
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FutureTimeout
 from time import monotonic
 from typing import Any
 
@@ -49,6 +55,7 @@ def check(
     identity_user_id: str | None,
     candidate: Manifest | None,
     head: Manifest | None,
+    before_run: Callable[[], None] | None = None,
 ) -> list[dict[str, Any]]:
     if data_mode not in ("shared", "viewer"):
         return []
@@ -57,27 +64,81 @@ def check(
         return []
     if data_mode == "viewer":
         return [warning(None, VIEWER_REASON)]
+    if before_run is not None:
+        before_run()
+    budget = deadline_s(live.limits)
+    ends = monotonic() + budget
+    progress = _Progress()
+    future = _EXECUTOR.submit(contextvars.copy_context().run, _run_all, live, identity_user_id, queries, ends, progress)
+    try:
+        return future.result(timeout=budget)
+    except FutureTimeout:
+        return progress.snapshot() + [
+            warning(query.name, _late(budget)) for query in queries if query.name not in progress.settled()
+        ]
+
+
+class _Progress:
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._warnings: list[dict[str, Any]] = []
+        self._settled: set[str] = set()
+
+    def settle(self, name: str, found: dict[str, Any] | None = None) -> None:
+        with self._lock:
+            if found is not None:
+                self._warnings.append(found)
+            self._settled.add(name)
+
+    def snapshot(self) -> list[dict[str, Any]]:
+        with self._lock:
+            return list(self._warnings)
+
+    def settled(self) -> set[str]:
+        with self._lock:
+            return set(self._settled)
+
+
+def _late(budget: float) -> str:
+    return f"the {int(budget)} second deadline for checking at publish ran out"
+
+
+def _run_all(
+    live: Any, identity_user_id: str | None, queries: list[Query], ends: float, progress: _Progress
+) -> list[dict[str, Any]]:
+    budget = deadline_s(live.limits)
     try:
         identity = live.row_check_identity(identity_user_id)
     except ArtifactError as exc:
-        return [warning(query.name, exc.message) for query in queries]
-    budget = deadline_s(live.limits)
-    ends = monotonic() + budget
-    warnings: list[dict[str, Any]] = []
+        for query in queries:
+            progress.settle(query.name, warning(query.name, exc.message))
+        return progress.snapshot()
     for query in queries:
-        remaining = int(ends - monotonic())
-        if remaining < 1:
-            warnings.append(warning(query.name, f"the {budget} second deadline for checking at publish ran out"))
+        remaining = ends - monotonic()
+        if remaining <= 0:
+            progress.settle(query.name, warning(query.name, _late(budget)))
             continue
+        found: dict[str, Any] | None = None
+        over: row_cap.PartialResult | None = None
         try:
-            live.check_row_cap(query, identity, timeout_s=remaining)
+            live.check_row_cap(query, identity, timeout_s=max(1, math.ceil(remaining)))
         except row_cap.PartialResult as exc:
             if exc.code == row_cap.CODE:
-                raise
-            warnings.append(warning(query.name, exc.message))
+                over = exc
+            else:
+                found = warning(query.name, exc.message)
         except Exception as exc:
-            warnings.append(warning(query.name, live.row_check_reason(exc)))
-    return warnings
+            found = warning(query.name, live.row_check_reason(exc))
+        if monotonic() > ends:
+            progress.settle(query.name, warning(query.name, _late(budget)))
+            continue
+        if over is not None:
+            raise over
+        progress.settle(query.name, found)
+    return progress.snapshot()
+
+
+_EXECUTOR = ThreadPoolExecutor(max_workers=4, thread_name_prefix="artifact-row-check")
 
 
 __all__ = ["DEADLINE_DEFAULT_S", "UNAVAILABLE", "changed", "check", "deadline_s", "fingerprint", "warning"]
