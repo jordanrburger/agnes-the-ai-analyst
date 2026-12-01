@@ -1,0 +1,20 @@
+{
+  "apply": [
+    "0693_directory_absences_view",
+    "0694_absences_view_people",
+    "0695_absences_view_one_account",
+    "0696_user_agent_admin_tools",
+    "0697_passthrough_tool_names",
+    "0698_agent_flags",
+    "0699_upload_collection_labels",
+    "0700_clear_false_outside_marks",
+    "0701_app_menu_sections",
+    "0702_chunks_missing_embed_index",
+    "0703_corpus_chunk_embed_model",
+    "0704_schedule_tool_grants",
+    "0705_agent_app_append",
+    "0706_data_app_screenshots",
+    "0707_chat_message_copied_from"
+  ],
+  "stamp": "0710_sharepoint_reader_binding"
+}

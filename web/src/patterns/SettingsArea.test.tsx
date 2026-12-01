@@ -6,7 +6,7 @@ import {
   Outlet,
   RouterProvider,
 } from '@tanstack/react-router'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import {
@@ -119,6 +119,46 @@ describe('SettingsArea', () => {
     const [changes] = onSave.mock.calls[0] as [{ item: { key: string }; after: unknown }[]]
     expect(changes.map((c) => [c.item.key, c.after])).toEqual([['look.name', 'Acme Data']])
     expect(await screen.findByText('Saved 1 change.')).toBeInTheDocument()
+  })
+
+  it('keeps an invalid structured edit out of review until it is corrected or discarded', async () => {
+    const onSave = vi.fn().mockResolvedValue('Saved.')
+    const items = WORKSPACE_ITEMS.map((item) =>
+      item.key === 'look.name' ? { ...item, kind: 'map' as const, value: { original: 'a' } } : item,
+    )
+    renderArea(
+      props('look', { onSave, query: { isPending: false, isError: false, data: { items } } }),
+    )
+    const field = await screen.findByLabelText('Instance name')
+    const change = (value: string) => fireEvent.change(field, { target: { value } })
+    const review = () => userEvent.click(screen.getByRole('button', { name: 'Review and save' }))
+
+    change('{"partial":"b"}')
+    change('{"partial":"b",')
+    await review()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(onSave).not.toHaveBeenCalled()
+    expect(field).toHaveValue('{"partial":"b",')
+
+    await userEvent.click(field)
+    change('{"partial":"c"}')
+    change('{"partial":"c",')
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }))
+    expect(JSON.parse((field as HTMLTextAreaElement).value)).toEqual({ original: 'a' })
+    expect(screen.queryByRole('region', { name: 'Unsaved changes' })).not.toBeInTheDocument()
+
+    change('[]')
+    await review()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+
+    const corrected = { original: 'a', complete: 'b' }
+    change(JSON.stringify(corrected))
+    await review()
+    const dialog = await screen.findByRole('dialog', { name: 'Review 1 change' })
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save 1 change' }))
+    await waitFor(() =>
+      expect(onSave).toHaveBeenCalledWith([expect.objectContaining({ after: corrected })], []),
+    )
   })
 
   it('reviews a repair that saves the displayed choices without editing them', async () => {

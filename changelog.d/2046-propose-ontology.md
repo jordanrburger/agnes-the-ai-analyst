@@ -1,0 +1,2 @@
+### Added
+- **An admin can have a starting ontology drafted from a sample of a collection's documents.** `POST /api/admin/ontology/drafts/{id}/propose` sends a diverse sample (up to 12 documents) to the AI model in one call and fills an empty draft with a wide ontology: a few broad entity and relationship types, each with the other names the documents use. Nothing is saved or read again; review the draft in the ontology builder, test it with the dry run, and save it like an imported one.

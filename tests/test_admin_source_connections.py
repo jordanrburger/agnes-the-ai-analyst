@@ -19,12 +19,10 @@ Covers:
 
 from __future__ import annotations
 
-
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 import requests
-
 from cryptography.fernet import Fernet
 
 from app.secrets_vault import _reset_ephemeral_key_for_tests
@@ -2861,3 +2859,56 @@ class TestSharePointScopesSurviveOrdinaryEdits:
         )
         assert r.status_code == 200, r.text
         assert r.json()["config"].get("split") is None
+
+    def test_generic_edit_cannot_replace_server_split_merge_markers(self, seeded_app):
+        from src.repositories import source_connections_repo
+
+        client, token = seeded_app["client"], seeded_app["admin_token"]
+        headers = _auth(token)
+        markers = {
+            "split_merge": {"status": "in_progress", "target_collection_id": "original", "sibling_ids": ["sibling"]},
+            "merged_into": {"connection_id": "parent"},
+        }
+        fields = {"tenant_id": "tenant-1", "client_id": "client-1"}
+        created = client.post(
+            BASE,
+            json={"name": "server-merge-markers", "source_type": "sharepoint", "config": {**fields, **markers}},
+            headers=headers,
+        )
+        assert created.status_code == 201, created.text
+        assert not set(markers).intersection(created.json()["config"])
+        connection_id = created.json()["id"]
+        source_connections_repo().update(connection_id, config={**fields, **markers})
+        updated = client.put(
+            f"{BASE}/{connection_id}",
+            json={"config": {**fields, "split_merge": None, "merged_into": {"connection_id": "different"}}},
+            headers=headers,
+        )
+        assert updated.status_code == 200, updated.text
+        assert {key: updated.json()["config"][key] for key in markers} == markers
+
+
+def test_managed_document_connection_catalog_does_not_offer_setup_on_duckdb(seeded_app):
+    import uuid
+
+    client = seeded_app["client"]
+    headers = _auth(seeded_app["admin_token"])
+
+    def select_catalog(values):
+        return client.post(
+            "/api/admin/server-config",
+            json={"sections": {"document_sources": {"available_types": values}}},
+            headers=headers,
+        )
+
+    config = {"collection_id": "col_docs", "client_id": "test-client", "root_id": "sample"}
+    body = {"name": "documents-" + uuid.uuid4().hex, "source_type": "google_drive_documents", "config": config}
+    assert client.post(BASE, headers=headers, json=body).status_code == 403
+    assert select_catalog(["unregistered"]).status_code == 422
+    assert select_catalog(["google_drive_documents"]).status_code == 200
+    overview = client.get("/api/admin/data-sources/overview", headers=headers)
+    assert overview.status_code == 200
+    assert overview.json()["available_document_source_types"] == []
+    rejected = client.post(BASE, headers=headers, json=body)
+    assert rejected.status_code == 409 and rejected.json()["detail"] == "document_sources_require_postgres"
+    assert select_catalog([]).status_code == 200

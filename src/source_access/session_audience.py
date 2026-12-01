@@ -229,7 +229,7 @@ def refuse_if_private(session_id: str, user_id: str | None = None) -> None:
 
 
 def _same_person(a: str | None, b: str | None) -> bool:
-    return bool(a) and bool(b) and a.strip().lower() == b.strip().lower()
+    return bool(a and b and a.strip().lower() == b.strip().lower())
 
 
 def delegation_child_private(
@@ -265,11 +265,16 @@ def hidden_under_view_as(session: object, user: object) -> bool:
         return False
     from src.source_access.principal import is_view_as
 
+    chat_id = str(getattr(session, "id", "") or "")
+    if chat_id:
+        from src.sharepoint_access.manifest import unreadable_managed_sessions
+
+        if unreadable_managed_sessions(user, [chat_id]):
+            return True
     if not is_view_as(user):
         return False
     if getattr(session, "private_since", None) is not None:
         return True
-    chat_id = str(getattr(session, "id", "") or "")
     if not chat_id or not isinstance(user, dict):
         return False
     from app.auth.session_sensitivity import sensitivity_on, visibility
@@ -281,10 +286,17 @@ def hidden_ids_under_view_as(sessions: Sequence[object], user: object) -> set[st
     from src.source_access.principal import is_view_as
 
     listed = [session for session in sessions if session is not None and getattr(session, "id", None)]
-    if not listed or not is_view_as(user):
+    if not listed:
         return set()
-    hidden = {str(session.id) for session in listed if getattr(session, "private_since", None) is not None}
-    rest = [session for session in listed if str(session.id) not in hidden]
+    from src.sharepoint_access.manifest import unreadable_managed_sessions
+
+    hidden = unreadable_managed_sessions(user, (str(getattr(session, "id")) for session in listed))
+    if not is_view_as(user):
+        return hidden
+    hidden.update(
+        str(getattr(session, "id")) for session in listed if getattr(session, "private_since", None) is not None
+    )
+    rest = [session for session in listed if str(getattr(session, "id")) not in hidden]
     if rest and isinstance(user, dict):
         from app.auth.session_sensitivity import chats_hidden_from, sensitivity_on
 

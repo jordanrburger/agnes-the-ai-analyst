@@ -87,7 +87,7 @@ def _write_deck(tmp_path: Path, name: str, slides: int) -> Path:
         slide = deck.slides.add_slide(layout)
         slide.shapes.title.text = f"Slide title s{number}"
         body = slide.placeholders[1].text_frame
-        body.text = " ".join(f"s{number}t{k}" for k in range(500))
+        body.text = " ".join(f"s{number}t{k}" for k in range(500)) + "\vafter a soft break"
     path = tmp_path / name
     deck.save(str(path))
     return path
@@ -255,7 +255,8 @@ def test_decks_get_slide_numbers_uploaded_and_stored(tmp_path, monkeypatch):
     for chunk in chunks:
         m = _SLIDE_TOKEN.search(chunk.text)
         assert m is not None
-        assert chunk.page == int(m.group(1) or m.group(2)) or chunk.text.lstrip().startswith("<!--")
+        assert chunk.page == int(m.group(1) or m.group(2))
+    assert any("s1t499\nafter a soft break" in c.text for c in chunks)
 
     stored = extract_text_content(uploaded.full_text, "md", "deck.pptx")
     assert stored.page_starts == uploaded.page_starts
@@ -293,7 +294,7 @@ def test_ingested_sharepoint_conversion_keeps_pages_only_on_an_identical_reinges
     from src.repositories import corpus_chunks_repo, corpus_files_repo, file_corpora_repo
 
     corpus_id = file_corpora_repo().create(name="sp-pages", slug="sp-pages", description=None, created_by="u1")
-    markdown = PAGE_BREAK.join("\n".join(_page_lines(n)) for n in (1, 2, 3))
+    markdown = PAGE_BREAK.join("\n".join([f"# Part {n}", *_page_lines(n)]) for n in (1, 2, 3))
 
     def add(filename: str, path: str, n: int) -> str:
         stored = tmp_path / f"{n}.md"
@@ -320,6 +321,18 @@ def test_ingested_sharepoint_conversion_keeps_pages_only_on_an_identical_reinges
     reingest_rows = corpus_chunks_repo().list_for_file(crawled)
     assert [(r["text"], r["page"]) for r in reingest_rows] == [(r["text"], r["page"]) for r in crawl_rows]
     assert not {r["id"] for r in reingest_rows} & {r["id"] for r in crawl_rows}
+
+    windows = chunk_text(ExtractResult(full_text=markdown, page_starts=pdf_page_starts(markdown)))
+    corpus_chunks_repo().delete_for_file(crawled)
+    corpus_chunks_repo().add_many(
+        [
+            {"corpus_id": corpus_id, "file_id": crawled, "ordinal": c.ordinal, "text": c.text, "page": c.page}
+            for c in windows
+        ]
+    )
+    assert ingest_file(crawled) == "indexed"
+    kept = [(r["text"], r["page"]) for r in corpus_chunks_repo().list_for_file(crawled)]
+    assert kept == [(c.text, c.page) for c in windows]
 
     stored_copy = corpus_files_repo().get(crawled)["storage_path"]
     with open(stored_copy, "a", encoding="utf-8") as fh:

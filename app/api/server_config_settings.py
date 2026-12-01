@@ -10,6 +10,7 @@ import yaml  # type: ignore[import-untyped]
 from pydantic import BaseModel, Field
 
 from app.api.server_config_layout import AREAS, CARDS, FIELDS, card_shown, only_when
+from src.overlay_merge import REVIEWED_MANIFESTS_PATH
 
 logger = logging.getLogger(__name__)
 
@@ -449,7 +450,7 @@ def build_settings_response() -> ServerConfigSettingsResponse:
             default = None
 
         overridden = not wildcard and _dig(overlay, parts) is not _MISSING
-        in_static = _MISSING if wildcard else _dig(static, parts)
+        in_static = _MISSING if wildcard or tuple(parts) == REVIEWED_MANIFESTS_PATH else _dig(static, parts)
         reset_source: Literal["default", "config_file"] = "config_file" if in_static is not _MISSING else "default"
         reset_raw = in_static if in_static is not _MISSING else default
 

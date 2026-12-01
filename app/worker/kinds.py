@@ -378,6 +378,12 @@ def _sp_sweep_lease_seconds() -> int:
         return _DEFAULT_SP_SWEEP_LEASE_S
 
 
+def _run_document_reader_refresh(payload: dict):
+    from src.ingest.managed_document_sync import run_document_reader_refresh
+
+    return run_document_reader_refresh(payload["connection_id"], payload["user_id"])
+
+
 def _run_data_refresh(payload: dict) -> dict | None:
     """Wrap ``app.api.sync._run_sync`` — same defaults as the HTTP trigger
     path (``tables=None`` syncs every registered table). ``payload`` may
@@ -550,6 +556,10 @@ def _purge_released_content(payload: dict[str, Any], content: str) -> None:
     )
     if purged and payload.get("connection_id") and payload.get("state_keys"):
         _drop_drive_state(payload["connection_id"], payload["state_keys"])
+    if not sharepoint_only:
+        from src.facts.collection_scope import drop_ledger
+
+        drop_ledger(corpus_id)
 
 
 def _maybe_enqueue_distribution_mirror() -> None:
@@ -2420,13 +2430,16 @@ def _run_sharepoint_facts_extraction(payload: dict) -> dict:
     enqueued it" rationale as ``corpus-extraction`` above.
     """
     from app.instance_config import feature_enabled
+    from src.facts.collection_scope import collection_id_of
 
-    if not feature_enabled("sharepoint", "enabled", env_var="AGNES_SHAREPOINT_ENABLED", default=False):
+    connection_id = str(payload["connection_id"])
+    if collection_id_of(connection_id) is None and not feature_enabled(
+        "sharepoint", "enabled", env_var="AGNES_SHAREPOINT_ENABLED", default=False
+    ):
         raise RuntimeError("sharepoint-facts-extraction: sharepoint.enabled is false — refusing to run")
 
     from connectors.sharepoint.facts_extraction import run_standalone_facts_extraction
 
-    connection_id = str(payload["connection_id"])
     doc_ids = payload.get("doc_ids")
     timeout_s = payload.get("timeout_s")
     partition_field = payload.get("partition") or {}
@@ -2668,7 +2681,7 @@ def _run_memory_use_judge(payload: dict) -> dict:
 #: are the only two with anywhere to put it (``extraction_runs.job_id``,
 #: on the run each one opens for itself), and a third consumer can add
 #: itself here without a registry shape change.
-_INJECT_JOB_ID_KINDS = frozenset({"corpus-extraction", "corpus-extraction-shard"})
+_INJECT_JOB_ID_KINDS = frozenset({"corpus-extraction", "corpus-extraction-shard", "document-source-sync"})
 
 
 def _payload_for_handler(job: dict) -> dict:
@@ -2922,6 +2935,12 @@ def _run_sharepoint_crawl_watch(payload: dict) -> dict:
     return run_sharepoint_crawl_watch(payload)
 
 
+def _run_document_source_sync(payload: dict) -> dict:
+    from src.ingest.scheduled_document_sync import run_due
+
+    return run_due(payload)
+
+
 def _run_telemetry_identity_watch(payload: dict) -> dict:
     from app.services.telemetry_identity_watch import run_telemetry_identity_watch
 
@@ -3165,6 +3184,15 @@ def register_all_kinds() -> None:
     see the comment at that call site. Calling this function before CHAT-INIT
     has run would see a stale/no manager even on a real gateway process.
     """
+    register_kind(
+        JobKind(
+            name="document-reader-refresh",
+            handler=_run_document_reader_refresh,
+            lane=HEAVY_LANE,
+            lease_seconds=360,
+            retry_in_seconds=None,
+        )
+    )
     register_kind(
         JobKind(
             name="data-refresh",
@@ -3884,6 +3912,15 @@ def register_all_kinds() -> None:
         JobKind(
             name="sharepoint-crawl-watch",
             handler=_run_sharepoint_crawl_watch,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="document-source-sync",
+            handler=_run_document_source_sync,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=None,

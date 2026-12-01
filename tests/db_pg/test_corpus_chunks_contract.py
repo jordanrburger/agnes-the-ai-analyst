@@ -31,8 +31,8 @@ def _make_duckdb_repo(tmp_path):
     conn.execute("INSERT INTO file_corpora (id, slug, name, created_by) VALUES ('col_cc', 'cc', 'CC', 'u')")
     conn.execute(
         "INSERT INTO corpus_files "
-        "(id, corpus_id, filename, sha256, file_type) "
-        "VALUES ('cf_cc1', 'col_cc', 'doc.txt', 'abc', 'txt')"
+        "(id, corpus_id, filename, sha256, file_type, processing_status) "
+        "VALUES ('cf_cc1', 'col_cc', 'doc.txt', 'abc', 'txt', 'indexed')"
     )
     return CorpusChunksRepository(conn), conn
 
@@ -46,8 +46,8 @@ def _make_pg_repo(pg_engine_at_head, monkeypatch):
         conn.execute(
             sa.text(
                 "INSERT INTO corpus_files "
-                "(id, corpus_id, filename, sha256, file_type) "
-                "VALUES (:id, :corpus_id, :filename, :sha256, :ft)"
+                "(id, corpus_id, filename, sha256, file_type, processing_status) "
+                "VALUES (:id, :corpus_id, :filename, :sha256, :ft, 'indexed')"
             ),
             {
                 "id": "cf_cc1",
@@ -130,6 +130,23 @@ def test_ordinal_ordering_preserved(repo):
     assert rows[2]["ordinal"] == 2
 
 
+def test_chunk_window_requires_current_anchor_file_revision_and_reader_scope(repo):
+    scope = collection_scope([CORPUS_ID])
+    repo.add_many(
+        [{"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": n, "text": f"text-{n}"} for n in (0, 2, 4, 6, 8)]
+    )
+    hits = repo.list_for_file(FILE_ID)
+    anchor = hits[2]["id"]
+    window = repo.chunk_window(scope, CORPUS_ID, FILE_ID, "abc", anchor)
+    assert [(p["chunk_id"], p["text"]) for p in window] == [(h["id"], h["text"]) for h in hits[1:4]]
+    assert repo.chunk_window(scope, CORPUS_ID, FILE_ID, "changed", anchor) == []
+    assert repo.chunk_window(scope, CORPUS_ID, "another-file", "abc", anchor) == []
+    assert repo.chunk_window(collection_scope([]), CORPUS_ID, FILE_ID, "abc", anchor) == []
+    repo.delete_for_file(FILE_ID)
+    repo.add_many([{"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": 4, "text": "replacement"}])
+    assert repo.chunk_window(scope, CORPUS_ID, FILE_ID, "abc", anchor) == []
+
+
 def test_embedding_column_is_none_on_read(repo):
     repo.add_many([{"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": 0, "text": "no embed"}])
     rows = repo.list_for_file(FILE_ID)
@@ -173,6 +190,17 @@ def test_list_text_for_file_is_the_texts_in_ordinal_order(repo):
     repo.add_many(chunks)
     assert repo.list_text_for_file(FILE_ID) == ["First", "Second", "Third"]
     assert repo.list_text_for_file("cf_nobody") == []
+
+
+def test_file_ids_with_text_skips_blank_files_and_unreadable_collections(repo):
+    scope = collection_scope([CORPUS_ID])
+    ids = [FILE_ID, "cf_nobody"]
+    repo.add_many([{"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": 0, "text": " \n\t "}])
+    assert repo.file_ids_with_text(scope, ids) == set()
+    repo.add_many([{"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": 1, "text": "Words"}])
+    assert repo.file_ids_with_text(scope, ids) == {FILE_ID}
+    assert repo.file_ids_with_text(collection_scope([]), ids) == set()
+    assert repo.file_ids_with_text(scope, []) == set()
 
 
 def test_list_for_corpus_returns_all_file_chunks(repo):
