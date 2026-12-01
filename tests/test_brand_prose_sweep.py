@@ -119,60 +119,42 @@ def test_no_literal_agnes_in_prose(branded, page_name):
     )
 
 
-# ── #2596/TEAG-217: no hardcoded "Agnes" in JS surfaces with no per-request
-#    Jinja fallback of their own ─────────────────────────────────────────────
-#
-# The guided tour (tour.js) and the rail's onboarding checklist
-# (chat_onboarding.js) are what a first-time user meets before anything else
-# — the coach-mark tour, the rail's "Take Agnes to your tools" entry, the
-# first chat greeting. chat.js is the live chat surface itself — the question
-# card, the outage/interruption notices, the transcript export. All three
-# render copy as plain JS strings with no per-request Jinja fallback of their
-# own, so a literal "Agnes" there is invisible to the template-level
-# `{{ instance_brand or 'Agnes' }}` pattern that covers everything else —
-# exactly how the tour, the rail, and (TEAG-217) the question card each ended
-# up introducing a white-labelled instance as a different company's product.
-#
-# Deliberately scoped to these three files, not the whole static/template
-# tree: a bare `{{ ... or 'Agnes' }}` Jinja fallback is the brand SEAM itself
-# and appears correctly all over the template layer — sweeping that too would
-# be nothing but false positives. These files have no such per-request
-# fallback, which is exactly why a literal here is a real bug and not the
-# designed escape hatch. chat.js's own seam is `_brandName()`, whose `||
-# "Agnes"` final fallback is exempted below the same way `brandShort()`'s is.
-_BRAND_SWEEP_JS_FILES = (
-    "app/web/static/js/tour.js",
-    "app/web/static/js/chat_onboarding.js",
-    "app/web/static/js/chat.js",
-)
-# The brandShort()/_brandName() seams' own final fallback — `... || "Agnes"`
-# / `... || 'Agnes'` — is the ONE place the literal product name may
-# legitimately appear in any of these files: it is what every OTHER string in
-# that file now reads through, for a DOM/window state with nothing configured
-# at all.
-_SEAM_FALLBACK_RE = re.compile(r"""\|\|\s*['"]Agnes['"]""")
-# A namespaced JS global — `window.AgnesMarkdown`, `window.AgnesTime` — is a
-# technical identifier, never copy a reader sees: the product name runs
-# straight into an uppercase letter, which no rendered sentence does ("Agnes
-# has a question", "Agnes couldn't be reached"). Stripped before the sweep so
-# the shared modules can keep the one `Agnes*` namespace every other global
-# uses instead of each swept file inventing a brand-free alias.
-_NAMESPACED_IDENTIFIER_RE = re.compile(r"\bAgnes[A-Z][A-Za-z0-9_]*")
+def _brand_ratchet():
+    import importlib.util
+    from pathlib import Path
+
+    path = Path(__file__).resolve().parents[1] / "scripts" / "brand_copy_ratchet.py"
+    spec = importlib.util.spec_from_file_location("brand_copy_ratchet", path)
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    return module
 
 
-def _strip_js_comments(src: str) -> str:
-    """Drop `/* ... */` block comments and `//` comments, both full-line and
-    trailing (`code, // comment`). Comments may say "Agnes" freely —
-    explaining history, or the seam mechanism itself — only executable
-    strings are copy a user reads.
+def test_hardcoded_product_name_only_goes_down():
+    import json
 
-    A blind `//...$` truncation mis-fires on a `://` inside a URL literal
-    (chat.js has a few — the SVG namespace URI, the WebSocket URL — truncating
-    those lines after the scheme), but none of those lines also carries
-    "Agnes", so it never swallows a real hit; this stays a safe heuristic for
-    this narrow sweep rather than a general JS comment stripper."""
-    without_blocks = re.sub(r"/\*.*?\*/", "", src, flags=re.DOTALL)
-    return "\n".join(re.sub(r"//.*$", "", line) for line in without_blocks.splitlines())
+    ratchet = _brand_ratchet()
+    baseline = json.loads(ratchet.BASELINE.read_text())
+    current = ratchet.counts()
+    fix = (
+        "Take the product name from the instance brand: brandNames(bootstrap.instance) on the web, "
+        "get_instance_brand() / get_instance_brand_short() on the server, neutral wording "
+        "('the server', 'this instance') in CLI help and MCP tool descriptions. "
+        "Agnes CLI, Agnes Cowork, Agnes Desktop and Agnes.app stay."
+    )
+    grew = {path: (baseline[path], n) for path, n in current.items() if path in baseline and n > baseline[path]}
+    assert not grew, f"hardcoded 'Agnes' added (baseline, now): {grew}. {fix}"
+    added = {path: n for path, n in current.items() if path not in baseline}
+    assert not added, (
+        f"hardcoded 'Agnes' in files the baseline doesn't know: {added}. {fix} "
+        "A renamed file moves its entry to the new path in tests/brand_copy_ratchet_baseline.json."
+    )
+    total, ceiling = sum(current.values()), sum(baseline.values())
+    assert total <= ceiling, (
+        f"{total} hardcoded 'Agnes', above the baseline of {ceiling}. {fix} "
+        "After removing some, lock the gain in with: python scripts/brand_copy_ratchet.py --write"
+    )
 
 
 def test_mcp_connection_shows_the_brand(monkeypatch):
