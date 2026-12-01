@@ -109,23 +109,30 @@ class DomainMap:
 
 
 def normalize(test_id: str) -> str:
-    path, rest = _split(test_id.strip())
-    path = path.replace("\\", "/").removeprefix("./")
-    marker = "/" + SUITE_PREFIX
-    local_suite = REPO_ROOT.as_posix().rstrip("/") + "/" + SUITE_PREFIX
-    if path.startswith(local_suite):
-        path = SUITE_PREFIX + path.removeprefix(local_suite)
-    elif _is_absolute(path) and marker in path:
-        path = SUITE_PREFIX + path.rsplit(marker, 1)[1]
-    if not path.startswith(SUITE_PREFIX):
-        path = SUITE_PREFIX + path
-    path = posixpath.normpath(path)
-    path = path + "/" if path == SUITE_PREFIX.rstrip("/") else path
-    if not path.startswith(SUITE_PREFIX):
-        path = "../" + path
+    raw_path, rest = _split(test_id.strip())
+    path = _suite_path(raw_path.replace("\\", "/"))
     if rest is None:
         return _module_record_path(path)
     return path + NODE_SEPARATOR + rest
+
+
+def _suite_path(path: str) -> str:
+    absolute = _is_absolute(path)
+    drive, path = (path[:2], path[2:]) if absolute and not path.startswith("/") else ("", path)
+    path = posixpath.normpath(path) if path else path
+    marker = "/" + SUITE_PREFIX
+    local_suite = posixpath.normpath(REPO_ROOT.as_posix()).rstrip("/") + marker
+    if absolute:
+        if not drive and path.startswith(local_suite):
+            return SUITE_PREFIX + path.removeprefix(local_suite)
+        if marker not in path + "/":
+            return drive + path
+        return SUITE_PREFIX + (path + "/").rsplit(marker, 1)[1].rstrip("/")
+    if not (path + "/").startswith(SUITE_PREFIX):
+        path = posixpath.normpath(SUITE_PREFIX + path)
+    if not (path + "/").startswith(SUITE_PREFIX):
+        return "../" + path
+    return path
 
 
 def _module_record_path(path: str) -> str:

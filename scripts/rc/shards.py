@@ -68,7 +68,7 @@ def load_shards(path: Path = DEFAULT_SHARDS) -> list[Shard]:
             raise ShardError(f"{path.name}: every shard needs exactly the keys {sorted(SHARD_KEYS)}")
         shard_id, paths, markers, exclusive = row["id"], row["paths"], row["markers"], row["exclusive"]
         if not isinstance(shard_id, str) or not shard_id.isalnum() or shard_id != shard_id.lower():
-            raise ShardError(f"{path.name}: shard id {shard_id!r} must match [a-z0-9]+")
+            raise ShardError(f"{path.name}: every shard id must match [a-z0-9]+")
         if not isinstance(paths, list) or not paths or not all(isinstance(p, str) and p for p in paths):
             raise ShardError(f"{path.name}: shard {shard_id!r} needs a non-empty list of paths")
         if not isinstance(markers, str) or not markers.strip():
