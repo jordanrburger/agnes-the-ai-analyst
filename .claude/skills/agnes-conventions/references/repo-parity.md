@@ -68,9 +68,13 @@ the rows, a filter that discards most of a table it reads. Work an index needs
 inherently needs (an exact count over every matching entry) are allowed when
 the plan shows a bounded candidate volume and the measured time fits the
 statement's budget. A point lookup on a unique key needs no evidence, nor does
-an indexed `EXISTS` or `LIMIT` with no residual filter or sort; a query that
+an index access that stops after a small bounded number of entries (an
+indexed `EXISTS`, or a `LIMIT` with no residual filter or sort and no large
+`OFFSET`: skipped entries count); deep `OFFSET` pagination and a query that
 must visit every row matching a non-unique key can read millions of rows and
-does. On a live
+do. For a write (`UPDATE`, `DELETE`, `INSERT ... SELECT`), take the analyzed
+plan on a disposable copy, or inside an explicit transaction that ends in
+`ROLLBACK` when every effect is transactional. On a live
 instance run only plain `EXPLAIN` and follow the stop rules of
 [`docs/runbooks/querying-production-db.md`](../../../../docs/runbooks/querying-production-db.md):
 `EXPLAIN ANALYZE` executes the query.

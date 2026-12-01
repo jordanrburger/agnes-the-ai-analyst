@@ -468,8 +468,10 @@ passed. Full text in each linked playbook.
   local or staging copy (`EXPLAIN (ANALYZE, BUFFERS)` on Postgres, `EXPLAIN
   ANALYZE` on DuckDB), or shows avoidable work that grows with the table, or
   candidate rows (an index recheck, rows the result needs) beyond a bounded
-  volume or the statement's time budget; a point lookup on a unique key, or an
-  indexed `EXISTS` or `LIMIT` with no residual filter or sort, needs none
+  volume or the statement's time budget (a write's plan comes from a
+  disposable copy or a rolled-back transaction); a point lookup on a unique
+  key, or an index access that stops after a small bounded number of entries
+  (no deep `OFFSET`), needs none
   ([`repo-parity.md`](.claude/skills/agnes-conventions/references/repo-parity.md#query-cost-at-the-largest-instances-size));
 - a cancel, stop, retry, revoke or similar action that, when there is nothing
   to act on (no running turn, an already revoked token), changes state or
