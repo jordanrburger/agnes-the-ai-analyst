@@ -37,7 +37,7 @@ export function RailPinned({ pins, pathname, searchStr }: RailPinnedProps) {
     <div
       className={`rail-nav rail-nav-pinned rail-chatsec${collapsed ? ' is-collapsed' : ''}`}
       role="group"
-      aria-label="Pinned"
+      aria-label="Pinned pages"
     >
       <div className="rail-pinned-hd">
         <button

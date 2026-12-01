@@ -144,15 +144,18 @@ Each query is `{"name", "sql", "description"?, "max_rows"?}`:
   renders.
 - `description` — optional, up to 500 characters, shown to whoever
   maintains it.
-- `max_rows` — optional, at most 50000. Leave it out and the query returns
-  up to the instance's per-query row limit (default 5000), following it when
-  an admin raises it; a value you set is still capped by that limit. Set it
-  only to ask for fewer rows than that, e.g. what the page shows.
+- `max_rows` — optional, at most 50000. Leave it out and the query may
+  return up to the instance's per-query row cap (default 5000), following it
+  when an admin raises it; a value you set is still capped by that limit. A
+  query whose result would have MORE rows than its cap fails with
+  `row_cap_exceeded` and shows nothing, so never use `max_rows` to cut a
+  list: write `ORDER BY … LIMIT N` in the SQL (a result of exactly the cap is
+  fine).
 
 How to send them differs by surface:
 
 - **MCP and REST:** `queries` is the ARRAY:
-  `artifact_create(..., queries=[{"name": "revenue_by_region", "sql": "SELECT region, SUM(amount) AS revenue FROM orders GROUP BY region ORDER BY revenue DESC", "max_rows": 20}])`.
+  `artifact_create(..., queries=[{"name": "revenue_by_region", "sql": "SELECT region, SUM(amount) AS revenue FROM orders GROUP BY region ORDER BY revenue DESC LIMIT 20", "max_rows": 20}])`.
 - **CLI:** a file, `--queries queries.json`, containing either the array or
   `{"schema": 1, "queries": [...]}`.
 
@@ -171,7 +174,7 @@ Checked when you publish and again at every refresh:
   run: 60-second timeout, 5 MB result, 500 refreshes per day, and at least
   60 seconds between refreshes.
 
-### Let readers pick a date range (reader parameters)
+### Let readers pick a date range or a value (reader parameters)
 
 A SQL query can declare typed `parameters` and use them as `$name`
 placeholders, so a reader picks
@@ -187,12 +190,17 @@ a custom From/To range (most Tableau dashboards) stays an artifact:
 ```
 
 - Parameters use the certified query format: `name` (lowercase snake),
-  `type` (`date`, `string`, `int`, `float`, `bool`), `default`, and `min`/`max`
-  or `allowed`. A date's `default`, `min` and `max` may be `"today"`,
+  `type` (`date`, `string`, `int`, `float`, `bool`, or the list types
+  `string[]` and `int[]`, see below), `default`, and `min`/`max` or
+  `allowed`. A date's `default`, `min` and `max` may be `"today"`,
   `{"days_ago": N}`, `{"months_ago": N}` (first day of the month N months
   back, `0` this month), `{"month_end_ago": N}` (last day of that month) or
   `{"year_start": N}` (1 January N years back), resolved in UTC on every run;
   a negative N looks forward (`{"months_ago": -1}` is next month's first day).
+- A query declares at most 20 parameters by default; an admin can raise
+  `artifacts.limits.max_parameters_per_query` up to 100. The cap applies
+  when you publish, so an artifact already published keeps working if it is
+  lowered later.
 - Every parameter needs a `default`: the published snapshot binds the
   defaults, so `Agnes.data(name)` keeps working without a reader. Every date
   parameter needs a `min`, which bounds how far back a reader can go.
@@ -200,7 +208,8 @@ a custom From/To range (most Tableau dashboards) stays an artifact:
   drives; `to` is the last day included, so write `day BETWEEN $from AND $to`.
   Agnes refuses a `from` after `to`.
 - A placeholder stands only for a value: a comparison operand, an `IN` list
-  item, a `BETWEEN` bound or a scalar function argument. `$from - INTERVAL 1
+  item, a `BETWEEN` bound or a scalar function argument (a list placeholder
+  has its own two positions, below). `$from - INTERVAL 1
   YEAR` is refused; write `date_add($from, INTERVAL '-1 year')`, which is also
   how you express year over year. SQL comments are not allowed in a query with
   parameters.
@@ -215,6 +224,55 @@ a custom From/To range (most Tableau dashboards) stays an artifact:
   over N queries costs N runs per new range; ask an admin to raise the limit
   for a busy report.
 - The numbers are your own SQL, so they are labelled unverified.
+
+#### Several values: list parameters
+
+A reader picking several accounts, campaigns or regions sends a list.
+Declare the parameter as `string[]` or `int[]` and put it where SQL takes a
+list of values:
+
+```json
+{"name": "spend_by_campaign",
+ "sql": "SELECT account, campaign, SUM(spend) AS spend FROM ad_spend WHERE day BETWEEN $from AND $to AND ($accounts IS NULL OR account IN ($accounts)) GROUP BY account, campaign",
+ "parameters": [
+   {"name": "from", "type": "date", "min": {"days_ago": 730}, "default": {"days_ago": 30}},
+   {"name": "to", "type": "date", "min": {"days_ago": 730}, "max": "today", "default": {"days_ago": 1}},
+   {"name": "accounts", "type": "string[]", "default": []}]}
+```
+
+- **Two positions only.** `col IN ($p)` / `col NOT IN ($p)`, with `$p` the
+  whole list, and `$p IS NULL` / `$p IS NOT NULL` written out (`ISNULL` and
+  `NOTNULL` are refused). Anywhere else (`=`, `BETWEEN`, a function argument,
+  `IN ($p, 'x')`, the select list) the publish is refused. Each value is
+  bound as a literal; a text with an apostrophe, such as `O'Brien`, is bound
+  as `CONCAT('O', CHR(39), 'Brien')`, so the same SQL also runs on a BigQuery
+  table.
+- **Empty means All only with the guard.** An empty list makes `$p IS NULL`
+  true, so `($p IS NULL OR col IN ($p))` returns every row when the reader
+  picked nothing. Without the guard an empty list matches no rows. The
+  report filter offers *All* only when the guard sits in the main query's
+  `WHERE` or `HAVING` (not in a CTE, a subquery or a `UNION` branch), joined
+  to the rest by `AND` only, and every other use of `$p` is inside the other
+  side of that `OR`.
+- **Lists are sets.** Agnes removes repeats and sorts the values, so order
+  never matters, in the page, the CLI and MCP alike.
+- **Limits.** At most 100 values in a list, each string up to 1,000
+  characters; the whole `params` object at most 4,096 bytes as JSON. A
+  string value (in a list or not) must not contain a backslash or a control
+  character. `allowed` applies to each value, the `default` may be `[]`, and
+  `min`/`max` are refused on a list.
+- **`int[]` and large ids.** A page holds whole numbers exactly only up to
+  9,007,199,254,740,991. Declare ids above that as `string[]` and cast in
+  SQL (`CAST(id AS VARCHAR) IN ($ids)`).
+- **Same rules as the date filter.** Per-reader access, the cache and the
+  hourly limit `artifacts.limits.max_filtered_runs_per_hour` apply to every
+  new selection.
+
+In the page, `<agnes-filter param="accounts" ...>` builds the control (see
+the components reference); from script, `Agnes.run("spend_by_campaign",
+{params: {accounts: ["A", "B"]}})`. From the CLI repeat the flag,
+`agnes artifact query ID spend_by_campaign --param accounts=A --param
+accounts=B`, and send an empty list with `--param accounts=list:`.
 
 In the document, `Agnes.run(name, {params: {from: "2026-01-01", to:
 "2026-03-31"}})` resolves with the rows for that range, and
@@ -406,6 +464,12 @@ async function renderDashboard() {
     try {
       result = await Agnes.data(name);
     } catch (err) {
+      // Over its row cap: no rows exist to show, say why.
+      if (err.code === "row_cap_exceeded") {
+        document.querySelector(selector).textContent = err.message;
+        drawn[name] = false;
+        continue;
+      }
       // Network, held viewer data, disconnected: keep the last good panel.
       if (!drawn[name]) document.querySelector(selector).textContent = "Live data could not be loaded.";
       continue;
@@ -423,7 +487,7 @@ async function renderDashboard() {
     const stamp = new Date(result.refreshed_at).toLocaleString();
     note(selector, result.last_error
       ? `Showing data from ${stamp}. Last refresh failed: ${result.last_error}`
-      : result.truncated ? `Showing the first ${result.rows.length} rows only.` : "");
+      : "");
   }
 }
 
@@ -468,33 +532,46 @@ document.addEventListener("DOMContentLoaded", () => {
   chart.update()`) rather than recreating it. Chart and table recipes:
   the `artifact-publisher` skill's `references/visualizations.md`.
 
-### Failures and truncation
+### Failures and the row cap
 
 - **An answer is not a success.** `Agnes.data` can resolve with a
   `last_error`, with no `rows`, or with no `refreshed_at`. Check all three
-  (and `truncated`) before drawing. Never render a missing or withheld
+  before drawing. Never render a missing or withheld
   result as an empty chart; show carried-forward rows as stale, with their
   original `refreshed_at`.
 - `Agnes.data` rejects on a network failure, held viewer data, or a
   disconnected page. Keep the last good panel.
+- **Live data is the whole result or an error, never part of it.** A query
+  whose result would have more rows than its row cap (the instance's
+  per-query limit, 5000 by default, or its own lower `max_rows`) rejects
+  `Agnes.data(name)` with `error.code === "row_cap_exceeded"` and the
+  reason in `error.message` ("query 'orders' returns more than 5000 rows;
+  live data is never shown in part"). Nothing of it is shown, its earlier
+  rows are dropped, and the other queries keep working; `Agnes.run` rejects
+  with the same code for a filtered or parameter run. `result_too_large` is
+  the same failure when the byte limit cut the rows first. Show the message
+  in that panel. To fix the query: aggregate in SQL (`GROUP BY`, `SUM`),
+  add a reader filter (a date parameter), write a top-N list as
+  `ORDER BY … LIMIT N` (exactly N rows is fine), or build a hosted data App
+  when the reader needs every row. An admin can raise the per-query limit up
+  to 50 000. `truncated` is always `false` now; do not branch on it.
 - `Agnes.refresh()` rejects on a network or HTTP failure and otherwise
   resolves with `status`: `done`, `failed` (the previous snapshot stays;
   per-query `last_error` says why), `not_refreshed` (inside the cadence),
   `pending` or `unknown`. For `pending` the helper keeps following the job
   and calls your `onData` function when the new snapshot lands.
-- `truncated: true` means the result hit its row cap; tell the reader or
-  narrow the query.
 - What Agnes shows on its own: the status bar shows held viewer data and a
   disconnected page (with the reload prompt); the reader menu — only when
-  the artifact's `reader_menu` is on — shows the last refresh, errors and
-  truncation. Show errors from your own Refresh control and panels rather
+  the artifact's `reader_menu` is on — shows the last refresh and errors,
+  a query over its row cap included. Show errors from your own Refresh control and panels rather
   than relying on the menu.
 
 ## Verify before handing out the link
 
 - **Shared mode:** `artifact_refresh(id)` (or `agnes artifact data ID
   --refresh`), wait, then `artifact_data(id)` until every query has a
-  snapshot. Check `last_error` and `truncated`; `last_error` is the
+  snapshot. Check `last_error` and `error_code` (`row_cap_exceeded`: the
+  query returns more rows than its cap and shows none); `last_error` is the
   readers' sentence, so run a failing query with `agnes query` to see the
   source's own message. Inside the cadence the
   refresh answers `429 refresh_too_soon` with `next_allowed_at`.

@@ -1622,11 +1622,14 @@ FIELDS: dict[str, _Field] = {
         "group": "Integrations",
         "tier": "advanced",
         "unit": "seconds",
-        "help": "How long a reader's own last good numbers of a certified query with MCP inputs stay available "
-        "to that reader, so the report opens with them while newer ones are fetched. 0 to 2,592,000, never "
-        "less than two refresh cadences. 0 turns this off: a failed refresh drops them and numbers from an "
-        "earlier day are not shown. Only that reader sees them; every open re-checks their access. "
-        "Applies to the next refresh.",
+        "help": "How long a reader's own last good numbers of a per-reader report stay available to that "
+        "reader, so the report opens with them while newer ones are fetched. 0 to 2,592,000, never less than "
+        "two refresh cadences. Numbers from a table with a row policy for that reader, or from a report that "
+        "asks the warehouse as each person (passthrough), keep two cadences. At 0, numbers of a certified "
+        "query with MCP inputs are dropped after a failed refresh, other numbers are kept after a failed "
+        "refresh for up to two cadences as before, and numbers from an earlier day are not shown but "
+        "computed again. Only that reader sees them; every "
+        "open re-checks their access. Applies to the next refresh.",
     },
     "artifacts.limits.max_working_copies_per_user": {
         "label": "Working copies per person",
@@ -1959,6 +1962,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "The most rows one live-data query of a report returns, 1 to 50,000. A query that names no "
         "max_rows gets this many; one that does gets the lower of the two.",
+    },
+    "artifacts.limits.max_parameters_per_query": {
+        "label": "Reader parameters per live-data query",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "How many reader parameters (filters a reader sets) one live-data SQL query of an artifact may "
+        "declare, 1 to 100. Checked when an author publishes; artifacts already published keep working after "
+        "it is lowered.",
     },
     "artifacts.limits.max_result_bytes": {
         "label": "Largest live-data result",

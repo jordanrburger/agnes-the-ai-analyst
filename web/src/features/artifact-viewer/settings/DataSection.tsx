@@ -426,7 +426,7 @@ function QueryRow({
         title={q.name}
         sub={[
           q.description,
-          q.row_count != null ? `${q.row_count} rows${q.truncated ? ' (capped)' : ''}` : null,
+          q.row_count != null ? `${q.row_count} rows` : null,
           q.locked ? lockLabel(q) : null,
           q.refreshed_at ? `refreshed ${relativeAgo(q.refreshed_at)}` : 'never refreshed',
         ]

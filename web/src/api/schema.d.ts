@@ -9215,6 +9215,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/app-menu": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_app_menu_api_app_menu_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/app-menu/{slug}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["save_app_menu_section_api_app_menu__slug__put"];
+        post?: never;
+        delete: operations["delete_app_menu_section_api_app_menu__slug__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/artifact-ownership-transfers/{transfer_id}": {
         parameters: {
             query?: never;
@@ -30386,6 +30418,29 @@ export interface components {
             reason?: string | null;
             status: "accepted" | "late" | "ignored";
         };
+        AppMenuItem: {
+            aliases?: string[];
+            href: string;
+            label: string;
+            path: string;
+            tab_id: string;
+        };
+        AppMenuList: {
+            sections: components["schemas"]["AppMenuSection"][];
+        };
+        AppMenuSection: {
+            app_name: string;
+            app_slug: string;
+            covers?: string[];
+            items: components["schemas"]["AppMenuItem"][];
+            label: string;
+            more?: components["schemas"]["AppMenuItem"][];
+        };
+        AppMenuSectionSave: {
+            label: string;
+            position: number;
+            tab_ids: string[];
+        };
         AppliedPurchaseFilters: {
             agent_id?: string | null;
             mandate_id?: string | null;
@@ -30910,7 +30965,7 @@ export interface components {
             support: boolean;
         };
         ArtifactDataError: {
-            code: "access_policy" | "refresh_failed";
+            code: "access_policy" | "refresh_failed" | "row_cap_exceeded";
             message: string;
             query?: string | null;
         };
@@ -30970,6 +31025,7 @@ export interface components {
                 [key: string]: unknown;
             } | null;
             description?: string | null;
+            error_code?: string | null;
             last_attempt_at?: string | null;
             last_error?: string | null;
             locked?: boolean | null;
@@ -31027,7 +31083,9 @@ export interface components {
         };
         ArtifactDataSnapshot: {
             columns?: unknown[] | null;
+            error_code?: string | null;
             generation?: number | null;
+            hint?: string | null;
             last_error?: string | null;
             refreshed_at?: string | null;
             row_count?: number | null;
@@ -31237,6 +31295,7 @@ export interface components {
             columns?: unknown[] | null;
             computed_at?: string | null;
             error?: string | null;
+            error_code?: string | null;
             expires_at?: string | null;
             filters?: {
                 [key: string]: unknown;
@@ -31878,6 +31937,7 @@ export interface components {
                 [key: string]: unknown;
             } | null;
             description?: string | null;
+            due?: boolean | null;
             error?: string | null;
             error_connection?: components["schemas"]["ArtifactErrorConnection"] | null;
             mode: string;
@@ -87626,6 +87686,135 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["FeaturePageModel"];
                 };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_app_menu_api_app_menu_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppMenuList"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    save_app_menu_section_api_app_menu__slug__put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AppMenuSectionSave"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppMenuSection"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_app_menu_section_api_app_menu__slug__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             401: {
                 headers: {

@@ -161,6 +161,15 @@
     }, Math.max(wait, 0));
   }
 
+  var ROW_CAP = "row_cap_exceeded";
+  var TOO_LARGE = "result_too_large";
+
+  function errorText(body, fallback) {
+    var code = (body && body.error) || null;
+    if ((code === ROW_CAP || code === TOO_LARGE) && typeof body.message === "string" && body.message) { return body.message; }
+    return code || fallback;
+  }
+
   function dropRowsIfRefused(error) {
     if (error.code !== "audience_exceeded" || !error.detail || !error.detail.reason) { return; }
     disclosureEpoch += 1;
@@ -335,7 +344,7 @@
     return fetch(url, init).then(function (response) {
       return response.json().catch(function () { return {}; }).then(function (body) {
         if (!response.ok) {
-          var error = new Error((body && body.error) || ("http_" + response.status));
+          var error = new Error(errorText(body, "http_" + response.status));
           error.status = response.status;
           error.code = (body && body.error) || null;
           error.detail = body;
@@ -514,6 +523,13 @@
     };
   }
 
+  function runFailure(body) {
+    var limited = body.error_code === ROW_CAP || body.error_code === TOO_LARGE;
+    var failed = helperError(limited ? body.error_code : "run_failed", body.error || "the run failed");
+    failed.detail = body;
+    return failed;
+  }
+
   function followRun(name, runKey, maxWaitS, epoch) {
     var key = name + "\u0000" + runKey + "\u0000" + epoch;
     if (!following[key]) {
@@ -542,9 +558,7 @@
         call("/" + encodeURIComponent(name) + "/runs/" + encodeURIComponent(runKey), { method: "GET" }).then(function (body) {
           if (body.status === "ready") { resolve(runResult(body)); return; }
           if (body.status === "failed") {
-            var failed = helperError("run_failed", body.error || "the run failed");
-            failed.detail = body;
-            reject(failed);
+            reject(runFailure(body));
             return;
           }
           next();
@@ -583,7 +597,7 @@
     if (manifest.held || !manifest.can_refresh) { return false; }
     var queries = manifest.queries || [];
     for (var i = 0; i < queries.length; i++) {
-      if (queries[i] && queries[i].own_sign_in && queries[i].refreshed_at) { return true; }
+      if (queries[i] && queries[i].refreshed_at) { return true; }
     }
     return false;
   }
@@ -748,7 +762,8 @@
     for (name in refused) {
       if (!Object.prototype.hasOwnProperty.call(refused, name)) { continue; }
       var refusal = refused[name];
-      if (refusal && refusal.status === 409 && refusal.body && typeof refusal.body.error === "string") {
+      var capped = refusal && refusal.status === 422 && refusal.body && refusal.body.error === ROW_CAP;
+      if (refusal && (refusal.status === 409 || capped) && refusal.body && typeof refusal.body.error === "string") {
         forgetSeed(name);
         seeded.refusals[name] = refusal;
         seeded.at[name] = now;
@@ -790,7 +805,7 @@
   function seedRead(seed, name) {
     if (disconnected || seedLapsed(seed)) { return { promise: readRows(name), at: 0 }; }
     if (seed.body) { return { promise: Promise.resolve(copyBody(seed.body)), at: seed.at }; }
-    var error = new Error(seed.refusal.body.error);
+    var error = new Error(errorText(seed.refusal.body, "refused"));
     error.status = seed.refusal.status;
     error.code = seed.refusal.body.error;
     error.detail = copyBody(seed.refusal.body);
@@ -1013,6 +1028,11 @@
             });
           }
           if (error.status === 409 && error.code === "code_review_pending") { followHold(); }
+          if (error.code === ROW_CAP && generation === cacheGeneration) {
+            delete cache[name];
+            delete fetchedAt[name];
+            forgetSeed(name);
+          }
           throw error;
         })
         .then(function (body) {
@@ -1035,11 +1055,7 @@
       var epoch = disclosureEpoch;
       return call("/" + encodeURIComponent(name) + "/runs", { method: "POST", body: payload }).then(function (body) {
         if (body.status === "ready") { return runResult(body); }
-        if (body.status === "failed") {
-          var failed = helperError("run_failed", body.error || "the run failed");
-          failed.detail = body;
-          throw failed;
-        }
+        if (body.status === "failed") { throw runFailure(body); }
         return followRun(name, body.run_key, body.max_wait_s, epoch);
       }).then(function (result) {
         var late = refusedSince(epoch);
@@ -1763,6 +1779,7 @@
         resetCache();
         announce();
         autoRefresh();
+        refreshOnOpen();
         screenSoon();
       }, screenSoon);
     };
