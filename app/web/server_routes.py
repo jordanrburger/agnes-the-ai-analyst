@@ -17,7 +17,6 @@ from app.auth.super_admin import guard_protected_account, require_transcript_acc
 from app.instance_config import (
     get_connect_page_enabled,
     get_knowledge_enabled,
-    get_mcp_connector_ui_enabled,
     get_named_browse_destinations_enabled,
     get_plugins_destination_enabled,
 )
@@ -72,16 +71,8 @@ async def me_ai_connector_page(
 
     Redirects there unconditionally (302, not 301: a permanent redirect is
     cached by the browser forever, so it would be very hard to walk back if
-    the consolidation is revisited).
-
-    Checked first (#1024): with the MCP connector UI hidden
-    (``mcp.connector_ui_enabled: false`` — a VPN/intranet-only instance whose
-    cloud-side MCP clients can never reach the endpoint), this whole page IS
-    the surface being hidden, so it bounces home instead."""
+    the consolidation is revisited)."""
     from fastapi.responses import RedirectResponse
-
-    if not get_mcp_connector_ui_enabled():
-        return RedirectResponse("/", status_code=302)
 
     return RedirectResponse("/connect" if get_connect_page_enabled() else "/home#connect", status_code=302)
 

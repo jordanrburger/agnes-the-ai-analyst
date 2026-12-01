@@ -101,6 +101,7 @@ class ClientSessionEvent(Base):
     content: Mapped[str | None] = mapped_column(Text, nullable=True)
     source: Mapped[str] = mapped_column(String, nullable=False)
     received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    telemetry_row: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
 
     __table_args__ = (
         Index("ix_client_session_events_order", "session_id", "occurred_at", "rank", "seq"),

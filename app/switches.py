@@ -2747,12 +2747,11 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "User-facing MCP connector surface: the /me/ai-connector and /mcp-connect "
-            "install-instruction pages, the MCP tab of /home#connect, and their nav / "
-            "command-palette entries. On by default (current behavior unchanged). Turn off on a "
-            "VPN/intranet-only instance where cloud-side MCP clients (e.g. a hosted connector "
-            "resolved from outside the network) can never reach the endpoint — so users are not "
-            "shown a setup path that cannot work for them. This hides UI ONLY: the MCP protocol "
+            "Setup for MCP clients that reach the server from their vendor's cloud: the Claude "
+            "connector (claude.ai, Claude desktop) and ChatGPT on /connect, /home and the "
+            "user docs. On by default. Turn off on a VPN/intranet-only instance, which those "
+            "clients can never reach; setups that work in-network (Claude Code, Codex, Cursor, "
+            "VS Code, /mcp-connect, the CLI) stay. This hides UI ONLY: the MCP protocol "
             "endpoints (/api/mcp/http, /api/mcp/sse) keep serving in-network clients regardless "
             "of this switch."
         ),

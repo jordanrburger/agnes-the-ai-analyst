@@ -38889,6 +38889,7 @@ export interface components {
             from_version?: number | null;
             kind?: "composed" | null;
             markup_unchanged: boolean;
+            metadata_changed?: ("title" | "summary" | "keywords")[] | null;
             notice: string;
             parts: components["schemas"]["EditParts"] | components["schemas"]["ComposedEditParts"];
             pinned_head?: number | null;
@@ -38946,6 +38947,11 @@ export interface components {
                 old: string;
                 op: "patch_part";
                 part: "design" | "behaviour";
+            } | {
+                keywords?: string[] | string;
+                op: "set_meta";
+                summary?: string;
+                title?: string;
             })[];
             take?: {
                 behaviour?: number;
@@ -41164,7 +41170,6 @@ export interface components {
             is_admin: boolean;
             macos_app_connect_url: string | null;
             macos_app_download: boolean;
-            mcp_connector_ui: boolean;
             news_intro_html: string;
             onboarded: boolean;
             overview_html: string;

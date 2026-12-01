@@ -162,13 +162,6 @@ describe('/mcp-connect', () => {
     expect(screen.getByRole('tabpanel').textContent).toContain('Bearer pat-issued-123')
   })
 
-  it('says the page is off when the instance disables it', async () => {
-    mount({ 'GET /api/mcp-connect': () => json({ detail: 'mcp_connector_ui_disabled' }, 404) })
-    expect(
-      await screen.findByText('Connecting an editor is turned off on this instance.'),
-    ).toBeTruthy()
-  })
-
   it('shows a failure for a server error', async () => {
     mount({ 'GET /api/mcp-connect': () => json({ detail: 'boom' }, 500) })
     expect(await screen.findByText(/Couldn't load the editor setup\./)).toBeTruthy()
