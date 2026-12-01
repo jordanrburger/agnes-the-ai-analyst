@@ -165,7 +165,7 @@ def _new_issue_body(group: Sequence[Mapping[str, Any]], fp: str, run: Run, regre
     lines: list[str] = []
     if regressed_from is not None:
         lines += [
-            f"An earlier fix regressed: {_issue_text(regressed_from)} was closed and the same test fails again.",
+            f"Previously reported in {_issue_text(regressed_from)}, now closed; the same test fails again.",
             "",
         ]
     lines += [_run_line(run), "", *_group_lines(group, run), "", f"{FINGERPRINT_PREFIX}{fp}", _finding_marker(run, fp)]
@@ -212,7 +212,9 @@ def _over_cap(creates: Sequence[Action], run: Run, groups: Mapping[str, Sequence
             "",
         ]
         for action in group:
-            regressed = f" (earlier fix regressed: {action.related_to.identifier})" if action.related_to else ""
+            regressed = (
+                f" (previously reported in {action.related_to.identifier}, now closed)" if action.related_to else ""
+            )
             for fp in action.fingerprints:
                 lines += [
                     f"### {CLASS_LABEL.get(action.cls, action.cls)}: `{action.keys[0]}`{regressed}",
@@ -574,14 +576,16 @@ def render_summary(actions: Sequence[Action], outcome: Outcome, run: Run, mode: 
     unmapped = sorted({key for a in actions for key in a.unmapped})
     lines += [
         f"- Issues {would}created: {len(new)}",
-        f"- Closed issues {would}re-opened as new: {len(reopened)}",
+        f"- Findings of closed issues {would}filed again: {len(reopened)}",
         f"- Open issues {would}commented: {len(outcome.commented)}",
         f"- Already reported in this run: {len(already)}",
         f"- Findings of classes not filed: {len(skipped)}",
         "",
     ]
     for action, issue in outcome.created:
-        regressed = f" (earlier fix regressed: {_md_link(action.related_to, '')})" if action.related_to else ""
+        regressed = (
+            f" (previously reported in {_md_link(action.related_to, '')}, now closed)" if action.related_to else ""
+        )
         lines.append(f"- {created_verb} {_md_link(issue, action.title)}{regressed}")
     for action in outcome.commented:
         lines.append(
