@@ -3,7 +3,7 @@ import { Button, ButtonInline, Collapsible, UsageBar } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRouterState } from '@tanstack/react-router'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { RUN_STEPS_ANCHOR, RunStatus, runName, type RunPicker } from './RunStrip'
+import { RUN_STEPS_ANCHOR, RunStatus, stopTitle, type RunPicker } from './RunStrip'
 import { useNow } from './useNow'
 import type { ApiClient } from '../../api/client'
 import {
@@ -974,7 +974,8 @@ export function RunDetail({
     }
   })
 
-  const cause = runFailure(detail).reason
+  const failure = runFailure(detail)
+  const cause = failure.reason
   const showNote = cause !== null
   const raiseAction =
     budgetStop && (show.can_manage || isOwner)
@@ -1022,7 +1023,7 @@ export function RunDetail({
           heading={
             budgetStop
               ? 'A step stopped at its budget'
-              : (runIssue?.heading ?? 'This run did not finish')
+              : (failure.heading ?? runIssue?.heading ?? 'This run did not finish')
           }
           details={budgetStop ? undefined : supportCode(runIssue?.code ?? null)}
           actions={[...raiseAction, ...rerunAction, ...replayAction]}
@@ -1227,7 +1228,7 @@ export function RunDetail({
       />
       <ConfirmAction
         open={cancelling}
-        title={`Stop ${runName(run, now, picker?.runs)}?`}
+        title={stopTitle(run, now, picker?.runs)}
         body={stopRunBody(run)}
         confirmLabel="Yes, stop the run"
         busyLabel="Stopping…"

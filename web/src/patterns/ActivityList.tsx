@@ -2,6 +2,7 @@ import { Badge, Button } from '@keboola/design'
 import { ChevronRightIcon } from '@keboola/design/icons'
 import { useId, type ReactElement, type ReactNode } from 'react'
 import { OverflowMenu, type OverflowMenuItem } from './OverflowMenu'
+import { AppLink } from './AppLink'
 import { RowActions, type RowAction } from './RowActions'
 import { StatusMark } from './StatusMark'
 import type { StatusTone } from './statusWords'
@@ -17,6 +18,7 @@ interface ActivityItemBase {
   detail?: ReactNode
   when?: string
   current?: boolean
+  href?: string
   outcome?: ReactNode
   outcomeTone?: StatusTone
   outcomeDetail?: string
@@ -153,7 +155,15 @@ function TableRow({ item, columns }: { item: ActivityItem; columns?: Columns }) 
       {item.detail ? <span className="activity-row__detail">{item.detail}</span> : null}
     </span>
   )
-  const lead = item.onOpen ? (
+  const lead = item.onOpen && item.href ? (
+    <Button variant="invisible" className="activity-row__toggle" asChild>
+      <AppLink href={item.href}>
+        <span aria-hidden />
+        {parties}
+        {name}
+      </AppLink>
+    </Button>
+  ) : item.onOpen ? (
     <Button variant="invisible" className="activity-row__toggle" onClick={item.onOpen}>
       <span aria-hidden />
       {parties}
@@ -249,6 +259,22 @@ function Row({ item }: { item: ActivityItem }) {
     </>
   )
   const side = <Side item={item} />
+  if (item.onOpen && item.href) {
+    return (
+      <Button
+        variant="invisible"
+        className="activity-row activity-row--open"
+        data-current={item.current ? '' : undefined}
+        aria-label={[item.title, item.context, item.when].filter(Boolean).join(', ')}
+        asChild
+      >
+        <AppLink href={item.href}>
+          {text}
+          {side}
+        </AppLink>
+      </Button>
+    )
+  }
   if (item.onOpen) {
     return (
       <Button

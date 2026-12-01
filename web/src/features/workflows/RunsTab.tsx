@@ -337,6 +337,7 @@ export function RunsTab({
       when: startedWord(run),
       outcome: mark.label,
       onOpen: () => openRun(run.id),
+      href: workflowRunHref(id, run.id, show.instance),
       ...replayMenu(run),
     }
   })

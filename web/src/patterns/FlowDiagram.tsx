@@ -763,7 +763,9 @@ function LinkEdge(props: EdgeProps<Edge<LinkData, 'link'>>) {
 
 function LaneNode({ data }: NodeProps<FlowLaneNode>) {
   const { lane, paint, labelWidth, compact } = data
-  const pinned = useStore((state) => Math.max(0, -state.transform[0] / state.transform[2]))
+  const pinned = useStore((state) =>
+    Math.max(0, BAND_OVERHANG - state.transform[0] / state.transform[2]),
+  )
   return (
     <div
       className={compact ? 'flow-diagram__lane flow-diagram__chip-lane' : 'flow-diagram__lane'}
@@ -774,7 +776,7 @@ function LaneNode({ data }: NodeProps<FlowLaneNode>) {
       <div
         className="flow-diagram__lane-label"
         style={{ width: labelWidth, transform: pinned > 0 ? `translateX(${pinned}px)` : undefined }}
-        data-pinned={pinned > 0 ? 'true' : undefined}
+        data-pinned={pinned > BAND_OVERHANG ? 'true' : undefined}
       >
         {lane?.avatar ? (
           <AgentAvatar seed={lane.avatar} size={24} />
@@ -805,6 +807,7 @@ const NODE_TYPES = {
 }
 const EDGE_TYPES = { link: LinkEdge }
 const MIN_ZOOM = 0.3
+const BAND_OVERHANG = 48
 
 export interface FlowSelectedCard {
   label: string
@@ -823,6 +826,7 @@ export interface FlowDiagramProps {
   selectedId?: string | null
   selectedCard?: FlowSelectedCard
   focusSelected?: boolean | 'auto'
+  startAt?: string
   panOnDrag?: boolean
   onOpen?: (id: string) => void
   onInsert?: (slotId: string) => void
@@ -930,8 +934,8 @@ function toFlow(
       ({
         id: `~lane:${band.id}`,
         type: 'lane',
-        position: { x: 0, y: band.y },
-        width: Math.max(layout.width, props.bandWidth ?? 0),
+        position: { x: -BAND_OVERHANG, y: band.y },
+        width: layout.width + 2 * BAND_OVERHANG,
         height: band.height,
         zIndex: 1,
         style: { pointerEvents: 'none' },
@@ -1301,6 +1305,7 @@ function Canvas({
   selectedId,
   selectedCard,
   focusSelected,
+  startAt,
   panOnDrag,
   onOpen,
   onInsert,
@@ -1330,6 +1335,7 @@ function Canvas({
   | 'selectedId'
   | 'selectedCard'
   | 'focusSelected'
+  | 'startAt'
   | 'panOnDrag'
   | 'onOpen'
   | 'onInsert'
@@ -1424,17 +1430,30 @@ function Canvas({
     ],
   )
   const { fitView, setViewport, getViewport } = useReactFlow()
+  const fitLanes = () => {
+    const inset = layout.lanes ? (layout.labelWidth ?? 0) : 0
+    const roots = layout.nodes.filter((node) => !node.parent)
+    if (inset === 0 || roots.length === 0)
+      return fitView({ padding: FIT_PADDING, maxZoom: 1, duration: 0 })
+    const left = Math.min(...roots.map((node) => node.x))
+    const right = Math.max(...roots.map((node) => node.x + node.width))
+    const bounds = { x: left - inset, y: 0, width: right - left + inset, height: layout.height }
+    return setViewport(getViewportForBounds(bounds, width, height, MIN_ZOOM, 1, FIT_PADDING), {
+      duration: 0,
+    })
+  }
   const revealRef = useRef(() => {})
   revealRef.current = () => {
-    if (coveredRight <= 0 || !selectedId || focusCurrent) return
+    if (!selectedId || focusCurrent) return
     const box = absoluteBox(layout, selectedId)
     if (!box) return
     const view = getViewport()
     const left = box.x * view.zoom + view.x
     const right = left + box.width * view.zoom
     const edge = width - coveredRight - REVEAL_GAP
+    const start = (layout.lanes ? (layout.labelWidth ?? 0) * view.zoom : 0) + REVEAL_GAP
     let shift = right > edge ? edge - right : 0
-    if (left + shift < REVEAL_GAP) shift = REVEAL_GAP - left
+    if (left + shift < start) shift = start - left
     if (shift === 0) return
     const calm = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true
     void setViewport({ ...view, x: view.x + shift }, { duration: calm ? 0 : 200 })
@@ -1452,7 +1471,9 @@ function Canvas({
           1,
           FIT_PADDING,
         ).zoom < MIN_ZOOM))
-  const focusId = focusCurrent ? (selectedId ?? nodes[0]?.id) : nodes[0]?.id
+  const focusId = focusCurrent
+    ? (selectedId ?? startAt ?? nodes[0]?.id)
+    : (startAt ?? nodes[0]?.id)
   const pinned = compact && !narrow
   const floating = pinned && fitsPinned(layout, width)
   const heightRef = useRef(height)
@@ -1477,9 +1498,7 @@ function Canvas({
       )
     } else if (narrow) void setViewport(narrowViewport(layout, width, focusId), { duration: 0 })
     else
-      void fitView({ padding: FIT_PADDING, maxZoom: 1, duration: 0 }).then(() =>
-        revealRef.current(),
-      )
+      void fitLanes().then(() => revealRef.current())
   }, [fitView, setViewport, layout, settledHeight, narrow, width, focusId, focusCurrent, pinned])
   useEffect(() => {
     revealRef.current()
@@ -1493,10 +1512,18 @@ function Canvas({
           edges={flow.edges}
           nodeTypes={NODE_TYPES}
           edgeTypes={EDGE_TYPES}
-          fitView={!narrow && !focusCurrent && !pinned}
+          fitView={!layout.lanes && !narrow && !focusCurrent && !pinned}
           fitViewOptions={{ padding: FIT_PADDING, maxZoom: 1 }}
           minZoom={MIN_ZOOM}
           maxZoom={1.6}
+          translateExtent={
+            layout.lanes
+              ? [
+                  [-BAND_OVERHANG, -BAND_OVERHANG],
+                  [layout.width + BAND_OVERHANG, layout.height + BAND_OVERHANG],
+                ]
+              : undefined
+          }
           nodesDraggable={false}
           nodesConnectable={false}
           nodesFocusable={false}
@@ -1540,6 +1567,7 @@ function Canvas({
           {preview || floating ? null : (
             <Controls
               showInteractive={false}
+              onFitView={() => void fitLanes()}
               position="bottom-right"
               style={coveredRight > 0 ? { right: coveredRight } : undefined}
             />
@@ -1937,6 +1965,7 @@ function Diagram({
   selectedId,
   selectedCard,
   focusSelected,
+  startAt,
   panOnDrag,
   onOpen,
   onInsert,
@@ -2075,6 +2104,7 @@ function Diagram({
           selectedId={selectedId}
           selectedCard={selectedCard}
           focusSelected={focusSelected}
+          startAt={startAt}
           panOnDrag={panOnDrag}
           onOpen={onOpen}
           onInsert={onInsert}

@@ -316,6 +316,11 @@ export function RunOverlayDiagram({
     return withRunStart(drawn, model?.nodes[0]?.id, { trigger_kind: triggerKind })
   }, [model, drawing, folded, rootSteps, triggerKind])
   const shownEdges = drawing?.edges ?? folded?.edges ?? model?.edges ?? []
+  const reached = useMemo(() => new Set(shownEdges.map((edge) => edge.to)), [shownEdges])
+  const shownNodes = useMemo(
+    () => nodes.filter((node) => !/~after(\W|$)/.test(node.id) || reached.has(node.id)),
+    [nodes, reached],
+  )
   const described = useMemo(
     () =>
       definition
@@ -481,6 +486,10 @@ export function RunOverlayDiagram({
         }
       : undefined
 
+  const waitingId = drawn
+    ? Object.keys(statuses).find((key) => statuses[key]?.tone === 'needs-you')
+    : undefined
+
   return (
     <div className="tw:flex tw:flex-col tw:gap-3">
       {versionNote &&
@@ -509,7 +518,7 @@ export function RunOverlayDiagram({
           <Suspense fallback={<StateView state="loading" message="Drawing the workflow…" />}>
             <FlowDiagram
               label="Workflow diagram"
-              nodes={drawn ? nodes : plain.nodes}
+              nodes={drawn ? shownNodes : plain.nodes}
               edges={drawn ? shownEdges : plain.edges}
               lanes={
                 show.instance === true
@@ -530,6 +539,7 @@ export function RunOverlayDiagram({
               statuses={drawn ? statuses : undefined}
               selectedId={drawn ? opened : plainSelected}
               selectedCard={card}
+              startAt={waitingId}
               onBackgroundClick={drawn && opened ? closeCard : undefined}
               onOpen={drawn ? open : onPlainOpen}
               highlightedEdges={drawn ? pickedEdges : undefined}

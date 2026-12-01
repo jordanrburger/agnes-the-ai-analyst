@@ -189,7 +189,7 @@ export function runNote(run: Pick<WorkflowRun, 'state'>): string | null {
     case 'outcome_unknown':
       return 'Not sure the last action was sent. It is never sent again by itself.'
     case 'rejected':
-      return 'An approval was refused or ran out.'
+      return 'Rejected'
     default:
       return null
   }
@@ -200,8 +200,9 @@ export function versionOf(run: Pick<WorkflowRun, 'definition_version'>): string 
 }
 
 export function runRowNote(
-  run: Pick<WorkflowRun, 'state'> & { failure_reason?: string | null },
+  run: Pick<WorkflowRun, 'state'> & { failure_reason?: string | null; error?: string | null },
 ): string | null {
+  if (run.state === 'rejected') return run.error ? `Rejected: ${plainRunError(run.error)}` : 'Rejected'
   if (run.state === 'failed') return run.failure_reason || 'Open the run to see why.'
   return runNote(run)
 }
@@ -254,6 +255,23 @@ export function approvalOf(step: RunStep): StepApproval | null {
   return (step as RunStep & { approval?: StepApproval | null }).approval ?? null
 }
 
+export function approvalHeading(approval: StepApproval, title: string): string {
+  if (approval.outcome === 'expired') return `The approval of '${title}' ran out`
+  const who =
+    approval.decided_via === 'agent'
+      ? `Agent ${approval.agent_slug ?? 'approver'}`
+      : (approval.decided_by_name ?? 'The approver')
+  if (approval.outcome === 'unavailable') return `${who} could not answer '${title}'`
+  return `${who} refused '${title}'`
+}
+
+export function approvalReason(approval: StepApproval): string {
+  const reason = approval.reason?.trim()
+  if (approval.outcome === 'expired') return 'Nobody answered in time.'
+  if (approval.outcome === 'unavailable') return 'Nothing was sent.'
+  return reason ? `${reason}` : 'No reason was given.'
+}
+
 export function approvalCause(approval: StepApproval, title: string): string {
   if (approval.outcome === 'expired')
     return `The approval of '${title}' ran out before anyone answered.`
@@ -267,14 +285,26 @@ export function approvalCause(approval: StepApproval, title: string): string {
   return `${who} refused the approval of '${title}'${reason ? `: ${reason}` : '.'}`
 }
 
+const ERROR_WORDS: Record<string, string> = {
+  output_schema: 'output schema',
+  input_schema: 'input schema',
+}
+
 export function plainRunError(error: string, titles?: StepTitles): string {
-  return error.replace(/\bstep ([A-Za-z0-9_.[\]~/-]+)/g, (_match, path: string) => {
+  const named = error.replace(/\bstep ([A-Za-z0-9_.[\]~/-]+)/g, (match, path: string) => {
     const bare = path.replace(/[.:]+$/, '')
-    return `'${titles?.get(bare) ?? humanize(bare)}'`
+    const title = titles?.get(bare)
+    return title ? `'${title}'` : match
   })
+  const worded = Object.entries(ERROR_WORDS).reduce(
+    (text, [code, word]) => text.split(code).join(word),
+    named.trim(),
+  )
+  return worded.charAt(0).toUpperCase() + worded.slice(1)
 }
 
 export interface RunFailure {
+  heading: string | null
   step: string | null
   code: string | null
   reason: string | null
@@ -303,15 +333,18 @@ export function runFailure(detail: WorkflowRunDetail): RunFailure {
     run.state === 'failed'
       ? steps.find((step) => stepErrorCode(step) === BUDGET_STOP_CODE)
       : undefined
+  const heading =
+    refusal && refused && ended ? approvalHeading(refusal, stepName(refused, titles)) : null
   const reason =
     refusal && refused && ended
-      ? approvalCause(refusal, stepName(refused, titles))
+      ? approvalReason(refusal)
       : budgetStep
         ? `${stepName(budgetStep, titles)} stopped at its budget: the next answer would have cost more than what was left.`
         : issue
           ? (specificReason(issue.text) ?? plainRunError(issue.text, titles))
           : null
   return {
+    heading,
     step: failed ? stepName(failed, titles) : null,
     code: (failed ? stepErrorCode(failed) : null) ?? run.error_code ?? null,
     reason,

@@ -88,6 +88,7 @@ export function LastRun({ row, stacked = false }: { row: WorkflowListItem; stack
     return (
       <span className="tw:inline-flex tw:flex-col tw:items-start">
         {marked ? <StatusMark tone={mark.tone} label={mark.label} /> : null}
+        {run.status === 'rejected' ? <span>Rejected</span> : null}
         {at ? <Timestamp value={at} /> : null}
       </span>
     )
@@ -96,6 +97,7 @@ export function LastRun({ row, stacked = false }: { row: WorkflowListItem; stack
       {marked ? (
         <>
           <StatusMark tone={mark.tone} label={mark.label} />
+          {run.status === 'rejected' ? <span>Rejected</span> : null}
           {at ? <span>·</span> : null}
         </>
       ) : null}

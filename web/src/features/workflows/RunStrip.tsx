@@ -2,7 +2,7 @@ import { Button, ButtonInline } from '@keboola/design'
 import { ChevronDownIcon } from '@keboola/design/icons'
 import { AppLink, OverflowMenu, StatusMark } from '../../patterns'
 import { momentText } from '../../patterns/moment'
-import { pluralize, pluralWord } from '../../patterns/pluralize'
+import { pluralize } from '../../patterns/pluralize'
 import type { OverflowMenuItem } from '../../patterns/OverflowMenu'
 import { isOpen, modeLabel, runElapsed, runMark, runNote } from './runs'
 import type { RunStep, WorkflowRun } from './types'
@@ -22,6 +22,16 @@ export function runName(run: WorkflowRun, now: Date, among?: readonly WorkflowRu
       `${modeLabel(other)} · ${momentText(startOf(other), now, { withDay: true })}` === name,
   )
   return twin ? `${name} · ${shortRunId(run.id)}` : name
+}
+
+export function stopTitle(run: WorkflowRun, now: Date, among?: readonly WorkflowRun[]): string {
+  const when = (item: WorkflowRun) => momentText(startOf(item), now, { withDay: true })
+  const name = `${modeLabel(run).toLowerCase()} of ${when(run)}`
+  const twin = among?.some(
+    (other) =>
+      other.id !== run.id && other.mode === run.mode && when(other) === when(run),
+  )
+  return `Stop the ${twin ? `${name} (${shortRunId(run.id)})` : name}?`
 }
 
 export function shortRunId(id: string): string {
@@ -65,9 +75,10 @@ export interface RunPicker {
 }
 
 export function runMenu(picker: RunPicker, shownId: string, now: Date): OverflowMenuItem[] {
-  const others = [...picker.runs]
-    .sort((a, b) => (startOf(a) < startOf(b) ? 1 : -1))
-    .slice(0, MENU_RUNS)
+  const sorted = [...picker.runs].sort((a, b) => (startOf(a) < startOf(b) ? 1 : -1))
+  const newest = new Set(sorted.slice(0, MENU_RUNS).map((item) => item.id))
+  const others = sorted
+    .filter((item) => newest.has(item.id) || item.id === shownId || picker.waiting?.has(item.id))
     .map((item) => ({
       label: [
         runName(item, now, picker.runs),
@@ -118,7 +129,7 @@ export function RunStatus({
         {outcome && <span className="tw:font-medium">{outcome}</span>}
         {picker?.moreWaiting && (
           <AppLink href={picker.moreWaiting.href}>
-            {`${pluralize(picker.moreWaiting.count, 'more run')} ${pluralWord(picker.moreWaiting.count, 'needs', 'need')} you`}
+            {pluralize(picker.moreWaiting.count, 'more run')}
           </AppLink>
         )}
         {picker ? (

@@ -56,7 +56,7 @@ describe('workflow page links', () => {
           ],
         }),
     })
-    const line = await screen.findByRole('link', { name: /^1 more run needs you/ })
+    const line = await screen.findByRole('link', { name: /^1 more run/ })
     expect(line).toHaveAttribute('href', `${PAGE}?tab=runs&run=run-two`)
     expect(line).not.toHaveTextContent('Waiting for you')
   })

@@ -162,7 +162,14 @@ export const COMPACT_DOT = 24
 const COMPACT_GROUP_MIN = 200
 const COMPACT_LANE = { label: 160, pad: 7, gap: 14 } as const
 
-const GROUP_PADDING = '[top=38,left=16,bottom=16,right=16]'
+const GROUP_PADDING = '[top=46,left=16,bottom=14,right=16]'
+const GROUP_TITLE_CHAR = 6.4
+const GROUP_TITLE_MAX = 420
+
+function groupMinWidth(node: FlowNodeSpec): number {
+  const text = node.title.length + (node.detail ? node.detail.length + 2 : 0)
+  return Math.min(GROUP_TITLE_MAX, Math.max(COMPACT_GROUP_MIN, Math.ceil(text * GROUP_TITLE_CHAR) + 72))
+}
 const EMPTY_GROUP = { width: 200, height: 84 }
 
 export const CARD_TYPE = {
@@ -302,12 +309,8 @@ export function buildElkGraph(
         layoutOptions: {
           'elk.padding': GROUP_PADDING,
           'elk.direction': vertical ? 'DOWN' : 'RIGHT',
-          ...(compact
-            ? {
-                'elk.nodeSize.constraints': 'MINIMUM_SIZE',
-                'elk.nodeSize.minimum': `(${COMPACT_GROUP_MIN}, 0)`,
-              }
-            : {}),
+          'elk.nodeSize.constraints': 'MINIMUM_SIZE',
+          'elk.nodeSize.minimum': `(${compact ? groupMinWidth(node) : COMPACT_GROUP_MIN}, 0)`,
         },
         children: kids.map(build),
       }
@@ -1007,7 +1010,8 @@ export function narrowViewport(
     return { x: Math.max(12, (availableWidth - layout.width * zoom) / 2), y: 24, zoom }
   }
   const centred = availableWidth / 2 - (focus.x + focus.width / 2) * zoom
-  const lowest = 12 - focus.x * zoom
+  const inset = layout.lanes ? (layout.labelWidth ?? 0) * zoom : 0
+  const lowest = 12 + inset - focus.x * zoom
   const highest = availableWidth - 12 - (focus.x + focus.width) * zoom
   return { x: Math.min(highest, Math.max(lowest, centred)), y: 24, zoom }
 }
