@@ -1404,21 +1404,46 @@ run reads it. Run it now with
 
 ### Release regression: `rc-regression.yml`
 
-The deterministic regression of a release candidate. It has no schedule: the
-`agnes-release` skill in keboola/agnes-fleet dispatches it once the fleet has
-deployed the candidate to rc-qa. One dispatch runs everything, including the
-comparison with qa-baseline (the instance that runs the release customers run
-now); there is no separate baseline run to start first. The only Slack output
-is one verdict message per candidate, posted at the end.
+The deterministic regression of a build. It runs on two kinds of build, chosen
+by the `target` input:
 
-- **Inputs.** `candidate_tag`, `candidate_digest`, `candidate_commit`.
-  One run at a time owns rc-qa and qa-baseline (concurrency group
-  `rc-instance-rc-qa-and-qa-baseline`, because a job-level group would
+- **A release candidate** (`target: rc-qa`, the default): the `agnes-release`
+  skill in keboola/agnes-fleet dispatches it once the fleet has deployed the
+  candidate to rc-qa.
+- **The daily build** (`target: daily`): `rc-regression-daily.yml` dispatches
+  it every day against the daily instance (qa-butter, repository variable
+  `RC_DAILY_URL`), which follows `:daily` and auto-upgrades every five minutes.
+
+One dispatch runs everything, including the comparison with qa-baseline (the
+instance that runs the release customers run now); there is no separate
+baseline run to start first. The only Slack output is one verdict message per
+run, posted at the end; its heading says "Release regression" for a release
+candidate and "Daily regression" for the daily build.
+
+- **Inputs.** `candidate_tag`, `candidate_digest`, `candidate_commit`, and
+  `target` (`rc-qa` or `daily`). The target picks the instance the candidate
+  runs on: rc-qa with `RC_QA_URL` / `RC_QA_ADMIN_PAT`, or the daily instance
+  with `RC_DAILY_URL` / `RC_DAILY_ADMIN_PAT`; a missing one stops the run in S0,
+  never falls back to the other instance. Both kinds share qa-baseline, so one
+  run at a time owns the target and qa-baseline (concurrency group
+  `rc-instance-rc-qa-and-qa-baseline` for both kinds, because a job-level group would
   serialise the shards of one run). A running run is never cancelled, but GitHub
   keeps one queued run per group: a second dispatch while one is running and
-  another is queued replaces the queued one.
+  another is queued replaces the queued one. The run name ends in
+  `on <target>`.
+- **Daily dispatch.** `rc-regression-daily.yml` runs at 03:30 UTC, after
+  `promote-daily.yml` moves `:daily` at 03:00, and on `workflow_dispatch`. It
+  reads the build behind `ghcr.io/<repo>:daily`: its digest, and the build tag
+  and commit baked into the image (`AGNES_BUILD_TAG`, `AGNES_COMMIT_SHA`). It
+  skips, saying so in its step summary and exiting green, when the newest
+  daily-target run that succeeded already ran that build tag (nothing new reached `:daily`),
+  or when a `rc-regression.yml` run is queued or running, because a queued
+  daily run would replace a queued release run. Otherwise it waits up to
+  `RC_DAILY_WAIT_ATTEMPTS` × `RC_DAILY_WAIT_DELAY_S` (about an hour) for the
+  daily instance's `/api/version` to name that build tag, fails when it never
+  does, and dispatches `rc-regression.yml` with `target=daily`.
 - **Stages.** Progress of each stage is in the run's step summary, not in Slack.
-  - **S0 readiness.** Validates the inputs, requires rc-qa's `/api/version` to
+  - **S0 readiness.** Validates the inputs, requires the target instance's `/api/version` to
     name the candidate's build tag (the digest is recorded as handed over, not
     checked against the instance), reads qa-baseline's version to learn the
     previous release `<prev>` (refusing a qa-baseline that runs the candidate),
@@ -1456,7 +1481,7 @@ is one verdict message per candidate, posted at the end.
     [TEAG-1254](https://linear.app/keboola/issue/TEAG-1254). The semaphore is
     called with `--no-upgrade-check`, so a missing upgrade record is not "no
     verdict" and the summary says the upgrade check is not enabled.
-  - **S3 suite.** The candidate's `tests/remote` runs on rc-qa and on qa-baseline,
+  - **S3 suite.** The candidate's `tests/remote` runs on the target instance and on qa-baseline,
     split into the shards of `tests/remote/shards.yaml` (`api`, `content`,
     `chat`, `surfaces`, `ui`, `codex`) that run in parallel on each instance,
     then the exclusive shards (`instance`: anything that changes server
@@ -1476,7 +1501,7 @@ is one verdict message per candidate, posted at the end.
 - **Scope.** `remote and not sadpath and not disposable`, with `AGNES_RC_LLM=1`
   and `AGNES_RC_VOLUME=heavy` (the `heavy` tests), plus `codex and not llm`
   (a fake model). `sadpath` stays out: it is an unconfirmed hypothesis.
-  `disposable` tests run only on the ephemeral stack (S2), never on rc-qa or
+  `disposable` tests run only on the ephemeral stack (S2), never on the target instance or
   qa-baseline. Phone widths are out of scope until the mobile interface is
   supported. UI pages run in Chromium, Firefox and WebKit at 768 and 1440 px.
   Resolved issue reports cannot be deleted and stay.
@@ -1517,10 +1542,32 @@ is one verdict message per candidate, posted at the end.
   expression does not find is an ordinary failure. PR CI checks the format
   (`tests/test_rc_known_issues.py`).
 - **Where it goes.** Slack #agnes-release-semafor (secret
-  `RC_SEMAPHORE_SLACK_WEBHOOK`), the run's step summary, the
-  `rc-regression-semaphore` artifact, `rc-last-green` on GREEN, and test
-  telemetry (`service:agnes-rc-regression`, `suite:rc-regression`).
-  keboola/agnes-fleet draws the telemetry on a Datadog dashboard.
+  `RC_SEMAPHORE_SLACK_WEBHOOK`) for both kinds, the run's step summary, the
+  `rc-regression-semaphore` artifact, `rc-last-green` on GREEN (release
+  candidates only: a daily run never writes it), test telemetry
+  (`service:agnes-rc-regression`, `suite:rc-regression`, `env` the target),
+  and Linear. keboola/agnes-fleet draws the telemetry on a Datadog dashboard.
+- **Linear report.** After the verdict is posted, `scripts/rc/linear_report.py`
+  files the findings of `result.json` in Linear team TEAG, project
+  `RC_LINEAR_PROJECT_ID`, for both kinds. Each day has one parent issue,
+  "Regression tests findings YYYY-MM-DD" (Europe/Prague date), labelled QA and
+  Bug. A finding of a filed class (`regression`, `pre_existing`,
+  `new_coverage`, `upgrade`) becomes a child issue labelled QA, Bug and the
+  `domain:*` label `scripts/rc/domains.py` maps its test to. Each issue
+  carries an `rc-fingerprint` of the finding key, so a later run comments on
+  the open issue with the same fingerprint instead of filing it again, and
+  files a new related issue when the earlier one was closed. At most
+  `RC_LINEAR_MAX_NEW` new issues are created per run; the rest are listed in
+  the step summary. The repository variable `RC_LINEAR_REPORT_MODE` picks the
+  mode: `off` (the summary says "Linear report off"), `dry-run` (reads Linear,
+  writes nothing, shows the plan) or `on`; an empty or other value fails the
+  step. The plan is kept as `linear-plan.json` in the semaphore artifact, the
+  summary is appended to the step summary once the secret scanner passes it,
+  and a failed report fails the semaphore job.
+- **Configuration.** Variables `RC_QA_URL`, `RC_DAILY_URL`, `RC_BASELINE_URL`,
+  `RC_LINEAR_REPORT_MODE`, `RC_LINEAR_PROJECT_ID`; secrets `RC_QA_ADMIN_PAT`,
+  `RC_DAILY_ADMIN_PAT`, `RC_BASELINE_ADMIN_PAT`, `RC_SEMAPHORE_SLACK_WEBHOOK`,
+  `RC_LINEAR_API_KEY` (read in `dry-run` too), and the test telemetry URLs.
 - **It never blocks a release.** The verdict is input for the person who
   starts the release: no required check, no gate, no waiver. The exploratory
   half of release testing is the `agnes-rc-regression` skill; it starts after
@@ -1530,6 +1577,12 @@ Dispatch by hand only when the release skill is not driving the release:
 
 ```bash
 gh workflow run rc-regression.yml --ref main -f candidate_tag=<tag> -f candidate_digest=<sha256:...> -f candidate_commit=<40 hex>
+```
+
+Run the daily regression now (it applies the same skip rules as the schedule):
+
+```bash
+gh workflow run rc-regression-daily.yml --ref main
 ```
 
 #### Adding a test to the suite

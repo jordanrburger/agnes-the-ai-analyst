@@ -1,0 +1,108 @@
+from __future__ import annotations
+
+import hashlib
+import importlib.util
+import sys
+from pathlib import Path
+
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+
+
+def _load(name: str, rel: str):
+    spec = importlib.util.spec_from_file_location(name, REPO_ROOT / rel)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+lr = _load("rc_linear_report_under_test", "scripts/rc/linear_report.py")
+
+RUN = lr.Run(
+    date="2026-12-01",
+    url="https://github.com/o/r/actions/runs/42",
+    candidate_tag="v2026.12.1-rc1",
+    classes=("regression", "pre_existing", "new_coverage", "upgrade"),
+    child_labels=("QA", "Bug"),
+    max_new=2,
+)
+KEY = "tests/remote/test_cli.py::test_new"
+FP = hashlib.sha256(KEY.encode()).hexdigest()[:12]
+
+
+def _domain_for(key: str) -> tuple[str, bool]:
+    return ("domain:cli", True) if "test_cli" in key else ("domain:shared", False)
+
+
+def _finding(cls: str = "regression", key: str = KEY) -> dict:
+    return {"class": cls, "key": key, "node_ids": [key + "[chromium]"], "variants": ["chromium"], "message": "boom"}
+
+
+def _issue(identifier: str, *, closed: bool = False, created_at: str = "2026-11-01", comments=()) -> object:
+    return lr.Issue(
+        id=f"id-{identifier}",
+        identifier=identifier,
+        url=f"https://linear.app/x/issue/{identifier}",
+        created_at=created_at,
+        closed=closed,
+        description=f"rc-fingerprint: {FP}",
+        comments=tuple(comments),
+    )
+
+
+def test_fingerprint_is_the_short_sha256_of_the_key_only():
+    assert lr.fingerprint(KEY) == FP
+    assert len(FP) == 12
+
+
+@pytest.mark.parametrize(
+    ("finding", "matches", "expected"),
+    [
+        (_finding(), [_issue("TEAG-1")], [("comment", "TEAG-1", None, [])]),
+        (_finding(), [_issue("TEAG-1", comments=[f"seen in {RUN.url}"])], [("already_reported", "TEAG-1", None, [])]),
+        (
+            _finding(),
+            [_issue("TEAG-1", closed=True), _issue("TEAG-2", closed=True, created_at="2026-11-20")],
+            [("create", None, "TEAG-2", ["QA", "Bug", "domain:cli"])],
+        ),
+        (_finding(), [], [("create", None, None, ["QA", "Bug", "domain:cli"])]),
+        (_finding("flaky"), [], [("skipped_class", None, None, [])]),
+        (_finding("known_now_passing"), [], [("skipped_class", None, None, [])]),
+    ],
+    ids=["open-comment", "open-already-reported", "closed-new-related", "new", "flaky", "known-now-passing"],
+)
+def test_plan_decides_per_finding(finding, matches, expected):
+    actions = lr.plan([finding], {FP: matches}, RUN, _domain_for)
+    got = [
+        (
+            a.kind,
+            a.target.identifier if a.target else None,
+            a.related_to.identifier if a.related_to else None,
+            a.labels,
+        )
+        for a in actions
+    ]
+    assert got == expected
+    for action in actions:
+        if action.kind == "create":
+            assert f"rc-fingerprint: {FP}" in action.body
+            assert action.title == f"Regression: {KEY}"
+
+
+def test_findings_over_the_cap_become_one_issue_per_domain_and_comments_still_happen():
+    keys = [f"tests/remote/test_x.py::test_{n}" for n in range(2)] + ["tests/remote/test_cli.py::test_new"]
+    open_key = "tests/remote/test_cli.py::test_open"
+    open_fp = lr.fingerprint(open_key)
+    findings = [_finding(key=key) for key in keys] + [_finding(key=open_key)]
+    actions = lr.plan(findings, {open_fp: [_issue("TEAG-9")]}, RUN, _domain_for)
+    assert [a.kind for a in actions] == ["comment", "create_over_cap", "create_over_cap"]
+    shared, cli = actions[1], actions[2]
+    assert shared.labels == ["QA", "Bug", "domain:shared"]
+    assert cli.labels == ["QA", "Bug", "domain:cli"]
+    assert shared.title == "2 domain:shared regression findings over the cap on 2026-12-01"
+    assert all(f"rc-fingerprint: {lr.fingerprint(key)}" in shared.body for key in keys[:2])
+    assert sorted(shared.unmapped) == keys[:2]
+    assert cli.keys == [keys[2]]
