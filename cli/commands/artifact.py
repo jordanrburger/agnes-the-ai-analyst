@@ -2110,9 +2110,9 @@ def _filter_value(raw: str, hint: str) -> Any:
         if kind == "float":
             return require_finite(float(rest), raw, hint)
     except ValueError:
-        raise typer.BadParameter(f"{raw!r} is not a valid {kind}") from None
+        raise typer.BadParameter(f"{raw!r} is not a valid {kind}", param_hint=hint) from None
     if rest.lower() not in ("true", "false"):
-        raise typer.BadParameter(f"{raw!r} is not a valid bool (true or false)")
+        raise typer.BadParameter(f"{raw!r} is not a valid bool (true or false)", param_hint=hint)
     return rest.lower() == "true"
 
 

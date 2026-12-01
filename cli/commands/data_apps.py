@@ -3269,6 +3269,9 @@ def _read_params(text: str) -> dict:
         raw = text
     try:
         value = loads_finite_json(raw)
+    except NonFiniteJSONNumber as exc:
+        typer.echo(f"Error: --params holds a number that is not finite: {exc}", err=True)
+        raise typer.Exit(2) from exc
     except ValueError as exc:
         typer.echo(f"Error: --params is not valid JSON: {exc}", err=True)
         raise typer.Exit(2) from exc
