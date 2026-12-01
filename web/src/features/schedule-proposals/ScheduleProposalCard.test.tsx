@@ -102,7 +102,7 @@ describe('ScheduleProposalCard', () => {
     await screen.findByText('Daily report')
     fireEvent.click(screen.getAllByRole('button').at(-1) as HTMLElement)
     await waitFor(() => expect(confirm).toHaveBeenCalledWith('p1'))
-    await waitFor(() => expect(screen.queryAllByRole('button')).toHaveLength(0))
+    fireEvent.click(await screen.findByRole('button', { expanded: false }))
     expect(screen.getByRole('link').getAttribute('href')).toContain('schedule=s1')
   })
 

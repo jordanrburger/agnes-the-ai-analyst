@@ -1,5 +1,4 @@
 import { Button, ButtonInline } from '@keboola/design'
-import { useState } from 'react'
 import {
   AppLink,
   ChatCard,
@@ -28,8 +27,6 @@ export function SettingsChangeCard({
 }) {
   const { query, act, stale } = useSettingsChange(client, changeId, live)
   const row = query.data
-  const [asked, setAsked] = useState(false)
-  if (row?.status === 'pending' && !asked) setAsked(true)
   if (!row) {
     return (
       <ChatCard label="Settings change">
@@ -117,11 +114,7 @@ export function SettingsChangeCard({
     </ChatCard>
   )
   const open =
-    pending ||
-    row.status === 'applying' ||
-    row.status === 'failed' ||
-    revealed.length > 0 ||
-    (asked && row.status === 'applied')
+    pending || row.status === 'applying' || row.status === 'failed' || revealed.length > 0
   if (open) return card
   return (
     <ChatFold
