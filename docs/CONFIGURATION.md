@@ -1125,6 +1125,23 @@ Turning it off again returns to version 1 and re-analyzes nothing: rows
 already at a signals version count as current. An instance that never turns it on
 keeps the version 1 prompt and pays for no re-analysis.
 
+### Brain Score
+
+| Knob | `instance.yaml` path | Default | Resolver |
+|------|----------------------|---------|----------|
+| Points for a right answer by a trusted path | `brain_score.weights.trusted` | `1.0` (clamped `0`-`1`) | `get_brain_score_settings()` |
+| Points for a right answer by a cited source | `brain_score.weights.sourced` | `0.75` (clamped `0`-`1`) | `get_brain_score_settings()` |
+| Points for a right answer from nothing stored | `brain_score.weights.improvised` | `0.5` (clamped `0`-`1`) | `get_brain_score_settings()` |
+| Points for a wrong answer | `brain_score.weights.wrong` | `0.0` (clamped `0`-`1`) | `get_brain_score_settings()` |
+| Run budget, USD | `brain_score.default_budget_usd` | `15.0` (clamped `0`-`1000`) | `get_brain_score_settings()` |
+| People asked at once | `brain_score.parallel_attempts` | `2` (clamped `1`-`4`) | `get_brain_score_settings()` |
+| Time limit per question, seconds | `brain_score.attempt_timeout_s` | `600` (clamped `60`-`3600`) | `get_brain_score_settings()` |
+
+The `brain_score` switch (`features.brain_score`, on by default) turns the
+feature off for every route and command; stored sets are kept. A weight that
+is not a number falls back to its default. All of it is read on every call, so
+a save needs no restart.
+
 ### Voice calls to agents
 
 People call an agent from its card on `/agents` or by dialling the agent's
