@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import hashlib
-import itertools
+import heapq
 import logging
 import threading
 import time
@@ -30,7 +30,6 @@ SWEEP_LIMIT = 200
 RECHECK_MIN_S = 15
 SCREENSHOTS_ROOT = "data-app-screenshots/"
 RECONCILE_GRACE_S = 3600
-RECONCILE_LIST_LIMIT = 100_000
 RECONCILE_PAGE = 200
 RECONCILE_CURSOR_KEY = "app-screenshots:reconcile-cursor"
 RECONCILE_CURSOR_TTL_S = 7 * 24 * 3600
@@ -147,16 +146,19 @@ def _drain_then_release() -> None:
     from app.render import previews
 
     while True:
+        progressed = 0
+        failed = False
         try:
             while _again.is_set():
                 _again.clear()
-                drain()
+                progressed += drain()
             _schedule_next()
         except Exception:  # noqa: BLE001
+            failed = True
             logger.warning("app screenshots: the worker stopped on an error", exc_info=True)
         finally:
             browser_turn.take_back(browser_turn.ARTIFACT_PREVIEWS)
-            if _previews_waiting():
+            if (progressed or failed) and _previews_waiting():
                 previews.kick()
             _drain_lock.release()
         if not _again.is_set() or not _drain_lock.acquire(blocking=False):
@@ -545,8 +547,7 @@ def reconcile_blobs() -> int:
     cursor = _reconcile_cursor()
     try:
         store = _store()
-        listed = sorted(itertools.islice(store.list_keys(SCREENSHOTS_ROOT), RECONCILE_LIST_LIMIT))
-        page = [key for key in listed if key > cursor][:RECONCILE_PAGE]
+        page = heapq.nsmallest(RECONCILE_PAGE, (key for key in store.list_keys(SCREENSHOTS_ROOT) if key > cursor))
         live = _repo().referenced_keys(page)
     except Exception:  # noqa: BLE001
         logger.warning("app screenshots: could not list the stored pictures", exc_info=True)

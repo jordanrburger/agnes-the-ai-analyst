@@ -596,10 +596,8 @@ def test_the_sweep_deletes_old_pictures_nothing_refers_to_and_keeps_the_rest(pg)
     assert set(pg.store.blobs) == {live, in_flight}
 
 
-def test_an_artifact_preview_queued_during_an_app_screenshot_runs_right_after_it(pg, monkeypatch):
+def _artifact_not_yet_queued(world, monkeypatch) -> str:
     from app import switches
-    from app.render import app_screenshots, previews
-    from src.repositories import artifact_previews_repo
     from tests.artifacts.fakes import FakeObjectStore
 
     artifacts_store = FakeObjectStore()
@@ -612,12 +610,19 @@ def test_an_artifact_preview_queued_during_an_app_screenshot_runs_right_after_it
     monkeypatch.setattr(
         switches, "switch_value", lambda name: False if name == "artifact_static_previews" else real_switch(name)
     )
-    created = pg.client.post(
-        "/api/artifacts", json={"markdown": "# Plan\n\nOne.", "title": "Plan"}, headers=_auth(pg.owner)
+    created = world.client.post(
+        "/api/artifacts", json={"markdown": "# Plan\n\nOne.", "title": "Plan"}, headers=_auth(world.owner)
     )
     assert created.status_code == 201, created.text
-    artifact_id = created.json()["id"]
     monkeypatch.setattr(switches, "switch_value", real_switch)
+    return str(created.json()["id"])
+
+
+def test_an_artifact_preview_queued_during_an_app_screenshot_runs_right_after_it(pg, monkeypatch):
+    from app.render import app_screenshots, previews
+    from src.repositories import artifact_previews_repo
+
+    artifact_id = _artifact_not_yet_queued(pg, monkeypatch)
     monkeypatch.setattr(app_screenshots, "kick", pg.real_kick)
     other = _app("hr")
     order: list[str] = []
@@ -757,3 +762,42 @@ def test_a_sweep_that_fails_halfway_still_audits_what_it_already_closed(pg, monk
         app_screenshots.sweep()
 
     assert _audits(pg.app_id) == ["lease_expired"]
+
+
+def test_idle_workers_do_not_wake_each_other_forever_while_another_job_holds_the_browser(pg, monkeypatch):
+    from app.render import app_screenshots, previews
+    from src.repositories import artifact_previews_repo, data_app_screenshots_repo
+
+    artifact_id = _artifact_not_yet_queued(pg, monkeypatch)
+    holder = _app("hr")
+    with data_app_screenshots_repo().engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO data_app_screenshots "
+                "(app_id, deployment_id, status, reason, attempts, deadline_at, lease_token, lease_until) "
+                "VALUES (:a, 'elsewhere', 'running', 'deployed', 1, now() + interval '15 minutes', 'theirs', "
+                "now() + interval '10 minutes')"
+            ),
+            {"a": holder},
+        )
+    assert artifact_previews_repo().enqueue(artifact_id, 1, "new_version")
+    kicks = {"app": 0, "previews": 0}
+    real_previews_kick = previews.kick
+
+    def app_kick() -> None:
+        kicks["app"] += 1
+        pg.real_kick()
+
+    def previews_kick() -> None:
+        kicks["previews"] += 1
+        real_previews_kick()
+
+    monkeypatch.setattr(app_screenshots, "kick", app_kick)
+    monkeypatch.setattr(previews, "kick", previews_kick)
+
+    _deploy(pg.app_id)
+
+    _wait_until(_workers_idle, timeout=10)
+    assert kicks["app"] <= 2 and kicks["previews"] <= 1
+    assert pg.specs == []
+    assert artifact_previews_repo().get(artifact_id, 1)["status"] == "queued"

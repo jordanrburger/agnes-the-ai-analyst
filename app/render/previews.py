@@ -55,15 +55,18 @@ def _drain_then_release() -> None:
     from app.render import app_screenshots
 
     while True:
+        progressed = 0
+        failed = False
         try:
             while _again.is_set():
                 _again.clear()
-                drain()
+                progressed += drain()
         except Exception:  # noqa: BLE001
+            failed = True
             logger.warning("artifact previews: the worker stopped on an error", exc_info=True)
         finally:
             browser_turn.take_back(browser_turn.APP_SCREENSHOTS)
-            if _app_screenshots_waiting():
+            if (progressed or failed) and _app_screenshots_waiting():
                 app_screenshots.kick()
             _drain_lock.release()
         if not _again.is_set() or not _drain_lock.acquire(blocking=False):
