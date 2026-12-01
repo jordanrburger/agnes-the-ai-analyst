@@ -3808,9 +3808,9 @@ _SCREENSHOT_HEADERS = {
     responses={200: {"content": {"image/jpeg": {}}}, 304: {"description": "The caller's copy is current"}},
 )
 def get_data_app_screenshot(slug: str, request: Request, user: dict = Depends(get_current_user)) -> Response:
-    """The picture Agnes took of a hosted app's first screen after its last deployment: a 1200x900 JPEG.
+    """The app screenshot taken of a hosted app's first screen after a deployment: a 1200x900 JPEG.
 
-    Served only to someone who may open the app, while the app has no uploaded cover, still reads data as the same identity it had when the picture was taken, and the screenshot switch is on; otherwise 404. Revalidated on every use (``ETag``); ``cover_url`` carries it with an ``h`` query parameter that changes with the picture.
+    Served only to someone who may open the app, while the app has no uploaded cover, still runs the same deployed code and reads data as the same identity it had when the screenshot was taken, and the screenshot switch is on; otherwise 404. Revalidated on every use (``ETag``); ``cover_url`` carries it with an ``h`` query parameter that changes with the picture.
     """
     from app.render import app_screenshots
 

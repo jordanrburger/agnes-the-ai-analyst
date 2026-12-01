@@ -4407,7 +4407,7 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "Agnes takes an app screenshot of a hosted data app's first screen after each new deployment reaches "
+            "The server takes an app screenshot of a hosted data app's first screen after each new deployment reaches "
             "running and shows it on the app's card on /apps and in the Artifacts App filter, unless the author "
             "uploaded a cover. The preview service in apps-runner takes it (setting "
             "render.previews.enabled) through a short-lived, job-bound grant the app proxy accepts only on the "

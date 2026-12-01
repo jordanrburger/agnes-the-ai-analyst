@@ -7048,7 +7048,7 @@ FIELDS: dict[str, _Field] = {
         "area": "integrations",
         "group": "Hosted apps",
         "tier": "advanced",
-        "help": "After each new deployment reaches running, Agnes takes an app screenshot of the app's first "
+        "help": "After each new deployment reaches running, the server takes an app screenshot of the app's first "
         "screen and shows it on the app's card, unless the author uploaded a cover. Off takes no new app "
         "screenshots and cards show only author covers.",
         "control": "toggle",

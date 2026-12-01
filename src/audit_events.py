@@ -3872,7 +3872,7 @@ CATALOG: dict[str, AuditEvent] = {
     "data_app.screenshot": AuditEvent(
         "data_app.screenshot",
         "system",
-        "Agnes finished one job taking the automatic card picture of a hosted data app after a deployment: "
+        "The server finished one job taking the app screenshot of a hosted data app after a deployment: "
         "stored, skipped, failed or cancelled. One row per job outcome under the system actor, with the app id, "
         "the deployment id and the outcome; the job's own requests to the app write no data_app.access rows.",
     ),

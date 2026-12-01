@@ -195,7 +195,7 @@ unprompted.
 
 ## 3c. Mark the first screen as ready
 
-After each new deployment Agnes opens the app once and keeps an app screenshot
+After each new deployment the server opens the app and keeps an app screenshot
 of its first screen for the app's card. Mark that screen as drawn, so the app
 screenshot waits for the real content instead of a loading state: set
 `window.__agnesReady = true` once the first data has rendered (the
