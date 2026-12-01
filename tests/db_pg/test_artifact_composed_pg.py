@@ -624,3 +624,19 @@ def test_r11_set_meta_on_a_composed_version_lands_in_the_same_version_as_the_par
     with pytest.raises(ArtifactError) as nothing:
         _edit(aid, [{"op": "set_meta", "keywords": ["pilot", "build"]}], key="m-3")
     assert (nothing.value.code, _live(aid)) == ("invalid_edit", 3)
+
+
+def test_r11_a_set_meta_title_with_repeated_spaces_keeps_its_parts_through_export_and_import(
+    state_backend, seeded_app_both, monkeypatch, store
+):
+    from src.artifacts.composed_publish import ComposedArtifacts
+
+    c, tok, aid = _env(state_backend, seeded_app_both, monkeypatch)
+    _knowledge(monkeypatch)
+
+    _edit(aid, [{"op": "set_meta", "title": "Q4   Review "}], key="spaces")
+
+    assert _service().repo.get_version(aid, 2)["title"] == "Q4 Review"
+    new = _import_now(c, tok, _export(c, tok, aid))
+    assert ComposedArtifacts(_service()).is_composed(new, 2)
+    assert c.get(f"/api/artifacts/imports/{new}", headers=tok).json()["report"]["parts_not_kept"] == []

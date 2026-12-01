@@ -40,6 +40,7 @@ EXAMPLES: dict[str, dict[str, Any]] = {
 SPAN_EXAMPLE = {"op": "replace_text", "span": "s14_3f2a9c0d1b7e", "new": "Q3 revenue: $4.3M"}
 _END = r"(?![\s\S])"
 _STORABLE = r"^(?:[^\u0000\uD800-\uDFFF]|[\uD800-\uDBFF][\uDC00-\uDFFF])*$"
+_KEYWORD = r"^(?:[^,\u0000\uD800-\uDFFF]|[\uD800-\uDBFF][\uDC00-\uDFFF])*$"
 _NOT_BLANK = r"^(?=[\s\S]*\S)(?:[^\u0000\uD800-\uDFFF]|[\uD800-\uDBFF][\uDC00-\uDFFF])*$"
 _BLOCK_ID = {
     "type": "string",
@@ -151,12 +152,12 @@ _PROPERTIES: dict[str, dict[str, dict[str, Any]]] = {
             "anyOf": [
                 {
                     "type": "array",
-                    "items": {"type": "string", "maxLength": MAX_KEYWORD_CHARS, "pattern": _STORABLE},
+                    "items": {"type": "string", "maxLength": MAX_KEYWORD_CHARS, "pattern": _KEYWORD},
                     "maxItems": MAX_KEYWORDS,
                 },
-                {"type": "string", "pattern": _STORABLE},
+                {"type": "string", "maxLength": 0},
             ],
-            "description": "The new keywords, as a list or comma-separated text; an empty string or list clears them",
+            "description": "The new keywords as a list, each without commas; an empty list or empty string clears them",
         },
     },
 }

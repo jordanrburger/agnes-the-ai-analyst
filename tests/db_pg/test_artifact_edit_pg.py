@@ -8,9 +8,6 @@ from src.artifacts.errors import ArtifactError
 from tests.db_pg.test_artifact_import_pg import (  # noqa: F401
     _artifacts_env,
     _auth,
-    _export,
-    _import_now,
-    _knowledge,
     _one,
     _pg,
     _service,
@@ -793,24 +790,6 @@ def test_r11_set_meta_without_summary_keeps_the_newest_generated_summary_and_its
     assert (row["summary"], row["summary_source"], list(row["keywords"])) == ("Generated gist", "llm", ["emea"])
 
 
-def test_r11_an_explicitly_cleared_summary_is_never_refilled_by_the_summarizer(
-    state_backend, seeded_app_both, monkeypatch
-):
-    c, tok = _env(state_backend, seeded_app_both, monkeypatch)
-    aid = _create(c, tok)
-    _service().set_version_summary(actor=OWNER, artifact_id=aid, number=1, summary="First", keywords=["alpha"])
-
-    _edit(aid, key="clear", ops=[{"op": "set_meta", "summary": "", "keywords": []}])
-    refilled = _service().repo.set_llm_summary(aid, 2, summary="Model gist", keywords=["model"])
-    _edit(aid, base=2, key="text", ops=[{"op": "replace_text", "old": "EMEA total: 4.1M", "new": "EMEA total: 4.5M"}])
-
-    assert refilled is False
-    for number in (2, 3):
-        row = _service().repo.get_version(aid, number)
-        assert (row["summary"], row["summary_source"], list(row["keywords"] or [])) == (None, "cleared", [])
-    assert _service().repo.set_llm_summary(aid, 3, summary="Model gist", keywords=["model"]) is False
-
-
 def test_r11_set_meta_title_is_compared_with_the_newest_version_when_the_head_is_pinned(
     state_backend, seeded_app_both, monkeypatch
 ):
@@ -826,35 +805,26 @@ def test_r11_set_meta_title_is_compared_with_the_newest_version_when_the_head_is
     assert _meta(aid, 3)[0] == "Old"
 
 
-def test_r11_clearing_a_summary_that_was_never_written_records_the_clear(state_backend, seeded_app_both, monkeypatch):
+def test_r11_set_meta_counts_when_its_text_replacement_changes_nothing(state_backend, seeded_app_both, monkeypatch):
     c, tok = _env(state_backend, seeded_app_both, monkeypatch)
     aid = _create(c, tok)
-    assert _service().repo.get_version(aid, 1)["summary"] is None
 
-    saved = _edit(aid, key="clear-empty", ops=[{"op": "set_meta", "summary": ""}])
+    saved = _edit(
+        aid,
+        key="same-text",
+        ops=[
+            {"op": "replace_text", "old": "EMEA total: 4.1M", "new": "EMEA total: 4.1M"},
+            {"op": "set_meta", "keywords": ["emea"]},
+        ],
+    )
 
-    assert (saved["published_version"], saved["receipt"]["metadata_changed"]) == (2, ["summary"])
-    assert _service().repo.get_version(aid, 2)["summary_source"] == "cleared"
-    assert _service().repo.set_llm_summary(aid, 2, summary="Model gist", keywords=["model"]) is False
-    with pytest.raises(ArtifactError) as again:
-        _edit(aid, base=2, key="clear-again", ops=[{"op": "set_meta", "summary": ""}])
-    assert again.value.code == "invalid_edit"
-
-
-def test_r11_a_cleared_summary_stays_cleared_after_export_and_import(
-    state_backend, seeded_app_both, monkeypatch, store
-):
-    c, tok = _env(state_backend, seeded_app_both, monkeypatch)
-    _knowledge(monkeypatch)
-    aid = _create(c, tok)
-    _service().set_version_summary(actor=OWNER, artifact_id=aid, number=1, summary="First", keywords=["alpha"])
-    _edit(aid, key="clear", ops=[{"op": "set_meta", "summary": "", "keywords": []}])
-
-    new = _import_now(c, tok, _export(c, tok, aid))
-
-    head = _one("SELECT max(number) FROM artifact_versions WHERE artifact_id = :a AND state = 'live'", a=new)
-    row = _service().repo.get_version(new, head)
-    assert (row["summary"], row["summary_source"]) == (None, "cleared")
-    assert _service().repo.set_llm_summary(new, head, summary="Model gist", keywords=["model"]) is False
-    first = _service().repo.get_version(new, head - 1)
-    assert (first["summary"], first["summary_source"]) == ("First", "author")
+    assert (saved["published_version"], saved["receipt"]["metadata_changed"]) == (2, ["keywords"])
+    assert _stored(aid, 2, "html_key") == HTML and _meta(aid, 2)[2] == ["emea"]
+    with pytest.raises(ArtifactError) as missing:
+        _edit(
+            aid,
+            base=2,
+            key="missing-text",
+            ops=[{"op": "replace_text", "old": "not on the page", "new": "x"}, {"op": "set_meta", "keywords": ["x"]}],
+        )
+    assert missing.value.code == "text_not_found" and _live(aid) == 2

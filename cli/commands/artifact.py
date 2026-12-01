@@ -862,11 +862,11 @@ def edit(
     take = {
         role: number for role, number in (("design", take_design), ("behaviour", take_behaviour)) if number is not None
     }
-    meta = {
-        name: value
-        for name, value in (("title", title), ("summary", summary), ("keywords", keywords))
-        if value is not None
+    meta: dict[str, Any] = {
+        name: value for name, value in (("title", title), ("summary", summary)) if value is not None
     }
+    if keywords is not None:
+        meta["keywords"] = [word.strip() for word in keywords.split(",") if word.strip()]
     if ops_file is not None:
         if old or new or span or span_new:
             raise typer.BadParameter("Use --ops-file or --old/--new and --span/--span-new, not both")

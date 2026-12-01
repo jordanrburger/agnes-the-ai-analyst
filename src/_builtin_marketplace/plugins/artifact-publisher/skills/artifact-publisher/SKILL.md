@@ -86,7 +86,9 @@ artifact_edit(
   to the same `ops` (or send it alone; CLI `--title`, `--summary`,
   `--keywords`): it lands in the same new version. Send only the fields
   that change; the rest keep the newest version's values, also with
-  `from_version`. `""` clears the summary or keywords; a title cannot be
+  `from_version`. Keywords are a list, one word or phrase per item without
+  commas. `""` (or `[]`) clears the summary or keywords; Agnes may later
+  write a new summary where automatic summaries are on. A title cannot be
   empty. Report the receipt's `metadata_changed` as part of its summary.
 - On any refusal (`companion_conflict`, `document_not_editable`,
   `text_not_found` you cannot resolve, `unsupported_op`) stop and tell the

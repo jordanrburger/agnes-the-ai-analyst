@@ -327,6 +327,12 @@ def _server_accepts(item: dict) -> bool:
         {"op": "set_meta", "keywords": ["k" * 41]},
         {"op": "set_meta", "title": "x", "design_system": "ds_1@1"},
         {"op": "set_meta", "data_mode": "shared"},
+        {"op": "set_meta", "keywords": "revenue, emea"},
+        {"op": "set_meta", "keywords": ["revenue, emea"]},
+        {"op": "set_meta", "keywords": ["k"] * 21},
+        {"op": "set_meta", "keywords": [" emea "]},
+        {"op": "set_meta", "summary": "  " + "s" * 2000},
+        {"op": "set_meta", "title": "Q4   Review"},
     ]
     + [*EXAMPLES.values(), SPAN_EXAMPLE],
 )

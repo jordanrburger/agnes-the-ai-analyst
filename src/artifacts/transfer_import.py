@@ -77,7 +77,6 @@ OPEN_AS_MODES = ("viewer", "full_page")
 HEAD_MODES = ("latest", "pinned")
 SOURCE_TYPES = ("html", "markdown")
 SUMMARY_SOURCES = ("author", "llm")
-VERSION_SUMMARY_SOURCES = (*SUMMARY_SOURCES, "cleared")
 IMPORT_KEY = "artifacts/{artifact_id}/import/upload.zip"
 PROVENANCE_NOTE = (
     "Original author names, dates and ids come from the archive and are claims: they are shown next to the "
@@ -1072,7 +1071,7 @@ class _Replay:
                 html_sha256=version.files.html.sha256,
                 author_name=_claim_name(version.author_name, version.provenance),
                 created_at=_claim_time(version.finalized_at or version.reserved_at, version.provenance),
-                summary_source=version.summary_source if version.summary_source in VERSION_SUMMARY_SOURCES else None,
+                summary_source=version.summary_source if version.summary_source in SUMMARY_SOURCES else None,
                 queries_evidence=evidence,
                 keep_number=keep_numbers,
             )

@@ -147,7 +147,7 @@ from src.artifacts.selectors import (
     validate_body,
 )
 from src.artifacts.slides import author_slide_count
-from src.artifacts.summaries import SUMMARY_CLEARED, normalize_keywords, normalize_summary
+from src.artifacts.summaries import normalize_keywords, normalize_summary
 from src.audit_helpers import log_safe
 from src.models.artifacts import (
     ARTIFACT_AUDIENCES,
@@ -1255,7 +1255,7 @@ class ArtifactsService:
                 follow_acting_user(
                     conn, artifact_id=artifact_id, actor=actor, source="created" if number == 1 else "published"
                 )
-        if not summary and summary_source != SUMMARY_CLEARED:
+        if not summary:
             self._enqueue_summary(artifact_id, number)
         if state == "live":
             self._events_committed()

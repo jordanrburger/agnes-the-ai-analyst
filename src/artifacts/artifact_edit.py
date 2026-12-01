@@ -11,6 +11,8 @@ import sqlalchemy as sa
 
 from src.artifacts import text_edit
 from src.artifacts.edit_ops import (
+    MAX_KEYWORD_CHARS,
+    MAX_KEYWORDS,
     MAX_OPS,
     MAX_SPAN_CHARS,
     MAX_TEXT_CHARS,
@@ -118,7 +120,7 @@ def _op(index: int, item: Any) -> dict[str, Any]:
 def _meta(index: int, item: dict) -> dict[str, Any]:
     from src.artifacts.errors import InvalidContent
     from src.artifacts.service import MAX_TITLE_CHARS
-    from src.artifacts.summaries import normalize_keywords, normalize_summary
+    from src.artifacts.summaries import MAX_SUMMARY_CHARS, normalize_summary
 
     unknown = sorted(set(item) - {"op", *META_FIELDS})
     if unknown:
@@ -139,11 +141,11 @@ def _meta(index: int, item: dict) -> dict[str, Any]:
         if not isinstance(title, str) or not title.strip():
             raise _invalid(f"Operation {index + 1}: the title cannot be empty", operation=index, field="title")
         _storable(title, f"Operation {index + 1} title")
-        if len(title.strip()) > MAX_TITLE_CHARS:
+        if len(title) > MAX_TITLE_CHARS:
             raise _invalid(
                 f"Operation {index + 1}: the title is over {MAX_TITLE_CHARS} characters", operation=index, field="title"
             )
-        out["title"] = title.strip()
+        out["title"] = " ".join(title.split())
     if "summary" in item:
         summary = item["summary"]
         if not isinstance(summary, str):
@@ -153,28 +155,48 @@ def _meta(index: int, item: dict) -> dict[str, Any]:
                 field="summary",
             )
         _storable(summary, f"Operation {index + 1} summary")
+        if len(summary) > MAX_SUMMARY_CHARS:
+            raise _invalid(
+                f"Operation {index + 1}: the summary is over {MAX_SUMMARY_CHARS} characters",
+                operation=index,
+                field="summary",
+            )
         try:
             out["summary"] = normalize_summary(summary) or ""
         except InvalidContent as exc:
             raise _invalid(f"Operation {index + 1}: {exc.message}", operation=index, field="summary") from exc
     if "keywords" in item:
-        keywords = item["keywords"]
-        if isinstance(keywords, str):
-            _storable(keywords, f"Operation {index + 1} keywords")
-        elif isinstance(keywords, list) and all(isinstance(word, str) for word in keywords):
-            for word in keywords:
-                _storable(word, f"Operation {index + 1} keywords")
-        else:
+        out["keywords"] = _meta_keywords(index, item["keywords"])
+    return out
+
+
+def _meta_keywords(index: int, keywords: Any) -> list[str]:
+    from src.artifacts.errors import InvalidContent
+    from src.artifacts.summaries import normalize_keywords
+
+    if keywords == "":
+        return []
+    if not isinstance(keywords, list) or not all(isinstance(word, str) for word in keywords):
+        raise _invalid(
+            f"Operation {index + 1}: keywords must be a list of text, or an empty string to clear them",
+            operation=index,
+            field="keywords",
+        )
+    if len(keywords) > MAX_KEYWORDS:
+        raise _invalid(f"Operation {index + 1}: at most {MAX_KEYWORDS} keywords", operation=index, field="keywords")
+    for word in keywords:
+        _storable(word, f"Operation {index + 1} keywords")
+        if "," in word or len(word) > MAX_KEYWORD_CHARS:
             raise _invalid(
-                f"Operation {index + 1}: keywords must be a list of text or comma-separated text",
+                f"Operation {index + 1}: each keyword is one word or phrase of at most {MAX_KEYWORD_CHARS} "
+                "characters without commas",
                 operation=index,
                 field="keywords",
             )
-        try:
-            out["keywords"] = normalize_keywords(keywords) or []
-        except InvalidContent as exc:
-            raise _invalid(f"Operation {index + 1}: {exc.message}", operation=index, field="keywords") from exc
-    return out
+    try:
+        return normalize_keywords(keywords) or []
+    except InvalidContent as exc:
+        raise _invalid(f"Operation {index + 1}: {exc.message}", operation=index, field="keywords") from exc
 
 
 def split_meta(ops: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
@@ -185,25 +207,20 @@ def split_meta(ops: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], dict[st
 def meta_changes(meta: dict[str, Any] | None, row: dict) -> list[str]:
     if meta is None:
         return []
-    from src.artifacts.summaries import SUMMARY_CLEARED
-
-    cleared = row.get("summary_source") == SUMMARY_CLEARED
     current = {
         "title": row.get("title"),
-        "summary": row.get("summary") or ("" if cleared else None),
+        "summary": row.get("summary") or "",
         "keywords": list(row.get("keywords") or []),
     }
     return [name for name in META_FIELDS if name in meta and meta[name] != current[name]]
 
 
 def meta_publish(meta: dict[str, Any] | None, row: dict) -> dict[str, Any]:
-    from src.artifacts.summaries import SUMMARY_CLEARED
-
     source = row.get("summary_source")
     values: dict[str, Any] = {
         "title": None,
         "summary": row.get("summary") if source == "author" else None,
-        "summary_source": source if source in ("author", SUMMARY_CLEARED) else None,
+        "summary_source": "author" if source == "author" else None,
         "keywords": list(row.get("keywords") or []),
     }
     if meta is None:
@@ -212,7 +229,7 @@ def meta_publish(meta: dict[str, Any] | None, row: dict) -> dict[str, Any]:
         values["title"] = meta["title"]
     if "summary" in meta:
         values["summary"] = meta["summary"] or None
-        values["summary_source"] = "author" if meta["summary"] else SUMMARY_CLEARED
+        values["summary_source"] = "author" if meta["summary"] else None
     else:
         values["summary"] = row.get("summary")
         values["summary_source"] = source
@@ -728,7 +745,7 @@ class ArtifactEditor:
         _refuse_composed_only(content_ops, take)
         document, companion = self._load(source_row)
         if content_ops:
-            planned = text_edit.plan(document, companion, _replacements(content_ops))
+            planned = text_edit.plan(document, companion, _replacements(content_ops), allow_unchanged=bool(changes))
         elif changes:
             planned = Planned(document, companion, "none", True, 0)
         else:

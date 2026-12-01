@@ -2082,6 +2082,24 @@ _PART_OPS = {
 }
 
 
+def _meta_change(item: dict) -> str:
+    parts: list[str] = []
+    if "title" in item:
+        parts.append(f"title -> {_raw(item.get('title'))}")
+    if "summary" in item:
+        summary = item.get("summary")
+        parts.append("summary cleared" if summary == "" else f"summary -> {_raw(summary)}")
+    if "keywords" in item:
+        keywords = item.get("keywords")
+        if keywords in ("", []):
+            parts.append("keywords cleared")
+        elif isinstance(keywords, list):
+            parts.append(f"keywords -> {', '.join(_raw(word) for word in keywords)}")
+        else:
+            parts.append(f"keywords -> {_raw(keywords)}")
+    return "; ".join(parts) or "no title, summary or keywords given"
+
+
 def _artifact_render(ctx: _Ctx) -> None:
     url = _str(ctx.get("url"))
     if ctx.has("artifact_id"):
@@ -2132,6 +2150,11 @@ def _artifact_edit(ctx: _Ctx) -> None:
         ctx.fact("Changes", str(len(items)))
         for position, item in enumerate(items, start=1):
             kind = item.get("op")
+            if kind == "set_meta":
+                ctx.fact(f"Change {position}", _raw(_meta_change(item)))
+                if ctx.get("to") == "working_copy":
+                    ctx.refuse("title, summary and keywords change a published version, not a working copy")
+                continue
             if kind in _PART_OPS:
                 ctx.fact(f"Change {position}", _raw(_PART_OPS[kind](item)))
                 look_changes = look_changes or kind == "patch_part"

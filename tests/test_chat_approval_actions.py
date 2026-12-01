@@ -1016,3 +1016,20 @@ def test_an_added_step_shows_its_output_schema_and_nested_workflow_digest(workfl
     p = _update(_wf_definition(do=[*old["do"], nested, typed]))
     settings = " | ".join(f["value"] for f in p["facts"] if f["label"] == "Step added setting")
     assert "sha256:" + "ab" * 32 in settings and "problem" in settings
+
+
+def test_an_artifact_edit_card_shows_the_proposed_title_summary_and_keywords(readable):
+    args = {
+        "artifact_id": "x",
+        "base_version": 4,
+        "idempotency_key": "k",
+        "ops": [{"op": "set_meta", "title": "Q4 revenue review", "summary": "", "keywords": []}],
+    }
+
+    card = _preview("artifact_edit", args)
+    copy = _preview("artifact_edit", {**args, "to": "working_copy"})
+
+    change = _facts(card)["Change 1"]
+    assert "title -> Q4 revenue review" in change and "summary cleared" in change and "keywords cleared" in change
+    assert "unsupported" not in change and card["refusals"] == []
+    assert copy["refusals"] == ["title, summary and keywords change a published version, not a working copy"]

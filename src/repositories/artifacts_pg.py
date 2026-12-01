@@ -394,9 +394,9 @@ def _keywords(value: Any) -> list[str]:
 
 
 def _summary_source(summary: str | None, source: str | None) -> str | None:
-    if summary:
-        return source if source in ("author", "llm") else "author"
-    return "cleared" if source == "cleared" else None
+    if not summary:
+        return None
+    return source if source in ("author", "llm") else "author"
 
 
 def _json(value: Any) -> str | None:
@@ -1263,10 +1263,8 @@ class ArtifactsPgRepository:
             sa.text(
                 "UPDATE artifact_versions SET imported_author_name = :author, imported_created_at = :created, "
                 "imported_original_id = :original, imported_queries_key = :queries, "
-                "summary_source = CASE WHEN summary IS NULL THEN "
-                "(CASE WHEN CAST(:summary_source AS text) = 'cleared' THEN 'cleared' ELSE summary_source END) "
-                "WHEN CAST(:summary_source AS text) IN ('author', 'llm') THEN :summary_source "
-                "ELSE summary_source END "
+                "summary_source = CASE WHEN summary IS NULL THEN summary_source "
+                "ELSE coalesce(:summary_source, summary_source) END "
                 "WHERE artifact_id = :id AND number = :n"
             ),
             {
@@ -3436,7 +3434,6 @@ class ArtifactsPgRepository:
                            keywords = CASE WHEN keywords IS NULL OR jsonb_array_length(keywords) = 0
                                            THEN CAST(:keywords AS jsonb) ELSE keywords END
                      WHERE artifact_id = :pid AND number = :n AND summary IS NULL
-                       AND summary_source IS DISTINCT FROM 'cleared'
                        AND state = 'live'
                     """
                 ),
