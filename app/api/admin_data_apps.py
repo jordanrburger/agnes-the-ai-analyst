@@ -333,13 +333,12 @@ def transfer_data_app_ownership(
             except (RunnerUnavailable, RunnerError):
                 logger.warning("transfer: runner stop failed for %s (continuing)", target_row["slug"])
             data_apps_repo().set_state(target_row["id"], "stopped", stopped_note)
-        previous_owner_id = str(row["owner_user_id"])
         moved = data_apps_repo().transfer_owner(row["id"], new_id)
         app_alerts.on_owner_changed(row["id"], by_user_id=admin["id"])
         try:
             from src.data_apps import notifications_service
 
-            notifications_service.close_for_user(row, previous_owner_id, "The app changed owner")
+            notifications_service.close_after_transfer(row, new_id, "The app changed owner")
         except Exception:
             logger.warning("transfer: closing the app's notices failed for %s", slug, exc_info=True)
         try:

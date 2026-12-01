@@ -150,16 +150,20 @@ def close_all(row: Mapping[str, Any], resolution: str = APP_DELETED) -> None:
             resolve_target_notifications(kind, TARGET_TYPE, tid, resolution)
 
 
-def close_for_user(row: Mapping[str, Any], user_id: str, resolution: str) -> None:
-    from app.notifications import resolve_target_notifications
+def close_after_transfer(row: Mapping[str, Any], new_owner_id: str, resolution: str) -> None:
+    from app.auth.elevation import admin_reach
+    from app.notifications import admin_recipients, resolve_target_notifications
     from src.repositories import RequiresPostgresBackend, notifications_inbox_repo
 
     try:
         repo = notifications_inbox_repo()
     except RequiresPostgresBackend:
         return
+    keep = {str(new_owner_id)}
+    if admin_reach(str(new_owner_id)):
+        keep |= {str(admin["id"]) for admin in admin_recipients()}
     prefix = f"{row['id']}:"
     for kind in KINDS:
         for holder, tid in repo.open_target_pairs(kind, TARGET_TYPE, target_prefix=prefix):
-            if str(holder) == str(user_id):
-                resolve_target_notifications(kind, TARGET_TYPE, tid, resolution, user_id=str(user_id))
+            if str(holder) not in keep:
+                resolve_target_notifications(kind, TARGET_TYPE, tid, resolution, user_id=str(holder))
