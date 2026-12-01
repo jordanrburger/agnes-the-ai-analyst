@@ -132,6 +132,10 @@ def _run_marker(run: Run) -> str:
     return f"{RUN_MARKER_PREFIX}{run.url}"
 
 
+def _finding_marker(run: Run, fp: str) -> str:
+    return f"{_run_marker(run)} {fp}"
+
+
 def _new_issue_body(finding: Mapping[str, Any], fp: str, run: Run, regressed_from: Issue | None) -> str:
     lines: list[str] = []
     if regressed_from is not None:
@@ -140,7 +144,7 @@ def _new_issue_body(finding: Mapping[str, Any], fp: str, run: Run, regressed_fro
             "and the same test fails again.",
             "",
         ]
-    lines += [_run_line(run), "", *_finding_lines(finding), "", f"{FINGERPRINT_PREFIX}{fp}", _run_marker(run)]
+    lines += [_run_line(run), "", *_finding_lines(finding), "", f"{FINGERPRINT_PREFIX}{fp}", _finding_marker(run, fp)]
     return "\n".join(lines)
 
 
@@ -148,7 +152,7 @@ def _comment_body(findings: Sequence[Mapping[str, Any]], run: Run) -> str:
     lines = [f"Seen again: {_run_line(run)}"]
     for finding in findings:
         lines += ["", *_finding_lines(finding)]
-    lines += ["", _run_marker(run)]
+    lines += ["", *(_finding_marker(run, fingerprint(finding["key"])) for finding in findings)]
     return "\n".join(lines)
 
 
@@ -160,8 +164,8 @@ def _carries_marker(text: str, marker: str) -> bool:
     return any(line.strip() == marker for line in text.splitlines())
 
 
-def _reported_in_run(issue: Issue, run: Run) -> bool:
-    marker = _run_marker(run)
+def _reported_in_run(issue: Issue, run: Run, fp: str) -> bool:
+    marker = _finding_marker(run, fp)
     return any(_carries_marker(text, marker) for text in (issue.description, *issue.comments))
 
 
@@ -188,7 +192,7 @@ def _over_cap(creates: Sequence[tuple[Action, Mapping[str, Any]]], run: Run) -> 
                 f"- {CLASS_LABEL.get(finding['class'], finding['class'])}: `{finding['key']}`{regressed} "
                 f"{FINGERPRINT_PREFIX}{action.fingerprints[0]}"
             )
-        lines += ["", _run_marker(run)]
+        lines += ["", *(_finding_marker(run, fp) for action, _ in group for fp in action.fingerprints)]
         capped.append(
             Action(
                 kind=CREATE_OVER_CAP,
@@ -235,7 +239,7 @@ def plan(
         domain, mapped = domain_for(key)
         unmapped = [] if mapped else [key]
         matches = list(matches_by_fp.get(fp, ()))
-        reported = [issue for issue in matches if _reported_in_run(issue, run)]
+        reported = [issue for issue in matches if _reported_in_run(issue, run, fp)]
         if reported:
             actions.append(
                 Action(
@@ -641,7 +645,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         except (OSError, ValueError) as exc:
             raise UsageError(f"{args.result} is unreadable ({type(exc).__name__})") from None
         run_kind = result.get("run_kind") if isinstance(result, dict) else None
-        if run_kind not in RUN_TITLE:
+        if not isinstance(run_kind, str) or run_kind not in RUN_TITLE:
             raise UsageError(f"{args.result} has no run_kind of {' or '.join(sorted(RUN_TITLE))}")
     except UsageError as exc:
         print(f"::error::linear_report: {exc}")

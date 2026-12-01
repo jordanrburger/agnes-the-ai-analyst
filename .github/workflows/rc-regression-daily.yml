@@ -41,14 +41,23 @@ jobs:
         run: |
           set -euo pipefail
           if [ -z "${RC_DAILY_HOLD}" ]; then
-            echo "::error::the repository variable RC_DAILY_HOLD is not set; set it to none, or to a reason while a release uses qa-baseline"
+            echo "::error::the repository variable RC_DAILY_HOLD is not set; set it to none, or to the UTC time a release hold ends (YYYY-MM-DDTHH:MM:SSZ)"
             exit 1
           fi
           if [ "${RC_DAILY_HOLD}" = "none" ]; then
             echo "run=true" >> "${GITHUB_OUTPUT}"
-          else
+            exit 0
+          fi
+          if [[ ! "${RC_DAILY_HOLD}" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || ! until="$(date -u -d "${RC_DAILY_HOLD}" +%s)"; then
+            echo "::error::RC_DAILY_HOLD is '${RC_DAILY_HOLD}', neither none nor a UTC time YYYY-MM-DDTHH:MM:SSZ"
+            exit 1
+          fi
+          if [ "$(date -u +%s)" -lt "${until}" ]; then
             echo "run=false" >> "${GITHUB_OUTPUT}"
-            echo "Skipped: RC_DAILY_HOLD is '${RC_DAILY_HOLD}'" >> "${GITHUB_STEP_SUMMARY}"
+            echo "Skipped: a release holds the daily regression until ${RC_DAILY_HOLD} (RC_DAILY_HOLD)" >> "${GITHUB_STEP_SUMMARY}"
+          else
+            echo "run=true" >> "${GITHUB_OUTPUT}"
+            echo "The release hold ended at ${RC_DAILY_HOLD}; running" >> "${GITHUB_STEP_SUMMARY}"
           fi
 
       - name: Check out the workflow's scripts
@@ -93,9 +102,9 @@ jobs:
           TAG: ${{ steps.build.outputs.tag }}
         run: |
           set -euo pipefail
-          last="$(gh run list --workflow "${RC_REGRESSION_WORKFLOW}" --event workflow_dispatch --branch "${GITHUB_REF_NAME}" --limit "${RC_RECENT_RUNS}" \
-            --json displayTitle,conclusion \
-            --jq '[.[] | select((.displayTitle | endswith(" on daily")) and .conclusion == "success") | .displayTitle][0] // ""')"
+          last="$(gh run list --workflow "${RC_REGRESSION_WORKFLOW}" --event workflow_dispatch --branch "${GITHUB_REF_NAME}" --status success \
+            --limit "${RC_RECENT_RUNS}" --json displayTitle \
+            --jq '[.[] | select(.displayTitle | endswith(" on daily")) | .displayTitle][0] // ""')"
           last_tag="$(sed -n 's/^Release regression \(.*\) on daily$/\1/p' <<< "${last}")"
           if [ "${last_tag}" = "${TAG}" ]; then
             echo "run=false" >> "${GITHUB_OUTPUT}"

@@ -1433,19 +1433,26 @@ candidate and "Daily regression" for the daily build.
   `on <target>`.
 - **Daily dispatch.** `rc-regression-daily.yml` runs when a `Promote :daily`
   run (`promote-daily.yml`) completes with success (a failed or cancelled
-  promotion dispatches nothing), and on `workflow_dispatch`; both run on
-  `main` and dispatch `rc-regression.yml` on the same ref. It first reads the
-  repository variable `RC_DAILY_HOLD`: empty fails the run with an error
-  naming it, `none` lets it proceed, and any other value skips it
-  ("Skipped: RC_DAILY_HOLD is '<value>'" in the step summary, exit green). The
-  release operator sets it to a reason (for example the release tag) when
-  dispatching the release regression and keeps it through exploratory QA and
-  cleanup, because those use qa-baseline outside GitHub's concurrency group,
-  and sets it back to `none` once the release is closed. Next it reads the
+  promotion dispatches nothing), and on `workflow_dispatch`. The promotion
+  trigger runs on the default branch; a manual dispatch runs on the ref you
+  select. Either dispatches `rc-regression.yml` on its own ref. It first
+  reads the repository variable `RC_DAILY_HOLD`: empty or malformed fails the
+  run with an error naming it, `none` lets it proceed, and a UTC time
+  `YYYY-MM-DDTHH:MM:SSZ` holds the daily regression until then (skipped, exit
+  green, the end of the hold in the step summary; a time in the past lets it
+  proceed). A release holds it because the release regression, exploratory
+  QA and cleanup use qa-baseline, and QA and cleanup do so outside GitHub's
+  concurrency group. The hold expires by itself, so an abandoned release,
+  a hotfix or a trial never leaves the daily regression off; a release that
+  needs longer sets a later time, and two overlapping releases keep the later
+  of their two times. Before claiming qa-baseline, after setting the hold,
+  cancel any `rc-regression-daily.yml` run that is still in progress: it read
+  the variable when it started. Next it reads the
   build behind `ghcr.io/<repo>:daily`: its digest, and the build tag and
   commit baked into the image (`AGNES_BUILD_TAG`, `AGNES_COMMIT_SHA`). It
   skips, saying so in its step summary and exiting green, when the newest
-  successful `rc-regression.yml` run on the same ref that was dispatched for
+  successful `rc-regression.yml` run on the same ref (among the last
+  `RC_RECENT_RUNS` successful dispatches) that was dispatched for
   the daily target (run name ending in ` on daily`) already ran that build tag
   (nothing new reached `:daily`), or when a `rc-regression.yml` run is queued
   or running, because a queued daily run would replace a queued release run.
@@ -1582,11 +1589,15 @@ candidate and "Daily regression" for the daily build.
   counts). Once the new issues of a run would exceed `RC_LINEAR_MAX_NEW`,
   every new finding of that run goes instead into one summary issue per
   `domain:*` label, which lists each finding with its fingerprint. Every
-  issue, comment and parent it writes carries a line `rc-run: <run url>`; a
-  finding whose matched issue (open or closed) already has that exact line in
+  issue and comment it writes carries a line `rc-run: <run url> <fingerprint>`
+  for each finding it covers (the parent carries `rc-run: <run url>`); a
+  finding whose matched issue (open or closed) already has its exact line in
   its description or a comment is counted as already reported, so re-running
   the same GitHub run neither comments twice nor re-creates an issue it
-  created that was closed since. The repository variable `RC_LINEAR_REPORT_MODE` picks the
+  created that was closed since, and a shared summary issue does not hide a
+  finding the earlier attempt did not report. Limits: the lookup reads the
+  first 50 matching issues and their first 100 comments, and a relation to a
+  closed predecessor that failed to be written is not repaired on a re-run. The repository variable `RC_LINEAR_REPORT_MODE` picks the
   mode: `off` (the summary says "Linear report off"), `dry-run` (reads Linear,
   writes nothing, shows the plan) or `on`; an empty or other value fails the
   step. The plan (actions, keys, fingerprints, titles, labels and issue identifiers and URLs, no Linear text) is kept as `linear-plan.json` in the semaphore artifact, the
@@ -1607,10 +1618,13 @@ Dispatch by hand only when the release skill is not driving the release:
 gh workflow run rc-regression.yml --ref main -f candidate_tag=<tag> -f candidate_digest=<sha256:...> -f candidate_commit=<40 hex>
 ```
 
-Run the daily regression now (it applies the same hold and skip rules as the automatic trigger):
+Run the daily regression now (it applies the same hold and skip rules as the automatic trigger). Set a release hold, and clear it early:
 
 ```bash
 gh workflow run rc-regression-daily.yml --ref main
+gh variable set RC_DAILY_HOLD --body "$(date -u -d '+3 days' +%Y-%m-%dT%H:%M:%SZ)"
+gh run list --workflow rc-regression-daily.yml --status in_progress --json databaseId --jq '.[].databaseId' | xargs -r -n1 gh run cancel
+gh variable set RC_DAILY_HOLD --body none
 ```
 
 #### Adding a test to the suite

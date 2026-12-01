@@ -68,15 +68,20 @@ def test_fingerprint_is_the_short_sha256_of_the_key_only():
         (_finding(), [_issue("TEAG-1")], [("comment", "TEAG-1", None, [])]),
         (
             _finding(),
-            [_issue("TEAG-1", comments=[f"seen\nrc-run: {RUN.url}"])],
+            [_issue("TEAG-1", comments=[f"seen\nrc-run: {RUN.url} {FP}"])],
             [("already_reported", "TEAG-1", None, [])],
         ),
         (
             _finding(),
-            [_issue("TEAG-1", closed=True, description=f"rc-run: {RUN.url}")],
+            [_issue("TEAG-1", closed=True, description=f"rc-run: {RUN.url} {FP}")],
             [("already_reported", "TEAG-1", None, [])],
         ),
-        (_finding(), [_issue("TEAG-1", comments=[f"rc-run: {RUN.url}0"])], [("comment", "TEAG-1", None, [])]),
+        (_finding(), [_issue("TEAG-1", comments=[f"rc-run: {RUN.url}0 {FP}"])], [("comment", "TEAG-1", None, [])]),
+        (
+            _finding(),
+            [_issue("TEAG-1", comments=[f"rc-run: {RUN.url} {lr.fingerprint('other')}"])],
+            [("comment", "TEAG-1", None, [])],
+        ),
         (
             _finding(),
             [_issue("TEAG-1", closed=True), _issue("TEAG-2", closed=True, created_at="2026-11-20")],
@@ -91,6 +96,7 @@ def test_fingerprint_is_the_short_sha256_of_the_key_only():
         "open-already-reported",
         "closed-already-reported",
         "other-run-marker",
+        "same-run-other-fingerprint",
         "closed-new-related",
         "new",
         "flaky",
@@ -111,7 +117,7 @@ def test_plan_decides_per_finding(finding, matches, expected):
     assert got == expected
     for action in actions:
         if action.kind in ("create", "comment"):
-            assert f"rc-run: {RUN.url}" in action.body.splitlines()
+            assert f"rc-run: {RUN.url} {FP}" in action.body.splitlines()
             assert f"Daily regression run {RUN.url}" in action.body
         if action.kind == "create":
             assert f"rc-fingerprint: {FP}" in action.body
