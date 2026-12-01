@@ -175,7 +175,10 @@ def get_data_status(
 def get_live_data_status(
     request: Request,
     version: int | None = Query(
-        default=None, ge=1, le=1_000_000_000, description="The version to report on; omit for the current one."
+        default=None,
+        ge=1,
+        le=1_000_000_000,
+        description="The version to report on; omit for the version whose live data readers get.",
     ),
     ctx: Any = Depends(_require_read),
     live: Any = Depends(_live),
@@ -189,6 +192,9 @@ def get_live_data_status(
     not_observable_to_this_credential``. ``scope`` is ``shared``,
     ``personal`` or ``none``; ``reason`` tells ``never_run`` from
     ``not_observable_to_this_credential``, ``held`` and ``no_live_data``.
+    Live data belongs to one version, ``served_version`` (the default); any
+    other version answers ``scope: none`` with ``reason:
+    version_not_current`` (or ``held``) instead of that version's numbers.
     Each query carries ``state``, ``row_count``, ``refreshed_at``,
     ``stale_seconds``, ``result_duration_ms`` (the run behind the result
     shown), ``last_attempt_duration_ms`` and ``last_attempt_status``. A
@@ -199,7 +205,7 @@ def get_live_data_status(
 
     user, pub, level = ctx
     _under_limit(STATUS_RATE_LIMIT, "artifact-live-data-status", human_id(user), str(pub["id"]))
-    number = version if version is not None else _seen_head(pub, level)
+    number = version if version is not None else _served_head(pub)
     if number is None:
         raise HTTPException(status_code=404, detail={"error": "version_not_found", "number": None})
     _live_version(pub, number)
@@ -249,6 +255,13 @@ def _roster_gate(request: Request, user: Any, pub: dict, version: int, page: str
     if not presence.switch_on() or not presence.artifact_open(pub) or not presence.version_live(pub, version, page):
         return None
     return person, presence.visibility_of(person)
+
+
+def _served_head(pub: dict) -> int | None:
+    from src.artifacts.code_review import reader_view
+
+    head = reader_view(pub).get("head_version")
+    return int(head) if head is not None else None
 
 
 def _seen_head(pub: dict, level: str) -> int | None:

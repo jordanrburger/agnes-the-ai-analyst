@@ -537,10 +537,11 @@ def _refresh_entry(run: Run, query: Any, timing: str | None = None) -> dict:
         if lines is None and run.watch is not None and not run.watch.proceed():
             return entry
         if run.watch is not None and not run.watch.holds():
-            return run.failed(
+            refused = run.failed(
                 Failure(CHANGED, "access_changed", "your access changed while these numbers were fetched"),
                 Bound("", ""),
             )
+            return {**refused, **query_timing.failed_attempt(entry)}
         committed = _commit(run, query, key, entry, lines)
         if (
             timing is not None

@@ -19054,7 +19054,7 @@ def register_foundation_tools(
 
         Args:
             artifact_id: The artifact's id, share id, or reader link.
-            version:     A version number; omit for the current version.
+            version:     A version number; omit for the version whose live data readers get.
 
         Returns ``{"mode", "version", "reader", "scope", "reason",
         "queries": [{"name", "state", "row_count", "refreshed_at",
@@ -19066,7 +19066,9 @@ def register_foundation_tools(
         ``none``; ``reason`` is ``never_run`` (nothing attempted yet),
         ``not_observable_to_this_credential`` (per-reader results belong to
         the person in their own browser session, not to a token or an
-        agent), ``held`` or ``no_live_data``. ``state`` is ``ready``,
+        agent), ``held``, ``no_live_data`` or ``version_not_current`` (live
+        data belongs to ``served_version``, not the version asked for).
+        ``state`` is ``ready``,
         ``withheld``, ``failed``, ``refused`` or ``not_run``.
         ``result_duration_ms`` is how long the run behind the result shown
         took; ``last_attempt_duration_ms`` and ``last_attempt_status`` describe

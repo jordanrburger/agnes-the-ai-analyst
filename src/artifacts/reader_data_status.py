@@ -29,6 +29,7 @@ REASON_NO_LIVE_DATA = "no_live_data"
 REASON_HELD = "held"
 REASON_NOT_OBSERVABLE = "not_observable_to_this_credential"
 REASON_NEVER_RUN = "never_run"
+REASON_VERSION_NOT_CURRENT = "version_not_current"
 
 FRAME_CONNECTED = "connected"
 FRAME_DISCONNECTED = "disconnected"
@@ -258,9 +259,30 @@ def scope_of(out: dict[str, Any], caller: Caller) -> tuple[str, str | None]:
 
 
 def agent_status_for(live: Any, artifact: dict, version: int, caller: Caller, *, reader: Any) -> dict[str, Any]:
+    from src.artifacts.code_review import reader_view
+
+    reader_pub = reader_view(artifact)
+    mode = reader_pub.get("data_mode") or "none"
+    served = reader_pub.get("head_version")
+    if mode != "none" and served is not None and int(served) != int(version):
+        from src.artifacts.audience import require_audience
+
+        require_audience(reader_pub, reader=reader)
+        hold = _hold(reader_pub, version)
+        return {
+            "mode": mode,
+            "version": version,
+            "reader": caller.kind,
+            "held": {"state": hold["state"], "message": hold["message"]} if hold else None,
+            "queries": [],
+            "scope": SCOPE_NONE,
+            "reason": REASON_HELD if hold else REASON_VERSION_NOT_CURRENT,
+            "served_version": int(served),
+        }
     out = status_for(live, artifact, version, caller, reader=reader, with_queries=True)
     out.setdefault("queries", [])
     out["scope"], out["reason"] = scope_of(out, caller)
+    out["served_version"] = int(served) if served is not None else None
     return out
 
 

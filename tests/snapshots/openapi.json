@@ -23661,7 +23661,8 @@
                   "no_live_data",
                   "held",
                   "not_observable_to_this_credential",
-                  "never_run"
+                  "never_run",
+                  "version_not_current"
                 ],
                 "type": "string"
               },
@@ -23669,7 +23670,7 @@
                 "type": "null"
               }
             ],
-            "description": "Why there is nothing to report: no_live_data (data mode none), held (the version's security check), not_observable_to_this_credential (per-reader results belong to the person in their own browser session), never_run (no query was attempted yet).",
+            "description": "Why there is nothing to report: no_live_data (data mode none), held (the version's security check), not_observable_to_this_credential (per-reader results belong to the person in their own browser session), never_run (no query was attempted yet), version_not_current (live data belongs to served_version, not the version asked for).",
             "title": "Reason"
           },
           "refresh": {
@@ -23721,6 +23722,18 @@
             ],
             "title": "Scope",
             "type": "string"
+          },
+          "served_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The version whose live data readers get and this answer describes.",
+            "title": "Served Version"
           },
           "stale": {
             "default": false,
@@ -249459,7 +249472,7 @@
     },
     "/api/artifacts/{artifact_id}/live-data-status": {
       "get": {
-        "description": "Live-data state of one version for the caller, with each query's state and timing: for scripts and agents.\n\nThe same service and the same authority rule as the viewer's\n``data-status``: per-reader (``viewer`` mode) results only for a person\nin their own browser session; a personal access token, an agent or\nview-as gets the shared state, or ``scope: none`` with ``reason:\nnot_observable_to_this_credential``. ``scope`` is ``shared``,\n``personal`` or ``none``; ``reason`` tells ``never_run`` from\n``not_observable_to_this_credential``, ``held`` and ``no_live_data``.\nEach query carries ``state``, ``row_count``, ``refreshed_at``,\n``stale_seconds``, ``result_duration_ms`` (the run behind the result\nshown), ``last_attempt_duration_ms`` and ``last_attempt_status``. A\nstatus read never runs a query. Never rows, SQL or error text. Behind the\n``artifacts`` switch only.",
+        "description": "Live-data state of one version for the caller, with each query's state and timing: for scripts and agents.\n\nThe same service and the same authority rule as the viewer's\n``data-status``: per-reader (``viewer`` mode) results only for a person\nin their own browser session; a personal access token, an agent or\nview-as gets the shared state, or ``scope: none`` with ``reason:\nnot_observable_to_this_credential``. ``scope`` is ``shared``,\n``personal`` or ``none``; ``reason`` tells ``never_run`` from\n``not_observable_to_this_credential``, ``held`` and ``no_live_data``.\nLive data belongs to one version, ``served_version`` (the default); any\nother version answers ``scope: none`` with ``reason:\nversion_not_current`` (or ``held``) instead of that version's numbers.\nEach query carries ``state``, ``row_count``, ``refreshed_at``,\n``stale_seconds``, ``result_duration_ms`` (the run behind the result\nshown), ``last_attempt_duration_ms`` and ``last_attempt_status``. A\nstatus read never runs a query. Never rows, SQL or error text. Behind the\n``artifacts`` switch only.",
         "operationId": "get_live_data_status_api_artifacts__artifact_id__live_data_status_get",
         "parameters": [
           {
@@ -249472,7 +249485,7 @@
             }
           },
           {
-            "description": "The version to report on; omit for the current one.",
+            "description": "The version to report on; omit for the version whose live data readers get.",
             "in": "query",
             "name": "version",
             "required": false,
@@ -249487,7 +249500,7 @@
                   "type": "null"
                 }
               ],
-              "description": "The version to report on; omit for the current one.",
+              "description": "The version to report on; omit for the version whose live data readers get.",
               "title": "Version"
             }
           },

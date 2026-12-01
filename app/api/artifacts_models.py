@@ -1003,13 +1003,19 @@ class ArtifactLiveDataStatus(_ArtifactDataStatusFields):
             "this credential may observe."
         )
     )
-    reason: Literal["no_live_data", "held", "not_observable_to_this_credential", "never_run"] | None = Field(
+    reason: (
+        Literal["no_live_data", "held", "not_observable_to_this_credential", "never_run", "version_not_current"] | None
+    ) = Field(
         default=None,
         description=(
             "Why there is nothing to report: no_live_data (data mode none), held (the version's security check), "
             "not_observable_to_this_credential (per-reader results belong to the person in their own browser "
-            "session), never_run (no query was attempted yet)."
+            "session), never_run (no query was attempted yet), version_not_current (live data belongs to "
+            "served_version, not the version asked for)."
         ),
+    )
+    served_version: int | None = Field(
+        default=None, description="The version whose live data readers get and this answer describes."
     )
     queries: list[ArtifactLiveDataQueryStatus] = []
 

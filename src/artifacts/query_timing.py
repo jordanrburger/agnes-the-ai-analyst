@@ -40,7 +40,10 @@ def succeeded(entry: dict, attempt: str | None) -> bool:
 
 
 def stamped(entry: dict, started: float, attempt: str | None) -> dict:
-    took = elapsed_ms(started)
+    return stamped_ms(entry, elapsed_ms(started), attempt)
+
+
+def stamped_ms(entry: dict, took: int, attempt: str | None) -> dict:
     if succeeded(entry, attempt):
         return {
             **entry,

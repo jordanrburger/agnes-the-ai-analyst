@@ -491,12 +491,30 @@ def test_r9_a_token_reads_the_shared_state_and_never_run_differs_from_not_observ
     _sql("UPDATE artifacts SET data_mode = 'shared' WHERE id = :id", id=artifact["id"])
     monkeypatch.setattr("src.artifacts.audience.require_audience", lambda *a, **k: None)
 
-    response = _live_status(world, artifact, headers=_pat(BOB), version=1)
+    response = _live_status(world, artifact, headers=_pat(BOB), version=2)
     assert response.status_code == 200, response.text
     body = response.json()
     assert _scope(body) == ("shared", "never_run")
     assert [q["state"] for q in body["queries"]] == ["not_run", "not_run"]
     assert world.live.calls[-1][1] is None
+
+
+def test_a_version_whose_data_is_not_served_is_never_labelled_with_the_served_numbers(world, monkeypatch):
+    artifact = _artifact(world)
+    _sql("UPDATE artifacts SET data_mode = 'shared' WHERE id = :id", id=artifact["id"])
+    monkeypatch.setattr("src.artifacts.audience.require_audience", lambda *a, **k: None)
+    pat = _pat(BOB)
+    calls = len(world.live.calls)
+
+    old = _live_status(world, artifact, headers=pat, version=1)
+    assert old.status_code == 200, old.text
+    body = old.json()
+    assert _scope(body) == ("none", "version_not_current")
+    assert (body["version"], body["served_version"], body["queries"]) == (1, 2, [])
+    assert len(world.live.calls) == calls
+
+    current = _live_status(world, artifact, headers=pat).json()
+    assert (current["version"], current["served_version"], current["scope"]) == (2, 2, "shared")
 
 
 def test_r13_agent_data_status_is_gone_with_artifacts_off(world, monkeypatch):

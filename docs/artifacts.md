@@ -5851,6 +5851,9 @@ link**; the created thread and reply carry `url`. A link grants no access.
   `scope` (`shared`, `personal`, `none`) and a `reason` that tells
   `never_run` from `not_observable_to_this_credential` (a personal access
   token or an agent on a per-reader artifact), `held` and `no_live_data`.
+  Live data belongs to one version, `served_version` (the default); asking for
+  another answers `scope: none` with `version_not_current` (or `held`) rather
+  than labelling that version's numbers as another's.
   With `artifacts` off it answers 404. Each query carries two timings, on a
   monotonic clock: `result_duration_ms`, the run that produced the result
   shown, and `last_attempt_duration_ms` with `last_attempt_status`, the latest
@@ -5859,7 +5862,13 @@ link**; the created thread and reply carry `url`. A link grants no access.
   (`artifact_data_snapshots`, migration `0706`); per-reader mode keeps them
   in the cached result entries it already writes, for plain SQL, certified
   queries with MCP inputs and queries over fetches (a fetch-derived query
-  reports its whole run: the fetches and its SQL). A filtered or
+  reports the shared fetch time plus its own SQL, measured per query in the
+  SQL child; without that measurement, the whole run). Every replacement after
+  execution (a re-check, an access change, a late commit, a full cache) keeps
+  the measured attempt and marks it `failed`. A result shown is `succeeded`
+  even when its fetches were incomplete (`complete: false` says so); a query a
+  stopped or progressive run never computed keeps its earlier entry and
+  timing, and one the run stopped before computing is `failed`. A filtered or
   parameterized run carries its own. A result computed before this has
   `null`, never `0`; a cached result keeps its original duration, and
   `stale_seconds` gives its age. `artifact_data`, `artifact_query` and the

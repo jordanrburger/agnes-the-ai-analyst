@@ -31803,12 +31803,13 @@ export interface components {
             queries: components["schemas"]["ArtifactLiveDataQueryStatus"][];
             reader: "self" | "view_as" | "non_interactive";
             readers_note?: string | null;
-            reason?: ("no_live_data" | "held" | "not_observable_to_this_credential" | "never_run") | null;
+            reason?: ("no_live_data" | "held" | "not_observable_to_this_credential" | "never_run" | "version_not_current") | null;
             refresh?: components["schemas"]["ArtifactDataRefreshState"] | null;
             refresh_min_interval_s?: number | null;
             refreshed_at?: string | null;
             refusals: components["schemas"]["ArtifactDataRefusal"][];
             scope: "shared" | "personal" | "none";
+            served_version?: number | null;
             stale: boolean;
             stale_seconds?: number | null;
             truncated: boolean;
