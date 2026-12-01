@@ -736,6 +736,14 @@ def _lock_conflict_request(conn: Connection, proposal_id: str) -> None:
     decision_requests_repo().lock_memory_conflict(conn, proposal_id)
 
 
+def lock_for_decision(conn: Connection, proposal_id: str) -> dict[str, Any] | None:
+    _lock_conflict_request(conn, proposal_id)
+    proposal = improvement_proposals_repo().lock(proposal_id, conn=conn)
+    if proposal is not None and proposal.get("target_id"):
+        memory_items_repo().lock_items(_locked_items(proposal, proposal.get("payload") or {}), conn=conn)
+    return proposal
+
+
 def _close_conflict_request(
     conn: Connection,
     proposal_id: str,

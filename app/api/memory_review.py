@@ -2827,8 +2827,9 @@ def run_memory_autopilot(body: MemoryAutopilotRunIn, _admin: dict = Depends(requ
     a proposal naming an agreed metric or glossary term, or one that widens an item is held for people instead
     (a conflict also gets its decision request), except a conflict settled by agreement: when more people
     independently back one newer version than the stored item and every other version, and no person has settled
-    that item, the version is applied and the other conflicts on the item are rejected, counted under `approved` and
-    `rejected`. `remaining` counts the open proposals this run did not reach.
+    that item, the version is applied and the other conflicts on the item are rejected; only the proposal the run
+    reached is counted, under `approved` or `rejected`. A run makes at most `limit` such agreement model calls.
+    `remaining` counts the open proposals this run did not reach.
     Before judging, an open source gap that carries `resolve_conflict` is turned into a memory contradiction, or
     merged into the open contradiction about the same stored item; `repaired` lists both.
     With `rejected: true` it instead reopens up to `limit` proposals Agnes rejected and judges them again.

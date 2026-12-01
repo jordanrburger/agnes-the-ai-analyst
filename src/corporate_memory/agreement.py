@@ -121,12 +121,19 @@ def _voices(rows: list[dict]) -> set[tuple[str, str]]:
     return {(str(r.get("user_id") or ""), str(r.get("proposal_id") or "")) for r in rows if r.get("user_id")}
 
 
-def _said(proposals: list[dict]) -> list[Said]:
+@dataclass(frozen=True)
+class Heard:
+    said: list[Said]
+    voices: set[tuple[str, str]]
+    evidence_ids: list[str]
+
+
+def _heard(proposals: list[dict]) -> Heard:
     from src.corporate_memory.autopilot import AUTOPILOT_ACTOR
 
     by_id = {str(p["id"]): p for p in proposals}
     live = _evidence(list(by_id))
-    voices = _voices(live)
+    voices = {(user, pid) for user, pid in _voices(live) if user != AUTOPILOT_ACTOR}
     found: dict[tuple[str, str], Said] = {}
     for row in live:
         user = str(row.get("user_id") or "")
@@ -145,7 +152,7 @@ def _said(proposals: list[dict]) -> list[Said]:
             if (user, proposal_id) not in voices or user == AUTOPILOT_ACTOR:
                 continue
             found.setdefault((user, _norm(version["statement"])), Said(user, str(version["statement"]), proposal_id))
-    return list(found.values())
+    return Heard(list(found.values()), voices, sorted(str(r["id"]) for r in live if r.get("id")))
 
 
 def _backers_of(proposal: dict | None) -> list[tuple[str, str]] | None:
@@ -223,10 +230,13 @@ def group(
 
 
 def versions_of(
-    item: dict, proposals: list[dict], said: list[Said], model: Callable[[], Any]
+    item: dict, proposals: list[dict], heard: Heard, model: Callable[[], Any]
 ) -> tuple[set[str], list[Version]] | None:
+    said = heard.said
     people = {s.user_id for s in said}
     pairs: dict[str, set[tuple[str, str]]] = {}
+    for user, proposal_id in heard.voices:
+        pairs.setdefault(user, set()).add((user, proposal_id))
     for s in said:
         pairs.setdefault(s.user_id, set()).add((s.user_id, s.proposal_id))
     proposed = _proposed(proposals)
@@ -313,10 +323,11 @@ def _choice(chosen: Version, proposals: list[dict], screen: Screen | None) -> tu
     return None, retry
 
 
-def _fingerprint(item: dict, said: list[Said], proposed: dict[str, str], stored: set[str]) -> str:
+def _fingerprint(item: dict, heard: Heard, proposed: dict[str, str], stored: set[str]) -> str:
     data = [
         int(item.get("revision") or 0),
-        sorted([s.user_id, _norm(s.statement), s.proposal_id] for s in said),
+        sorted([s.user_id, _norm(s.statement), s.proposal_id] for s in heard.said),
+        heard.evidence_ids,
         sorted([pid, _norm(text)] for pid, text in proposed.items()),
         sorted(stored),
     ]
@@ -328,10 +339,12 @@ def _commit_winner(item: dict, proposal: dict, agreement: dict, note: str) -> di
     from src.corporate_memory.review import decide
     from src.repositories import improvement_proposals_repo, memory_items_repo
 
+    from src.corporate_memory.review import lock_for_decision
+
     items = memory_items_repo()
     item_id = str(item["id"])
     with items.transaction() as conn:
-        items.lock_items([item_id], conn=conn)
+        lock_for_decision(conn, str(proposal["id"]))
         now = items.get(item_id, conn=conn, reader=_reader()) or {}
         if now.get("status") != "active" or int(now.get("revision") or 0) != int(item.get("revision") or 0):
             raise _Stale("the stored fact changed while the versions were counted")
@@ -418,19 +431,20 @@ def settle_by_agreement(
     if item is None or item.get("status") != "active" or people_settled(item_id):
         return None
     proposals = _conflicts_on(item_id)
-    said = _said(proposals)
+    heard = _heard(proposals)
+    said = heard.said
     speakers = {s.user_id for s in said}
     stored = _stored_people(item_id, str(item.get("statement") or "")) - speakers
     if len(speakers) < MIN_PEOPLE or len(speakers) <= len(stored):
         return None
-    checked = _fingerprint(item, said, _proposed(proposals), stored)
+    checked = _fingerprint(item, heard, _proposed(proposals), stored)
     if any((p.get("payload") or {}).get(CHECKED_KEY) == checked for p in proposals):
         return None
     if model is None:
         from src.corporate_memory.llm_client import build_memory_extractor
 
         model = build_memory_extractor
-    found = versions_of(item, proposals, said, model)
+    found = versions_of(item, proposals, heard, model)
     if found is None:
         return None
     backing, versions = found

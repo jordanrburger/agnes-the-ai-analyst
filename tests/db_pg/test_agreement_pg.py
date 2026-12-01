@@ -39,13 +39,18 @@ def store(pg_engine_with_schema, monkeypatch, tmp_path):
 
 
 class Grouping:
-    def __init__(self, versions, during=None):
+    def __init__(self, versions, during=None, screen=None):
         self.versions = versions
         self.during = during
+        self.screen = screen
         self.calls = 0
+        self.screened: list[str] = []
 
     def extract_json(self, prompt, max_tokens, json_schema, schema_name, system=None, *, timeout_s=None):
         self.calls += 1
+        if schema_name != "memory_agreement_versions":
+            self.screened.append(prompt)
+            return self.screen
         if self.during is not None:
             self.during()
         return {"versions": self.versions}
@@ -62,7 +67,7 @@ def _said(user, statement, thread):
     }
 
 
-def _conflict(proposals, statement, *evidence, other_versions=()):
+def _conflict(proposals, statement, *evidence, other_versions=(), screened=None):
     from src.corporate_memory.agreement import SCREENED_STATEMENT_KEY
 
     return proposals.create(
@@ -75,7 +80,7 @@ def _conflict(proposals, statement, *evidence, other_versions=()):
             "scope": "all",
             "domain_ids": [],
             "conflict_item_ids": [],
-            SCREENED_STATEMENT_KEY: statement,
+            SCREENED_STATEMENT_KEY: statement if screened is None else screened,
             "other_versions": list(other_versions),
         },
         evidence=list(evidence),
@@ -105,8 +110,11 @@ def test_the_version_more_people_said_is_applied_and_only_its_backers_stand_behi
 
     proposals, items = store
     thirty, ninety, versions = _two_versions(proposals)
+    again = _conflict(proposals, THIRTY, _said("u_a", "Refunds within 30 days, not 14.", "t_a2"))
+    versions[0]["proposals"].append(again["id"])
     outcome = settle_by_agreement("mem_refunds", model=lambda: Grouping(versions))
-    assert outcome is not None and outcome.applied == thirty["id"] and outcome.closed == (ninety["id"],)
+    assert outcome is not None and outcome.applied == thirty["id"]
+    assert outcome.closed == (ninety["id"], again["id"])
     assert outcome.people == 3 and outcome.stored == 1
     item = items.get("mem_refunds", reader=MemoryReader.organisation())
     assert item["statement"] == THIRTY and item["revision"] == 2
@@ -114,8 +122,11 @@ def test_the_version_more_people_said_is_applied_and_only_its_backers_stand_behi
     applied = proposals.get(thirty["id"], reader=org)
     lost = proposals.get(ninety["id"], reader=org)
     assert applied["status"] == "applied" and applied["decided_by"] == "agnes-autopilot"
-    assert sorted(user for user, _ in applied["payload"][AGREEMENT_KEY]["backers"]) == ["u_a", "u_b", "u_e"]
+    backers = {tuple(pair) for pair in applied["payload"][AGREEMENT_KEY]["backers"]}
+    assert backers == {("u_a", thirty["id"]), ("u_a", again["id"]), ("u_b", thirty["id"]), ("u_e", thirty["id"])}
     assert lost["status"] == "rejected" and lost["payload"][AGREEMENT_KEY]["lost_to"] == thirty["id"]
+    assert _stored_people("mem_refunds", THIRTY) == {"u_a", "u_b", "u_e"}
+    proposals.withdraw_evidence_rows(source="chat", thread_id="t_a")
     assert _stored_people("mem_refunds", THIRTY) == {"u_a", "u_b", "u_e"}
 
 
@@ -169,3 +180,30 @@ def test_an_unchanged_tie_is_not_grouped_again(store):
     assert settle_by_agreement("mem_refunds", model=lambda: grouping) is None
     assert settle_by_agreement("mem_refunds", model=lambda: grouping) is None
     assert grouping.calls == 1
+
+
+def test_an_edited_winning_draft_is_screened_again_through_the_autopilot(store):
+    from src.corporate_memory.agreement import SCREENED_STATEMENT_KEY
+    from src.corporate_memory.autopilot import Judging, _settle_by_agreement
+
+    proposals, items = store
+    edited = "Refunds are accepted within 30 days of delivery."
+    thirty = _conflict(
+        proposals,
+        edited,
+        _said("u_a", THIRTY, "t_a"),
+        _said("u_b", THIRTY, "t_b"),
+        screened=THIRTY,
+    )
+    versions = [{"statement": THIRTY, "people": ["u_a", "u_b"], "proposals": [thirty["id"]], "stored": False}]
+    refusing = Grouping(versions, screen={"approve": False, "reason": "delivery is not in anyone's words"})
+    assert _settle_by_agreement("mem_refunds", Judging(extractor=refusing)) is None
+    assert len(refusing.screened) == 1 and edited in refusing.screened[0]
+    assert items.get("mem_refunds", reader=MemoryReader.organisation())["statement"] == STORED
+    approving = Grouping(versions, screen={"approve": True, "reason": "both people said 30 days"})
+    proposals.add_evidence(thirty["id"], [_said("u_a", THIRTY, "t_a3")])
+    outcome = _settle_by_agreement("mem_refunds", Judging(extractor=approving))
+    assert outcome is not None and outcome.applied == thirty["id"]
+    assert items.get("mem_refunds", reader=MemoryReader.organisation())["statement"] == edited
+    payload = proposals.get(thirty["id"], reader=MemoryReader.organisation())["payload"]
+    assert payload[SCREENED_STATEMENT_KEY] == edited

@@ -107,6 +107,7 @@ class Judging:
     results: list[Settled] = field(default_factory=list)
     answered: int = 0
     agreement_calls: int = 0
+    agreement_budget: int = SWEEP_LIMIT
 
     def model(self):
         if self.extractor is None:
@@ -343,7 +344,7 @@ def _sweep_questions(judging: Judging, deadline: float | None = None) -> int:
 def _settle_by_agreement(item_id: str, judging: Judging):
     from src.corporate_memory.agreement import settle_by_agreement
 
-    if not item_id:
+    if not item_id or judging.agreement_calls >= judging.agreement_budget:
         return None
 
     def model():
@@ -474,7 +475,7 @@ def sweep(*, limit: int = SWEEP_LIMIT, deadline: float | None = None, extractor=
 
     if not autopilot_on():
         return {"status": "skipped", "reason": "brain_autopilot off"}
-    judging = Judging(extractor=extractor)
+    judging = Judging(extractor=extractor, agreement_budget=limit)
 
     def spent() -> bool:
         return len(judging.results) >= limit or (deadline is not None and time.monotonic() >= deadline)
@@ -487,9 +488,8 @@ def sweep(*, limit: int = SWEEP_LIMIT, deadline: float | None = None, extractor=
         if judged >= limit or (deadline is not None and time.monotonic() >= deadline):
             remaining += len(ids) - position
             break
-        calls = judging.agreement_calls
         result = settle_quietly(proposal_id, judging)
-        if result is None or result.outcome in (APPROVED, REJECTED, "error") or judging.agreement_calls > calls:
+        if result is None or result.outcome in (APPROVED, REJECTED, "error"):
             judged += 1
     return {
         **_summary(judging, opened=len(ids), remaining=remaining),

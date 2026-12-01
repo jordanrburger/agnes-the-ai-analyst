@@ -1969,10 +1969,7 @@ class ImprovementProposalsPgRepository:
                 proposals.c.target_kind == TARGET_KIND_MEMORY,
                 proposals.c.status.in_((STATUS_APPLIED, STATUS_REJECTED)),
                 sa.func.coalesce(proposals.c.policy_decision, "review") == "review",
-                sa.or_(
-                    proposals.c.target_id == item_id,
-                    proposals.c.payload["conflict_item_ids"].contains([item_id]),
-                ),
+                proposals.c.target_id == item_id,
                 reader.proposal_clause(proposals),
             )
             .order_by(proposals.c.created_at, proposals.c.id)
