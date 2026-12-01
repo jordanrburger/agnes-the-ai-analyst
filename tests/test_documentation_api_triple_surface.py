@@ -3299,6 +3299,8 @@ _EXEMPT: dict[str, str] = {
     "/api/me/home/pins/{pin_id}": "removes one of the caller's own pinned Home tiles - Home page only",
     "/api/nav-pins": "caller's own pinned apps and app tabs in the left menu - a web-only arrangement of the rail, not data an agent reads or changes",
     "/api/nav-pins/{pin_id}": "removes one of the caller's own pinned apps or tabs from the left menu - rail arrangement only, web only",
+    "/api/app-menu": "the shared left-menu sections built from hosted apps' pages, filtered to apps the caller can open - feeds the web rail only, not data an agent reads or changes",
+    "/api/app-menu/{slug}": "an admin arranges one app's pages as a shared left-menu section from the app's settings sheet - web rail arrangement only",
     "/api/me/home/tile-candidates": "lists what the caller can pin to their Home - feeds the Home customise picker only",
     "/api/me/home/pins/metric": "pins a semantic-layer metric to the caller's own Home from the Add numbers dialog - Home page only",
     "/api/me/home/metrics/{metric_id}": "one metric value for a Home tile - the CLI and MCP already read metrics and run their SQL through the query surfaces",

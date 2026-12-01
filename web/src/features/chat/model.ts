@@ -166,6 +166,7 @@ export interface ChatMessage {
   waiting?: boolean
   steering?: SteeringOutcome
   streaming?: boolean
+  arrivedLive?: boolean
   agentQuestion?: AgentQuestion
   standing?: readonly StoredStanding[]
   files?: readonly components['schemas']['MessageFile'][]

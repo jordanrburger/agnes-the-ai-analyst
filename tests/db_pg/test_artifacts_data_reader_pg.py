@@ -11,8 +11,10 @@ person asking and is never stored.
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -314,6 +316,35 @@ def test_a_data_read_without_rows_reads_no_snapshot_object_and_is_refused_alike(
         assert refused.json()["detail"]["error"] == "audience_exceeded"
 
 
+def test_a_result_stored_truncated_is_refused_by_name_and_listed_as_a_query_error(client, stack, monkeypatch):
+    from app.auth.jwt import create_access_token
+
+    artifact = stack["artifact"]
+    stack["live"].refresh_shared(artifact, actor_user_id=READER)
+    with stack["data_repo"].engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE artifact_data_snapshots SET truncated = true WHERE artifact_id = :pid"),
+            {"pid": artifact["id"]},
+        )
+    monkeypatch.setattr("src.artifacts.live_data.live_data_service", lambda: stack["live"])
+
+    reader = client.get(f"/p/{artifact['share_id']}/data/revenue", headers=_auth(stack))
+    assert reader.status_code == 422, reader.text
+    assert reader.json()["error"] == "row_cap_exceeded" and "[[1]]" not in reader.text
+    manifest = client.get(f"/p/{artifact['share_id']}/data", headers=_auth(stack)).json()
+    assert manifest["queries"][0]["error_code"] == "row_cap_exceeded"
+
+    api = TestClient(client.app)
+    headers = {"Authorization": f"Bearer {create_access_token(OWNER, 'o@example.com')}"}
+    named = api.get(f"/api/artifacts/{artifact['id']}/data/revenue", headers=headers)
+    assert named.status_code == 422 and named.json()["detail"]["error"] == "row_cap_exceeded"
+    listing = api.get(f"/api/artifacts/{artifact['id']}/data", headers=headers)
+    assert listing.status_code == 200
+    snapshot = listing.json()["snapshots"]["revenue"]
+    assert snapshot["rows"] == [] and snapshot["error_code"] == "row_cap_exceeded"
+    assert "row limit" in snapshot["last_error"]
+
+
 def test_a_stored_snapshot_the_manifest_does_not_name_is_a_404(client, stack):
     """A row for a query the head no longer publishes is not reachable with a
     valid token -- the route answers ``no_such_query``, not the old rows."""
@@ -460,6 +491,91 @@ def test_a_viewer_version_by_an_unapproved_author_is_held_even_when_reviewed(cli
     response = client.post(f"/p/{share}/data/refresh", headers=_auth(stack))
     assert response.status_code == 409 and response.json()["error"] == "viewer_data_author_not_approved"
     assert stack["runner"].calls == []
+
+
+def test_with_retention_off_an_earlier_day_result_asks_for_a_refresh(client, stack, monkeypatch):
+    share = stack["artifact"]["share_id"]
+    stack["repo"].set_data_settings(stack["artifact"]["id"], data_mode="viewer", data_identity_user_id=None)
+    stack["artifact"] = stack["repo"].get(stack["artifact"]["id"])
+    monkeypatch.setattr("src.artifacts.viewer_authors.is_approved_author", lambda uid: uid == OWNER)
+    from src.artifacts import code_review as cr
+
+    cr.admin_decide(
+        stack["artifact"], number=None, decision="approve", reason="checked by hand", admin_id=OWNER, repo=stack["repo"]
+    )
+    stack["live"].limits = {**stack["live"].limits, "viewer_result_retention_s": 0}
+    assert client.post(f"/p/{share}/data/refresh", headers=_auth(stack)).status_code == 200
+    assert client.get(f"/p/{share}/data/revenue", headers=_auth(stack)).json()["rows"] == [[1]]
+
+    yesterday = (datetime.now(UTC).date() - timedelta(days=1)).isoformat()
+    cache = stack["live"].cache
+    for key, raw in list(cache.values.items()):
+        if key.startswith("artdata:"):
+            payload = json.loads(raw)
+            for entry in payload["results"].values():
+                entry["run_date"] = yesterday
+            cache.values[key] = json.dumps(payload)
+
+    response = client.get(f"/p/{share}/data/revenue", headers=_auth(stack))
+    assert response.status_code == 409 and response.json()["error"] == "refresh_required"
+    manifest = client.get(f"/p/{share}/data", headers=_auth(stack)).json()
+    assert manifest["can_refresh"] is True
+    assert {q["name"]: q["refreshed_at"] for q in manifest["queries"]}["revenue"] is None
+
+
+def _age_viewer_entries(cache, seconds: int) -> None:
+    for key, raw in list(cache.values.items()):
+        if not key.startswith("artdata:"):
+            continue
+        payload = json.loads(raw)
+        for entry in payload["results"].values():
+            for field_name in ("refreshed_at", "last_attempt_at", "expires_at"):
+                if entry.get(field_name):
+                    stamp = datetime.fromisoformat(entry[field_name]) - timedelta(seconds=seconds)
+                    entry[field_name] = stamp.isoformat()
+        payload["refreshed_at"] = (
+            datetime.fromisoformat(payload["refreshed_at"]) - timedelta(seconds=seconds)
+        ).isoformat()
+        cache.values[key] = json.dumps(payload)
+
+
+def test_an_expired_row_policy_result_next_to_a_kept_one_is_recomputed_not_refused(client, stack, monkeypatch):
+    from app.auth.jwt import create_access_token
+
+    tables = [{"id": "orders", "query_mode": "local"}, {"id": "regions", "query_mode": "local"}]
+    monkeypatch.setattr(stack["catalog"], "list_all", lambda: tables)
+    stack["live"]._policy_fingerprint = lambda table_id, viewer: "rev-1" if table_id == "regions" else None
+    stack["repo"].set_data_settings(stack["artifact"]["id"], data_mode="viewer", data_identity_user_id=None)
+    monkeypatch.setattr("src.artifacts.viewer_authors.is_approved_author", lambda uid: uid == OWNER)
+    _publish(
+        stack,
+        [
+            {"name": "revenue", "sql": "SELECT 1 AS n FROM orders"},
+            {"name": "regional", "sql": "SELECT 2 AS n FROM regions"},
+        ],
+    )
+    stack["artifact"] = stack["repo"].get(stack["artifact"]["id"])
+    _decide(stack, int(stack["artifact"]["head_version"]), "approve")
+    share = stack["artifact"]["share_id"]
+    assert client.post(f"/p/{share}/data/refresh", headers=_auth(stack)).status_code == 200
+
+    _age_viewer_entries(stack["live"].cache, 3 * 3600)
+    expired = client.get(f"/p/{share}/data/regional", headers=_auth(stack))
+    assert expired.status_code == 409 and expired.json()["error"] == "refresh_required"
+    kept = client.get(f"/p/{share}/data/revenue", headers=_auth(stack))
+    assert kept.status_code == 200 and kept.json()["rows"] == [[1]] and kept.json()["due"] is True
+
+    monkeypatch.setattr("src.artifacts.live_data.live_data_service", lambda: stack["live"])
+    runs_before = len(stack["runner"].calls)
+    api = TestClient(client.app).get(
+        f"/api/artifacts/{stack['artifact']['id']}/data/regional",
+        headers={"Authorization": f"Bearer {create_access_token(READER, 'r@example.com')}"},
+    )
+    assert api.status_code == 200, api.text
+    body = api.json()
+    assert body["rows"] == [[1]] and not body.get("error") and body["due"] is False and body["as_of"]
+    assert "SELECT 2 AS n FROM regions" in [c["sql"] for c in stack["runner"].calls[runs_before:]]
+    assert client.get(f"/p/{share}/data/regional", headers=_auth(stack)).status_code == 200
 
 
 EDITOR = "artdata-editor"

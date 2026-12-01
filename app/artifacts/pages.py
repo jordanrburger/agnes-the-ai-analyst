@@ -1378,7 +1378,7 @@ def status_bar_script_tag(
     if markdown_url:
         attrs.append(("data-markdown-url", markdown_url))
     rendered = "".join(_html_attr(name, str(value)) for name, value in attrs)
-    return f'<script src="/_static/status-bar.js"{rendered}></script>'
+    return f'<script src="/_static/when.js" data-hydrate="off"></script><script src="/_static/status-bar.js"{rendered}></script>'
 
 
 def present_script_tag(share_id: str, *, presentation: str = "available", entry: str | None = None) -> str:

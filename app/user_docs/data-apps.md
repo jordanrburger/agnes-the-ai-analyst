@@ -115,6 +115,13 @@ as collaborators), **Groups**, or **Everyone**. As
 the owner, change it from the app's detail page (reached from its row in
 [Artifacts](/apps)), or ask {{ brand }} in chat.
 
+**Copy link** in the Share dialog copies the app's address and confirms who can
+open it today, from the saved sharing: the owner (named, unless that is you),
+the groups that **Can see** it and the people and groups on its **Can edit**
+list, each group counted once. While the dialog holds changes you
+have not saved, it says so, and the confirmation still describes the saved
+sharing.
+
 Decide how the app **reads data** before you share it widely:
 
 | Mode | What viewers see |
@@ -287,7 +294,11 @@ From a terminal use `agnes app alerts <slug>`, or `agnes app alerts show <slug>`
 
 Everything above can also be done from the app's own page, so
 you do not need a terminal. Open the app and, as its owner, a collaborator or
-an admin, you get these sections below the app's header:
+an admin, you get these sections below the app's header. A closed section says
+what it holds before you open it, such as "Small · sleeps after 30 minutes",
+"2 variables · no secrets" or "3 jobs · last run failed", and a job whose last
+run failed is also named in the note at the top of the page with a link to that
+run:
 
 - **Runtime settings** holds the idle timeout, sleep mode and the app's size
   (shown to you, set by an administrator). When a change needs a redeploy, the

@@ -676,8 +676,12 @@ _Avoid_: Thumbnail (that is the live preview of the page, not an image), preview
 Where an instance keeps the files of every Artifact: an S3-compatible bucket, a Google Cloud Storage bucket or a directory on the server's disk. Its access keys, when it needs any, are its object store credentials: an admin sets them and Agnes never shows them again.
 _Avoid_: Store (the community marketplace), artifact storage, blob store
 
+**Row cap**:
+The most rows one live-data query of an Artifact may return: the instance's per-query allowance, or the query's own lower limit. A query whose result would have more rows fails with an error and shows none of them; a result of exactly the cap is complete. Never partial rows: a top list asks the query itself for only its first rows.
+_Avoid_: Truncated result, capped result
+
 **Verified number**:
-A live number in an Artifact that comes from an Approved Metric, was computed by Agnes from the contract the approver signed, and read data Agnes can trace and that is still within the approval's maximum age. Anything else is *unverified* (the author's own SQL, a remote table, a truncated result) or *lapsed* (the approval was revoked or the metric changed, or the data is too old). It is judged on every read, and the document's own script cannot vouch for it: the trusted *Check numbers* page does.
+A live number in an Artifact that comes from an Approved Metric, was computed by Agnes from the contract the approver signed, and read data Agnes can trace and that is still within the approval's maximum age. Anything else is *unverified* (the author's own SQL, a remote table, a query over its *Row cap*, which shows no number at all) or *lapsed* (the approval was revoked or the metric changed, or the data is too old). It is judged on every read, and the document's own script cannot vouch for it: the trusted *Check numbers* page does.
 _Avoid_: Certified number, trusted number, validated number
 
 **Verifiable number**:
@@ -705,7 +709,7 @@ A reader's own execution of an Artifact query entry with values the reader chose
 _Avoid_: Drill-down, ad-hoc query, slicer
 
 **Reader parameter**:
-A typed value, such as the From and To dates of a period, that an Artifact author declares on a query of their own SQL, with a default and bounds, and a reader picks in the report. Each choice is a Filtered run of that query; the published numbers use the defaults, and the result stays unverified because the SQL is the author's.
+A typed value, such as the From and To dates of a period or a list of accounts, that an Artifact author declares on a query of their own SQL, with a default and bounds, and a reader picks in the report. A list parameter holds several values as a set; an empty list means all only where the SQL guards for it. Each choice is a Filtered run of that query; the published numbers use the defaults, and the result stays unverified because the SQL is the author's.
 _Avoid_: Variable, prompt, input field
 
 **Execution scope**:
@@ -726,7 +730,7 @@ _Avoid_: Input hash, row hash, checksum, snapshot
 
 **Fetch completeness**:
 Whether the numbers computed from a reader's Artifact fetches cover everything the tool would return: incomplete when a fetch stopped at its page limit or the tool said its own answer was incomplete. Incomplete numbers are still shown, marked as possibly undercounted. When a fetch fails, the previous numbers stay, marked as from an earlier refresh, unless the failure is a refused connection or access, which removes them.
-_Avoid_: Partial data, truncated (which means a query's row cap)
+_Avoid_: Partial data, truncated (a query over its *Row cap* is an error, not partial data)
 
 **Fetch key column**:
 The column of an Artifact fetch that holds each entry's name when the tool answers with one entry per name, such as one per month or per region, instead of a list of rows: every entry becomes one row, and its name is that row's value in this column. A fetch without one reads its rows from a list.
@@ -1120,7 +1124,7 @@ What Agnes keeps between conversations, in one store. Every memory item has a Me
 
 **Company Memory**:
 The organization's shared knowledge about how to read its data — rules, caveats, known pitfalls — curated and reviewed, and given to every agent that may use it.
-Brain lists it as Company memory, and Settings › My memory shows each person the part they get. Where a person settles a contradiction, what it holds is shown as **In the Brain now** beside the **New statement**, and the question reads "Which is right about <subject>?", never naming company or corporate memory.
+Brain lists it as Company memory, and Settings › My memory shows each person the part they get. Where a person settles a contradiction, what it holds is shown as **In the Brain now** beside the **New statement**, and the question reads "Which is right about <subject>?", never naming company or corporate memory. Once settled, the page shows the statement that was chosen as **Picked** when it is no longer what the Brain says, what the Brain says as **In the Brain now**, and a new statement that was turned down as **Not kept**.
 _Avoid_: Corporate memory, Learned, knowledge base (alone), shared memory, memory (alone)
 
 **Memory Signal**:

@@ -210,8 +210,8 @@ class AuditRepository:
             where.append("action = ?")
             params.append(action)
         if action_prefix is not None:
-            where.append("action LIKE ?")
-            params.append(action_prefix + "%")
+            where.append("starts_with(action, ?)")
+            params.append(action_prefix)
         if action_in:
             placeholders = ",".join("?" for _ in action_in)
             where.append(f"action IN ({placeholders})")
@@ -220,8 +220,8 @@ class AuditRepository:
             where.append("resource = ?")
             params.append(resource)
         if resource_prefix is not None:
-            where.append("resource LIKE ?")
-            params.append(resource_prefix + "%")
+            where.append("starts_with(resource, ?)")
+            params.append(resource_prefix)
         if result_pattern is not None:
             where.append("result LIKE ?")
             params.append(result_pattern)

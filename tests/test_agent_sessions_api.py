@@ -44,7 +44,7 @@ class FakeManager:
         self.detached: list[str] = []
         self.detached_sinks: list[object] = []
         self.sent_messages: list[tuple[str, str, str | None]] = []
-        self.cancelled: list[str] = []
+        self.cancelled: list[tuple[str, bool]] = []
         self.killed: list[tuple[str, str]] = []
         self.attach_raises: Exception | None = None
         self.send_raises: Exception | None = None
@@ -86,8 +86,8 @@ class FakeManager:
         self.detached.append(chat_id)
         self.detached_sinks.append(sink)
 
-    async def cancel(self, chat_id) -> None:
-        self.cancelled.append(chat_id)
+    async def cancel(self, chat_id: str, *, running_only: bool = False) -> None:
+        self.cancelled.append((chat_id, running_only))
 
     async def kill(self, chat_id, *, reason: str) -> None:
         self.killed.append((chat_id, reason))
@@ -786,14 +786,14 @@ def test_get_session_unknown_returns_404(env):
 # ---------------------------------------------------------------------------
 
 
-def test_cancel_session_returns_202_and_calls_manager_cancel(env, monkeypatch):
+def test_cancel_session_returns_202_and_cancels_only_running_turns(env, monkeypatch):
     session_id = _create_session(env, monkeypatch)
     manager = FakeManager()
     _patch_manager(monkeypatch, manager)
 
     r = env["client"].post(f"/api/v1/sessions/{session_id}/cancel", headers=_auth(env["owner_token"]))
     assert r.status_code == 202
-    assert manager.cancelled == [session_id]
+    assert manager.cancelled == [(session_id, True)]
 
 
 def test_cancel_session_cross_owner_returns_404(env, monkeypatch):
@@ -2557,7 +2557,7 @@ def test_creator_cancels_deletes_and_lists_artifacts_on_an_agentless_session(env
     token = _mint_user_pat("owner1", "owner@test.com")
 
     assert env["client"].post(f"/api/v1/sessions/{sid}/cancel", json={}, headers=_auth(token)).status_code == 202
-    assert manager.cancelled == [sid]
+    assert manager.cancelled == [(sid, True)]
 
     r = env["client"].get(f"/api/v1/sessions/{sid}/artifacts", headers=_auth(token))
     assert r.status_code == 200
@@ -2882,7 +2882,7 @@ def test_an_audit_failure_does_not_fail_the_mutation(env, monkeypatch):
     r = env["client"].post(f"/api/v1/sessions/{sid}/cancel", json={}, headers=_auth(env["owner_token"]))
 
     assert r.status_code == 202, r.text
-    assert manager.cancelled == [sid]
+    assert manager.cancelled == [(sid, True)]
 
 
 # ---------------------------------------------------------------------------

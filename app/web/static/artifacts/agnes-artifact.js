@@ -159,6 +159,15 @@
     }, Math.max(wait, 0));
   }
 
+  var ROW_CAP = "row_cap_exceeded";
+  var TOO_LARGE = "result_too_large";
+
+  function errorText(body, fallback) {
+    var code = (body && body.error) || null;
+    if ((code === ROW_CAP || code === TOO_LARGE) && typeof body.message === "string" && body.message) { return body.message; }
+    return code || fallback;
+  }
+
   function dropRowsIfRefused(error) {
     if (error.code !== "audience_exceeded" || !error.detail || !error.detail.reason) { return; }
     disclosureEpoch += 1;
@@ -333,7 +342,7 @@
     return fetch(url, init).then(function (response) {
       return response.json().catch(function () { return {}; }).then(function (body) {
         if (!response.ok) {
-          var error = new Error((body && body.error) || ("http_" + response.status));
+          var error = new Error(errorText(body, "http_" + response.status));
           error.status = response.status;
           error.code = (body && body.error) || null;
           error.detail = body;
@@ -509,6 +518,13 @@
     };
   }
 
+  function runFailure(body) {
+    var limited = body.error_code === ROW_CAP || body.error_code === TOO_LARGE;
+    var failed = helperError(limited ? body.error_code : "run_failed", body.error || "the run failed");
+    failed.detail = body;
+    return failed;
+  }
+
   function followRun(name, runKey, maxWaitS, epoch) {
     var key = name + "\u0000" + runKey + "\u0000" + epoch;
     if (!following[key]) {
@@ -537,9 +553,7 @@
         call("/" + encodeURIComponent(name) + "/runs/" + encodeURIComponent(runKey), { method: "GET" }).then(function (body) {
           if (body.status === "ready") { resolve(runResult(body)); return; }
           if (body.status === "failed") {
-            var failed = helperError("run_failed", body.error || "the run failed");
-            failed.detail = body;
-            reject(failed);
+            reject(runFailure(body));
             return;
           }
           next();
@@ -571,6 +585,20 @@
         return loadManifest().then(announce);
       });
     }).catch(function () {});
+  }
+
+  function dueOnOpen() {
+    if (!token || disconnected || refreshing || !manifest || manifest.mode !== "viewer") { return false; }
+    if (manifest.held || !manifest.can_refresh) { return false; }
+    var queries = manifest.queries || [];
+    for (var i = 0; i < queries.length; i++) {
+      if (queries[i] && queries[i].refreshed_at) { return true; }
+    }
+    return false;
+  }
+
+  function refreshOnOpen() {
+    if (dueOnOpen()) { Agnes.refresh().catch(function () {}); }
   }
 
   var HOLD_POLL_MS = 5000;
@@ -719,7 +747,8 @@
     for (name in refused) {
       if (!Object.prototype.hasOwnProperty.call(refused, name)) { continue; }
       var refusal = refused[name];
-      if (refusal && refusal.status === 409 && refusal.body && typeof refusal.body.error === "string") {
+      var capped = refusal && refusal.status === 422 && refusal.body && refusal.body.error === ROW_CAP;
+      if (refusal && (refusal.status === 409 || capped) && refusal.body && typeof refusal.body.error === "string") {
         refusals[name] = refusal;
       }
     }
@@ -754,7 +783,7 @@
   function seedRead(seed, name) {
     if (disconnected || seedLapsed(seed)) { return { promise: readRows(name), at: 0 }; }
     if (seed.body) { return { promise: Promise.resolve(copyBody(seed.body)), at: seed.at }; }
-    var error = new Error(seed.refusal.body.error);
+    var error = new Error(errorText(seed.refusal.body, "refused"));
     error.status = seed.refusal.status;
     error.code = seed.refusal.body.error;
     error.detail = copyBody(seed.refusal.body);
@@ -812,6 +841,7 @@
        refresh rather than a failure, so that is what happens. */
     data: function (name) {
       var epoch = disclosureEpoch;
+      var generation = cacheGeneration;
       var read = readOnce(name);
       var at = read.at;
       return read.promise
@@ -820,17 +850,26 @@
             var waiter = { name: name, seed: null };
             seedWaiters.push(waiter);
             return Agnes.refresh().then(function () {
+              generation = cacheGeneration;
               var again = waiter.seed ? seedRead(waiter.seed, name) : readOnce(name);
               at = again.at;
               return again.promise;
             });
           }
           if (error.status === 409 && error.code === "code_review_pending") { followHold(); }
+          if (error.code === ROW_CAP && generation === cacheGeneration) {
+            delete cache[name];
+            delete fetchedAt[name];
+            forgetSeed(name);
+          }
           throw error;
         })
         .then(function (body) {
           var late = refusedSince(epoch);
           if (late) { throw late; }
+          if (generation !== cacheGeneration) {
+            return Object.prototype.hasOwnProperty.call(cache, name) ? copyBody(cache[name]) : Agnes.data(name);
+          }
           cache[name] = body;
           fetchedAt[name] = at || Date.now();
           return body;
@@ -845,11 +884,7 @@
       var epoch = disclosureEpoch;
       return call("/" + encodeURIComponent(name) + "/runs", { method: "POST", body: payload }).then(function (body) {
         if (body.status === "ready") { return runResult(body); }
-        if (body.status === "failed") {
-          var failed = helperError("run_failed", body.error || "the run failed");
-          failed.detail = body;
-          throw failed;
-        }
+        if (body.status === "failed") { throw runFailure(body); }
         return followRun(name, body.run_key, body.max_wait_s, epoch);
       }).then(function (result) {
         var late = refusedSince(epoch);
@@ -939,8 +974,20 @@
       var staleRows = false;
       var refusals = [];
       var missingColumns = [];
+      var perReader = !!(manifest && manifest.mode === "viewer");
+      var oldestAsOf = null;
+      var notComputed = [];
+      var withheld = [];
+      var failedUpdates = [];
+      var earlierDay = false;
+      var today = Math.floor(Date.now() / 86400000);
       for (var i = 0; i < queries.length; i++) {
         var q = queries[i];
+        var shownAt = q.refreshed_at ? q.as_of || q.refreshed_at : null;
+        if (perReader && shownAt && (oldestAsOf === null || Date.parse(shownAt) < Date.parse(oldestAsOf))) { oldestAsOf = shownAt; }
+        if (perReader && !q.refreshed_at) { (q.last_error || q.refusal ? withheld : notComputed).push(q.name); }
+        if (perReader && q.refreshed_at && q.last_error) { failedUpdates.push(q.name); }
+        if (perReader && q.refreshed_at && q.run_date && Math.floor(Date.parse(q.run_date) / 86400000) < today) { earlierDay = true; }
         if (q.complete === false && !q.refusal) { incomplete = true; }
         if (q.stale) { staleRows = true; }
         Object.keys(q.missing_columns || {}).forEach(function (input) {
@@ -972,6 +1019,11 @@
            stalest one): with several queries `refreshed_at` is the newest,
            so the two must not be shown side by side as one reading. */
         oldest_refreshed_at: stalest,
+        oldest_as_of: oldestAsOf,
+        as_of_due: oldestAsOf !== null && (earlierDay || Date.now() - Date.parse(oldestAsOf) > minInterval() * 1000),
+        failed_updates: failedUpdates,
+        not_computed: notComputed,
+        withheld: withheld,
         mode: (manifest && manifest.mode) || "none",
         can_refresh: !disconnected && !!(manifest && manifest.can_refresh),
         refreshing: !!refreshing,
@@ -1563,6 +1615,7 @@
         resetCache();
         announce();
         autoRefresh();
+        refreshOnOpen();
         screenSoon();
       }, screenSoon);
     };
@@ -1584,6 +1637,7 @@
       announce();
       document.dispatchEvent(new CustomEvent("agnes:data", { detail: Agnes.freshness() }));
       autoRefresh();
+      if (dueOnOpen()) { window.setTimeout(refreshOnOpen, 0); }
       if (screenAsked) { screenSoon(); }
     }, function () {
       manifestSettled = true;

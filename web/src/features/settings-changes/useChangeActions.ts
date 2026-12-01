@@ -19,6 +19,8 @@ const DONE: Record<Action, string> = {
 
 const DELETE_ACTION_LABEL = 'Delete the agent'
 
+const refreshedApplied = new Set<string>()
+
 const deletesAgent = (row: SettingsChange) =>
   row.status === 'applied' &&
   row.changes.some((change) => change.field === 'lifecycle' && change.after === DELETE_ACTION_LABEL)
@@ -71,8 +73,10 @@ export function useSettingsChange(client: SettingsChangesClient, id: string, liv
     seenStatus.current = status
     if (status !== 'applied' || before === 'applied') return
     if (before === null && !bornLive.current) return
+    if (refreshedApplied.has(id)) return
+    refreshedApplied.add(id)
     refreshAgent(queryClient, agentId, host.current)
-  }, [status, agentId, queryClient])
+  }, [status, agentId, id, queryClient])
   const act = useMutation({
     mutationFn: (action: Action) => client[action](id),
     onSuccess: (row: SettingsChange, action) => {

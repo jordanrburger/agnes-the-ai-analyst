@@ -197,6 +197,7 @@ export const AssistantMessage = ({
     setBodyEmpty(body.current?.childElementCount === 0)
   }, [message, decisions, paneErrored, fileChips])
   const live = message.streaming === true
+  const arrivedLive = live || message.arrivedLive === true
   const viewSend = viewAsk?.send
   const viewFocus = viewAsk?.focus
   const viewBlocked = live ? 'Wait for Agnes to finish this answer' : viewAsk?.blockedReason
@@ -668,6 +669,7 @@ export const AssistantMessage = ({
                       agent={agent}
                       client={conversationalAgents}
                       madeAt={message.createdAt}
+                      live={arrivedLive}
                     />,
                   ]
                 : []
@@ -756,7 +758,7 @@ export const AssistantMessage = ({
                         key={part.tool_use_id}
                         client={settingsChanges}
                         changeId={changeId}
-                        live={live}
+                        live={arrivedLive}
                       />,
                     ]
                   : []

@@ -12,6 +12,7 @@ from datetime import UTC, date, datetime
 from typing import Any
 from uuid import uuid4
 
+from src.artifacts import row_cap
 from src.artifacts.errors import ArtifactError
 
 log = logging.getLogger(__name__)
@@ -171,6 +172,8 @@ class Failure:
     message: str
     source: str | None = None
     source_id: str | None = None
+    detail: str | None = None
+    partial: bool = False
 
     @property
     def authorization(self) -> bool:
@@ -297,7 +300,7 @@ class Context:
 
         out: dict[str, dict] = {}
         for query in fetch_queries(self.manifest):
-            prior = None if failure.authorization else self.previous.get(query.name)
+            prior = None if failure.authorization or failure.partial else self.previous.get(query.name)
             if isinstance(prior, dict) and prior.get("over") != OVER_FETCHES:
                 prior = None
             entry = _viewer_carry_forward(prior, self.prior_refreshed_at, failure.message, self.attempt)
@@ -319,6 +322,8 @@ class Context:
                 entry["fetch_binding"] = kept.get("fetch_binding")
             if failure.kind == NEEDS_CONNECTION and failure.source:
                 entry["error_connection"] = failure.source
+            if failure.partial and failure.reason == row_cap.CODE:
+                entry.update(truncated=True, error_code=row_cap.CODE)
             out[query.name] = entry
         return out
 
@@ -376,9 +381,11 @@ def _entries(ctx: Context, run: Any) -> dict[str, dict]:
         if "error" in result:
             code = str(result["error"])
             kind = "deadline" if code == "sql_timeout" else ("sql" if code in SQL_TRANSIENT else "invalid")
-            failed = _single(ctx, query).failed(
-                Failure(kind, code, f"{query.name}: {result.get('message') or code}"), run
+            partial = code in (row_cap.CODE, row_cap.BYTES_CODE)
+            message = (
+                str(result.get("message") or code) if partial else f"{query.name}: {result.get('message') or code}"
             )
+            failed = _single(ctx, query).failed(Failure(kind, code, message, partial=partial), run)
             out[query.name] = failed[query.name]
             continue
         entry = {
@@ -772,12 +779,16 @@ def reader_fields(result: dict) -> dict[str, Any]:
     if "completeness" not in result and result.get("over") != OVER_FETCHES:
         return {}
     completeness = result.get("completeness") if isinstance(result.get("completeness"), dict) else None
+    attempt = result.get("attempt") if isinstance(result.get("attempt"), dict) else None
     out: dict[str, Any] = {
         **({"over": OVER_FETCHES} if result.get("over") == OVER_FETCHES else {}),
-        "complete": bool(completeness and completeness.get("complete")) and not result.get("error"),
+        "complete": bool(completeness and completeness.get("complete"))
+        and (attempt is not None or not result.get("error")),
         "completeness": completeness,
         "stale": bool(result.get("stale")),
         "run_date": result.get("run_date"),
+        **({"as_of": result["as_of"]} if result.get("as_of") else {}),
+        **({"attempt": attempt} if attempt is not None else {}),
     }
     kind = result.get("state")
     if kind in REFUSAL_KINDS:

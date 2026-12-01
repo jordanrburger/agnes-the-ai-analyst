@@ -487,6 +487,12 @@ def _is_conflict_proposal(proposal: Mapping[str, Any]) -> bool:
     )
 
 
+def _put_to_people(proposal: Mapping[str, Any]) -> bool:
+    from src.corporate_memory.conflict_reports import SCREENED_KEY
+
+    return not autopilot() or bool((proposal.get("payload") or {}).get(SCREENED_KEY))
+
+
 def metric_owner_ids(terms: Iterable[str], definitions: Sequence[Definition]) -> frozenset[str]:
     from src.semantic.metric_owner_routes import live_owners
 
@@ -534,7 +540,7 @@ def _found(
     items_by_id = {str(i["id"]): i for i in visible}
     support = memory_items_repo().support_counts(list(items_by_id), reader=MemoryReader.organisation())
     teachers = memory_items_repo().teachers(list(items_by_id), reader=MemoryReader.organisation())
-    found = _conflicts([p for p in proposals if _is_conflict_proposal(p)], items_by_id, definitions, teachers)
+    found = _conflicts([p for p in proposals if _is_conflict_proposal(p) and _put_to_people(p)], items_by_id, definitions, teachers)
     disputed = {i for item in found for i in item.item_ids}
     calm = [i for i in visible if str(i["id"]) not in disputed]
     found += _clash_items(calm, definitions, support, teachers)
@@ -588,7 +594,12 @@ def conflict_for_proposal(proposal_id: str) -> OpenItem | None:
 
     reader = MemoryReader.organisation()
     proposal = improvement_proposals_repo().get(proposal_id, reader=reader)
-    if proposal is None or not _company_proposal(proposal) or not _is_conflict_proposal(proposal):
+    if (
+        proposal is None
+        or not _company_proposal(proposal)
+        or not _is_conflict_proposal(proposal)
+        or not _put_to_people(proposal)
+    ):
         return None
     payload = proposal.get("payload") or {}
     targets = [str(i) for i in payload.get("conflict_item_ids") or [] if i]

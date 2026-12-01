@@ -72,6 +72,16 @@ def test_an_untrusted_fetch_taints_and_records_values_and_a_trusted_connector_do
     assert world.repo.value_hits(SESSION, [_h("email", "dana@outside.example")])
 
 
+def test_copilot_tool_names_on_the_anthropic_wire_are_classified(world):
+    for call_id, name in enumerate(
+        ("agnes-core-create_agent_from_conversation", "agnes-foundation-agent_list", "bash")
+    ):
+        ob.observe_completion(
+            session_id=SESSION, wire="anthropic", body=_anthropic(name, "ok", f"c{call_id}", command="ls")
+        )
+    assert world.repo.is_tainted(SESSION) is False
+
+
 def test_the_openai_responses_wire_is_observed(world):
     body = {
         "input": [

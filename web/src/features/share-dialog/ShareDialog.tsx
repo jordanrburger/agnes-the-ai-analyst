@@ -15,6 +15,7 @@ import type { ApiClient } from '../../api/client'
 import { agentsListApi } from '../agents-list/api'
 import { toast } from '../../patterns/toast'
 import { copyText, copyTitledLink } from '../../patterns/useCopy'
+import { copiedLinkMessage, currentInstanceName } from './copiedLink'
 import { dialogOpener, useDiscardGuard } from '../../patterns/DialogShell'
 import { IconButton, Note, PersonAvatar } from '../../patterns'
 import {
@@ -22,6 +23,8 @@ import {
   addPerson,
   applyAct,
   audienceCount,
+  savedAudience,
+  type ShareOwner,
   availableGroups,
   sharedGroupNames,
   buildRows,
@@ -171,11 +174,6 @@ interface PickGroup {
   items: SharePick[]
 }
 
-export interface ShareOwner {
-  name: string
-  you: boolean
-}
-
 export interface ShareOwnership {
   offeredTo: string | null
   offeredName?: string
@@ -320,6 +318,22 @@ export function ShareDialog({
     if (pickerKey > 0) document.getElementById('share-dialog-search')?.focus()
   }, [pickerKey])
 
+  const linkReach = useMemo(
+    () => ({
+      instanceName: request.instanceName || currentInstanceName(),
+      publicLinks: request.publicLinks ?? false,
+      password: Boolean(request.linkPassword),
+      owner: request.linkOwner,
+      collaborators: request.linkCollaborators,
+    }),
+    [
+      request.instanceName,
+      request.publicLinks,
+      request.linkPassword,
+      request.linkCollaborators,
+      request.linkOwner,
+    ],
+  )
   const hasExtra = Boolean(extra)
   const rows = useMemo(
     () =>
@@ -1094,13 +1108,21 @@ export function ShareDialog({
               <Button
                 type="button"
                 variant="secondary"
-                onClick={() =>
-                  void (request.linkTitle === undefined
-                    ? copyText(request.linkUrl ?? '', { copied: 'Link copied' })
-                    : copyTitledLink(request.linkUrl ?? '', request.linkTitle, {
-                        copied: 'Link copied',
-                      }))
+                disabled={!model}
+                disabledReason={
+                  model
+                    ? undefined
+                    : loadFailed
+                      ? 'Sharing could not be loaded.'
+                      : 'Sharing is still loading.'
                 }
+                onClick={() => {
+                  if (!model) return
+                  const copied = copiedLinkMessage(savedAudience(model, linkReach), unsaved)
+                  void (request.linkTitle === undefined
+                    ? copyText(request.linkUrl ?? '', { copied })
+                    : copyTitledLink(request.linkUrl ?? '', request.linkTitle, { copied }))
+                }}
               >
                 <LinkIcon aria-hidden size={16} />
                 Copy link

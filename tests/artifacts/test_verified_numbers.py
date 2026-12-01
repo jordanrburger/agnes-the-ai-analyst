@@ -403,14 +403,17 @@ def test_a_revoked_approval_lapses_the_number_and_withholds_its_rows(svc, repos,
     assert snapshot["rows"] == []
 
 
-def test_a_truncated_result_is_unverified(svc, repos, metrics, live, runner):
+def test_a_result_over_its_row_cap_stays_a_failed_unverified_number(svc, repos, metrics, live, runner, limits):
     metrics["approve"]()
     pub = _published(svc, repos)
+    limits["max_rows_per_query"] = 1
     runner.default = FakeResult(truncated=True)
     live.refresh_shared(pub, actor_user_id="u1")
 
-    verification = live.snapshot(pub, "mrr_by_country")["verification"]
-    assert (verification["status"], verification["reason"]) == ("unverified", "truncated")
+    snapshot = live.snapshot(pub, "mrr_by_country")
+    verification = snapshot["verification"]
+    assert (verification["status"], verification["reason"]) == ("unverified", "row_cap_exceeded")
+    assert snapshot["rows"] == [] and snapshot["error_code"] == "row_cap_exceeded"
 
 
 def test_invalid_time_values_make_a_cast_metric_unverified(svc, repos, metrics, live, runner):

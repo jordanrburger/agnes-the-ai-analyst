@@ -351,7 +351,7 @@ def _observe(session_id: str, wire: Wire, body: bytes) -> None:
         if call_id and not _first_seen(session_id, call_id, text):
             continue
         try:
-            tool = canonical_tool_name(name, wire="anthropic" if wire == "anthropic" else "openai")
+            tool = canonical_tool_name(name)
             untrusted = [s for s in classify_result(tool, arguments, text) if not s.trusted]
             if not untrusted:
                 continue

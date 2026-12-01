@@ -2864,7 +2864,9 @@ _ARTIFACTS_EDITABLE_LIMITS_KEYS: frozenset[str] = frozenset(
         "max_filtered_cache_bytes_per_artifact",
         "max_viewer_cache_bytes_per_reader",
         "viewer_results_per_query",
+        "viewer_result_retention_s",
         "max_rows_per_query",
+        "max_parameters_per_query",
         "max_result_bytes",
         "action_approval_ttl_seconds",
         "action_call_max_bytes",
@@ -2958,6 +2960,7 @@ _ARTIFACTS_WORKING_COPY_LIMIT_RANGES: dict[str, tuple[int, int]] = {
 _ARTIFACTS_VIEWER_QUERY_CONCURRENCY_RANGES: dict[str, tuple[int, int]] = {
     "viewer_query_concurrency_per_reader": (1, 16),
     "viewer_query_concurrency_total": (1, 64),
+    "viewer_result_retention_s": (0, 2592000),
 }
 
 _ARTIFACTS_MAX_RESULT_BYTES_RANGE: tuple[int, int] = (65536, 33554432)
@@ -3260,6 +3263,20 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
             raise HTTPException(
                 status_code=422,
                 detail=f"artifacts.limits.max_rows_per_query must be an integer from 1 to {HARD_MAX_ROWS}",
+            )
+        from src.semantic.certified_query import HARD_MAX_PARAMETERS
+
+        parameters = limits.get("max_parameters_per_query")
+        if parameters is not None and (
+            isinstance(parameters, bool)
+            or not isinstance(parameters, int)
+            or not 1 <= parameters <= HARD_MAX_PARAMETERS
+        ):
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"artifacts.limits.max_parameters_per_query must be an integer from 1 to {HARD_MAX_PARAMETERS}"
+                ),
             )
         low, high = _ARTIFACTS_MAX_RESULT_BYTES_RANGE
         result_bytes = limits.get("max_result_bytes")
@@ -5467,7 +5484,9 @@ _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
         "artifacts.limits.form_response_max_bytes (form answer size cap), the three "
         "artifacts.limits.max_filtered_* caps on reader-filtered runs, "
         "artifacts.limits.viewer_results_per_query, artifacts.limits.max_viewer_cache_bytes_per_reader, "
-        "artifacts.limits.max_rows_per_query "
+        "artifacts.limits.viewer_result_retention_s, "
+        "artifacts.limits.max_rows_per_query, "
+        "artifacts.limits.max_parameters_per_query "
         "and artifacts.limits.max_result_bytes (live-data query caps) and "
         "artifacts.limits.max_working_copies_per_user and artifacts.limits.max_working_copy_bytes "
         "(web editor working-copy caps) and artifacts.limits.max_transfer_bytes and artifacts.limits.max_transfer_manifest_bytes (the size caps of an artifact ZIP export) and artifacts.limits.max_concurrent_imports (how many artifact ZIP imports run at once) and "
@@ -5557,7 +5576,9 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("limits", "max_filtered_cache_bytes_per_artifact"),
         ("limits", "max_viewer_cache_bytes_per_reader"),
         ("limits", "viewer_results_per_query"),
+        ("limits", "viewer_result_retention_s"),
         ("limits", "max_rows_per_query"),
+        ("limits", "max_parameters_per_query"),
         ("limits", "max_result_bytes"),
         ("limits", "max_working_copies_per_user"),
         ("limits", "max_working_copy_bytes"),
@@ -9339,6 +9360,19 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "Recent per-reader results of each query that stay inspectable by id (1 to 50). Read per call."
                     ),
                 },
+                "viewer_result_retention_s": {
+                    "kind": "int",
+                    "default": 259200,
+                    "hint": (
+                        "Seconds a reader's own last good result of a certified query with MCP inputs or of a "
+                        "catalog query stays available to that reader while a newer one is fetched (0 to 2592000; "
+                        "never shorter than two refresh cadences). A catalog result over a table with a row policy "
+                        "for that reader, or in a passthrough artifact, keeps two cadences. At 0, a certified "
+                        "result with MCP inputs is dropped after a failed refresh, a catalog result is kept after a "
+                        "failed refresh for up to two cadences as before, and numbers from an earlier day are not "
+                        "shown but computed again. Read per refresh."
+                    ),
+                },
                 "max_working_copies_per_user": {
                     "kind": "int",
                     "default": 100,
@@ -9646,6 +9680,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "hint": (
                         "Most rows one live-data query of an artifact returns (1 to 50000). A query without "
                         "its own max_rows gets this many; a declared max_rows is clamped to it. Read per call."
+                    ),
+                },
+                "max_parameters_per_query": {
+                    "kind": "int",
+                    "default": 20,
+                    "hint": (
+                        "Most reader parameters one live-data SQL query of an artifact may declare (1 to 100). "
+                        "Checked when an author publishes queries; already published artifacts keep working "
+                        "after it is lowered. Read per call."
                     ),
                 },
                 "max_result_bytes": {
