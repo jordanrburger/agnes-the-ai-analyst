@@ -6795,62 +6795,6 @@ FIELDS: dict[str, _Field] = {
         "help": "Off: an instance that sets no built-in search model keeps BGE-small and embeds no stored text again. On: it moves to BGE-M3 and embeds its stored texts again in the background. Off by default.",
         "control": "toggle",
     },
-    "search.keboola_gpu.embeddings_url": {
-        "label": "Keboola GPU embeddings address",
-        "area": "integrations",
-        "group": "Artifact search",
-        "tier": "advanced",
-        "help": "Part of the Keboola GPU preset. Whoever runs the server writes it into the instance configuration.",
-        "hidden": "internal",
-    },
-    "search.keboola_gpu.embeddings_model": {
-        "label": "Keboola GPU embedding model",
-        "area": "integrations",
-        "group": "Artifact search",
-        "tier": "advanced",
-        "help": "Part of the Keboola GPU preset. Whoever runs the server writes it into the instance configuration.",
-        "hidden": "internal",
-    },
-    "search.keboola_gpu.dimensions": {
-        "label": "Keboola GPU embedding size",
-        "area": "integrations",
-        "group": "Artifact search",
-        "tier": "advanced",
-        "help": "Part of the Keboola GPU preset. Whoever runs the server writes it into the instance configuration.",
-        "hidden": "internal",
-    },
-    "search.keboola_gpu.reranker_url": {
-        "label": "Keboola GPU re-ranking address",
-        "area": "integrations",
-        "group": "Artifact search",
-        "tier": "advanced",
-        "help": "Part of the Keboola GPU preset. Whoever runs the server writes it into the instance configuration.",
-        "hidden": "internal",
-    },
-    "search.keboola_gpu.reranker_model": {
-        "label": "Keboola GPU re-ranking model",
-        "area": "integrations",
-        "group": "Artifact search",
-        "tier": "advanced",
-        "help": "Part of the Keboola GPU preset. Whoever runs the server writes it into the instance configuration.",
-        "hidden": "internal",
-    },
-    "search.keboola_gpu.reranker_prompt_template": {
-        "label": "Keboola GPU re-ranking prompt",
-        "area": "integrations",
-        "group": "Artifact search",
-        "tier": "advanced",
-        "help": "Part of the Keboola GPU preset. Whoever runs the server writes it into the instance configuration.",
-        "hidden": "internal",
-    },
-    "search.keboola_gpu.timeout_ms": {
-        "label": "Keboola GPU wait",
-        "area": "integrations",
-        "group": "Artifact search",
-        "tier": "advanced",
-        "help": "Part of the Keboola GPU preset. Whoever runs the server writes it into the instance configuration.",
-        "hidden": "internal",
-    },
     "features.keboola_gpu_search": {
         "label": "Keboola GPU search model",
         "area": "integrations",
@@ -8894,6 +8838,26 @@ for _key, (_label, _help) in _CHAT_ADMIN_TRUST_FIELDS.items():
         "tier": "advanced",
         "help": _help,
         "control": "chips",
+    }
+
+
+_KEBOOLA_GPU_FIELDS = {
+    "embeddings_url": "Keboola GPU embeddings address",
+    "embeddings_model": "Keboola GPU embedding model",
+    "dimensions": "Keboola GPU embedding size",
+    "reranker_url": "Keboola GPU re-ranking address",
+    "reranker_model": "Keboola GPU re-ranking model",
+    "reranker_prompt_template": "Keboola GPU re-ranking prompt",
+    "timeout_ms": "Keboola GPU wait",
+}
+for _key, _label in _KEBOOLA_GPU_FIELDS.items():
+    FIELDS[f"search.keboola_gpu.{_key}"] = {
+        "label": _label,
+        "area": "integrations",
+        "group": "Artifact search",
+        "tier": "advanced",
+        "help": "Part of the Keboola GPU preset. Whoever runs the server writes it into the instance configuration.",
+        "hidden": "internal",
     }
 
 

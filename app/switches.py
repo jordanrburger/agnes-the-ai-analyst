@@ -4374,7 +4374,7 @@ SWITCHES: tuple[Switch, ...] = (
     Switch(
         name="keboola_gpu_search",
         purpose="rollout",
-        issue=8212,
+        issue=8954,
         introduced="2026-12-01",
         config_keys=("features", "keboola_gpu_search"),
         env_var="",
