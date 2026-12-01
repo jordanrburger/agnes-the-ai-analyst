@@ -1007,7 +1007,7 @@ export function RunDetail({
   const cost = finishedCost(detail.console?.cost, going)
   const elapsed = runElapsed(run, now)
   const status = [
-    <StatusMark key="mark" {...mark} />,
+    <StatusMark key="mark" {...mark} glyph={mark.tone === 'stopped'} />,
     <Timestamp key="when" value={run.started_at ?? run.created_at} />,
     usedVersion != null ? `version ${usedVersion}` : null,
     elapsed,

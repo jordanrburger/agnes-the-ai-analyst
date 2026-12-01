@@ -123,6 +123,7 @@ export function RunStatus({
           size="md"
           tone={waiting ? 'needs-you' : mark.tone}
           label={waiting && sentence ? sentence : mark.label}
+          glyph={!waiting && mark.tone === 'stopped'}
         />
         {!waiting && sentence && <span>{sentence}</span>}
         {outcome && <span className="tw:font-medium">{outcome}</span>}

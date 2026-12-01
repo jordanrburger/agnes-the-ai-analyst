@@ -55407,6 +55407,7 @@ export interface components {
         WorkflowLastRun: {
             finished_at?: string | null;
             id: string;
+            reason?: string | null;
             started_at?: string | null;
             status: string;
         };

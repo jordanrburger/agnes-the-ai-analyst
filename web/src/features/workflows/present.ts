@@ -214,9 +214,10 @@ export function resolve(definition: Definition, value: unknown): string {
 export const RUN_STARTER = '$run.starter'
 
 export function answeredBy(definition: Definition, body: Obj): string {
-  return str(body.human) === RUN_STARTER
-    ? 'whoever started the run'
-    : resolve(definition, body.human)
+  if (str(body.human) === RUN_STARTER) return 'whoever started the run'
+  const who = resolve(definition, body.human)
+  const unresolved = /^\$bindings\.([a-z][a-z0-9_]*)$/.exec(who)
+  return unresolved ? `the ${unresolved[1]!.replace(/_/g, ' ')}` : who
 }
 
 function whoAnswers(definition: Definition, body: Obj): string {

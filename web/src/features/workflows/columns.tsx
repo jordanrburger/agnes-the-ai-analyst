@@ -1,5 +1,6 @@
 import {
   StatusMark,
+  STATUS_WORDS,
   TitleCell,
   Timestamp,
   type Column,
@@ -9,7 +10,8 @@ import {
 import { whenShort } from '../agents-list/when'
 import { workflowPage, workflowRunHref } from './paths'
 import { personLabel, workflowState } from './present'
-import { runMark } from './runs'
+import { rejectedWord, runMark } from './runs'
+import { useWaitingRunIds } from './waitingRuns'
 import type { Viewer, WorkflowListItem } from './types'
 
 export const UNTITLED = 'Untitled workflow'
@@ -80,15 +82,19 @@ export function ownerColumnShown(rows: readonly WorkflowListItem[], viewer: View
 export function LastRun({ row, stacked = false }: { row: WorkflowListItem; stacked?: boolean }) {
   const run = row.last_run
   if (!run) return <span className={QUIET}>{row.active_version ? "Hasn't run yet" : '—'}</span>
-  const mark = runMark({ state: run.status, cancel_requested_at: null })
+  const waitingIds = useWaitingRunIds()
   const open = !run.finished_at
+  const mark =
+    open && waitingIds.has(run.id)
+      ? { tone: 'needs-you' as const, label: STATUS_WORDS['needs-you'] }
+      : runMark({ state: run.status, cancel_requested_at: null })
   const at = open ? (run.started_at ?? null) : run.finished_at
   const marked = MARKED_TONES.has(mark.tone)
   if (stacked)
     return (
       <span className="tw:inline-flex tw:flex-col tw:items-start">
         {marked ? <StatusMark tone={mark.tone} label={mark.label} /> : null}
-        {run.status === 'rejected' ? <span>Rejected</span> : null}
+        {run.status === 'rejected' ? <span>{rejectedWord(run.reason)}</span> : null}
         {at ? <Timestamp value={at} /> : null}
       </span>
     )
@@ -97,7 +103,7 @@ export function LastRun({ row, stacked = false }: { row: WorkflowListItem; stack
       {marked ? (
         <>
           <StatusMark tone={mark.tone} label={mark.label} />
-          {run.status === 'rejected' ? <span>Rejected</span> : null}
+          {run.status === 'rejected' ? <span>{rejectedWord(run.reason)}</span> : null}
           {at ? <span>·</span> : null}
         </>
       ) : null}

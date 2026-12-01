@@ -494,11 +494,11 @@ export function workflowsApi(api: ApiClient) {
           },
         }),
       ),
-    approvals: async (id: string): Promise<WorkflowApproval[]> =>
+    approvals: async (id?: string): Promise<WorkflowApproval[]> =>
       (
         await unwrap(
           api.GET('/api/workflow-approvals', {
-            params: { query: { limit: APPROVALS_CAP, artifact_id: id } },
+            params: { query: { limit: APPROVALS_CAP, ...(id ? { artifact_id: id } : {}) } },
           }),
         )
       ).data,
@@ -520,11 +520,13 @@ export function workflowsApi(api: ApiClient) {
           body: { decision, payload_hash: payloadHash, ...(reason ? { reason } : {}) },
         }),
       ),
-    tasks: async (id: string, q?: string): Promise<WorkflowTask[]> =>
+    tasks: async (id?: string, q?: string): Promise<WorkflowTask[]> =>
       (
         await unwrap(
           api.GET('/api/workflow-tasks', {
-            params: { query: { limit: TASKS_CAP, artifact_id: id, ...(q ? { q } : {}) } },
+            params: {
+              query: { limit: TASKS_CAP, ...(id ? { artifact_id: id } : {}), ...(q ? { q } : {}) },
+            },
           }),
         )
       ).data,

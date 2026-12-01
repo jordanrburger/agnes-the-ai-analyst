@@ -103,7 +103,7 @@ describe('run causes', () => {
         { ...approval, decided_via: 'agent', agent_slug: 'chief', reason: 'looks odd' },
         'Send it',
       ),
-    ).toBe("Agent chief refused the approval of 'Send it': looks odd")
+    ).toBe("Agent chief refused the approval of 'Send it': looks odd.")
   })
 
   it('swaps a step id in an error for its title', () => {

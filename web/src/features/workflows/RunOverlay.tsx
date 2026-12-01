@@ -161,18 +161,23 @@ export function annotatedNodes(model: DiagramModel, steps: readonly RunStep[]): 
     const key = model.info.get(node.id)?.stepKey
     if (!key || model.info.get(node.id)?.gate) return node
     const mine = steps.filter((step) => step.step_path === key)
-    const waiting = mine.find((step) => step.waits_for?.name)?.waits_for
+    const waiting = mine.find(
+      (step) => step.waits_for?.name && step.state !== 'succeeded',
+    )?.waits_for
     const named =
       waiting?.name && node.detail?.startsWith('Waits for ')
         ? { ...node, detail: `Waits for ${waiting.you ? 'you' : waiting.name}` }
         : node
+    const finishedPerson =
+      !waiting && node.detail?.startsWith('Waits for ') && mine.some((step) => step.state === 'succeeded')
+    const named2 = finishedPerson ? { ...named, detail: 'Answered' } : named
     const notes = [
       mine.length > 1 ? `ran ${mine.length} times` : null,
       mine.some((step) => step.decision?.simulated === true) ? 'simulated' : null,
     ].filter(Boolean)
     return notes.length > 0
-      ? { ...named, detail: [named.detail, ...notes].filter(Boolean).join(' · ') }
-      : named
+      ? { ...named2, detail: [named2.detail, ...notes].filter(Boolean).join(' · ') }
+      : named2
   })
 }
 

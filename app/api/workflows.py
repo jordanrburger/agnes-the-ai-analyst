@@ -180,6 +180,7 @@ class WorkflowLastRun(BaseModel):
     status: str = Field(description="The run's state, such as succeeded, failed, running or waiting_for_approval.")
     started_at: datetime | None = None
     finished_at: datetime | None = None
+    reason: str | None = Field(default=None, description="For a rejected run: the reason the approver gave, if any.")
 
 
 class WorkflowOpenRun(BaseModel):

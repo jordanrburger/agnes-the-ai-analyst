@@ -128,7 +128,7 @@ class RunConsoleOut(RunOut):
     initiator_name: str | None = None
     failure_reason: str | None = Field(
         default=None,
-        description="For a failed run: why it failed in plain words, never the raw error.",
+        description="For a failed run: why it failed in plain words, never the raw error. For a rejected run: the reason the approver gave.",
     )
     definition_version: int | None = Field(
         default=None, description="The saved version of the workflow this run's activation ran."
@@ -527,7 +527,14 @@ def list_runs(
         mode=flt.mode,
         definition_version=definition_version if versioned else None,
     )
-    rows = [row | {"failure_reason": failure_reason(row)} for row in rows]
+    rows = [
+        row
+        | {
+            "failure_reason": failure_reason(row)
+            or (console.rejection_reason(row["id"]) if row.get("state") == "rejected" else None)
+        }
+        for row in rows
+    ]
     return {
         "data": rows if versioned else [row | {"definition_version": None} for row in rows],
         "next_schedule": console.next_schedule(pub["id"]),

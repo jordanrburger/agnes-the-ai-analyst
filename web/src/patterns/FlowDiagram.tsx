@@ -1912,17 +1912,16 @@ function StateLegend({
   nodes: readonly FlowNodeSpec[]
   statuses: Readonly<Record<string, FlowStatus>>
 }) {
-  const stopped = nodes.some(
-    (node) =>
-      ['card', 'gate', 'stack'].includes(node.shape) && runStateOf(statuses[node.id]) === 'stopped',
-  )
-  const shown = STATE_KEY.filter(([state]) => state !== 'stopped' || stopped)
-  const skipped = new Set(
-    Object.values(statuses)
-      .filter((status) => status.skipped)
-      .map((status) => status.label),
-  )
-  const pendingWord = skipped.size === 1 ? [...skipped][0] : STATUS_WORDS.scheduled
+  const present = new Set<RunState>()
+  const skipped = new Set<string>()
+  for (const node of nodes) {
+    if (!['card', 'gate', 'stack'].includes(node.shape)) continue
+    const status = statuses[node.id]
+    present.add(runStateOf(status))
+    if (status?.skipped) skipped.add(status.label)
+  }
+  const shown = STATE_KEY.filter(([state]) => present.has(state))
+  const pendingWord = skipped.has("Didn't run") ? "Didn't run" : STATUS_WORDS.scheduled
   return (
     <div className="flow-diagram__states" aria-hidden>
       {shown.map(([state, word]) => (

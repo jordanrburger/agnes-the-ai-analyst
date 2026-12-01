@@ -41,7 +41,7 @@ describe('why running again from the failed step is not offered', () => {
           'the workflow was activated again or its authority changed after this run; start a new run instead',
       }),
     ).toBe(
-      'The workflow was activated again, or its authority changed, after this run. Start a new run instead.',
+      'This run used a version that is not the active one now. Replay it as a test run, or start a new run.',
     )
     expect(
       rerunProblemText({

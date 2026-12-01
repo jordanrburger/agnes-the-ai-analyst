@@ -136076,7 +136076,7 @@
                 "type": "null"
               }
             ],
-            "description": "For a failed run: why it failed in plain words, never the raw error.",
+            "description": "For a failed run: why it failed in plain words, never the raw error. For a rejected run: the reason the approver gave.",
             "title": "Failure Reason"
           },
           "finished_at": {
@@ -183127,6 +183127,18 @@
           "id": {
             "title": "Id",
             "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a rejected run: the reason the approver gave, if any.",
+            "title": "Reason"
           },
           "started_at": {
             "anyOf": [

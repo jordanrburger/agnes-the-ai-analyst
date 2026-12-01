@@ -2,7 +2,15 @@ import { Button } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
 import { useMemo, type CSSProperties, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
-import { AppLink, IconButton, SidePanel, StateView, StatusMark, Timestamp } from '../../patterns'
+import {
+  AppLink,
+  IconButton,
+  SidePanel,
+  StateView,
+  STATUS_WORDS,
+  StatusMark,
+  Timestamp,
+} from '../../patterns'
 import { pluralize } from '../../patterns/pluralize'
 import { ProseInline } from '../../patterns/ProseView'
 import { workflowsApi } from './api'
@@ -11,7 +19,8 @@ import { ALL_OF, RUNS_KEY } from './keys'
 import { rowAbilities, startsText, stepLabel, workflowMenu, type RowActions } from './listCards'
 import { workflowPage, workflowRunHref, workflowRunsHref } from './paths'
 import { workflowState } from './present'
-import { runMark } from './runs'
+import { isOpen, rejectedWord, runMark } from './runs'
+import { useWaitingRunIds } from './waitingRuns'
 import type { Viewer, WorkflowListItem, WorkflowRun } from './types'
 
 const RECENT_RUNS = 5
@@ -171,6 +180,7 @@ function PanelBody({
   onRetryShow: () => void
   runs: RunsRead
 }) {
+  const waitingIds = useWaitingRunIds()
   const page = workflowPage(row.artifact_id, row.instance)
   const state = workflowState(row)
   const starts = startsText(row)
@@ -250,7 +260,9 @@ function PanelBody({
         <Section title="Recent runs">
           <ul className="tw:m-0 tw:flex tw:list-none tw:flex-col tw:gap-2 tw:p-0">
             {recent.map((run) => {
-              const mark = runMark(run)
+              const mark = isOpen(run) && waitingIds.has(run.id)
+                ? { tone: 'needs-you' as const, label: STATUS_WORDS['needs-you'] }
+                : runMark(run)
               return (
                 <li key={run.id} className="tw:flex tw:items-center tw:justify-between tw:gap-3">
                   <AppLink
@@ -258,6 +270,7 @@ function PanelBody({
                     href={workflowRunHref(row.artifact_id, run.id, row.instance)}
                   >
                     <StatusMark tone={mark.tone} label={mark.label} />
+                    {run.state === 'rejected' ? ` ${rejectedWord(run.failure_reason)}` : null}
                   </AppLink>
                   {run.started_at ? (
                     <span className="tw:text-sm tw:text-muted-foreground">

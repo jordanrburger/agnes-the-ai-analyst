@@ -3,7 +3,7 @@ import { pluralize } from '../../patterns/pluralize'
 import { STATUS_WORDS, type StatusTone } from '../../patterns/statusWords'
 import type { DiagramModel } from './diagram'
 import { clip, humanize, isObj, items, list, resolve, stepKind, str, type Obj } from './present'
-import { stepMark, stepState, triggerLabel } from './runs'
+import { approvalOf, stepMark, stepState, triggerLabel } from './runs'
 import type { AgentRunRef, Definition, RunStep } from './types'
 
 const LOUD: ReadonlySet<StatusTone> = new Set(['needs-you', 'failed', 'running', 'stuck'])
@@ -183,6 +183,12 @@ function whoOf(
 }
 
 function stateOf(step: RunStep): { tone: StatusTone; label: string } {
+  const approval = approvalOf(step)
+  if (approval && approval.outcome !== 'approved')
+    return {
+      tone: 'stopped',
+      label: approval.outcome === 'expired' ? STATUS_WORDS.stopped : 'Refused',
+    }
   const mark = stepMark(step)
   if (LOUD.has(mark.tone)) return mark
   const state = stepState(step)
@@ -313,9 +319,14 @@ export function outputSummary(output: unknown): string | null {
     return output.trim() ? `Returned ${pluralize(wordCount(output), 'word')}.` : null
   }
   if (!isObj(output)) return null
+  if (Array.isArray(output.rows) && Array.isArray(output.columns)) {
+    const text = `Returned ${pluralize(output.rows.length, 'row')}`
+    return output.truncated === true ? `${text}, and more were left out.` : `${text}.`
+  }
   const parts: string[] = []
   for (const [name, value] of Object.entries(output)) {
     const label = lower(humanize(name))
+    if (value === false) continue
     if (typeof value === 'string') {
       if (!value.trim() || MACHINE_REF.test(value)) continue
       const words = wordCount(value)

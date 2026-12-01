@@ -21,6 +21,17 @@ SUMMARY_WINDOW_DEFAULT = timedelta(days=30)
 SUMMARY_WINDOW_MAX = timedelta(days=366)
 
 
+def rejection_reason(run_id: str) -> str | None:
+    from src.repositories import workflow_approvals_repo
+
+    reasons = [
+        str(row["decision_reason"]).strip()
+        for row in workflow_approvals_repo().decisions_for_root(run_id)
+        if row["state"] == "denied" and (row.get("decision_reason") or "").strip()
+    ]
+    return reasons[-1] if reasons else None
+
+
 def initiator_names(user_ids: list[str | None]) -> dict[str, str]:
     from src.repositories import users_repo
 
@@ -134,6 +145,7 @@ def list_summaries(artifact_ids: list[str], now: datetime | None = None) -> dict
                     "status": run["state"],
                     "started_at": run["started_at"],
                     "finished_at": run["finished_at"],
+                    "reason": rejection_reason(run["id"]) if run["state"] == "rejected" else None,
                 }
                 if (run := latest.get(aid))
                 else None

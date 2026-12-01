@@ -199,10 +199,16 @@ export function versionOf(run: Pick<WorkflowRun, 'definition_version'>): string 
   return run.definition_version != null ? `Version ${run.definition_version}` : null
 }
 
+export function rejectedWord(reason: string | null | undefined): string {
+  const text = reason?.trim()
+  return text ? `Rejected: ${text.replace(/[.!?]+$/, '')}` : 'Rejected'
+}
+
 export function runRowNote(
   run: Pick<WorkflowRun, 'state'> & { failure_reason?: string | null },
 ): string | null {
   if (run.state === 'failed') return run.failure_reason || 'Open the run to see why.'
+  if (run.state === 'rejected') return rejectedWord(run.failure_reason)
   return runNote(run)
 }
 
@@ -264,11 +270,16 @@ export function approvalHeading(approval: StepApproval, title: string): string {
   return `${who} refused '${title}'`
 }
 
+function withStop(text: string): string {
+  const trimmed = text.trim()
+  return /[.!?…]$/.test(trimmed) ? trimmed : `${trimmed}.`
+}
+
 export function approvalReason(approval: StepApproval): string {
   const reason = approval.reason?.trim()
   if (approval.outcome === 'expired') return 'Nobody answered in time.'
   if (approval.outcome === 'unavailable') return 'Nothing was sent.'
-  return reason ? readableSentence(reason) : 'No reason was given.'
+  return reason ? withStop(reason) : 'No reason was given.'
 }
 
 export function approvalCause(approval: StepApproval, title: string): string {
@@ -281,7 +292,7 @@ export function approvalCause(approval: StepApproval, title: string): string {
   if (approval.outcome === 'unavailable')
     return `${who} could not answer the approval of '${title}', so nothing was sent.`
   const reason = approval.reason?.trim()
-  return `${who} refused the approval of '${title}'${reason ? `: ${readableSentence(reason)}` : '.'}`
+  return `${who} refused the approval of '${title}'${reason ? `: ${withStop(reason)}` : '.'}`
 }
 
 const ERROR_WORDS: Record<string, string> = {
