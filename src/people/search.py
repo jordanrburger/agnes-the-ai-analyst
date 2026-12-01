@@ -179,6 +179,7 @@ def search(
         own_scopes = caller_scopes
         if not own_scopes:
             response["view_unavailable"] = "not_in_directory"
+            response["views"] = []
 
     agents = _visible_agents(caller_id, admin) if agents_visible else []
     agent_count: dict[str, int] = {}

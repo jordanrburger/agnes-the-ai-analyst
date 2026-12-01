@@ -2670,6 +2670,9 @@ class TestAbsences:
             "petra@test.com": ["away"],
         }
         assert listed["total"] == 2 and listed["views"] == ["leads", "away"]
+        loner = _auth(create_access_token("loner1", "loner@test.com"))
+        nowhere = client.get("/api/directory/people", params={"view": "my_unit"}, headers=loner).json()
+        assert nowhere["view_unavailable"] == "not_in_directory" and nowhere["views"] == []
         plain = client.get("/api/directory/people", headers=analyst).json()
         assert all(row["matched_views"] == [] for row in plain["data"])
         everyone = client.get(
