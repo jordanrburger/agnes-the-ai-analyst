@@ -95,10 +95,7 @@ def reorder(mode: str, order: list[int], fused: list[float], scores: list[float]
         return order
     head, tail = order[: len(scores)], order[len(scores) :]
     kind = mode.rsplit("+", 1)[1]
-    if kind == "rerank":
-        weight = 1.0
-    else:
-        weight = float(kind.removeprefix("blend"))
+    weight = 1.0 if kind == "rerank" else float(kind.removeprefix("blend"))
     values = r._minmax_normalize([fused[j] for j in head])
     blended = [(1 - weight) * values[i] + weight * scores[i] for i in range(len(head))]
     ranked = sorted(range(len(head)), key=lambda i: (-blended[i], i))
