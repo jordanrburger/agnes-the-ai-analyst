@@ -6939,7 +6939,7 @@ def register_foundation_tools(
     async def agent_schedule_list() -> dict:
         """List THIS agent's own schedules and its recent schedule proposals, as the person you are working for sees them. Call it before proposing any change to an existing schedule, to get the real `schedule_id`, and on the person's next message after a proposal to see whether it was applied, declined or replaced. Works only inside the person's own live web chat with this agent; for another of the person's agents read its schedules with `agent_settings_get` and change them with `agent_settings_update`, both with its `agent_id`.
 
-        Returns `{"agent_id", "owner_timezone", "schedules": [{"id", "name", "schedule", "schedule_label", "timezone", "prompt", "enabled", "next_run_at", "next_run_local", "last_run_at", "last_status"}], "proposals": [{"id", "action", "status", "target_schedule_id", "name", "changed_fields", "stale"}]}`; `enabled` false means paused (no next run). `status` is `pending`, `applied`, `declined`, `expired`, `superseded` or `undone` (the person pressed Undo). When refused (`{"status": "denied", "reason", "message"}`) tell the person the message. Mirrors ``GET /api/v1/agent-schedule-proposals/schedules``.
+        Returns `{"agent_id", "owner_timezone", "schedules": [{"id", "name", "schedule", "schedule_label", "timezone", "prompt", "enabled", "next_run_at", "next_run_local", "last_run_at", "last_status", "last_run"}], "proposals": [{"id", "action", "status", "target_schedule_id", "name", "changed_fields", "stale"}]}`; `enabled` false means paused (no next run). `last_status` says only whether the scheduler handed the last run to the queue (`enqueued`, `backlogged`), not how it went: read `last_run` for that (`run_id`, `status`, `report_kind`, `headline`, `started_at`, `finished_at`, `needs_attention`, `attention_reason`; null before the first run), and `agent_run_get` / `agent_run_transcript` with its `run_id` for the detail. `status` is `pending`, `applied`, `declined`, `expired`, `superseded` or `undone` (the person pressed Undo). When refused (`{"status": "denied", "reason", "message"}`) tell the person the message. Mirrors ``GET /api/v1/agent-schedule-proposals/schedules``.
         """
         status, data = await _wallet_call("GET", "/api/v1/agent-schedule-proposals/schedules")
         if status == 200:
@@ -14994,6 +14994,13 @@ def register_foundation_tools(
             cursor:       ``next_cursor`` from a previous call, to page back
                           through older runs.
 
+        Inside an agent's own chat this works only while its owner is typing
+        to it in the web chat, and only for that same agent: pass its id as
+        ``slug``. There it shows the content of the runs that ran as the
+        owner (their own turns and its schedules) and withholds the rest.
+        Any other run or chat of an agent gets 403
+        ``agent_runtime_requires_owner_credential``.
+
         Returns ``{"data": [...], "has_more": bool, "next_cursor": str|null}``.
         Mirrors ``GET /api/v1/agents/{slug}/runs`` and ``agnes agent runs``.
         """
@@ -15038,6 +15045,13 @@ def register_foundation_tools(
         a scheduled or trigger-fired run) lists and fetches the files it wrote
         through ``agent_session_files`` / ``agent_session_file_download``.
 
+        Inside an agent's own chat this works only while its owner is typing
+        to it in the web chat, and only for that same agent: pass its id as
+        ``slug``. There it shows the content of the runs that ran as the
+        owner (their own turns and its schedules) and withholds the rest.
+        Any other run or chat of an agent gets 403
+        ``agent_runtime_requires_owner_credential``.
+
         Args:
             slug:   Agent slug (from ``agent_list``).
             run_id: Run id (from ``agent_runs``).
@@ -15065,6 +15079,13 @@ def register_foundation_tools(
         like credentials are masked; long values carry ``*_truncated``
         markers. Purchases come on the first page only; pass ``next_cursor``
         back as ``cursor`` for the next page of messages.
+
+        Inside an agent's own chat this works only while its owner is typing
+        to it in the web chat, and only for that same agent: pass its id as
+        ``slug``. There it shows the content of the runs that ran as the
+        owner (their own turns and its schedules) and withholds the rest.
+        Any other run or chat of an agent gets 403
+        ``agent_runtime_requires_owner_credential``.
 
         Args:
             slug:   Agent slug (from ``agent_list``), or the agent id.

@@ -10278,6 +10278,16 @@
             "title": "Id",
             "type": "string"
           },
+          "last_run": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScheduleLastRunOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "last_run_at": {
             "anyOf": [
               {
@@ -139491,6 +139501,84 @@
           "total"
         ],
         "title": "ScalingDecisionsResponse",
+        "type": "object"
+      },
+      "ScheduleLastRunOut": {
+        "properties": {
+          "attention_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attention Reason"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "headline": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Headline"
+          },
+          "needs_attention": {
+            "default": false,
+            "title": "Needs Attention",
+            "type": "boolean"
+          },
+          "report_kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Report Kind"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id",
+          "status"
+        ],
+        "title": "ScheduleLastRunOut",
         "type": "object"
       },
       "ScheduleOut": {
@@ -307137,7 +307225,7 @@
     },
     "/api/v1/agent-schedule-proposals/schedules": {
       "get": {
-        "description": "This agent's own schedules (id, name, cadence, time zone, prompt, paused or not, next and last run) and its recent schedule proposals with their state (`pending`, `applied`, `declined`, `expired`, `superseded`, `undone`), for the agent to read before it proposes any change, so it uses the real `schedule_id`. Admitted exactly like `POST /api/v1/agent-schedule-proposals`: the agent's owner in an open turn of their own web chat; `409 schedule_management_disabled` while the autonomous agent switch is off.",
+        "description": "This agent's own schedules (id, name, cadence, time zone, prompt, paused or not, next and last run) with `last_run`, the newest run the schedule started (`run_id`, `status`, `report_kind`, `headline`, `started_at`, `finished_at`, `needs_attention`, `attention_reason`; null before its first run), and its recent schedule proposals with their state (`pending`, `applied`, `declined`, `expired`, `superseded`, `undone`), for the agent to read before it proposes any change, so it uses the real `schedule_id`. Admitted exactly like `POST /api/v1/agent-schedule-proposals`: the agent's owner in an open turn of their own web chat; `409 schedule_management_disabled` while the autonomous agent switch is off. `last_status` says only whether the scheduler handed the last tick to the queue (`enqueued`, `backlogged`) or could not; how that run went is `last_run`.",
         "operationId": "list_agent_schedules_api_v1_agent_schedule_proposals_schedules_get",
         "parameters": [
           {

@@ -712,3 +712,58 @@ def test_a_schedule_is_saved_only_with_its_tools_approved_for_runs_nobody_watche
     confirmed = _confirm(world, pending["id"]).json()["proposal"]
     assert confirmed["tools_granted"] == ["tool:slack.read"]
     assert "tool:slack.read" in approvals.list_keys(world.agent_id)
+
+
+def test_the_agent_tells_its_owner_in_chat_how_its_scheduled_run_went(world):
+    from app.auth.access import mint_agent_session_jwt
+    from app.chat.types import Surface
+    from src.repositories import agent_runs_repo, agents_repo, chat_session_repo
+
+    _seed_schedule(world)
+    run_session = chat_session_repo().create_session(user_email=OWNER, surface=Surface("api"), agent_id=world.agent_id)
+    runs = agent_runs_repo()
+    runs.open_run(
+        "run_morning",
+        world.agent_id,
+        "owner1",
+        "schedule",
+        "Report on yesterday.",
+        status="running",
+        trigger_ref="s-morning",
+        session_id=run_session.id,
+    )
+    runs.close_run(
+        "run_morning", "succeeded", summary="No report today.", report_kind="problem", headline="Gmail asked first."
+    )
+    in_chat = _auth(mint_agent_session_jwt(_live_turn(world).id))
+
+    last = world.client.get(LIST, headers=in_chat).json()["schedules"][0]["last_run"]
+    assert last["run_id"] == "run_morning" and last["status"] == "succeeded"
+    assert last["report_kind"] == "problem" and last["headline"] == "Gmail asked first."
+
+    listed = world.client.get(f"/api/v1/agents/{world.agent_id}/runs", headers=in_chat)
+    assert listed.status_code == 200
+    (row,) = listed.json()["data"]
+    assert row["id"] == "run_morning" and row["content_withheld"] is False and row["can_cancel"] is False
+    detail = world.client.get(f"/api/v1/agents/{world.agent_id}/runs/run_morning", headers=in_chat)
+    assert detail.status_code == 200 and detail.json()["prompt"] == "Report on yesterday."
+    transcript = world.client.get(f"/api/v1/agents/{world.agent_id}/runs/run_morning/transcript", headers=in_chat)
+    assert transcript.status_code == 200 and transcript.json()["run_id"] == "run_morning"
+
+    other_id = str(uuid.uuid4())
+    agents_repo().create(id=other_id, owner_user_id="owner1", name="Other", slug="other", status="ready")
+    unattended = _auth(mint_agent_session_jwt(run_session.id))
+    idle = _auth(
+        mint_agent_session_jwt(
+            chat_session_repo().create_session(user_email=OWNER, surface=Surface("web"), agent_id=world.agent_id).id
+        )
+    )
+    for headers, path in (
+        (in_chat, f"/api/v1/agents/{other_id}/runs"),
+        (unattended, f"/api/v1/agents/{world.agent_id}/runs"),
+        (idle, f"/api/v1/agents/{world.agent_id}/runs/run_morning"),
+        (unattended, f"/api/v1/agents/{world.agent_id}/runs/run_morning/transcript"),
+    ):
+        refused = world.client.get(path, headers=headers)
+        assert refused.status_code == 403, path
+        assert refused.json()["detail"]["code"] == "agent_runtime_requires_owner_credential"

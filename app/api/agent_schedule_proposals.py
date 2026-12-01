@@ -23,6 +23,7 @@ from app.chat.schedule_tools import MAX_SCHEDULE_TOOLS, check_schedule_tools
 from src.audit_helpers import log_safe
 from src.human_turn import HumanTurnRefused, verified_human_turn
 from src.repositories import (
+    agent_runs_repo,
     agent_schedule_proposals_repo,
     agent_schedules_repo,
     agents_repo,
@@ -199,6 +200,17 @@ class UndoScheduleProposalOut(BaseModel):
     undone: bool
 
 
+class ScheduleLastRunOut(BaseModel):
+    run_id: str
+    status: str
+    report_kind: str | None = None
+    headline: str | None = None
+    started_at: str | None = None
+    finished_at: str | None = None
+    needs_attention: bool = False
+    attention_reason: str | None = None
+
+
 class AgentScheduleListItemOut(BaseModel):
     id: str
     name: str
@@ -211,6 +223,7 @@ class AgentScheduleListItemOut(BaseModel):
     next_run_local: str | None = None
     last_run_at: str | None = None
     last_status: str | None = None
+    last_run: ScheduleLastRunOut | None = None
 
 
 class AgentScheduleListOut(BaseModel):
@@ -618,13 +631,15 @@ def propose_schedule(
 
 @router.get("/agent-schedule-proposals/schedules", response_model=AgentScheduleListOut)
 def list_agent_schedules(principal: tuple[str, str, str] = Depends(require_reporting_session)) -> dict:
-    """This agent's own schedules (id, name, cadence, time zone, prompt, paused or not, next and last run) and its recent schedule proposals with their state (`pending`, `applied`, `declined`, `expired`, `superseded`, `undone`), for the agent to read before it proposes any change, so it uses the real `schedule_id`. Admitted exactly like `POST /api/v1/agent-schedule-proposals`: the agent's owner in an open turn of their own web chat; `409 schedule_management_disabled` while the autonomous agent switch is off."""
+    """This agent's own schedules (id, name, cadence, time zone, prompt, paused or not, next and last run) with `last_run`, the newest run the schedule started (`run_id`, `status`, `report_kind`, `headline`, `started_at`, `finished_at`, `needs_attention`, `attention_reason`; null before its first run), and its recent schedule proposals with their state (`pending`, `applied`, `declined`, `expired`, `superseded`, `undone`), for the agent to read before it proposes any change, so it uses the real `schedule_id`. Admitted exactly like `POST /api/v1/agent-schedule-proposals`: the agent's owner in an open turn of their own web chat; `409 schedule_management_disabled` while the autonomous agent switch is off. `last_status` says only whether the scheduler handed the last tick to the queue (`enqueued`, `backlogged`) or could not; how that run went is `last_run`."""
     caller_user_id = str(principal[1])
     _session_id, agent_id, agent = _admit(principal, "list")
     owner_tz = _owner_timezone(caller_user_id)
     now = datetime.now(UTC)
     items = []
-    for row in agent_schedules_repo().list_for_agent(agent_id):
+    rows = agent_schedules_repo().list_for_agent(agent_id)
+    last_runs = agent_runs_repo().latest_for_triggers("schedule", [str(row["id"]) for row in rows])
+    for row in rows:
         timezone = row.get("timezone") or "UTC"
         upcoming = (
             next_due_at(
@@ -653,6 +668,7 @@ def list_agent_schedules(principal: tuple[str, str, str] = Depends(require_repor
                 "next_run_local": local,
                 "last_run_at": row["last_run_at"].isoformat() if row.get("last_run_at") else None,
                 "last_status": row.get("last_status"),
+                "last_run": _last_run_view(last_runs.get(str(row["id"]))),
             }
         )
     proposals = agent_schedule_proposals_repo().list_recent(agent_id, caller_user_id, RECENT_PROPOSALS_SHOWN)
@@ -662,6 +678,24 @@ def list_agent_schedules(principal: tuple[str, str, str] = Depends(require_repor
         "owner_timezone": owner_tz,
         "schedules": items,
         "proposals": [_view(p, agent) for p in proposals],
+    }
+
+
+def _last_run_view(run: dict[str, Any] | None) -> dict[str, Any] | None:
+    if run is None:
+        return None
+    from src.agent_runs import run_report
+
+    report_kind, headline = run_report(run)
+    return {
+        "run_id": str(run["id"]),
+        "status": str(run["status"]),
+        "report_kind": report_kind,
+        "headline": headline,
+        "started_at": run["started_at"].isoformat() if run.get("started_at") else None,
+        "finished_at": run["finished_at"].isoformat() if run.get("finished_at") else None,
+        "needs_attention": bool(run.get("needs_attention")),
+        "attention_reason": run.get("attention_reason"),
     }
 
 

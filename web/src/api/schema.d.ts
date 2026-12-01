@@ -30083,6 +30083,7 @@ export interface components {
         AgentScheduleListItemOut: {
             enabled: boolean;
             id: string;
+            last_run?: components["schemas"]["ScheduleLastRunOut"] | null;
             last_run_at?: string | null;
             last_status?: string | null;
             name: string;
@@ -48942,6 +48943,16 @@ export interface components {
         ScalingDecisionsResponse: {
             decisions: components["schemas"]["ScalingDecision"][];
             total: number;
+        };
+        ScheduleLastRunOut: {
+            attention_reason?: string | null;
+            finished_at?: string | null;
+            headline?: string | null;
+            needs_attention: boolean;
+            report_kind?: string | null;
+            run_id: string;
+            started_at?: string | null;
+            status: string;
         };
         ScheduleOut: {
             agent_id: string;
