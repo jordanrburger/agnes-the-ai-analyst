@@ -1910,3 +1910,44 @@ def test_filtered_runs_get_a_lane_of_their_own_next_to_light():
     assert PERSON_LANE not in runtime.spawned_lanes(("heavy", "agent"))
     with pytest.raises(ValueError):
         register_kind(JobKind(name="knowledge-packaging", handler=lambda *a: None, lane=PERSON_LANE))
+
+
+def test_a_filtered_run_finishes_while_long_jobs_hold_both_light_slots(worker_db, monkeypatch):
+    monkeypatch.setenv("AGNES_WORKER_LANES", "light")
+    from app.worker.registry import LIGHT_LANE, PERSON_LANE, JobKind, register_kind
+    from app.worker.runtime import worker_loop
+    from src.job_priority import PERSON_WAITING
+    from src.repositories import jobs_repo
+
+    release = threading.Event()
+    started: list[str] = []
+
+    def long_job(payload: dict) -> None:
+        started.append(payload["n"])
+        release.wait(20)
+
+    register_kind(JobKind(name="long_light_job", handler=long_job, lane=LIGHT_LANE, lease_seconds=60))
+    register_kind(
+        JobKind(name="artifacts-filtered-run", handler=lambda payload: None, lane=PERSON_LANE, lease_seconds=60)
+    )
+    repo = jobs_repo()
+    long_ids = [repo.enqueue("long_light_job", {"n": str(n)})["id"] for n in range(2)]
+    seen: dict = {}
+
+    def reached() -> bool:
+        if len(started) == 2 and "run" not in seen:
+            seen["run"] = repo.enqueue("artifacts-filtered-run", {}, priority=PERSON_WAITING)["id"]
+        run_id = seen.get("run")
+        if run_id is None or repo.get(run_id)["status"] != "done":
+            return False
+        seen["long"] = [repo.get(job_id)["status"] for job_id in long_ids]
+        release.set()
+        return True
+
+    try:
+        asyncio.run(_run_and_cancel(worker_loop(worker_id="test-worker", poll_interval_s=0.05), 0.1, until=reached))
+    finally:
+        release.set()
+
+    assert repo.get(seen["run"])["status"] == "done"
+    assert seen["long"] == ["running", "running"]
