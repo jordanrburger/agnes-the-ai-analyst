@@ -21,7 +21,8 @@ from src.ingest.collection_lock import (
     ensure_master_views,
 )
 from src.ingest.document import SourceDocument, embed_chunks, extract_document
-from src.ingest.embeddings import embedding_dimension, embedding_model_name
+from src.ingest.embeddings import embedding_dimension, embedding_reuse_identity
+from src.corpus_allowlist import classify
 from src.ingest.formats import TABULAR_EXTS
 from src.ingest.pages import pdf_page_starts, stored_source_name
 from src.ingest.spreadsheet import TEXT_COLUMNS_NOTE
@@ -203,8 +204,12 @@ def _chunk_embed_store(corpus_id: str, file_id: str, source) -> tuple[int, bool]
         previous = chunks_repo.list_chunk_pages(file_id)
         if [(p["ordinal"], p["text"]) for p in previous] == [(c.ordinal, c.text) for c in chunks]:
             pages = [p["page"] for p in previous]
-    model = embedding_model_name()
-    known = chunks_repo.reusable_vectors(file_id, model)
+    model = embedding_reuse_identity()
+    try:
+        known = chunks_repo.reusable_vectors(file_id, model)
+    except Exception:
+        logger.warning("could not read the kept vectors of file_id=%s — embedding every chunk", file_id, exc_info=True)
+        known = {}
     chunks_repo.delete_for_file(file_id)
     rows = [
         {
@@ -299,6 +304,10 @@ def _awaiting_detail(detail: dict, started_row: dict) -> dict:
     started = started_row.get("processing_detail") or {}
     carried = {key: started[key] for key in _CARRIED_ACROSS_REBUILD if started.get(key)}
     return {**detail, AWAITING_REBUILD: True, **carried}
+
+
+def keeps_text_vectors(filename: str) -> bool:
+    return classify(filename) in ("tier1", "tier2") and _ext_of(filename, None) not in TABULAR_EXTS
 
 
 def is_tabular_file(row: dict) -> bool:

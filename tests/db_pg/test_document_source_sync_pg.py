@@ -480,7 +480,10 @@ def test_the_sharepoint_ingestor_keeps_writing_the_rows_it_always_wrote(repos, m
 
 def test_a_changed_document_embeds_only_its_changed_chunks_and_a_model_change_embeds_all(repos, monkeypatch):
     from src.ingest.embeddings import embedding_dimension, embedding_model_name
-    from src.ingest.runner import _chunk_embed_store
+    from src.ingest.runner import _chunk_embed_store, keeps_text_vectors
+
+    assert keeps_text_vectors("a.md") and keeps_text_vectors("a.png")
+    assert not any(keeps_text_vectors(name) for name in ("a.csv", "a.zip", "a.exe", "noext"))
 
     dim = embedding_dimension()
     embedded: list[str] = []
@@ -536,7 +539,7 @@ def test_a_changed_document_embeds_only_its_changed_chunks_and_a_model_change_em
     assert models() == {embedding_model_name()}
 
     embedded.clear()
-    monkeypatch.setattr("src.ingest.runner.embedding_model_name", lambda: "another-model")
+    monkeypatch.setattr("src.ingest.runner.embedding_reuse_identity", lambda: "another-model")
     wiki.edit(_doc("p1", page("wordYYYY"), modified_at=EARLIER))
     sync_documents(wiki, CORPUS_ID, "2")
     assert len(embedded) == len(after)
