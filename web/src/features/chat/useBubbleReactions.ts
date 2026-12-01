@@ -103,6 +103,7 @@ export const useBubbleReactions = ({
       !enabled || chatId === null || query.isError
         ? null
         : {
+            canReact: true,
             author,
             quick,
             more,
