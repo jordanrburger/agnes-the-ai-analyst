@@ -5482,11 +5482,6 @@ _EXEMPT: dict[str, str] = {
         "an admin's own switch for admin tools in their web conversations with an agent; it refuses every chat, "
         "agent and personal token so an agent can never give itself admin tools, hence no CLI/MCP surface"
     ),
-    "/api/v1/agents/{agent_id}/listing": (
-        "which shared agents the caller keeps in their own /agents web list - a web-only arrangement "
-        "of that page; agents and the CLI reach a shared agent by its name whether listed or not, "
-        "so no CLI/MCP surface"
-    ),
     "/api/v1/agents/index": (
         "read model for the /agents web page — the caller's own and shared agents "
         "that `agnes agent list` and the agent_list MCP tool already read through "

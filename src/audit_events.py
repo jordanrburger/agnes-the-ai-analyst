@@ -2543,11 +2543,6 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "An admin turned admin tools on or off for their own conversations with one of their agents.",
     ),
-    "agent.listing.update": AuditEvent(
-        "agent.listing.update",
-        "mutation",
-        "A person added an agent shared with them to their Agents list, or took it off; the share is unchanged.",
-    ),
     "home.day.brief": AuditEvent(
         "home.day.brief",
         "mutation",

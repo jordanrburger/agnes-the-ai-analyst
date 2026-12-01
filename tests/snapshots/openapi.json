@@ -7765,12 +7765,6 @@
             "title": "Is Default",
             "type": "boolean"
           },
-          "listed": {
-            "default": true,
-            "description": "The agent shows in the caller's Agents list. Always true for the caller's own agents; an agent shared with them is listed only once they add it (`PUT /api/v1/agents/{agent_id}/listing`).",
-            "title": "Listed",
-            "type": "boolean"
-          },
           "mine": {
             "default": false,
             "title": "Mine",
@@ -7950,37 +7944,6 @@
           "agent_count"
         ],
         "title": "AgentLedUnitRef",
-        "type": "object"
-      },
-      "AgentListingRequest": {
-        "properties": {
-          "listed": {
-            "title": "Listed",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "listed"
-        ],
-        "title": "AgentListingRequest",
-        "type": "object"
-      },
-      "AgentListingResponse": {
-        "properties": {
-          "agent_id": {
-            "title": "Agent Id",
-            "type": "string"
-          },
-          "listed": {
-            "title": "Listed",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "agent_id",
-          "listed"
-        ],
-        "title": "AgentListingResponse",
         "type": "object"
       },
       "AgentMessageBody": {
@@ -11902,12 +11865,6 @@
           "is_admin": {
             "default": false,
             "title": "Is Admin",
-            "type": "boolean"
-          },
-          "listing_available": {
-            "default": false,
-            "description": "Whether the caller can choose which shared agents their Agents list shows (Postgres only).",
-            "title": "Listing Available",
             "type": "boolean"
           },
           "run_cancel_enabled": {
@@ -311003,81 +310960,6 @@
           }
         },
         "summary": "Restore Instruction Revision",
-        "tags": [
-          "agents"
-        ]
-      }
-    },
-    "/api/v1/agents/{agent_id}/listing": {
-      "put": {
-        "description": "Add an agent shared with the caller to their Agents list, or take it off again.\n\nChanges only the caller's own list, never the share: an agent left off the list still opens by its link and\nstill runs. The caller's own agents are always listed (400 `own_agent`). Needs a Postgres-backed instance\n(501 otherwise).",
-        "operationId": "set_agent_listing_api_v1_agents__agent_id__listing_put",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "agent_id",
-            "required": true,
-            "schema": {
-              "title": "Agent Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/AgentListingRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AgentListingResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Set Agent Listing",
         "tags": [
           "agents"
         ]
