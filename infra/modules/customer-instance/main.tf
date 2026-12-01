@@ -381,25 +381,27 @@ locals {
   # first-boot-seed handoff as studio_enabled above — module-wide, one value
   # for every VM, mirroring its historical `var.data_source` env behavior.
   instance_data_source_map = var.data_source != "" ? { type = var.data_source } : {}
-  instance_features_seed = {
-    better_search               = true
-    graph_auto_reconcile        = true
-    graph_merge_tools           = true
-    graph_word_order_key        = true
-    graph_write_time_resolution = true
-    library_knowledge_map       = true
-    search_index_mirror         = true
+  instance_switch_seed = {
+    features = {
+      better_search               = true
+      graph_auto_reconcile        = true
+      graph_merge_tools           = true
+      graph_word_order_key        = true
+      graph_write_time_resolution = true
+      library_knowledge_map       = true
+      search_index_mirror         = true
+    }
+    graph = {
+      document_status        = true
+      exact_answers          = true
+      record_organisations   = true
+      record_route           = true
+      record_unknown_sources = true
+      source_anchors         = true
+      typed_values           = true
+    }
+    extraction = { facts = { coverage_manifest_enabled = true } }
   }
-  instance_graph_seed = {
-    document_status        = true
-    exact_answers          = true
-    record_organisations   = true
-    record_route           = true
-    record_unknown_sources = true
-    source_anchors         = true
-    typed_values           = true
-  }
-  instance_extraction_seed = { facts = { coverage_manifest_enabled = true } }
   # Assemble the top-level YAML map, dropping empty sub-blocks: `instance:` gets
   # the scalar branding keys plus custom_scripts (verbatim); `theme:` gets the
   # set colours; `studio:` gets the toggle above; `data_source:` gets the
@@ -438,16 +440,16 @@ locals {
         embeddings = {
           url        = try(inst.search_models.embeddings_url, "")
           model      = try(inst.search_models.embeddings_model, "")
-          dimensions = try(inst.search_models.dimensions, 0)
-          timeout_ms = try(inst.search_models.timeout_ms, 0)
+          dimensions = try(inst.search_models.dimensions, null)
+          timeout_ms = try(inst.search_models.timeout_ms, null)
         }
         reranker = {
           url             = try(inst.search_models.reranker_url, "")
           model           = try(inst.search_models.reranker_model, "")
-          prompt_template = try(inst.search_models.reranker_prompt_template, "")
-          timeout_ms      = try(inst.search_models.timeout_ms, 0)
+          prompt_template = try(inst.search_models.reranker_prompt_template, null)
+          timeout_ms      = try(inst.search_models.timeout_ms, null)
         }
-      } : section => value if value.url != ""
+      } : section => { for k, v in value : k => v if v != null && v != "" } if value.url != ""
     }
   }
   instance_branding_map = {
@@ -462,11 +464,7 @@ locals {
       length(local.instance_theme_colors[inst.name]) > 0 ? { theme = local.instance_theme_colors[inst.name] } : {},
       length(local.instance_studio_map) > 0 ? { studio = local.instance_studio_map } : {},
       length(local.instance_data_source_map) > 0 ? { data_source = local.instance_data_source_map } : {},
-      {
-        features   = local.instance_features_seed
-        graph      = local.instance_graph_seed
-        extraction = local.instance_extraction_seed
-      },
+      local.instance_switch_seed,
       length(local.instance_search_seed[inst.name]) > 0 ? { search = local.instance_search_seed[inst.name] } : {}
     )
   }

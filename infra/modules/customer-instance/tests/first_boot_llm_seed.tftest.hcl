@@ -164,9 +164,9 @@ run "search_models_seed_the_endpoint_without_a_key" {
 
   assert {
     condition = yamldecode(base64decode(local.instance_branding_b64["agnes-prod"])).search == {
-      embeddings = { url = "https://models.example.com/v1/embeddings", model = "BAAI/bge-m3", dimensions = 1024, timeout_ms = 3000 }
+      embeddings = { url = "https://models.example.com/v1/embeddings", model = "BAAI/bge-m3" }
     }
-    error_message = "search_models without a reranker_url must seed search.embeddings only, with no key"
+    error_message = "search_models without a reranker_url must seed search.embeddings only, with no key and no value the caller left unset"
   }
 }
 

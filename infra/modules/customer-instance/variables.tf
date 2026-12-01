@@ -37,11 +37,11 @@ variable "prod_instance" {
     the new script only runs on freshly-created VMs.
 
     `search_models` seeds `search.embeddings` and, when `reranker_url` is set,
-    `search.reranker` into the FIRST-boot instance.yaml. It stores no API key:
-    set it after the first boot with `agnes admin search-key set --value-stdin`,
-    best before the first upload: until then new documents match by words, the
-    embedding backfill job fails, and their vectors are built once the key is
-    stored. Both hosts must be on `llm_base_url_host_allowlist`.
+    `search.reranker` into the FIRST-boot instance.yaml; an unset optional field
+    keeps the application default, and `timeout_ms` goes into both sections. No
+    API key is seeded: store it with `agnes admin search-key set --value-stdin`
+    before the first upload. Both hosts must be on
+    `llm_base_url_host_allowlist`.
 
     `instance_slug` and `llm_vertex` seed the FIRST-boot instance.yaml, like the
     branding fields: `instance_slug` becomes `instance.slug`, and `llm_vertex`
@@ -354,11 +354,11 @@ variable "prod_instance" {
     search_models = optional(object({
       embeddings_url           = string
       embeddings_model         = string
-      dimensions               = optional(number, 1024)
+      dimensions               = optional(number)
       reranker_url             = optional(string, "")
       reranker_model           = optional(string, "")
-      reranker_prompt_template = optional(string, "none")
-      timeout_ms               = optional(number, 3000)
+      reranker_prompt_template = optional(string)
+      timeout_ms               = optional(number)
     }))
 
     # theme_colors -> the top-level `theme:` block in instance.yaml. Known color
@@ -446,8 +446,8 @@ variable "prod_instance" {
   }
 
   validation {
-    condition     = var.prod_instance.search_models == null ? true : (can(regex("^https?://[^[:space:]]+$", var.prod_instance.search_models.embeddings_url)) && var.prod_instance.search_models.embeddings_model != "" && var.prod_instance.search_models.dimensions > 0 && var.prod_instance.search_models.timeout_ms > 0 && (var.prod_instance.search_models.reranker_url == "") == (var.prod_instance.search_models.reranker_model == "") && (var.prod_instance.search_models.reranker_url == "" || can(regex("^https?://[^[:space:]]+$", var.prod_instance.search_models.reranker_url))) && contains(["none", "qwen3"], var.prod_instance.search_models.reranker_prompt_template))
-    error_message = "prod_instance.search_models needs an http(s) embeddings_url, an embeddings_model, positive dimensions and timeout_ms, reranker_url and reranker_model set together or not at all, and reranker_prompt_template \"none\" or \"qwen3\"."
+    condition     = var.prod_instance.search_models == null ? true : (can(regex("^https?://[^[:space:]]+$", var.prod_instance.search_models.embeddings_url)) && var.prod_instance.search_models.embeddings_model != "" && coalesce(var.prod_instance.search_models.dimensions, 1) > 0 && coalesce(var.prod_instance.search_models.timeout_ms, 1) > 0 && (var.prod_instance.search_models.reranker_url == "") == (var.prod_instance.search_models.reranker_model == "") && can(regex("^(https?://[^[:space:]]+)?$", var.prod_instance.search_models.reranker_url)) && contains(["none", "qwen3"], coalesce(var.prod_instance.search_models.reranker_prompt_template, "none")))
+    error_message = "prod_instance.search_models needs an http(s) embeddings_url, an embeddings_model, positive dimensions and timeout_ms where set, reranker_url and reranker_model set together or not at all, and reranker_prompt_template \"none\" or \"qwen3\"."
   }
 
   validation {
@@ -591,11 +591,11 @@ variable "dev_instances" {
     search_models = optional(object({
       embeddings_url           = string
       embeddings_model         = string
-      dimensions               = optional(number, 1024)
+      dimensions               = optional(number)
       reranker_url             = optional(string, "")
       reranker_model           = optional(string, "")
-      reranker_prompt_template = optional(string, "none")
-      timeout_ms               = optional(number, 3000)
+      reranker_prompt_template = optional(string)
+      timeout_ms               = optional(number)
     }))
     theme_colors = optional(object({
       primary        = optional(string)
@@ -637,8 +637,8 @@ variable "dev_instances" {
   }
 
   validation {
-    condition     = alltrue([for d in var.dev_instances : d.search_models == null ? true : (can(regex("^https?://[^[:space:]]+$", d.search_models.embeddings_url)) && d.search_models.embeddings_model != "" && d.search_models.dimensions > 0 && d.search_models.timeout_ms > 0 && (d.search_models.reranker_url == "") == (d.search_models.reranker_model == "") && (d.search_models.reranker_url == "" || can(regex("^https?://[^[:space:]]+$", d.search_models.reranker_url))) && contains(["none", "qwen3"], d.search_models.reranker_prompt_template))])
-    error_message = "Every dev_instances[*].search_models needs an http(s) embeddings_url, an embeddings_model, positive dimensions and timeout_ms, reranker_url and reranker_model set together or not at all, and reranker_prompt_template \"none\" or \"qwen3\"."
+    condition     = alltrue([for d in var.dev_instances : d.search_models == null ? true : (can(regex("^https?://[^[:space:]]+$", d.search_models.embeddings_url)) && d.search_models.embeddings_model != "" && coalesce(d.search_models.dimensions, 1) > 0 && coalesce(d.search_models.timeout_ms, 1) > 0 && (d.search_models.reranker_url == "") == (d.search_models.reranker_model == "") && can(regex("^(https?://[^[:space:]]+)?$", d.search_models.reranker_url)) && contains(["none", "qwen3"], coalesce(d.search_models.reranker_prompt_template, "none")))])
+    error_message = "Every dev_instances[*].search_models needs an http(s) embeddings_url, an embeddings_model, positive dimensions and timeout_ms where set, reranker_url and reranker_model set together or not at all, and reranker_prompt_template \"none\" or \"qwen3\"."
   }
 
   # Same failure as prod_instance: an alias equal to the domain gives Caddy two

@@ -335,10 +335,10 @@ EXPECTED_DEFINITIONS = {
         'optional(string, ""), background_model = optional(string, ""), '
         "chat_enabled = optional(bool, false)})), search_models = "
         "optional(object({embeddings_url = string, embeddings_model = "
-        "string, dimensions = optional(number, 1024), reranker_url = "
+        "string, dimensions = optional(number), reranker_url = "
         'optional(string, ""), reranker_model = optional(string, ""), '
-        'reranker_prompt_template = optional(string, "none"), timeout_ms = '
-        "optional(number, 3000)})), theme_colors = "
+        "reranker_prompt_template = optional(string), timeout_ms = "
+        "optional(number)})), theme_colors = "
         "optional(object({primary = optional(string), primary_dark = "
         "optional(string), primary_light = optional(string), background = "
         "optional(string), surface = optional(string), border = "
@@ -390,10 +390,10 @@ EXPECTED_DEFINITIONS = {
         'optional(string, ""), background_model = optional(string, ""), '
         "chat_enabled = optional(bool, false)})), search_models = "
         "optional(object({embeddings_url = string, embeddings_model = "
-        "string, dimensions = optional(number, 1024), reranker_url = "
+        "string, dimensions = optional(number), reranker_url = "
         'optional(string, ""), reranker_model = optional(string, ""), '
-        'reranker_prompt_template = optional(string, "none"), timeout_ms = '
-        "optional(number, 3000)})), theme_colors = "
+        "reranker_prompt_template = optional(string), timeout_ms = "
+        "optional(number)})), theme_colors = "
         "optional(object({primary = optional(string), primary_dark = "
         "optional(string), primary_light = optional(string), background = "
         "optional(string), surface = optional(string), border = "

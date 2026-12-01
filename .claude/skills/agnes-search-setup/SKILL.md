@@ -54,9 +54,7 @@ person asks what leaves the instance.
    Compose, recreate `app` (and `extraction-worker` when it runs) after editing
    `.env`; a restart does not re-read it.
    A new fleet instance given the module's `search_models` input already has the
-   addresses and models in its first `instance.yaml`; it still needs the key
-   (`agnes admin search-key set --value-stdin`), best before the first upload,
-   since documents uploaded earlier match by words until the backfill embeds them.
+   addresses and models in its first `instance.yaml`; it still needs the key.
 4. **Write the settings to a file** and show the diff:
    `agnes admin config apply search.yaml --dry-run`. Endpoint: `search.embeddings.url`,
    `.model`, `.dimensions` (and `search.reranker.*` when there is one). Built-in:
