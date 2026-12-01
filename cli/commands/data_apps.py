@@ -1619,6 +1619,9 @@ def _echo_agent_access(body: dict) -> None:
     if "allowed_agents" in body:
         names = "every agent" if allowed is None else ", ".join(a.get("slug") or a["id"] for a in allowed) or "none"
         typer.echo(f"Agents: {names}")
+    if "append_agents" in body:
+        writers = ", ".join(a.get("slug") or a["id"] for a in body["append_agents"]) or "none"
+        typer.echo(f"May write to its tables: {writers}")
     for problem in body.get("problems") or []:
         typer.echo(f"  {problem.get('code')}: {problem.get('detail')}")
     if body.get("next_step"):
@@ -1718,14 +1721,24 @@ def agent_access(
         [], "--agent", help="Let only this agent (slug or id) read the app; repeat for several"
     ),
     all_agents: bool = typer.Option(False, "--all-agents", help="Let every agent read the app"),
+    append_agent: list[str] = typer.Option(
+        [],
+        "--append-agent",
+        help="Let this agent (slug or id) append rows to the app's own tables; repeat for several. Reading never grants writing",
+    ),
+    no_append_agents: bool = typer.Option(
+        False, "--no-append-agents", help="Let no agent append rows to the app's own tables"
+    ),
     json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
     """Show or change whether agents may read an app.
 
     Without a flag it shows the status: off, needs_description, needs_sync or ready. Owner or Admin only for
-    --on, --off, --sync, --agent and --all-agents. --sync stores the deployed agnes-config/views.json as the
+    --on, --off, --sync, --agent, --all-agents, --append-agent and --no-append-agents. --sync stores the deployed agnes-config/views.json as the
     description agents see; run it after each deploy that changes the file. --agent (repeatable) limits reading
-    to those agents; --all-agents lifts the limit.
+    to those agents; --all-agents lifts the limit. Writing is a separate choice: --append-agent (repeatable)
+    names the agents that may append rows to the app's own tables, --no-append-agents removes them all; an
+    agent on the read list alone never writes.
 
     Server-only: the state lives on the server, so there is no --scope. Text output ends with `source: server`.
     """
@@ -1735,6 +1748,9 @@ def agent_access(
     if agent and all_agents:
         typer.echo("Error: use only one of --agent and --all-agents", err=True)
         raise typer.Exit(2)
+    if append_agent and no_append_agents:
+        typer.echo("Error: use only one of --append-agent and --no-append-agents", err=True)
+        raise typer.Exit(2)
     body = None
     change: dict = {}
     if on or off:
@@ -1743,6 +1759,10 @@ def agent_access(
         change["allowed_agents"] = None
     elif agent:
         change["allowed_agents"] = _resolve_agent_ids(agent)
+    if append_agent:
+        change["append_agents"] = _resolve_agent_ids(append_agent)
+    elif no_append_agents:
+        change["append_agents"] = []
     if change:
         resp = api_put(f"/api/data-apps/{slug}/agent-access", json=change)
         if resp.status_code != 200:

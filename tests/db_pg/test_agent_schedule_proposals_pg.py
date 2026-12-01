@@ -668,7 +668,7 @@ def test_a_schedule_is_saved_only_with_its_tools_approved_for_runs_nobody_watche
     approvals.replace(world.agent_id, ["tool:mail.read"], actor_id="owner1")
     needs: dict[str, ScheduleTools] = {}
 
-    def checked(agent, owner_id, names):
+    def checked(agent, owner_id, names, apps=None):
         found = needs[",".join(names)]
         return ScheduleTools(names=list(names), grants=found.grants, blockers=found.blockers)
 
@@ -746,6 +746,122 @@ def test_a_schedule_is_saved_only_with_its_tools_approved_for_runs_nobody_watche
     assert {"tool:cal.read", "tool:cal.write"} <= set(approvals.list_keys(world.agent_id))
     unchanged = _post_proposal(world, credential, action="update", schedule_id=second["schedule_id"])
     assert unchanged.status_code == 409 and unchanged.json()["detail"]["code"] == "no_change"
+
+
+def test_a_schedule_that_writes_to_an_app_settles_the_agents_write_consent_when_it_is_saved(world, monkeypatch):
+    from app.chat.schedule_tools import ScheduleTools, _check_apps, clean_apps
+    from src.repositories import (
+        agent_tool_approvals_repo,
+        audit_repo,
+        data_app_agent_access_repo,
+        data_apps_repo,
+    )
+
+    world.flags["agent_data_app_access"] = True
+
+    def checked(agent, owner_id, names, apps=None):
+        result = ScheduleTools(names=list(names))
+        result.grants.append(
+            {"key": "agnes:data_app_table_append", "name": "data_app_table_append", "source": "Agnes", "mutating": True}
+        )
+        _check_apps(str(agent["id"]), owner_id, clean_apps(apps), result)
+        return result
+
+    monkeypatch.setattr("app.api.agent_schedule_proposals.check_schedule_tools", checked)
+    sales = data_apps_repo().create(slug="sales", name="Sales", owner_user_id="owner1")
+    data_apps_repo().record_deploy(sales, "sha1")
+    foreign = data_apps_repo().create(slug="foreign", name="Foreign", owner_user_id="grantee1")
+    data_apps_repo().record_deploy(foreign, "sha1")
+    data_apps_repo().create(slug="undeployed", name="Undeployed", owner_user_id="owner1")
+    access = data_app_agent_access_repo()
+    tool = ["data_app_table_append"]
+    session = _live_turn(world)
+
+    missing = _propose(world, session, tools=tool)
+    assert missing.status_code == 400 and missing.json()["detail"]["code"] == "apps_required"
+    stray = _propose(world, session, tools=[], apps=["sales"])
+    assert stray.status_code == 400 and stray.json()["detail"]["code"] == "apps_without_tool"
+    for slug, code in (("foreign", "app_not_editable"), ("nope", "app_not_found"), ("undeployed", "app_not_found")):
+        blocked = _propose(world, session, tools=tool, apps=[slug])
+        assert blocked.status_code == 409 and blocked.json()["detail"]["code"] == "schedule_tools_blocked"
+        assert blocked.json()["detail"]["tools"][0]["code"] == code
+    world.flags["agent_data_app_access"] = False
+    off = _propose(world, session, tools=tool, apps=["sales"])
+    assert off.json()["detail"]["tools"][0]["code"] == "app_switch_off"
+    world.flags["agent_data_app_access"] = True
+    assert (access.get(sales) or {}).get("append_agent_ids") is None
+
+    _level("except_critical")
+    first = _propose(world, session, tools=tool, apps=["sales"]).json()
+    assert first["status"] == "applied"
+    assert f"app_append:{sales}" in first["tools_granted"]
+    assert access.get(sales)["append_agent_ids"] == [world.agent_id]
+    assert f"app_append:{sales}" not in agent_tool_approvals_repo().list_keys(world.agent_id)
+    rows, _ = audit_repo().query(action="data_app.agent_access_set", resource="data_app:sales")
+    assert rows[0]["params"]["via"] == "schedule_proposal" and rows[0]["params"]["proposal_id"] == first["id"]
+
+    second = _propose(world, session, name="Evening", tools=tool, apps=["sales"]).json()
+    assert f"app_append:{sales}" not in second["tools_granted"]
+    assert next(t for t in second["tools"] if t["name"] == "sales")["standing"] is True
+    assert _undo(world, first["id"]).status_code == 200
+    assert access.get(sales)["append_agent_ids"] == [world.agent_id]
+
+    _level("ask")
+    access.set_access(
+        sales, enabled=None, agent_ids=None, set_agents=False, updated_by="owner1", append_agent_ids=[], set_append=True
+    )
+    pending = _propose(world, session, name="Later", tools=tool, apps=["sales"]).json()
+    assert pending["status"] == "pending" and access.get(sales)["append_agent_ids"] == []
+    assert _confirm(world, pending["id"]).status_code == 200
+    assert access.get(sales)["append_agent_ids"] == [world.agent_id]
+
+    standing = _propose(world, session, name="Standing", tools=tool, apps=["sales"]).json()
+    assert next(t for t in standing["tools"] if t["name"] == "sales")["standing"] is True
+    access.set_access(
+        sales, enabled=None, agent_ids=None, set_agents=False, updated_by="owner1", append_agent_ids=[], set_append=True
+    )
+    changed = _confirm(world, standing["id"])
+    assert changed.status_code == 409 and changed.json()["detail"]["code"] == "schedule_tools_changed"
+    assert access.get(sales)["append_agent_ids"] == []
+
+
+def test_the_schedule_check_names_the_app_the_owner_and_the_agents_standing_write_consent(world):
+    from app.chat.schedule_tools import check_schedule_tools
+    from src.repositories import agents_repo, data_app_agent_access_repo, data_apps_repo
+
+    world.flags["agent_data_app_access"] = True
+    agent = agents_repo().get_by_id(world.agent_id)
+    mine = data_apps_repo().create(slug="dk-mine", name="Mine", owner_user_id="owner1")
+    data_apps_repo().record_deploy(mine, "sha1")
+    theirs = data_apps_repo().create(slug="dk-theirs", name="Theirs", owner_user_id="grantee1")
+    data_apps_repo().record_deploy(theirs, "sha1")
+    data_apps_repo().create(slug="dk-draft", name="Never deployed", owner_user_id="owner1")
+    names = ["data_app_table_append"]
+
+    fresh = check_schedule_tools(agent, "owner1", names, ["dk-mine"])
+    assert fresh.unchecked is False and fresh.blockers == [] and fresh.apps == ["dk-mine"]
+    assert f"app_append:{mine}" in fresh.keys
+    grant = next(g for g in fresh.grants if g["key"] == f"app_append:{mine}")
+    assert grant == {"key": f"app_append:{mine}", "name": "dk-mine", "source": "Data app", "mutating": True}
+
+    blocked = check_schedule_tools(agent, "owner1", names, ["dk-theirs", "dk-draft", "dk-gone"])
+    assert [(b["name"], b["code"]) for b in blocked.blockers] == [
+        ("dk-theirs", "app_not_editable"),
+        ("dk-draft", "app_not_found"),
+        ("dk-gone", "app_not_found"),
+    ]
+
+    data_app_agent_access_repo().set_access(
+        mine,
+        enabled=None,
+        agent_ids=None,
+        set_agents=False,
+        updated_by="owner1",
+        append_agent_ids=[world.agent_id],
+        set_append=True,
+    )
+    standing = check_schedule_tools(agent, "owner1", names, ["dk-mine"])
+    assert next(g for g in standing.grants if g["key"] == f"app_append:{mine}")["standing"] is True
 
 
 def test_the_agent_tells_its_owner_in_chat_how_its_scheduled_run_went(world):

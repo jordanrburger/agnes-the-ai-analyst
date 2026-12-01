@@ -1892,9 +1892,13 @@ def data_app_agent_info(slug: str) -> dict:
 
 @tool(read_only=False, idempotent=True)
 def data_app_agent_access_set(
-    slug: str, enabled: bool | None = None, allowed_agents: list[str] | None = None, all_agents: bool = False
+    slug: str,
+    enabled: bool | None = None,
+    allowed_agents: list[str] | None = None,
+    all_agents: bool = False,
+    append_agents: list[str] | None = None,
 ) -> dict:
-    """Turn agent access to a hosted data app on or off, or choose which agents may use it.
+    """Turn agent access to a hosted data app on or off, or choose which agents may use it and which may write to its tables.
 
     App owner or Admin only, from their own chat or token; an agent running with its own
     narrowed scope is refused. Only a deployed hosted app qualifies, never a draft or a
@@ -1906,6 +1910,8 @@ def data_app_agent_access_set(
         enabled:        True turns agent access on, False off; omit to leave it as it is.
         allowed_agents: Agents that may use the app: ids, or slugs of agents you own; omit to leave the list as it is.
         all_agents:     True lets every agent use the app again (clears the list).
+        append_agents:  Agents that may append rows to the app's own tables: ids, or slugs of agents you own; an empty
+                        list lets none; omit to leave it as it is. Separate from allowed_agents: reading never grants writing.
 
     Returns the app's agent access state, as ``data_app_agent_info``. Mirrors
     ``PUT /api/data-apps/{slug}/agent-access`` and ``agnes app agent-access``.
@@ -1917,6 +1923,8 @@ def data_app_agent_access_set(
         payload["allowed_agents"] = None
     elif allowed_agents is not None:
         payload["allowed_agents"] = allowed_agents
+    if append_agents is not None:
+        payload["append_agents"] = append_agents
     try:
         return api_put_json(f"/api/data-apps/{_app_segment(slug, 'slug')}/agent-access", payload)
     except V2ClientError as exc:
@@ -2488,9 +2496,10 @@ def data_app_table_append(slug: str, table: str, rows: list[dict], idempotency_k
     Every value must be a scalar (string, number, boolean, or null) — never a
     nested object/array. An app editor (owner, collaborator, Admin), or the
     app's own ``data-app:<slug>`` service token. An agent running with its own
-    scope may append when agent access to data apps is on, the app turned agent
-    access on and names it on its agent list, and both the agent's owner and the
-    person it runs for can edit the app; otherwise it gets ``403 forbidden``.
+    scope may append when agent access to data apps is on, the app is deployed and
+    names it on its write list (``append_agents`` of ``data_app_agent_access_set``;
+    being allowed to read the app does not count), and both the agent's owner and
+    the person it runs for can edit the app; otherwise it gets ``403 forbidden``.
 
     Args:
         slug:  The app's slug.

@@ -1939,9 +1939,9 @@ class TestAgentAppend:
         )
         instance_config._instance_config = None
 
-    def test_only_an_allowlisted_agent_appends_and_nothing_else(self, env):
+    def test_only_an_agent_on_the_write_list_appends_and_nothing_else(self, env):
         from app.auth.dependencies import get_current_user
-        from src.repositories import audit_repo, data_app_agent_access_repo
+        from src.repositories import audit_repo, data_app_agent_access_repo, data_apps_repo
 
         client = env["client"]
         base = f"/api/data-apps/{env['slug']}/tables/answers"
@@ -1952,12 +1952,27 @@ class TestAgentAppend:
         view = declared.json()["view"]
         env["run_owed_rebuilds"]()
         access = data_app_agent_access_repo()
-        access.set_access(env["app_id"], enabled=True, agent_ids=["ag1"], set_agents=True, updated_by="owner1")
         self._switch(env, True)
 
         current = {"user": self._agent()}
         client.app.dependency_overrides[get_current_user] = lambda: current["user"]
         try:
+            access.set_access(env["app_id"], enabled=True, agent_ids=["ag1"], set_agents=True, updated_by="owner1")
+            assert client.post(f"{base}/rows", json={"rows": [{"q1": "x"}]}).status_code == 403
+
+            access.set_access(
+                env["app_id"],
+                enabled=None,
+                agent_ids=None,
+                set_agents=False,
+                updated_by="owner1",
+                append_agent_ids=["ag1"],
+                set_append=True,
+            )
+            assert client.post(f"{base}/rows", json={"rows": [{"q1": "x"}]}).status_code == 403
+
+            data_apps_repo().record_deploy(env["app_id"], "sha1")
+            access.set_access(env["app_id"], enabled=False, agent_ids=[], set_agents=True, updated_by="owner1")
             ok = client.post(f"{base}/rows", json={"rows": [{"q1": "from agent"}]})
             assert ok.status_code == 200, ok.text
             assert ok.json()["rows_written"] == 1
@@ -1972,12 +1987,28 @@ class TestAgentAppend:
             current["user"] = self._agent(caller="other1")
             assert client.post(f"{base}/rows", json={"rows": [{"q1": "x"}]}).status_code == 403
 
-            access.set_access(env["app_id"], enabled=None, agent_ids=None, set_agents=True, updated_by="owner1")
             current["user"] = self._agent()
+            stored = access.set_access(
+                env["app_id"],
+                enabled=None,
+                agent_ids=None,
+                set_agents=False,
+                updated_by="owner1",
+                append_agent_ids=[],
+                set_append=True,
+            )
+            assert stored["append_agent_ids"] == []
             assert client.post(f"{base}/rows", json={"rows": [{"q1": "x"}]}).status_code == 403
 
-            access.set_access(env["app_id"], enabled=None, agent_ids=["ag1"], set_agents=True, updated_by="owner1")
-            assert access.get(env["app_id"])["enabled"] is True
+            access.set_access(
+                env["app_id"],
+                enabled=None,
+                agent_ids=None,
+                set_agents=False,
+                updated_by="owner1",
+                append_agent_ids=["ag1"],
+                set_append=True,
+            )
             self._switch(env, False)
             assert client.post(f"{base}/rows", json={"rows": [{"q1": "x"}]}).status_code == 403
         finally:

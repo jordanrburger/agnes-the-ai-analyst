@@ -115,6 +115,14 @@ saves nothing until you sort it out or leave that step out. **Undo** on the card
 the schedule change but keeps those approvals; remove them in the agent's **Unattended approvals**
 section if you no longer want them.
 
+A schedule that adds rows to a hosted data app's tables names that app, and the same
+rule holds: it is checked before the schedule is saved. The app has to be published, agent access to
+data apps has to be on, and you have to be able to edit the app (owner, collaborator or admin),
+otherwise the agent tells you why and saves nothing. Saving the schedule also lets the agent write to that
+app's tables, a permission that is separate from reading the app. The card lists it as **Can add rows
+to the tables of** the app. **Undo** keeps that permission too; remove it under **Agents that may write
+to this app's tables** in the app's Agent access.
+
 Where your admin turned it on, a schedule you ask for in the web chat with only a
 clock time ("every Monday at 9:00") uses your own time zone from your settings. If you
 never chose one, it uses the time zone of the browser you are chatting from, for that

@@ -7,6 +7,33 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
 
+def append_agent_held_on(conn: Any, app_id: str, agent_id: str) -> bool:
+    held = conn.execute(
+        sa.text(
+            "SELECT 1 FROM data_app_agent_access WHERE app_id = :id "
+            "AND COALESCE(append_agent_ids, '[]'::jsonb) @> jsonb_build_array(CAST(:agent AS text)) FOR SHARE"
+        ),
+        {"id": app_id, "agent": agent_id},
+    ).first()
+    return held is not None
+
+
+def add_append_agent_on(conn: Any, app_id: str, agent_id: str, updated_by: str | None) -> bool:
+    added = conn.execute(
+        sa.text(
+            "INSERT INTO data_app_agent_access AS t (app_id, enabled, append_agent_ids, updated_by, updated_at) "
+            "VALUES (:id, false, jsonb_build_array(CAST(:agent AS text)), :by, now()) "
+            "ON CONFLICT (app_id) DO UPDATE SET "
+            "append_agent_ids = COALESCE(t.append_agent_ids, '[]'::jsonb) || jsonb_build_array(CAST(:agent AS text)), "
+            "updated_by = EXCLUDED.updated_by, updated_at = now() "
+            "WHERE NOT (COALESCE(t.append_agent_ids, '[]'::jsonb) @> jsonb_build_array(CAST(:agent AS text))) "
+            "RETURNING app_id"
+        ),
+        {"id": app_id, "agent": agent_id, "by": updated_by},
+    ).first()
+    return added is not None
+
+
 class DataAppAgentAccessPgRepository:
     def __init__(self, engine: Engine):
         self._engine = engine
@@ -20,7 +47,7 @@ class DataAppAgentAccessPgRepository:
             row = (
                 conn.execute(
                     sa.text(
-                        "SELECT app_id, enabled, synced_at, synced_by, manifest_sha, allowed_agent_ids "
+                        "SELECT app_id, enabled, synced_at, synced_by, manifest_sha, allowed_agent_ids, append_agent_ids "
                         "FROM data_app_agent_access WHERE app_id = :id"
                     ),
                     {"id": app_id},
@@ -76,19 +103,41 @@ class DataAppAgentAccessPgRepository:
         agent_ids: list[str] | None,
         set_agents: bool,
         updated_by: str | None,
-    ) -> None:
+        append_agent_ids: list[str] | None = None,
+        set_append: bool = False,
+    ) -> dict[str, Any]:
         payload = None if agent_ids is None else json.dumps(agent_ids)
+        append_payload = None if append_agent_ids is None else json.dumps(append_agent_ids)
         with self._engine.begin() as conn:
-            conn.execute(
-                sa.text(
-                    "INSERT INTO data_app_agent_access (app_id, enabled, allowed_agent_ids, updated_by, updated_at) "
-                    "VALUES (:id, COALESCE(CAST(:enabled AS boolean), false), "
-                    "CASE WHEN :set_agents THEN CAST(:ids AS jsonb) END, :by, now()) "
-                    "ON CONFLICT (app_id) DO UPDATE SET "
-                    "enabled = COALESCE(CAST(:enabled AS boolean), data_app_agent_access.enabled), "
-                    "allowed_agent_ids = CASE WHEN :set_agents THEN EXCLUDED.allowed_agent_ids "
-                    "ELSE data_app_agent_access.allowed_agent_ids END, "
-                    "updated_by = EXCLUDED.updated_by, updated_at = now()"
-                ),
-                {"id": app_id, "enabled": enabled, "ids": payload, "set_agents": set_agents, "by": updated_by},
+            row = (
+                conn.execute(
+                    sa.text(
+                        "INSERT INTO data_app_agent_access "
+                        "(app_id, enabled, allowed_agent_ids, append_agent_ids, updated_by, updated_at) "
+                        "VALUES (:id, COALESCE(CAST(:enabled AS boolean), false), "
+                        "CASE WHEN :set_agents THEN CAST(:ids AS jsonb) END, "
+                        "CASE WHEN :set_append THEN CAST(:append_ids AS jsonb) END, :by, now()) "
+                        "ON CONFLICT (app_id) DO UPDATE SET "
+                        "enabled = COALESCE(CAST(:enabled AS boolean), data_app_agent_access.enabled), "
+                        "allowed_agent_ids = CASE WHEN :set_agents THEN EXCLUDED.allowed_agent_ids "
+                        "ELSE data_app_agent_access.allowed_agent_ids END, "
+                        "append_agent_ids = CASE WHEN :set_append THEN EXCLUDED.append_agent_ids "
+                        "ELSE data_app_agent_access.append_agent_ids END, "
+                        "updated_by = EXCLUDED.updated_by, updated_at = now() "
+                        "RETURNING app_id, enabled, synced_at, synced_by, manifest_sha, allowed_agent_ids, "
+                        "append_agent_ids"
+                    ),
+                    {
+                        "id": app_id,
+                        "enabled": enabled,
+                        "ids": payload,
+                        "set_agents": set_agents,
+                        "append_ids": append_payload,
+                        "set_append": set_append,
+                        "by": updated_by,
+                    },
+                )
+                .mappings()
+                .one()
             )
+        return dict(row)

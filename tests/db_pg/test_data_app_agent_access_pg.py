@@ -62,3 +62,30 @@ def test_the_row_goes_with_its_app(pg_engine_at_head):
     repo.set_enabled(app_id, True, "owner1")
     assert DataAppsPgRepository(pg_engine_at_head).delete(app_id) is True
     assert repo.get(app_id) is None
+
+
+def test_the_write_list_is_separate_and_one_agent_is_added_once(pg_engine_at_head):
+    from src.repositories.data_app_agent_access_pg import add_append_agent_on, append_agent_held_on
+
+    app_id = _app(pg_engine_at_head)
+    repo = DataAppAgentAccessPgRepository(pg_engine_at_head)
+    read = repo.set_access(app_id, enabled=True, agent_ids=["a1"], set_agents=True, updated_by="owner1")
+    assert read["allowed_agent_ids"] == ["a1"] and read["append_agent_ids"] is None
+    with pg_engine_at_head.begin() as conn:
+        assert append_agent_held_on(conn, app_id, "a1") is False
+        assert add_append_agent_on(conn, app_id, "a1", "owner1") is True
+        assert add_append_agent_on(conn, app_id, "a1", "owner1") is False
+        assert add_append_agent_on(conn, app_id, "a2", "owner1") is True
+        assert append_agent_held_on(conn, app_id, "a1") is True
+    row = repo.get(app_id)
+    assert row["append_agent_ids"] == ["a1", "a2"] and row["allowed_agent_ids"] == ["a1"] and row["enabled"] is True
+    cleared = repo.set_access(
+        app_id,
+        enabled=None,
+        agent_ids=None,
+        set_agents=False,
+        updated_by="owner1",
+        append_agent_ids=[],
+        set_append=True,
+    )
+    assert cleared["append_agent_ids"] == [] and cleared["allowed_agent_ids"] == ["a1"]

@@ -6087,9 +6087,10 @@ SWITCHES: tuple[Switch, ...] = (
             "/api/data-apps/{slug}/signals`), which show in the Inbox and under Needs you on Home for its owner and for "
             "people who follow the kind (`PUT /api/data-apps/{slug}/signals/follow`). Off: all of them answer "
             "`404 agent_data_app_access_disabled` and the page and menu items are not shown. It also lets an agent the app "
-            "names on its agent list append rows to the app's own tables (`POST /api/data-apps/{slug}/tables/{table}/rows`) "
-            "when the agent's owner and the person it runs for can edit the app; off, an agent's append answers "
-            "`403 forbidden`. Postgres only. Read on every request."
+            "names on its write list (`append_agents`, separate from the read list) append rows to the app's own tables "
+            "(`POST /api/data-apps/{slug}/tables/{table}/rows`) when the agent's owner and the person it runs for can "
+            "edit the app; off, an agent's append answers `403 forbidden` and a schedule that appends to an app is "
+            "refused when it is proposed. Postgres only. Read on every request."
         ),
     ),
     Switch(

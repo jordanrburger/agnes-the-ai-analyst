@@ -7,6 +7,10 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 MAX_SCHEDULE_TOOLS = 100
+MAX_SCHEDULE_APPS = 20
+APP_APPEND_TOOL = "data_app_table_append"
+APP_GRANT_PREFIX = "app_append:"
+APP_SOURCE = "Data app"
 
 ALWAYS_ASKS = (
     "This action always asks a person, so a run nobody watches cannot do it.",
@@ -24,6 +28,18 @@ AMBIGUOUS = (
     "More than one connected tool has this name, so it cannot be approved for runs nobody watches.",
     "Name the tool with its connection, as Connection.tool, or ask an admin to rename one of them.",
 )
+APP_UNKNOWN = (
+    "No deployed hosted data app has this slug. Only a published app can take rows, not a draft or a linked app.",
+    "Use the exact slug of the app, from the apps list.",
+)
+APP_SWITCH_OFF = (
+    "Agent access to data apps is off on this instance, so a run nobody watches cannot write to an app's tables.",
+    "Ask an admin to turn on Agent access to data apps, or leave this step out of the schedule.",
+)
+APP_NOT_EDITABLE = (
+    "You cannot edit this app, and only someone who can edit an app lets an agent write to its tables.",
+    "Ask the app's owner to add you as a collaborator or to let this agent write to its tables, or leave this step out.",
+)
 LIVE_CHAT_ONLY_TOOLS = frozenset(
     {"agent_schedule_propose", "agent_schedule_list", "agent_runs", "agent_run_get", "agent_run_transcript"}
 )
@@ -35,6 +51,7 @@ class ScheduleTools:
     grants: list[dict[str, Any]] = field(default_factory=list)
     blockers: list[dict[str, Any]] = field(default_factory=list)
     unchecked: bool = False
+    apps: list[str] = field(default_factory=list)
 
     @property
     def keys(self) -> list[str]:
@@ -46,6 +63,14 @@ def _bare(name: str) -> str:
     if text.startswith("mcp__") and text.count("__") >= 2:
         return text.split("__", 2)[2]
     return text
+
+
+def needs_apps(names: list[str]) -> bool:
+    return any(isinstance(name, str) and _bare(name) == APP_APPEND_TOOL for name in names)
+
+
+def clean_apps(apps: list[str] | None) -> list[str]:
+    return list(dict.fromkeys(a.strip() for a in apps or [] if isinstance(a, str) and a.strip()))
 
 
 def _frame(row: Any) -> str:
@@ -109,7 +134,33 @@ def _passthrough(row: Any, result: ScheduleTools, requested: str, agent_id: str)
     result.blockers.append(_blocker(requested, row.source_name, code, (message, remedy or "")))
 
 
-def check_schedule_tools(agent: dict[str, Any], owner_user_id: str, names: list[str]) -> ScheduleTools:
+def _check_apps(agent_id: str, owner_user_id: str, apps: list[str], result: ScheduleTools) -> None:
+    from app.auth.data_app_viewer import can_edit_data_app
+    from src.data_apps import views_service
+    from src.repositories import data_app_agent_access_repo, data_apps_repo
+
+    result.apps = apps
+    for slug in apps:
+        if not views_service.switch_enabled():
+            result.blockers.append(_blocker(slug, APP_SOURCE, "app_switch_off", APP_SWITCH_OFF))
+            continue
+        row = data_apps_repo().get_by_slug(slug)
+        if row is None or views_service.unsupported_row(row) or not row.get("deployed_sha"):
+            result.blockers.append(_blocker(slug, APP_SOURCE, "app_not_found", APP_UNKNOWN))
+            continue
+        if not can_edit_data_app(owner_user_id, row):
+            result.blockers.append(_blocker(slug, APP_SOURCE, "app_not_editable", APP_NOT_EDITABLE))
+            continue
+        grant = {"key": f"{APP_GRANT_PREFIX}{row['id']}", "name": slug, "source": APP_SOURCE, "mutating": True}
+        stored = data_app_agent_access_repo().get(str(row["id"])) or {}
+        if agent_id in (stored.get("append_agent_ids") or []):
+            grant["standing"] = True
+        result.grants.append(grant)
+
+
+def check_schedule_tools(
+    agent: dict[str, Any], owner_user_id: str, names: list[str], apps: list[str] | None = None
+) -> ScheduleTools:
     from src.agent_tool_preflight import resolve_agent_toolset
 
     wanted = [name for name in dict.fromkeys(n.strip() for n in names if isinstance(n, str)) if name]
@@ -134,5 +185,6 @@ def check_schedule_tools(agent: dict[str, Any], owner_user_id: str, names: list[
             _passthrough(rows[0], result, requested, agent_id)
         elif not _foundation(bare, result, requested) and not _built_in(bare):
             result.blockers.append(_blocker(requested, None, "unknown_tool", UNKNOWN_TOOL))
+    _check_apps(agent_id, owner_user_id, clean_apps(apps), result)
     result.grants = list({grant["key"]: grant for grant in result.grants}.values())
     return result
