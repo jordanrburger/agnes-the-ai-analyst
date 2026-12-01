@@ -738,10 +738,12 @@ release  R ─ F
 No revision id changes, so nothing goes into `migrations/renumbered/` and
 `scripts/dev/renumber_migration.py` is not used: it re-parents a branch's own
 revisions onto a moved head, the opposite of what the lift needs.
-An existing record in `migrations/renumbered/` whose `stamp` is `F` is the
-exception: after the lift a lone `F` no longer implies the revisions between
-`R` and `P`, so the record also applies `C` and stamps `C` (or `M`). A record
-that stamps a later revision still implies `F` and stays as it is.
+An existing record in `migrations/renumbered/` is the exception. Check every
+record whose `stamp` changes its meaning with the lift: a lone `F` no longer
+implies the revisions between `R` and `P`, so such a record keeps its `apply`
+entries, appends `C` and stamps `C`; with `M` instead of `C`, its entries must
+already bring both lines and it stamps `M`. A record that stamps a revision
+whose ancestry the lift does not change stays as it is.
 
 After the lift, `F` and the revisions between `R` and `P` sit on two sibling
 lines, so they run in either order: the patched database runs `F` first, one
