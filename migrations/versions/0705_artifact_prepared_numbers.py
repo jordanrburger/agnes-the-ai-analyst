@@ -30,6 +30,7 @@ _STATES = (
 
 def upgrade() -> None:
     op.execute("SET LOCAL lock_timeout = '5s'")
+    op.execute("CREATE SEQUENCE artifact_prepared_consent_generation_seq")
     op.create_table(
         "artifact_prepared_consents",
         sa.Column("artifact_id", sa.String(), sa.ForeignKey("artifacts.id", ondelete="CASCADE"), nullable=False),
@@ -86,3 +87,4 @@ def downgrade() -> None:
     op.drop_table("artifact_prepared_results")
     op.drop_index("ix_artifact_prepared_consents_user", table_name="artifact_prepared_consents")
     op.drop_table("artifact_prepared_consents")
+    op.execute("DROP SEQUENCE artifact_prepared_consent_generation_seq")

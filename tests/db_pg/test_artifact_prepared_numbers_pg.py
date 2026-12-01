@@ -153,7 +153,7 @@ def test_a_write_from_an_older_consent_generation_is_fenced_out(client, stack, p
     _open(client, stack)
     captured = prepared_numbers.capture(stack["live"], stack["artifact"], {"id": READER})
     second = _consent(stack)
-    assert second["generation"] == first["generation"] + 1
+    assert second["generation"] > first["generation"]
     assert prepared.get_result(stack["artifact"]["id"], READER) is None
 
     stale = prepared_numbers.keep(
@@ -298,3 +298,60 @@ def test_the_planner_skips_a_pair_over_capacity_and_marks_it(stack, prepared, mo
     assert summary["enqueued"] == 1 and summary["capacity"] == 1
     assert [p["user_id"] for p in enqueued] == [READER]
     assert prepared.get_consent(stack["artifact"]["id"], OTHER)["state"] == "paused_capacity"
+
+
+def test_a_run_from_before_a_withdraw_and_reconsent_cannot_write(client, stack, prepared):
+    from src.artifacts import prepared_numbers
+
+    first = _consent(stack)
+    _open(client, stack)
+    captured = prepared_numbers.capture(stack["live"], stack["artifact"], {"id": READER})
+    running = prepared_numbers.PreparationAuthority(
+        stack["artifact"]["id"], READER, first["generation"], first["computation_digest"]
+    )
+    assert running.proceed() is True
+
+    prepared_numbers.withdraw(stack["artifact"], READER, surface="test")
+    again = _consent(stack)
+
+    assert again["generation"] != first["generation"]
+    assert running.proceed() is False
+    assert (
+        prepared_numbers.keep(
+            stack["live"],
+            stack["artifact"],
+            {"id": READER},
+            captured,
+            generation=first["generation"],
+            digest=first["computation_digest"],
+        )
+        is False
+    )
+    assert prepared.get_result(stack["artifact"]["id"], READER) is None
+
+
+def test_a_failed_enqueue_releases_the_days_plan_so_the_next_tick_retries(stack, prepared, monkeypatch):
+    from src.artifacts import prepared_numbers
+
+    _consent(stack)
+    monkeypatch.setattr(prepared_numbers, "window", lambda now: (True, "2026-12-02", UTC))
+    monkeypatch.setattr(prepared_numbers, "_call_cap", lambda artifact_id: 0)
+    monkeypatch.setattr(prepared_numbers, "sweep", lambda now=None: {})
+    calls: list[dict] = []
+
+    class Broken:
+        def enqueue(self, kind, payload, **kwargs):
+            raise RuntimeError("queue down")
+
+    class Jobs:
+        def enqueue(self, kind, payload, **kwargs):
+            calls.append(payload)
+            return {"id": "job", "deduped": False}
+
+    monkeypatch.setattr("src.repositories.jobs_repo", lambda: Broken())
+    assert prepared_numbers.schedule(datetime.now(UTC))["enqueued"] == 0
+    assert prepared.get_consent(stack["artifact"]["id"], READER)["planned_on"] is None
+
+    monkeypatch.setattr("src.repositories.jobs_repo", lambda: Jobs())
+    assert prepared_numbers.schedule(datetime.now(UTC))["enqueued"] == 1
+    assert [payload["user_id"] for payload in calls] == [READER]

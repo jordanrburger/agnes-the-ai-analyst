@@ -633,6 +633,17 @@ class PreparationAuthority:
     generation: int
     digest: str
     refused: str | None = None
+    allowance: int = 0
+    spent: Any = None
+    over_capacity: bool = False
+
+    def within_allowance(self) -> bool:
+        if self.allowance <= 0 or self.spent is None:
+            return True
+        if int(self.spent()) >= self.allowance:
+            self.over_capacity = True
+            return False
+        return True
 
     def holds(self) -> bool:
         if self.refused is not None:
@@ -653,7 +664,7 @@ class PreparationAuthority:
         return True
 
     def proceed(self) -> bool:
-        return self.holds()
+        return self.within_allowance() and self.holds()
 
     def stopped(self) -> bool:
         return not self.holds()
@@ -760,9 +771,20 @@ def prepare(artifact_id: str, user_id: str, generation: int, *, day: str) -> dic
     if _signed_out(manifest, user_id):
         repo.set_state(artifact_id, user_id, int(generation), "paused_signin", error_code="signed_out")
         return outcome("skipped", "signed_out")
-    authority = PreparationAuthority(artifact_id, user_id, int(generation), consent["computation_digest"])
-    viewer = dict(user)
     before = _calls_today(artifact_id)
+    already = prepared_calls_today(artifact_id, day)
+    authority = PreparationAuthority(
+        artifact_id,
+        user_id,
+        int(generation),
+        consent["computation_digest"],
+        allowance=_call_cap(artifact_id),
+        spent=lambda: already + max(0, _calls_today(artifact_id) - before),
+    )
+    if not authority.within_allowance():
+        repo.set_state(artifact_id, user_id, int(generation), "paused_capacity", error_code="capacity")
+        return outcome("skipped", "capacity")
+    viewer = dict(user)
     from src.request_memo import without_request_memo
 
     error: str | None = None
@@ -780,6 +802,9 @@ def prepare(artifact_id: str, user_id: str, generation: int, *, day: str) -> dic
     _charge_prepared_calls(artifact_id, day, calls)
     if authority.refused is not None or not authority.holds():
         return outcome("stopped", "consent_withdrawn", calls=calls)
+    if authority.over_capacity:
+        repo.set_state(artifact_id, user_id, int(generation), "paused_capacity", error_code="capacity")
+        return outcome("stopped", "capacity", calls=calls)
     codes = _error_codes(results) | ({error} if error else set())
     kept = False
     if error is None and _usable(results):
@@ -853,6 +878,7 @@ def plan(
     inactive_days: int,
     cap_for: Any,
     used_for: Any,
+    unmeasured_for: Any = None,
 ) -> tuple[list[Candidate], list[Candidate], list[dict]]:
     eligible: list[Candidate] = []
     inactive: list[dict] = []
@@ -869,7 +895,7 @@ def plan(
                 user_id=str(consent["user_id"]),
                 generation=int(consent["generation"]),
                 last_open_at=opened,
-                reserve=int(consent.get("last_call_count") or 0),
+                reserve=_reserve(consent, unmeasured_for),
             )
         )
     eligible.sort(key=lambda c: c.last_open_at or datetime.min.replace(tzinfo=UTC), reverse=True)
@@ -885,6 +911,37 @@ def plan(
         reserved[candidate.artifact_id] = used + candidate.reserve
         chosen.append(candidate)
     return chosen, skipped, inactive
+
+
+def _reserve(consent: dict, unmeasured_for: Any) -> int:
+    measured = consent.get("last_call_count")
+    if measured is not None and int(measured) > 0:
+        return int(measured)
+    if unmeasured_for is None:
+        return int(measured or 0)
+    return int(unmeasured_for(str(consent["artifact_id"])))
+
+
+def unmeasured_reserve(artifact_id: str) -> int:
+    from app.instance_config import artifacts_limits
+    from src.artifacts import certified_entries
+    from src.artifacts.live_data import live_data_service
+    from src.artifacts.mcp_fetch import fetch_limits
+    from src.repositories import artifacts_repo
+
+    pages = max(1, int(fetch_limits(artifacts_limits()).max_pages))
+    try:
+        artifact = artifacts_repo().get(artifact_id)
+        manifest = live_data_service().manifest(artifact) if artifact is not None else None
+    except Exception:
+        manifest = None
+    if manifest is None:
+        return pages
+    calls = len(getattr(manifest, "fetches", ()) or ())
+    for query in manifest.queries:
+        if certified_entries.reads_inputs(query):
+            calls += len((certified_entries.current(query).definition or {}).get("inputs") or [])
+    return pages * max(1, calls)
 
 
 def window(now: datetime) -> tuple[bool, str, Any]:
@@ -963,6 +1020,7 @@ def schedule(now: datetime | None = None) -> dict[str, Any]:
         inactive_days=inactive_working_days(),
         cap_for=_call_cap,
         used_for=lambda artifact_id: prepared_calls_today(artifact_id, day),
+        unmeasured_for=unmeasured_reserve,
     )
     for consent in inactive:
         repo.set_state(
@@ -995,6 +1053,7 @@ def schedule(now: datetime | None = None) -> dict[str, Any]:
             )
         except Exception:
             log.warning("prepared numbers: could not enqueue a preparation", exc_info=True)
+            repo.release_planned(candidate.artifact_id, candidate.user_id, candidate.generation, day)
             continue
         if row is not None and not row.get("deduped"):
             enqueued += 1

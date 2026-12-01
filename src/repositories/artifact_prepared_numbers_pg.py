@@ -67,9 +67,10 @@ class ArtifactPreparedNumbersPgRepository:
                     INSERT INTO artifact_prepared_consents AS c
                            (artifact_id, user_id, generation, computation_digest, data_mode, credential_identity,
                             source_ids, state, failure_count, last_open_at, created_at, updated_at)
-                    VALUES (:aid, :uid, 1, :digest, :mode, :cred, :sources, 'active', 0, :now, :now, :now)
+                    VALUES (:aid, :uid, nextval('artifact_prepared_consent_generation_seq'), :digest, :mode, :cred,
+                            :sources, 'active', 0, :now, :now, :now)
                     ON CONFLICT (artifact_id, user_id) DO UPDATE SET
-                           generation = c.generation + 1,
+                           generation = EXCLUDED.generation,
                            computation_digest = EXCLUDED.computation_digest,
                            data_mode = EXCLUDED.data_mode,
                            credential_identity = EXCLUDED.credential_identity,
@@ -229,6 +230,16 @@ class ArtifactPreparedNumbersPgRepository:
                 {"aid": artifact_id, "uid": user_id, "gen": generation, "day": day},
             ).rowcount
         return bool(changed)
+
+    def release_planned(self, artifact_id: str, user_id: str, generation: int, day: str) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "UPDATE artifact_prepared_consents SET planned_on = NULL, updated_at = now() "
+                    "WHERE artifact_id = :aid AND user_id = :uid AND generation = :gen AND planned_on = :day"
+                ),
+                {"aid": artifact_id, "uid": user_id, "gen": generation, "day": day},
+            )
 
     def list_for_user(self, user_id: str) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:

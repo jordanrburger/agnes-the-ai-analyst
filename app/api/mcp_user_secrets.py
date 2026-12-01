@@ -27,6 +27,7 @@ an arbitrary source with the owner's credential, sidestepping the agent's
 
 from __future__ import annotations
 
+import asyncio
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -147,7 +148,7 @@ async def delete_my_secret(
     per_user_secrets_repo().delete(source_id, user["id"])
     from src.artifacts.prepared_numbers import source_disconnected
 
-    source_disconnected(str(user["id"]), source_id)
+    await asyncio.to_thread(source_disconnected, str(user["id"]), source_id)
     log_safe(
         user_id=user["id"],
         action="mcp_user_secret.clear",

@@ -11,6 +11,7 @@ from sqlalchemy import (
     Integer,
     LargeBinary,
     PrimaryKeyConstraint,
+    Sequence,
     String,
     Text,
     text,
@@ -28,6 +29,8 @@ PREPARED_STATES = (
     "paused_inactive",
     "needs_reconsent",
 )
+
+GENERATION_SEQUENCE = Sequence("artifact_prepared_consent_generation_seq", metadata=Base.metadata)
 
 _STATE_CHECK = "state IN (" + ", ".join(f"'{state}'" for state in PREPARED_STATES) + ")"
 

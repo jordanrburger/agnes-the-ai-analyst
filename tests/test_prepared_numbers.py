@@ -178,3 +178,37 @@ def test_only_a_person_session_of_the_reader_counts_as_presence():
     assert prepared_numbers.reader_presence_refusal({"bnd": {**cookie, "org": chat}}, user) is not None
     assert prepared_numbers.reader_presence_refusal({}, user) is not None
     assert prepared_numbers.reader_presence_refusal({"bnd": cookie}, None) is not None
+
+
+def test_new_readers_without_a_measured_run_cannot_push_preparation_past_half_the_budget():
+    zone = ZoneInfo("UTC")
+    now = datetime(2026, 12, 2, 5, 30, tzinfo=UTC)
+    consents = [
+        {**_consent(f"new-{index}", now - timedelta(hours=index + 1)), "last_call_count": None}
+        for index in range(10)
+    ]
+    chosen, skipped, _inactive = prepared_numbers.plan(
+        consents,
+        now=now,
+        zone=zone,
+        inactive_days=3,
+        cap_for=lambda _a: 100,
+        used_for=lambda _a: 0,
+        unmeasured_for=lambda _a: 40,
+    )
+    assert [c.user_id for c in chosen] == ["new-0", "new-1"]
+    assert len(skipped) == 8
+    assert sum(c.reserve for c in chosen) <= 100
+
+
+def test_a_running_preparation_stops_before_a_call_past_the_allowance(monkeypatch):
+    spent = {"calls": 0}
+    authority = prepared_numbers.PreparationAuthority(
+        "art_1", "reader", 7, "digest", allowance=100, spent=lambda: spent["calls"]
+    )
+    monkeypatch.setattr(authority, "holds", lambda: True)
+    spent["calls"] = 99
+    assert authority.proceed() is True
+    spent["calls"] = 100
+    assert authority.proceed() is False
+    assert authority.over_capacity is True
