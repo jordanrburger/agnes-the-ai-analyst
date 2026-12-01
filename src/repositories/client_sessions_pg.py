@@ -660,19 +660,26 @@ def _usage_signature(usage: Mapping[str, Any]) -> tuple[int, int, int]:
     return (usage["input_tokens"] or 0, usage["cache_read_tokens"] or 0, usage["cache_write_tokens"] or 0)
 
 
-def _replaced_hashed_usage(hashed: Sequence[Mapping[str, Any]], usage: Sequence[Mapping[str, Any]]) -> dict[str, str]:
+def _replaced_hashed_usage(
+    hashed: Sequence[Mapping[str, Any]], usage: Sequence[Mapping[str, Any]], latest: datetime | None
+) -> dict[str, str]:
     pool: dict[tuple[int, int, int], list[Mapping[str, Any]]] = {}
     for row in hashed:
         pool.setdefault(_usage_signature(row), []).append(row)
     replaced: dict[str, str] = {}
     for event in sorted(usage, key=lambda e: e["occurred_at"]):
-        rows = pool.get(_usage_signature(event))
+        timed = event["occurred_at"] > _UNTIMED
+        anchor = event["occurred_at"] if timed else latest
+        rows = [
+            row
+            for row in pool.get(_usage_signature(event), [])
+            if anchor is None
+            or (abs(row["occurred_at"] - anchor) if timed else row["occurred_at"] - anchor) <= _HASHED_MATCH_WINDOW
+        ]
         if not rows:
             continue
-        row = min(rows, key=lambda r: abs(r["occurred_at"] - event["occurred_at"]))
-        if event["occurred_at"] > _UNTIMED and abs(row["occurred_at"] - event["occurred_at"]) > _HASHED_MATCH_WINDOW:
-            continue
-        rows.remove(row)
+        row = min(rows, key=lambda r: abs(r["occurred_at"] - anchor)) if anchor else rows[0]
+        pool[_usage_signature(event)].remove(row)
         replaced[row["event_key"]] = event["event_key"]
     return replaced
 
@@ -1092,7 +1099,8 @@ class ClientSessionsPgRepository:
         if not hashed:
             return dropped, []
         held = set(conn.execute(_KEYS_HOLDING_TELEMETRY, {**where, "keys": list(usage)}).scalars())
-        replaced = _replaced_hashed_usage(hashed, [row for key, row in usage.items() if key not in held])
+        latest = max((row["occurred_at"] for row in rows.values() if row["occurred_at"] > _UNTIMED), default=None)
+        replaced = _replaced_hashed_usage(hashed, [row for key, row in usage.items() if key not in held], latest)
         if not replaced:
             return dropped, []
         gone = conn.execute(_TAKE_TELEMETRY_ROWS, {**where, "keys": list(replaced)}).all()

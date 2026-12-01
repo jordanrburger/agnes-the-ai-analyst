@@ -1197,6 +1197,7 @@ def _merge_then_retract(repo, *, private):
         _usage("u:h:" + "a" * 32, T0 + timedelta(seconds=9), 7, cache_read_tokens=200),
         _usage("u:h:" + "b" * 32, T0 + timedelta(hours=1), 7, cache_read_tokens=200),
         _usage("u:h:" + "c" * 32, T0, 13),
+        _usage("u:h:" + "d" * 32, T0 + timedelta(days=1), 17),
     ]
     repo.append(telemetry, source="telemetry", owner=owner, received_at=T0)
     sid = repo.find("claude_code", "s1")["id"]
@@ -1207,6 +1208,7 @@ def _merge_then_retract(repo, *, private):
         _usage("u:r2", T0 + timedelta(seconds=2), 7, cache_read_tokens=200),
         _usage("u:r4", T0 + timedelta(hours=3), 7, cache_read_tokens=200),
         _usage("u:r5", datetime(1970, 1, 1, tzinfo=UTC), 13),
+        _usage("u:r6", datetime(1970, 1, 1, tzinfo=UTC), 17),
         _usage("u:r3", T0, 11, attrs={"cwd": "/work"}),
         make_event("claude_code", "s1", "t:x", "tool_call", T0, ref="x", tool_name="Bash", content="{}"),
         make_event("claude_code", "s1", "r:x", "tool_result", T0, ref="x", content="file only"),
@@ -1222,7 +1224,19 @@ def _merge_then_retract(repo, *, private):
             drop_hashed_usage=True,
         )
         merged = {e["event_key"] for e in repo.events(sid)}
-        assert merged == {"p:1", "t:x", "u:r1", "u:r2", "u:r3", "u:r4", "u:r5", "r:x", "u:h:" + "b" * 32}
+        assert merged == {
+            "p:1",
+            "t:x",
+            "u:r1",
+            "u:r2",
+            "u:r3",
+            "u:r4",
+            "u:r5",
+            "u:r6",
+            "r:x",
+            "u:h:" + "b" * 32,
+            "u:h:" + "d" * 32,
+        }
     if private:
         repo.mark_private("s1", "u1")
     traced = make_event("claude_code", "s1", "t:x", "tool_call", T0, ref="x", attrs={"command": "ls"})
@@ -1245,7 +1259,7 @@ def test_a_private_mark_scrubs_the_kept_telemetry_row_before_a_retraction_restor
     before, after = _merge_then_retract(repo, private=True)
     assert set(after) == {*before, "u:r3"}
     assert after["p:1"]["content"] is None
-    assert [after[k]["input_tokens"] for k in sorted(before)] == [None, None, 7, 7, 13, 5]
+    assert [after[k]["input_tokens"] for k in sorted(before)] == [None, None, 7, 7, 13, 17, 5]
 
 
 def test_adopting_a_key_clears_the_old_projection_and_moves_its_annotation(repo, pg_engine_with_schema):
