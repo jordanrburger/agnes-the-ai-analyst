@@ -180,7 +180,9 @@ def _stored_search(config) -> str:
 def _search_key() -> str:
     global _search_cache
     config = _endpoint_config()
-    wanted = None if config is None else endpoint_vector_key(config)
+    wanted: str | None = "" if config is None and _endpoint_half_set() else None
+    if config is not None:
+        wanted = endpoint_vector_key(config)
     cached = _search_cache if _search_cache is not None and _search_cache[1] == wanted else None
     if cached is not None and time.monotonic() - cached[0] < SERVING_TTL_S:
         return cached[2]
