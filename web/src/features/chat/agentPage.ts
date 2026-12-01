@@ -18,12 +18,19 @@ export const openAgentRunDetails = (
 
 export const PERSONAL_AGENT_SETTINGS_HREF = '/me/personal-agent'
 
+export const ARTIFACT_WATCHING_LABEL = 'Artifact watching'
+
+export const personalAgentSettingsHref = (agentId?: string | null): string =>
+  agentId
+    ? `${PERSONAL_AGENT_SETTINGS_HREF}?${new URLSearchParams({ from: agentId }).toString()}`
+    : PERSONAL_AGENT_SETTINGS_HREF
+
 export function agentPageMenu(agent: AgentIndexRow, actions: AgentMenuActions): OverflowMenuItem[] {
   const owner = !isRecipient(agent) && agent.mine && agent.ownership.kind === 'mine'
   const named = !agent.is_default
   return [
     ...(owner && agent.personal_agent
-      ? [{ label: 'Agent settings', href: PERSONAL_AGENT_SETTINGS_HREF }]
+      ? [{ label: ARTIFACT_WATCHING_LABEL, href: personalAgentSettingsHref(agent.id) }]
       : []),
     ...(owner && named && !agent.personal_agent
       ? [{ label: 'Share…', onSelect: actions.share }]

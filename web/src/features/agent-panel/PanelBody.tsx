@@ -38,7 +38,10 @@ export function PanelBody({
   const [editing, setEditing] = useState(false)
   const loaded = query.data
   const settings = loaded?.personal_settings_path
-    ? { href: loaded.personal_settings_path, label: 'Agent settings' }
+    ? {
+        href: `${loaded.personal_settings_path}?${new URLSearchParams({ from: loaded.agent_id }).toString()}`,
+        label: 'Artifact watching',
+      }
     : loaded?.builder_path
       ? { href: loaded.builder_path, label: builderRetired() ? 'Advanced settings' : 'Settings' }
       : null

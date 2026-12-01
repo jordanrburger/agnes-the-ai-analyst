@@ -82,7 +82,12 @@ import { useVoiceFrames } from './useVoiceFrames'
 import { useVoiceRefresh } from './useVoiceRefresh'
 import { VoiceCallBar } from './VoiceCallBar'
 import { callTarget } from './voiceAgent'
-import { agentPageMenu, openAgentRunDetails, PERSONAL_AGENT_SETTINGS_HREF } from './agentPage'
+import {
+  agentPageMenu,
+  ARTIFACT_WATCHING_LABEL,
+  openAgentRunDetails,
+  personalAgentSettingsHref,
+} from './agentPage'
 import { useTopicFirstShowRun } from './useTopicFirstShowRun'
 import {
   afterNextPaint,
@@ -1842,7 +1847,12 @@ export const ChatPage = ({
           onSelect: () => void copyTranscript(client, chatId, title, agent.label, newestFirst),
         },
         ...(personal && !panelInParent
-          ? [{ label: 'Agent settings', href: PERSONAL_AGENT_SETTINGS_HREF }]
+          ? [
+              {
+                label: ARTIFACT_WATCHING_LABEL,
+                href: personalAgentSettingsHref(railRow?.agent_id),
+              },
+            ]
           : []),
         ...pageMenu.map((item, i) => (i === 0 ? { ...item, separator: true } : item)),
       ]
