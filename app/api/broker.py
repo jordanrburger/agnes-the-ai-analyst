@@ -669,8 +669,17 @@ def _mint_identity_jwt(session_id: str, *, admin_gate_closed: bool = True) -> st
 
     scoring = scoring_mint_identity(session)
     if scoring is not None:
+        from datetime import timedelta
+
+        from app.api.sandbox_foundation import _MCP_ACCESS_TOKEN_TTL_SECONDS
+
         persona, scoring_claims = scoring
-        return create_access_token(user_id=persona["id"], email=persona["email"], extra_claims=scoring_claims)
+        return create_access_token(
+            user_id=persona["id"],
+            email=persona["email"],
+            expires_delta=timedelta(seconds=_MCP_ACCESS_TOKEN_TTL_SECONDS),
+            extra_claims=scoring_claims,
+        )
     if getattr(session, "channel_thread_id", None):
         from app.chat import channel_turns
 
@@ -853,8 +862,10 @@ async def _replay(request: Request, row: Dict[str, Any], body: Dict[str, Any]) -
         )
         raise HTTPException(status_code=403, detail="admin_mutations_require_interactive_auth")
 
-    jwt_token = _mint_identity_jwt(
-        row["session_id"], admin_gate_closed=not (is_admin_route and method in _ADMIN_READ_METHODS)
+    jwt_token = await asyncio.to_thread(
+        _mint_identity_jwt,
+        row["session_id"],
+        admin_gate_closed=not (is_admin_route and method in _ADMIN_READ_METHODS),
     )
     transport = httpx.ASGITransport(app=_BrokerReplayApp(request.app, row["session_id"]))
     import contextlib

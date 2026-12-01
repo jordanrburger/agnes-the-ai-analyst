@@ -139,18 +139,32 @@ def checked_binding(session: Any, claims_binding: ScoringBinding | None) -> Scor
     return binding
 
 
+def _persona_row(binding: ScoringBinding) -> dict:
+    from src.repositories import users_repo
+
+    persona = users_repo().get_by_id(binding.acting_user_id)
+    if persona is None:
+        raise ScoringAuthorityLost("persona_missing")
+    return persona
+
+
 def scoring_mint_identity(session: Any) -> tuple[dict, dict] | None:
-    if binding_of_session(session) is None:
+    if (
+        binding_of_session(session) is None
+        and not is_scoring_runner(getattr(session, "user_email", None))
+        and getattr(session, "origin", None) != SCORING_ORIGIN
+    ):
         return None
     from fastapi import HTTPException
 
     from app.auth.pat_resolver import ADMIN_GATE_CLOSED_CLAIM
     from src.agent_action_policy import is_action_mode_session
     from src.agent_scope_intersection import agent_is_passthrough
-    from src.repositories import agents_repo, users_repo
+    from src.repositories import agents_repo
 
     try:
         binding = checked_binding(session, None)
+        persona = _persona_row(binding)
     except ScoringAuthorityLost:
         raise HTTPException(status_code=401, detail="scoring_authority_lost") from None
     agent_id = getattr(session, "agent_id", None)
@@ -164,9 +178,6 @@ def scoring_mint_identity(session: Any) -> tuple[dict, dict] | None:
             or str(agent.get("owner_user_id")) != binding.acting_user_id
         ):
             raise HTTPException(status_code=401, detail="scoring_agent_not_passthrough")
-    persona = users_repo().get_by_id(binding.acting_user_id)
-    if persona is None:
-        raise HTTPException(status_code=401, detail="scoring_authority_lost")
     claims = {
         "scope": "chat",
         "chat_session_id": session.id,
@@ -177,13 +188,9 @@ def scoring_mint_identity(session: Any) -> tuple[dict, dict] | None:
 
 
 def scoring_persona(binding: ScoringBinding) -> dict:
-    from src.repositories import users_repo
     from src.source_access.principal import with_read_actor
 
-    persona = users_repo().get_by_id(binding.acting_user_id)
-    if persona is None:
-        raise ScoringAuthorityLost("persona_missing")
-    return with_read_actor(persona, actor_user_id=binding.initiator_user_id, via=SCORING_VIA)
+    return with_read_actor(_persona_row(binding), actor_user_id=binding.initiator_user_id, via=SCORING_VIA)
 
 
 def is_scoring_runner(email: str | None) -> bool:

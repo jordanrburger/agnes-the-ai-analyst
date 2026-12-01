@@ -110,6 +110,7 @@ def test_mint_is_persona_with_claim_and_closed_gate_and_mcp_cache_is_per_attempt
     assert payload["sub"] == PERSONA and payload["scope"] == "chat"
     assert payload["admin_gate_closed"] is True
     assert payload["brain_score"] == {"run": "run1", "attempt": "att1", "initiator": INITIATOR}
+    assert payload["exp"] - payload["iat"] <= 15 * 60
     first = sandbox_foundation._mint_mcp_access_token(scoring_world.session_id)
     assert verify_token(first)["brain_score"]["attempt"] == "att1"
     other = scoring_world.bind_second_session(persona=SECOND_PERSONA, attempt="att2")
@@ -135,3 +136,16 @@ def test_mint_refuses_a_non_passthrough_or_foreign_agent(scoring_world):
             with pytest.raises(HTTPException) as refused:
                 mint(session_id)
             assert refused.value.status_code == 401 and refused.value.detail == "scoring_agent_not_passthrough"
+
+
+def test_mint_refuses_a_runner_session_without_a_binding(scoring_world):
+    from app.api import broker, sandbox_foundation
+    from app.auth.system_users import BRAIN_SCORE_RUNNER_USER_EMAIL
+    from app.chat.types import Surface
+    from src.repositories import chat_session_repo
+
+    unbound = chat_session_repo().create_session(user_email=BRAIN_SCORE_RUNNER_USER_EMAIL, surface=Surface.API).id
+    for mint in (broker._mint_identity_jwt, sandbox_foundation._mint_mcp_access_token):
+        with pytest.raises(HTTPException) as refused:
+            mint(unbound)
+        assert refused.value.status_code == 401 and refused.value.detail == "scoring_authority_lost"

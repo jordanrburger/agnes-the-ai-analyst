@@ -23,6 +23,7 @@ _MCP_PROXY_TIMEOUT = httpx.Timeout(connect=10.0, read=600.0, write=60.0, pool=10
 _MCP_ACCESS_TOKEN_TTL_SECONDS = 15 * 60
 _MCP_ACCESS_TOKEN_REFRESH_MARGIN_SECONDS = 60
 _MCP_SCOPES = ["read"]
+_MCP_SCORING_KIND = "native-scoring-"
 _mcp_token_cache: dict[str, tuple[str, int, str]] = {}
 _mcp_token_cache_lock = threading.Lock()
 _MCP_DROP_REQUEST_HEADERS = frozenset(
@@ -91,7 +92,10 @@ def _store_mcp_token(session_id: str, token: str, subject: str, expires_at: int,
         resource=mcp_issuer_url(),
     )
     with _mcp_token_cache_lock:
+        replaced = _mcp_token_cache.get(session_id)
         _mcp_token_cache[session_id] = (token, expires_at, kind)
+    if replaced is not None and replaced[2].startswith(_MCP_SCORING_KIND) and replaced[0] != token:
+        oauth_clients_repo().revoke_access_token(replaced[0])
 
 
 def _mint_scoring_mcp_token(session_id: str, persona: dict, claims: dict, now: int) -> str:
@@ -101,7 +105,8 @@ def _mint_scoring_mcp_token(session_id: str, persona: dict, claims: dict, now: i
     from app.auth.jwt import create_access_token
     from app.auth.scoring_identity import SCORING_CLAIM
 
-    kind = f"native-scoring-{claims[SCORING_CLAIM]['attempt']}"
+    carried = claims[SCORING_CLAIM]
+    kind = f"{_MCP_SCORING_KIND}{carried['run']}:{carried['attempt']}:{carried['initiator']}:{persona['id']}"
     cached = _cached_mcp_token(session_id, kind, persona, now)
     if cached is not None:
         return cached
