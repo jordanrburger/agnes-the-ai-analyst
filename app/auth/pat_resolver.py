@@ -1036,7 +1036,10 @@ def resolve_token_to_user(
             logger.warning("Could not audit PAT use from a new IP", exc_info=_redacted_exception(exc))
 
     try:
-        tokens_repo.mark_used(payload["jti"], ip=current_ip)
+        if already_used and current_ip and current_ip == previous_ip:
+            tokens_repo.mark_repeat_use(payload["jti"], ip=current_ip)
+        else:
+            tokens_repo.mark_used(payload["jti"], ip=current_ip)
     except Exception as exc:
         logger.warning("Could not record PAT use", exc_info=_redacted_exception(exc))
 
