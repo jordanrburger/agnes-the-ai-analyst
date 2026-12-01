@@ -34,10 +34,29 @@ def switches_off(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(spa, "look_next", lambda request: True)
 
 
+@pytest.mark.parametrize("wallet_available", [False, True, None], ids=["off", "available", "lookup-failed"])
 @pytest.mark.usefixtures("switches_off")
-def test_today_look_names_no_off_feature(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_today_look_names_only_the_unavailable_wallet(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, wallet_available: bool | None
+) -> None:
+    def wallet_check() -> bool:
+        if wallet_available is None:
+            raise RuntimeError("Wallet lookup failed")
+        return wallet_available
+
     monkeypatch.setattr(spa, "look_next", lambda request: False)
-    assert "off" not in _flags(tmp_path, monkeypatch, PLAIN_USER)
+    monkeypatch.setattr(off_module, "_wallet_available", wallet_check)
+    flags = _flags(tmp_path, monkeypatch, PLAIN_USER)
+    if wallet_available is not False:
+        assert "off" not in flags
+    else:
+        assert flags["off"] == {
+            "wallet": {
+                "name": "Agent Wallet",
+                "what": off_module.FEATURES["wallet"].what,
+                "setting_href": None,
+            }
+        }
 
 
 @pytest.mark.parametrize(

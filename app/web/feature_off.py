@@ -130,10 +130,11 @@ def _switch_on(name: str) -> bool:
 def _wallet_available() -> bool:
     if _switch_on("wallet"):
         return True
+    from app.auth.access import _any_wallet_exists
     from src.repositories import RequiresPostgresBackend, wallet_repo
 
     try:
-        return bool(wallet_repo().any_wallet_exists())
+        return _any_wallet_exists(wallet_repo())
     except RequiresPostgresBackend:
         return False
 
