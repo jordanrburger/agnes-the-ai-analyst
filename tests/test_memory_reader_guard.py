@@ -101,6 +101,7 @@ WRITES = {
     "requeue_for_evaluation",
     "reopen_rejected",
     "requeue_with_payload",
+    "rewrite_payload",
     "drop_payload_key",
     "pin_private",
     "move_evidence",
