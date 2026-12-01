@@ -243,7 +243,11 @@ def query_states(manifest: dict) -> list[dict[str, Any]]:
             {
                 "name": _text(query.get("name")) or "",
                 "state": _query_state(query),
-                "row_count": query.get("row_count") if isinstance(query.get("row_count"), int) else None,
+                "row_count": (
+                    query.get("row_count")
+                    if isinstance(query.get("row_count"), int) and not query.get("withheld")
+                    else None
+                ),
                 "refreshed_at": query.get("refreshed_at") or None,
                 "stale_seconds": query.get("stale_seconds") if isinstance(query.get("stale_seconds"), int) else None,
                 "last_attempt_at": query.get("last_attempt_at") or None,

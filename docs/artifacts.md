@@ -5995,7 +5995,8 @@ link**; the created thread and reply carry `url`. A link grants no access.
   status's `withheld` list names it while its stamps stay out of the freshness
   summary. A per-reader result the serve-time access check removes (a lost
   grant, a changed rule, a passed time bound) keeps its existing `row_count`
-  of 0 and is marked `withheld` with its timing hidden; a row-cap failure
+  of 0 in the manifest and is marked `withheld` with its timing hidden; the
+  data status reports no count for any withheld query; a row-cap failure
   keeps its attempt timing in both views and has no
   result duration unless the result is withheld. Metric verification reads
   each approval and metric once per request.

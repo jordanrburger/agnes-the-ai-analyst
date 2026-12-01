@@ -673,7 +673,8 @@ def test_a_personal_result_past_a_time_bound_reads_as_withheld_not_failed(world,
         None,
         None,
     )
-    assert {q["name"]: q["state"] for q in query_states(manifest)}["payroll"] == "withheld"
+    status = {q["name"]: q for q in query_states(manifest)}["payroll"]
+    assert (status["state"], status["row_count"]) == ("withheld", None)
     lists = summarise(manifest)
     assert "payroll" in lists["withheld"] and "payroll" not in lists["failed_updates"]
 
