@@ -613,6 +613,22 @@ def _cannot_rewrite() -> BrainScoreRefusal:
     )
 
 
+def _cannot_read_figures() -> BrainScoreRefusal:
+    return BrainScoreRefusal(
+        409,
+        "cannot_rewrite_expected",
+        "Edit the expected answer by hand: the changed figure of this answer can't be read.",
+    )
+
+
+def _label_not_in_checks() -> BrainScoreRefusal:
+    return BrainScoreRefusal(
+        409,
+        "cannot_rewrite_expected",
+        "Edit the expected answer by hand: the changed figure matches none of its checks, or more than one.",
+    )
+
+
 def _cannot_write_figure() -> BrainScoreRefusal:
     return BrainScoreRefusal(
         409,
@@ -642,10 +658,10 @@ def _confirmation(attempt: dict, expectation_version: int) -> dict:
         old_value = Decimal(str(drift["old_value"]))
         new_value = Decimal(str(drift["new_value"]))
     except (InvalidOperation, KeyError):
-        raise _cannot_rewrite() from None
+        raise _cannot_read_figures() from None
     checks = Checks.from_json(current["checks"])
     if sum(1 for v in checks.values if v.label == drift.get("label")) != 1:
-        raise _cannot_rewrite()
+        raise _label_not_in_checks()
     norm = unicodedata.normalize("NFC", current["expected_text"])
     if sum(1 for a in find_amounts(norm) if a.value == old_value) != 1:
         raise _cannot_rewrite()

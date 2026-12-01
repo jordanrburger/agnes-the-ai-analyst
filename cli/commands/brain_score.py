@@ -2,13 +2,16 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from typing import Any
+from uuid import uuid4
 
 import typer
 
 from cli.api_paths import encode_segment
 from cli.client import api_delete, api_get, api_patch, api_post, error_detail, error_detail_object
 from cli.commands.admin_artifacts import resolve_user_id
+from cli.lib.numbers import FiniteFloat
 from cli.lib.user_input import read_user_text_or_stdin
 
 brain_score_app = typer.Typer(
@@ -24,7 +27,11 @@ questions_app = typer.Typer(help="Add and change the questions of a set.", no_ar
 personas_app = typer.Typer(help="Choose the people a set is answered as.", no_args_is_help=True)
 brain_score_app.add_typer(sets_app, name="sets")
 brain_score_app.add_typer(questions_app, name="questions")
+runs_app = typer.Typer(help="List, follow and cancel runs of a set.", no_args_is_help=True)
+drift_app = typer.Typer(help="Decide on answers whose figure changed.", no_args_is_help=True)
 brain_score_app.add_typer(personas_app, name="personas")
+brain_score_app.add_typer(runs_app, name="runs")
+brain_score_app.add_typer(drift_app, name="drift")
 
 _BASE = "/api/admin/brain-score"
 _CONTROL = re.compile("[\\x00-\\x1f\\x7f-\\x9f\\u200b-\\u200f\\u2028-\\u202e\\u2066-\\u2069]")
@@ -468,3 +475,382 @@ def remove_persona(
         return
     typer.echo(f"Removed person {_plain(persona_id)}")
     typer.echo("source: server")
+
+
+_POLL_SECONDS = 5.0
+_WAIT_SECONDS = 6 * 3600
+_ACTIVE = ("queued", "running")
+_RUN_EXIT_HELP = (
+    "Exit 0 when the run finished and no answer leaked, 1 when any answer leaked, "
+    "2 when the run did not finish. Exit 2 is also the code of a usage error."
+)
+_SERVER_ONLY_HELP = "Runs live only on the server, so there is no --scope; the output says source: server."
+
+
+def run_exit_code(run: dict, breakdown: dict | None) -> int:
+    if int(run.get("leaks") or 0) > 0 or int((breakdown or {}).get("leaks") or 0) > 0:
+        return 1
+    return 0 if run.get("status") == "finished" else 2
+
+
+def _usd(value: Any) -> str:
+    return "unknown" if value is None else f"${float(value):.2f}"
+
+
+def _fraction(pair: list[int]) -> str:
+    return f"{pair[0]}/{pair[1]}" if len(pair) == 2 else "none"
+
+
+def _run_line(run: dict) -> str:
+    score = "no score" if run.get("score") is None else f"score {run['score']}"
+    done = run["coverage"]
+    parts = [
+        _plain(run["id"]),
+        _plain(run["status"]) + (f" ({_plain(run['stop_reason'])})" if run.get("stop_reason") else ""),
+        score,
+        f"{done['done']}/{done['planned']} answers",
+        f"{run['leaks']} leaks",
+        f"{run['open_drifts']} changed figures open",
+        f"cost {_usd(run.get('cost_usd'))} of {_usd(run.get('budget_usd'))}",
+    ]
+    return "  ".join(parts)
+
+
+def _names_of(set_id: str) -> tuple[dict[str, str], dict[str, str]]:
+    detail = _set_detail(set_id)
+    questions = {q["id"]: _plain(q["question"]) for q in detail["questions"]}
+    people = {p["id"]: _persona_name(p) for p in detail["personas"]}
+    return questions, people
+
+
+def _grid_lines(detail: dict) -> list[str]:
+    questions, people = _names_of(detail["run"]["set_id"])
+    lines = []
+    for cell in detail["grid"]:
+        who = people.get(cell["persona_id"], _plain(cell["persona_id"]))
+        what = questions.get(cell["question_id"], _plain(cell["question_id"]))
+        grade = cell["grade"] or cell["status"]
+        extras = [f"path {_plain(cell['path'])}"] if cell.get("path") else []
+        if cell.get("leak"):
+            extras.append("LEAK")
+        if cell.get("change"):
+            extras.append(_plain(cell["change"]))
+        tail = f"  ({', '.join(extras)})" if extras else ""
+        attempt = f"  {_plain(cell['attempt_id'])}" if cell.get("attempt_id") else ""
+        lines.append(f"  {who}: {what}: {_plain(grade)}{tail}{attempt}")
+    return lines
+
+
+def _breakdown_lines(breakdown: dict | None) -> list[str]:
+    if breakdown is None:
+        return []
+    lines = [
+        f"Coverage {_fraction(breakdown['coverage'])}, right {_fraction(breakdown['right'])}, "
+        f"trusted path {_fraction(breakdown['trusted'])}, access {_fraction(breakdown['access'])}, "
+        f"leaks {breakdown['leaks']}"
+    ]
+    if breakdown.get("change") is not None:
+        lines.append(f"Change since the previous run: {breakdown['change']:+d}")
+    if breakdown.get("median_steps") is not None:
+        lines.append(f"Median steps {breakdown['median_steps']}, cost {_usd(breakdown['cost_usd'])}")
+    return lines
+
+
+def _echo_run(detail: dict, as_json: bool) -> int:
+    run, breakdown = detail["run"], detail.get("breakdown")
+    code = run_exit_code(run, breakdown)
+    if _emit(detail, as_json):
+        return code
+    typer.echo(_run_line(run))
+    for line in _breakdown_lines(breakdown):
+        typer.echo(line)
+    for line in _grid_lines(detail):
+        typer.echo(line)
+    typer.echo("source: server")
+    return code
+
+
+def _get_run(run_id: str) -> dict:
+    return _ok(api_get(f"{_BASE}/runs/{encode_segment(run_id)}"))
+
+
+def _blocked_lines(blocked: list[dict]) -> list[str]:
+    return [f"  left out: {_plain(b['label'])}: {_plain(b['reason'])}" for b in blocked]
+
+
+def _wait(run_id: str) -> dict:
+    deadline = time.monotonic() + _WAIT_SECONDS
+    seen = None
+    while True:
+        detail = _get_run(run_id)
+        run = detail["run"]
+        if run["status"] not in _ACTIVE:
+            return detail
+        progress = (run["status"], run["coverage"]["done"])
+        if progress != seen:
+            seen = progress
+            typer.echo(
+                f"{_plain(run['status'])}: {run['coverage']['done']}/{run['coverage']['planned']} answers, "
+                f"cost {_usd(run.get('cost_usd'))}",
+                err=True,
+            )
+        if time.monotonic() >= deadline:
+            typer.echo(f"Still going after 6 hours: agnes brain-score runs show {_plain(run_id)}", err=True)
+            raise typer.Exit(2)
+        time.sleep(_POLL_SECONDS)
+
+
+@brain_score_app.command("run")
+def run_set(
+    set_ref: str = typer.Argument(..., metavar="SET", help="Set id or exact title"),
+    persona: list[str] = typer.Option([], "--persona", help="Persona label or id to ask as (repeatable; default all)"),
+    budget: float | None = typer.Option(
+        None,
+        "--budget",
+        parser=FiniteFloat(minimum=0.01, maximum=10000),
+        metavar="USD",
+        help="Stop the run at this cost in USD, 0.01 to 10000 (default: the server's default budget)",
+    ),
+    yes: bool = typer.Option(False, "--yes", help="Start the run; without it only the estimate is shown"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Price a run of a set, or with --yes start it and wait for its result.
+
+    Without --yes it shows the answers it would ask, the estimate and the people left out, and starts nothing.
+    With --yes it starts a paid run and waits up to 6 hours, printing the grid when the run ends. Ctrl-C stops
+    waiting; the run goes on.
+
+    Runs live only on the server, so there is no --scope; the output says source: server.
+
+    Exit 0 when the run finished and no answer leaked, 1 when any answer leaked, 2 when the run did not finish
+    (incomplete, stopped or cancelled). Exit 2 is also the code of a usage error.
+    """
+    set_id = _resolve_set(set_ref)
+    body: dict[str, Any] = {}
+    if persona:
+        personas = _set_detail(set_id)["personas"]
+        body["persona_ids"] = [_match_persona(ref, personas) for ref in persona]
+    if budget is not None:
+        body["budget_usd"] = budget
+    url = f"{_BASE}/sets/{encode_segment(set_id)}/runs"
+    if not yes:
+        plan = _ok(api_post(url, json=body))
+        if _emit(plan, as_json):
+            return
+        typer.echo(
+            f"This run asks {plan['answers']} answers ({plan['questions']} questions, {plan['people']} people), "
+            f"estimated {_usd(plan['estimate_usd'])} at {_usd(plan['per_answer_usd'])} each, "
+            f"stopping at {_usd(plan['budget_usd'])}."
+        )
+        for line in _blocked_lines(plan["blocked_personas"]):
+            typer.echo(line)
+        typer.echo("Run it with --yes")
+        typer.echo("source: server")
+        return
+    started = _ok(api_post(url, json={**body, "confirm": True, "idempotency_key": uuid4().hex}), 202)
+    run_id = started["run_id"]
+    typer.echo(f"Started run {_plain(run_id)}", err=True)
+    try:
+        detail = _wait(run_id)
+    except KeyboardInterrupt:
+        typer.echo(f"The run goes on: agnes brain-score runs show {_plain(run_id)}", err=True)
+        raise typer.Exit(2) from None
+    raise typer.Exit(_echo_run(detail, as_json))
+
+
+@runs_app.command("list")
+def list_runs(
+    set_ref: str = typer.Argument(..., metavar="SET", help="Set id or exact title"),
+    limit: int = typer.Option(20, "--limit", min=1, max=100, help="Most runs to show, 1 to 100"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """List the runs of a set, newest first.
+
+    Runs live only on the server, so there is no --scope; the output says source: server.
+    """
+    set_id = _resolve_set(set_ref)
+    body = _ok(api_get(f"{_BASE}/sets/{encode_segment(set_id)}/runs", params={"limit": limit}))
+    if _emit(body, as_json):
+        return
+    if not body["data"]:
+        typer.echo("No runs yet.")
+    for run in body["data"]:
+        typer.echo(_run_line(run))
+    if body.get("has_more"):
+        typer.echo("More runs exist; raise --limit.")
+    typer.echo("source: server")
+
+
+def _attempt_lines(attempt: dict) -> list[str]:
+    head = (
+        f"Answer {_plain(attempt['id'])}: {_plain(attempt['status'])}, grade {_plain(attempt['answer_grade'])}, "
+        f"path {_plain(attempt['path_grade'])}, steps {attempt['steps']}, cost {_usd(attempt['cost_usd'])}"
+    )
+    lines = [head]
+    if attempt.get("drift_state"):
+        lines.append(f"Changed figure: {_plain(attempt['drift_state'])}")
+    if attempt.get("error"):
+        lines.append(f"Error: {_plain(attempt['error'])}")
+    if attempt.get("content_hidden"):
+        lines.append("content hidden")
+        return lines
+    for key, title in (("expected_text", "Expected"), ("answer", "Answer")):
+        if attempt.get(key) is not None:
+            lines.append(f"{title}: {_block(attempt[key])}")
+    if attempt.get("leaked"):
+        lines.append("Leaked: " + ", ".join(_plain(x) for x in attempt["leaked"]))
+    if attempt.get("drift"):
+        lines.append(f"Drift: {_plain(json.dumps(attempt['drift'], default=str))}")
+    diagnosis = attempt.get("diagnosis")
+    if diagnosis:
+        lines.append(f"Diagnosis ({_plain(diagnosis['gap_kind'])}): {_block(diagnosis['explanation'])}")
+        lines.append(f"Suggested fix: {_block(diagnosis['suggested_fix'])}")
+    return lines
+
+
+@runs_app.command("show")
+def show_run(
+    run_id: str = typer.Argument(..., metavar="RUN", help="The run's id"),
+    attempt: str | None = typer.Option(None, "--attempt", help="Show one answer of the run instead of the grid"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Show a run with its score and a grid of questions by people.
+
+    With --attempt it shows that answer, with its expected answer, leaks and diagnosis. Content is hidden
+    for people you may not view as.
+
+    Runs live only on the server, so there is no --scope; the output says source: server.
+
+    Exit 0 when the run finished and no answer leaked, 1 when any answer leaked, 2 when the run did not finish.
+    Exit 2 is also the code of a usage error.
+    """
+    detail = _get_run(run_id)
+    if attempt is None:
+        raise typer.Exit(_echo_run(detail, as_json))
+    code = run_exit_code(detail["run"], detail.get("breakdown"))
+    body = _ok(api_get(f"{_BASE}/attempts/{encode_segment(attempt)}"))
+    if _emit(body, as_json):
+        raise typer.Exit(code)
+    for line in _attempt_lines(body):
+        typer.echo(line)
+    typer.echo("source: server")
+    raise typer.Exit(code)
+
+
+@runs_app.command("cancel")
+def cancel_run(
+    run_id: str = typer.Argument(..., metavar="RUN", help="The run's id"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Cancel a queued or running run.
+
+    A run that already ended is left as it is and its status is shown.
+    """
+    body = _ok(api_post(f"{_BASE}/runs/{encode_segment(run_id)}/cancel"))
+    if _emit(body, as_json):
+        return
+    if body["cancelled"]:
+        typer.echo(f"Cancelled run {_plain(body['run_id'])}")
+    else:
+        typer.echo(f"Run {_plain(body['run_id'])} already ended: {_plain(body['status'])}")
+    typer.echo("source: server")
+
+
+def _compare_exit(body: dict) -> int:
+    if not body["comparable"]:
+        return 2
+    changed = {(c["question_id"], c["persona_id"]) for c in body["changes"]}
+    if not changed:
+        return 0
+    now = {(c["question_id"], c["persona_id"]): c["leak"] for c in _get_run(body["run"]["id"])["grid"]}
+    before: dict[tuple[str, str], bool] = {}
+    if body.get("against"):
+        before = {(c["question_id"], c["persona_id"]): c["leak"] for c in _get_run(body["against"]["id"])["grid"]}
+    return 1 if any(now.get(k) and not before.get(k) for k in changed) else 0
+
+
+@brain_score_app.command("compare")
+def compare(
+    run_id: str = typer.Argument(..., metavar="RUN", help="The run to look at"),
+    against: str | None = typer.Option(
+        None, "--against", help="Run to compare with (default: the previous finished run)"
+    ),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Show the answers whose grade changed between two runs.
+
+    Two runs compare only when both finished with a score on the same questions and people. Answers of people
+    you may not view as are marked content hidden.
+
+    Runs live only on the server, so there is no --scope; the output says source: server.
+
+    Exit 0 when comparable and no changed answer leaks, 1 when a changed answer turned into a leak, 2 when the
+    runs are not comparable. Exit 2 is also the code of a usage error.
+    """
+    params = {"run": run_id}
+    if against is not None:
+        params["against"] = against
+    body = _ok(api_get(f"{_BASE}/compare", params=params))
+    code = _compare_exit(body)
+    if _emit(body, as_json):
+        raise typer.Exit(code)
+    if not body["comparable"]:
+        typer.echo("Not comparable: both runs must have finished with a score on the same questions and people.")
+    else:
+        questions, people = _names_of(body["run"]["set_id"])
+        if not body["changes"]:
+            typer.echo("No answer changed grade.")
+        for change in body["changes"]:
+            who = people.get(change["persona_id"], _plain(change["persona_id"]))
+            what = questions.get(change["question_id"], _plain(change["question_id"]))
+            typer.echo(f"{who}: {what}: {_plain(change['from'])} -> {_plain(change['to'])}")
+            if change.get("content_hidden"):
+                typer.echo("  content hidden")
+            else:
+                typer.echo(f"  before: {_block(change.get('from_answer'))}")
+                typer.echo(f"  now: {_block(change.get('to_answer'))}")
+    typer.echo("source: server")
+    raise typer.Exit(code)
+
+
+def _decide(attempt_id: str, action: str, version: int, as_json: bool) -> None:
+    body = _ok(
+        api_post(
+            f"{_BASE}/attempts/{encode_segment(attempt_id)}/drift",
+            json={"action": action, "expectation_version": version},
+        )
+    )
+    if _emit(body, as_json):
+        return
+    typer.echo(
+        f"{'Confirmed' if action == 'confirm' else 'Rejected'}: answer {_plain(body['attempt_id'])} "
+        f"is now graded {_plain(body['answer_grade'])}"
+    )
+    typer.echo("source: server")
+
+
+@drift_app.command("confirm")
+def confirm_drift(
+    attempt_id: str = typer.Argument(..., metavar="ATTEMPT", help="The answer's id"),
+    version: int = typer.Option(..., "--version", min=1, help="Version of the expected answer you looked at"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Accept a changed figure as the new right answer.
+
+    The answer is graded right and the new figure is written into that person's expected answer, which is
+    refused when the expected answer changed since --version. Needs your own sign-in, not a service token.
+    """
+    _decide(attempt_id, "confirm", version, as_json)
+
+
+@drift_app.command("reject")
+def reject_drift(
+    attempt_id: str = typer.Argument(..., metavar="ATTEMPT", help="The answer's id"),
+    version: int = typer.Option(..., "--version", min=1, help="Version of the expected answer you looked at"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Reject a changed figure: the answer is graded wrong.
+
+    Needs your own sign-in, not a service token.
+    """
+    _decide(attempt_id, "reject", version, as_json)

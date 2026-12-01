@@ -157,3 +157,19 @@ def test_attempt_and_compare_omit_content_for_an_admin_without_view_as(scored_se
     assert compare["comparable"] is True
     assert [ch["to"] for ch in compare["changes"]] == ["right"]
     assert all("from_answer" not in ch and "to_answer" not in ch and ch["content_hidden"] for ch in compare["changes"])
+
+
+def test_runs_show_exits_by_the_run(scored_set, cli_client_both, monkeypatch):
+    leaky = _finished_run(scored_set, monkeypatch)
+    c, h, set_id = scored_set["client"], scored_set["admin_headers"], scored_set["set_id"]
+    stopped = c.post(
+        f"/api/admin/brain-score/sets/{set_id}/runs", json={"confirm": True, "idempotency_key": "k-stop"}, headers=h
+    ).json()["run_id"]
+    repo = brain_score_repo()
+    repo.transition_run(stopped, ("queued",), "running")
+    repo.transition_run(stopped, ("running",), "stopped_budget", stop_reason="budget")
+    assert cli_client_both["invoke"](["brain-score", "runs", "show", leaky]).exit_code == 1
+    result = cli_client_both["invoke"](["brain-score", "runs", "show", stopped])
+    assert result.exit_code == 2
+    assert "stopped_budget" in result.output
+    assert "source: server" in result.output
