@@ -109,3 +109,47 @@ def test_the_lifted_migration_can_be_exported_as_sql_without_a_database():
     command.upgrade(cfg, f"{RELEASE_HEAD}:{LIFTED}", sql=True)
 
     assert "CREATE TABLE agent_flags" in buffer.getvalue()
+
+
+def test_a_main_database_stamped_before_the_lift_gets_the_app_menu_table(pg_engine):
+    import sqlalchemy as sa
+    from alembic import command
+
+    cfg = _cfg(str(pg_engine.url))
+    command.upgrade(cfg, "0700_clear_false_outside_marks")
+    with pg_engine.begin() as conn:
+        conn.execute(sa.text("DROP TABLE app_menu_sections"))
+
+    command.upgrade(cfg, "heads")
+
+    _assert_at_head_with_every_table(pg_engine)
+
+
+def test_a_database_restamped_to_the_two_revisions_upgrades_to_head_and_keeps_its_rows(pg_engine):
+    import sqlalchemy as sa
+    from alembic import command
+    from alembic.operations import Operations
+    from alembic.runtime.migration import MigrationContext
+    from alembic.script import ScriptDirectory
+
+    cfg = _cfg(str(pg_engine.url))
+    command.upgrade(cfg, ADMIN_TOOLS)
+    command.upgrade(cfg, "0697_passthrough_tool_names")
+    assert _versions(pg_engine) == {ADMIN_TOOLS, "0697_passthrough_tool_names"}
+    script = ScriptDirectory.from_config(cfg)
+    with pg_engine.begin() as conn:
+        with Operations.context(MigrationContext.configure(conn)):
+            script.get_revision(LIFTED).module.upgrade()
+        conn.execute(sa.text("INSERT INTO users (id, email) VALUES ('u1', 'u1@example.com')"))
+        conn.execute(
+            sa.text(
+                "INSERT INTO agent_flags (id, agent_id, flag_key, kind, title, recipient_user_id, raised_for_user_id) "
+                "VALUES ('f1', 'agent-1', 'k1', 'finding', 'Check this', 'u1', 'u1')"
+            )
+        )
+
+    command.upgrade(cfg, "heads")
+
+    _assert_at_head_with_every_table(pg_engine)
+    with pg_engine.connect() as conn:
+        assert conn.execute(sa.text("SELECT title FROM agent_flags WHERE id = 'f1'")).scalar() == "Check this"

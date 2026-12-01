@@ -1,7 +1,7 @@
 """Use collection names in legacy uploaded table descriptions.
 
 Revision ID: 0699_upload_collection_labels
-Revises: 0698_merge_admin_tools_lift
+Revises: 0696_user_agent_admin_tools, 0698_agent_flags
 """
 
 import sqlalchemy as sa
@@ -10,7 +10,7 @@ from alembic import op
 from src.registry_view_name import collection_label, renamed_upload_description
 
 revision = "0699_upload_collection_labels"
-down_revision = "0698_merge_admin_tools_lift"
+down_revision = ("0696_user_agent_admin_tools", "0698_agent_flags")
 branch_labels = None
 depends_on = None
 

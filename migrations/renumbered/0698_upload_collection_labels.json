@@ -1,7 +1,8 @@
 {
   "apply": [
     "0701_app_menu_sections",
-    "0698_agent_flags"
+    "0698_agent_flags",
+    "0699_upload_collection_labels"
   ],
-  "stamp": "0698_merge_admin_tools_lift"
+  "stamp": "0699_upload_collection_labels"
 }
