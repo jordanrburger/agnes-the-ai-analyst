@@ -10,6 +10,8 @@ from ``src.db_pg`` and adds it to the ``__all__`` re-export below.
 from __future__ import annotations
 
 from src.models.access_policy_revisions import AccessPolicyRevision
+from src.models.account_email_changes import AccountEmailChange
+from src.models.account_merges import AccountMerge
 from src.models.admin_queue_notification_state import AdminQueueNotificationState
 from src.models.agent_notify_outbox import AgentNotifyOutbox
 from src.models.agent_credentials import AgentCredential
@@ -516,6 +518,8 @@ __all__ = [
     "WalletNotice",
     "WalletPurchase",
     "AccessPolicyRevision",
+    "AccountEmailChange",
+    "AccountMerge",
     "Agent",
     "AgentArtifact",
     "AgentCredential",

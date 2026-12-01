@@ -7164,6 +7164,16 @@ FIELDS: dict[str, _Field] = {
         "instead of its owner's.",
         "control": "toggle",
     },
+    "features.account_email_change_and_merge": {
+        "label": "Change account emails and merge duplicate accounts",
+        "area": "access",
+        "group": "Sign-in",
+        "tier": "advanced",
+        "help": "An admin can change an account's email and merge a duplicate account into the original, and an "
+        "account linked through the External SSO Sign-in takes the new email its identity provider asserts when "
+        "that is safe. Postgres only.",
+        "control": "toggle",
+    },
     "features.data_app_screenshots": {
         "label": "App screenshots",
         "area": "integrations",

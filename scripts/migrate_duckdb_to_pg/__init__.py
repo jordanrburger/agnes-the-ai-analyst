@@ -438,6 +438,8 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "chat_channel_contribution_guard_rails": ["contribution_id", "position"],
     "chat_channel_contribution_uses": ["contribution_id", "turn_id"],
     "chat_channel_artifact_grants": ["channel_id", "user_id", "artifact_id"],
+    "account_merges": ["merged_user_id"],
+    "account_email_changes": ["user_id"],
 }
 
 
