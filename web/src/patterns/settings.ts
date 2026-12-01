@@ -26,6 +26,7 @@ export interface SettingOption {
 export interface DraftEntry {
   value: SettingValue
   reset?: boolean
+  repair?: true
 }
 
 export type Draft = Record<string, DraftEntry>
@@ -265,7 +266,7 @@ export function withEdit(
 ): Draft {
   const rest = { ...draft }
   delete rest[key]
-  if (!next.reset && sameValue(next.value, inForce)) return rest
+  if (!next.reset && !next.repair && sameValue(next.value, inForce)) return rest
   return { ...rest, [key]: next }
 }
 

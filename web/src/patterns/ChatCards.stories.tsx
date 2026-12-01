@@ -10,6 +10,7 @@ import {
   ChatCardActions,
   ChatCardHead,
   ChatCardStage,
+  ChatFold,
   ChatOption,
   MarginNote,
   MarkBadge,
@@ -175,5 +176,32 @@ export const Chain: Story = {
         />
       </ChatCardStage>
     </ChatCard>
+  ),
+}
+
+export const Folded: Story = {
+  args: { label: 'Folded', children: null },
+  render: () => (
+    <ChatFold
+      summary={
+        <>
+          <AgentAvatar seed="digest" size={18} />
+          <span>Weekly pipeline digest changed a schedule · Monday digest</span>
+        </>
+      }
+    >
+      <ChatCard label="Schedule change Monday digest">
+        <ChatCardHead
+          mark={<AgentAvatar seed="digest" size={28} />}
+          title="Weekly pipeline digest changed a schedule"
+          sub="Monday digest"
+        />
+        <ChatCardActions>
+          <ButtonInline color="link" onClick={noop}>
+            Undo
+          </ButtonInline>
+        </ChatCardActions>
+      </ChatCard>
+    </ChatFold>
   ),
 }

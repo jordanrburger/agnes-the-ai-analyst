@@ -215,8 +215,9 @@ Your account menu (your name or picture) holds your personal pages:
 - [Settings](/settings/profile) — one place for everything personal: your
   profile (details and your display name, the name other people see next to
   your work, also editable from the terminal with `agnes auth set-name "Your
-  Name"`; it is plain text of at most 120 characters, your email address stays
-  the same, and signing in again does not undo the change), notifications, connections (see
+  Name"`; use plain text with at least one visible character and at most 120
+  characters. Your email address stays the same, and signing in again does not
+  undo the change), notifications, connections (see
   [Connecting your accounts](/documentation/connect-your-accounts)), what
   {{ brand }} remembers,
   the groups you belong to and your effective access, and the access tokens

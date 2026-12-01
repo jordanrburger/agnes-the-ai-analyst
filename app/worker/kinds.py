@@ -274,6 +274,7 @@ from app.worker.registry import (
     INTERACTIVE_LANE,
     JOB_KINDS,
     LIGHT_LANE,
+    PERSON_LANE,
     WORKFLOW_LANE,
     ClaimContext,
     Deferred,
@@ -3636,7 +3637,7 @@ def register_all_kinds() -> None:
         JobKind(
             name="artifacts-filtered-run",
             handler=_run_artifacts_filtered_run,
-            lane=LIGHT_LANE,
+            lane=PERSON_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=60,
         )

@@ -199,7 +199,6 @@ NOT_A_SETTING = {
     "POST /api/v1/agents/{slug}/schedules/{schedule_id}/runs": "starts one run of a routine",
     "PUT /api/v1/agents/{agent_id}/avatar": "the agents list, not the builder",
     "DELETE /api/v1/agents/{agent_id}/avatar": "the agents list, not the builder",
-    "PUT /api/v1/agents/{agent_id}/listing": "the reader's own agents list, not a setting of the agent",
     "PATCH /api/v1/agent-templates/{template_id}": "edits a template, not an agent",
     "POST /api/v1/agent-templates/{template_id}/update-from-agent": "edits a template, not an agent",
     "DELETE /api/v1/agent-templates/{template_id}": "edits a template, not an agent",

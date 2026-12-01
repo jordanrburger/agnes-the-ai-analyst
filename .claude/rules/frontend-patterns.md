@@ -95,7 +95,12 @@ connection cards for other services, and everything else folded into "Advanced
 settings" by group. Edits stay in a draft for that area only and are reviewed in
 a dialog before one save; a change marked `needsConfirmation` needs an
 acknowledgement and shows its consequence, and saved changes that wait for a
-restart show in a banner on both pages. Shared parts live in
+restart show in a banner on both pages. Area notices go in one `Note` list.
+Keep known attention items visible while independent server checks load or fail.
+Use a `readonly` item marked `removeOnly`
+when a stored setting can only be removed. Its removal uses the same draft and
+review as other edits. A setting that shows a valid fallback for an invalid
+saved value can offer an explicit repair through `repairLabel`. Shared parts live in
 `patterns/settingsParts.tsx` (not an archetype). `ConnectionCard` (from
 `patterns/ConnectionCard`) is a connection to another service inside an area:
 a status in words, the address and key it needs (keys are write-only and never

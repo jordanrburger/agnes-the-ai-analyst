@@ -47,6 +47,7 @@ from pathlib import Path
 
 import typer
 
+from cli.auth_errors import emit_setup_401
 from cli.client import api_get
 from cli.config import save_config, save_token, saved_token_for
 from cli.error_render import render_error
@@ -1152,19 +1153,7 @@ def init(
         with _override_server_env(server_url, token):
             resp = api_get("/api/catalog/tables")
         if resp.status_code == 401:
-            typer.echo(
-                render_error(
-                    401,
-                    {
-                        "detail": {
-                            "kind": "auth_failed",
-                            "hint": f"Token expired or invalid — get a fresh one at {server_url}/setup",
-                        }
-                    },
-                ),
-                err=True,
-            )
-            raise typer.Exit(1)
+            emit_setup_401(resp, server_url)
         resp.raise_for_status()
     except typer.Exit:
         raise

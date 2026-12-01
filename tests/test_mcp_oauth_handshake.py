@@ -149,15 +149,34 @@ def test_unauthenticated_mcp_www_authenticate_uses_request_host(seeded_app, monk
 
 def test_unauthenticated_mcp_returns_401_challenge(seeded_app):
     client = seeded_app["client"]
-    r = client.post(
-        MCP_ENDPOINT,
-        json={"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}},
-        headers={"Accept": "application/json, text/event-stream"},
-    )
-    assert r.status_code == 401
-    www = r.headers.get("www-authenticate", "")
-    assert www.lower().startswith("bearer")
-    assert "resource_metadata" in www
+    refusals = []
+    for credentials in ({}, {"Authorization": f"Bearer {seeded_app['analyst_token']}"}):
+        r = client.post(
+            MCP_ENDPOINT,
+            json={
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {
+                    "protocolVersion": "2025-03-26",
+                    "capabilities": {},
+                    "clientInfo": {"name": "handshake-test", "version": "0"},
+                },
+            },
+            headers={"Accept": "application/json, text/event-stream", **credentials},
+        )
+        assert r.status_code == 401
+        body = r.json()
+        assert body["error"] == "invalid_token"
+        description = body["error_description"]
+        assert "personal access token" in description
+        assert "OAuth access token" in description
+        www = r.headers["www-authenticate"]
+        assert www.lower().startswith("bearer")
+        assert f'error_description="{description}"' in www
+        assert f'/.well-known/oauth-protected-resource{MCP_MOUNT}"' in www
+        refusals.append((body, www))
+    assert refusals[0] == refusals[1]
 
 
 def test_advertised_connector_url_reaches_mcp_data_plane(seeded_app):
