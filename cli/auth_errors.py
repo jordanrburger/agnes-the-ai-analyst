@@ -15,15 +15,8 @@ migrated commands additionally special-case ``isinstance(exc, AuthError)``
 *before* their generic `V2ClientError` handling to render the shared typed
 vocabulary (`emit`, below) instead of the generic body-dump renderer.
 
-``classify_401`` is the ONE place a 401 response body becomes one of three
-codes — reused by `cli/v2_client.py::_raise_for_status` (which raises the
-typed error directly for every 401 any `/api/v2/*` or `/api/*` call makes
-through this client). It string-matches against `MISSING_AUTH_HEADER_DETAIL`
-and `REAUTH_FIXES_IT_DETAILS`, both imported from `src/auth_error_literals.py`
-— the SAME dict (`AUTH_DETAIL_BY_REASON`) `app/auth/dependencies.py` builds
-its own responses from, not a second, re-typed copy of its values (task-9
-re-review New-2), so the CLI's classification cannot silently drift from
-what the server actually sends.
+``classify_401`` prefers a machine-readable reason and falls back to the
+shared detail strings for older servers.
 """
 
 from __future__ import annotations
@@ -34,11 +27,15 @@ from typing import Any, NoReturn
 import httpx
 import typer
 
-from cli.client import error_detail_object
 from cli.error_render import plain_sentence, render_error
 from cli.lib.terminal_text import terminal_plain
 from cli.v2_client import V2ClientError
-from src.auth_error_literals import AUTH_DETAIL_BY_REASON, MISSING_AUTH_HEADER_DETAIL, REAUTH_FIXES_IT_DETAILS
+from src.auth_error_literals import (
+    AUTH_DETAIL_BY_REASON,
+    MISSING_AUTH_HEADER_DETAIL,
+    REAUTH_FIXES_IT_DETAILS,
+    REAUTH_FIXES_IT_REASONS,
+)
 
 CODE_NOT_SIGNED_IN = "not_signed_in"
 CODE_CREDENTIAL_EXPIRED = "credential_expired"
@@ -99,12 +96,24 @@ class CredentialRejected(AuthError):
     default_message = "This credential was rejected by the server."
 
 
-_REAUTH_REASON_BY_DETAIL: dict[str, str] = {
-    AUTH_DETAIL_BY_REASON["pat_revoked"]: "Your token was revoked.",
-    AUTH_DETAIL_BY_REASON["pat_unknown"]: "The server does not recognize your token.",
-    AUTH_DETAIL_BY_REASON["pat_mismatch"]: "The server does not recognize your token.",
-    AUTH_DETAIL_BY_REASON["invalid_token"]: "Your credential is invalid or expired.",
-    AUTH_DETAIL_BY_REASON["session_revoked"]: "Your session was revoked.",
+_REAUTH_MESSAGE_BY_REASON = {
+    "pat_revoked": "Your token was revoked.",
+    "pat_parent_revoked": "Your token was revoked.",
+    "pat_unknown": "The server does not recognize your token.",
+    "pat_mismatch": "The server does not recognize your token.",
+    "invalid_token": "Your credential is malformed or invalid.",
+    "no_token": "Your credential is invalid or expired.",
+    "session_revoked": "Your session was revoked.",
+}
+_REAUTH_REASON_BY_DETAIL = {
+    AUTH_DETAIL_BY_REASON[reason]: message for reason, message in _REAUTH_MESSAGE_BY_REASON.items()
+}
+_REJECTED_MESSAGE_BY_REASON = {
+    "deactivated": "Your account is deactivated. Contact an Agnes administrator.",
+    "user_not_found": "The account for this credential is unavailable. Contact an Agnes administrator.",
+    "wrong_token_type": "This credential type cannot be used here. Use a personal access token.",
+    "channel_session_token_required": "This credential cannot be used for a channel session. Use the channel session credential.",
+    "mcp_oauth_token_inactive": "Your MCP connection is no longer active. Reconnect Agnes in your MCP client.",
 }
 
 
@@ -175,6 +184,16 @@ def classify_401(body: Any, *, request: Any = None, include_recovery: bool = Tru
       showing the raw code as the whole explanation.
     """
     detail = _detail_of(body)
+    reason = body.get("reason") if isinstance(body, dict) else None
+    if isinstance(reason, str) and reason in AUTH_DETAIL_BY_REASON:
+        if reason in REAUTH_FIXES_IT_REASONS:
+            message = _REAUTH_MESSAGE_BY_REASON.get(reason, _EXPIRED_REASON)
+            return CredentialExpired(_reauth_message(message, request, include_recovery), body=body)
+        canonical_detail = AUTH_DETAIL_BY_REASON[reason]
+        rejected_message = _REJECTED_MESSAGE_BY_REASON.get(reason)
+        if rejected_message is None and _looks_like_prose(canonical_detail):
+            rejected_message = canonical_detail
+        return CredentialRejected(rejected_message, body=body)
     if detail == MISSING_AUTH_HEADER_DETAIL:
         return NotSignedIn(None if include_recovery else _NOT_SIGNED_IN_REASON, body=body)
     if isinstance(detail, str) and detail:
@@ -189,9 +208,20 @@ def classify_401(body: Any, *, request: Any = None, include_recovery: bool = Tru
     )
 
 
+def classify_401_response(response: httpx.Response, *, request: Any = None, include_recovery: bool = True) -> AuthError:
+    try:
+        body = response.json()
+    except ValueError:
+        body = None
+    sent = request if request is not None else response_request(response)
+    return classify_401(body, request=sent, include_recovery=include_recovery)
+
+
 def emit_setup_401(response: httpx.Response, server_url: str) -> NoReturn:
-    error = classify_401({"detail": error_detail_object(response)}, include_recovery=False)
-    hint = f"{plain_sentence(error.message)} Get a fresh token at {server_url.rstrip('/')}/setup"
+    error = classify_401_response(response, include_recovery=False)
+    hint = plain_sentence(error.message)
+    if not isinstance(error, CredentialRejected):
+        hint += f" Get a fresh token at {server_url.rstrip('/')}/setup"
     typer.echo(render_error(401, {"detail": {"kind": "auth_failed", "hint": terminal_plain(hint)}}), err=True)
     raise typer.Exit(1)
 

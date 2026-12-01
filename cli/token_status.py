@@ -190,7 +190,7 @@ def maybe_print_nudge(*, now: Optional[datetime] = None) -> bool:
 
     Silent (returns False, never raises) when: the nudge is disabled
     (`AGNES_TOKEN_RENEW_DAYS=0`), there's no stored token, the expiry can't
-    be decoded, the token isn't inside the renewal window yet, or we
+    be decoded, the token is expired or outside the renewal window, or we
     already nudged today (UTC calendar day, via the marker file).
     """
     try:
@@ -201,7 +201,7 @@ def maybe_print_nudge(*, now: Optional[datetime] = None) -> bool:
         if not token:
             return False
         left = days_remaining(token, now=now)
-        if left is None or left > renew_days:
+        if left is None or not 0 < left <= renew_days:
             return False
         today = _today_utc(now)
         if _last_nudged_date() == today:

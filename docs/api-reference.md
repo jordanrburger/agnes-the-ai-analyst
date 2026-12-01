@@ -29,8 +29,15 @@
 ## 1. Authentication
 
 All admin endpoints require a Personal Access Token (PAT) sent as a Bearer header.
-PATs are **per-instance** — a token issued on one deployment returns `HTTP 401 "User not found"`
-on any other instance.
+PATs are **per-instance**. A credential another instance cannot verify receives
+HTTP 401.
+
+When shared bearer authentication refuses a credential, the JSON response
+includes a human-readable `detail` string and a machine-readable `reason`.
+For example, a revoked personal access token returns
+`{"detail":"Token revoked","reason":"pat_revoked"}` even after its JWT expires.
+Other reasons include `pat_expired`, `invalid_token`, `wrong_token_type`,
+`deactivated`, `channel_session_token_required` and `mcp_oauth_token_inactive`.
 
 ```bash
 PAT=<your-personal-access-token>

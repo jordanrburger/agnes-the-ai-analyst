@@ -1,30 +1,13 @@
-"""The 401 ``detail`` vocabulary shared by the server and the CLI.
+"""Stable credential refusal reasons and human-readable HTTP 401 details.
 
-Two things live here, both to prevent the same class of drift (task-9
-review I-2 / re-review New-2): a server-side literal getting reworded on
-one side while the other side still string-matches the old prose.
-
-``MISSING_AUTH_HEADER_DETAIL`` — "no credential arrived at all". Raised by
-every server 401 site that means this (``app/auth/dependencies.py``,
-``app/api/initial_workspace.py``, ``app/api/data_apps.py``,
-``app/api/data_apps_proxy.py``) and string-matched by ``cli/auth_errors.py``
-to classify ``not_signed_in``.
-
-``AUTH_DETAIL_BY_REASON`` — the FULL map from a ``pat_resolver.
-ResolutionReason`` to its 401 ``detail`` string. This is the SAME dict
-``app/auth/dependencies.py`` uses to build that response (imported from here,
-not redefined there) and that ``cli/auth_errors.py`` derives
-``REAUTH_FIXES_IT_DETAILS`` from — so a value change on the server side
-(a reworded "Token expired", say) propagates to the CLI's classification
-automatically, and a new reason added to the map is classified the moment
-someone also adds it to ``REAUTH_FIXES_IT_REASONS`` below (or, if they
-don't, safely defaults to the more conservative ``credential_rejected``
-bucket rather than silently inheriting a stale re-auth classification).
+REST and MCP share this vocabulary. The CLI uses the reason when present
+and recognizes detail strings from older servers.
 """
 
 from __future__ import annotations
 
 MISSING_AUTH_HEADER_DETAIL = "Missing or invalid Authorization header"
+LEGACY_INVALID_TOKEN_DETAIL = "Invalid or expired token"
 
 #: Map ``pat_resolver.ResolutionReason`` → HTTP 401 ``detail`` string.
 #: Preserves the specific user-facing messages that existed before the
@@ -40,8 +23,9 @@ AUTH_DETAIL_BY_REASON: dict[str, str] = {
     "pat_expired": "Token expired",
     "pat_mismatch": "Token mismatch",
     "pat_scope_forbidden": "Token scope does not allow this request",
-    "invalid_token": "Invalid or expired token",
-    "no_token": "Invalid or expired token",
+    "invalid_token": "Invalid token",
+    "token_expired": "Token expired",
+    "no_token": LEGACY_INVALID_TOKEN_DETAIL,
     "agent_pat_wrong_surface": "Agent token not valid on this surface",
     "agent_pat_agent_deleted": "Agent deleted",
     "agent_owner_deactivated": "Agent owner deactivated",
@@ -51,6 +35,9 @@ AUTH_DETAIL_BY_REASON: dict[str, str] = {
     "pat_parent_revoked": "Token revoked",
     "pat_parent_expired": "Token expired",
     "session_revoked": "Session revoked — please sign in again",
+    "wrong_token_type": "This credential type cannot be used here",
+    "channel_session_token_required": "This credential cannot be used for a channel session",
+    "mcp_oauth_token_inactive": "MCP OAuth credential is no longer active",
     "channel_capability_not_allowed": "channel_capability_not_allowed",
     "channel_turn_not_running": "channel_turn_not_running",
     "channel_scope_not_shared": "channel_scope_not_shared",
@@ -74,6 +61,7 @@ REAUTH_FIXES_IT_REASONS: frozenset[str] = frozenset(
         "pat_expired",
         "pat_mismatch",
         "invalid_token",
+        "token_expired",
         "no_token",
         "pat_parent_revoked",
         "pat_parent_expired",
