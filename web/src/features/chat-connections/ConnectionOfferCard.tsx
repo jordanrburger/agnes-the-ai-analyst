@@ -158,12 +158,14 @@ export const ConnectionOfferCard = ({
   const refetch = live.refetch
   const agentId = card.agent_id ?? null
   const reread = useRef('')
+  const settled = live.dataUpdatedAt > 0 && !live.isFetching
   useEffect(() => {
-    if (!liveSource || reread.current === liveSource || !returnedConnected(liveSource)) return
+    if (!settled || !liveSource || reread.current === liveSource) return
+    if (!returnedConnected(liveSource)) return
     reread.current = liveSource
     void refetch()
     host?.onConnectionsChanged(agentId)
-  }, [liveSource, refetch, host, agentId])
+  }, [settled, liveSource, refetch, host, agentId])
   useEffect(() => {
     if (!liveSource || liveSource === card.source_id) return
     if (justConnected(liveSource)) setUndoable(true)

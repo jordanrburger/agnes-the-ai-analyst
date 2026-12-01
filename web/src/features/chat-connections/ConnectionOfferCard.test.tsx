@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen } from '@testing-library/react'
+import { render, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { ChatConnectionsClient, ConnectionCard } from './api'
+import { connectionCardKey, type ChatConnectionsClient, type ConnectionCard } from './api'
 import { ConnectionOfferCard } from './ConnectionOfferCard'
 
 const base: ConnectionCard = {
@@ -34,6 +34,11 @@ describe('ConnectionOfferCard', () => {
         <ConnectionOfferCard card={base} client={client} />
       </QueryClientProvider>,
     )
-    expect(await screen.findByText('Google Calendar is connected')).toBeTruthy()
+    await waitFor(() =>
+      expect(queryClient.getQueryData<ConnectionCard>(connectionCardKey('s1', 'gcal'))?.kind).toBe(
+        'ready',
+      ),
+    )
+    expect(card).toHaveBeenCalledTimes(2)
   })
 })
