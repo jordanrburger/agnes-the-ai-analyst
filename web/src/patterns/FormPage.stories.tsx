@@ -520,6 +520,7 @@ function RetentionPage() {
                   title: 'Delete runs right away?',
                   body: 'With 0 days, finished runs are deleted as soon as they end.',
                   label: 'Save anyway',
+                  tone: 'danger',
                 }
               : null,
           onSubmit: saveRetention,
@@ -901,4 +902,53 @@ export const InlineSave: Story = {
     await userEvent.type(field, 'data@example.com')
     await expect(contact.getByRole('button', { name: 'Save' })).toBeEnabled()
   },
+}
+
+function CollapsedSectionPage() {
+  return (
+    <FormPage<PackageSettings>
+      query={loaded(PACKAGE_SETTINGS)}
+      header={() => ({ title: 'Package settings' })}
+      sections={() => [
+        {
+          id: 'advanced',
+          title: 'Advanced',
+          collapsible: 'closed',
+          fields: [{ kind: 'text', name: 'prefix', label: 'Table prefix' }],
+          values: { prefix: '' },
+          onSubmit: () => Promise.resolve(),
+        },
+      ]}
+      loading="Loading settings…"
+    />
+  )
+}
+
+export const CollapsedSection: Story = {
+  render: () => <CollapsedSectionPage />,
+  play: async ({ canvasElement }) => {
+    const page = within(canvasElement)
+    await userEvent.click(page.getByRole('button', { name: 'Advanced' }))
+    await expect(page.getByRole('textbox', { name: /^Table prefix/ })).toBeVisible()
+  },
+}
+
+export const FilterWhileEditing: Story = {
+  render: () => (
+    <FormPage<PackageSettings>
+      query={loaded(PACKAGE_SETTINGS)}
+      header={() => ({ title: 'Package settings' })}
+      viewParams={['q']}
+      sections={() => [
+        {
+          id: 'general',
+          title: 'General',
+          fields: [{ kind: 'text', name: 'prefix', label: 'Table prefix' }],
+          values: { prefix: '' },
+          onSubmit: () => Promise.resolve(),
+        },
+      ]}
+      loading="Loading settings…"
+    />
+  ),
 }

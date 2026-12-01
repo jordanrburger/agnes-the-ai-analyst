@@ -616,6 +616,27 @@ class TestFolderScopingForANonAdminCaller:
         assert [r["filename"] for r in as_admin["results"]] == ["secret-sow.md"]
 
 
+class TestSearchSaysWhenIndexingIsNotFinished:
+    def test_a_file_still_in_progress_adds_an_indexing_note(self, seeded_app, monkeypatch):
+        from src.ingest import index_progress
+        from src.repositories import corpus_files_repo
+
+        monkeypatch.setattr(index_progress, "_cache", {})
+        tok = seeded_app["admin_token"]
+        col = _make_collection_with_file(seeded_app, tok, "Indexing", "alpha bravo charlie")
+        assert "indexing" not in _search(seeded_app, tok, "alpha")
+
+        repo = corpus_files_repo()
+        file_id = repo.list_for_corpus(col["id"], limit=1)[0]["id"]
+        repo.set_status(file_id, status="processing")
+        index_progress._cache.clear()
+
+        body = _search(seeded_app, tok, "nosuchwordanywhere")
+        assert body["indexing"]["files_in_progress"] is True
+        assert "another language" in body["indexing"]["note"]
+        assert body["hint"]
+
+
 class TestEmptyResultCountsCollectionsOnFirstSync:
     def test_a_collection_with_nothing_indexed_yet_is_counted(self, seeded_app):
         from src.repositories import corpus_files_repo

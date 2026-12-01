@@ -3274,6 +3274,9 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
+            "Deprecated: the ontology is no longer an input of ingestion (crawl, conversion, chunking and "
+            "embedding never read it); this stage stays only until the ontology search map "
+            "(features.ontology_query_map) replaces it, and no new feature builds on it. "
             "The LLM stage of the built-in extraction pipeline "
             "(connectors/sharepoint/facts_extraction.py) — after a successful crawl, read "
             "each newly ingested prose document and turn it into evidence-carrying graph "
@@ -5710,6 +5713,25 @@ SWITCHES: tuple[Switch, ...] = (
             "whose ontology marks a person's name never uses it, and different values of an Identifying Attribute "
             "still turn the match into a Graph Review Item. It does nothing unless one of those two switches is on. "
             "Off: no word-order key is written or looked up. Postgres only."
+        ),
+    ),
+    Switch(
+        name="ontology_query_map",
+        purpose="rollout",
+        issue=8225,
+        introduced="2026-11-25",
+        config_keys=("features", "ontology_query_map"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Uses the saved ontology as a map when a Collection is searched: a question that names an ontology "
+            "term, or one of its synonyms, is also searched with the term's other names, and the answer lists the "
+            "terms it used. Nothing is stored per passage, so changing the ontology changes the next search at no "
+            "cost and no document is read again. Off: Collections search ignores the ontology."
         ),
     ),
     Switch(

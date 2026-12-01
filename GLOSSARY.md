@@ -153,6 +153,10 @@ Ontology is stored as a semantic model.
 The shared definition of which Entity Types and Relationship Types exist, and which Attributes and evidence each is expected to have. Claim Extraction may not go beyond it: information that fits no type or Attribute is dropped, and the Ontology changes only by a human decision.
 _Avoid_: Schema (only as loose shorthand), taxonomy
 
+**Ontology Map**:
+The saved Ontology read when a question is asked: the other names of an Entity Type are added to the search, the search answer lists the terms used, and the workspace prompt names the vocabulary. Nothing is stored per passage, so changing the Ontology costs no re-embedding and no re-read of a document.
+_Avoid_: Ontology index, ontology layer
+
 **Entity Type**:
 A kind of Entity the Ontology defines, such as Company or Person. Every Node has exactly one.
 _Avoid_: Node type, fact type, class
@@ -160,6 +164,18 @@ _Avoid_: Node type, fact type, class
 **Relationship Type**:
 A kind of Relationship the Ontology defines, naming which Entity Types it connects. Every Edge has exactly one.
 _Avoid_: Edge type, relation type, predicate
+
+**Convention**:
+A rule written in an ontology file that applies to the whole Ontology, such as how to name things. The builder's import report names an imported file's `conventions` key, and publishing from the builder leaves the rules out.
+_Avoid_: Global rule, policy
+
+**Proposal**:
+The draft of Entity Types and Relationship Types the model writes into an empty ontology draft from a sample of Documents, each with an example Quote when one was found word for word in the sample. Nothing is live until an admin publishes the draft.
+_Avoid_: Suggestion, auto-ontology
+
+**Publish (ontology)**:
+Saving an ontology draft as the live Ontology. New and changed Documents use it; Documents already read change through a Re-read, except one Claim Extraction found nothing in, which the next normal pass reads again; the Ontology Map reads it at once.
+_Avoid_: Save to semantic layer, apply, activate
 
 **Ontology Curation** _(not built yet)_:
 Deciding changes to the Ontology based on what the Knowledge Graph holds, and consolidating Attribute Conflicts.
@@ -335,6 +351,13 @@ _Avoid_: Data source (that means a table source), source
 **Scope**:
 The part of a Connection, a drive or a folder, whose Documents Document Intake brings into exactly one Collection. One Collection can be fed by several Scopes, from one Connection or several.
 _Avoid_: Source scope, mapping
+
+**Reviewed Evidence Manifest**:
+An approved inventory of source text positions for complete records in specific Document revisions. It binds the reviewed records to one Connection and Collection. Agnes uses those positions to recover values and cite their original lines when computing exact answers.
+It can publish table and column names that people with Collection access can use to ask for exact answers.
+
+**Approved Calculation**:
+A named list, total or join published in a Reviewed Evidence Manifest. Its scope and rules come from the approved definition. The person opening the private result supplies their own Document access.
 
 **Token scope**:
 A limit on one Service account's token, such as `read:data`, so the token reaches only the routes its token scopes name, and never more than the account's own grants. An admin puts `read:data` on a token they mint; Agnes puts the App's own scope and the account's Job rights on the token of a Job run, and `write:sharepoint-sites:<connection-id>` on the token it mints for a Site registrar.

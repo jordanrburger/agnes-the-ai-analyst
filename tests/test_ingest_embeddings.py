@@ -358,3 +358,59 @@ def test_a_collection_query_falls_back_to_words_and_recovers_when_the_endpoint_a
 
     served["mode"] = "ok"
     assert embeddings.embed_query("q") == pytest.approx([8**-0.5] * 8)
+
+
+class _Clock:
+    def __init__(self):
+        self.now = 100.0
+        self.slept = 0.0
+        self.on_sleep = lambda: None
+
+    def monotonic(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += seconds
+        self.slept += seconds
+        self.on_sleep()
+
+
+class _Model:
+    def __init__(self):
+        self.batches = []
+
+    def encode(self, texts, **_kwargs):
+        self.batches.append(len(texts))
+        return [[0.1, 0.2] for _ in texts]
+
+
+def test_background_encoding_goes_in_slices_and_waits_for_a_search_but_not_forever(monkeypatch):
+    from types import SimpleNamespace
+
+    from src.ingest import embeddings
+
+    clock, model = _Clock(), _Model()
+    monkeypatch.setattr(embeddings, "time", SimpleNamespace(monotonic=clock.monotonic, sleep=clock.sleep))
+    monkeypatch.setattr(embeddings, "_load_model", lambda key=None: model)
+    monkeypatch.setattr(embeddings, "_foreground_until", [0.0])
+    texts = ["a", "b", "c", "d", "e"]
+
+    assert embeddings.embed_builtin_texts(texts) is not None
+    assert model.batches == [5] and clock.slept == 0.0
+
+    token = embeddings.BACKGROUND.set(True)
+    try:
+        model.batches.clear()
+        assert len(embeddings.embed_builtin_texts(texts)) == 5
+        assert model.batches == [2, 2, 1]
+        assert 2.5 <= clock.slept <= 3.5
+
+        clock.slept = 0.0
+        model.batches.clear()
+        clock.on_sleep = embeddings.note_foreground_encode
+        embeddings.note_foreground_encode()
+        embeddings.embed_builtin_texts(texts)
+        assert model.batches == [2, 2, 1]
+        assert clock.slept <= 3 * embeddings.YIELD_MAX_WAIT_S + 3
+    finally:
+        embeddings.BACKGROUND.reset(token)

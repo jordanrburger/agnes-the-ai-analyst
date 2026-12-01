@@ -335,6 +335,8 @@ async def _build_routes(
             source_scope_id=scope_id,
             collection_id=str(scope["collection_id"]),
             anonymize=bool(scope.get("anonymize")),
+            preparation_profile=scope.get("preparation_profile") or "default",
+            preparation_revision=scope.get("preparation_revision") or "",
             exclusions=exclusions,
             zone_routes_by_drive=await _zone_routes_for_scope(transport, connection, scope),
             min_modified=min_modified,

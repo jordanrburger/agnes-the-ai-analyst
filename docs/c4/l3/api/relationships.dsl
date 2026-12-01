@@ -211,6 +211,7 @@ apiCollectionsApi -> apiCollectionsIngest "Ingests uploads when the process hold
 apiCollectionsApi -> gwFileIntake "Upload type allowlists" "in-process"
 apiCollectionsApi -> wkRuntime "Queues collections-purge, corpus-extraction, facts and, for a walked drive, sp-delta and sp-content-delta jobs; a directory change notification records a directory read request and queues sp-directory-delta; an admin membership refresh marks Membership Snapshots due now and queues the users part" "job queue"
 apiCollectionsApi -> wkLlmClient "Ontology drafting" "in-process"
+apiCollectionsApi -> wkFacts "Ontology builder impact: documents already read and their cost estimate" "in-process"
 apiCollectionsApi -> sharepoint "Site and drive listing; change subscriptions; live sensitivity-label probe of one file" "Microsoft Graph"
 apiCollectionsApi -> analytics "Purges and rebuilds derived tables when the process holds the worker role" "DuckDB"
 apiCollectionsApi -> stateDisk "Uploaded collection files" "File"

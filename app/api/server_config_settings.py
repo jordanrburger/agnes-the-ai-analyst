@@ -322,6 +322,7 @@ def _load_static_config() -> dict:
 def build_settings_response() -> ServerConfigSettingsResponse:
     from app.api import admin
     from app.switches import SWITCHES
+    from src.overlay_merge import REVIEWED_MANIFESTS_PATH
 
     registry = _walk_registry(admin._known_fields_resolved())
     switches = {tuple(s.config_keys): s for s in SWITCHES if s.config_keys}
@@ -449,7 +450,7 @@ def build_settings_response() -> ServerConfigSettingsResponse:
             default = None
 
         overridden = not wildcard and _dig(overlay, parts) is not _MISSING
-        in_static = _MISSING if wildcard else _dig(static, parts)
+        in_static = _MISSING if wildcard or tuple(parts) == REVIEWED_MANIFESTS_PATH else _dig(static, parts)
         reset_source: Literal["default", "config_file"] = "config_file" if in_static is not _MISSING else "default"
         reset_raw = in_static if in_static is not _MISSING else default
 

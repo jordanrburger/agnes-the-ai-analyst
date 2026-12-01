@@ -1,3 +1,4 @@
+import type { ReadPrivateDocumentQuery } from './PrivateDocumentAnswers'
 import type { ApiClient } from '../../api/client'
 import { ChatThinking, ChatTimeMark, chatReading } from '../../patterns'
 import { JumpToLatest } from '@keboola/design'
@@ -75,6 +76,7 @@ export interface TranscriptProps {
   conversationalAgents?: ConversationalAgentsClient
   chatConnections?: ChatConnectionsClient
   workflowRunCards?: WorkflowRunCardClient
+  readPrivateDocumentQuery?: ReadPrivateDocumentQuery
   packageAccess?: PackageAccessClient
   fileChips: FileChipsContext | null
   citations: Citations | null
@@ -165,6 +167,7 @@ export const Transcript = ({
   conversationalAgents,
   chatConnections,
   workflowRunCards,
+  readPrivateDocumentQuery,
   packageAccess,
   fileChips,
   citations,
@@ -418,6 +421,7 @@ export const Transcript = ({
           conversationalAgents={conversationalAgents}
           chatConnections={chatConnections}
           workflowRunCards={workflowRunCards}
+          readPrivateDocumentQuery={readPrivateDocumentQuery}
           packageAccess={packageAccess}
           chatId={notes.chatId ?? undefined}
           fileChips={fileChips ?? undefined}
