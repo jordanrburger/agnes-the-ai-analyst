@@ -208,6 +208,8 @@ def _pseudonymize_parts(parts: list[dict] | None, fn: Callable[[str], str]) -> l
         p = dict(part)
         if p.get("type") == "text" and isinstance(p.get("text"), str):
             p["text"] = fn(p["text"]) if p["text"] else p["text"]
+        elif p.get("type") == "continued_from" and isinstance(p.get("source_title"), str):
+            p["source_title"] = fn(p["source_title"]) if p["source_title"] else p["source_title"]
         elif p.get("type") == "tool":
             if "args" in p:
                 p["args"] = _walk_strings(p["args"], fn)
@@ -588,6 +590,7 @@ def build_conversation_record(
                 "by_other_person": _by_other_person(m.get("sender_email"), owner_email),
                 "by_agent": bool(m.get("sender_agent_id")),
                 "author_user_id": _author_user_id(m.get("sender_email"), owner_email, author_id_of),
+                "copied_from_message_id": m.get("copied_from_message_id"),
             }
         )
         if raw_parts:
@@ -760,6 +763,7 @@ def iter_conversations(
     agent_id: str | None = None,
     limit: int = 200,
     cursor: str | None = None,
+    typed_only: bool = False,
 ) -> tuple[list[dict[str, Any]], str | None, list[tuple[datetime, str]]]:
     """One page of conversation-corpus records, newest-cursor-forward.
 
@@ -825,7 +829,7 @@ def iter_conversations(
             "user_id": _resolve_user_id(repo_bundle, row.get("user_email")),
         }
         shown, hidden = _viewed(repo_bundle, sid, messages_by_session.get(sid, []))
-        messages = _messages_to_dicts(shown)
+        messages = _messages_to_dicts(_typed(shown) if typed_only else shown)
         calls = None
         if sid in totals_by_session:
             calls = {**totals_by_session[sid], **statuses_by_session.get(sid, {})}
@@ -845,9 +849,15 @@ def iter_conversations(
     return records, next_cursor, keys
 
 
+def _typed(messages: list[Any]) -> list[Any]:
+    return [m for m in messages if not getattr(m, "copied_from_message_id", None)]
+
+
 def records_for_session_ids(
     repo_bundle: ConversationExportRepoBundle,
     session_ids: Sequence[str],
+    *,
+    typed_only: bool = False,
 ) -> list[dict[str, Any]]:
     """Records for an explicit list of session ids, built through the exact
     same bulk reads + :func:`build_conversation_record` call as
@@ -913,7 +923,7 @@ def records_for_session_ids(
             "user_id": _resolve_user_id(repo_bundle, getattr(session, "user_email", None)),
         }
         shown, hidden = _viewed(repo_bundle, sid, messages_by_session.get(sid, []))
-        messages = _messages_to_dicts(shown)
+        messages = _messages_to_dicts(_typed(shown) if typed_only else shown)
         calls = None
         if sid in totals_by_session:
             calls = {**totals_by_session[sid], **statuses_by_session.get(sid, {})}

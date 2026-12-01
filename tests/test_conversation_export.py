@@ -935,3 +935,18 @@ def test_the_push_sink_sends_only_rated_chats_and_stops_at_an_unrated_one(monkey
         bundle, since=_dt("2026-01-01T00:00:00"), until=_dt("2026-02-01T00:00:00"), surfaces=(), start_cursor=None
     )
     assert [record["thread_id"] for record, _key in sent] == ["chat_1", "chat_3"]
+
+
+def test_a_continued_topic_marker_has_its_source_title_pseudonymized():
+    from app.chat.context_clear import continued_marker_parts
+
+    parts = continued_marker_parts(
+        source_session_id="chat_src", source_message_id="msg_src", source_title="Alice's salary", at="2026-01-01"
+    )
+    messages = [_msg(role="system", content="", parts=parts)]
+    record = build_conversation_record(
+        _session(), messages, None, [], [], content_mode="pseudonymized", anonymizer=lambda text: f"X({text})"
+    )
+    marker = record["messages_json"][0]["parts"][0]
+    assert marker["source_title"] == "X(Alice's salary)"
+    assert marker["source_session_id"] == "chat_src" and marker["source_message_id"] == "msg_src"

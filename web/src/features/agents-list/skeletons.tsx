@@ -1,10 +1,11 @@
 import { Button } from '@keboola/design'
 import { useLayoutEffect, useRef } from 'react'
-import { PlusIcon } from '@keboola/design/icons'
+import { PlusIcon, SlidersHorizontal } from '@keboola/design/icons'
 import { chatColumn } from '../../patterns/ChatThread'
 import { ListPaneHeader } from '../../patterns/ListPaneHeader'
 import { ListRow } from '../../patterns/ListRow'
 import { SkeletonShape, SkeletonText, type SkeletonTextWidth } from '../../patterns/PageSkeleton'
+import { readSimpleDisplay, SIMPLE_DISPLAY_KEY } from './simpleDisplay'
 
 export const LIST_ROWS_DEFAULT = 5
 const LIST_ROWS_MAX = 12
@@ -89,7 +90,33 @@ export function openFromLocation(): string | null {
   }
 }
 
-export const AGENTS_SHAPE_SCRIPT = `(function(){try{var s=document.currentScript.parentElement;var raw=localStorage.getItem('${LIST_ROWS_KEY}');var n=raw===null?${LIST_ROWS_DEFAULT}:Number(raw);if(Number.isInteger(n)&&n>=0){s.querySelectorAll('[data-skeleton-row]').forEach(function(r,i){if(i>=n)r.remove()})}if(localStorage.getItem('agnes.agent-conversation.panel')==='closed')s.setAttribute('data-panel','closed');var t=s.getBoundingClientRect().top+window.scrollY;s.style.setProperty('--split-view-height','max(240px, calc(100dvh - '+t+'px))');var o=new URLSearchParams(location.search).get('open');if(o)s.setAttribute('data-open','');var m=JSON.parse(localStorage.getItem('${HEADER_META_KEY}')||'null');if(m){var v=o&&m.ids&&o in m.ids?m.ids[o]:m.last;if(v===false)s.setAttribute('data-no-meta','')}}catch(e){}})()`
+export function displayFromLocation(): boolean {
+  try {
+    const bootstrap = document.getElementById('agnes-bootstrap')?.textContent ?? '{}'
+    if (
+      (JSON.parse(bootstrap) as { switches?: Record<string, unknown> }).switches
+        ?.simple_agents_list === true
+    )
+      return true
+    const view = new URLSearchParams(window.location.search).get('view')
+    return view !== 'scheduled' && view !== 'templates'
+  } catch {
+    return true
+  }
+}
+
+export function compactFromLocation(): boolean {
+  try {
+    return (
+      readSimpleDisplay(Object.fromEntries(new URLSearchParams(window.location.search))).preview ===
+      false
+    )
+  } catch {
+    return false
+  }
+}
+
+export const AGENTS_SHAPE_SCRIPT = `(function(){try{var s=document.currentScript.parentElement;var q=new URLSearchParams(location.search),d=['order','topics','done','preview'].some(function(k){return q.has(k)})?q.get('preview'):(JSON.parse(localStorage.getItem('${SIMPLE_DISPLAY_KEY}')||'{}')||{}).preview;if(d==='hide')s.setAttribute('data-compact','');var w=q.get('view'),b=document.getElementById('agnes-bootstrap'),sl=b&&(JSON.parse(b.textContent||'{}').switches||{}).simple_agents_list===true;if(!sl&&(w==='scheduled'||w==='templates'))s.setAttribute('data-no-display','');var raw=localStorage.getItem('${LIST_ROWS_KEY}');var n=raw===null?${LIST_ROWS_DEFAULT}:Number(raw);if(Number.isInteger(n)&&n>=0){s.querySelectorAll('[data-skeleton-row]').forEach(function(r,i){if(i>=n)r.remove()})}if(localStorage.getItem('agnes.agent-conversation.panel')==='closed')s.setAttribute('data-panel','closed');var t=s.getBoundingClientRect().top+window.scrollY;s.style.setProperty('--split-view-height','max(240px, calc(100dvh - '+t+'px))');var o=new URLSearchParams(location.search).get('open');if(o)s.setAttribute('data-open','');var m=JSON.parse(localStorage.getItem('${HEADER_META_KEY}')||'null');if(m){var v=o&&m.ids&&o in m.ids?m.ids[o]:m.last;if(v===false)s.setAttribute('data-no-meta','')}}catch(e){}})()`
 
 function Line({ width, height = 'xxs' }: { width: SkeletonTextWidth; height?: 'xxs' | 'xs' }) {
   return <SkeletonText width={width} size={height === 'xs' ? 'title' : 'line'} />
@@ -121,12 +148,18 @@ function SkeletonRow({ index }: { index: number }) {
 export function AgentListSkeleton({
   rows = LIST_ROWS_DEFAULT,
   label,
+  compact = false,
 }: {
   rows?: number
   label?: string
+  compact?: boolean
 }) {
   return (
-    <div className="agents-skeleton__list" role={label ? 'status' : undefined}>
+    <div
+      className="agents-skeleton__list"
+      role={label ? 'status' : undefined}
+      data-compact={compact ? '' : undefined}
+    >
       {label ? <span className="tw:sr-only">{label}</span> : null}
       <div className="agents-simple__agnes" aria-hidden="true">
         <ListRow
@@ -242,11 +275,15 @@ export function AgentsPageSkeleton({
   panelClosed = false,
   meta = true,
   open = false,
+  compact = false,
+  display = true,
 }: {
   rows?: number
   panelClosed?: boolean
   meta?: boolean
   open?: boolean
+  compact?: boolean
+  display?: boolean
 }) {
   const ref = useRef<HTMLDivElement | null>(null)
   useLayoutEffect(() => {
@@ -263,6 +300,8 @@ export function AgentsPageSkeleton({
       data-panel={panelClosed ? 'closed' : undefined}
       data-open={open ? '' : undefined}
       data-no-meta={meta ? undefined : ''}
+      data-compact={compact ? '' : undefined}
+      data-no-display={display ? undefined : ''}
       data-page-skeleton
       role="status"
     >
@@ -272,9 +311,20 @@ export function AgentsPageSkeleton({
           <ListPaneHeader
             title="Agents"
             actions={
-              <Button type="button" variant="invisible" size="icon-sm" aria-label="New agent">
-                <PlusIcon aria-hidden size={16} />
-              </Button>
+              <>
+                <Button
+                  type="button"
+                  variant="invisible"
+                  size="icon-sm"
+                  aria-label="Display"
+                  className="agents-skeleton__display"
+                >
+                  <SlidersHorizontal aria-hidden size={16} />
+                </Button>
+                <Button type="button" variant="invisible" size="icon-sm" aria-label="New agent">
+                  <PlusIcon aria-hidden size={16} />
+                </Button>
+              </>
             }
             search={{
               label: 'Search agents',
