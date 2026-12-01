@@ -610,11 +610,13 @@ variant the page needs.
   flag converts it in its `validateSearch` (`Number(raw.page)`,
   `searchFlag(raw.edit)` from the same file, which also accepts the `true` or
   `1` a typed `navigate({ search })` passes through). A link built by hand goes through `stringifySearch`
-  from the same file, so a term such as `[draft]` round-trips as text.
+  from the same file, so a term such as `[draft]` round-trips as text. The
+  `file` parameter carries a literal app file path, including punctuation.
 - **Read route search through `useValidatedSearch(Route)`.** The hook returns
   the matched validators' output, including inherited search. TanStack's
   `Route.useSearch()` also contains raw keys the validators discarded, even
-  when the root has a validator. Pass the validated result to feature code.
+  when the root has a validator. A route must declare or inherit a search
+  schema to call the hook. Pass the validated result to feature code.
 - **Never fetch relative URLs in tests** — Node's `Request` rejects them; pass
   `'http://localhost'` as the client's `baseUrl` in vitest.
 - **`cleanup` is not automatic.** vitest runs without `globals`, so Testing

@@ -137,6 +137,7 @@ import { humanError } from '../../api/errorMessages'
 import { clearWhenChanged } from '../../patterns/listState'
 import { brandNames } from '../../brand'
 import { defaultAgentChatPath } from '../../features/chat-connections/returnParams'
+import { stringifySearch } from '../../searchParams'
 import { useValidatedSearch } from '../../useValidatedSearch'
 
 type AgentsSearch = {
@@ -620,7 +621,7 @@ function AgentsRoute() {
 
   useEffect(() => {
     try {
-      const keep = new URLSearchParams(search)
+      const keep = { ...search }
       for (const key of [
         'open',
         'share',
@@ -630,10 +631,10 @@ function AgentsRoute() {
         'focus',
         'owner',
         'drawer',
-      ]) {
-        keep.delete(key)
+      ] as const) {
+        delete keep[key]
       }
-      sessionStorage.setItem('agnes.agents.listSearch', keep.toString())
+      sessionStorage.setItem('agnes.agents.listSearch', stringifySearch(keep).slice(1))
     } catch {
       return
     }

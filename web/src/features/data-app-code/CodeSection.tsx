@@ -7,6 +7,7 @@ import { readBootstrap } from '../../bootstrap'
 import { AppLink, IconButton, Note, Segmented, StateView, pluralize } from '../../patterns'
 import { LeaveGuard } from '../../patterns/leaveGuard'
 import { useAppDetailPlace } from '../data-app-detail/paths'
+import { stringifySearch } from '../../searchParams'
 import type { DataAppDetail } from '../data-app-detail/types'
 import { CodeWorkspace } from './CodeWorkspace'
 import { FullScreenLink, viewParam } from './FullScreenLink'
@@ -183,7 +184,7 @@ function InternalCode({
                 tone="neutral"
                 action={{
                   label: 'Open your draft',
-                  href: `${place.page(myDraft.slug)}?file=${encodeURIComponent(session.openPath)}`,
+                  href: `${place.page(myDraft.slug)}${stringifySearch({ file: session.openPath })}`,
                 }}
               >
                 You have a draft of this app: {myDraft.slug}

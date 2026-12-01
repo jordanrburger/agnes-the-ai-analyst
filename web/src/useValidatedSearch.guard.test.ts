@@ -1,14 +1,15 @@
+import { globSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import ts from 'typescript'
 import { expect, it } from 'vitest'
 
-const routes = import.meta.glob<string>(['./routes/**/*.{ts,tsx}', '!**/*.test.{ts,tsx}'], {
-  eager: true,
-  query: '?raw',
-  import: 'default',
-})
-
-it('requires route components to read search through useValidatedSearch', () => {
-  const findings = Object.entries(routes).flatMap(([path, source]) => {
+it('requires route and feature components to read search through useValidatedSearch', () => {
+  const root = import.meta.dirname
+  const paths = globSync('{routes,features}/**/*.{ts,tsx}', { cwd: root })
+  const findings = paths.flatMap((path) => {
+    if (/\.(test|stories)\.tsx?$/.test(path)) return []
+    const source = readFileSync(join(root, path), 'utf8')
+    if (!source.includes('useSearch')) return []
     const file = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true)
     const lines: string[] = []
     function visit(node: ts.Node) {
@@ -29,5 +30,8 @@ it('requires route components to read search through useValidatedSearch', () => 
     visit(file)
     return lines
   })
-  expect(findings, 'Use useValidatedSearch(Route) for route search reads').toEqual([])
+  expect(
+    findings,
+    'Read search with useValidatedSearch(Route) and pass it to feature code',
+  ).toEqual([])
 })

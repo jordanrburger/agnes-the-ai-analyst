@@ -18,6 +18,7 @@ import {
   pluralize,
 } from '../../../patterns'
 import type { NotificationItem } from '../api'
+import { MAX_FIND } from '../inboxSearch'
 import { QuestionAskPanel } from './QuestionAskPanel'
 
 type DigestItem = components['schemas']['OwnerDigestItemOut']
@@ -50,7 +51,10 @@ export function OwnerDigestPanel({
   const setQuery = (find: string) =>
     void navigate({
       to: '.',
-      search: (prev: Record<string, unknown>) => ({ ...prev, find: find || undefined }),
+      search: (prev: Record<string, unknown>) => ({
+        ...prev,
+        find: find.slice(0, MAX_FIND) || undefined,
+      }),
       replace: true,
     })
   const digest = useQuery({

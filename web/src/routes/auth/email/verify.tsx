@@ -4,23 +4,22 @@ import {
   SignInWithLinkButton,
   useMagicLinkSignIn,
 } from '../../../features/login/verifyLink'
-import { searchString } from '../../../features/password/api'
+import { termParams } from '../../../patterns/listState'
 import { SignInBackLink, SignInPage } from '../../../patterns/SignInPage'
 import { useSignInBrand } from '../../../features/login/api'
 import { useValidatedSearch } from '../../../useValidatedSearch'
 
 export const Route = createFileRoute('/auth/email/verify')({
+  validateSearch: (raw: Record<string, unknown>) => termParams(raw, ['email', 'token', 'next']),
   component: EmailVerifyRoute,
 })
 
 function EmailVerifyRoute() {
   const { api } = Route.useRouteContext()
   const signIn = useSignInBrand(api)
-  const search = useValidatedSearch(Route)
-  const email = searchString(search, 'email')
-  const next = searchString(search, 'next')
+  const { email = '', token = '', next = '' } = useValidatedSearch(Route)
   const nextQuery = next ? `?next=${encodeURIComponent(next)}` : ''
-  const link = useMagicLinkSignIn(api, { email, token: searchString(search, 'token'), next })
+  const link = useMagicLinkSignIn(api, { email, token, next })
   return (
     <SignInPage
       loading={signIn.pending}

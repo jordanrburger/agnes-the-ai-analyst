@@ -30,10 +30,7 @@ export const Route = createFileRoute('/admin/data-packages/$package_id')({
 
 function DataPackageDetailRoute() {
   const { package_id } = Route.useParams()
-  // Normalised again here: the root route validates nothing, so its raw
-  // search is merged into this route's and a stray `from=admin` would still
-  // reach the request.
-  const search = validateSearch(useValidatedSearch(Route))
+  const search = useValidatedSearch(Route)
   const { api, bootstrap } = Route.useRouteContext()
   const client = overviewApi(api)
 

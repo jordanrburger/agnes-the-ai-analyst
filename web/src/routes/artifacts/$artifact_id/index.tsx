@@ -12,7 +12,7 @@ import {
   useArtifactViewer,
 } from '../../../features/artifact-viewer/useArtifactViewer'
 import { searchFlag } from '../../../searchParams'
-import { termParams } from '../../../patterns/listState'
+import { SERVER_SEARCH_MAX, termParams } from '../../../patterns/listState'
 import { brandNames } from '../../../brand'
 import { useValidatedSearch } from '../../../useValidatedSearch'
 
@@ -41,7 +41,7 @@ export const Route = createFileRoute('/artifacts/$artifact_id/')({
       ? { page: raw.page }
       : {}),
     ...(typeof raw.return === 'string' ? { return: raw.return } : {}),
-    ...(typeof raw.q === 'string' && raw.q.trim() ? { q: raw.q.slice(0, 200) } : {}),
+    ...(typeof raw.q === 'string' && raw.q.trim() ? { q: raw.q.slice(0, SERVER_SEARCH_MAX) } : {}),
     ...(searchFlag(raw.edit) ? { edit: true } : {}),
     ...termParams(raw, [
       'decisions_q',
