@@ -302,3 +302,11 @@ def test_governance_created_agent_slug_never_moves_through_a_builder_rename(seed
     # freeze the slug there too.
     renamed = _patch(seeded_app, agent["id"], tok, name="Support Bot")
     assert renamed["slug"] == "my-bot"
+
+
+def test_auto_slug_keeps_letters_with_diacritics():
+    from app.api.agents_builder_shared import _auto_slug
+
+    assert _auto_slug("Víkendové pády jobů") == "vikendove-pady-jobu"
+    assert _auto_slug("Überblick für Zoë") == "uberblick-fur-zoe"
+    assert _auto_slug("数据") == "agent"

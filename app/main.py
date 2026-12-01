@@ -986,6 +986,7 @@ from app.api.data_apps_git import router as data_apps_git_router
 from app.api.data_apps_proxy import router as data_apps_proxy_router
 from app.api.data_apps_query_cost import router as data_apps_query_cost_router
 from app.api.data_apps_secrets import router as data_apps_secrets_router
+from app.api.data_apps_notifications import router as data_apps_notifications_router
 from app.api.data_apps_tables import router as data_apps_tables_router
 from app.api.data_apps_views import router as data_apps_views_router
 from app.api.data_apps_usage import router as data_apps_usage_router
@@ -1016,7 +1017,6 @@ from app.api.home_layout import router as home_layout_router
 from app.api.home_pins import router as home_pins_router
 from app.api.nav_pins import router as nav_pins_router
 from app.api.app_menu import router as app_menu_router
-from app.api.data_apps_signals import router as data_apps_signals_router
 from app.api.agent_flags import router as agent_flags_router
 from app.api.monitoring import router as monitoring_router
 from app.api.initial_workspace import router as initial_workspace_router
@@ -4497,7 +4497,6 @@ def create_app() -> FastAPI:
     app.include_router(home_pins_router)
     app.include_router(nav_pins_router)
     app.include_router(app_menu_router)
-    app.include_router(data_apps_signals_router)
     app.include_router(agent_flags_router)
     app.include_router(monitoring_router)
     app.include_router(home_layout_router)
@@ -4527,6 +4526,7 @@ def create_app() -> FastAPI:
     app.include_router(data_apps_router)
     app.include_router(data_apps_jobs_router)
     app.include_router(data_apps_tables_router)
+    app.include_router(data_apps_notifications_router)
     app.include_router(data_apps_views_router)
     app.include_router(data_apps_files_router)
     app.include_router(data_apps_code_router)
