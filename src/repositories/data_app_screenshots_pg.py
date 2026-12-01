@@ -17,7 +17,7 @@ _COLUMNS = (
 )
 
 PENDING = ("queued", "running")
-REQUEUEABLE = ("superseded", "cancelled")
+REQUEUEABLE = ("superseded", "cancelled", "failed")
 PRIORITY_REASON = "deployed"
 CAPTURE_BUDGET = 3
 WAKE_TRIGGER = "wake-redeploy"
@@ -94,7 +94,7 @@ class DataAppScreenshotsPgRepository:
                 "outcome = NULL, run_after = NULL, deadline_at = EXCLUDED.deadline_at, "
                 "lease_token = NULL, lease_until = NULL, cover_key = NULL, cover_sha256 = NULL, authority = NULL, "
                 "created_at = now(), updated_at = now(), finished_at = NULL "
-                "WHERE s.status IN ('superseded', 'cancelled') AND s.attempts < :m "
+                "WHERE s.status IN ('superseded', 'cancelled', 'failed') AND s.attempts < :m "
                 "RETURNING 1"
             ),
             {
@@ -402,9 +402,7 @@ class DataAppScreenshotsPgRepository:
                         "AND NOT EXISTS (SELECT 1 FROM data_app_files f WHERE f.app_id = a.id "
                         "AND f.path ~ '^_cover[.](png|jpe?g|webp)$') "
                         "AND NOT EXISTS (SELECT 1 FROM data_app_screenshots s WHERE s.app_id = a.id "
-                        "AND ((s.deployment_id = cur.id AND (s.status NOT IN ('superseded', 'cancelled') "
-                        "OR s.attempts >= :m)) "
-                        "OR s.status IN ('queued', 'running') "
+                        "AND (s.status IN ('queued', 'running') "
                         "OR (s.status = 'done' AND s.authority ->> 'deployed_sha' = a.deployed_sha))) "
                         f"AND {_code_openings('a.id', 'a.deployed_sha')} < :m "
                         "ORDER BY a.last_request_at DESC NULLS LAST, a.id LIMIT :l"

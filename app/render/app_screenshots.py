@@ -522,10 +522,10 @@ def _store_picture(
         outcome, replaced = _commit(row, key, normalized.sha256, authority)
     except Exception:  # noqa: BLE001
         logger.warning("app screenshots: could not record the picture of %s", app_id, exc_info=True)
-        _discard(store, key)
+        _discard_picture(store, key)
         return _retry(row, "record_failed", render_s, slug)
     if outcome != "rendered":
-        _discard(store, key)
+        _discard_picture(store, key)
         closed = outcome != "discarded_lease_lost" and _repo().close(
             app_id, deployment_id, lease, status="cancelled", outcome=outcome
         )
@@ -534,7 +534,7 @@ def _store_picture(
             _audit(row, outcome, slug)
         return outcome
     for old in replaced:
-        _discard(store, old)
+        _discard_picture(store, old)
     _log(row, outcome=outcome, render_s=render_s, bytes=len(normalized.data))
     _audit(row, outcome, slug)
     return outcome
@@ -564,6 +564,17 @@ def _commit(row: Mapping[str, Any], key: str, sha256: str, authority: dict[str, 
             conn, app_id, deployment_id, lease, cover_key=key, cover_sha256=sha256, authority=authority
         )
     return "rendered", replaced
+
+
+def _discard_picture(store: Any, key: str) -> None:
+    _discard(store, key)
+    try:
+        legacy = _legacy_store()
+    except Exception:  # noqa: BLE001
+        logger.warning("app screenshots: the data-app files store is unavailable", exc_info=True)
+        return
+    if legacy is not None and legacy is not store:
+        _discard(legacy, key)
 
 
 def _discard(store: Any, key: str) -> bool:
@@ -714,12 +725,16 @@ def _get_bytes(store: Any, key: str) -> bytes | None:
 def read_picture(key: str) -> bytes | None:
     try:
         data = _get_bytes(_store(), key)
-        if data is None:
-            legacy = _legacy_store()
-            data = _get_bytes(legacy, key) if legacy is not None else None
-        return data
     except Exception:  # noqa: BLE001
-        logger.warning("app screenshots: could not read the picture %s", key, exc_info=True)
+        logger.warning("app screenshots: the artifacts object store could not read %s", key, exc_info=True)
+        data = None
+    if data is not None:
+        return data
+    try:
+        legacy = _legacy_store()
+        return _get_bytes(legacy, key) if legacy is not None else None
+    except Exception:  # noqa: BLE001
+        logger.warning("app screenshots: the data-app files store could not read %s", key, exc_info=True)
         return None
 
 

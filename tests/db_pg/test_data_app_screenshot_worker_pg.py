@@ -63,6 +63,7 @@ class _Store:
         self.blobs: dict[str, bytes] = {}
         self.modified: dict[str, datetime] = {}
         self.fail_puts = 0
+        self.fail_lists = False
         self.on_last_modified = lambda key: None
 
     def put_bytes(self, key: str, data: bytes, md5: str) -> None:
@@ -79,6 +80,8 @@ class _Store:
         self.blobs.pop(key, None)
 
     def list_keys(self, prefix: str):
+        if self.fail_lists:
+            raise OSError("bucket did not answer")
         return [k for k in list(self.blobs) if k.startswith(prefix)]
 
     def last_modified(self, key: str) -> datetime | None:
@@ -214,6 +217,8 @@ def world(state_backend, seeded_app_both, monkeypatch, tmp_path):
     real_kick = app_screenshots.kick
     monkeypatch.setattr(app_screenshots, "kick", lambda: None)
     monkeypatch.setattr(app_screenshots, "_store", lambda: store)
+    legacy = _Store()
+    monkeypatch.setattr(app_screenshots, "_legacy_store", lambda: legacy)
     monkeypatch.setattr(app_screenshots, "_runner_down_until", 0.0)
     monkeypatch.setattr(previews, "_runner_down_until", 0.0)
     monkeypatch.setattr(data_apps, "_capture_log_tail", lambda slug: "")
@@ -221,6 +226,7 @@ def world(state_backend, seeded_app_both, monkeypatch, tmp_path):
         client=seeded_app_both["client"],
         backend=state_backend,
         store=store,
+        legacy=legacy,
         specs=[],
         respond=lambda spec: _result(),
         owner=seeded_app_both["analyst_token"],
@@ -1036,3 +1042,88 @@ def test_a_broken_or_silent_artifacts_store_never_opens_the_app_and_old_pictures
     assert app_screenshots.read_picture(old_key) == b"old"
     assert app_screenshots.purge_app("app1") == 2
     assert not current.objects and not legacy.objects
+
+
+def test_a_picture_is_read_from_the_files_store_whenever_the_artifacts_store_cannot_answer(monkeypatch):
+    from app.render import app_screenshots
+    from src.artifacts.store import ArtifactsStoreUnavailable
+    from src.data_apps import files_store
+    from tests.artifacts.fakes import FakeObjectStore
+
+    key = app_screenshots.screenshot_key("app1", "d1", "lease")
+    legacy = FakeObjectStore()
+    legacy.put_bytes(key, b"old", "")
+    monkeypatch.setattr(files_store, "files_object_store", lambda: legacy)
+
+    def unconfigured():
+        raise ArtifactsStoreUnavailable("artifacts.object_store is not configured")
+
+    monkeypatch.setattr("src.artifacts.store.artifacts_object_store", unconfigured)
+    assert app_screenshots.read_picture(key) == b"old"
+
+    class Failing(FakeObjectStore):
+        def get_bytes(self, key):
+            raise OSError("bucket did not answer")
+
+    monkeypatch.setattr("src.artifacts.store.artifacts_object_store", lambda: Failing())
+    assert app_screenshots.read_picture(key) == b"old"
+
+    class Broken(FakeObjectStore):
+        def get_bytes(self, key):
+            raise OSError("disk gone")
+
+    monkeypatch.setattr(files_store, "files_object_store", lambda: Broken())
+    assert app_screenshots.read_picture(key) is None
+
+
+def test_a_replaced_picture_is_deleted_from_both_stores(pg):
+    _deploy(pg.app_id)
+    assert _run() == "rendered"
+    old = _picture(pg.app_id)["cover_key"]
+    pg.legacy.put_bytes(old, pg.store.blobs[old], "")
+
+    _deploy(pg.app_id)
+    assert _run() == "rendered"
+
+    assert old not in pg.store.blobs and old not in pg.legacy.blobs
+    assert _picture(pg.app_id)["cover_key"] in pg.store.blobs
+
+
+def test_a_store_that_does_not_answer_holds_the_job_without_opening_the_app(pg):
+    from src.repositories import data_app_screenshots_repo
+
+    repo = data_app_screenshots_repo()
+    deployment_id = _deploy(pg.app_id)
+    pg.store.fail_lists = True
+
+    assert _run() == "released"
+
+    row = repo.get(pg.app_id, deployment_id)
+    assert (row["status"], row["attempts"]) == ("queued", 0)
+    assert pg.specs == []
+
+    pg.store.fail_lists = False
+    _due(pg.app_id)
+    assert _run() == "rendered"
+    assert len(pg.specs) == 1
+
+
+def test_a_job_that_waited_out_its_deadline_on_the_store_is_queued_again_once_the_store_answers(pg):
+    from app.render import app_screenshots
+    from src.repositories import data_app_screenshots_repo
+
+    repo = data_app_screenshots_repo()
+    deployment_id = _deploy(pg.app_id)
+    pg.store.fail_lists = True
+    assert _run() == "released"
+    with repo.engine.begin() as conn:
+        conn.execute(sa.text("UPDATE data_app_screenshots SET deadline_at = now() - interval '1 second'"))
+    assert app_screenshots.drain() == 0
+    failed = repo.get(pg.app_id, deployment_id)
+    assert (failed["status"], failed["attempts"]) == ("failed", 0)
+
+    pg.store.fail_lists = False
+
+    assert app_screenshots.sweep()["queued_backfill"] == 1
+    assert repo.get(pg.app_id, deployment_id)["status"] == "queued"
+    assert _run() == "rendered"
