@@ -43,7 +43,8 @@ const fetch = async (url, init) => {
   const [bare, query] = url.split('?');
   const path = bare.replace('/p/sh1/data', '') || '/';
   const key = init.method + ' ' + path;
-  calls.push({key, query: query || null, at: clock, auth: init.headers.Authorization || null, credentials: init.credentials});
+  calls.push({key, query: query || null, at: clock, auth: init.headers.Authorization || null, credentials: init.credentials,
+    runtime: init.headers['X-Agnes-Runtime'] || null});
   await new Promise(r => setImmediate(r));   // stay async, like the network
   let [status, body] = answer(key);
   if (status === 'defer') { [status, body] = await body; }
@@ -1116,6 +1117,19 @@ Object.assign(scenarios, {
     await settle();
     const landed = Agnes.settled();
     return {pending: pending.queries[0].state, landed: landed.queries[0].state, moved: landed.generation > pending.generation};
+  },
+
+  async a_failed_manifest_resync_shows_in_the_settled_state() {
+    routes = {'GET /': [[200, {mode: 'shared', queries: [{name: 'a'}]}]], 'POST /token': [[200, {token: 'tok1', expires_in: 900}]]};
+    loadComponents();
+    await settle();
+    const first = window.Agnes.settled();
+    routes['GET /'] = [[404, {error: 'no_such_artifact'}]];
+    (docListeners['agnes:data-sync'] || []).forEach(fn => fn({type: 'agnes:data-sync'}));
+    await settle();
+    const later = window.Agnes.settled();
+    return {first: first.manifest.state, later: later.manifest, moved: later.generation > first.generation,
+      marked: calls.every(c => c.runtime === '1')};
   },
 
   async settled_reports_a_refused_credential() {
@@ -3247,4 +3261,11 @@ def test_filter_options_read_from_a_withheld_snapshot_are_reported_as_failed():
 
 def test_a_request_that_lands_after_it_was_observed_moves_the_generation():
     assert _run("a_request_that_lands_moves_the_generation") == {"pending": "pending", "landed": "ready", "moved": True}
+
+
+def test_a_failed_manifest_reload_is_recorded_and_every_runtime_request_is_marked():
+    result = _run("a_failed_manifest_resync_shows_in_the_settled_state")
+    assert result["first"] == "ready"
+    assert result["later"] == {"state": "failed", "reason": "no_such_artifact"}
+    assert result["moved"] is True and result["marked"] is True
 

@@ -335,28 +335,27 @@ def test_every_viewport_is_opened_and_captured_when_the_reserve_exceeds_a_short_
     assert [page.gotos for page in browser.pages] == [1, 1]
 
 
-def test_live_data_route_failures_are_reported_in_live_data_not_as_failed_requests(clock):
+def test_only_the_runtimes_own_data_requests_are_left_to_live_data(clock):
     failed_query = [{"name": "sales", "state": "failed", "reason": "boom", "rows": None, "generation": 1}]
     browser = _Browser(clock, [lambda elapsed: _state(settled=True, generation=1, queries=failed_query)])
+    runtime = {"x-agnes-runtime": "1"}
 
-    def response(status: int, url: str, method: str = "GET"):
-        return ("response", SimpleNamespace(status=status, url=url, request=SimpleNamespace(method=method)))
+    def response(status: int, url: str, headers: dict | None = None, method: str = "GET"):
+        request = SimpleNamespace(method=method, url=url, headers=headers or {})
+        return ("response", SimpleNamespace(status=status, url=url, request=request))
+
+    def console(url: str):
+        text = "Failed to load resource: the server responded with a status of 409 ()"
+        return ("console", SimpleNamespace(type="error", text=text, location={"url": url}))
 
     browser.emit = [
-        response(409, "https://hub/p/s/data/sales"),
-        response(403, "https://hub/p/s/data/refresh", "POST"),
-        response(500, "https://hub/p/s/data/sales/runs/k1"),
-        response(500, "https://hub/p/s/data/x/../../data/a%2Fb"),
-        (
-            "console",
-            SimpleNamespace(
-                type="error",
-                text="Failed to load resource: the server responded with a status of 409 ()",
-                location={"url": "https://hub/p/s/data/sales"},
-            ),
-        ),
-        response(404, "https://hub/p/other/data/sales"),
-        response(404, "https://hub:8443/p/s/data/sales"),
+        response(409, "https://hub/p/s/data/sales", runtime),
+        response(403, "https://hub/p/s/data/refresh", runtime, "POST"),
+        response(500, "https://hub/p/s/data/x/../../data/a%2Fb", runtime),
+        console("https://hub/p/s/data/sales"),
+        response(404, "https://hub/p/s/data/author-fetch"),
+        console("https://hub/p/s/data/author-fetch"),
+        response(404, "https://hub/p/other/data/sales", runtime),
         response(404, "https://hub/p/s/v/1/asset.png"),
     ]
 
@@ -365,10 +364,10 @@ def test_live_data_route_failures_are_reported_in_live_data_not_as_failed_reques
     reported = sorted(item["url"] for item in result["failed_requests"])
     assert reported == [
         "https://hub/p/other/data/sales",
+        "https://hub/p/s/data/author-fetch",
         "https://hub/p/s/v/1/asset.png",
-        "https://hub:8443/p/s/data/sales",
     ]
-    assert result["console_errors"] == []
+    assert len(result["console_errors"]) == 1
     summary = live_data.summarize(result["live_data"], applicable=True)
     assert summary["state"] == "failed" and summary["queries"][0]["reason"] == "boom"
 

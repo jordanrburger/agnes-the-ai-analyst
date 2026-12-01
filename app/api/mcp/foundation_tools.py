@@ -20811,7 +20811,7 @@ def register_foundation_tools(
         done. One exception: unobservable with reason runner_without_live_data
         (a render runner older than this server) is reported but not counted,
         so the outcome can be rendered although live data was not checked;
-        say so when you see it. Failures of the artifact's own live-data
+        say so when you see it. Failures of the live-data helper's own
         requests are reported in live_data, not as failed requests.
         live_data is the page's own account of itself (author code can
         change it): it catches data that did not load, it never proves the

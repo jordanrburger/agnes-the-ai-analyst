@@ -260,6 +260,14 @@ async def render_one(browser, target: dict, spec: dict, deadline: float, remaini
     share = max(0.0, deadline - _now()) / count
     reserve = min(float(spec.get("capture_reserve_s") or DEFAULT_CAPTURE_RESERVE_S), share * _RESERVE_SHARE)
 
+    runtime_urls: set[str] = set()
+    held_console: list[tuple[str, str]] = []
+
+    def runtime_request(request: object) -> bool:
+        headers = getattr(request, "headers", None)
+        marked = isinstance(headers, dict) and headers.get("x-agnes-runtime") == "1"
+        return marked and live_data_route(getattr(request, "url", None))
+
     def live_data_route(url: object) -> bool:
         if data_root is None or not url:
             return False
@@ -288,6 +296,7 @@ async def render_one(browser, target: dict, spec: dict, deadline: float, remaini
             location = getattr(msg, "location", None)
             url = location.get("url") if isinstance(location, dict) else None
             if live_data_route(url) and str(msg.text).startswith("Failed to load resource"):
+                held_console.append((str(url), _clip(msg.text, secrets)))
                 return
             _push(console_errors, _clip(msg.text, secrets))
 
@@ -295,11 +304,16 @@ async def render_one(browser, target: dict, spec: dict, deadline: float, remaini
             nonlocal own_host_server_error
             if resp.status >= 500 and (urlsplit(str(resp.url)).hostname or "").lower() == own_host:
                 own_host_server_error = True
-            if resp.status >= 400 and not live_data_route(resp.url):
-                _push(failed, {"url": scrub(redact(resp.url), secrets), "status": int(resp.status)})
+            if resp.status < 400:
+                return
+            if runtime_request(getattr(resp, "request", None)):
+                runtime_urls.add(str(resp.url))
+                return
+            _push(failed, {"url": scrub(redact(resp.url), secrets), "status": int(resp.status)})
 
         def on_failed(req) -> None:
-            if live_data_route(req.url):
+            if runtime_request(req):
+                runtime_urls.add(str(req.url))
                 return
             _push(failed, {"url": scrub(redact(req.url), secrets), "error": _clip(req.failure or "failed", secrets)})
 
@@ -349,6 +363,9 @@ async def render_one(browser, target: dict, spec: dict, deadline: float, remaini
             height = min(int(metrics.get("document_height") or target["height"]), MAX_FULL_PAGE_HEIGHT)
             shot_args.update({"full_page": True, "clip": {"x": 0, "y": 0, "width": target["width"], "height": height}})
         png, live = await capture(page, shot_args, deadline, until, live, page_errors)
+        for url, text in held_console:
+            if url not in runtime_urls:
+                _push(console_errors, text)
         return {
             "label": target["label"],
             "width": target["width"],

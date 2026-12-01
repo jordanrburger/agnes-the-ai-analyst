@@ -333,8 +333,8 @@
   }
 
   function headers() {
-    if (!token) { return { "Accept": "application/json" }; }
-    return { "Authorization": "Bearer " + token, "Accept": "application/json" };
+    if (!token) { return { "Accept": "application/json", "X-Agnes-Runtime": "1" }; }
+    return { "Authorization": "Bearer " + token, "Accept": "application/json", "X-Agnes-Runtime": "1" };
   }
 
   function send(url, method, payload) {
@@ -477,8 +477,16 @@
   function loadManifest() {
     return call("", { method: "GET" }).then(function (body) {
       manifest = body;
+      requestLog.manifest = "ready";
+      requestLog.manifestReason = null;
+      requestLog.generation += 1;
       watchCadence();
       return body;
+    }, function (error) {
+      requestLog.manifest = requestOutcome(error);
+      requestLog.manifestReason = requestReason(error);
+      requestLog.generation += 1;
+      throw error;
     });
   }
 
@@ -2052,7 +2060,6 @@
       throw error;
     }).then(function () {
       manifestSettled = true;
-      requestLog.manifest = "ready";
       announce();
       document.dispatchEvent(new CustomEvent("agnes:data", { detail: Agnes.freshness() }));
       autoRefresh();
@@ -2060,8 +2067,6 @@
       if (screenAsked) { screenSoon(); }
     }, function (error) {
       manifestSettled = true;
-      requestLog.manifest = requestOutcome(error);
-      requestLog.manifestReason = requestReason(error);
       if (screenAsked) { screenSoon(); }
     });
   }

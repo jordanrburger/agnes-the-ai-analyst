@@ -46,7 +46,7 @@ MAX_AGE_SECONDS = 600
 _PREFLIGHT_HEADERS = [
     (b"access-control-allow-origin", b"null"),
     (b"access-control-allow-methods", b"GET, POST"),
-    (b"access-control-allow-headers", b"authorization, content-type"),
+    (b"access-control-allow-headers", b"authorization, content-type, x-agnes-runtime"),
     (b"access-control-max-age", str(MAX_AGE_SECONDS).encode()),
     (b"vary", b"Origin"),
     (b"content-length", b"0"),
