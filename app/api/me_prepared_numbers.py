@@ -109,7 +109,7 @@ def _raise(exc: Any) -> None:
 
 @router.get("/api/me/prepared-numbers", response_model=PreparedNumbersList)
 def list_prepared_numbers(request: Request, user: Any = Depends(get_current_user)) -> dict:
-    """The reports Agnes keeps ready for the caller with their own sign-in.
+    """The reports this instance keeps ready for the caller with their own sign-in.
 
     Only the person in their own browser session: a personal access token, an
     agent, a chat session or an admin's view-as get ``403
@@ -140,7 +140,7 @@ def list_prepared_numbers(request: Request, user: Any = Depends(get_current_user
 
 @router.delete("/api/me/prepared-numbers", status_code=204)
 def switch_off_all_prepared_numbers(request: Request, user: Any = Depends(get_current_user)) -> Response:
-    """Switch off prepared numbers for every report and delete what Agnes kept.
+    """Switch off prepared numbers for every report and delete what the server kept.
 
     Only the person in their own browser session. ``404
     prepared_numbers_disabled`` while the switch is off.
@@ -173,7 +173,7 @@ def prepared_numbers_state(artifact_id: str, request: Request, user: Any = Depen
 def switch_on_prepared_numbers(artifact_id: str, request: Request, user: Any = Depends(get_current_user)) -> dict:
     """Keep the caller's numbers of this per-reader report ready.
 
-    Agnes keeps the caller's last numbers encrypted for at most 72 hours and
+    The server keeps the caller's last numbers encrypted for at most 72 hours and
     computes them again each working-day morning with the caller's own sign-in.
     Only the person in their own browser session may switch it on: a personal
     access token, an agent, a chat session or an admin's view-as get ``403
@@ -199,7 +199,7 @@ def switch_on_prepared_numbers(artifact_id: str, request: Request, user: Any = D
 
 @router.delete("/api/me/prepared-numbers/{artifact_id}", status_code=204)
 def switch_off_prepared_numbers(artifact_id: str, request: Request, user: Any = Depends(get_current_user)) -> Response:
-    """Stop keeping the caller's numbers of this report and delete what Agnes kept.
+    """Stop keeping the caller's numbers of this report and delete what the server kept.
 
     Only the person in their own browser session. Switching off an artifact the
     caller can no longer read still works: it only deletes their own row.

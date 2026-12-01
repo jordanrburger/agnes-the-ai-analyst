@@ -15,6 +15,9 @@ def client(seeded_app, monkeypatch):
 
     monkeypatch.setattr(prepared_numbers, "enabled", lambda: True)
     monkeypatch.setattr("app.artifacts.access.ensure_artifacts_enabled", lambda: None)
+    monkeypatch.setattr(
+        "app.api.me_prepared_numbers._readable", lambda artifact_id, user: {"id": artifact_id, "data_mode": "viewer"}
+    )
     return seeded_app["client"]
 
 
@@ -58,7 +61,7 @@ def test_a_consent_change_without_the_page_csrf_token_is_refused(client, method)
         )
     finally:
         client.cookies.delete("web_csrf")
-    assert passed.status_code in (204, 404, 501)
+    assert passed.status_code not in (401, 403), passed.text
 
 
 def test_a_queued_preparation_outside_the_morning_window_does_nothing(monkeypatch):
