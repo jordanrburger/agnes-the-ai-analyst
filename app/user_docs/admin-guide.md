@@ -1680,6 +1680,21 @@ same. Nothing about who called or what was sent is stored, only route
 templates and numbers. Turn the switch off again when you are done: while it
 is off nothing is measured. It needs a Postgres-backed instance.
 
+## How large a server you need
+
+For an instance that holds many documents in Collections and the knowledge
+graph, plan the server by document count. Pass this to whoever runs the server.
+
+| Documents | vCPU / memory | Data disk |
+|---|---|---|
+| 10,000 | 8 / 32 GB | 50 GB |
+| 100,000 | 8 / 64 GB | 250 GB |
+| 500,000 | 16 / 128 GB | 1 TB |
+| 1,000,000 | 32 / 256 GB | 2 TB |
+
+These are estimates from one measured instance of about 370,000 files. Watch the
+**Server resources** card and grow the disk before it fills.
+
 ## After setup: keep an eye on things
 
 - [Audit log](/admin/activity): every admin action and every action that
