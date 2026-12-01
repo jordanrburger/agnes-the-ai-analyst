@@ -3124,7 +3124,8 @@ class TestAgentConversations:
 
     def test_topic_continue_help_says_where_turn_ids_come_from(self):
         result = runner.invoke(app, ["chat", "topic", "continue", "--help"])
-        assert "agnes chat transcript" in result.output and "--turns" in result.output
+        text = " ".join(_clean(result.output).replace("│", " ").split())
+        assert "agnes chat transcript <id> --turns" in text
 
     def test_topic_delete_asks_first_and_deletes_with_yes(self):
         with patch("cli.commands.chat.api_delete", return_value=None) as mock_delete:
