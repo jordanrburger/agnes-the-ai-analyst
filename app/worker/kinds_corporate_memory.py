@@ -160,7 +160,8 @@ def run_corporate_memory_improve(payload: dict) -> dict | Deferred:
         direct_only=direct_only,
         backlog_only=backlog_only,
     )
-    stats["backlog_continued"] = _continue_backlog(stats.get("backlog"))
+    if stats.get("backlog") is not None:
+        stats["backlog_continued"] = _continue_backlog(stats["backlog"])
     if autopilot_on():
         return {"status": "ok", **stats, "autopilot": _autopilot_sweep(direct_only or backlog_only)}
     try:
