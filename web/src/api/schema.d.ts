@@ -13807,6 +13807,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/data-apps/{slug}/screenshot": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_data_app_screenshot_api_data_apps__slug__screenshot_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/data-apps/{slug}/secrets": {
         parameters: {
             query?: never;
@@ -36486,6 +36502,7 @@ export interface components {
             alerts_available?: boolean | null;
             can_author?: boolean | null;
             can_edit: boolean;
+            cover_source?: ("author" | "rendered") | null;
             cover_url?: string | null;
             cpu_limit?: string | null;
             created_at?: string | null;
@@ -36699,6 +36716,7 @@ export interface components {
         };
         DataAppOut: {
             can_edit: boolean;
+            cover_source?: ("author" | "rendered") | null;
             cover_url?: string | null;
             cpu_limit?: string | null;
             created_at?: string | null;
@@ -103614,6 +103632,55 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["DataAppTrashOut"];
                 };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_data_app_screenshot_api_data_apps__slug__screenshot_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/jpeg": unknown;
+                };
+            };
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             401: {
                 headers: {
