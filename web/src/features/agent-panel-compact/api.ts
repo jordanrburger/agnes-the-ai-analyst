@@ -52,6 +52,20 @@ const asksBeforeOf = ({
   limit,
 })
 
+export const ACCESS_MODES = [
+  'tables_mode',
+  'plugins_mode',
+  'connections_mode',
+  'memory_mode',
+] as const
+type AccessMode = (typeof ACCESS_MODES)[number]
+type AccessModes = Partial<Record<AccessMode, 'all' | 'selected'>>
+
+export const accessModeOf = (row: unknown, mode: AccessMode): 'all' | 'selected' | null => {
+  const value: unknown = row && typeof row === 'object' ? Reflect.get(row, mode) : null
+  return value === 'all' || value === 'selected' ? value : null
+}
+
 const switchedOff = (error: unknown) => error instanceof ApiError && error.status === 404
 
 export function compactPanelApi(api: ApiClient) {
@@ -91,12 +105,30 @@ export function compactPanelApi(api: ApiClient) {
     )
     return { ...value, asksBefore: asksBeforeOf(saved) }
   }
+  const otherAccess = async (agentId: string, edited: AccessMode): Promise<AccessModes> => {
+    const row = await unwrap(api.GET('/api/v1/agents/{agent_id}', agentPath(agentId)))
+    return Object.fromEntries(
+      ACCESS_MODES.filter((mode) => mode !== edited)
+        .map((mode) => [mode, accessModeOf(row, mode)])
+        .filter(([, value]) => value !== null),
+    )
+  }
   return {
     client: api,
-    saveKnowledge: (agentId: string, knowledge: string[]) =>
-      unwrap(api.PUT('/api/v1/agents/{agent_id}', { ...agentPath(agentId), body: { knowledge } })),
-    savePlugins: (agentId: string, plugins: string[]) =>
-      unwrap(api.PUT('/api/v1/agents/{agent_id}', { ...agentPath(agentId), body: { plugins } })),
+    saveKnowledge: async (agentId: string, knowledge: string[]) =>
+      unwrap(
+        api.PUT('/api/v1/agents/{agent_id}', {
+          ...agentPath(agentId),
+          body: { knowledge, ...(await otherAccess(agentId, 'tables_mode')) },
+        }),
+      ),
+    savePlugins: async (agentId: string, plugins: string[]) =>
+      unwrap(
+        api.PUT('/api/v1/agents/{agent_id}', {
+          ...agentPath(agentId),
+          body: { plugins, ...(await otherAccess(agentId, 'plugins_mode')) },
+        }),
+      ),
     adminTools: (agentId: string): Promise<AgentAdminTools> =>
       unwrap(api.GET('/api/me/preferences/admin-tools/agents/{agent_id}', agentPath(agentId))),
     setAdminTools: (agentId: string, enabled: boolean): Promise<AgentAdminTools> =>

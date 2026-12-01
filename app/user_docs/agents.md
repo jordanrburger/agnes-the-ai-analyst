@@ -768,7 +768,8 @@ small cards. A card shows only once it has something in it:
   data, connections, memory and plugins can have them; on a narrowed agent the
   card says so. The change reaches an open conversation with your next
   message, and an agent without admin tools tells you where to turn them on
-  when you ask it for an admin task.
+  when you ask it for an admin task. Where the agent builder is retired, the
+  switch is a row in **Works with**.
 
 A run that is still going has **Stop** in its details, for the agent's owner
 when the instance allows stopping runs; it asks first and the run ends at its

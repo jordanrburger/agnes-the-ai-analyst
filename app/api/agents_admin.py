@@ -2452,7 +2452,9 @@ async def update_agent(
     # domain the owner has or ever installs). Issuance-time gating alone
     # doesn't survive a later widen, so re-check here: reject the widen
     # while a live (non-revoked, non-expired) agent PAT exists.
-    widened_to_all = [field for field in _SELECTED_MODE_FIELDS if updates.get(field) == "all"]
+    widened_to_all = [
+        field for field in _SELECTED_MODE_FIELDS if updates.get(field) == "all" and before.get(field) != "all"
+    ]
     if widened_to_all and any(_is_token_live(t) for t in access_token_repo().list_for_agent(agent_id)):
         raise _err(
             409,

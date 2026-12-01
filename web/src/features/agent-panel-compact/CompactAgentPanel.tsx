@@ -14,6 +14,8 @@ import {
 } from '../agents-list/model'
 import type { PanelConversation, PanelFileAction } from '../agent-conversation/model'
 import { PanelSkeleton } from '../agents-list/skeletons'
+import { agentDetailKey } from '../agents-list/agentQueries'
+import { unwrap } from '../../api/errors'
 import { RunDetail } from '../agent-conversation/RunDetail'
 import { PlaceAbout, peopleAvailable } from '../agent-panel/PlaceAbout'
 import { useRunStopping, useStopRun } from '../agents-list/runStop'
@@ -21,8 +23,8 @@ import { PanelCard } from './PanelCard'
 import { unitsKey } from '../people/api'
 import { AboutCard } from './AboutCard'
 import { ActivityCard } from './ActivityCard'
-import type { CompactPanelApi } from './api'
-import { AdminToolsCard } from './AdminToolsCard'
+import { accessModeOf, type CompactPanelApi } from './api'
+import { AdminToolsCard, AdminToolsRow } from './AdminToolsCard'
 import { BudgetCard } from './BudgetCard'
 import { OutputsCard } from './OutputsCard'
 import { ScheduleCard } from './ScheduleCard'
@@ -162,6 +164,21 @@ export function CompactAgentPanel({
   })
   const canManage = !recipient && agent.editable && !agent.is_default
   const retired = builderRetired()
+  const access = useQuery({
+    queryKey: agentDetailKey(agent.id),
+    queryFn: () =>
+      unwrap(
+        panelApi.client.GET('/api/v1/agents/{agent_id}', {
+          params: { path: { agent_id: agent.id } },
+        }),
+      ),
+    enabled: canManage && retired,
+    retry: false,
+  })
+  const allData =
+    accessModeOf(access.data, 'tables_mode') === 'all' &&
+    accessModeOf(access.data, 'memory_mode') === 'all'
+  const allPlugins = accessModeOf(access.data, 'plugins_mode') === 'all'
   const [editing, setEditing] = useState(false)
   const [addingData, setAddingData] = useState(false)
   const [addingSkill, setAddingSkill] = useState(false)
@@ -247,17 +264,24 @@ export function CompactAgentPanel({
               agent={agent}
               client={client}
               onAdd={onAddConnection}
-              onAddData={canManage && builderRetired() ? () => setAddingData(true) : undefined}
-              onAddSkill={canManage && builderRetired() ? () => setAddingSkill(true) : undefined}
+              onAddData={canManage && retired && !allData ? () => setAddingData(true) : undefined}
+              onAddSkill={
+                canManage && retired && !allPlugins ? () => setAddingSkill(true) : undefined
+              }
               connectionMarks={connectionMarks}
               extra={
-                canManage && retired ? (
-                  <WorksWithExtras
-                    api={panelApi.client}
-                    agentId={agent.id}
-                    personal={Boolean(agent.personal_agent)}
-                    manage={canManage}
-                  />
+                retired && !recipient ? (
+                  <>
+                    {canManage ? (
+                      <WorksWithExtras
+                        api={panelApi.client}
+                        agentId={agent.id}
+                        personal={Boolean(agent.personal_agent)}
+                        manage={canManage}
+                      />
+                    ) : null}
+                    <AdminToolsRow api={panelApi} agentId={agent.id} />
+                  </>
                 ) : undefined
               }
             />
@@ -306,7 +330,7 @@ export function CompactAgentPanel({
             )}
             {canManage && retired ? <ReachCard api={panelApi.client} agentId={agent.id} /> : null}
             <BudgetCard api={panelApi} agentId={agent.id} />
-            {recipient ? null : <AdminToolsCard api={panelApi} agentId={agent.id} />}
+            {recipient || retired ? null : <AdminToolsCard api={panelApi} agentId={agent.id} />}
             {peopleAvailable() && !agent.is_default ? (
               <PlaceAbout
                 withResponsibilities={!retired}
