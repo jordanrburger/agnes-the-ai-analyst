@@ -33439,6 +33439,58 @@
         "title": "BrainSentencesOut",
         "type": "object"
       },
+      "BrainSource": {
+        "description": "A Brain page the answer used: its title, link, and who last changed the fact within the last 30 days.",
+        "properties": {
+          "changed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Changed At"
+          },
+          "page_id": {
+            "title": "Page Id",
+            "type": "string"
+          },
+          "taught_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Taught By"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          }
+        },
+        "required": [
+          "page_id",
+          "title"
+        ],
+        "title": "BrainSource",
+        "type": "object"
+      },
       "BrainSourceCardOut": {
         "properties": {
           "review_url": {
@@ -107122,6 +107174,20 @@
       },
       "MessageSources": {
         "properties": {
+          "brain": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/BrainSource"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Brain"
+          },
           "cant_help": {
             "anyOf": [
               {
