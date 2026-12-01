@@ -277,7 +277,10 @@ def _autopilot_allows(conn: Connection, proposal: dict[str, Any], decision: str)
         proposal, target_scope=_target_scope(proposal, conn), manifest_unknown=manifest_blocks_auto(proposal)
     )
     if held == HELD_CONFLICT and decision == "reject":
-        return not (proposal.get("payload") or {}).get(SCREENED_KEY)
+        payload = proposal.get("payload") or {}
+        agreement = payload.get(AGREEMENT_KEY)
+        lost = isinstance(agreement, dict) and bool(agreement.get("lost_to"))
+        return lost or not payload.get(SCREENED_KEY)
     return held is None
 
 
@@ -1034,13 +1037,13 @@ def retire_item(
         statuses = items.lock_items([item_id], conn=conn)
         if item_id not in statuses:
             raise ReviewError("item_not_found", 404)
+        _require_curated(
+            curated, items.domain_ids_for([item_id], conn=conn, reader=MemoryReader.organisation()).get(item_id, [])
+        )
         if expected_revision is not None:
             current = items.get(item_id, conn=conn, reader=MemoryReader.organisation()) or {}
             if int(current.get("revision") or 0) != expected_revision:
                 raise ReviewError("item_changed", 409)
-        _require_curated(
-            curated, items.domain_ids_for([item_id], conn=conn, reader=MemoryReader.organisation()).get(item_id, [])
-        )
         if not items.retire(item_id, by=actor_id, note=note, conn=conn):
             raise ReviewError("target_not_active", 409)
         retired = items.get(item_id, conn=conn, reader=MemoryReader.organisation())

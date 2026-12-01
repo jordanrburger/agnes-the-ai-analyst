@@ -33517,19 +33517,31 @@
             "type": "integer"
           },
           "questions_shared": {
-            "description": "Open knowledge questions asked by two or more people.",
-            "title": "Questions Shared",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Open knowledge questions asked by two or more people; null without transcript access.",
+            "title": "Questions Shared"
           },
           "questions_single": {
-            "description": "Open knowledge questions asked by one person.",
-            "title": "Questions Single",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Open knowledge questions asked by one person; null without transcript access.",
+            "title": "Questions Single"
           }
         },
         "required": [
-          "questions_shared",
-          "questions_single",
           "missing_data"
         ],
         "title": "BrainLearnedImprovementsOut",

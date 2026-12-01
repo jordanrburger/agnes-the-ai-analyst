@@ -37,9 +37,13 @@ class BrainLearnedEventOut(BaseModel):
     fact: str = Field(description="The fact in one line: the stored statement, or the refused or settled one.")
     item_id: str | None
     reason: str | None = Field(None, description="Why: the decision note, the retire note or the decision's rationale.")
-    decided_by: str | None = Field(None, description="Who decided: the instance brand for the autopilot, else a person's name.")
+    decided_by: str | None = Field(
+        None, description="Who decided: the instance brand for the autopilot, else a person's name."
+    )
     sources: list[BrainLearnedSourceOut] = Field(description="Who it came from.")
-    revision: int | None = Field(None, description="The fact's revision this change made; Undo retires only while it is current.")
+    revision: int | None = Field(
+        None, description="The fact's revision this change made; Undo retires only while it is current."
+    )
     page: BrainLearnedPageOut | None = Field(None, description="The Brain page it is on, when the caller may read it.")
     before: str | None = Field(None, description="For a changed fact, its statement before the change.")
     can_undo: bool = Field(
@@ -100,8 +104,12 @@ class BrainLearnedQuestionOut(BaseModel):
 
 
 class BrainLearnedImprovementsOut(BaseModel):
-    questions_shared: int = Field(description="Open knowledge questions asked by two or more people.")
-    questions_single: int = Field(description="Open knowledge questions asked by one person.")
+    questions_shared: int | None = Field(
+        None, description="Open knowledge questions asked by two or more people; null without transcript access."
+    )
+    questions_single: int | None = Field(
+        None, description="Open knowledge questions asked by one person; null without transcript access."
+    )
     missing_data: int = Field(description="Open source gaps: facts that point at data the Brain cannot reach.")
 
 

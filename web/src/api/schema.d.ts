@@ -33171,8 +33171,8 @@ export interface components {
         };
         BrainLearnedImprovementsOut: {
             missing_data: number;
-            questions_shared: number;
-            questions_single: number;
+            questions_shared?: number | null;
+            questions_single?: number | null;
         };
         BrainLearnedOut: {
             contradictions: components["schemas"]["BrainLearnedContradictionOut"][];

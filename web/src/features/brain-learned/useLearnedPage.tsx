@@ -296,19 +296,22 @@ function questionRows(rows: Question[], now: Date, open: (href: string) => void)
 }
 
 function improvementCards(improvements: NonNullable<Learned['improvements']>) {
+  const shared = improvements.questions_shared
+  const single = improvements.questions_single
+  const questions = shared != null && single != null
   return (
-    <MetricCardGrid label={LEARNED_COPY.improvements} columns={3}>
-      <MetricCard
-        label="Asked by several people"
-        info={DEFINITIONS.questionsShared}
-        value={improvements.questions_shared}
-        href={QUESTIONS_PATH}
-      />
-      <MetricCard
-        label="Asked once"
-        info={DEFINITIONS.questionsSingle}
-        value={improvements.questions_single}
-      />
+    <MetricCardGrid label={LEARNED_COPY.improvements} columns={questions ? 3 : undefined}>
+      {questions ? (
+        <>
+          <MetricCard
+            label="Asked by several people"
+            info={DEFINITIONS.questionsShared}
+            value={shared}
+            href={QUESTIONS_PATH}
+          />
+          <MetricCard label="Asked once" info={DEFINITIONS.questionsSingle} value={single} />
+        </>
+      ) : null}
       <MetricCard
         label="Missing data"
         info={DEFINITIONS.missingData}
@@ -484,7 +487,7 @@ export function useLearnedPage(
                 label="Questions asked by several people"
                 items={questionRows(data.questions, now, open)}
               />
-            ) : (
+            ) : data.improvements.questions_shared == null ? null : (
               <SectionEmpty icon={<Users />} title={LEARNED_COPY.noQuestions}>
                 {LEARNED_COPY.noQuestionsBody}
               </SectionEmpty>

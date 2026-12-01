@@ -285,7 +285,7 @@ def _revision_events(viewer: Viewer, since: datetime) -> tuple[list[dict], dict[
     return events, current, cut
 
 
-def _removed_events(viewer: Viewer, since: datetime) -> list[dict]:
+def _removed_events(viewer: Viewer, since: datetime) -> tuple[list[dict], bool]:
     from src.repositories import memory_items_repo
 
     rows = memory_items_repo().retired_since(since, limit=SOURCE_LIMIT, reader=org_reader())
@@ -308,14 +308,14 @@ def _removed_events(viewer: Viewer, since: datetime) -> list[dict]:
                 sources=sources.get(str(row.get("retired_by_proposal_id") or ""), []),
             )
         )
-    return events
+    return events, len(rows) >= SOURCE_LIMIT
 
 
-def _refused_events(viewer: Viewer, since: datetime) -> list[dict]:
+def _refused_events(viewer: Viewer, since: datetime) -> tuple[list[dict], bool]:
     from src.repositories import improvement_proposals_repo
 
     if not viewer.admin:
-        return []
+        return [], False
     rows = improvement_proposals_repo().decided_since(
         since, status=STATUS_REJECTED, limit=SOURCE_LIMIT, reader=org_reader()
     )
@@ -337,7 +337,7 @@ def _refused_events(viewer: Viewer, since: datetime) -> list[dict]:
                 sources=sources.get(str(row["id"]), []),
             )
         )
-    return events
+    return events, len(rows) >= SOURCE_LIMIT
 
 
 def _conflict_items(rows: Sequence[dict]) -> tuple[dict[str, dict], dict[str, dict]]:
@@ -479,7 +479,7 @@ def _shared_questions(open_questions: Sequence[Any], names: dict[str, str]) -> l
     return [_question_row(g, names) for g in shared[:QUESTIONS_SHOWN]]
 
 
-def _improvements(viewer: Viewer, open_questions: Sequence[Any]) -> dict[str, int] | None:
+def _improvements(viewer: Viewer, open_questions: Sequence[Any]) -> dict[str, int | None] | None:
     from src.repositories import improvement_proposals_repo
     from src.repositories.improvement_proposals_pg import TARGET_KIND_SOURCE_GAP
 
@@ -488,8 +488,8 @@ def _improvements(viewer: Viewer, open_questions: Sequence[Any]) -> dict[str, in
     asked = [g for g in open_questions if getattr(g, "is_question", True)]
     shared = sum(1 for g in asked if int(g.distinct_users) >= SHARED_PEOPLE)
     return {
-        "questions_shared": shared,
-        "questions_single": len(asked) - shared,
+        "questions_shared": shared if viewer.reads_transcripts else None,
+        "questions_single": len(asked) - shared if viewer.reads_transcripts else None,
         "missing_data": improvement_proposals_repo().count_open(TARGET_KIND_SOURCE_GAP, reader=org_reader()),
     }
 
@@ -553,14 +553,14 @@ def _agreed(row: Mapping[str, Any], proposals: dict[str, dict]) -> bool:
     return str(row.get("closed_by") or "") == AUTOPILOT_ACTOR and proposal.get("status") == "applied"
 
 
-def _settled_events(viewer: Viewer, since: datetime) -> list[dict]:
+def _settled_events(viewer: Viewer, since: datetime) -> tuple[list[dict], bool]:
     from src.corporate_memory.autopilot import AUTOPILOT_ACTOR
     from src.repositories import company_decisions_repo, decision_requests_repo
     from src.repositories.decision_requests_pg import DECIDED, WITHDRAWN
 
-    rows = decision_requests_repo().memory_conflicts(statuses=[DECIDED, WITHDRAWN], since=since, limit=SOURCE_LIMIT)
-    proposals, items = _conflict_items(rows)
-    rows = [r for r in rows if r.get("status") == DECIDED or _agreed(r, proposals)]
+    fetched = decision_requests_repo().memory_conflicts(statuses=[DECIDED, WITHDRAWN], since=since, limit=SOURCE_LIMIT)
+    proposals, items = _conflict_items(fetched)
+    rows = [r for r in fetched if r.get("status") == DECIDED or _agreed(r, proposals)]
     shown = [r for r in rows if _conflict_visible(viewer, r, _conflict_item(r, proposals, items), proposals)]
     decisions = company_decisions_repo().get_many(str(r["decision_id"]) for r in shown if r.get("decision_id"))
     events = []
@@ -577,10 +577,12 @@ def _settled_events(viewer: Viewer, since: datetime) -> list[dict]:
                 fact=(statement if agreed else decision.get("statement")) or row.get("question") or "",
                 item_id=str(item["id"]) if item else None,
                 reason=row.get("close_note") if agreed else decision.get("rationale") or row.get("close_note"),
-                decided_by=_decider(viewer, AUTOPILOT_ACTOR) if agreed else str(decision.get("decided_by_name") or "").strip() or None,
+                decided_by=_decider(viewer, AUTOPILOT_ACTOR)
+                if agreed
+                else str(decision.get("decided_by_name") or "").strip() or None,
             )
         )
-    return events
+    return events, len(fetched) >= SOURCE_LIMIT
 
 
 def _attach_pages(viewer: Viewer, records: Sequence[dict]) -> None:
@@ -606,13 +608,12 @@ def learned(user: dict, *, days: int, now: datetime | None = None) -> dict[str, 
     moment = now or datetime.now(UTC)
     since = moment - max(timedelta(days=days), FORTNIGHT)
     week_start = moment - WEEK
-    revisions, _, cut = _revision_events(viewer, since)
-    events = [
-        *revisions,
-        *_removed_events(viewer, since),
-        *_refused_events(viewer, since),
-        *_settled_events(viewer, since),
-    ]
+    revisions, _, revisions_cut = _revision_events(viewer, since)
+    removed, removed_cut = _removed_events(viewer, since)
+    refused, refused_cut = _refused_events(viewer, since)
+    settled_events, settled_cut = _settled_events(viewer, since)
+    cut = revisions_cut or removed_cut or refused_cut or settled_cut
+    events = [*revisions, *removed, *refused, *settled_events]
     events.sort(key=lambda e: (_stamp(e["at"]), e["id"]), reverse=True)
     conflicts = _open_conflicts(viewer, week_start)
     conflicts.sort(key=lambda c: (c["people"], c["conversations"], c["used_in"], _stamp(c["last_seen"])), reverse=True)
