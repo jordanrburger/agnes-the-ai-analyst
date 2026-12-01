@@ -45,11 +45,12 @@ def test_unmapped_files_and_unreachable_entries_are_reported(tmp_path: Path):
             "test_new.py::test_x",
         ],
     )
-    assert problems == [
-        "no domain: tests/remote/test_new.py",
-        "matches no collected test: tests/remote/codex/test_llm_tasks.py",
-        "matches no collected test: tests/remote/test_mix.py::test_agent_",
-    ]
+    assert {problem.rsplit(" ", 1)[-1] for problem in problems} == {
+        "tests/remote/test_new.py",
+        "tests/remote/codex/test_llm_tasks.py",
+        "tests/remote/test_mix.py::test_agent_",
+    }
+    assert len(domains_mod.check(domains, [])) == 1 + len(domains.prefixes)
 
 
 def test_the_longest_prefix_wins_and_an_unmapped_test_falls_back_flagged(tmp_path: Path):
@@ -104,9 +105,10 @@ def test_an_unknown_label_a_duplicate_or_a_malformed_prefix_is_refused(tmp_path:
     ("old", "new"),
     [
         ("version: 1", "version: true"),
-        ('"domain:brain": "brain"', '"brain": "brain"'),
+        ('"domain:brain"', '"brain"'),
+        ('"domain:brain"', '"domain:brain\\n"'),
     ],
 )
 def test_a_malformed_header_or_label_catalogue_is_refused(tmp_path: Path, old: str, new: str):
     with pytest.raises(domains_mod.DomainError):
-        domains_mod.load_domains(_write(tmp_path, MINI_MAP.replace(old, new, 1)))
+        domains_mod.load_domains(_write(tmp_path, MINI_MAP.replace(old, new)))

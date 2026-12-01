@@ -123,10 +123,10 @@ def _prefix_problem(prefix: str) -> str | None:
     is_directory = path.endswith("/")
     if is_directory:
         segments = segments[:-1]
-    if not all(PATH_SEGMENT.match(segment) for segment in segments):
+    if not all(PATH_SEGMENT.fullmatch(segment) for segment in segments):
         return "path segments must be plain names (no '', '.', '..' or backslash)"
     if name is not None:
-        if is_directory or not path.endswith(".py") or not TEST_NAME_PREFIX.match(name):
+        if is_directory or not path.endswith(".py") or not TEST_NAME_PREFIX.fullmatch(name):
             return f"a test prefix must be <file>.py{NODE_SEPARATOR}test_<name>"
         return None
     if not (is_directory or path.endswith(".py")):
@@ -150,7 +150,7 @@ def load_domains(path: Path = DEFAULT_DOMAINS) -> DomainMap:
         not isinstance(labels, dict)
         or not labels
         or not all(
-            isinstance(label, str) and LABEL_PATTERN.match(label) and isinstance(meaning, str) and meaning.strip()
+            isinstance(label, str) and LABEL_PATTERN.fullmatch(label) and isinstance(meaning, str) and meaning.strip()
             for label, meaning in labels.items()
         )
     ):
@@ -201,11 +201,10 @@ def collect_node_ids() -> list[str]:
 
 def check(domains: DomainMap, node_ids: Iterable[str]) -> list[str]:
     nodes = sorted({normalize(node_id) for node_id in node_ids})
-    if not nodes:
-        return [f"collecting {SUITE_PREFIX} found no test"]
+    problems = [] if nodes else [f"collecting {SUITE_PREFIX} found no test"]
     files = sorted({_split(node)[0] for node in nodes})
     whole_file = [prefix for prefix in domains.prefixes if NODE_SEPARATOR not in prefix]
-    problems = [
+    problems += [
         f"no domain: {file_path}"
         for file_path in files
         if not any(prefix_matches(prefix, file_path) for prefix in whole_file)
