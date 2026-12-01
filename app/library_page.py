@@ -274,6 +274,8 @@ def agents_using(uid: str, *, enabled: bool) -> Callable[[dict], list[dict] | No
     refs = [(a, {"id": str(a["id"]), "name": str(a.get("name") or "")}) for a in agents]
 
     def used_by(row: dict) -> list[dict] | None:
+        if row.get("standalone_collection_id"):
+            return []
         spec = _AGENT_SCOPE_FOR_SECTION.get(row.get("type_key") or "")
         if spec is None:
             return None

@@ -648,7 +648,10 @@ class ReadScope:
     def narrowed(self, corpus_ids) -> ReadScope:
         wanted = frozenset(corpus_ids)
         narrow = wanted if self.narrow_to is None else self.narrow_to & wanted
-        return dataclasses.replace(self, narrow_to=narrow, extra_corpora=self.extra_corpora & narrow)
+        direct_files = tuple(pair for pair in self.direct_search_files if pair[1] in wanted)
+        return dataclasses.replace(
+            self, narrow_to=narrow, extra_corpora=self.extra_corpora & narrow, direct_search_files=direct_files
+        )
 
     def widened_by_file_grant(self, corpus_id: str) -> ReadScope:
         if is_anchor_collection(corpus_id):
@@ -1592,14 +1595,16 @@ class ReadScope:
         return Sql(f"({alias}.sp_origin <> 'sharepoint' OR {bound.text})", bound.params)
 
     def sp_allows_file(self, file_id: str, conn: Any = None) -> bool:
-        if not self.sp_active:
-            return True
+        return file_id in self.sp_readable_file_ids([file_id], conn)
+
+    def sp_readable_file_ids(self, file_ids: list[str], conn: Any = None) -> set[str]:
+        if not file_ids or not self.sp_active:
+            return set(file_ids)
         rule = self.file_visible("f")
-        query = sa.text(f"SELECT 1 FROM corpus_files f WHERE f.id = :rs_file_id AND {rule.text}")
-        params = {**rule.params, "rs_file_id": file_id}
-        if conn is not None:
-            return conn.execute(query, params).first() is not None
-        return bool(self._execute(query, params))
+        query = sa.text(f"SELECT f.id FROM corpus_files f WHERE f.id = ANY(:rs_requested_files) AND {rule.text}")
+        params = {**rule.params, "rs_requested_files": file_ids}
+        rows = conn.execute(query, params).all() if conn is not None else self._execute(query, params)
+        return {row[0] for row in rows}
 
     def sharepoint_claim_files(self, node_ids: list[str], edge_ids: list[str]) -> list[tuple[str, str]]:
         if not node_ids and not edge_ids:

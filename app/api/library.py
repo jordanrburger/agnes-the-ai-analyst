@@ -874,8 +874,14 @@ def get_library_item(
         # `build_library_detail`); the row and access block still answer in
         # full, from the caller's own scope.
         "row": serialize_library_row(match),
-        "detail": {"file_id": item_id, "filename": match.wire["name"], "file_format": match.page["file_format"]}
-        if match.page.get("standalone_file")
+        "detail": {
+            "file_id": item_id,
+            "filename": match.wire["name"],
+            "file_format": match.page["file_format"],
+            "collection_id": match.page["standalone_collection_id"],
+            "collection_slug": match.page["slug"],
+        }
+        if match.page.get("standalone_collection_id")
         else build_library_detail(kind, item_id, auth, conn),
         "access": match.wire["access"],
     }

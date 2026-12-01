@@ -16,17 +16,20 @@ def standalone_file_grants(
     if not grants:
         return []
     full_access = set(collection_ids)
-    parents: dict[str, dict | None] = {}
+    candidates = {
+        row["id"]: row
+        for row in corpus_files_repo().get_many(list(grants)).values()
+        if row["corpus_id"] not in full_access
+        and (corpus_id is None or row["corpus_id"] == corpus_id)
+        and not is_anchor_collection(row["corpus_id"])
+    }
+    readable = scope.sp_readable_file_ids(list(candidates))
+    corpora = file_corpora_repo()
+    parents = {cid: corpora.get(cid) for cid in {candidates[fid]["corpus_id"] for fid in readable}}
     files = []
-    for row in corpus_files_repo().get_many(list(grants)).values():
-        parent_id = row["corpus_id"]
-        if parent_id in full_access or (corpus_id is not None and parent_id != corpus_id):
-            continue
-        if is_anchor_collection(parent_id):
-            continue
-        if parent_id not in parents:
-            parents[parent_id] = file_corpora_repo().get(parent_id)
-        parent = parents[parent_id]
-        if parent and scope.sp_allows_file(row["id"]):
+    for file_id in sorted(readable):
+        row = candidates[file_id]
+        parent = parents[row["corpus_id"]]
+        if parent:
             files.append((parent, row))
     return files

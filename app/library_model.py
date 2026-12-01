@@ -733,7 +733,7 @@ def _access_block(row: dict, auth: AuthContext, *, wire_kind: str) -> dict:
     from app.auth_context import CREDENTIAL_AGENT_PAT
 
     member = bool(row.get("stack_state") == "in_stack")
-    dispatch = None if row.get("standalone_file") else LIBRARY_DISPATCH.get(wire_kind)
+    dispatch = None if row.get("standalone_collection_id") else LIBRARY_DISPATCH.get(wire_kind)
     # A row's own `requirement` field defaults to "optional" even for kinds
     # with no admin-set tier at all (files, skills, agent templates) — so
     # "required" always means a real admin mandate, but "optional" alone
@@ -1860,7 +1860,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
 
     if _facts_scope is not None:
         try:
-            listed_collections = {row["id"] for row in items}
+            listed_collections = {row["id"] for row in items if row["ownership"] != "admin_visible"}
             for col, file in standalone_file_grants(_facts_scope, listed_collections):
                 owner_id = col.get("created_by") or ""
                 row = _library_child_row(
@@ -1875,11 +1875,11 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
                     stack_title="",
                     stack_pill="",
                 )
-                row.update(standalone_file=True, parent_id="", shareable=False, share_type=None)
+                row.update(standalone_collection_id=col["id"], parent_id="", shareable=False, share_type=None)
                 turn_marks.note_files([file["id"]])
                 items.append(row)
         except Exception as e:
-            _lost("files and collections", e)
+            _lost("individually shared files", e)
 
     # ── Store entities the caller may see: SKILLS and PLUGINS ─────────────
     # The Library is the single source of truth for what a user can reach, so it
@@ -2982,7 +2982,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
         _dispatch = LIBRARY_DISPATCH.get(_wk)
         c["backing"] = (
             {"service": "collections", "type": "corpus_file"}
-            if c.get("standalone_file")
+            if c.get("standalone_collection_id")
             else {"service": _dispatch["service"] if _dispatch else None, "type": _wk}
         )
         c["detail_path"] = c["href"]

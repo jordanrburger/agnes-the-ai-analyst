@@ -11565,7 +11565,8 @@ list|show|add|remove` is the CLI façade, and `library_list`/`library_show`/
 - `GET /api/library` — the caller's Library. A file shared on its own from a
   collection the caller cannot browse appears as a `files` row with the file
   ID and `backing.type: corpus_file`. Its detail path opens the file and its
-  access block offers no Stack action. Query params: `tab`
+  access block offers no Stack action. The row detail includes `collection_id`
+  and `collection_slug` for clients that open the file through the API. Query params: `tab`
   (`knowledge` | `capabilities`, omit for both), `section` (a section key,
   e.g. `data_package`), `query` (server-side search over the caller's rows
   — the ONLY name the route reads; a `q` parameter is silently ignored, not

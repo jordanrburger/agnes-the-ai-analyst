@@ -293,9 +293,7 @@ def _empty_combined_hint(collections: int, tables: int, metrics: int, *, shared_
     neither over-claims about a leg this endpoint cannot count.
     (Devin Review on this PR, twice.)
     """
-    if shared_files:
-        return "No matches in the accessible documents, tables, metrics, knowledge notes or glossary searched."
-    if collections == 0 and tables == 0 and metrics == 0:
+    if collections == 0 and tables == 0 and metrics == 0 and not shared_files:
         return (
             "No documents, tables or metrics are reachable from this account yet. Company "
             "knowledge notes and the public glossary were searched and nothing matched there "
@@ -305,7 +303,10 @@ def _empty_combined_hint(collections: int, tables: int, metrics: int, *, shared_
         )
     # Knowledge notes and the glossary ran too; these two counts are simply the
     # ones a caller can check against `collections_list` / `catalog`.
-    scope = f"{collections} collection(s) and {tables} table(s), plus knowledge notes and the glossary,"
+    documents = f"{collections} collection(s)"
+    if shared_files:
+        documents += f" and {shared_files} individually shared file(s)"
+    scope = f"{documents} and {tables} table(s), plus knowledge notes and the glossary,"
     return (
         f"Searched {scope} and found no match. Everything shared with this account "
         "was searched, so an empty result is NOT evidence that access is missing — "

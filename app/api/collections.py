@@ -400,9 +400,7 @@ def _empty_search_hint(
       - there is no wildcard — ``*`` and ``""`` return nothing, not
         everything, so "show me what is in here" has no query form.
     """
-    if shared_files:
-        return "No matching text or filenames were found in the accessible collections and individually shared files searched."
-    if searched == 0:
+    if searched == 0 and not shared_files:
         if corpus_id:
             return (
                 "That collection is not accessible to you, so nothing was searched. "
@@ -413,7 +411,12 @@ def _empty_search_hint(
             "This is an access question, not a query one — call collections_list to confirm, "
             "then ask an admin to grant a collection."
         )
-    scope = "the selected collection" if corpus_id else f"{searched} accessible collection(s)"
+    sources = []
+    if searched:
+        sources.append("the selected collection" if corpus_id else f"{searched} accessible collection(s)")
+    if shared_files:
+        sources.append(f"{shared_files} individually shared file(s)")
+    scope = " and ".join(sources)
     indexing = (
         f"{still_indexing} of the searched collection(s) is still on its first sync and nothing in it is "
         "searchable yet, so the document may be there: say so briefly and suggest trying again later. "
@@ -422,8 +425,11 @@ def _empty_search_hint(
     )
     if formats:
         listed = ", ".join(ext.upper() for ext in formats)
+        searched_scope = (
+            f"Searched {scope} for {listed} files" if shared_files else f"Searched only {listed} files in {scope}"
+        )
         return indexing + (
-            f"Searched only {listed} files in {scope} and found no match. Files in other "
+            f"{searched_scope} and found no match. Files in other "
             "formats were not searched, so the document may be one of them: search again "
             "without the format filter before concluding it is not there."
         )
