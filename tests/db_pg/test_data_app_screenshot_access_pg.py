@@ -226,17 +226,30 @@ def test_on_duckdb_a_grant_cookie_is_refused_cleanly(world):
     assert world.upstream == []
 
 
-def test_an_open_screenshot_websocket_closes_on_revoke_and_when_the_grant_stops_holding():
+def _signal_registration(monkeypatch) -> threading.Event:
+    from app.render import app_screenshot_grants
+
+    real_watch = app_screenshot_grants.watch_ws
+    registered = threading.Event()
+
+    def watch(token, on_revoke):
+        unwatch = real_watch(token, on_revoke)
+        registered.set()
+        return unwatch
+
+    monkeypatch.setattr(app_screenshot_grants, "watch_ws", watch)
+    return registered
+
+
+def test_an_open_screenshot_websocket_closes_on_revoke_and_when_the_grant_stops_holding(monkeypatch):
     from app.api.data_apps_proxy import _screenshot_ws_guard
     from app.render import app_screenshot_grants
 
-    async def registered(token: str) -> None:
-        while app_screenshot_grants.grant_key(token) not in app_screenshot_grants._ws_listeners:
-            await asyncio.sleep(0.01)
+    registered = _signal_registration(monkeypatch)
 
     async def revoked() -> str:
         guard = asyncio.ensure_future(_screenshot_ws_guard("as.revoked-token", lambda: True, 30))
-        await asyncio.wait_for(registered("as.revoked-token"), timeout=5)
+        assert await asyncio.to_thread(registered.wait, 5)
         threading.Thread(target=app_screenshot_grants.revoke_app_screenshot, args=("as.revoked-token",)).start()
         return await asyncio.wait_for(guard, timeout=5)
 
@@ -470,11 +483,7 @@ def test_cancelling_a_screenshot_websocket_while_its_listener_registers_ends_cle
     async def cancel_while_registering() -> None:
         bridge = asyncio.ensure_future(_bridge_ws(_QuietClient(), SLUG, "", {}, guard=guard))
 
-        async def started() -> None:
-            while not registering.is_set():
-                await asyncio.sleep(0.01)
-
-        await asyncio.wait_for(started(), timeout=5)
+        assert await asyncio.to_thread(registering.wait, 5)
         bridge.cancel()
         release.set()
         with pytest.raises(asyncio.CancelledError):
@@ -493,17 +502,12 @@ def test_cancelling_a_screenshot_websocket_leaves_no_pump_running(monkeypatch):
     from app.render import app_screenshot_grants
 
     monkeypatch.setattr(websockets, "connect", lambda *args, **kwargs: _QuietUpstream())
-    token = "as.pump-token"
+    registered = _signal_registration(monkeypatch)
 
     async def cancel_while_pumping() -> list[asyncio.Task]:
-        guard = _screenshot_ws_guard(token, lambda: True, 30)
+        guard = _screenshot_ws_guard("as.pump-token", lambda: True, 30)
         bridge = asyncio.ensure_future(_bridge_ws(_QuietClient(), SLUG, "", {}, guard=guard))
-
-        async def registered() -> None:
-            while app_screenshot_grants.grant_key(token) not in app_screenshot_grants._ws_listeners:
-                await asyncio.sleep(0.01)
-
-        await asyncio.wait_for(registered(), timeout=5)
+        assert await asyncio.to_thread(registered.wait, 5)
         bridge.cancel()
         with pytest.raises(asyncio.CancelledError):
             await asyncio.wait_for(bridge, timeout=5)

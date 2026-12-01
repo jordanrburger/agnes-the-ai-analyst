@@ -95,30 +95,13 @@ class TestBareRepo:
         assert result == first_sha
         assert resolve_ref("pinned", "agnes-live") == first_sha
 
-    def test_fast_forward_live_records_the_commit_a_branch_name_points_at(self, tmp_path, monkeypatch):
-        monkeypatch.setenv("DATA_DIR", str(tmp_path))
-        p = init_app_repo("moving")
-        work = tmp_path / "work3"
-        subprocess.run(["git", "clone", str(p), str(work)], check=True, capture_output=True)
-        commits = []
-        for text in ("one", "two"):
-            (work / "a.txt").write_text(text)
-            subprocess.run(["git", "-C", str(work), "add", "."], check=True)
-            subprocess.run(
-                ["git", "-C", str(work), "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-m", text],
-                check=True,
-                capture_output=True,
-            )
-            subprocess.run(["git", "-C", str(work), "push", "origin", "HEAD:main"], check=True, capture_output=True)
-            commits.append(fast_forward_live("moving", sha="main"))
-
-        assert commits[0] != commits[1]
-        assert all(len(commit) == 40 and int(commit, 16) >= 0 for commit in commits)
-        assert commits[1] == resolve_ref("moving", "main") == resolve_ref("moving", "agnes-live")
-        assert fast_forward_live("moving", sha=commits[0][:8]) == commits[0]
-        assert resolve_ref("moving", "agnes-live") == commits[0]
+        moved = fast_forward_live("pinned", sha="main")
+        assert len(moved) == 40 and moved != first_sha
+        assert moved == resolve_ref("pinned", "main") == resolve_ref("pinned", "agnes-live")
+        assert fast_forward_live("pinned", sha=first_sha[:8]) == first_sha
+        assert resolve_ref("pinned", "agnes-live") == first_sha
         with pytest.raises(ValueError, match="not found"):
-            fast_forward_live("moving", sha="no-such-branch")
+            fast_forward_live("pinned", sha="no-such-branch")
 
 
 def test_ensure_and_delete_branch(tmp_path, monkeypatch):
