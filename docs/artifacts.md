@@ -1402,7 +1402,44 @@ format (`src/semantic/certified_query.py::normalize_parameters`: name, type,
   100-member cap, the 4,096-byte encoded size of the combined `params` object
   (dates included, encoded as the server does) and backslashes; the server
   stays the authority. The selection is sent as one `params` object with the
-  period's `from`/`to`.
+  period's `from`/`to`. Before the reader manifest has loaded the control
+  says *Loading options* (never "No number on this page takes ..."), and it
+  re-evaluates its targets when the manifest arrives.
+- **Click to filter (`drill`).** A bar `<agnes-chart>` or an `<agnes-table>`
+  with `drill="<param>"` sets that reader parameter from the mark or row the
+  reader clicks; `drill-column` names the raw result column the value comes
+  from (default: the chart's `x`, the table's `key`, else its first shown
+  column), never the formatted label. Targets are every registered
+  component whose query declares the parameter, or the ids in `drill-for`;
+  a visible `<agnes-filter>` is not required. All writes, filter changes
+  and clicks alike, go through one client transaction: it computes the
+  final selection including `drill-clears` (params reset to their default
+  when this source's parameter changes; a loop or a name nothing on the
+  page sets disables the source), checks it against every affected target
+  (type, `allowed`, date `min`/`max` and calendar validity, 100 members,
+  4,096 bytes, backslashes) and against any multi-select filter on a
+  changed parameter that holds unapplied ticks, writes everything, drops
+  every affected component's in-flight answer at once, and runs each
+  affected component once after a 250 ms trailing pause, so no intermediate
+  combination is ever requested. A source never filters itself by the
+  parameter it drives (persistent: request construction, report replay on
+  reconnect and filter writes all skip it); it highlights the picked marks
+  instead (outline and pressed state, not colour alone). A click sets one
+  value, a click on the only picked value clears it, Ctrl/Cmd-click toggles
+  a member of a list parameter, and removing the last member returns to the
+  declared default (`[]` is never sent by a click). A drill and an
+  `<agnes-filter>` on the same parameter must drive the same targets or
+  none in common (partial overlap disables the drill); when they share
+  targets they show the same value, and a single-select filter holding
+  several clicked values says *N selected*. Null, unconvertible or
+  out-of-bounds values and a chart label that hides rows with different
+  values are not clickable. The source keeps a stable bar outside its
+  result (state, *Clear*, author notes, a `role="status"` line, and on a
+  chart a *Choose values* list with search), so clearing works after an
+  error or an empty result. Ask Agnes pick mode takes precedence over a
+  click. Each click is a filtered run per affected component through the
+  same admission, cache and hourly limit as any filter (shared and viewer
+  modes alike); a superseded run that was already admitted still counts.
 - **Artifacts or Apps.** A read-only report whose readers pick values the
   author declared (a period, a region from a fixed list) is an artifact with
   reader parameters; a hosted data app is for free-form input, write-back or
@@ -2004,7 +2041,8 @@ allowlist with no author callbacks.
 - **Filters.** `<agnes-filter for="id,id" dimension=...>` (options from
   `options` or from an `options-query` entry, at most 200 distinct values,
   `multiple` for several; `param=...` drives a SQL reader parameter instead,
-  see *Reader parameters of SQL entries*) and `<agnes-time-filter for=...>` set a selection
+  see *Reader parameters of SQL entries*; a bar chart or table with
+  `drill=...` sets the same parameter from a click) and `<agnes-time-filter for=...>` set a selection
   on the listed components; each re-requests through `Agnes.run(name,
   {filters, time_range})`, which admits a filtered run and follows it
   (`POST /data/{name}/runs`, then `GET .../runs/{run_key}`) and resolves

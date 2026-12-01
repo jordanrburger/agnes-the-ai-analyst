@@ -129,3 +129,37 @@ numbers" page of this artifact.
 Do not copy figures from the live queries into the Markdown source or into
 the sentences around the components: they would be stale by the next
 refresh and nothing would show it.
+
+## Variant: click down from account to campaign to ad group
+
+Readers click an account bar to narrow the campaigns and ad groups, then a
+campaign row to narrow the ad groups. Every parameter is `string[]` with
+default `[]` and the `IS NULL` guard, so *Clear* means all.
+
+```json
+{"schema": 1, "queries": [
+  {"name": "spend_by_account",
+   "sql": "SELECT account_id, account_name, SUM(spend) AS spend FROM ad_spend GROUP BY account_id, account_name ORDER BY spend DESC"},
+  {"name": "spend_by_campaign",
+   "sql": "SELECT campaign_id, campaign_name, SUM(spend) AS spend FROM ad_spend WHERE ($accounts IS NULL OR account_id IN ($accounts)) GROUP BY campaign_id, campaign_name ORDER BY spend DESC",
+   "parameters": [{"name": "accounts", "type": "string[]", "default": []}]},
+  {"name": "spend_by_ad_group",
+   "sql": "SELECT ad_group_name, SUM(spend) AS spend FROM ad_spend WHERE ($accounts IS NULL OR account_id IN ($accounts)) AND ($campaigns IS NULL OR campaign_id IN ($campaigns)) GROUP BY ad_group_name ORDER BY spend DESC",
+   "parameters": [{"name": "accounts", "type": "string[]", "default": []},
+                  {"name": "campaigns", "type": "string[]", "default": []}]}
+]}
+```
+
+```html
+<agnes-chart query="spend_by_account" type="bar" x="account_name" y="spend"
+             drill="accounts" drill-column="account_id" drill-clears="campaigns"></agnes-chart>
+<agnes-table query="spend_by_campaign" columns="campaign_name,spend" labels="Campaign,Spend"
+             drill="campaigns" drill-column="campaign_id"></agnes-table>
+<agnes-table query="spend_by_ad_group" columns="ad_group_name,spend" labels="Ad group,Spend"></agnes-table>
+```
+
+The account chart keeps every account bar (its query does not take
+`accounts`, and a source never filters itself anyway); the campaign table
+follows the account; the ad-group table follows both. `drill-clears`
+resets the campaign choice whenever the account changes, in the same step,
+so the ad groups are never asked for a new account with an old campaign.

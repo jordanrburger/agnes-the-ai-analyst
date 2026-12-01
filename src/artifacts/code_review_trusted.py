@@ -20,7 +20,7 @@ class TrustedScript(NamedTuple):
 TRUSTED_SCRIPTS: dict[str, TrustedScript] = {
     "/_static/agnes-components.js": TrustedScript(
         "artifacts/agnes-components.js",
-        "dd8cc1f239b02e9bbced763b1f5f62a76e294d68b74206bd492d8701bda95a01",
+        "33febce22b0680f139f6074131ee185f7a4d123a78bb3eea307d9cc02a18c935",
         "Agnes's report components. It defines the custom elements <agnes-kpi>, <agnes-table>, <agnes-chart>, "
         "<agnes-provenance>, <agnes-filter>, <agnes-time-filter> and <agnes-action>. Each element reads the "
         "query named in its query, target-query or options-query attribute through Agnes.data or Agnes.run "
@@ -29,6 +29,13 @@ TRUSTED_SCRIPTS: dict[str, TrustedScript] = {
         "textContent, "
         "table cells (with a row's key value also in the row's data-agnes-key attribute when the key attribute "
         "is set), a select's option labels, a checkbox list's labels, or a Chart.js canvas. "
+        "A bar <agnes-chart> or an <agnes-table> with a drill attribute also renders, with textContent, a line "
+        "naming the picked value, a Clear button, a status line, author notes, buttons in its table cells and, on a "
+        "chart, a Choose values list of buttons with a search box; a click on one of those buttons, a table row or "
+        "a bar (found through Chart.js's own hit test, ignored when another handler already called "
+        "preventDefault) sets that reader parameter on the other components, which re-request through Agnes.run "
+        "after a short pause, and outlines the picked bars by setting Chart.js border widths and the element's "
+        "computed text colour. "
         "It never assigns location, opens a window, posts to "
         "an opener, opens a WebRTC connection, or builds script, HTML or CSS from data. Its only links go to the "
         "reader host's own pages: <agnes-provenance> links to /p/<share>/numbers carrying a random server-issued "
@@ -36,8 +43,9 @@ TRUSTED_SCRIPTS: dict[str, TrustedScript] = {
         "{type: 'open-numbers', result: <that id>} to window.parent with target origin '*' instead), and "
         "<agnes-action> links to /p/<share>/actions/<id> built from its action and results attributes. Every "
         "other attribute (value, label, format, unit, target, direction, at-risk, off-track, columns, labels, "
-        "key, type, x, y, series, dimension, param, options, options-column, multiple, for, presets, scope) only "
-        "chooses what is shown. On their own the components keep the data on the page. They do not make author "
+        "key, type, x, y, series, dimension, param, options, options-column, multiple, for, presets, scope, drill, "
+        "drill-column, drill-for, drill-clears) only chooses what is shown or which components a choice reaches. "
+        "On their own the components keep the data on the page. They do not make author "
         "code safe: author script that reads rows back out of a component (its text, a table cell, a "
         "data-agnes-key attribute, an option label, its _results or _chart property, a chart) is reading live "
         "data, and author script that sets a component's "

@@ -257,6 +257,46 @@ Rules for `param` filters:
 - *Reset* restores the published default of that one parameter; other filters
   and the period stay.
 
+### Click a bar or a row to filter
+
+A bar `<agnes-chart>` or an `<agnes-table>` can set a `param` itself: the
+reader clicks a bar or a row and every other component whose query declares
+the parameter follows. No `<agnes-filter>` is needed; when one drives the
+same parameter on the same components, both show the same choice.
+
+```html
+<agnes-chart query="spend_by_account" type="bar" x="account_name" y="spend"
+             drill="accounts" drill-column="account_id" drill-clears="campaigns"></agnes-chart>
+<agnes-table query="spend_by_campaign" columns="campaign_name,spend"
+             drill="campaigns" drill-column="campaign_id"></agnes-table>
+<agnes-table query="spend_by_ad_group" columns="ad_group_name,spend"></agnes-table>
+```
+
+| Attribute | Meaning |
+|---|---|
+| `drill` | the SQL reader parameter a click sets (not `from` or `to`); bar charts and tables only |
+| `drill-column` | the raw result column the value comes from (default: the chart's `x`, the table's `key`, else its first column); use the id column, not a display name |
+| `drill-for` | comma-separated ids of the components to filter; default: every component whose query declares the parameter |
+| `drill-clears` | comma-separated parameters reset to their default whenever this one changes (account clears campaign); a loop or a name nothing on the page sets turns the click off |
+
+- A click sets one value (a one-value list for a list parameter); clicking
+  the picked value again, or *Clear* in the line above the component,
+  returns to the published default. Ctrl or Cmd-click adds or removes a
+  value of a list parameter.
+- The clicked component never filters itself by its own parameter; it marks
+  the picked bars or rows instead.
+- A value that is null, outside a target's `allowed` or date bounds, or that
+  does not fit the type is not clickable. A chart label that covers rows
+  with different `drill-column` values is not clickable either: give each
+  bar one id.
+- A `<agnes-filter>` on the same parameter must drive the same components or
+  none of them; a partial overlap turns the click off with a note.
+- Each click is a filtered run for each affected component, against the
+  artifact's hourly limit like any filter; clicks are coalesced for a quarter
+  of a second, but a run already started still counts.
+
+Full worked example: `references/report-example.md`.
+
 ### Metric filters and the time filter
 
 ```html

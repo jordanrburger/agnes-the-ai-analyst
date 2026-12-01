@@ -1243,14 +1243,21 @@ class El {
     this.title = ''; this.type = ''; this.isConnected = true; this.style = {};
   }
   get firstChild() { return this.children[0] || null; }
-  appendChild(c) { this.children.push(c); return c; }
+  appendChild(c) { this.children.push(c); c.parentNode = this; return c; }
   removeChild(c) { this.children.splice(this.children.indexOf(c), 1); return c; }
   setAttribute(k, v) { this.attrs[k] = String(v); }
   getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }
   removeAttribute(k) { delete this.attrs[k]; }
   hasAttribute(k) { return k in this.attrs; }
   addEventListener(type, fn) { (this.listeners[type] = this.listeners[type] || []).push(fn); }
-  fire(type) { (this.listeners[type] || []).forEach(fn => fn({type})); }
+  fire(type, extra) {
+    const event = Object.assign({type, target: this, defaultPrevented: false}, extra || {});
+    let at = this;
+    while (at) {
+      (at.listeners && at.listeners[type] || []).forEach(fn => fn(event));
+      at = type === 'click' ? at.parentNode : null;
+    }
+  }
   set textContent(v) { this.text = String(v); this.children = []; }
   get textContent() { return [this.text].concat(this.children.map(c => c.textContent)).filter(Boolean).join(' | '); }
 }
@@ -1266,9 +1273,20 @@ const document = {
   head: new El('head'), documentElement: new El('html'), readyState: 'complete',
   createElement: tag => new El(tag), getElementById: id => byId[id] || null, addEventListener() {},
 };
+const timers = [];
+const charts = [];
 const window = {
-  document, setTimeout: () => 0, clearTimeout() {}, addEventListener() {},
+  document, addEventListener() {},
+  setTimeout: (fn, ms) => { timers.push({fn, ms, live: true}); return timers.length; },
+  clearTimeout: id => { if (timers[id - 1]) { timers[id - 1].live = false; } },
+  getComputedStyle: () => ({getPropertyValue: () => '', color: 'ink'}),
   customElements: {define: (name, cls) => { defined[name] = cls; }},
+  Chart: class {
+    constructor(canvas, config) { this.canvas = canvas; this.data = config.data; this.options = config.options; charts.push(this); }
+    destroy() {}
+    update() {}
+    getElementsAtEventForMode(event) { return event.index === undefined ? [] : [{index: event.index, datasetIndex: 0}]; }
+  },
 };
 window.window = window;
 window.Agnes = {
@@ -1286,9 +1304,15 @@ class HTMLElement extends El { constructor() { super('custom'); } }
 vm.runInNewContext(COMPONENTS, {window, document, HTMLElement, JSON, Map, Promise, Object, Array, String, Number,
   Math, Date, Intl, isFinite, isNaN, encodeURIComponent, decodeURIComponent, parseInt});
 
-const settle = () => new Promise(r => setTimeout(r, 10));
+const pause = () => new Promise(r => setTimeout(r, 10));
+const settle = async () => {
+  await pause();
+  timers.forEach(t => { if (t.live && t.ms < 1000) { t.live = false; t.fn(); } });
+  await pause();
+};
 function make(tag, attrs, id) {
   const el = new defined[tag]();
+  el.tagName = tag.toUpperCase();
   Object.keys(attrs).forEach(k => el.setAttribute(k, attrs[k]));
   if (id) { byId[id] = el; }
   el.connectedCallback();
@@ -1310,6 +1334,15 @@ const pick = async (el, text) => {
 };
 const click = async (el, text) => { button(el, text).fire('click'); await settle(); };
 const last = () => runs[runs.length - 1];
+const picks = el => find(el, n => n.tagName === 'BUTTON' && n.className === 'agnes-drill-pick');
+const pickOf = (el, text) => picks(el).find(b => b.text === text);
+const tap = async (el, text, extra) => { pickOf(el, text).fire('click', extra); await settle(); };
+const barOf = el => find(el, n => n.className === 'agnes-drill-bar')[0];
+const stateOf = el => barOf(el).children[0].text;
+const noteOf = el => find(barOf(el), n => n.className === 'agnes-note' && !n.attrs.role).pop().text;
+const statusOf = el => find(barOf(el), n => n.attrs.role === 'status')[0].text;
+const clearOf = el => find(barOf(el), n => n.tagName === 'BUTTON' && n.text === 'Clear')[0];
+const sent = (from, name) => runs.slice(from).filter(r => !name || r.name === name).map(r => r.options.params || {});
 const LIST = {name: 'accounts', type: 'string[]', default: [], all: true};
 const DATES = [{name: 'from', type: 'date', default: '2026-01-01'}, {name: 'to', type: 'date', default: '2026-01-31'}];
 
@@ -1668,6 +1701,246 @@ const scenarios = {
     const texts = optionTexts(filter).filter(t => t !== 'All' && t !== 'Default');
     return {count: texts.length, kept: texts.indexOf('v240') >= 0};
   },
+
+  async drill_table_filters_the_others_not_itself() {
+    entries = {src: {parameters: [LIST]}, kq: {parameters: [LIST]}};
+    tables = {src: {columns: ['account', 'spend'], rows: [['A', 1], ['B', 2], [null, 3], ['back\\slash', 4], ['', 5]]}};
+    const kpi = make('agnes-kpi', {query: 'kq', value: 'value'}, 'k1');
+    const table = make('agnes-table', {query: 'src', drill: 'accounts', 'drill-column': 'account'}, 't1');
+    await settle();
+    const offered = picks(table).map(b => b.text);
+    const idle = stateOf(table);
+    let from = runs.length;
+    await tap(table, 'A', {defaultPrevented: true});
+    const askPick = runs.length - from;
+    await tap(table, 'A');
+    const one = {sent: sent(from), state: stateOf(table), pressed: picks(table).map(b => b.attrs['aria-pressed']), shown: kpi.textContent};
+    from = runs.length;
+    await tap(table, 'B', {ctrlKey: true});
+    const both = sent(from);
+    from = runs.length;
+    const readFrom = reads.length;
+    await tap(table, 'A', {metaKey: true});
+    await tap(table, 'B', {ctrlKey: true});
+    const emptied = {sent: sent(from), reads: reads.slice(readFrom), state: stateOf(table)};
+    await tap(table, '(empty)');
+    const empty = last().options.params;
+    return {offered, idle, askPick, one, both, emptied, empty, own: runs.filter(r => r.name === 'src').length};
+  },
+
+  async rapid_clicks_and_late_answers() {
+    entries = {src: {parameters: []}, kq: {parameters: [LIST]}};
+    tables = {src: {columns: ['account'], rows: [['A'], ['B'], ['C']]}};
+    const answers = [];
+    window.Agnes.run = (name, options) => {
+      runs.push({name, options: JSON.parse(JSON.stringify(options))});
+      return new Promise(resolve => answers.push({params: options.params, resolve}));
+    };
+    const answer = (i, value) => answers[i].resolve({columns: ['value'], rows: [[value]], filters_echo: {params: answers[i].params}});
+    const kpi = make('agnes-kpi', {query: 'kq', value: 'value'}, 'k1');
+    const table = make('agnes-table', {query: 'src', drill: 'accounts'}, 't1');
+    await settle();
+    pickOf(table, 'A').fire('click');
+    pickOf(table, 'B').fire('click');
+    await settle();
+    const burst = sent(0);
+    answer(0, 11);
+    await settle();
+    await tap(table, 'C');
+    await tap(table, 'A');
+    answer(2, 33);
+    await settle();
+    const newest = kpi.textContent;
+    answer(1, 22);
+    await settle();
+    return {burst, newest, after: kpi.textContent, sent: sent(0)};
+  },
+
+  async cascade_clears_the_child_before_any_request() {
+    const ACC = {name: 'account_ids', type: 'string[]', default: [], all: true};
+    const CAMP = {name: 'campaign_ids', type: 'string[]', default: [], all: true};
+    entries = {acc: {parameters: []}, camp: {parameters: [ACC]}, ad: {parameters: [ACC, CAMP]}};
+    tables = {acc: {columns: ['account_id'], rows: [['a1'], ['a2']]}, camp: {columns: ['campaign_id'], rows: [['c1'], ['c2']]},
+      ad: {columns: ['ad_group'], rows: [['g1']]}};
+    window.Agnes.run = (name, options) => {
+      runs.push({name, options: JSON.parse(JSON.stringify(options))});
+      return Promise.resolve(Object.assign({}, tables[name], {filters_echo: {params: options.params || {}}}));
+    };
+    const account = make('agnes-table', {query: 'acc', drill: 'account_ids', 'drill-clears': 'campaign_ids'}, 'acc');
+    const campaign = make('agnes-table', {query: 'camp', drill: 'campaign_ids'}, 'camp');
+    make('agnes-table', {query: 'ad'}, 'ad');
+    await settle();
+    await tap(account, 'a1');
+    await tap(campaign, 'c1');
+    const narrowed = sent(0, 'ad');
+    let from = runs.length;
+    await tap(account, 'a2');
+    const switched = {ad: sent(from, 'ad'), camp: sent(from, 'camp'), campaign: stateOf(campaign)};
+    from = runs.length;
+    const readFrom = reads.length;
+    clearOf(account).fire('click');
+    await settle();
+    return {narrowed, switched, cleared: sent(from), clearedReads: reads.slice(readFrom).sort(), account: stateOf(account)};
+  },
+
+  async author_mistakes_turn_the_click_off() {
+    entries = {x: {parameters: [{name: 'b', type: 'string', default: 'z'}]}, y: {parameters: [{name: 'a', type: 'string', default: 'z'}]},
+      z: {parameters: [LIST, DATES[0], DATES[1]]}, w: {parameters: []}};
+    tables = {x: {columns: ['v'], rows: [['p']]}, y: {columns: ['v'], rows: [['q']]}, w: {columns: ['v', 'n'], rows: [['A', 1]]}};
+    const loopA = make('agnes-table', {query: 'x', drill: 'a', 'drill-column': 'v', 'drill-clears': 'b'}, 'la');
+    const loopB = make('agnes-table', {query: 'y', drill: 'b', 'drill-column': 'v', 'drill-clears': 'a'}, 'lb');
+    make('agnes-kpi', {query: 'z', value: 'value'}, 'k1');
+    const unknown = make('agnes-table', {query: 'w', drill: 'accounts', 'drill-clears': 'nothing'}, 'u');
+    const period = make('agnes-table', {query: 'w', drill: 'from'}, 'p');
+    const line = make('agnes-chart', {query: 'w', x: 'v', y: 'n', drill: 'accounts'}, 'l');
+    const missing = make('agnes-table', {query: 'w', drill: 'accounts', 'drill-column': 'gone'}, 'm');
+    const untaken = make('agnes-table', {query: 'w', drill: 'regions'}, 'n');
+    await settle();
+    const all = {loopA, loopB, unknown, period, line, missing, untaken};
+    const out = {};
+    Object.keys(all).forEach(key => { out[key] = {note: noteOf(all[key]), buttons: picks(all[key]).filter(b => !b.disabled).length}; });
+    out.runs = runs.length;
+    return out;
+  },
+
+  async a_source_never_filters_itself_whoever_writes() {
+    entries = {src: {parameters: [LIST]}, src2: {parameters: [LIST]}, kq: {parameters: [LIST]}};
+    tables = {src: {columns: ['account'], rows: [['A'], ['B']]}, src2: {columns: ['account', 'n'], rows: [['A', 1], ['B', 2]]}};
+    make('agnes-kpi', {query: 'kq', value: 'value'}, 'k1');
+    const filter = make('agnes-filter', {param: 'accounts', scope: 'report', label: 'Account', options: 'A,B'});
+    const table = make('agnes-table', {query: 'src', drill: 'accounts'}, 't1');
+    const chart = make('agnes-chart', {query: 'src2', type: 'bar', x: 'account', y: 'n', drill: 'accounts'}, 'c1');
+    await settle();
+    await pick(filter, 'B');
+    const fromFilter = {table: stateOf(table), chart: stateOf(chart),
+      pressed: picks(table).filter(b => b.attrs['aria-pressed'] === 'true').map(b => b.text),
+      bars: charts[charts.length - 1].data.datasets[0].borderWidth};
+    table.isConnected = false;
+    table.disconnectedCallback();
+    table.isConnected = true;
+    table.connectedCallback();
+    await settle();
+    pickOf(chart, 'A').fire('click', {ctrlKey: true});
+    await settle();
+    const select = selectOf(filter);
+    const many = find(select, n => n.tagName === 'OPTION' && n.value === select.value)[0].text;
+    return {fromFilter, many, kpi: sent(0, 'kq'), own: runs.filter(r => r.name !== 'kq').length, table: stateOf(table)};
+  },
+
+  async a_drill_and_a_filter_cover_the_same_numbers_or_none() {
+    const REGIONS = {name: 'regions', type: 'string[]', default: [], all: true};
+    entries = {src: {parameters: []}, kq: {parameters: [LIST, REGIONS]}};
+    tables = {src: {columns: ['account'], rows: [['A']]}};
+    make('agnes-kpi', {query: 'kq', value: 'value'}, 'k1');
+    make('agnes-kpi', {query: 'kq', value: 'value'}, 'k2');
+    make('agnes-filter', {param: 'accounts', for: 'k1', label: 'Account', options: 'A,B'});
+    make('agnes-filter', {param: 'regions', for: 'k1', label: 'Region', options: 'A,B'});
+    const overlap = make('agnes-table', {query: 'src', drill: 'accounts'}, 't1');
+    const apart = make('agnes-table', {query: 'src', drill: 'regions', 'drill-for': 'k2'}, 't2');
+    await settle();
+    const refused = {note: noteOf(overlap), buttons: picks(overlap).filter(b => !b.disabled).length, runs: runs.length};
+    await tap(apart, 'A');
+    return {refused, apart: runs.map(r => [r.name, r.options.params])};
+  },
+
+  async unapplied_filter_ticks_block_a_click() {
+    const ACC = {name: 'account_ids', type: 'string[]', default: [], all: true};
+    const CAMP = {name: 'campaign_ids', type: 'string[]', default: [], all: true};
+    entries = {acc: {parameters: []}, camp: {parameters: [ACC]}, ad: {parameters: [ACC, CAMP]}};
+    tables = {acc: {columns: ['account_id'], rows: [['a1'], ['a2']]}};
+    const account = make('agnes-table', {query: 'acc', drill: 'account_ids', 'drill-clears': 'campaign_ids'}, 'acc');
+    make('agnes-kpi', {query: 'camp', value: 'value'}, 'camp');
+    make('agnes-kpi', {query: 'ad', value: 'value'}, 'ad');
+    const accounts = make('agnes-filter', {param: 'account_ids', scope: 'report', label: 'Account', options: 'a1,a2', multiple: ''});
+    const campaigns = make('agnes-filter', {param: 'campaign_ids', scope: 'report', label: 'Campaign', options: 'c1,c2', multiple: ''});
+    await settle();
+    const ticked = el => rows(el).filter(r => r.children[0].checked).map(r => r.children[1].text);
+    tick(accounts, 'a2');
+    await tap(account, 'a1');
+    const own = {status: statusOf(account), runs: runs.length, ticked: ticked(accounts)};
+    tick(accounts, 'a2');
+    tick(campaigns, 'c1');
+    await tap(account, 'a1');
+    const cascade = {status: statusOf(account), runs: runs.length, ticked: ticked(campaigns)};
+    await click(campaigns, 'Reset');
+    await tap(account, 'a1');
+    return {own, cascade, after: runs.map(r => [r.name, r.options.params]), shown: ticked(accounts)};
+  },
+
+  async only_values_every_number_accepts_are_clickable() {
+    entries = {
+      kq: {parameters: [{name: 'region', type: 'string', default: 'EU', allowed: ['EU', 'US']},
+        {name: 'day', type: 'date', default: '2026-01-10', min: '2026-01-01', max: '2026-01-31'}]},
+      regions: {parameters: []}, days: {parameters: []},
+    };
+    tables = {regions: {columns: ['region'], rows: [['EU'], ['APAC'], [null], ['US']]},
+      days: {columns: ['day'], rows: [['2026-01-05'], ['2025-12-31'], ['2026-02-30'], ['2026-01-31'], ['soon']]}};
+    make('agnes-kpi', {query: 'kq', value: 'value'}, 'k1');
+    const regions = make('agnes-table', {query: 'regions', drill: 'region'}, 'r');
+    const days = make('agnes-table', {query: 'days', drill: 'day'}, 'd');
+    await settle();
+    const offered = {regions: picks(regions).map(b => b.text), days: picks(days).map(b => b.text)};
+    await tap(regions, 'US');
+    const scalar = last().options.params;
+    const readFrom = reads.length;
+    await tap(regions, 'US');
+    return {offered, scalar, again: reads.slice(readFrom), idle: stateOf(regions)};
+  },
+
+  async a_bar_label_hiding_two_values_is_not_clickable() {
+    entries = {src: {parameters: []}, kq: {parameters: [LIST]}};
+    tables = {src: {columns: ['name', 'id', 'n'], rows: [['Acme', 'id1', 5], ['Acme', 'id2', 3], ['Beta', 'id3', 2]]}};
+    make('agnes-kpi', {query: 'kq', value: 'value'}, 'k1');
+    const chart = make('agnes-chart', {query: 'src', type: 'bar', x: 'name', y: 'n', drill: 'accounts', 'drill-column': 'id'}, 'c1');
+    await settle();
+    const choices = picks(chart).map(b => [b.text, b.disabled, b.title]);
+    const canvas = find(chart, n => n.tagName === 'CANVAS')[0];
+    canvas.fire('click', {index: 0});
+    await settle();
+    const ambiguous = runs.length;
+    canvas.fire('click', {index: 1});
+    await settle();
+    return {choices, ambiguous, sent: sent(0), outline: charts[charts.length - 1].data.datasets[0].borderWidth};
+  },
+
+  async clear_stays_reachable_when_the_source_empties_or_fails() {
+    entries = {src: {parameters: []}, kq: {parameters: [LIST]}};
+    tables = {src: {columns: ['account'], rows: [['A'], ['B']]}};
+    make('agnes-kpi', {query: 'kq', value: 'value'}, 'k1');
+    const table = make('agnes-table', {query: 'src', drill: 'accounts'}, 't1');
+    await settle();
+    await tap(table, 'A');
+    const state = () => ({state: stateOf(table), clear: !clearOf(table).hidden, buttons: picks(table).length});
+    tables.src = {columns: ['account'], rows: []};
+    dataListeners.slice().forEach(fn => fn({}));
+    await settle();
+    const empty = state();
+    tables.src = {columns: [], rows: [], last_error: 'warehouse_down'};
+    dataListeners.slice().forEach(fn => fn({}));
+    await settle();
+    const failed = Object.assign(state(), {reason: table.textContent.indexOf('Warehouse down') >= 0});
+    const runFrom = runs.length;
+    const readFrom = reads.length;
+    clearOf(table).fire('click');
+    await settle();
+    return {empty, failed, cleared: {runs: runs.length - runFrom, reads: reads.slice(readFrom), state: stateOf(table)}};
+  },
+
+  async a_filter_waits_for_the_report_before_saying_nothing_takes_it() {
+    let loaded = false;
+    window.Agnes.freshness = () => (loaded ? {mode: 'viewer', queries: [{name: 's'}]} : {mode: 'none', queries: []});
+    const known = window.Agnes.query;
+    window.Agnes.query = name => (loaded ? known(name) : null);
+    entries = {s: {parameters: [LIST]}};
+    make('agnes-kpi', {query: 's', value: 'value'}, 'k1');
+    const filter = make('agnes-filter', {param: 'accounts', scope: 'report', options: 'A,B'});
+    await settle();
+    const early = filter.textContent;
+    loaded = true;
+    dataListeners.slice().forEach(fn => fn({}));
+    await settle();
+    return {early, offered: optionTexts(filter)};
+  },
 };
 
 scenarios[SCENARIO]().then(r => console.log(JSON.stringify(r)), e => { console.error(e); process.exit(1); });
@@ -1862,3 +2135,106 @@ def test_the_size_check_encodes_numbers_exactly_like_the_server():
             cases.append({"x": x, "members": [*base, "e" * (k + extra)]})
             expected.append(size(k + extra) > 4096)
     assert _filter("float_bytes", cases) == expected
+
+
+def test_a_clicked_row_filters_the_other_numbers_never_its_own_table():
+    result = _filter("drill_table_filters_the_others_not_itself")
+    assert result["offered"] == ["A", "B", "(empty)"]
+    assert result["idle"] == "Accounts: All · click a row to filter"
+    assert result["askPick"] == 0
+    assert result["one"]["sent"] == [{"accounts": ["A"]}]
+    assert result["one"]["state"] == "Selected Accounts: A"
+    assert result["one"]["pressed"] == ["true", "false", "false"]
+    assert "Filtered by accounts: A" in result["one"]["shown"]
+    assert result["both"] == [{"accounts": ["A", "B"]}]
+    assert result["emptied"] == {"sent": [{"accounts": ["B"]}], "reads": ["kq"], "state": result["idle"]}
+    assert result["empty"] == {"accounts": [""]}
+    assert result["own"] == 0
+
+
+def test_rapid_clicks_send_only_the_last_choice_and_a_late_answer_never_overwrites_it():
+    result = _filter("rapid_clicks_and_late_answers")
+    assert result["burst"] == [{"accounts": ["B"]}]
+    assert result["sent"] == [{"accounts": ["B"]}, {"accounts": ["C"]}, {"accounts": ["A"]}]
+    assert "33" in result["newest"] and "Filtered by accounts: A" in result["newest"]
+    assert "22" not in result["after"] and "33" in result["after"]
+
+
+def test_drill_clears_resets_the_child_in_the_same_change_so_no_mixed_request_is_sent():
+    result = _filter("cascade_clears_the_child_before_any_request")
+    assert result["narrowed"] == [{"account_ids": ["a1"]}, {"account_ids": ["a1"], "campaign_ids": ["c1"]}]
+    assert result["switched"]["ad"] == [{"account_ids": ["a2"]}]
+    assert result["switched"]["camp"] == [{"account_ids": ["a2"]}]
+    assert result["switched"]["campaign"].startswith("Campaign ids: All")
+    assert result["cleared"] == [] and result["clearedReads"] == ["ad", "camp"]
+    assert result["account"].startswith("Account ids: All")
+
+
+def test_author_mistakes_name_the_problem_and_leave_the_source_not_clickable():
+    result = _filter("author_mistakes_turn_the_click_off")
+    assert result.pop("runs") == 0
+    assert all(case["buttons"] == 0 for case in result.values())
+    assert "loops back" in result["loopA"]["note"] and "loops back" in result["loopB"]["note"]
+    assert "drill-clears names nothing" in result["unknown"]["note"]
+    assert "from and to are set by <agnes-time-filter>" in result["period"]["note"]
+    assert result["line"]["note"] == "Click to filter works on bar charts only"
+    assert result["missing"]["note"] == "Column gone is not in this query's result"
+    assert result["untaken"]["note"] == "No number on this page takes regions"
+
+
+def test_a_source_keeps_its_own_numbers_when_a_filter_or_a_reconnect_sets_its_parameter():
+    result = _filter("a_source_never_filters_itself_whoever_writes")
+    assert result["fromFilter"] == {
+        "table": "Selected Account: B",
+        "chart": "Selected Account: B",
+        "pressed": ["B"],
+        "bars": [0, 3],
+    }
+    assert result["many"] == "2 selected"
+    assert result["kpi"] == [{"accounts": ["B"]}, {"accounts": ["B", "A"]}]
+    assert result["own"] == 0
+    assert result["table"] == "Selected Account: B, A"
+
+
+def test_a_drill_whose_numbers_partly_overlap_a_filter_is_refused_and_a_disjoint_one_works():
+    result = _filter("a_drill_and_a_filter_cover_the_same_numbers_or_none")
+    assert "different set of numbers" in result["refused"]["note"]
+    assert result["refused"]["buttons"] == 0 and result["refused"]["runs"] == 0
+    assert result["apart"] == [["kq", {"regions": ["A"]}]]
+
+
+def test_unapplied_filter_ticks_block_a_click_that_would_change_or_clear_them():
+    result = _filter("unapplied_filter_ticks_block_a_click")
+    assert result["own"] == {"status": "Apply or reset your Account changes first.", "runs": 0, "ticked": ["a2"]}
+    assert result["cascade"] == {"status": "Apply or reset your Campaign changes first.", "runs": 0, "ticked": ["c1"]}
+    assert sorted(result["after"]) == [["ad", {"account_ids": ["a1"]}], ["camp", {"account_ids": ["a1"]}]]
+    assert result["shown"] == ["a1"]
+
+
+def test_only_values_every_target_accepts_are_clickable_and_a_second_click_restores_the_default():
+    result = _filter("only_values_every_number_accepts_are_clickable")
+    assert result["offered"] == {"regions": ["EU", "US"], "days": ["2026-01-05", "2026-01-31"]}
+    assert result["scalar"] == {"region": "US"}
+    assert result["again"] == ["kq"]
+    assert result["idle"] == "Region: Report default · click a row to filter"
+
+
+def test_a_bar_label_hiding_two_values_is_not_clickable():
+    result = _filter("a_bar_label_hiding_two_values_is_not_clickable")
+    assert result["choices"] == [["Acme", True, "Rows with different values share this label"], ["Beta", False, ""]]
+    assert result["ambiguous"] == 0
+    assert result["sent"] == [{"accounts": ["id3"]}]
+    assert result["outline"] == [0, 3]
+
+
+def test_clear_stays_reachable_when_the_source_empties_or_fails():
+    result = _filter("clear_stays_reachable_when_the_source_empties_or_fails")
+    assert result["empty"] == {"state": "Selected Accounts: A", "clear": True, "buttons": 0}
+    assert result["failed"] == {"state": "Selected Accounts: A", "clear": True, "buttons": 0, "reason": True}
+    assert result["cleared"] == {"runs": 0, "reads": ["kq"], "state": "Accounts: All · click a row to filter"}
+
+
+def test_a_filter_says_loading_until_the_report_arrives_then_offers_its_choices():
+    result = _filter("a_filter_waits_for_the_report_before_saying_nothing_takes_it")
+    assert "Loading options" in result["early"] and "No number" not in result["early"]
+    assert result["offered"] == ["All", "A", "B"]
