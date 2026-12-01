@@ -69,7 +69,11 @@ class BrainScoreRunCancelOut(BaseModel):
     cancelled: bool
 
 
-@router.post("/sets/{set_id}/runs", response_model=BrainScoreRunPlanOut | BrainScoreRunStartedOut)
+@router.post(
+    "/sets/{set_id}/runs",
+    response_model=BrainScoreRunPlanOut | BrainScoreRunStartedOut,
+    responses={202: {"model": BrainScoreRunStartedOut}},
+)
 def start_run(
     set_id: str,
     body: RunStartBody,

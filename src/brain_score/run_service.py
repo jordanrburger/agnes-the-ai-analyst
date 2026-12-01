@@ -72,6 +72,33 @@ def _audit(user: dict, set_id: str, **params: object) -> None:
     )
 
 
+def _nothing_to_run(plan: planning.Plan) -> BrainScoreRefusal:
+    reasons = " ".join(b["reason"] for b in plan.blocked_personas)
+    message = "There is nothing to ask: add a question with an expected answer for a person you may view as."
+    return BrainScoreRefusal(422, "nothing_to_run", f"{message} {reasons}" if reasons else message)
+
+
+def _queued(run: dict, *, user: dict, created: bool) -> tuple[int, dict]:
+    repo = brain_score_repo()
+    slots = planning.Plan.from_json(run["plan"]).slots
+    repo.create_slots(run["id"], slots)
+    if run.get("coverage") is None:
+        repo.transition_run(run["id"], ("queued",), "queued", coverage={"done": 0, "planned": len(slots)})
+    job = _enqueue(run["id"])
+    if run.get("job_id") is None:
+        repo.transition_run(run["id"], ("queued",), "queued", job_id=str(job["id"]))
+    _audit(
+        user,
+        run["set_id"],
+        confirmed=True,
+        run_id=run["id"],
+        answers=len(slots),
+        estimate_usd=str(run["estimate_usd"]),
+        deduped=not created,
+    )
+    return 202, {"run_id": run["id"], "job_id": str(job["id"]), "deduped": not created}
+
+
 def start_run(
     set_id: str,
     *,
@@ -83,16 +110,17 @@ def start_run(
     persona_ids: list[str] | None,
 ) -> tuple[int, dict]:
     found = _set_or_404(set_id)
+    repo = brain_score_repo()
+    if confirm and idempotency_key:
+        earlier = repo.run_by_idempotency_key(set_id, idempotency_key)
+        if earlier is not None:
+            return _queued(earlier, user=user, created=False)
     if found["archived_at"] is not None:
         raise BrainScoreRefusal(409, "set_archived", "This set is archived. Unarchive it to run it.")
     chosen = _checked_personas(set_id, persona_ids)
     plan = planning.build_plan(set_id, caller_user_id=user["id"], persona_ids=chosen)
     if not plan.slots:
-        raise BrainScoreRefusal(
-            422,
-            "nothing_to_run",
-            "There is nothing to ask: add a question with an expected answer for a person you may view as.",
-        )
+        raise _nothing_to_run(plan)
     if len(plan.slots) > planning.MAX_ANSWERS_PER_RUN:
         raise BrainScoreRefusal(
             422,
@@ -106,7 +134,6 @@ def start_run(
         else Decimal(str(instance_config.get_brain_score_settings().default_budget_usd))
     )
     if not confirm:
-        per_answer, _ = planning.estimate_plan(set_id, len(plan.slots))
         _audit(
             user,
             set_id,
@@ -121,7 +148,7 @@ def start_run(
             "questions": len({q for q, _ in plan.pairs}),
             "people": len({p for _, p in plan.pairs}),
             "estimate_usd": _usd(plan.estimate_usd),
-            "per_answer_usd": _usd(per_answer),
+            "per_answer_usd": _usd(plan.per_answer_usd),
             "budget_usd": _usd(budget),
             "blocked_personas": plan.blocked_personas,
         }
@@ -134,7 +161,6 @@ def start_run(
             "A run of this set is already going. Wait for it to end or cancel it.",
             run_id=active["id"],
         )
-    repo = brain_score_repo()
     run, created = repo.create_run(
         set_id,
         user["id"],
@@ -146,22 +172,7 @@ def start_run(
         key,
         APP_VERSION,
     )
-    if created:
-        repo.create_slots(run["id"], plan.slots)
-        repo.transition_run(run["id"], ("queued",), "queued", coverage={"done": 0, "planned": len(plan.slots)})
-    job = _enqueue(run["id"])
-    if created:
-        repo.transition_run(run["id"], ("queued",), "queued", job_id=str(job["id"]))
-    _audit(
-        user,
-        set_id,
-        confirmed=True,
-        run_id=run["id"],
-        answers=len(plan.slots),
-        estimate_usd=str(plan.estimate_usd),
-        deduped=not created,
-    )
-    return 202, {"run_id": run["id"], "job_id": str(job["id"]), "deduped": not created}
+    return _queued(run, user=user, created=created)
 
 
 def cancel_run(run_id: str, *, user: dict) -> dict:

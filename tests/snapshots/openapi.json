@@ -198431,6 +198431,16 @@
             },
             "description": "Successful Response"
           },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrainScoreRunStartedOut"
+                }
+              }
+            },
+            "description": "Accepted"
+          },
           "401": {
             "description": "Not authenticated"
           },

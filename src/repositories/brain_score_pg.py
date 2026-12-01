@@ -81,11 +81,21 @@ _ATTEMPT_FIELDS = frozenset(
     }
 )
 
-_RECENT_COSTS = (
-    "SELECT a.cost_usd FROM brain_score_attempts a JOIN brain_score_runs r ON r.id = a.run_id "
-    "WHERE r.set_id = :s AND a.status = 'done' AND a.cost_usd > 0 "
-    "ORDER BY a.finished_at DESC NULLS LAST, a.id DESC LIMIT :limit"
+
+def _recent_costs(statuses: str) -> str:
+    return (
+        "SELECT a.cost_usd FROM brain_score_attempts a JOIN brain_score_runs r ON r.id = a.run_id "
+        f"WHERE r.set_id = :s AND a.status IN ({statuses}) AND a.cost_usd > 0 "
+        "ORDER BY a.finished_at DESC NULLS LAST, a.id DESC LIMIT :limit"
+    )
+
+
+_MEDIAN_COST_SQL = (
+    "SELECT CAST(percentile_cont(0.5) WITHIN GROUP (ORDER BY cost_usd) AS numeric(12, 6)) FROM ("
+    + _recent_costs("'done'")
+    + ") recent"
 )
+_HIGHEST_COST_SQL = "SELECT max(cost_usd) FROM (" + _recent_costs("'done', 'error'") + ") recent"
 
 
 def _checked(fields: dict, allowed: frozenset[str]) -> dict:
@@ -616,6 +626,15 @@ class BrainScoreRepository:
         with self._engine.connect() as conn:
             return _one(conn.execute(sa.text("SELECT * FROM brain_score_runs WHERE id = :id"), {"id": run_id}))
 
+    def run_by_idempotency_key(self, set_id: str, idempotency_key: str) -> dict | None:
+        with self._engine.connect() as conn:
+            return _one(
+                conn.execute(
+                    sa.text("SELECT * FROM brain_score_runs WHERE set_id = :s AND idempotency_key = :k"),
+                    {"s": set_id, "k": idempotency_key},
+                )
+            )
+
     def list_runs(self, set_id: str, limit: int = 20, cursor: str | None = None) -> list[dict]:
         with self._engine.connect() as conn:
             return _rows(
@@ -661,15 +680,13 @@ class BrainScoreRepository:
         return row is not None
 
     def median_attempt_cost_usd(self, set_id: str, limit: int = 200) -> Decimal | None:
-        sql = "SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY cost_usd) FROM (" + _RECENT_COSTS + ") recent"
         with self._engine.connect() as conn:
-            value = conn.execute(sa.text(sql), {"s": set_id, "limit": limit}).scalar_one()
-        return None if value is None else Decimal(str(value))
+            value = conn.execute(sa.text(_MEDIAN_COST_SQL), {"s": set_id, "limit": limit}).scalar_one()
+        return None if value is None else Decimal(value)
 
     def highest_attempt_cost_usd(self, set_id: str, limit: int = 200) -> Decimal | None:
-        sql = "SELECT max(cost_usd) FROM (" + _RECENT_COSTS + ") recent"
         with self._engine.connect() as conn:
-            value = conn.execute(sa.text(sql), {"s": set_id, "limit": limit}).scalar_one()
+            value = conn.execute(sa.text(_HIGHEST_COST_SQL), {"s": set_id, "limit": limit}).scalar_one()
         return None if value is None else Decimal(value)
 
     def reserve(self, run_id: str, usd: Decimal) -> bool:

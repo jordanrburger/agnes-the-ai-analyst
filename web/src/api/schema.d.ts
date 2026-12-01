@@ -61484,6 +61484,14 @@ export interface operations {
                     "application/json": components["schemas"]["BrainScoreRunPlanOut"] | components["schemas"]["BrainScoreRunStartedOut"];
                 };
             };
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrainScoreRunStartedOut"];
+                };
+            };
             401: {
                 headers: {
                     [name: string]: unknown;

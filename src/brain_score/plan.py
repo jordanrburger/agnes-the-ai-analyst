@@ -30,6 +30,7 @@ class Plan:
     per_attempt_usd: Decimal
     estimate_usd: Decimal
     blocked_personas: list[dict] = field(default_factory=list)
+    per_answer_usd: Decimal = DEFAULT_ATTEMPT_USD
 
     def to_json(self) -> dict:
         return {
@@ -41,6 +42,7 @@ class Plan:
             "per_attempt_usd": str(self.per_attempt_usd),
             "estimate_usd": str(self.estimate_usd),
             "blocked_personas": [dict(b) for b in self.blocked_personas],
+            "per_answer_usd": str(self.per_answer_usd),
         }
 
     @classmethod
@@ -54,7 +56,17 @@ class Plan:
             per_attempt_usd=Decimal(str(data.get("per_attempt_usd") or "0")),
             estimate_usd=Decimal(str(data.get("estimate_usd") or "0")),
             blocked_personas=[dict(b) for b in data.get("blocked_personas") or []],
+            per_answer_usd=Decimal(str(data.get("per_answer_usd") or DEFAULT_ATTEMPT_USD)),
         )
+
+
+@dataclass(frozen=True)
+class Selection:
+    pairs: list[tuple[str, str]]
+    slots: list[tuple[str, str, int]]
+    expectation_versions: dict[str, int]
+    outcomes: dict[str, str]
+    blocked_personas: list[dict]
 
 
 def pair_key(question_id: str, persona_id: str) -> str:
@@ -80,7 +92,7 @@ def persona_agent_blocked(persona_user_id: str, *, label: str | None = None) -> 
 def _blocked(persona: dict, caller_user_id: str) -> dict | None:
     label = persona["label"] or persona["user_id"]
     user = users_repo().get_by_id(persona["user_id"])
-    if user is None or not bool(user.get("active", True)):
+    if user is None or not bool(user.get("active", True)) or user.get("deactivated_at") is not None:
         code, reason = "persona_inactive", f"{label}'s account is deactivated."
     elif not access.may_use_persona(caller_user_id, persona["user_id"]):
         code, reason = "may_not_view", f"You may not view as {label}."
@@ -109,7 +121,7 @@ def reservation_usd(set_id: str, per_answer: Decimal) -> Decimal:
     return per_answer if highest is None else max(per_answer, highest)
 
 
-def build_plan(set_id: str, *, caller_user_id: str, persona_ids: list[str] | None) -> Plan:
+def select_pairs(set_id: str, *, caller_user_id: str, persona_ids: list[str] | None) -> Selection:
     repo = brain_score_repo()
     personas = repo.list_personas(set_id)
     if persona_ids is not None:
@@ -132,16 +144,22 @@ def build_plan(set_id: str, *, caller_user_id: str, persona_ids: list[str] | Non
         slots.extend((question_id, persona_id, r) for r in range(repeats[question_id]))
         versions[key] = int(expectation["version"])
         outcomes[key] = str((expectation["checks"] or {}).get("outcome") or "answer")
-    per_answer, estimate = estimate_plan(set_id, len(slots))
+    return Selection(pairs, slots, versions, outcomes, blocked)
+
+
+def build_plan(set_id: str, *, caller_user_id: str, persona_ids: list[str] | None) -> Plan:
+    chosen = select_pairs(set_id, caller_user_id=caller_user_id, persona_ids=persona_ids)
+    per_answer, estimate = estimate_plan(set_id, len(chosen.slots))
     return Plan(
-        pairs=pairs,
-        slots=slots,
-        expectation_versions=versions,
-        outcomes=outcomes,
+        pairs=chosen.pairs,
+        slots=chosen.slots,
+        expectation_versions=chosen.expectation_versions,
+        outcomes=chosen.outcomes,
         weights=Weights.from_mapping(instance_config.get_brain_score_settings().weights),
         per_attempt_usd=reservation_usd(set_id, per_answer),
         estimate_usd=estimate,
-        blocked_personas=blocked,
+        blocked_personas=chosen.blocked_personas,
+        per_answer_usd=per_answer,
     )
 
 

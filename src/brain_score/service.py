@@ -455,16 +455,16 @@ def set_detail(caller: dict, set_id: str) -> dict:
     questions = [_question_out(q, by_question[q["id"]], visible, names) for q in repo.list_questions(set_id)]
     runs = repo.list_runs(set_id, limit=RUNS_SHOWN)
     settings = get_brain_score_settings()
-    plan = planning.build_plan(set_id, caller_user_id=caller["id"], persona_ids=None)
-    per_answer, estimate = planning.estimate_plan(set_id, len(plan.slots))
-    blocked = {b["persona_id"]: b["reason"] for b in plan.blocked_personas}
+    chosen = planning.select_pairs(set_id, caller_user_id=caller["id"], persona_ids=None)
+    per_answer, estimate = planning.estimate_plan(set_id, len(chosen.slots))
+    blocked = {b["persona_id"]: b["reason"] for b in chosen.blocked_personas}
     return {
         "set": _set_out(found),
         "questions": questions,
         "personas": [_persona_out(p, visible[p["id"]], blocked.get(p["id"])) for p in personas],
         "cost": {
             "next_estimate_usd": _usd(estimate),
-            "next_answers": len(plan.slots),
+            "next_answers": len(chosen.slots),
             "per_answer_usd": _usd(per_answer),
             "budget_usd": settings.default_budget_usd,
             "last_run_usd": _usd(runs[0]["cost_usd"]) if runs else None,
