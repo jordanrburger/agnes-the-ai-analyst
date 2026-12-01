@@ -1166,6 +1166,79 @@ const scenarios = {
     return {newRuns: runs.slice(before), late: late.textContent};
   },
 
+  async kpi_target_keeps_its_period() {
+    entries = {v: {parameters: [LIST]}, t: {parameters: DATES}};
+    const kpi = make('agnes-kpi', {query: 'v', value: 'value', 'target-query': 't'}, 'k1');
+    const filter = make('agnes-filter', {param: 'accounts', scope: 'report', options: 'A,B'});
+    await settle();
+    await pick(filter, 'A');
+    kpi.applyRange({last_days: 7, report: true});
+    await settle();
+    const target = runs.filter(r => r.name === 't');
+    const value = runs.filter(r => r.name === 'v');
+    return {target: target.length ? target[target.length - 1].options : null, value: value[value.length - 1].options};
+  },
+
+  async reattached_panel_follows_the_report() {
+    entries = {s: {parameters: [LIST]}};
+    const kpi = make('agnes-kpi', {query: 's', value: 'value'}, 'k1');
+    const filter = make('agnes-filter', {param: 'accounts', scope: 'report', options: 'A,B'});
+    await settle();
+    await pick(filter, 'A');
+    kpi.isConnected = false;
+    kpi.disconnectedCallback();
+    await pick(filter, 'B');
+    kpi.isConnected = true;
+    kpi.connectedCallback();
+    await settle();
+    return {sent: last().options, shown: kpi.textContent};
+  },
+
+  async late_panel_declares_another_type() {
+    entries = {s: {parameters: [{name: 'cutoff', type: 'date', default: '2026-01-01'}]}, n: {parameters: [{name: 'cutoff', type: 'string', default: 'current'}]}};
+    make('agnes-kpi', {query: 's', value: 'value'}, 'k1');
+    const filter = make('agnes-filter', {param: 'cutoff', scope: 'report', options: '2026-11-30'});
+    await settle();
+    await pick(filter, '2026-11-30');
+    const before = runs.length;
+    const late = make('agnes-kpi', {query: 'n', value: 'value'}, 'k2');
+    await settle();
+    return {newRuns: runs.slice(before), late: late.textContent};
+  },
+
+  async all_needs_the_kpi_target_query() {
+    entries = {v: {parameters: [LIST]}, t: {parameters: [{name: 'accounts', type: 'string[]', default: ['A'], all: false}]}};
+    make('agnes-kpi', {query: 'v', value: 'value', 'target-query': 't'}, 'k1');
+    const filter = make('agnes-filter', {param: 'accounts', for: 'k1', options: 'A,B'});
+    await settle();
+    return {offered: optionTexts(filter)};
+  },
+
+  async one_data_listener_for_all_param_filters() {
+    entries = {s: {parameters: [LIST]}};
+    make('agnes-kpi', {query: 's', value: 'value'}, 'k1');
+    await settle();
+    const before = dataListeners.length;
+    const first = make('agnes-filter', {param: 'accounts', for: 'k1', options: 'A,B'});
+    await settle();
+    first.isConnected = false;
+    first.disconnectedCallback();
+    make('agnes-filter', {param: 'accounts', for: 'k1', options: 'A,B'});
+    make('agnes-filter', {param: 'accounts', for: 'k1', options: 'A,B', multiple: ''});
+    await settle();
+    return {added: dataListeners.length - before};
+  },
+
+  async filter_wakes_when_its_panel_mounts() {
+    entries = {s: {parameters: [LIST]}};
+    const filter = make('agnes-filter', {param: 'accounts', scope: 'report', options: 'A,B'});
+    await settle();
+    const early = filter.textContent;
+    make('agnes-kpi', {query: 's', value: 'value'}, 'k1');
+    await settle();
+    return {early, disabled: selectOf(filter).disabled, offered: optionTexts(filter)};
+  },
+
   async float_bytes() {
     DATA.forEach((c, i) => {
       entries['q' + i] = {parameters: [{name: 'f', type: 'float', default: 0.5}, {name: 'p', type: 'string[]', default: [], all: true}]};
@@ -1359,6 +1432,38 @@ def test_a_component_added_later_refuses_a_report_value_that_is_not_its_type():
     result = _filter("late_date_target")
     assert result["newRuns"] == []
     assert "This number does not support Accounts filtering" in result["late"]
+
+
+def test_a_kpi_target_keeps_the_period_its_value_query_does_not_take():
+    result = _filter("kpi_target_keeps_its_period")
+    assert result["target"] == {"params": {"from": {"days_ago": 7}, "to": {"days_ago": 1}}}
+    assert result["value"] == {"params": {"accounts": ["A"]}}
+
+
+def test_a_reattached_panel_follows_the_current_report_choice():
+    result = _filter("reattached_panel_follows_the_report")
+    assert result["sent"] == {"params": {"accounts": ["B"]}}
+    assert "Filtered by accounts: B" in result["shown"]
+
+
+def test_a_late_panel_refuses_a_report_value_declared_with_another_type():
+    result = _filter("late_panel_declares_another_type")
+    assert result["newRuns"] == []
+    assert "This number does not support Cutoff filtering" in result["late"]
+
+
+def test_all_is_offered_only_when_the_kpi_target_query_reads_all_too():
+    assert _filter("all_needs_the_kpi_target_query")["offered"] == ["Default", "A", "B"]
+
+
+def test_param_filters_share_one_data_subscription():
+    assert _filter("one_data_listener_for_all_param_filters")["added"] == 1
+
+
+def test_a_filter_enables_itself_when_its_first_panel_mounts():
+    result = _filter("filter_wakes_when_its_panel_mounts")
+    assert "No number on this page takes accounts" in result["early"]
+    assert result["disabled"] is False and result["offered"] == ["All", "A", "B"]
 
 
 def test_a_component_added_later_refuses_a_date_that_is_not_on_the_calendar():

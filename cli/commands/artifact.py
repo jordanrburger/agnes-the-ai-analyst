@@ -2086,9 +2086,7 @@ def _params_body(params: list[str]) -> dict[str, Any]:
         key, sep, raw = item.partition("=")
         if not sep or not key:
             raise typer.BadParameter(f"--param takes NAME=VALUE, got {item!r}")
-        if raw.startswith("list:"):
-            if raw != "list:":
-                raise typer.BadParameter(f"--param {key}=list: takes no value; repeat --param {key}=VALUE instead")
+        if raw == "list:":
             emptied.add(key)
             grouped.setdefault(key, [])
             continue

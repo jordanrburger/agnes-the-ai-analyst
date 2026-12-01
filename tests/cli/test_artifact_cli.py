@@ -1057,3 +1057,6 @@ def test_query_repeats_a_param_into_a_list_and_list_colon_sends_an_empty_one(run
     assert api.calls[-1][2]["json"] == {"params": {"accounts": []}}
     mixed = runner.invoke(app, ["artifact", "query", "p1", "q1", "--param", "a=list:", "--param", "a=x"])
     assert mixed.exit_code != 0 and "list:" in mixed.output
+    prefixed = runner.invoke(app, ["artifact", "query", "p1", "q1", "--param", "tag=list:active"])
+    assert prefixed.exit_code == 0, prefixed.output
+    assert api.calls[-1][2]["json"] == {"params": {"tag": "list:active"}}

@@ -44,6 +44,9 @@
   var expiryAt = 0;
   var reportRange = null;
   var reportParams = {};
+  var reportTypes = {};
+  var paramFilters = [];
+  var paramSubscribed = false;
 
   var STYLE = [
     "agnes-filter,agnes-time-filter{display:inline-block;margin:0 1rem 1rem 0;font-family:var(--agnes-font,var(--ds-font-body,inherit));color:var(--agnes-text,var(--ds-text,inherit))}",
@@ -414,9 +417,11 @@
     if (entry && Array.isArray(entry.parameters)) {
       var named = Object.keys(selection.filters);
       if (named.length) { return "This number does not support " + titleCase(named[0]) + " filtering"; }
+      var fromReport = selection.reportNames || {};
       for (var p = 0; p < chosen.length; p++) {
         var spec = declaredParam(entry, chosen[p]);
-        if (!spec || !fitsDeclaration(spec, params[chosen[p]])) {
+        var mismatched = spec && fromReport[chosen[p]] && reportTypes[chosen[p]] && String(spec.type) !== reportTypes[chosen[p]];
+        if (!spec || mismatched || !fitsDeclaration(spec, params[chosen[p]])) {
           return "This number does not support " + titleCase(chosen[p]) + " filtering";
         }
       }
@@ -649,15 +654,13 @@
       connectedCallback() {
         installStyle();
         if (registry.indexOf(this) < 0) { registry.push(this); }
-        if (!this._selection && (reportRange || Object.keys(reportParams).length)) {
-          var inherited = this.selection();
-          inherited.range = reportRange;
-          Object.keys(reportParams).forEach(function (key) {
-            inherited.params[key] = reportParams[key];
-            inherited.reportNames[key] = true;
-          });
-        }
+        syncReport(this);
         this.update();
+        wakeParamFilters(this);
+      }
+
+      queries() {
+        return queryNames(this).filter(Boolean);
       }
 
       disconnectedCallback() {
@@ -725,10 +728,10 @@
           }
           : null;
         var names = queryNames(this);
-        var requested = names.some(function (name) { return effective(name, raw) === raw; })
-          ? raw
-          : effective(names[0], raw);
-        var key = canonical(requested);
+        var requests = names.map(function (name) { return effective(name, raw); });
+        var requested = requests.some(function (request) { return request === raw; }) ? raw : requests[0];
+        var keys = requests.map(canonical);
+        var key = keys.some(Boolean) ? JSON.stringify(keys) : "";
         if (key !== (this._shownKey || "") && key !== this._waitingKey) {
           this._waitingKey = key;
           this._results = null;
@@ -749,7 +752,7 @@
           var names = queryNames(self);
           if (!available) { return names.map(function () { return normalise(null); }); }
           return Promise.all(names.map(function (name, i) {
-            return fetchQuery(name, requested).then(function (result) {
+            return fetchQuery(name, raw).then(function (result) {
               if (i === 0 || !result.notApplicable) { return result; }
               return fetchQuery(name, null).then(function (plain) {
                 return Object.assign({}, plain, { unaffected: true });
@@ -772,6 +775,46 @@
 
       redraw() {
         if (this._results) { draw(this, this._results); }
+      }
+    });
+  }
+
+  function syncReport(el) {
+    var names = Object.keys(reportParams);
+    if (!el._selection && !reportRange && !names.length) { return; }
+    var selection = el.selection();
+    if (!selection.range || selection.range.report) { selection.range = reportRange; }
+    Object.keys(selection.reportNames).forEach(function (key) {
+      if (!Object.prototype.hasOwnProperty.call(reportParams, key)) {
+        delete selection.params[key];
+        delete selection.reportNames[key];
+      }
+    });
+    names.forEach(function (key) {
+      if (!Object.prototype.hasOwnProperty.call(selection.params, key) || selection.reportNames[key]) {
+        selection.params[key] = JSON.parse(JSON.stringify(reportParams[key]));
+        selection.reportNames[key] = true;
+      }
+    });
+  }
+
+  function readsOf(target) {
+    return typeof target.queries === "function" ? target.queries() : [target.getAttribute("query")];
+  }
+
+  function targetSpecs(target, name) {
+    return readsOf(target).map(function (query) { return declaredParam(entryInfo(query), name); }).filter(Boolean);
+  }
+
+  function aimedAt(el, target) {
+    if (reportScope(el)) { return true; }
+    return csv(attr(el, "for")).some(function (id) { return document.getElementById(id) === target; });
+  }
+
+  function wakeParamFilters(component) {
+    paramFilters.slice().forEach(function (filter) {
+      if (filter.isConnected && aimedAt(filter, component) && targetSpecs(component, attr(filter, "param")).length) {
+        loadParam(filter);
       }
     });
   }
@@ -1137,7 +1180,7 @@
     var name = attr(el, "param");
     if (reportScope(el)) {
       return registry.filter(function (target) {
-        return typeof target.applyParam === "function" && !!declaredParam(entryInfo(target.getAttribute("query")), name);
+        return typeof target.applyParam === "function" && targetSpecs(target, name).length > 0;
       });
     }
     return csv(attr(el, "for")).map(function (id) { return document.getElementById(id); }).filter(function (target) {
@@ -1147,9 +1190,8 @@
 
   function paramShape(el) {
     var name = attr(el, "param");
-    var specs = paramTargets(el).map(function (target) {
-      return declaredParam(entryInfo(target.getAttribute("query")), name);
-    }).filter(Boolean);
+    var specs = [];
+    paramTargets(el).forEach(function (target) { specs = specs.concat(targetSpecs(target, name)); });
     if (!specs.length) {
       return { error: reportScope(el) ? "No number on this page takes " + name : "None of this filter's numbers take " + name };
     }
@@ -1205,13 +1247,14 @@
     }
     var longest = 0;
     paramTargets(el).forEach(function (target) {
-      var query = target.getAttribute("query");
       var base = target._selection || { filters: {}, range: null, params: {}, reportNames: {} };
       var params = Object.assign({}, paramsOf(base));
       params[name] = value;
-      var next = effective(query, { filters: base.filters, range: base.range, params: params, reportNames: base.reportNames || {} });
-      var options = next ? runOptions(query, next) : {};
-      if (options.params) { longest = Math.max(longest, pyJson(options.params).length); }
+      readsOf(target).forEach(function (query) {
+        var next = effective(query, { filters: base.filters, range: base.range, params: params, reportNames: base.reportNames || {} });
+        var options = next ? runOptions(query, next) : {};
+        if (options.params) { longest = Math.max(longest, pyJson(options.params).length); }
+      });
     });
     return longest > MAX_PARAMS_BYTES ? "This selection is too long to send. Pick fewer or shorter values." : "";
   }
@@ -1219,7 +1262,14 @@
   function emitParam(el, name, value) {
     var report = reportScope(el);
     if (report) {
-      if (value === undefined) { delete reportParams[name]; } else { reportParams[name] = value; }
+      var shape = el._param && el._param.shape;
+      if (value === undefined) {
+        delete reportParams[name];
+        delete reportTypes[name];
+      } else {
+        reportParams[name] = value;
+        reportTypes[name] = shape ? shape.type + (shape.list ? "[]" : "") : "";
+      }
     }
     paramTargets(el).forEach(function (target) { target.applyParam(name, value, report); });
   }
@@ -1502,18 +1552,27 @@
         problemBox(el, "Options unavailable");
         return;
       }
-      if (el._listening) {
-        loadParam(el);
-        return;
+      if (!el.isConnected) { return; }
+      if (paramFilters.indexOf(el) < 0) { paramFilters.push(el); }
+      if (!paramSubscribed) {
+        paramSubscribed = true;
+        var subscribing = true;
+        window.Agnes.onData(function () {
+          if (subscribing) { return; }
+          paramFilters.slice().forEach(function (filter) { if (filter.isConnected) { loadParam(filter); } });
+        });
+        subscribing = false;
       }
-      el._listening = true;
-      window.Agnes.onData(function () {
-        if (el.isConnected) { loadParam(el); }
-      });
+      loadParam(el);
     });
   }
 
   window.customElements.define("agnes-filter", class extends HTMLElement {
+    disconnectedCallback() {
+      var index = paramFilters.indexOf(this);
+      if (index >= 0) { paramFilters.splice(index, 1); }
+    }
+
     connectedCallback() {
       installStyle();
       if (this.hasAttribute("param")) {
