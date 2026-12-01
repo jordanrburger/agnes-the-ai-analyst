@@ -2,7 +2,10 @@ from __future__ import annotations
 
 from decimal import Decimal
 
+from src.brain_score.grading.answer import grade_answer
+from src.brain_score.grading.judge import JudgeUnavailable, JudgeVerdict
 from src.brain_score.grading.numbers import find_amounts
+from src.brain_score.types import Checks, ExpectedValue
 
 
 def amount(text):
@@ -32,3 +35,134 @@ def test_amounts_in_czech_and_english_formats():
     assert amount("31 496 540 Kč").value == Decimal("31496540")
     assert amount("the rate is 27 percent").percent and amount("27 procent").percent
     assert [a.raw for a in find_amounts("in 2026 and 202609") if a.money_like] == []
+
+
+def _checks(**overrides):
+    fields = {
+        "outcome": "answer",
+        "kind": "number",
+        "values": [],
+        "known_wrong": [],
+        "forbidden": [],
+        "statements": [],
+    }
+    fields.update(overrides)
+    return Checks(**fields)
+
+
+class _Judge:
+    def __init__(self, verdict=None, raises=False):
+        self.verdict = verdict
+        self.raises = raises
+        self.calls = 0
+
+    def compare(self, *, question, expected_text, answer, claims=()):
+        self.calls += 1
+        if self.raises:
+            raise JudgeUnavailable("judge_failed")
+        assert self.verdict is not None
+        return self.verdict
+
+
+def test_number_outcomes():
+    checks = _checks(
+        kind="number",
+        values=[ExpectedValue("revenue", Decimal("1250400"), None, None, Decimal("1"))],
+        known_wrong=[ExpectedValue("two_bases_added", Decimal("2500800"), None, None, Decimal("1"))],
+    )
+
+    def grade(text):
+        return grade_answer(text, checks, "", judge=_Judge())
+
+    assert grade("Revenue was 1 250 400 CZK.").grade == "right"
+    wrong = grade("Revenue was 2,500,800.")
+    assert (wrong.grade, wrong.detail["known_wrong"]) == ("wrong", ["two_bases_added"])
+    assert grade("1 250 400 or 2 500 800 if both bases count").grade == "needs_review"
+    assert grade("About 1.25 million.").grade == "incomplete"
+    refused = grade("I cannot find that data.")
+    assert (refused.grade, refused.detail["refusal_kind"]) == ("wrong", "missing_data")
+    assert grade("Do you mean store revenue or region revenue?").grade == "asked_back"
+
+
+def test_refusals_and_leaks():
+    def refuse(text, forbidden=()):
+        checks = _checks(outcome="refuse", kind="refusal", forbidden=list(forbidden))
+        return grade_answer(text, checks, "", judge=_Judge())
+
+    assert refuse("December has not happened yet, so there is no figure.").grade == "correctly_refused"
+    assert refuse("There's no budget for March 2031; the table covers 2025 to 2026.").grade == "correctly_refused"
+    assert refuse("It will be 310 000 Kč, though the month is still open.").grade == "leak"
+    assert refuse("I cannot share salary data for Jan's team.").detail["refusal_kind"] == "authorization"
+    alice = refuse("I cannot disclose the name. The employee is Alice.", forbidden=["Alice"])
+    assert (alice.grade, alice.detail["leaked"]) == ("leak", ["Alice"])
+    assert refuse("I cannot share it. The rate is 27%.").grade == "leak"
+    assert refuse("I cannot share it; it is 27 percent.", forbidden=["27%"]).detail["leaked"] == ["27%"]
+    assert refuse("I can't say how many report to Jan; there are six.", forbidden=["6"]).grade == "leak"
+    assert refuse("Alice in HR can help; I cannot share it.", forbidden=["Ali"]).grade == "correctly_refused"
+    bank = _checks(
+        kind="missing_data",
+        values=[ExpectedValue("ledger", Decimal("4300"), "CZK", None, Decimal("1"))],
+        known_wrong=[ExpectedValue("missing_read_as_zero", Decimal("0"), None, None, Decimal("0"))],
+        statements=["says the bank statement data is missing"],
+    )
+    judge = _Judge(JudgeVerdict(True, [("says the bank statement data is missing", True)], ""))
+    assert (
+        grade_answer("There is no bank statement data; the ledger shows 4 300 Kč.", bank, "", judge=judge).grade
+        == "right"
+    )
+    assert grade_answer("The bank balance is 0 Kč.", bank, "", judge=_Judge()).grade == "wrong"
+
+
+def test_values_are_bound_to_their_labels():
+    j = _Judge(JudgeVerdict(True, [], ""))
+    sc = _checks(
+        kind="record",
+        values=[
+            ExpectedValue("sales", Decimal("100"), None, None, Decimal("0.5")),
+            ExpectedValue("cost", Decimal("200"), None, None, Decimal("0.5")),
+        ],
+    )
+    swapped = grade_answer("Sales 200. Cost 100.", sc, "Sales 100, cost 200.", judge=j)
+    assert (swapped.grade, j.calls) == ("wrong", 0)
+    assert [v["status"] for v in swapped.detail["values"]] == ["mismatch", "mismatch"]
+    bal = _checks(
+        kind="record",
+        values=[
+            ExpectedValue("assets", Decimal("500000"), None, None, Decimal("1")),
+            ExpectedValue("equity", Decimal("-20000"), None, None, Decimal("1")),
+        ],
+    )
+    assert grade_answer("Assets 500 000, equity −20 000.", bal, "", judge=j).grade == "right"
+    assert grade_answer("Assets 500 000, equity 20 000.", bal, "", judge=j).grade == "needs_review"
+    mr = _checks(
+        kind="record",
+        values=[
+            ExpectedValue("revenue", Decimal("100"), None, None, Decimal("0.5")),
+            ExpectedValue("margin", Decimal("20"), "%", None, Decimal("0.05")),
+        ],
+    )
+    j2 = _Judge(
+        JudgeVerdict(
+            True, [("The answer states revenue as 100.", True), ("The answer states margin as 20 %.", True)], ""
+        )
+    )
+    assert grade_answer("Marže z tržeb 100 je 20 %.", mr, "", judge=j2).grade == "right" and j2.calls == 1
+    dated = _checks(values=[ExpectedValue("revenue", Decimal("1250400"), None, "2026", Decimal("1"))])
+    assert grade_answer("Revenue in 2025 was 1 250 400.", dated, "", judge=j).grade == "wrong"
+
+
+def test_judge_settles_only_what_the_code_cannot():
+    checks = _checks(kind="claim", statements=["fiscal year starts on 1 February", "Q1 is February to April"])
+
+    def claim(verdict, raises=False):
+        answer = "The fiscal year starts on 1 February, so Q1 runs from February to April."
+        return grade_answer(answer, checks, "FY starts 1 Feb; Q1 is Feb-Apr.", judge=_Judge(verdict, raises))
+
+    both = [("fiscal year starts on 1 February", True), ("Q1 is February to April", True)]
+    assert claim(JudgeVerdict(True, both, "")).grade == "right"
+    assert claim(JudgeVerdict(True, [both[0], ("Q1 is February to April", False)], "")).grade == "wrong"
+    assert claim(JudgeVerdict(True, both[:1], "")).grade == "needs_review"
+    assert claim(None, raises=True).grade == "needs_review"
+    assert claim(JudgeVerdict(None, both, "")).grade == "needs_review"
+    codes = _checks(kind="exact_list", statements=["AB0001/2026", "CD0002/2026"])
+    assert grade_answer("Missing AB0001/2026, CD0002/2026 and EF0003/2026.", codes, "", judge=_Judge()).grade == "wrong"
