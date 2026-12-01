@@ -7043,6 +7043,16 @@ FIELDS: dict[str, _Field] = {
         "instead of its owner's.",
         "control": "toggle",
     },
+    "features.data_app_screenshots": {
+        "label": "App screenshots",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "help": "After each new deployment reaches running, the server takes an app screenshot of the app's first "
+        "screen and shows it on the app's card, unless the author uploaded a cover. Off takes no new app "
+        "screenshots and cards show only author covers.",
+        "control": "toggle",
+    },
     "features.service_accounts_v2": {
         "label": "Service accounts for automations",
         "area": "access",

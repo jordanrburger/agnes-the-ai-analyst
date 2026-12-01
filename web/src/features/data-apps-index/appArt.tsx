@@ -161,6 +161,13 @@ export function AppArt({
   )
 }
 
+export function authorCoverUrl(app: {
+  cover_url?: string | null
+  cover_source?: 'author' | 'rendered' | null
+}): string | null {
+  return app.cover_source === 'rendered' ? null : (app.cover_url ?? null)
+}
+
 export function AppThumb({
   name,
   slug,
