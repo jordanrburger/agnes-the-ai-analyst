@@ -432,7 +432,10 @@ export const AssistantMessage = ({
         if (bubbleTarget(message.turnId, segment.text)) return segment.key
         continue
       }
-      if (card && index === cardSegment) continue
+      if (card && index === cardSegment) {
+        if (bubbleTarget(message.turnId, segment.text)) return 'card'
+        continue
+      }
       const targets = proseTargets(segment.text)
       for (let at = targets.length - 1; at >= 0; at -= 1) {
         if (targets[at]) return `${segment.key}:${at}`
@@ -522,6 +525,7 @@ export const AssistantMessage = ({
             citations={citations}
             anchor={message.id}
             tile={!viewed}
+            extra={menuBubble === 'card' ? answerItems : undefined}
             turnId={message.id.startsWith('local-') ? undefined : message.turnId}
           />
         </ViewHostProvider>

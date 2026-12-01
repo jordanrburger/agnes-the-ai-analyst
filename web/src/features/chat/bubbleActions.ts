@@ -39,6 +39,9 @@ export const COPY_ONLY_BUBBLES: BubbleActionsApi = {
   clearDown: () => undefined,
 }
 
+export const canReactTo = (api: BubbleActionsApi, target: BubbleTarget) =>
+  api.canReact && target.turnId !== ''
+
 export const reactionKey = (turnId: string, anchor: string) => `${turnId} ${anchor}`
 
 export const plainBubbleText = (text: string) => text.replace(/\s+/g, ' ').trim()
@@ -74,6 +77,11 @@ export const bubbleTarget = (
   shown: string = text,
 ): BubbleTarget | null => {
   const quote = quoteOf(text)
-  if (!turnId || !plainBubbleText(quote)) return null
-  return { turnId, anchor: bubbleAnchor(text), text: quote, copy: stripTrailerFences(shown).trim() }
+  if (!plainBubbleText(quote)) return null
+  return {
+    turnId: turnId ?? '',
+    anchor: bubbleAnchor(text),
+    text: quote,
+    copy: stripTrailerFences(shown).trim(),
+  }
 }

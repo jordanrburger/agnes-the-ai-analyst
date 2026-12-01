@@ -5,7 +5,12 @@ import { IconButton } from '../../patterns/IconButton'
 import { OverflowMenu, type OverflowMenuItem } from '../../patterns/OverflowMenu'
 import { copyText } from '../../patterns/useCopy'
 import { useNarrow } from '../../patterns/useNarrow'
-import { useBubbleActions, type BubbleActionsApi, type BubbleTarget } from './bubbleActions'
+import {
+  canReactTo,
+  useBubbleActions,
+  type BubbleActionsApi,
+  type BubbleTarget,
+} from './bubbleActions'
 import { plainAnswerText } from './plainCopy'
 
 const HOVER_REVEAL = ' tw:opacity-0 tw:group-hover:opacity-100 tw:group-focus-within:opacity-100'
@@ -85,7 +90,8 @@ export const ReactableBubble = ({
   const [menu, setMenu] = useState(false)
   const [picker, setPicker] = useState(false)
   if (!api || !target) return <>{children}</>
-  const chosen = api.reactionOf(target.turnId, target.anchor)
+  const reactable = canReactTo(api, target)
+  const chosen = reactable ? api.reactionOf(target.turnId, target.anchor) : null
   const pick = (emoji: string) => api.react(target, emoji === chosen ? null : emoji)
   const openMenu = (event: MouseEvent<HTMLDivElement>) => {
     if (window.getSelection()?.toString().trim()) return
@@ -94,7 +100,7 @@ export const ReactableBubble = ({
     setMenu(true)
   }
   const reveal = touch || menu || picker ? '' : HOVER_REVEAL
-  const reactions = api.canReact ? (
+  const reactions = reactable ? (
     <ReactionItems api={api} chosen={chosen} onPick={pick} />
   ) : undefined
   const copy: OverflowMenuItem = {
@@ -137,7 +143,7 @@ export const ReactableBubble = ({
       <div
         className={`tw:flex tw:shrink-0 tw:items-center tw:gap-0.5 tw:transition-opacity${reveal}`}
       >
-        {api.canReact && !touch && (
+        {reactable && !touch && (
           <OverflowMenu
             label="React"
             items={[]}
@@ -152,7 +158,7 @@ export const ReactableBubble = ({
             }
           />
         )}
-        {api.canReact && !touch && (
+        {reactable && !touch && (
           <IconButton
             label="Reply"
             variant="invisible"
@@ -173,7 +179,7 @@ export const ReactableBubble = ({
               <EllipsisIcon aria-hidden size={16} />
             </IconButton>
           }
-          items={[...(api.canReact ? [reply] : []), copy, ...answerItems]}
+          items={[...(reactable ? [reply] : []), copy, ...answerItems]}
         />
       </div>
     </div>

@@ -1,5 +1,5 @@
 import { useMemo, type MouseEvent } from 'react'
-import { AppLink, useLookNext } from '../../patterns'
+import { AppLink, useLookNext, type OverflowMenuItem } from '../../patterns'
 import { AnswerMarkdown } from './AnswerMarkdown'
 import type { BlockComponents } from './SealedBlock'
 import { AnswerBasedOn } from './AnswerBasedOn'
@@ -24,6 +24,7 @@ export const AnswerCardBody = ({
   tile = true,
   turnId,
   linkText = keep,
+  extra,
 }: {
   card: AnswerCardData
   text: string
@@ -34,11 +35,14 @@ export const AnswerCardBody = ({
   tile?: boolean
   turnId?: string
   linkText?: (text: string) => string
+  extra?: readonly OverflowMenuItem[]
 }) => {
   const next = useLookNext()
   const { markdown: linked, cited } = linkBulletSources(text, claims)
   const split = splitHeadline(linked, card.headline)
   const body = split ? split.rest : linked
+  const pieces = body ? answerPieces(body) : []
+  const lastProse = pieces.reduce((last, piece, at) => (piece.kind === 'view' ? last : at), -1)
   const components = useMemo<BlockComponents>(
     () => ({
       a: ({ href = '', children }) => {
@@ -67,7 +71,10 @@ export const AnswerCardBody = ({
   return (
     <div className="tw:flex tw:flex-col tw:gap-3" data-answer-text>
       {split && (
-        <ReactableBubble target={bubbleTarget(turnId, split.headline, linkText(split.headline))}>
+        <ReactableBubble
+          target={bubbleTarget(turnId, split.headline, linkText(split.headline))}
+          extra={lastProse < 0 ? extra : undefined}
+        >
           <TextBubble>
             <AnswerMarkdown
               text={linkText(split.headline)}
@@ -78,20 +85,23 @@ export const AnswerCardBody = ({
         </ReactableBubble>
       )}
       {tile && <AnswerCardTile card={card} />}
-      {body &&
-        answerPieces(body).map((piece, at) => {
-          const shown = linkText(piece.text)
-          const markdown = (
-            <AnswerMarkdown text={shown} streaming={false} rawSvg components={components} />
-          )
-          return piece.kind === 'view' ? (
-            <div key={at}>{markdown}</div>
-          ) : (
-            <ReactableBubble key={at} target={bubbleTarget(turnId, piece.text, shown)}>
-              <TextBubble>{markdown}</TextBubble>
-            </ReactableBubble>
-          )
-        })}
+      {pieces.map((piece, at) => {
+        const shown = linkText(piece.text)
+        const markdown = (
+          <AnswerMarkdown text={shown} streaming={false} rawSvg components={components} />
+        )
+        return piece.kind === 'view' ? (
+          <div key={at}>{markdown}</div>
+        ) : (
+          <ReactableBubble
+            key={at}
+            target={bubbleTarget(turnId, piece.text, shown)}
+            extra={at === lastProse ? extra : undefined}
+          >
+            <TextBubble>{markdown}</TextBubble>
+          </ReactableBubble>
+        )
+      })}
       {!next && <AnswerBasedOn card={card} chooser={chooser} />}
     </div>
   )
