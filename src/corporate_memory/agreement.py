@@ -300,7 +300,11 @@ def _apply(chosen: Version, proposals: list[dict], stored: int, note: str) -> tu
         proposal_id = str(other["id"])
         if proposal_id == applied:
             continue
-        reason = f"Another version was applied by agreement: {_people_word(len(chosen.people))} said it."
+        reason = (
+            f"The same version was applied by agreement from another report: {_people_word(len(chosen.people))} said it."
+            if proposal_id in chosen.worded_by
+            else f"Another version was applied by agreement: {_people_word(len(chosen.people))} said it."
+        )
         repo.set_payload_value(proposal_id, AGREEMENT_KEY, {"lost_to": applied, "note": reason})
         try:
             decide(
