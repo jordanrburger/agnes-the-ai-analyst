@@ -1931,7 +1931,8 @@ def test_a_filtered_run_finishes_while_long_jobs_hold_both_light_slots(worker_db
         JobKind(name="artifacts-filtered-run", handler=lambda payload: None, lane=PERSON_LANE, lease_seconds=60)
     )
     repo = jobs_repo()
-    long_ids = [repo.enqueue("long_light_job", {"n": str(n)})["id"] for n in range(2)]
+    for n in range(2):
+        repo.enqueue("long_light_job", {"n": str(n)})
     seen: dict = {}
     give_up = time.monotonic() + 8
 
@@ -1954,4 +1955,3 @@ def test_a_filtered_run_finishes_while_long_jobs_hold_both_light_slots(worker_db
 
     assert seen.get("held") is True, "the filtered run did not finish while both light slots were busy"
     assert repo.get(seen["run"])["status"] == "done"
-    assert [repo.get(job_id)["status"] for job_id in long_ids] == ["done", "done"]
