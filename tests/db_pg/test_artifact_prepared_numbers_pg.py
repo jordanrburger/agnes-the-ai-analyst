@@ -152,6 +152,7 @@ def test_a_write_from_an_older_consent_generation_is_fenced_out(client, stack, p
     first = _consent(stack)
     _open(client, stack)
     captured = prepared_numbers.capture(stack["live"], stack["artifact"], {"id": READER})
+    _restart(stack)
     second = _consent(stack)
     assert second["generation"] > first["generation"]
     assert prepared.get_result(stack["artifact"]["id"], READER) is None
@@ -325,6 +326,7 @@ def test_a_run_from_before_a_withdraw_and_reconsent_cannot_write(client, stack, 
     assert running.proceed() is True
 
     prepared_numbers.withdraw(stack["artifact"], READER, surface="test")
+    _restart(stack)
     again = _consent(stack)
 
     assert again["generation"] != first["generation"]
