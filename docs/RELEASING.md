@@ -1622,7 +1622,7 @@ Run the daily regression now (it applies the same hold and skip rules as the aut
 
 ```bash
 gh workflow run rc-regression-daily.yml --ref main
-gh variable set RC_DAILY_HOLD --body "$(date -u -d '+3 days' +%Y-%m-%dT%H:%M:%SZ)"
+gh variable set RC_DAILY_HOLD --body "$(python3 -c 'import datetime as d; print((d.datetime.now(d.timezone.utc) + d.timedelta(days=3)).strftime("%Y-%m-%dT%H:%M:%SZ"))')"
 gh run list --workflow rc-regression-daily.yml --status in_progress --json databaseId --jq '.[].databaseId' | xargs -r -n1 gh run cancel
 gh variable set RC_DAILY_HOLD --body none
 ```
