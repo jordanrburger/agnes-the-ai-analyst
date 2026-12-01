@@ -1751,15 +1751,7 @@ async def get_comment_attachment(
     )
 
 
-def upload_filename(request: Request, filename: str) -> str:
-    declared = (request.headers.get("content-type") or "").split(";", 1)[0].strip().lower()
-    if declared != _UPLOAD_CONTENT_TYPE:
-        raise _err(
-            415,
-            "unsupported_content_type",
-            f"the upload body must be sent as {_UPLOAD_CONTENT_TYPE}",
-            "the file's own type goes in the media_type query parameter",
-        )
+def upload_filename(filename: str) -> str:
     name = _clean(filename)
     if not name:
         raise _err(400, "missing_filename", "filename is required")
@@ -1775,6 +1767,15 @@ def refuse_closed_thread(repo: Any, row: dict) -> None:
         raise _marked_duplicate(int(original["number"]))
     if not _replies_open(row):
         raise _replies_closed()
+
+
+def _upload_target(repo: Any, issue_id: str, comment_id: str, user: Any) -> dict:
+    row = _owned_or_admin(repo, issue_id, user)
+    refuse_closed_thread(repo, row)
+    comment = repo.get_comment(comment_id)
+    if not comment or str(comment["issue_id"]) != str(row["id"]) or not _is_comment_author(comment, user):
+        raise _err(404, "comment_not_found", "No comment you can attach to.")
+    return row
 
 
 @router.post("/api/issues/{issue_id}/comments/{comment_id}/uploads", status_code=201)
@@ -1829,13 +1830,17 @@ async def post_comment_upload(
     ``409 replies_closed`` when the support tracker closed replies without naming a ticket,
     the same refusal ``add_comment`` gives.
     """
-    name = upload_filename(request, filename)
-    row = _owned_or_admin(repo, issue_id, user)
-    await run_in_threadpool(refuse_closed_thread, repo, row)
+    declared = (request.headers.get("content-type") or "").split(";", 1)[0].strip().lower()
+    if declared != _UPLOAD_CONTENT_TYPE:
+        raise _err(
+            415,
+            "unsupported_content_type",
+            f"the upload body must be sent as {_UPLOAD_CONTENT_TYPE}",
+            "the file's own type goes in the media_type query parameter",
+        )
+    name = upload_filename(filename)
+    row = await run_in_threadpool(_upload_target, repo, issue_id, comment_id, user)
     author_id, _ = _reporter(user)
-    comment = repo.get_comment(comment_id)
-    if not comment or str(comment["issue_id"]) != str(row["id"]) or not _is_comment_author(comment, user):
-        raise _err(404, "comment_not_found", "No comment you can attach to.")
     return await store_comment_upload(repo, request, background, row, comment_id, name, media_type, user_id=author_id)
 
 

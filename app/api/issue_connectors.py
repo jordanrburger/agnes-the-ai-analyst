@@ -130,14 +130,13 @@ async def _read_json_body(request: Request) -> JSONResponse | None:
 
 
 class _ConnectorRoute(APIRoute):
-    reads_json = True
-    invalid_message = "The request body is not valid."
-
     def get_route_handler(self) -> Any:
         handler = super().get_route_handler()
+        reads_json = self.body_field is not None
+        invalid_message = "The request body is not valid." if reads_json else "The request is not valid."
 
         async def answer(request: Request) -> Response:
-            if self.reads_json and request.method in ("POST", "PUT", "PATCH"):
+            if reads_json and request.method in ("POST", "PUT", "PATCH"):
                 refused = await _read_json_body(request)
                 if refused is not None:
                     return refused
@@ -147,17 +146,12 @@ class _ConnectorRoute(APIRoute):
             except RequestValidationError as exc:
                 keep = ("loc", "msg", "type")
                 errors = [{k: error[k] for k in keep if k in error} for error in exc.errors()]
-                detail = {"error": "invalid_payload", "message": self.invalid_message, "errors": errors}
+                detail = {"error": "invalid_payload", "message": invalid_message, "errors": errors}
                 return JSONResponse(status_code=400, content=jsonable_encoder({"detail": detail}))
             finally:
                 reset_capped_for_request(capped)
 
         return answer
-
-
-class _ConnectorFileRoute(_ConnectorRoute):
-    reads_json = False
-    invalid_message = "The request is not valid."
 
 
 connector_router = APIRouter(
@@ -173,21 +167,6 @@ _RAW_BODY = {
         "content": {"application/octet-stream": {"schema": {"type": "string", "format": "binary"}}},
     }
 }
-
-
-def _file_route(method: str, path: str, **options: Any) -> Any:
-    def register(endpoint: Any) -> Any:
-        connector_router.add_api_route(
-            path,
-            endpoint,
-            methods=[method],
-            route_class_override=_ConnectorFileRoute,
-            openapi_extra=_RAW_BODY,
-            **options,
-        )
-        return endpoint
-
-    return register
 
 
 _CAP = Field(default=None, ge=1, le=MAX_CAP_PER_MIN)
@@ -1016,10 +995,10 @@ class ConnectorUploadAdded(BaseModel):
     size_bytes: int
 
 
-def _own_comment(connector: dict[str, Any], comment_id: str, repo: Any) -> tuple[dict[str, Any], dict[str, Any]]:
+def _own_comment(connector: dict[str, Any], comment_id: str, repo: Any) -> dict[str, Any]:
     missing = connector_error(404, "comment_not_found", "No comment this connector added has that id.")
     issue_id = issue_connectors_repo().inbound_comment_issue(connector["id"], comment_id)
-    if issue_id is None or issue_connectors_repo().link_by_issue(connector["id"], issue_id) is None:
+    if issue_id is None:
         raise missing
     row, comment = repo.get(issue_id), repo.get_comment(comment_id)
     if row is None or comment is None:
@@ -1030,7 +1009,7 @@ def _own_comment(connector: dict[str, Any], comment_id: str, repo: Any) -> tuple
         )
     if comment.get("external_comment_id"):
         raise connector_error(409, "already_sent", "The comment has gone on to the support tracker without this file.")
-    return row, comment
+    return row
 
 
 def _octet_stream(request: Request) -> None:
@@ -1038,7 +1017,9 @@ def _octet_stream(request: Request) -> None:
         raise connector_error(415, "unsupported_media_type", "Send the file's bytes as application/octet-stream.")
 
 
-@_file_route("POST", "/comments/{comment_id}/uploads", status_code=201, response_model=ConnectorUploadAdded)
+@connector_router.post(
+    "/comments/{comment_id}/uploads", status_code=201, response_model=ConnectorUploadAdded, openapi_extra=_RAW_BODY
+)
 async def upload_connector_comment_file(
     comment_id: str,
     request: Request,
@@ -1059,26 +1040,26 @@ async def upload_connector_comment_file(
     from app.api.issues import refuse_closed_thread, store_comment_upload, upload_filename
 
     _octet_stream(request)
-    name = upload_filename(request, filename)
-    row, _comment = await run_in_threadpool(_own_comment, connector, comment_id, repo)
+    name = upload_filename(filename)
+    row = await run_in_threadpool(_own_comment, connector, comment_id, repo)
     try:
         await run_in_threadpool(refuse_closed_thread, repo, row)
-        upload = await store_comment_upload(
-            repo,
-            request,
-            background,
-            row,
-            comment_id,
-            name,
-            media_type,
-            user_id=connector["service_account_id"],
-            connector_id=connector["id"],
-        )
     except HTTPException as refused:
         if isinstance(refused.detail, dict) and refused.detail.get("error") == "marked_duplicate":
             refused.detail = {k: v for k, v in refused.detail.items() if k != "hint"}
             raise await _with_original(refused, connector["id"], row["id"], request) from None
         raise
+    upload = await store_comment_upload(
+        repo,
+        request,
+        background,
+        row,
+        comment_id,
+        name,
+        media_type,
+        user_id=connector["service_account_id"],
+        connector_id=connector["id"],
+    )
     return ConnectorUploadAdded(**upload)
 
 
@@ -1096,7 +1077,9 @@ def _screenshot_target(connector: dict[str, Any], report_id: str, repo: Any) -> 
     return row
 
 
-@_file_route("PUT", "/reports/{report_id}/screenshot", status_code=204, response_class=Response)
+@connector_router.put(
+    "/reports/{report_id}/screenshot", status_code=204, response_class=Response, openapi_extra=_RAW_BODY
+)
 async def put_connector_screenshot(
     report_id: str,
     request: Request,
