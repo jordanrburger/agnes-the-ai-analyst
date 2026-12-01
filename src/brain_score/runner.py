@@ -23,7 +23,13 @@ from src.brain_score.grading.answer import grade_answer
 from src.brain_score.grading.judge import Judge
 from src.brain_score.grading.path import classify_path
 from src.brain_score.grading.trace import build_trace, definition_keys, trace_summary
-from src.brain_score.run_trace import asked_back, current_definition_hashes, definition_name, final_answer
+from src.brain_score.run_trace import (
+    answer_prose,
+    asked_back,
+    current_definition_hashes,
+    definition_name,
+    final_answer,
+)
 from src.brain_score.score import attempt_points
 from src.brain_score.types import Checks, PathGrade, ToolResult
 from src.observability import llm_context
@@ -386,7 +392,7 @@ def _record(ctx: _Run, slot: dict, persona: dict, outcome: AttemptOutcome) -> No
         diagnosis = _diagnosis(ctx, slot, graded, outcome, persona, expectation, question)
     except Exception:
         logger.exception("brain score: grading attempt %s failed", slot["id"])
-        graded = _Graded("error", "error", None, {}, None, build_trace(outcome.messages), outcome.answer)
+        graded = _Graded("error", "error", None, {}, None, build_trace(outcome.messages), answer_prose(outcome.answer))
         outcome = AttemptOutcome(
             outcome.chat_id, outcome.answer, outcome.messages, False, ATTEMPT_FAILED, outcome.cost_usd
         )
