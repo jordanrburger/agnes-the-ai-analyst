@@ -1337,8 +1337,10 @@ there ([Configuration](CONFIGURATION.md)). For more than a million chunks:
    upgrade skips it on a large table and logs the `CREATE INDEX CONCURRENTLY`
    statement. Without it the job keeps walking the whole table after the switch.
 3. Plan the disk: a vector goes beside the old one where a chunk already has one,
-   about 4 KB per chunk for 1024 dimensions, about twice that with the
-   `search_index_mirror` switch on. Old vectors are not removed after the switch.
+   about 4 KB per chunk for 1024 dimensions. Old vectors are not removed after
+   the switch. Keep the `search_index_mirror` switch off while an instance moves
+   this way: the search index does not yet copy these vectors correctly. Nothing
+   reads Collections from that index.
 4. Set the endpoint. Progress is the table `embedding_fill` (`after_id` is the
    position, `found` the chunks embedded in this pass); `done` means a full pass
    found nothing left.
