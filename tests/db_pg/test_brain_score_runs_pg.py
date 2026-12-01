@@ -173,3 +173,19 @@ def test_runs_show_exits_by_the_run(scored_set, cli_client_both, monkeypatch):
     assert result.exit_code == 2
     assert "stopped_budget" in result.output
     assert "source: server" in result.output
+
+
+def test_transport_failure_exits_two(scored_set, cli_client_both, monkeypatch):
+    import cli.commands.brain_score as bs
+    from cli.client import AgnesTransportError
+
+    def broken(*args, **kwargs):
+        raise AgnesTransportError("network down")
+
+    monkeypatch.setattr(bs, "api_get", broken)
+    result = cli_client_both["invoke"](["brain-score", "runs", "show", "bsr_x"])
+    assert result.exit_code == 2
+    monkeypatch.setattr(bs, "_POLL_SECONDS", 0)
+    with pytest.raises(bs.typer.Exit) as stopped:
+        bs._wait("bsr_x")
+    assert stopped.value.exit_code == 2

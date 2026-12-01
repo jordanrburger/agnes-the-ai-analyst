@@ -11,7 +11,7 @@ import httpx
 import typer
 
 from cli.api_paths import encode_segment
-from cli.client import api_delete, api_get, api_patch, api_post, error_detail, error_detail_object
+from cli.client import AgnesTransportError, api_delete, api_get, api_patch, api_post, error_detail, error_detail_object
 from cli.commands.admin_artifacts import resolve_user_id
 from cli.lib.numbers import FiniteFloat
 from cli.lib.user_input import read_user_text_or_stdin
@@ -509,8 +509,8 @@ def _refusals_exit_two(func):
             raise
         except typer.Exit as stop:
             raise typer.Exit(2 if stop.exit_code == 1 else stop.exit_code) from None
-        except httpx.HTTPError as err:
-            typer.echo(f"Failed: {_plain(err)}", err=True)
+        except (AgnesTransportError, httpx.HTTPError) as err:
+            typer.echo(f"Failed: {_plain(getattr(err, 'user_message', None) or err)}", err=True)
             raise typer.Exit(2) from None
 
     return wrapper
@@ -609,7 +609,7 @@ def _wait(run_id: str) -> dict:
         try:
             detail = _get_run(run_id)
             failures = 0
-        except (typer.Exit, httpx.HTTPError):
+        except (typer.Exit, AgnesTransportError, httpx.HTTPError):
             failures += 1
             if failures >= _POLL_RETRIES:
                 typer.echo(f"The run goes on: agnes brain-score runs show {_plain(run_id)}", err=True)
