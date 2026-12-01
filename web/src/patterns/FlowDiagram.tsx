@@ -741,6 +741,7 @@ function LinkEdge(props: EdgeProps<Edge<LinkData, 'link'>>) {
         <EdgeLabelRenderer>
           <div
             className="flow-diagram__edge-label"
+            role="note"
             aria-label={data?.name ?? (typeof label === 'string' ? label : undefined)}
             title={data?.title}
             style={{ transform: `translate(-50%, -50%) translate(${at.x}px, ${at.y}px)` }}
@@ -1048,6 +1049,7 @@ function toFlow(
     source: edge.from,
     target: edge.to,
     label: edge.label,
+    ariaLabel: `From ${specs.get(edge.from)?.title ?? edge.from} to ${specs.get(edge.to)?.title ?? edge.to}`,
     focusable: false,
     selectable: false,
     deletable: false,
@@ -1537,7 +1539,9 @@ function Canvas({
               coveredRight={coveredRight}
               onRoom={compact && !floating ? onCardRoom : undefined}
               still={floating}
-              align={floating ? cardAlign(layout, selectedId, width) : 'center'}
+              align={
+                floating ? cardAlign(layout, selectedId, width) : layout.lanes ? 'start' : 'center'
+              }
             />
           ) : null}
         </ReactFlow>
@@ -1588,6 +1592,7 @@ const REVEAL_GAP = 24
 const CONTROLS_ROOM = 40
 const CARD_OFFSET = 10
 const CARD_WIDTH = 440
+const CARD_MIN = 240
 const CARD_EDGE = 16
 const PINNED_PAD = 20
 const OPEN_LAYER =
@@ -1743,8 +1748,14 @@ function SelectedCardView({
     const reveal = () => {
       const host = el.closest('.react-flow')
       if (done || !host) return
-      const box = el.getBoundingClientRect()
       const area = host.getBoundingClientRect()
+      const labels = host.querySelector('.flow-diagram__lane-label')?.getBoundingClientRect()
+      const fit = Math.max(
+        CARD_MIN,
+        Math.floor(area.width - coveredRight - (labels?.width ?? 0) - 2 * REVEAL_GAP),
+      )
+      el.style.maxWidth = fit < CARD_WIDTH ? `${fit}px` : ''
+      const box = el.getBoundingClientRect()
       if (box.width === 0 && box.height === 0) return
       done = true
       const spare = area.width - coveredRight - box.width

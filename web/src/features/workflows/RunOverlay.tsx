@@ -93,19 +93,42 @@ export function overlayStatuses(
     const status = statuses[id]
     return status !== undefined && !status.skipped
   }
+  const flow = model.edges.filter((edge) => !edge.reference)
+  const kids = new Map<string, string[]>()
+  for (const node of model.nodes)
+    if (node.parent !== undefined)
+      kids.set(node.parent, [...(kids.get(node.parent) ?? []), node.id])
+  const within = (
+    id: string,
+    test: (id: string) => boolean,
+    seen: Set<string> = new Set(),
+  ): boolean => {
+    if (seen.has(id)) return false
+    seen.add(id)
+    return test(id) || (kids.get(id) ?? []).some((kid) => within(kid, test, seen))
+  }
+  const reached = (id: string) => within(id, ran)
+  const done = (id: string) => within(id, (at) => statuses[at]?.finished === true)
+  const later = (id: string): boolean => {
+    const seen = new Set<string>([id])
+    const queue = flow.filter((edge) => edge.from === id).map((edge) => edge.to)
+    while (queue.length > 0) {
+      const at = queue.shift() as string
+      if (seen.has(at)) continue
+      seen.add(at)
+      if (reached(at)) return true
+      queue.push(...flow.filter((edge) => edge.from === at).map((edge) => edge.to))
+    }
+    return false
+  }
   const shapes = new Map(model.nodes.map((node) => [node.id, node.shape]))
   for (const node of model.nodes) {
     if (!isJoin(node) || statuses[node.id]) continue
-    const flow = model.edges.filter((edge) => !edge.reference)
-    const passed = flow
-      .filter((edge) => edge.from === node.id)
-      .some(
-        (edge) =>
-          ran(edge.to) ||
-          (shapes.get(edge.to) === 'end' &&
-            flow.some((into) => into.to === node.id && statuses[into.from]?.finished === true)),
-      )
-    if (passed) statuses[node.id] = { tone: 'ready', label: DONE_WORD, finished: true }
+    const outs = flow.filter((edge) => edge.from === node.id)
+    const fed = flow.some((edge) => edge.to === node.id && done(edge.from))
+    const last = outs.every((edge) => shapes.get(edge.to) === 'end')
+    if (later(node.id) || (fed && (finished || last)))
+      statuses[node.id] = { tone: 'ready', label: DONE_WORD, finished: true }
   }
   return statuses
 }

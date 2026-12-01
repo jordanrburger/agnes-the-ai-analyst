@@ -52,7 +52,7 @@ import { DesignStepCard } from './DesignStepCard'
 import { CardSave } from '../StepSettingsTab'
 import { headingOf } from './StepFields'
 import { LaneSwitch } from '../LaneSwitch'
-import { runLanes, useLaneMode, viewerOf } from '../runLanes'
+import { AGENT_NAMES_KEY, agentNames, runLanes, useLaneMode, viewerOf } from '../runLanes'
 import { AGENT_ANSWERS_KEY, agentAnswerCosts } from './stepBudget'
 import { useStructure } from './StructureSection'
 import { useDesignerBridge, type DesignerBridge } from './useDesignerBridge'
@@ -586,6 +586,13 @@ export function useDiagramEditor({
             : null
 
   const titles = editor.titles
+  const namedAgents = useQuery({
+    queryKey: AGENT_NAMES_KEY,
+    queryFn: () => agentNames(api),
+    enabled: !instance,
+    staleTime: 60_000,
+    retry: false,
+  }).data
   const laned = useMemo(
     () =>
       model && definition && !instance
@@ -595,9 +602,10 @@ export function useDiagramEditor({
             definition,
             viewer: viewerOf(),
             design: true,
+            agentNames: namedAgents,
           })
         : null,
-    [model, definition, instance, laneMode, beside],
+    [model, definition, instance, laneMode, beside, namedAgents],
   )
   const whoLanes = useMemo(() => {
     if (!model || !definition || instance) return null
@@ -610,10 +618,11 @@ export function useDiagramEditor({
             definition,
             viewer: viewerOf(),
             design: true,
+            agentNames: namedAgents,
           })
     const byId = new Map(who.lanes.map((lane) => [lane.id, lane]))
     return new Map(who.nodes.map((node) => [node.id, node.lane ? byId.get(node.lane) : undefined]))
-  }, [model, definition, instance, laneMode, laned])
+  }, [model, definition, instance, laneMode, laned, namedAgents])
   const panelMin = useRef(0)
   if (overlaid) panelMin.current = Math.max(PANEL_CANVAS_MIN, viewport - PANEL_CANVAS_CHROME)
   const canvasMin = panelMin.current > 0 ? Math.max(CANVAS_MIN, panelMin.current) : 0

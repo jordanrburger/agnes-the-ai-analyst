@@ -153,6 +153,11 @@ const LANE_PAD = 14
 const LANE_GAP = 44
 const LANE_TURN = 12
 export const COMPACT_CARD: readonly [number, number] = [84, 40]
+export const COMPACT_CARD_MAX = 160
+const CHIP_CHROME = 34
+const CHIP_CHAR = 6.3
+const CHIP_WRAP = 1.2
+const CHIP_STEP = 4
 export const COMPACT_DOT = 24
 const COMPACT_GROUP_MIN = 200
 const COMPACT_LANE = { label: 160, pad: 7, gap: 14 } as const
@@ -189,13 +194,22 @@ export function cardHeight(spec: Pick<FlowNodeSpec, 'kindLabel' | 'detail' | 'no
   return frame + t.titleLine * t.titleLines + kind + detail + note
 }
 
+export function chipWidth(title: string | undefined): number {
+  const line = ((title ?? '').trim().length * CHIP_CHAR * CHIP_WRAP) / 2
+  const wanted = Math.ceil((line + CHIP_CHROME) / CHIP_STEP) * CHIP_STEP
+  return Math.min(COMPACT_CARD_MAX, Math.max(COMPACT_CARD[0], wanted))
+}
+
 export function nodeSize(
-  spec: Pick<FlowNodeSpec, 'shape' | 'kindLabel' | 'detail' | 'note'> & { tone?: FlowTone },
+  spec: Pick<FlowNodeSpec, 'shape' | 'kindLabel' | 'detail' | 'note'> & {
+    tone?: FlowTone
+    title?: string
+  },
   narrow: boolean,
   compact = false,
 ): [number, number] {
   if (compact && spec.shape !== 'slot' && spec.shape !== 'group')
-    return isDot(spec) ? [COMPACT_DOT, COMPACT_DOT] : [COMPACT_CARD[0], COMPACT_CARD[1]]
+    return isDot(spec) ? [COMPACT_DOT, COMPACT_DOT] : [chipWidth(spec.title), COMPACT_CARD[1]]
   switch (spec.shape) {
     case 'pill':
       return [narrow ? 150 : 176, 38]
@@ -377,12 +391,80 @@ export function readElkResult(
   })
   return {
     nodes: placed,
-    edges: routed,
+    edges: spreadLabels(routed, placed),
     width: result.width ?? 0,
     height: result.height ?? 0,
     vertical,
     wrapped,
   }
+}
+
+interface LabelBox {
+  left: number
+  top: number
+  right: number
+  bottom: number
+}
+
+const LABEL_GAP = 2
+const HEADER_BAND = 30
+const LABEL_STOPS = [0.5, 0.3, 0.7, 0.15, 0.85] as const
+
+function labelBox(at: Point, text: string): LabelBox {
+  const [width, height] = labelSize(text)
+  return {
+    left: at.x - width / 2 - LABEL_GAP,
+    right: at.x + width / 2 + LABEL_GAP,
+    top: at.y - height / 2 - LABEL_GAP,
+    bottom: at.y + height / 2 + LABEL_GAP,
+  }
+}
+
+const clashes = (a: LabelBox, b: LabelBox): boolean =>
+  a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
+
+export function spreadLabels(
+  edges: readonly PlacedEdge[],
+  nodes: readonly PlacedNode[],
+): PlacedEdge[] {
+  const headers: LabelBox[] = absolutize(nodes)
+    .filter((node) => node.group)
+    .map((node) => ({
+      left: node.x,
+      right: node.x + node.width,
+      top: node.y,
+      bottom: node.y + HEADER_BAND,
+    }))
+  const taken: LabelBox[] = []
+  const free = (box: LabelBox) => !taken.some((other) => clashes(box, other))
+  return edges.map((edge) => {
+    if (!edge.label || !edge.labelAt || edge.points.length < 2) return edge
+    const text = edge.label
+    const fits = (at: Point) => {
+      const box = labelBox(at, text)
+      return free(box) && !headers.some((header) => clashes(box, header))
+    }
+    let at = edge.labelAt
+    if (!fits(at)) {
+      const segments: Segment[] = []
+      for (let i = 1; i < edge.points.length; i++) {
+        const a = edge.points[i - 1] as Point
+        const b = edge.points[i] as Point
+        segments.push({ a, b, length: Math.abs(b.x - a.x) + Math.abs(b.y - a.y) })
+      }
+      const spots = [...segments]
+        .sort((one, two) => two.length - one.length)
+        .flatMap((segment) =>
+          LABEL_STOPS.map((stop) => ({
+            x: segment.a.x + (segment.b.x - segment.a.x) * stop,
+            y: segment.a.y + (segment.b.y - segment.a.y) * stop,
+          })),
+        )
+      at = spots.find(fits) ?? spots.find((spot) => free(labelBox(spot, text))) ?? edge.labelAt
+    }
+    taken.push(labelBox(at, text))
+    return at === edge.labelAt ? edge : { ...edge, labelAt: at }
+  })
 }
 
 let elk: Promise<ElkApi> | undefined
@@ -806,7 +888,7 @@ export function layoutKey(nodes: readonly FlowNodeSpec[], edges: readonly FlowEd
     nodes
       .map(
         (n) =>
-          `${n.id}|${n.shape}|${n.glyph}|${n.parent ?? ''}|${n.branches ? 1 : 0}|${n.scope ?? ''}|${n.unit ?? ''}|${nodeSize(n, false)[1]}`,
+          `${n.id}|${n.shape}|${n.glyph}|${n.parent ?? ''}|${n.branches ? 1 : 0}|${n.scope ?? ''}|${n.unit ?? ''}|${nodeSize(n, false)[1]}|${chipWidth(n.title)}`,
       )
       .join(';'),
     edges.map((e) => `${e.from}>${e.to}|${e.label ?? ''}`).join(';'),

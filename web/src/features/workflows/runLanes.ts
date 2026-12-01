@@ -1,4 +1,6 @@
 import { useCallback, useState } from 'react'
+import type { ApiClient } from '../../api/client'
+import { unwrap } from '../../api/errors'
 import { readBootstrap } from '../../bootstrap'
 import type { FlowEdgeSpec, FlowLane, FlowNodeSpec } from '../../patterns/flowLayout'
 import { agentColorFor } from '../../patterns/identityColors'
@@ -48,6 +50,22 @@ export function useLaneMode(): [LaneMode, (mode: LaneMode) => void] {
   return [mode, pick]
 }
 
+export const AGENT_NAMES_KEY = ['workflows', 'editor', 'agent-names'] as const
+
+export async function agentNames(api: ApiClient): Promise<Map<string, string>> {
+  const body: unknown = await unwrap(
+    api.GET('/api/v1/agents', { params: { query: { runnable: true, view: 'picker' } } }),
+  )
+  const rows = (isObj(body) && Array.isArray(body.data) ? body.data : []).filter(isObj)
+  return new Map(
+    rows.flatMap((row) => {
+      const slug = str(row.slug)
+      const name = str(row.name)
+      return slug && name ? [[slug, name] as const] : []
+    }),
+  )
+}
+
 export interface RunLanes {
   rows: boolean
   lanes: FlowLane[]
@@ -85,6 +103,7 @@ export function runLanes(input: {
   viewer?: { name?: string | null; email?: string | null }
   design?: boolean
   loops?: LoopDrawing
+  agentNames?: ReadonlyMap<string, string>
 }): RunLanes {
   const { mode, model, definition, steps = [], agentRuns, starter, viewer, design = false } = input
   const mine = new Set(
@@ -120,7 +139,7 @@ export function runLanes(input: {
     return {
       rows: true,
       lanes: [...WORKFLOW_LANES],
-      nodes: following(nodes, flat.edges, follows, () => 'actions'),
+      nodes: following(nodes, flat.edges, follows, () => 'actions', flat.nodes[0]?.id),
       edges: flat.edges,
       origins: flat.origins,
     }
@@ -152,9 +171,13 @@ export function runLanes(input: {
     if (kind === 'agent') {
       const step = lastStep(key)
       const ref = step ? agentRuns?.[step.id] : undefined
-      const name = ref?.agent_name ?? ref?.agent_slug ?? resolve(definition, body.agent)
+      const slug = resolve(definition, body.agent)
+      const name =
+        ref?.agent_name ??
+        (ref?.agent_slug ? (input.agentNames?.get(ref.agent_slug) ?? ref.agent_slug) : undefined) ??
+        (slug ? (input.agentNames?.get(slug) ?? slug) : '')
       if (!name) return place(AGNES)
-      const avatar = ref?.agent_slug ?? ref?.agent_id ?? name
+      const avatar = ref?.agent_slug ?? ref?.agent_id ?? (slug || name)
       return place({
         id: `agent:${name.toLowerCase()}`,
         label: clip(name, NAME_MAX),
@@ -190,7 +213,7 @@ export function runLanes(input: {
     return place(AGNES)
   }
   const nodes = flat.nodes.map((node, index) => ({ ...node, lane: laneFor(node, index) }))
-  const placed = following(nodes, flat.edges, follows, () => place(AGNES))
+  const placed = following(nodes, flat.edges, follows, () => place(AGNES), flat.nodes[0]?.id)
   return {
     rows: true,
     lanes: [...lanes.values()],
@@ -208,11 +231,21 @@ function following(
   edges: readonly FlowEdgeSpec[],
   follows: (node: FlowNodeSpec) => boolean,
   fallback: () => string,
+  start?: string,
 ): FlowNodeSpec[] {
   const byId = new Map(nodes.map((node) => [node.id, node]))
   const before = new Map<string, string>()
+  const opens = new Map<string, string>()
   for (const edge of edges) {
-    if (!edge.reference && !before.has(edge.to)) before.set(edge.to, edge.from)
+    if (edge.reference) continue
+    if (!before.has(edge.to)) before.set(edge.to, edge.from)
+    if (!opens.has(edge.from)) opens.set(edge.from, edge.to)
+  }
+  const anchorOf = (node: FlowNodeSpec): string | undefined => {
+    if (joinsDecision(node)) return node.unit
+    const prior = before.get(node.id)
+    if (prior !== start || node.shape !== 'pill') return prior
+    return opens.get(node.id) ?? prior
   }
   const found = new Map<string, string>()
   const laneOf = (id: string, seen: ReadonlySet<string>): string | undefined => {
@@ -222,7 +255,7 @@ function following(
     const known = found.get(id)
     if (known !== undefined) return known
     if (seen.has(id)) return undefined
-    const anchor = joinsDecision(node) ? node.unit : before.get(id)
+    const anchor = anchorOf(node)
     const lane = anchor ? laneOf(anchor, new Set(seen).add(id)) : undefined
     if (lane) found.set(id, lane)
     return lane
