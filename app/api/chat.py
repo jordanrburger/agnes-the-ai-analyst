@@ -454,6 +454,13 @@ def _hidden_agent_threads() -> tuple[str, ...]:
     return ("main", "topic") if conversations_enabled() else ("topic",)
 
 
+def _home_agent_id(user: dict) -> str | None:
+    from src.chief_of_staff.provisioning import enabled
+    from src.personal_agent.conversation import home_agent_id
+
+    return home_agent_id(str(user["id"])) if enabled() else None
+
+
 def _get_repo(request: Request) -> ChatRepository:
     return request.app.state.chat_repo
 
@@ -462,11 +469,10 @@ def _default_agent_id(owner_user_id: str) -> str:
     """Resolve the caller's default agent id, attributing every web session
     to it (behavior otherwise unchanged — same profile, same rails).
 
-    ``get_or_create_default`` is SELECT-then-INSERT with no transaction
-    spanning both statements, so two concurrent first-touch requests for the
-    same user can both miss the SELECT and race the INSERT; the loser hits
-    the unique constraint on the default-agent row. Retry once — the winner's
-    row now exists, so the retried SELECT finds it.
+    Seeding a default takes an advisory lock, but nothing in the database
+    enforces one default per person; what can still fire on a first-touch
+    race is the slug constraint (``uq_agents_owner_slug``). Retry once — the
+    winner's row now exists, so the retried SELECT finds it.
     """
     try:
         return agents_repo().get_or_create_default(owner_user_id)["id"]
@@ -814,7 +820,10 @@ def _conversation_agent(agent_ref: str, user: dict) -> dict:
     _reject_restricted_principal(user, "open an agent conversation")
     row = agents_repo().get_by_id(_resolve_agent_id(agent_ref, user)) or {}
     if row.get("is_default"):
-        raise HTTPException(status_code=400, detail={"error": "default_agent_has_chats", "hint": agent_ref})
+        from src.chief_of_staff.provisioning import is_chief_of_staff
+
+        if not is_chief_of_staff(row):
+            raise HTTPException(status_code=400, detail={"error": "default_agent_has_chats", "hint": agent_ref})
     return row
 
 
@@ -1929,7 +1938,10 @@ def list_sessions(
     if not paged:
         sessions = _without_private_under_view_as(
             _without_hidden_agents(
-                user["id"], repo.list_sessions(user["email"], hide_agent_threads=_hidden_agent_threads())
+                user["id"],
+                repo.list_sessions(
+                    user["email"], hide_agent_threads=_hidden_agent_threads(), keep_main_of=_home_agent_id(user)
+                ),
             ),
             user,
         )
@@ -1976,6 +1988,7 @@ def list_sessions(
         after=after,
         limit=size + 1,
         hide_agent_threads=_hidden_agent_threads(),
+        keep_main_of=_home_agent_id(user),
     )
     more = len(rows) > size
     window = rows[:size]

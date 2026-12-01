@@ -14610,9 +14610,9 @@ def register_foundation_tools(
     async def agent_ask(prompt: str, slug: str = "", timeout_s: int = 120) -> dict:
         """One-shot synchronous request/response over one of your agents.
 
-        Leave ``slug`` empty to ask your Chief of Staff, the personal agent
-        bound to you (when the instance has the ``chief_of_staff`` switch on):
-        it answers with your own context, connections and memory.
+        Leave ``slug`` empty to ask your default agent, which is your Chief of
+        Staff when the instance has the ``chief_of_staff`` switch on: it
+        answers with your own context, connections and memory.
 
         Sync-only: this tool never sets ``background: true`` and does not
         poll ``GET /api/v1/jobs/{id}`` for you. If the run outlasts
@@ -14656,7 +14656,8 @@ def register_foundation_tools(
         Args:
             prompt:    The input to send to the agent.
             slug:      Agent slug (from ``agent_list``); empty asks your
-                       Chief of Staff (``GET /api/v1/me/chief-of-staff``).
+                       default agent, your Chief of Staff when that switch is on
+                       (``GET /api/v1/me/chief-of-staff``).
             timeout_s: Max seconds to wait for a synchronous answer
                        (default 120, clamped to [1, 600] server-side).
 
@@ -14671,8 +14672,16 @@ def register_foundation_tools(
         async with _self_call_client() as c:
             if not slug.strip():
                 own = await c.get(f"{base_url}/api/v1/me/chief-of-staff", headers=headers_fn(), timeout=30)
-                _raise_for_status_with_detail(own)
-                mine = own.json()
+                if own.status_code in (404, 409):
+                    listed = await c.get(f"{base_url}/api/v1/agents", headers=headers_fn(), timeout=30)
+                    _raise_for_status_with_detail(listed)
+                    rows = [row for row in listed.json().get("data") or [] if row.get("is_default")]
+                    if not rows:
+                        _raise_for_status_with_detail(own)
+                    mine = rows[0]
+                else:
+                    _raise_for_status_with_detail(own)
+                    mine = own.json()
                 slug = str(mine.get("slug") or mine["id"])
             r = await c.post(
                 f"{base_url}/api/v1/agents/{_path_segment(slug)}/responses",

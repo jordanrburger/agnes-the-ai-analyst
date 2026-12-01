@@ -443,7 +443,7 @@ export function useAgentBuilderShell(
         ...(agent.status === 'ready' && !isSharedOrWaiting(row ?? undefined)
           ? [{ label: 'Revert to draft', onSelect: builder.toggleStatus }]
           : []),
-        ...(!agent.is_default
+        ...(!agent.is_default && !row?.personal_agent
           ? [{ label: 'Delete', danger: true, onSelect: () => setDeleting(true) }]
           : []),
       ]
