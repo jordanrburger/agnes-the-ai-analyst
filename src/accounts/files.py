@@ -48,43 +48,45 @@ def _move(source: Path, target: Path, *, moved_before: bool = False) -> str:
     return "moved"
 
 
-def move_email_paths(old_email: str, new_email: str, *, moved_before: Collection[str] = ()) -> dict[str, str]:
+def _email_pairs(old_email: str, new_email: str) -> tuple[Path, tuple[tuple[Path, Path], ...]]:
     from app.chat.workdir import _safe_email_dir
     from app.utils import get_data_dir, local_md_filename, uploaded_local_md_dir
 
     root = get_data_dir()
     users = root / "users"
     local_md = uploaded_local_md_dir()
-    pairs = (
+    return root, (
         (users / _safe_email_dir(old_email), users / _safe_email_dir(new_email)),
         (local_md / local_md_filename(old_email), local_md / local_md_filename(new_email)),
     )
+
+
+def move_email_paths(
+    old_email: str, new_email: str, *, moved_before: Collection[str] = (), skip: Collection[str] = ()
+) -> dict[str, str]:
+    root, pairs = _email_pairs(old_email, new_email)
     return {
         _label(source, root): _move(source, target, moved_before=_label(source, root) in moved_before)
         for source, target in pairs
+        if _label(source, root) not in skip
     }
 
 
-def plan_email_paths(old_email: str, new_email: str) -> dict[str, str]:
-    from app.chat.workdir import _safe_email_dir
-    from app.utils import get_data_dir, local_md_filename, uploaded_local_md_dir
-
-    root = get_data_dir()
-    users = root / "users"
-    local_md = uploaded_local_md_dir()
-    pairs = (
-        (users / _safe_email_dir(old_email), users / _safe_email_dir(new_email)),
-        (local_md / local_md_filename(old_email), local_md / local_md_filename(new_email)),
-    )
-    plan: dict[str, str] = {}
-    for source, target in pairs:
+def _plan_step(source: Path, target: Path) -> str:
+    try:
         if not _exists(source):
-            plan[_label(source, root)] = "absent"
-        elif source == target:
-            plan[_label(source, root)] = "unchanged"
-        else:
-            plan[_label(source, root)] = "would_move_over_existing" if _exists(target) else "would_move"
-    return plan
+            return "absent"
+        if source == target:
+            return "unchanged"
+        return "would_move_over_existing" if _exists(target) else "would_move"
+    except OSError as exc:
+        logger.exception("could not inspect %s or %s", source, target)
+        return f"error:{type(exc).__name__}"
+
+
+def plan_email_paths(old_email: str, new_email: str) -> dict[str, str]:
+    root, pairs = _email_pairs(old_email, new_email)
+    return {_label(source, root): _plan_step(source, target) for source, target in pairs}
 
 
 def _aside(container: Path, name: str, merged_id: str) -> Path:

@@ -241,24 +241,32 @@ def _journal(row: dict[str, Any] | None) -> dict[str, Any]:
 def _finish_files(user_id: str, old: str, new: str, previous: dict[str, Any] | None = None) -> dict[str, str]:
     from src.repositories import account_email_changes_repo
 
-    moved_before = frozenset(label for label, outcome in (previous or {}).items() if outcome in _MOVED_BEFORE)
+    previous = previous or {}
+    moved_before = frozenset(label for label, outcome in previous.items() if outcome in _MOVED_BEFORE)
     try:
+        plan = plan_email_paths(old, new)
+        unreadable = {label: step for label, step in plan.items() if step.startswith("error:")}
         journal = {
             label: PLANNED_PRESENT if label in moved_before or step.startswith("would_move") else PLANNED_ABSENT
-            for label, step in plan_email_paths(old, new).items()
+            for label, step in plan.items()
+            if label not in unreadable
         }
+        journal.update({label: previous[label] for label in unreadable if label in previous})
         account_email_changes_repo().set_files(user_id, "pending", journal)
     except Exception as error:
         logger.exception("email change: could not journal the files step of %s; nothing was moved", user_id)
         return {"files": f"error:{type(error).__name__}"}
     try:
-        files = move_email_paths(old, new, moved_before=moved_before)
+        files = {**move_email_paths(old, new, moved_before=moved_before, skip=unreadable), **unreadable}
     except Exception as error:
         logger.exception("email change: the files step of %s failed", user_id)
         files = {"files": f"error:{type(error).__name__}"}
     status = "partial" if any(outcome.startswith("error:") for outcome in files.values()) else "done"
     try:
-        account_email_changes_repo().set_files(user_id, status, {**journal, **files})
+        recorded = {
+            label: outcome for label, outcome in files.items() if label not in journal or label not in unreadable
+        }
+        account_email_changes_repo().set_files(user_id, status, {**journal, **recorded})
     except Exception as error:
         logger.exception("email change: could not record the files outcome of %s", user_id)
         files = {**files, "rename_record": f"error:{type(error).__name__}"}

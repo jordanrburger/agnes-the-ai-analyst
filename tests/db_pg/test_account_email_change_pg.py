@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+from contextlib import contextmanager
 from types import SimpleNamespace
 
 import pytest
@@ -199,40 +201,7 @@ def test_change_email_refuses_malformed_address(env, address):
     assert _email_of("analyst1") == OLD
 
 
-def test_a_rename_whose_file_step_failed_finishes_when_the_same_change_is_repeated(env, monkeypatch):
-    from src.accounts import email_change
-
-    _switch_on(env)
-    _seed_analyst(env)
-    real_move = email_change.move_email_paths
-    monkeypatch.setattr(
-        email_change,
-        "move_email_paths",
-        lambda old, new, **kwargs: (_ for _ in ()).throw(OSError("disk went away")),
-    )
-
-    first = _change(env)
-
-    assert first.status_code == 200, first.text
-    assert first.json()["files"] == {"files": "error:OSError"}
-    assert _email_of("analyst1") == NEW
-    assert (env.data_dir / "users" / OLD / "workspace" / "x.txt").exists()
-    with env.engine.connect() as conn:
-        row = conn.execute(sa.text("SELECT files_status FROM account_email_changes WHERE user_id = 'analyst1'")).one()
-    assert row.files_status == "partial"
-
-    monkeypatch.setattr(email_change, "move_email_paths", real_move)
-    repeated = _change(env)
-
-    assert repeated.status_code == 200, repeated.text
-    assert repeated.json()["replay"] is True
-    assert repeated.json()["old_email"] == OLD
-    assert (env.data_dir / "users" / NEW / "workspace" / "x.txt").read_text() == "kept"
-    assert not (env.data_dir / "users" / OLD).exists()
-    with env.engine.connect() as conn:
-        row = conn.execute(sa.text("SELECT files_status FROM account_email_changes WHERE user_id = 'analyst1'")).one()
-    assert row.files_status == "done"
-    assert _change(env).json()["detail"]["code"] == "same_email"
+ROOT_IGNORES_MODES = pytest.mark.skipif(os.geteuid() == 0, reason="root ignores file permissions")
 
 
 def _files_status() -> str:
@@ -258,28 +227,54 @@ def _assert_both_paths_landed(env) -> None:
     assert (env.data_dir / "user_local_md" / local_md_filename(NEW)).read_text() == "my instructions"
 
 
-def test_a_repeated_rename_keeps_a_path_the_failed_attempt_already_moved(env, monkeypatch):
-    from app.utils import local_md_filename
-    from src.accounts import files
+@contextmanager
+def _mode(path, mode: int):
+    before = path.stat().st_mode
+    path.chmod(mode)
+    try:
+        yield
+    finally:
+        path.chmod(before)
 
+
+@ROOT_IGNORES_MODES
+def test_a_rename_whose_file_step_failed_finishes_when_the_same_change_is_repeated(env):
+    _switch_on(env)
+    _seed_analyst(env)
+
+    with _mode(env.data_dir / "users", 0o500):
+        first = _change(env)
+
+    assert first.status_code == 200, first.text
+    assert "error:PermissionError" in first.json()["files"].values()
+    assert _email_of("analyst1") == NEW
+    assert (env.data_dir / "users" / OLD / "workspace" / "x.txt").exists()
+    assert _files_status() == "partial"
+
+    repeated = _change(env)
+
+    assert repeated.status_code == 200, repeated.text
+    assert repeated.json()["replay"] is True
+    assert repeated.json()["old_email"] == OLD
+    assert (env.data_dir / "users" / NEW / "workspace" / "x.txt").read_text() == "kept"
+    assert not (env.data_dir / "users" / OLD).exists()
+    assert _files_status() == "done"
+    assert _change(env).json()["detail"]["code"] == "same_email"
+
+
+@ROOT_IGNORES_MODES
+def test_a_repeated_rename_keeps_a_path_the_failed_attempt_already_moved(env):
     _switch_on(env)
     _seed_analyst(env)
     _seed_instructions(env)
-    real_move = files._move
 
-    def instructions_fail(source, target, **kwargs):
-        if source.name == local_md_filename(OLD):
-            return "error:PermissionError"
-        return real_move(source, target, **kwargs)
-
-    monkeypatch.setattr(files, "_move", instructions_fail)
-    first = _change(env)
+    with _mode(env.data_dir / "user_local_md", 0o500):
+        first = _change(env)
 
     assert first.status_code == 200, first.text
     assert (env.data_dir / "users" / NEW / "workspace" / "x.txt").read_text() == "kept"
     assert _files_status() == "partial"
 
-    monkeypatch.setattr(files, "_move", real_move)
     repeated = _change(env)
 
     assert repeated.status_code == 200, repeated.text
@@ -289,27 +284,54 @@ def test_a_repeated_rename_keeps_a_path_the_failed_attempt_already_moved(env, mo
     assert _files_status() == "done"
 
 
-def test_a_repeated_rename_keeps_moved_paths_whose_outcome_was_never_recorded(env, monkeypatch):
-    from src.repositories.account_email_changes_pg import AccountEmailChangesPgRepository
-
+@ROOT_IGNORES_MODES
+def test_unreadable_instructions_do_not_hold_back_the_workspace(env):
     _switch_on(env)
     _seed_analyst(env)
     _seed_instructions(env)
-    real_set_files = AccountEmailChangesPgRepository.set_files
 
-    def outcome_lost(self, user_id, status, files_report):
-        if status != "pending":
-            raise OSError("database went away")
-        return real_set_files(self, user_id, status, files_report)
+    with _mode(env.data_dir / "user_local_md", 0o000):
+        first = _change(env)
 
-    monkeypatch.setattr(AccountEmailChangesPgRepository, "set_files", outcome_lost)
+    assert first.status_code == 200, first.text
+    assert "error:PermissionError" in first.json()["files"].values()
+    assert (env.data_dir / "users" / NEW / "workspace" / "x.txt").read_text() == "kept"
+    assert _files_status() == "partial"
+
+    repeated = _change(env)
+
+    assert repeated.status_code == 200, repeated.text
+    _assert_both_paths_landed(env)
+    assert _files_status() == "done"
+
+
+def test_a_repeated_rename_keeps_moved_paths_whose_outcome_was_never_recorded(env):
+    _switch_on(env)
+    _seed_analyst(env)
+    _seed_instructions(env)
+    with env.engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "CREATE FUNCTION lose_files_outcome() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN "
+                "IF NEW.files_status <> 'pending' THEN RAISE EXCEPTION 'database went away'; END IF; "
+                "RETURN NEW; END $$"
+            )
+        )
+        conn.execute(
+            sa.text(
+                "CREATE TRIGGER lose_files_outcome BEFORE UPDATE ON account_email_changes "
+                "FOR EACH ROW EXECUTE FUNCTION lose_files_outcome()"
+            )
+        )
+
     first = _change(env)
 
     assert first.status_code == 200, first.text
-    assert first.json()["files"]["rename_record"] == "error:OSError"
+    assert first.json()["files"]["rename_record"].startswith("error:")
     assert _files_status() == "pending"
 
-    monkeypatch.setattr(AccountEmailChangesPgRepository, "set_files", real_set_files)
+    with env.engine.begin() as conn:
+        conn.execute(sa.text("DROP TRIGGER lose_files_outcome ON account_email_changes"))
     repeated = _change(env)
 
     assert repeated.status_code == 200, repeated.text
