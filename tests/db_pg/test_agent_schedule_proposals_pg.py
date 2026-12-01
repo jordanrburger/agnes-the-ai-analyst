@@ -725,6 +725,10 @@ def test_a_schedule_is_saved_only_with_its_tools_approved_for_runs_nobody_watche
     vanished = _propose(world, session, name="Vanished", tools=["gone"])
     assert vanished.status_code == 409 and vanished.json()["detail"]["code"] == "schedule_tools_changed"
     assert agent_schedules_repo().get_by_name(world.agent_id, "Vanished") is None
+    from src.repositories import agent_schedule_proposals_repo
+
+    recent = agent_schedule_proposals_repo().list_recent(world.agent_id, "owner1", 50)
+    assert all(row["name"] != "Vanished" for row in recent)
     _level("ask")
 
     needs["cal.read"] = ScheduleTools(grants=[grant("tool:cal.read")])
