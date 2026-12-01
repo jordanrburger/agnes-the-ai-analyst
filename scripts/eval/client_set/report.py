@@ -124,6 +124,15 @@ def summarise(
     }
 
 
+def _changed_fields(fields: dict[str, Any] | None) -> str:
+    parts = []
+    for name, f in (fields or {}).items():
+        if not f["same"]:
+            stored, live = f["stored"], f["live"]
+            parts.append(f"{name}: {stored} → {live}")
+    return ", ".join(parts)
+
+
 def render(summary: dict[str, Any], manifest: dict[str, Any] | None) -> str:
     lines = [f"# Scorecard: {summary['set_title']}", ""]
     if manifest:
@@ -145,10 +154,7 @@ def render(summary: dict[str, Any], manifest: dict[str, Any] | None) -> str:
     lines.append(f"- Needs a person: {len(summary['needs_review'])} {', '.join(summary['needs_review'])}")
     if summary.get("truth_checked"):
         drift = summary.get("truth_drift") or {}
-        held = "; ".join(
-            f"{cid} ({', '.join(f'{n}: {f["stored"]} → {f["live"]}' for n, f in (fields or {}).items() if not f['same'])})"
-            for cid, fields in drift.items()
-        )
+        held = "; ".join(f"{cid} ({_changed_fields(fields)})" for cid, fields in drift.items())
         lines.append(
             f"- True numbers recomputed from the instance: {summary['truth_checked']}; "
             f"changed since the set was written: {len(drift)} {held}".rstrip()
