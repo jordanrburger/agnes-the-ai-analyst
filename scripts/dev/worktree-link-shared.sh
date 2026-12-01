@@ -3,18 +3,6 @@
 #
 # Usage:
 #   scripts/dev/worktree-link-shared.sh <worktree-dir>
-#
-# Symlinks .venv, .env, user/ and data/ from the main checkout (resolved via
-# `git rev-parse --git-common-dir`, so it works for .worktrees/<slug> made by
-# worktree-spawn.sh and for .claude/worktrees/<name> made by Claude Code alike).
-#
-# Idempotent and non-destructive: a target that already exists in the worktree
-# -- a real directory, a file, or any symlink, even a dangling one -- is left
-# untouched, and a target the main checkout does not have is skipped. Running
-# it in the main checkout itself is a no-op.
-#
-# The linked state is single-writer (DuckDB): don't run `agnes pull`,
-# `agnes push` or migrations from two worktrees at once.
 
 set -euo pipefail
 
@@ -38,7 +26,7 @@ if [[ "$(basename "$COMMON_DIR")" != ".git" ]]; then
 fi
 MAIN_DIR="$(cd "$(dirname "$COMMON_DIR")" && pwd -P)"
 
-for target in user .venv .env data; do
+for target in user .env data; do
   if [[ -e "$WT_DIR/$target" || -L "$WT_DIR/$target" ]]; then
     continue
   fi
@@ -47,3 +35,18 @@ for target in user .venv .env data; do
     echo "  linked $target"
   fi
 done
+
+VENV="$WT_DIR/.venv"
+if [[ -L "$VENV" && "$(readlink "$VENV")" == "$MAIN_DIR/.venv" ]]; then
+  rm "$VENV"
+  echo "  unlinked .venv"
+fi
+
+if [[ ! -e "$VENV" && ! -L "$VENV" && -f "$WT_DIR/uv.lock" ]] && command -v uv >/dev/null; then
+  (
+    cd "$WT_DIR"
+    env -u VIRTUAL_ENV -u UV_PROJECT_ENVIRONMENT \
+      uv sync --frozen --quiet --extra dev --extra server --extra extraction --extra session-analysis
+  ) >&2
+  echo "  created .venv"
+fi

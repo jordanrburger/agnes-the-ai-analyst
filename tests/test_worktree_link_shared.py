@@ -1,11 +1,12 @@
 """Behavior tests for scripts/dev/worktree-link-shared.sh and the SessionStart
 hook in .claude/settings.json that runs it.
 
-A linked worktree Claude Code creates under .claude/worktrees/<name> has no
-.venv/.env/user/data of its own; the script links them to the main checkout.
-Each test builds a throwaway git repo with a linked worktree and asserts the
-script links what is missing, is idempotent, never clobbers a real target, and
-that the SessionStart hook leaves the main checkout alone.
+A linked worktree has no .env/user/data of its own; the script links them to
+the main checkout. A .venv is never linked: a link to the main checkout's venv
+is removed, so the worktree gets its own. Each test builds a throwaway git repo
+with a linked worktree and asserts the script links what is missing, is
+idempotent, never clobbers a real target, and that the SessionStart hook leaves
+the main checkout alone.
 """
 
 from __future__ import annotations
@@ -20,7 +21,7 @@ import pytest
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 LINK_SCRIPT = REPO_ROOT / "scripts" / "dev" / "worktree-link-shared.sh"
 SETTINGS = REPO_ROOT / ".claude" / "settings.json"
-SHARED = (".venv", ".env", "user", "data")
+SHARED = (".env", "user", "data")
 
 
 def _git(cwd: pathlib.Path, *args: str) -> None:
@@ -89,6 +90,16 @@ def test_links_every_missing_target(repo):
         link = worktree / name
         assert link.is_symlink(), name
         assert pathlib.Path(os.readlink(link)) == main / name
+    assert not (worktree / ".venv").is_symlink()
+
+
+def test_replaces_a_link_to_the_main_venv(repo):
+    main, worktree = repo
+    (worktree / ".venv").symlink_to(main / ".venv")
+    result = _link(worktree)
+    assert result.returncode == 0, result.stderr
+    assert not (worktree / ".venv").is_symlink()
+    assert (main / ".venv" / "bin").is_dir()
 
 
 def test_is_idempotent(repo):
@@ -131,12 +142,12 @@ def test_is_noop_in_main_checkout(repo):
     assert not (main / "data").is_symlink()
 
 
-def test_session_start_hook_links_a_worktree_without_venv(repo):
+def test_session_start_hook_never_links_the_venv(repo):
     _, worktree = repo
     result = _run_session_start(worktree)
     assert result.returncode == 0, result.stderr
     assert result.stdout == ""
-    assert (worktree / ".venv").is_symlink()
+    assert not (worktree / ".venv").is_symlink()
 
 
 def test_session_start_hook_links_rest_when_worktree_has_own_venv(repo):

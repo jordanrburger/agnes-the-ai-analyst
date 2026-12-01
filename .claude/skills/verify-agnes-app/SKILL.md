@@ -135,8 +135,8 @@ Ready means usable, not just listening: poll `GET /api/health` until it
 answers (about 6-10 s on a warm venv), then run Doctor. A schema that is not
 at head means migrations failed; read `state/migrate.log`.
 
-Prerequisites: the shared `.venv` (in a fresh worktree `launch.sh` links it
-with `scripts/dev/worktree-link-shared.sh`), `postgresql@18` from
+Prerequisites: the worktree's `.venv` (in a fresh worktree `launch.sh` creates
+it with `scripts/dev/worktree-link-shared.sh`), `postgresql@18` from
 Homebrew on `PATH`, `pnpm` (corepack). Docker is not used: Docker Desktop is
 quit externally on some laptops and the compose stack is slower to iterate on.
 
@@ -220,7 +220,7 @@ Playwright session file for an instance without `LOCAL_DEV_MODE`.
 
 Without Homebrew, `launch.sh` needs `initdb` and `node` on `PATH`: the
 `pixeltable_pgserver/pginstall/bin` directory and `playwright/driver/node`
-inside the shared `.venv` provide both.
+inside the worktree's `.venv` provide both.
 
 ## Evidence
 
