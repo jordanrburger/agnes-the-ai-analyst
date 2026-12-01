@@ -7,4 +7,4 @@
   identity_cannot_read`, the table marked `(not in the table catalog)`, for
   every backing account including admins. CTE names, table functions and
   `VALUES` lists still pass; artifacts already published are not re-checked.
-  Artifact Publisher plugin 1.16.2 documents it (TEAG-3252).
+  Artifact Publisher plugin 1.17.1 documents it (TEAG-3252).

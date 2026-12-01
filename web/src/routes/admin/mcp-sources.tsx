@@ -18,6 +18,7 @@ import { humanError } from '../../api/errorMessages'
 import { listSearch, useUrlSearchTerm } from '../../patterns/listState'
 import { searchFlag } from '../../searchParams'
 import { brandNames } from '../../brand'
+import { useValidatedSearch } from '../../useValidatedSearch'
 
 const SUBTITLE_PREFIX = 'Inbound Model Context Protocol servers '
 const SUBTITLE_SUFFIX =
@@ -56,7 +57,7 @@ function MCPSourcesRoute() {
   const navigate = Route.useNavigate()
   const router = useRouter()
   const openedInApp = useRef(false)
-  const connecting = validateSearch(Route.useSearch()).add === 1
+  const connecting = validateSearch(useValidatedSearch(Route)).add === 1
   const { term: filter, setTerm: setFilter } = useUrlSearchTerm()
   const [deleting, setDeleting] = useState<MCPSource | null>(null)
   // One entry per write in flight, so a second row's toggle or delete is not

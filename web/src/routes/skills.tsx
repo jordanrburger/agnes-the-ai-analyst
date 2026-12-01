@@ -2,6 +2,7 @@ import { createFileRoute } from '@tanstack/react-router'
 import { BuilderShell } from '../patterns'
 import { isBuilderType, type BuilderType } from '../features/skill-builder/types'
 import { useSkillBuilderPage } from '../features/skill-builder/useSkillBuilderPage'
+import { useValidatedSearch } from '../useValidatedSearch'
 
 export interface SkillsSearch {
   type?: BuilderType
@@ -20,7 +21,7 @@ export const Route = createFileRoute('/skills')({
 })
 
 function SkillsPage() {
-  const search = Route.useSearch()
+  const search = useValidatedSearch(Route)
   const { api, bootstrap } = Route.useRouteContext()
   const shell = useSkillBuilderPage(api, bootstrap, search)
   return <BuilderShell {...shell} />

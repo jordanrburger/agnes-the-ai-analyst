@@ -1025,10 +1025,10 @@ row past the query's effective cap. When that row exists, the run fails with
 `row_cap_exceeded` ("query '<name>' returns more than <cap> rows; live data is
 never shown in part") and no row of it reaches anyone; a result of exactly
 the cap succeeds, so a top-N list is `ORDER BY … LIMIT N` with N at most the
-cap. When the query path's own row ceiling (`AGNES_MAX_QUERY_ROWS`) is
+cap. When the query path's own row ceiling (`query.max_rows`) is
 lower than the cap, that ceiling is the cap the error names. When the byte
 budget cut the rows before the cap, the run fails with
-`result_too_large`, naming the byte limit. There is no count query and no
+`result_too_large`, naming the byte limit recorded during that run. There is no count query and no
 second run, and no per-query opt-in to partial rows. The rule
 (`src/artifacts/row_cap.py`) covers every run path: shared refresh, viewer
 runs, filtered and parameter runs, certified entries with MCP inputs and
@@ -1301,7 +1301,7 @@ snapshot.
 
 **Reader parameters of SQL entries.** A `sql` entry may declare `parameters` in the certified query
 format (`src/semantic/certified_query.py::normalize_parameters`: name, type,
-`default`, `min`/`max` or `allowed`) and use them as `$name` placeholders:
+`default`, `min`/`max` or `allowed`, `format`) and use them as `$name` placeholders:
 
 ```json
 {"name": "gb_by_vertical",
@@ -1400,6 +1400,25 @@ format (`src/semantic/certified_query.py::normalize_parameters`: name, type,
   Every reader string value on an artifact SQL entry (list member or scalar,
   defaults and `allowed` included) with a backslash or a control character
   is refused, because the two engines also read backslashes differently.
+- **Formats.** A `string` or `string[]` parameter of a `sql` entry may
+  declare `format`, a name from `certified_query.PARAM_FORMATS`; the only
+  one is `year_month` (`^[0-9]{4}-(0[1-9]|1[0-2])$`, ASCII digits only, so
+  `2026-13`, `2026-1`, `26-01` and non-ASCII digits fail). There is no
+  author-supplied regex, so a declaration cannot make the validator slow.
+  At publish an unknown name, a format on any other type, or a default or
+  `allowed` value that does not match is refused as `422 invalid_queries`
+  with the reason in that query's `findings[].error` (for example "parameter
+  'm' format must be one of year_month"). A reader or agent run with a value
+  that does not match, list members included, is refused by `resolve_values`
+  before the query is bound, as `422 invalid_parameter_value`. Certified
+  queries share the normalizer and accept `format` on `string` parameters
+  (they take no list types); there `POST /api/certified-queries` answers
+  `422 invalid_parameter_spec` for an unknown name or wrong type and `422
+  invalid_parameter_value` for a default that does not match.
+  `ParamSpec.as_dict` adds the key only when it is set, so existing certified
+  definition hashes do not change. The manifest projection carries `format`,
+  and `<agnes-filter>` refuses a value that does not match with the server's
+  own message before sending it.
 - **`<agnes-filter param>`.** Drives one declared parameter on the components
   in `for` or, with `scope="report"`, every registered component whose query
   declares it (components connected later inherit it). Its targets must agree

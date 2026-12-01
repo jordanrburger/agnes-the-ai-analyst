@@ -17,6 +17,7 @@ import { sortTokens } from '../../features/tokens/sort'
 import type { AdminToken, TokenSort, TokenStatusFilter } from '../../features/tokens/types'
 import { humanError } from '../../api/errorMessages'
 import { termParams, useUrlSearchTerm } from '../../patterns/listState'
+import { useValidatedSearch } from '../../useValidatedSearch'
 
 const SUBTITLE =
   'Personal access tokens across all users — for incident response and offboarding. ' +
@@ -42,7 +43,7 @@ function AdminTokensRoute() {
   const [status, setStatus] = useState<TokenStatusFilter>('all')
   const [sort, setSort] = useState<TokenSort>({ key: 'created_at', dir: 'desc' })
   const { term: owner, setTerm: setOwner } = useUrlSearchTerm()
-  const { user } = Route.useSearch()
+  const { user } = useValidatedSearch(Route)
   const navigate = Route.useNavigate()
   useEffect(() => {
     if (!user) return

@@ -2,7 +2,7 @@ import { IconButton } from '../../patterns/IconButton'
 import { Pencil } from '@keboola/design/icons'
 import { KindTile } from '../../patterns'
 import { useLookNext } from '../../patterns/look'
-import { AppThumb } from '../data-apps-index/appArt'
+import { AppThumb, authorCoverUrl } from '../data-apps-index/appArt'
 import type { DataAppDetail } from './types'
 
 export function CoverMark({
@@ -15,14 +15,15 @@ export function CoverMark({
   onEdit: () => void
 }) {
   const lookNext = useLookNext()
+  const cover = authorCoverUrl(app)
   return (
     <span className="tw:relative tw:inline-block tw:shrink-0">
-      {app.cover_url || !lookNext ? (
+      {cover || !lookNext ? (
         <AppThumb
           name={app.name}
           slug={app.slug}
           description={app.effective_description}
-          coverUrl={app.cover_url}
+          coverUrl={cover}
           size={44}
         />
       ) : (

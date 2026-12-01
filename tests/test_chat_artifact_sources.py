@@ -517,7 +517,8 @@ def test_the_conversation_aggregate_ranks_writes_above_reads_and_dedupes():
     assert rows[1]["roles"] == [ROLE_READ] and rows[1]["version"] == 2 and rows[1]["comment_url"] is None
 
 
-def test_a_new_version_names_its_number_and_becomes_the_version_touched():
+@pytest.mark.parametrize("tool", ["mcp__agnes__artifact_update", "mcp__agnes__artifact_update_from_file"])
+def test_a_new_version_names_its_number_and_becomes_the_version_touched(tool):
     turns = [
         [
             _tool(
@@ -526,7 +527,7 @@ def test_a_new_version_names_its_number_and_becomes_the_version_touched():
                 _read_result(artifact_id="art2", version=5),
             )
         ],
-        [_tool("mcp__agnes__artifact_update", {"artifact_id": "art2", "base_version": 5}, json.dumps({"number": 6}))],
+        [_tool(tool, {"artifact_id": "art2", "base_version": 5}, json.dumps({"number": 6}))],
     ]
     (row,) = conversation_artifacts(turns, USER, resolver=_resolver)
     assert row["roles"] == [ROLE_NEW_VERSION, ROLE_READ]
@@ -681,7 +682,13 @@ def test_resolve_artifact_has_no_url_without_a_reader_host(monkeypatch):
 def _principal(*artifact_ids: str):
     from app.auth.session_principal import AgentPrincipal
 
-    return AgentPrincipal(session_id="cs1", agent_id="agent-restricted", owner_user_id="u1", owner_email="u1@example.com", intersection={"artifact": frozenset(artifact_ids)})
+    return AgentPrincipal(
+        session_id="cs1",
+        agent_id="agent-restricted",
+        owner_user_id="u1",
+        owner_email="u1@example.com",
+        intersection={"artifact": frozenset(artifact_ids)},
+    )
 
 
 def test_a_restricted_principal_sees_only_what_its_intersection_holds(monkeypatch, artifacts_host):

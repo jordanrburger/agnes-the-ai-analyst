@@ -161,7 +161,7 @@ def next_step(slug: str, status: str) -> str:
     return _NEXT_STEPS.get(status, "").format(slug=slug)
 
 
-def agent_access_state(row: Mapping[str, Any]) -> dict[str, Any]:
+def agent_access_state(row: Mapping[str, Any], stored: Mapping[str, Any] | None = None) -> dict[str, Any]:
     if unsupported_row(row):
         return {
             "app": row["slug"],
@@ -178,10 +178,12 @@ def agent_access_state(row: Mapping[str, Any]) -> dict[str, Any]:
             "actions": [],
             "ui_targets": [],
             "allowed_agents": None,
+            "append_agents": [],
             "_sha": None,
             "_declaration": None,
         }
-    stored = _repo().get(str(row["id"])) or {}
+    if stored is None:
+        stored = _repo().get(str(row["id"])) or {}
     enabled = bool(stored.get("enabled"))
     problems: list[dict[str, str]] = []
     declaration: ViewsDeclaration | None = None
@@ -233,6 +235,7 @@ def agent_access_state(row: Mapping[str, Any]) -> dict[str, Any]:
         "actions": [a.public() for a in declaration.actions] if declaration else [],
         "ui_targets": [t.public() for t in declaration.ui_targets] if declaration else [],
         "allowed_agents": _allowed_agent_details(stored.get("allowed_agent_ids")),
+        "append_agents": _allowed_agent_details(stored.get("append_agent_ids")) or [],
         "_sha": sha,
         "_declaration": declaration,
     }
@@ -287,30 +290,86 @@ def require_agent_ready(row: Mapping[str, Any]) -> ViewsDeclaration:
 UNSET: Any = object()
 
 
+def _resolve_agent_refs(refs: Any, user_id: str, known: frozenset[str] = frozenset()) -> list[str]:
+    from src.repositories import agents_repo
+
+    resolved: list[str] = []
+    missing: list[str] = []
+    for ref in dict.fromkeys(str(a) for a in refs):
+        if ref in known:
+            resolved.append(ref)
+            continue
+        agent = agents_repo().get_runnable_by_slug(user_id, ref)
+        if agent is None or agent.get("deleted_at") is not None:
+            missing.append(ref)
+        else:
+            resolved.append(str(agent["id"]))
+    if missing:
+        raise ViewAccessError("agent_not_found", 422, {"agents": missing})
+    return list(dict.fromkeys(resolved))
+
+
+def _stored_writers(row: Mapping[str, Any]) -> frozenset[str]:
+    stored = _repo().get(str(row["id"])) or {}
+    return frozenset(str(i) for i in stored.get("append_agent_ids") or [])
+
+
 def set_agent_access(
-    row: Mapping[str, Any], enabled: bool | None, user_id: str, *, agents: Any = UNSET
+    row: Mapping[str, Any],
+    enabled: bool | None,
+    user_id: str,
+    *,
+    agents: Any = UNSET,
+    append_agents: Any = UNSET,
+    append_add: Any = UNSET,
+    append_remove: Any = UNSET,
 ) -> dict[str, Any]:
     _refuse_unsupported(row)
     if agents is not UNSET and agents is not None:
-        from src.repositories import agents_repo
+        agents = _resolve_agent_refs(agents, user_id)
+    touches_writers = any(arg is not UNSET for arg in (append_agents, append_add, append_remove))
+    writers = _stored_writers(row) if touches_writers else frozenset()
+    keep: list[str] = []
+    if append_agents is not UNSET:
+        keep = [str(r) for r in dict.fromkeys(append_agents or []) if str(r) in writers]
+        append_agents = _resolve_agent_refs(append_agents or [], user_id, writers)
+    held_adds: list[str] = []
+    if append_add is not UNSET:
+        held_adds = [str(r) for r in append_add or [] if str(r) in writers]
+        append_add = _resolve_agent_refs([r for r in append_add or [] if str(r) not in writers], user_id)
+    if append_remove is not UNSET:
+        append_remove = _removable_ids([str(r) for r in append_remove or []], user_id, writers)
+    if append_add is not UNSET and append_remove is not UNSET:
+        overlap = [i for i in dict.fromkeys([*held_adds, *append_add]) if i in append_remove]
+        if overlap:
+            raise ViewAccessError("overlapping_append_agents", 422, {"agents": overlap})
+    stored = _repo().set_access(
+        str(row["id"]),
+        enabled=enabled,
+        agent_ids=None if agents is UNSET else agents,
+        set_agents=agents is not UNSET,
+        updated_by=user_id,
+        append_agent_ids=None if append_agents is UNSET else append_agents,
+        set_append=append_agents is not UNSET,
+        append_add=None if append_add is UNSET else append_add,
+        append_remove=None if append_remove is UNSET else append_remove,
+        append_keep=keep,
+    )
+    return public_state(agent_access_state(row, stored))
 
-        refs = list(dict.fromkeys(str(a) for a in agents))
-        resolved: list[str] = []
-        missing: list[str] = []
-        for ref in refs:
-            agent = agents_repo().get_runnable_by_slug(user_id, ref)
-            if agent is None or agent.get("deleted_at") is not None:
-                missing.append(ref)
-            else:
-                resolved.append(str(agent["id"]))
-        if missing:
-            raise ViewAccessError("agent_not_found", 422, {"agents": missing})
-        agents = list(dict.fromkeys(resolved))
-    if agents is not UNSET:
-        _repo().set_allowed_agents(str(row["id"]), agents, user_id)
-    if enabled is not None:
-        _repo().set_enabled(str(row["id"]), enabled, user_id)
-    return public_state(agent_access_state(row))
+
+def _removable_ids(refs: list[str], user_id: str, writers: frozenset[str]) -> list[str]:
+    from src.repositories import agents_repo
+
+    out: list[str] = []
+    for ref in dict.fromkeys(refs):
+        if ref in writers:
+            out.append(ref)
+            continue
+        agent = agents_repo().get_runnable_by_slug(user_id, ref)
+        if agent is not None and agent.get("deleted_at") is None:
+            out.append(str(agent["id"]))
+    return out
 
 
 def sync_agent_access(row: Mapping[str, Any], user_id: str) -> tuple[dict[str, Any], bool]:
@@ -391,6 +450,17 @@ def caller_can_reach_app(caller: Any, row: Mapping[str, Any]) -> bool:
         if not agent_is_allowed(row, caller.agent_id):
             raise ViewAccessError("agent_not_allowed", 403)
     return True
+
+
+def agent_may_append_tables(row: Mapping[str, Any], caller: Any) -> bool:
+    from app.auth.data_app_viewer import can_edit_data_app
+
+    if not switch_enabled() or unsupported_row(row) or not row.get("deployed_sha") or not caller.caller_user_id:
+        return False
+    if not (can_edit_data_app(caller.owner_user_id, row) and can_edit_data_app(caller.caller_user_id, row)):
+        return False
+    stored = _repo().get(str(row["id"])) or {}
+    return caller.agent_id in (stored.get("append_agent_ids") or [])
 
 
 def resolve_acting_identity(row: Mapping[str, Any], caller: Any) -> ActingIdentity:

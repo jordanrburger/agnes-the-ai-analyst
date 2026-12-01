@@ -102,7 +102,7 @@ describe('ScheduleProposalCard', () => {
     await screen.findByText('Daily report')
     fireEvent.click(screen.getAllByRole('button').at(-1) as HTMLElement)
     await waitFor(() => expect(confirm).toHaveBeenCalledWith('p1'))
-    await waitFor(() => expect(screen.queryAllByRole('button')).toHaveLength(0))
+    fireEvent.click(await screen.findByRole('button', { expanded: false }))
     expect(screen.getByRole('link').getAttribute('href')).toContain('schedule=s1')
   })
 
@@ -120,6 +120,31 @@ describe('ScheduleProposalCard', () => {
     expect(screen.getByRole('img', { name: /^Now: .* at 9:00/ })).toBeTruthy()
     fireEvent.click(screen.getAllByRole('button').at(-1) as HTMLElement)
     await waitFor(() => expect(confirm).toHaveBeenCalled())
+  })
+
+  it('says a data app grant adds rows to that app, apart from the tools', async () => {
+    renderCard('pending', {
+      tools: [
+        {
+          key: 'agnes:data_app_table_append',
+          name: 'data_app_table_append',
+          source: 'Agnes',
+          mutating: true,
+          standing: false,
+        },
+        {
+          key: 'app_append:app1',
+          name: 'sales-board',
+          source: 'Data app',
+          mutating: true,
+          standing: false,
+        },
+      ],
+    })
+    expect(
+      await screen.findByText('Can change data with Agnes: data_app_table_append'),
+    ).toBeTruthy()
+    expect(screen.getByText('Can add rows to the tables of sales-board')).toBeTruthy()
   })
 
   it('names each blocked tool and its remedy when confirming is refused', async () => {

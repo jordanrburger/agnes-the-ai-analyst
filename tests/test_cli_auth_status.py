@@ -772,6 +772,17 @@ def test_classify_401_every_structural_reason_from_the_server_map_passes_through
         assert str(err), reason
 
 
+def test_classify_401_prefers_reason_without_changing_the_legacy_detail():
+    from cli.auth_errors import CredentialExpired, CredentialRejected, classify_401
+
+    detail = "Invalid or expired token"
+    legacy = classify_401({"detail": detail}, include_recovery=False)
+    current = classify_401({"detail": detail, "reason": "wrong_token_type"}, include_recovery=False)
+
+    assert isinstance(legacy, CredentialExpired)
+    assert isinstance(current, CredentialRejected)
+
+
 def test_classify_401_a_bare_machine_code_falls_back_to_the_canned_message():
     """task-9 re-review Minor-3: `pat_scope_forbidden`'s detail
     (`git_scope_token_not_allowed`) is a bare identifier, not a sentence —

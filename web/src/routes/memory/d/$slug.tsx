@@ -12,6 +12,7 @@ import { asideSections, mainSections } from '../../../features/memory-domain/sec
 import type { MemoryDomain } from '../../../features/memory-domain/types'
 import { itemsCount, LIBRARY_BACK } from '../../../features/memory-domain/words'
 import { brandNames } from '../../../brand'
+import { useValidatedSearch } from '../../../useValidatedSearch'
 
 const FALLBACK_BACK = { href: '/library?section=memory_domain', label: 'All memory' }
 
@@ -25,7 +26,7 @@ export const Route = createFileRoute('/memory/d/$slug')({
 
 function MemoryDomainRoute() {
   const { slug } = Route.useParams()
-  const { source } = Route.useSearch()
+  const { source } = useValidatedSearch(Route)
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => memoryDomainApi(api), [api])
   const queryClient = useQueryClient()

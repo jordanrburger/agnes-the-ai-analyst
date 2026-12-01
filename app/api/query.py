@@ -11,7 +11,7 @@ import os
 import re
 import time
 from collections.abc import Callable, Iterable, Mapping
-from typing import Any, Literal, NoReturn, cast
+from typing import Any, Literal, NoReturn, TypedDict, cast
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -33,8 +33,9 @@ from app.auth.access import is_unrestricted_admin
 from app.auth.dependencies import _get_db, get_current_user
 from app.auth.session_principal import PRINCIPAL_TYPES, ChannelPrincipal
 from app.auth.super_admin import can_read_audit_log, can_read_transcripts, reads_transcript_derived
-from app.instance_config import get_value
+from app.instance_config import _warn_once, get_value
 from app.serialization import AgnesJSONResponse
+from app.services.restricted_tables import policy_restricted_tables
 from connectors.bigquery.access import (
     BqAccessError,
     BqQueryTimeout,
@@ -45,9 +46,9 @@ from connectors.bigquery.access import (
 )
 from connectors.bigquery.labels import job_labels_for
 from connectors.internal.access import (
-    InternalQueryBusy,
     SHARED_USAGE_TABLE_IDS,
     InternalAccessError,
+    InternalQueryBusy,
     execute_internal_query,
     find_internal_refs,
     is_internal_table,
@@ -55,7 +56,7 @@ from connectors.internal.access import (
     people_scope_revision,
     withheld_from_sessions,
 )
-from app.services.restricted_tables import policy_restricted_tables
+from src import query_inputs
 from src.access_policy import (
     PolicyError,
     PolicyIdentityUnresolvable,
@@ -73,7 +74,6 @@ from src.db import attach_remote_catalogs, discard_local_views_snapshot, get_ana
 from src.duckdb_sql_lexer import DuckdbLexed, duckdb_lex
 from src.googlesql_lexer import googlesql_hidden_spans
 from src.orchestrator_security import escape_sql_string_literal
-from src import query_inputs
 from src.query_deadline import QueryCancellation, arm_query_deadline, cancelled_by, interrupted_reason
 from src.query_error_hints import (
     column_not_found_hint,
@@ -99,7 +99,7 @@ from src.repositories import (
     table_registry_repo,
 )
 from src.request_memo import request_memo
-from src.result_rows import arrow_rows, cursor_rows, iter_rows, max_result_bytes
+from src.result_rows import RowCutoff, arrow_rows, cursor_rows, iter_rows, max_result_bytes
 from src.semantic.execution_category import CategorizedHTTPException, execution_failure_category
 from src.source_access import bq_references
 from src.source_access.refusals import SHARED_IDENTITY_HINT, SourceAccessRefusal
@@ -857,13 +857,26 @@ def _default_remote_query_cap_bytes() -> int:
         return 5_368_709_120
 
 
-def _max_query_rows() -> int:
-    """Hard ceiling on rows returned by POST /api/query. Operators who
-    legitimately need more can raise it via AGNES_MAX_QUERY_ROWS."""
+DEFAULT_MAX_QUERY_ROWS = 1_000_000
+
+
+def _default_max_query_rows() -> int:
     try:
-        return max(1, int(os.environ.get("AGNES_MAX_QUERY_ROWS", "1000000")))
-    except (TypeError, ValueError):
-        return 1_000_000
+        return max(1, int(os.environ.get("AGNES_MAX_QUERY_ROWS", str(DEFAULT_MAX_QUERY_ROWS))))
+    except ValueError:
+        return DEFAULT_MAX_QUERY_ROWS
+
+
+def _max_query_rows() -> int:
+    configured = get_value("query", "max_rows")
+    if type(configured) is int and configured > 0:
+        return configured
+    if configured is not None:
+        _warn_once(
+            "query.max_rows",
+            "query.max_rows must be a positive integer. Using AGNES_MAX_QUERY_ROWS or the built-in default.",
+        )
+    return _default_max_query_rows()
 
 
 class QueryRequest(BaseModel):
@@ -873,16 +886,28 @@ class QueryRequest(BaseModel):
 
     @field_validator("limit")
     @classmethod
-    def _clamp_limit(cls, v: int) -> int:
-        # DoS guard: `limit` was unbounded, so a single request could stream an
-        # entire local table into a Python list (twice) and OOM the worker
-        # (/api/query has no cost/row cap for local tables, unlike /api/v2/scan).
-        # Clamp to the ceiling; non-positive falls back to the default. Silent
-        # clamp (not a 422) keeps existing callers working — the response's
-        # `truncated` flag still signals that more rows existed.
-        if v <= 0:
-            return 1000
-        return min(v, _max_query_rows())
+    def _normalize_limit(cls, v: int) -> int:
+        return v if v > 0 else 1000
+
+
+QueryTruncatedReason = Literal["limit", "row_ceiling", "size_cap"]
+
+
+class _TruncationFields(TypedDict):
+    truncated: bool
+    truncated_reason: QueryTruncatedReason | None
+    truncated_limit: int | None
+
+
+def _query_truncation(
+    cutoff: RowCutoff | None, requested_limit: int, row_ceiling: int, bytes_cap: int
+) -> _TruncationFields:
+    if cutoff == "bytes":
+        return {"truncated": True, "truncated_reason": "size_cap", "truncated_limit": bytes_cap}
+    if cutoff == "rows":
+        reason: QueryTruncatedReason = "row_ceiling" if row_ceiling <= requested_limit else "limit"
+        return {"truncated": True, "truncated_reason": reason, "truncated_limit": min(requested_limit, row_ceiling)}
+    return {"truncated": False, "truncated_reason": None, "truncated_limit": None}
 
 
 class QueryResponse(BaseModel):
@@ -890,6 +915,8 @@ class QueryResponse(BaseModel):
     rows: list
     row_count: int
     truncated: bool = False
+    truncated_reason: QueryTruncatedReason | None = None
+    truncated_limit: int | None = None
     # BigQuery dry-run scan estimate (bytes) for `query_mode='remote'`
     # queries; ``None`` for local DuckDB queries (no BQ tables involved).
     bytes_scanned: int | None = None
@@ -972,7 +999,7 @@ def _execute_internal_statement(
     *,
     timeout_s: float | None = None,
     plan_only: bool = False,
-) -> tuple[list[str], list[tuple], bool, bool, dict | None]:
+) -> tuple[list[str], list[tuple], _TruncationFields, bool, dict | None]:
     from src.db import _get_state_dir
 
     system_db_path = str(_get_state_dir() / "system.duckdb")
@@ -1020,15 +1047,18 @@ def _execute_internal_statement(
         )
         return HTTPException(status_code=status_code, detail=detail, headers=headers)
 
+    row_ceiling = _max_query_rows()
+    row_limit = min(request.limit, row_ceiling)
+    result_bytes_cap = max_result_bytes()
     try:
-        columns, rows, truncated = execute_internal_query(
+        columns, rows, cutoff = execute_internal_query(
             system_db_path=system_db_path,
             user=filter_user,
             is_admin=is_admin,
             sql=request.sql,
-            limit=request.limit,
+            limit=row_limit,
             timeout_s=timeout_s,
-            max_bytes=max_result_bytes(),
+            max_bytes=result_bytes_cap,
             unscoped_tables=frozenset(internal_refs).difference(scoped_refs, shared_refs),
             shared_tables=frozenset(shared_refs),
             withhold_transcript_derived=internal_transcript_derived_withheld(user, conn),
@@ -1051,7 +1081,8 @@ def _execute_internal_statement(
     except duckdb.Error as exc:
         raise _refused("duckdb_error", f"DuckDB error: {without_catalog_suggestion(str(exc))}") from exc
     people_refs = [ref for ref in internal_refs if is_people_table(ref)]
-    return columns, rows, truncated, is_admin, _internal_row_scope(scoped_refs, shared_refs, people_refs)
+    truncation = _query_truncation(cutoff, request.limit, row_ceiling, result_bytes_cap)
+    return columns, rows, truncation, is_admin, _internal_row_scope(scoped_refs, shared_refs, people_refs)
 
 
 def _run_internal_query(
@@ -1070,7 +1101,7 @@ def _run_internal_query(
     user SQL, and writes an audit row. Errors are converted to 400 with
     a hint that points at ``agnes catalog`` for the registered ids.
     """
-    columns, rows, truncated, is_admin, row_scope = _execute_internal_statement(
+    columns, rows, truncation, is_admin, row_scope = _execute_internal_statement(
         request, user, conn, t0, internal_refs, timeout_s=timeout_s
     )
     audit_user_id, _audit_email = _identity_for_audit(user)
@@ -1097,8 +1128,8 @@ def _run_internal_query(
         columns=columns,
         rows=serializable,
         row_count=len(serializable),
-        truncated=truncated,
         row_scope=row_scope,
+        **truncation,
     )
 
 
@@ -2181,6 +2212,8 @@ class QueryResult:
     row_scope: dict | None = None
     semantic_validation: dict | None = None
     dry_run_report: "QueryDryRunResponse | None" = None
+    truncated_reason: QueryTruncatedReason | None = None
+    truncated_limit: int | None = None
 
     @classmethod
     def planned(cls, report: "QueryDryRunResponse", t0: float) -> "QueryResult":
@@ -2200,6 +2233,8 @@ class QueryResult:
             columns=list(response.columns),
             rows=list(response.rows),
             truncated=bool(response.truncated),
+            truncated_reason=response.truncated_reason,
+            truncated_limit=response.truncated_limit,
             bytes_scanned=response.bytes_scanned,
             bytes_scanned_basis=response.bytes_scanned_basis,
             duration_ms=int((time.monotonic() - t0) * 1000),
@@ -2985,6 +3020,8 @@ def run_catalog_query(
                 )
                 _audit_dry_run(user, request.sql, report, _t0, delegated=_passthrough is not None)
                 return QueryResult.planned(report, _t0)
+            row_ceiling = _max_query_rows()
+            row_limit = min(request.limit, row_ceiling)
             result_bytes_cap = max_result_bytes()
             if _dbx_plan is not None:
                 # Databricks: the statement was rewritten to warehouse-native
@@ -2995,11 +3032,12 @@ def run_catalog_query(
                 # BigQuery they are result bytes, not scanned bytes, so they
                 # are deliberately NOT billed against the BQ daily byte quota
                 # (which prices a different thing on a different engine).
-                columns, rows, truncated, _dbx_bytes = _execute_databricks_plan(
-                    _dbx_plan, request.limit, user_id, timeout_s=_remaining_deadline(timeout_s, _t0)
+                columns, rows, remote_row_cut, _dbx_bytes = _execute_databricks_plan(
+                    _dbx_plan, row_limit, user_id, timeout_s=_remaining_deadline(timeout_s, _t0)
                 )
-                rows, bytes_truncated = iter_rows(rows, request.limit, result_bytes_cap)
-                truncated = truncated or bytes_truncated
+                rows, cutoff = iter_rows(rows, row_limit, result_bytes_cap)
+                if cutoff is None and remote_row_cut:
+                    cutoff = "rows"
                 _executed_engine = "databricks"
             elif _passthrough is not None:
                 try:
@@ -3010,7 +3048,7 @@ def run_catalog_query(
                         name_lookups=name_lookups,
                         policied_table_ids=policied_table_ids,
                         dry_run_set=dry_run_set,
-                        outer_limit=request.limit + 1,
+                        outer_limit=row_limit + 1,
                         timeout_s=_remaining_deadline(timeout_s, _t0),
                     )
                 except PolicyNameCollision as exc:
@@ -3022,7 +3060,7 @@ def run_catalog_query(
                     raise HTTPException(status_code=403, detail=identity_exc.detail()) from identity_exc
                 except PolicyError as exc:
                     _raise_user_sql_policy_error(exc, request.sql, conn, user, allowed)
-                columns, rows, truncated = _arrow_table_to_rows(table, request.limit, result_bytes_cap)
+                columns, rows, cutoff = arrow_rows(table, row_limit, result_bytes_cap)
                 _executed_engine = "bigquery"
             else:
                 # Performance fix: rewrite user SQL referencing BQ-remote tables
@@ -3074,7 +3112,7 @@ def run_catalog_query(
                             bq,
                             name_lookups=name_lookups,
                             labels=job_labels_for(user, "query"),
-                            outer_limit=request.limit + 1,
+                            outer_limit=row_limit + 1,
                             expected_ids=policied_table_ids,
                             timeout_s=_remaining_deadline(timeout_s, _t0),
                         )
@@ -3091,7 +3129,7 @@ def run_catalog_query(
                         raise HTTPException(status_code=403, detail=identity_exc.detail()) from identity_exc
                     except PolicyError as exc:
                         _raise_user_sql_policy_error(exc, request.sql, conn, user, allowed)
-                    columns, rows, truncated = _arrow_table_to_rows(table, request.limit, result_bytes_cap)
+                    columns, rows, cutoff = arrow_rows(table, row_limit, result_bytes_cap)
                     _executed_engine = "bigquery"
                 else:
                     table = None
@@ -3103,7 +3141,7 @@ def run_catalog_query(
                                 _inner_sql,
                                 user,
                                 dry_run_set=dry_run_set,
-                                outer_limit=request.limit + 1,
+                                outer_limit=row_limit + 1,
                                 timeout_s=_remaining_deadline(timeout_s, _t0),
                             )
                         except BqAccessError as exc:
@@ -3123,18 +3161,18 @@ def run_catalog_query(
                             user_id,
                         )
                     if table is not None:
-                        columns, rows, truncated = _arrow_table_to_rows(table, request.limit, result_bytes_cap)
+                        columns, rows, cutoff = arrow_rows(table, row_limit, result_bytes_cap)
                     else:
                         if policied_table_ids:
                             assert_policied_reads_unique(analytics, policied_table_ids, user)
                         _attach_remote_catalogs_if_referenced(analytics, request.sql, sql_lower, dry_run_set)
                         if policy_params:
-                            rows, truncated = cursor_rows(
-                                analytics.execute(policy_rewritten_sql, policy_params), request.limit, result_bytes_cap
+                            rows, cutoff = cursor_rows(
+                                analytics.execute(policy_rewritten_sql, policy_params), row_limit, result_bytes_cap
                             )
                         else:
-                            rows, truncated = cursor_rows(
-                                analytics.execute(policy_rewritten_sql), request.limit, result_bytes_cap
+                            rows, cutoff = cursor_rows(
+                                analytics.execute(policy_rewritten_sql), row_limit, result_bytes_cap
                             )
                         columns = [desc[0] for desc in analytics.description] if analytics.description else []
 
@@ -3197,12 +3235,12 @@ def run_catalog_query(
             columns=columns,
             rows=serializable_rows,
             row_count=len(serializable_rows),
-            truncated=truncated,
             bytes_scanned=_bytes_scanned,
             bytes_scanned_basis=_bytes_scanned_basis,
             row_scope=row_scope_payload(
                 policied_table_ids, restricted=policy_restricted_tables(policied_table_ids, user, conn)
             ),
+            **_query_truncation(cutoff, request.limit, row_ceiling, result_bytes_cap),
         )
         _steps.lap("access_ms")
         # Soft-enforce semantic check (consumption loop): the statement ran
@@ -3482,7 +3520,9 @@ def _execute_query(
     if app_scope is None:
         result = execute_unshared()
     else:
-        result = app_query_cache.run_for_app(request.sql, request.limit, app_scope, execute, solo=execute_unshared)
+        result = app_query_cache.run_for_app(
+            request.sql, request.limit, app_scope, execute, solo=execute_unshared, row_ceiling=_max_query_rows()
+        )
     if result.dry_run_report is not None:
         return result.dry_run_report
     _record_channel_data_call(user, request.sql, len(result.rows))
@@ -3491,6 +3531,8 @@ def _execute_query(
         rows=result.rows,
         row_count=len(result.rows),
         truncated=result.truncated,
+        truncated_reason=result.truncated_reason,
+        truncated_limit=result.truncated_limit,
         bytes_scanned=result.bytes_scanned,
         bytes_scanned_basis=result.bytes_scanned_basis,
         row_scope=result.row_scope,
@@ -6039,7 +6081,7 @@ def _execute_policied_remote_bq(
 
     Returns the full `pyarrow.Table` (labeled cost-attribution job, #752
     -- same shape `run_bq_query_to_arrow` always returns); callers needing
-    a row/column/truncated triple convert via `_arrow_table_to_rows`.
+    a column/row/cutoff triple convert via `arrow_rows`.
     """
     bq_sql, policy_params, policied_table_ids = _bq_policied_execution_sql(
         sql, principal, bq, name_lookups=name_lookups
@@ -6263,16 +6305,6 @@ def _estimate_remote_select(
             engine="bigquery",
             scan_bytes=int(_bq_dry_run_bytes(bq, rewritten, user=user, agent_name="scan")),
         )
-
-
-def _arrow_table_to_rows(table, limit: int, max_bytes: int) -> tuple[list, list, bool]:
-    """Convert a fully-materialized ``pyarrow.Table`` into the same
-    ``(columns, rows, truncated)`` shape a DuckDB cursor's
-    ``.fetchmany(limit + 1)`` call + slice produces, so a caller's
-    existing "convert to serializable types" step (`execute_query`) works
-    unchanged regardless of which execution path produced the result.
-    """
-    return arrow_rows(table, limit, max_bytes)
 
 
 def _view_targets_in(dry_run_set: list) -> list[str]:

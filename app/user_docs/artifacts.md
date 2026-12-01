@@ -545,6 +545,18 @@ shown as locked blocks and kept exactly as written. Where focused artifact
 settings are enabled, a **Final** artifact remains editable and updates retain
 its Final status. Otherwise, reopen it as Draft before editing.
 
+## Publishing from a scheduled agent
+
+An agent whose run nobody watches, such as a schedule, cannot publish with `agnes artifact
+create` or `agnes artifact update` in a shell command: a shell command always waits for an
+approval card nobody answers. It publishes with the `artifact_create_from_file` and
+`artifact_update_from_file` tools instead. The agent writes the page to a file in its
+sandbox and passes the path, so a large report never has to fit in a tool argument; the file is
+read inside the sandbox. The tools call the same routes as the command line, so the same rules hold: an
+agent can only add versions to artifacts it can edit, an artifact starts private unless the agent
+asks for wider reach, and making it visible to everyone still waits for a person. List the tools
+when you ask for the schedule and they are approved for its unattended runs when it is saved.
+
 ## Let an agent edit content
 
 As an artifact's owner, you can explicitly let an agent edit its content.
@@ -1772,9 +1784,13 @@ filter: `<agnes-filter param="region">` drives the parameter of that name on
 the components listed in `for`, or with `scope="report"` on every component
 whose query declares it. Without `multiple` the reader picks one value from a
 list; with `multiple` (list parameters only) they tick several and choose
-*Apply*. The choices come from `options="EMEA,US"` or from another query of
-the report with `options-query` and `options-column`, and a search box
-appears when there are more than six. A list parameter is declared as
+*Apply*. A text parameter that holds a month can add `"format": "year_month"`,
+so only a month written `2026-01` (month 01 to 12) is accepted: a default,
+an option or a reader's choice such as `2026-13` or `2026-1` is refused with
+"must be a year and month YYYY-MM". The choices come from
+`options="EMEA,US"` or from another query of the report with
+`options-query` and `options-column`, and a search box appears when there
+are more than six. A list parameter is declared as
 `string[]` or `int[]` and goes in the SQL as `account IN ($accounts)`; order
 and repeats do not matter, and a reader can pick up to 100 values. An empty
 choice matches nothing unless the query guards for it with
