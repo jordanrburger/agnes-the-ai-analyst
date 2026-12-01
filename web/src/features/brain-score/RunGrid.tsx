@@ -1,4 +1,4 @@
-import { ButtonInline, Table } from '@keboola/design'
+import { Button, ButtonInline, Table } from '@keboola/design'
 import { CheckIcon, LockIcon } from '@keboola/design/icons'
 import {
   DeltaChip,
@@ -50,12 +50,13 @@ export function gridCounts(
   }
 }
 
-export function ResultIcon({ result }: { result: CellResult }) {
+export function ResultIcon({ result, bare = false }: { result: CellResult; bare?: boolean }) {
   const mark = resultMark(result)
   if (mark === 'tick')
-    return <CheckIcon aria-hidden size={15} className="tw:text-muted-foreground" />
+    return <CheckIcon aria-hidden size={14} className="tw:size-3.5 tw:text-muted-foreground" />
   if (mark === 'lock')
-    return <LockIcon aria-hidden size={15} className="tw:text-muted-foreground" />
+    return <LockIcon aria-hidden size={14} className="tw:size-3.5 tw:text-muted-foreground" />
+  if (bare) return <StatusMark bare tone={mark.tone} glyph={mark.glyph} />
   return <StatusMark compact tone={mark.tone} glyph={mark.glyph} label={RESULT_WORD[result]} />
 }
 
@@ -116,15 +117,18 @@ function GridCellView({
   const attemptId = cell.attempt_id
   const change = changeWords(cell.change)
   const label = `${question.question}: ${RESULT_WORD[result]} as ${name}${change ? ` · ${change}` : ''}`
+  const pressed = openAttemptId === attemptId
   return (
     <IconButton
       label={label}
       variant="invisible"
       size="small"
-      aria-pressed={openAttemptId === attemptId}
+      block
+      className={pressed ? 'tw:bg-selected tw:text-selected-foreground' : undefined}
+      aria-pressed={pressed}
       onClick={() => onOpenAttempt(attemptId)}
     >
-      <ResultIcon result={result} />
+      <ResultIcon result={result} bare />
       <ChangeArrow change={cell.change} />
     </IconButton>
   )
@@ -160,63 +164,60 @@ export function RunGrid({
   const started = (cells ?? []).some(
     (cell) => cell.attempt_id !== null || cell.status !== 'waiting',
   )
+  const shown: GridShow = cells ? show : 'all'
   const rows = questions.filter((q) => {
-    if (show === 'problems') return hasProblem(rowCells(q, cells))
-    if (show === 'changed') return hasChange(rowCells(q, cells))
+    if (shown === 'problems') return hasProblem(rowCells(q, cells))
+    if (shown === 'changed') return hasChange(rowCells(q, cells))
     return true
   })
-  if (rows.length === 0 && show !== 'all')
-    return <StateView state="empty" message={EMPTY_FILTER[show]} />
+  if (rows.length === 0 && shown !== 'all')
+    return <StateView state="empty" message={EMPTY_FILTER[shown]} />
   return (
-    <div className="tw:overflow-x-auto">
-      <Table aria-label="Answers by question and person">
-        <Table.Header>
-          <Table.Row>
-            <Table.Head className="tw:min-w-64">Question</Table.Head>
+    <Table aria-label="Answers by question and person" containerClassName="tw:overflow-x-auto">
+      <Table.Header>
+        <Table.Row>
+          <Table.Head className="tw:min-w-64">Question</Table.Head>
+          {personas.map((persona) => (
+            <Table.Head key={persona.id} className="tw:text-center">
+              {personaName(persona)}
+            </Table.Head>
+          ))}
+        </Table.Row>
+      </Table.Header>
+      <Table.Body>
+        {rows.map((question) => (
+          <Table.Row key={question.id}>
+            <Table.Cell className="tw:min-w-64">
+              <span className="tw:flex tw:flex-col tw:items-start tw:gap-0.5">
+                <ButtonInline
+                  color="dark"
+                  className="tw:text-left"
+                  onClick={() => onOpenQuestion(question.id)}
+                >
+                  {question.question}
+                </ButtonInline>
+                <span className="tw:text-xs tw:text-muted-foreground">
+                  {question.trusted_path ? `Uses ${question.trusted_path.name}` : 'Any definition'}
+                </span>
+              </span>
+            </Table.Cell>
             {personas.map((persona) => (
-              <Table.Head key={persona.id} className="tw:text-center">
-                {personaName(persona)}
-              </Table.Head>
+              <Table.Cell key={persona.id} className="tw:text-center">
+                <GridCellView
+                  question={question}
+                  persona={persona}
+                  cell={byPair.get(cellKey(question.id, persona.id))}
+                  asked={question.expectations.some((e) => e.persona_id === persona.id)}
+                  started={started}
+                  openAttemptId={openAttemptId}
+                  onOpenAttempt={onOpenAttempt}
+                />
+              </Table.Cell>
             ))}
           </Table.Row>
-        </Table.Header>
-        <Table.Body>
-          {rows.map((question) => (
-            <Table.Row key={question.id}>
-              <Table.Cell className="tw:min-w-64">
-                <span className="tw:flex tw:flex-col tw:items-start tw:gap-0.5">
-                  <ButtonInline
-                    color="dark"
-                    className="tw:text-left"
-                    onClick={() => onOpenQuestion(question.id)}
-                  >
-                    {question.question}
-                  </ButtonInline>
-                  <span className="tw:text-xs tw:text-muted-foreground">
-                    {question.trusted_path
-                      ? `Uses ${question.trusted_path.name}`
-                      : 'Any definition'}
-                  </span>
-                </span>
-              </Table.Cell>
-              {personas.map((persona) => (
-                <Table.Cell key={persona.id} className="tw:text-center">
-                  <GridCellView
-                    question={question}
-                    persona={persona}
-                    cell={byPair.get(cellKey(question.id, persona.id))}
-                    asked={question.expectations.some((e) => e.persona_id === persona.id)}
-                    started={started}
-                    openAttemptId={openAttemptId}
-                    onOpenAttempt={onOpenAttempt}
-                  />
-                </Table.Cell>
-              ))}
-            </Table.Row>
-          ))}
-        </Table.Body>
-      </Table>
-    </div>
+        ))}
+      </Table.Body>
+    </Table>
   )
 }
 
@@ -287,10 +288,16 @@ function RunLegend() {
   )
 }
 
+export interface RunQueryState {
+  isError: boolean
+  refetch: () => unknown
+}
+
 export interface RunSectionContext {
   selectedRunId?: string
   now: Date
   cells: GridCell[] | undefined
+  run: RunQueryState
   search: SetSearch
   onShow: (show: GridShow) => void
   open: (next: Partial<SetSearch>) => void
@@ -321,6 +328,24 @@ export function runSection(set: SetDetail, ctx: RunSectionContext): DetailSectio
             )
           }
         />
+      ),
+    }
+  if (ctx.selectedRunId && !ctx.cells)
+    return {
+      id: 'run',
+      title,
+      body: ctx.run.isError ? (
+        <StateView
+          state="failed"
+          message="This run didn't load."
+          action={
+            <Button variant="secondary" onClick={() => void ctx.run.refetch()}>
+              Try again
+            </Button>
+          }
+        />
+      ) : (
+        <StateView state="loading" message="Loading run…" />
       ),
     }
   const show: GridShow = ctx.search.show ?? 'all'

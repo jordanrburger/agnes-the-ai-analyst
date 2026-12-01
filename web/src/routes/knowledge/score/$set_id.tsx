@@ -78,6 +78,7 @@ function BrainScoreSetRoute() {
           selectedRunId,
           now,
           cells: run.data?.grid,
+          run,
           search,
           onShow: (show) =>
             void navigate({

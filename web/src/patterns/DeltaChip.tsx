@@ -15,9 +15,9 @@ export interface DeltaChipProps {
 }
 
 function MovementIcon({ movement }: { movement: DeltaMovement }) {
-  if (movement === 'up') return <ArrowUpRight aria-hidden size={14} />
-  if (movement === 'down') return <ArrowDownRight aria-hidden size={14} />
-  return <ArrowRight aria-hidden size={14} />
+  if (movement === 'up') return <ArrowUpRight aria-hidden size={14} className="tw:size-3.5" />
+  if (movement === 'down') return <ArrowDownRight aria-hidden size={14} className="tw:size-3.5" />
+  return <ArrowRight aria-hidden size={14} className="tw:size-3.5" />
 }
 
 const VERDICT: Record<'previous' | 'target', Record<DeltaTone, string>> = {
