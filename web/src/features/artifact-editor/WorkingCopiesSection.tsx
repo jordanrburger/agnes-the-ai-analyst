@@ -251,8 +251,7 @@ export function WorkingCopiesSection({
           <Popover.Content
             align="end"
             collisionPadding={16}
-            className="tw:p-4"
-            style={{ width: 420, maxWidth: 'calc(100vw - 32px)' }}
+            className="copies-popover tw:p-4"
             tabIndex={-1}
             aria-labelledby="working-copies-heading"
             onOpenAutoFocus={(event) => {

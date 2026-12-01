@@ -12753,6 +12753,11 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
   pointer-events: none;
 }
 
+.copies-popover {
+  width: 420px;
+  max-width: calc(100vw - 32px);
+}
+
 .copies-list {
   display: grid;
 }
