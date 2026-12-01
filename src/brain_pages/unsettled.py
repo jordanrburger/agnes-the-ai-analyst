@@ -80,6 +80,7 @@ def _ask(extractor: Any, batch: list[dict], structure: list[dict]) -> Any:
             json_schema=ASSIGN_DEFINITIONS_SCHEMA,
             schema_name=PURPOSE,
             system=ASSIGN_DEFINITIONS_SYSTEM,
+            disable_thinking=True,
         )
 
 
