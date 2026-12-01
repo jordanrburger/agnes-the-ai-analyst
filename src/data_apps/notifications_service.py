@@ -159,11 +159,12 @@ def close_after_transfer(row: Mapping[str, Any], new_owner_id: str, resolution: 
         repo = notifications_inbox_repo()
     except RequiresPostgresBackend:
         return
+    former = str(row["owner_user_id"])
     keep = {str(new_owner_id)}
     if admin_reach(str(new_owner_id)):
         keep |= {str(admin["id"]) for admin in admin_recipients()}
     prefix = f"{row['id']}:"
     for kind in KINDS:
         for holder, tid in repo.open_target_pairs(kind, TARGET_TYPE, target_prefix=prefix):
-            if str(holder) not in keep:
+            if str(holder) not in keep or str(holder) == former:
                 resolve_target_notifications(kind, TARGET_TYPE, tid, resolution, user_id=str(holder))
