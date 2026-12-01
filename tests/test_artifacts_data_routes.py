@@ -20,6 +20,7 @@ from datetime import UTC, date, datetime, timedelta
 import pytest
 from fastapi.testclient import TestClient
 
+from src.artifacts import row_cap
 from tests.artifacts import reader_fixtures as _fx
 
 HOST = _fx.HOST
@@ -363,14 +364,14 @@ def test_a_query_over_its_row_cap_is_a_422_alone_and_its_sibling_still_serves(da
         "generation": 0,
         "last_error": "query 'big' returns more than 5000 rows; live data is never shown in part",
         "error_code": "row_cap_exceeded",
-        "hint": "aggregate in SQL",
+        "hint": row_cap.HINT,
     }
     live.snapshots["big"] = refused
     token = _token(reader_state["artifact"])
 
     named = data_client.get(f"/p/{SHARE}/data/big", headers=_auth(token))
     assert named.status_code == 422
-    assert named.json() == {"error": "row_cap_exceeded", "message": refused["last_error"], "hint": "aggregate in SQL"}
+    assert named.json() == {"error": "row_cap_exceeded", "message": refused["last_error"], "hint": row_cap.HINT}
     body = data_client.post(f"/p/{SHARE}/data/refresh", headers=_auth(token)).json()
     assert body["refused"]["big"] == {"status": 422, "body": named.json()}
     assert "big" not in body["snapshots"] and body["snapshots"]["revenue"]["rows"] == [[7]]
