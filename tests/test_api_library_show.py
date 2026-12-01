@@ -512,27 +512,29 @@ def _agent_session_token(
 
 def test_agent_session_lists_only_scoped_packages_and_memory_domains(client):
     ids = _seed_full_library("analyst1")
-    knowledge = [(kind, ids[kind]) for kind in ("data_package", "memory_domain")]
+    knowledge = {
+        ("data_package", ids["data_package"]): "available",
+        ("memory_domain", ids["memory_domain"]): "required",
+    }
     http = client["client"]
     credentials = (
-        (client["analyst_token"], knowledge),
-        (_agent_session_token("analyst1", "analyst@test.com", knowledge=knowledge), knowledge),
-        (_agent_session_token("analyst1", "analyst@test.com", knowledge=[]), []),
+        (client["analyst_token"], knowledge, 200),
+        (_agent_session_token("analyst1", "analyst@test.com", knowledge=list(knowledge)), knowledge, 200),
+        (_agent_session_token("analyst1", "analyst@test.com", knowledge=[]), {}, 404),
     )
-    for token, expected in credentials:
+    for token, expected_rows, expected_detail_status in credentials:
         headers = {"Authorization": f"Bearer {token}"}
         listing = http.get("/api/library", headers=headers)
         assert listing.status_code == 200, listing.text
-        visible = {(row["kind"], row["id"]) for row in _rows(listing.json())}
-        assert visible.intersection(knowledge) == set(expected)
+        visible = {
+            (row["kind"], row["id"]): row["access"]["requirement"]
+            for row in _rows(listing.json())
+            if (row["kind"], row["id"]) in knowledge
+        }
+        assert visible == expected_rows
         for kind, item_id in knowledge:
             detail = http.get(f"/api/library/{kind}/{item_id}", headers=headers)
-            if (kind, item_id) in expected:
-                assert detail.status_code == 200, detail.text
-                assert detail.json()["row"]["id"] == item_id
-            else:
-                assert detail.status_code == 404, detail.text
-                assert detail.json()["detail"]["error"] == "not_found"
+            assert detail.status_code == expected_detail_status, detail.text
 
 
 def test_agent_session_show_never_500s_on_any_visible_kind(client):

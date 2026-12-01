@@ -71,9 +71,9 @@ edited, which is never silently treated as "start again".
 
 An agent-scoped PAT (`agent_pat`) is refused on every `/api/library*` route
 (`401 agent_pat_wrong_surface`). A live agent session can list its Library
-through the CLI or the `library_list` MCP tool. For a restricted session,
-including an agent session or a collaborative session, the shared endpoint
-uses the session's effective scope for data packages and memory domains.
+through the CLI or the `library_list` MCP tool. These listings use the
+effective scope of the agent session or Collaborative Session for data
+packages and memory domains.
 
 A response with a non-empty `load_errors` (one or more backing sections
 failed to enumerate) prints a `Warning: ... could not be loaded` line per
@@ -111,9 +111,10 @@ An unknown `kind`, an unknown `item_id`, and an id you cannot see all answer
 the same `not_found` — Library existence is never leaked through a
 different error for a hidden row.
 
-A restricted session can look up rows in its effective scope. For kinds
-whose detail builder requires a person's identity, the response includes
-the scoped row and its access block with `detail: null`.
+An agent session or Collaborative Session can look up data packages and
+memory domains in its effective scope. When a kind's detail builder requires
+a person's identity, the response includes the row and its access block
+with `detail: null`.
 
 ## `agnes library add` / `agnes library remove`
 

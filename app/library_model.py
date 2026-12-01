@@ -2366,7 +2366,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
         if not _sweep_needed(type_key):
             continue
         try:
-            entries = resolver.stack(principal, rt) if principal is not None else resolver.browse(uid, rt)
+            entries = resolver.browse(uid, rt, principal=principal)
             if type_key == "data_package" and index_package_tables:
                 try:
                     pkg_table_terms = _package_table_terms({e.id for e in entries})
