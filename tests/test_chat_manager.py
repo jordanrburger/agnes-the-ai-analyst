@@ -3097,18 +3097,14 @@ def test_idle_ttl_pauses_instead_of_kills(tmp_path):
     asyncio.run(_run())
 
 
-def test_idle_ttl_reaper_does_not_pause_a_session_mid_resume(tmp_path, monkeypatch):
-    import app.chat.manager as manager_mod
+def test_idle_ttl_reaper_does_not_pause_a_session_mid_resume(tmp_path):
     from app.chat.types import RELAY_PROTOCOL_VERSION
-
-    monkeypatch.setattr(manager_mod, "ticket_repo", lambda: _FakeTicketRepo())
 
     async def _run():
         from datetime import datetime as _dt
         from datetime import timedelta
 
         mgr = _make_pause_manager(tmp_path, linger_seconds=0)
-        monkeypatch_workdir(mgr)
         provider = mgr._provider
         s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
         ws = FakeWS()
@@ -3126,16 +3122,8 @@ def test_idle_ttl_reaper_does_not_pause_a_session_mid_resume(tmp_path, monkeypat
         stale = _dt.now(UTC) - timedelta(hours=2)
         live.last_activity = stale
 
-        ticket_reached = asyncio.Event()
-        release_ticket = asyncio.Event()
-        original_push = mgr._push_ticket_frame
-
-        async def _blocked_push(target):
-            ticket_reached.set()
-            await release_ticket.wait()
-            await original_push(target)
-
-        mgr._push_ticket_frame = _blocked_push
+        parked.stdin_reached.clear()
+        parked.stdin_gate = asyncio.Event()
         original_config = mgr._config
 
         class _PatchedConfig:
@@ -3147,14 +3135,13 @@ def test_idle_ttl_reaper_does_not_pause_a_session_mid_resume(tmp_path, monkeypat
         mgr._config = _PatchedConfig()
         reopened = FakeWS()
         resume_task = asyncio.create_task(mgr.attach(s.id, reopened))
-        await asyncio.wait_for(ticket_reached.wait(), timeout=10)
+        await asyncio.wait_for(parked.stdin_reached.wait(), timeout=10)
         live.last_activity = stale
         await asyncio.wait_for(mgr._reap_once(), timeout=10)
         assert parked.sandbox_id not in provider.paused, "the reaper paused a sandbox mid-resume"
-        release_ticket.set()
+        parked.stdin_gate.set()
         await asyncio.wait_for(resume_task, timeout=10)
         mgr._config = original_config
-        mgr._push_ticket_frame = original_push
 
         assert live.state == SessionState.ACTIVE
         assert live.handle is parked
