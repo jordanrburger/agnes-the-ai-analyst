@@ -9,7 +9,14 @@ import pytest
 
 from app.auth.session_principal import AgentPrincipal
 from tests.db_pg import test_artifacts_data_reader_pg as data_reader
-from tests.db_pg.test_artifacts_data_reader_pg import NEW_QUERIES, HOST, READER, _publish, _viewer_with_approved_v1
+from tests.db_pg.test_artifacts_data_reader_pg import (
+    HOST,
+    NEW_QUERIES,
+    OWNER,
+    READER,
+    _publish,
+    _viewer_with_approved_v1,
+)
 
 stack = data_reader.stack
 client = data_reader.client
@@ -46,9 +53,71 @@ def _agent(artifact_id: str) -> AgentPrincipal:
     )
 
 
-def _session_origin() -> dict:
-    now = int(time.time())
-    return {"k": "session", "iat": now - 5, "exp": now + 3600}
+def _claims(token: str) -> dict:
+    import hashlib
+
+    from app.auth.jwt import verify_token
+
+    return {"k": "claims", "claims": verify_token(token), "digest": hashlib.sha256(token.encode()).hexdigest()}
+
+
+def _session_origin(user_id: str = READER, email: str = "r@example.com") -> dict:
+    from app.auth.jwt import create_access_token
+
+    return _claims(create_access_token(user_id, email))
+
+
+class _ChatSessions:
+    def __init__(self) -> None:
+        self.sessions: dict[str, SimpleNamespace] = {}
+
+    def get_session(self, chat_id: str):
+        return self.sessions.get(chat_id)
+
+
+def _chat(agent_id=None) -> SimpleNamespace:
+    return SimpleNamespace(
+        archived=False,
+        user_email="r@example.com",
+        agent_id=agent_id,
+        channel_thread_id=None,
+        origin=None,
+        surface=None,
+        profile=None,
+    )
+
+
+@pytest.fixture
+def chat_sessions(monkeypatch):
+    sessions = _ChatSessions()
+    sessions.sessions["chat-render-1"] = _chat()
+    monkeypatch.setattr("src.repositories.chat_session_repo", lambda: sessions)
+    return sessions
+
+
+@pytest.fixture
+def agent_session(monkeypatch, chat_sessions, stack):
+    from app.auth.access import mint_agent_session_jwt
+
+    artifact_id = stack["artifact"]["id"]
+    state = {"paused": False, "yielded": False}
+    chat_sessions.sessions["sess-render"] = _chat(agent_id="agent-render")
+
+    def agent(agent_id, include_managed=False):
+        return {"id": agent_id, "owner_user_id": READER, "deleted_at": None} if agent_id == "agent-render" else None
+
+    monkeypatch.setattr("src.repositories.agents_repo", lambda: SimpleNamespace(get_by_id=agent))
+    monkeypatch.setattr("app.auth.run_identity.agent_is_paused", lambda agent_id: state["paused"])
+    monkeypatch.setattr("app.auth.run_identity.session_run_is_yielded", lambda session_id: state["yielded"])
+    monkeypatch.setattr(
+        "src.agent_scope_intersection.resolve_caller_authority",
+        lambda agent_id, user_id: {"artifact": frozenset({artifact_id})},
+    )
+    monkeypatch.setattr(
+        "app.render.principal._current_intersection", lambda original: {"artifact": frozenset({artifact_id})}
+    )
+    state["origin"] = _claims(mint_agent_session_jwt("sess-render"))
+    return state
 
 
 def _render_page(
@@ -67,6 +136,7 @@ def _render_page(
         "version_number": int(version or artifact["head_version"]),
         "version_sha256": None,
         "principal": render_principal.snapshot(principal) if principal is not None else None,
+        "caller_key": render_principal.caller_key(principal) if principal is not None else f"user:{READER}",
         "config": config if principal is None else ({"origin": origin} if origin else {}),
     }
     render_jobs.jobs[job["id"]] = job
@@ -136,14 +206,16 @@ def test_r1_a_render_cannot_read_data_once_the_callers_access_is_revoked(client,
     assert "rows" not in response.json()
 
 
-def test_r1_an_agent_render_carries_the_agents_authority_not_the_persons(client, stack, render_jobs, monkeypatch):
+def test_r1_an_agent_render_carries_the_agents_authority_not_the_persons(
+    client, stack, render_jobs, agent_session, monkeypatch
+):
     share = stack["artifact"]["share_id"]
     artifact_id = stack["artifact"]["id"]
     stack["live"].refresh_shared(stack["artifact"], actor_user_id=READER)
     live = {"artifact": frozenset({artifact_id})}
     monkeypatch.setattr("app.render.principal._current_intersection", lambda original: live)
 
-    _job, page = _render_page(client, stack, render_jobs, principal=_agent(artifact_id))
+    _job, page = _render_page(client, stack, render_jobs, principal=_agent(artifact_id), origin=agent_session["origin"])
     auth = _token(page)
 
     assert client.get(f"/p/{share}/data/revenue", headers=auth).json()["rows"] == [[1]]
@@ -153,15 +225,14 @@ def test_r1_an_agent_render_carries_the_agents_authority_not_the_persons(client,
     assert "rows" not in narrowed.json()
 
 
-def test_r1_an_agent_render_never_reads_viewer_mode_rows_as_its_person(client, stack, render_jobs, monkeypatch):
+def test_r1_an_agent_render_never_reads_viewer_mode_rows_as_its_person(
+    client, stack, render_jobs, agent_session, monkeypatch
+):
     share = stack["artifact"]["share_id"]
     artifact_id = stack["artifact"]["id"]
     _viewer_with_approved_v1(stack, monkeypatch)
-    monkeypatch.setattr(
-        "app.render.principal._current_intersection", lambda original: {"artifact": frozenset({artifact_id})}
-    )
 
-    _job, page = _render_page(client, stack, render_jobs, principal=_agent(artifact_id))
+    _job, page = _render_page(client, stack, render_jobs, principal=_agent(artifact_id), origin=agent_session["origin"])
     auth = _token(page)
 
     refreshed = client.post(f"/p/{share}/data/refresh", headers=auth)
@@ -213,11 +284,14 @@ class _Pats:
 
 
 def test_item1_revoking_the_pat_that_asked_for_the_render_ends_its_data(client, stack, render_jobs, monkeypatch):
+    from app.auth.jwt import create_access_token
+
     share = stack["artifact"]["share_id"]
     stack["live"].refresh_shared(stack["artifact"], actor_user_id=READER)
     pats = _Pats()
     monkeypatch.setattr("src.repositories.access_token_repo", lambda: pats)
-    _job, page = _render_page(client, stack, render_jobs, origin={"k": "pat", "jti": "tok-render"})
+    pat = create_access_token(READER, "r@example.com", typ="pat", token_id="tok-render")
+    _job, page = _render_page(client, stack, render_jobs, origin=_claims(pat))
     auth = _token(page)
     assert client.get(f"/p/{share}/data/revenue", headers=auth).status_code == 200
 
@@ -286,34 +360,26 @@ def test_item4_a_render_may_run_a_shared_filtered_read_but_not_a_refresh(client,
     assert refresh.status_code == 403
 
 
-class _ChatSessions:
-    def __init__(self) -> None:
-        self.sessions: dict[str, SimpleNamespace] = {}
+def _revoke_sessions(stack) -> None:
+    import sqlalchemy as sa
 
-    def get_session(self, chat_id: str):
-        return self.sessions.get(chat_id)
-
-
-def _chat_origin(session_id: str = "chat-render-1") -> dict:
-    now = int(time.time())
-    return {"k": "chat", "sid": session_id, "iat": now - 5, "exp": now + 3600}
+    with stack["data_repo"].engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE users SET session_revoked_before = now() + interval '5 seconds' WHERE id = :id"),
+            {"id": READER},
+        )
 
 
-@pytest.fixture
-def chat_sessions(monkeypatch):
-    sessions = _ChatSessions()
-    sessions.sessions["chat-render-1"] = SimpleNamespace(archived=False, user_email="R@example.com")
-    monkeypatch.setattr("src.repositories.chat_session_repo", lambda: sessions)
-    return sessions
-
-
-@pytest.mark.parametrize("end", ["archived", "deleted", "token_expired"])
+@pytest.mark.parametrize("end", ["archived", "deleted", "token_expired", "signed_out"])
 def test_item1_a_chat_session_render_reads_while_the_session_lives_and_stops_when_it_ends(
-    client, stack, render_jobs, chat_sessions, end
+    client, stack, render_jobs, chat_sessions, monkeypatch, end
 ):
+    from app.auth.access import mint_session_jwt
+
     share = stack["artifact"]["share_id"]
     stack["live"].refresh_shared(stack["artifact"], actor_user_id=READER)
-    job, page = _render_page(client, stack, render_jobs, origin=_chat_origin())
+    origin = _claims(mint_session_jwt("r@example.com", "chat-render-1"))
+    job, page = _render_page(client, stack, render_jobs, origin=origin)
     auth = _token(page)
     assert client.get(f"/p/{share}/data/revenue", headers=auth).json()["rows"] == [[1]]
 
@@ -321,51 +387,76 @@ def test_item1_a_chat_session_render_reads_while_the_session_lives_and_stops_whe
         chat_sessions.sessions["chat-render-1"].archived = True
     elif end == "deleted":
         chat_sessions.sessions.clear()
+    elif end == "signed_out":
+        _revoke_sessions(stack)
+        job["config"]["origin"]["claims"]["typ"] = "session"
     else:
-        job["config"]["origin"]["exp"] = int(time.time()) - 1
+        job["config"]["origin"]["claims"]["exp"] = int(time.time()) - 1
 
     ended = client.get(f"/p/{share}/data/revenue", headers=auth)
     assert ended.status_code in (403, 404)
     assert "rows" not in ended.json()
 
 
-def test_item1_an_agent_render_from_a_chat_stops_when_the_chat_ends(
-    client, stack, render_jobs, chat_sessions, monkeypatch
+@pytest.mark.parametrize("end", ["paused", "yielded", "archived"])
+def test_item_b_an_agent_session_render_stops_when_the_agent_is_paused_or_yields_or_the_chat_ends(
+    client, stack, render_jobs, agent_session, chat_sessions, end
 ):
     share = stack["artifact"]["share_id"]
     artifact_id = stack["artifact"]["id"]
     stack["live"].refresh_shared(stack["artifact"], actor_user_id=READER)
-    monkeypatch.setattr(
-        "app.render.principal._current_intersection", lambda original: {"artifact": frozenset({artifact_id})}
-    )
-    _job, page = _render_page(client, stack, render_jobs, principal=_agent(artifact_id), origin=_chat_origin())
+    _job, page = _render_page(client, stack, render_jobs, principal=_agent(artifact_id), origin=agent_session["origin"])
     auth = _token(page)
     assert client.get(f"/p/{share}/data/revenue", headers=auth).json()["rows"] == [[1]]
 
-    chat_sessions.sessions["chat-render-1"].archived = True
+    if end == "archived":
+        chat_sessions.sessions["sess-render"].archived = True
+    else:
+        agent_session[end] = True
 
     ended = client.get(f"/p/{share}/data/revenue", headers=auth)
     assert ended.status_code in (403, 404)
     assert "rows" not in ended.json()
 
 
-def test_item1_an_mcp_connector_render_reads_while_its_oauth_token_lives(client, stack, render_jobs, monkeypatch):
-    from app.auth.pat_resolver import OAUTH_TOKEN_HASH_CLAIM
+@pytest.mark.parametrize("end", ["oauth_revoked", "signed_out"])
+def test_item_a_an_mcp_connector_render_stops_when_its_token_or_the_persons_sessions_are_revoked(
+    client, stack, render_jobs, monkeypatch, end
+):
+    from app.auth.jwt import create_access_token
 
     share = stack["artifact"]["share_id"]
     stack["live"].refresh_shared(stack["artifact"], actor_user_id=READER)
+    connector = create_access_token(READER, "r@example.com", extra_claims={"scope": "mcp-oauth"})
+    origin = _claims(connector)
     live = {"token": True}
-    digest = "a" * 64
     monkeypatch.setattr(
-        "app.auth.mcp_oauth.access_token_hash_is_live",
-        lambda token_hash, check_expiry=True: live["token"] and token_hash == digest,
+        "app.auth.mcp_oauth.issued_access_token_digest_is_live",
+        lambda token_digest: live["token"] and token_digest == origin["digest"],
     )
-    _job, page = _render_page(client, stack, render_jobs, origin={"k": "mcp", OAUTH_TOKEN_HASH_CLAIM: digest})
+    _job, page = _render_page(client, stack, render_jobs, origin=origin)
     auth = _token(page)
     assert client.get(f"/p/{share}/data/revenue", headers=auth).json()["rows"] == [[1]]
 
-    live["token"] = False
+    if end == "oauth_revoked":
+        live["token"] = False
+    else:
+        _revoke_sessions(stack)
 
-    revoked = client.get(f"/p/{share}/data/revenue", headers=auth)
-    assert revoked.status_code in (403, 404)
-    assert "rows" not in revoked.json()
+    ended = client.get(f"/p/{share}/data/revenue", headers=auth)
+    assert ended.status_code in (403, 404)
+    assert "rows" not in ended.json()
+
+
+def test_item_c_a_credential_record_of_another_person_does_not_hold_for_this_job(stack, render_jobs, agent_session):
+    from app.render import grants
+    from app.render import principal as render_principal
+
+    job = {"caller_key": f"user:{READER}"}
+    agent_job = {"caller_key": render_principal.caller_key(_agent(stack["artifact"]["id"]))}
+
+    assert grants.credential_live(_session_origin(), job)
+    assert not grants.credential_live(_session_origin(OWNER, "o@example.com"), job)
+    assert not grants.credential_live(agent_session["origin"], job)
+    assert grants.credential_live(agent_session["origin"], agent_job)
+    assert not grants.credential_live(_session_origin(), agent_job)

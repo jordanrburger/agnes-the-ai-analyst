@@ -20845,7 +20845,9 @@ def register_foundation_tools(
         refused, failed, timed_out or unobservable, a summary, and per
         viewport and query its state, reason and row count); anything but
         ready or not_applicable is errors_found, so never call such a page
-        done. status failed with an error
+        done. live_data is the page's own account of itself (author code can
+        change it): it catches data that did not load, it never proves the
+        numbers are right. status failed with an error
         means the render itself did not run (browser unavailable, timeout,
         queue full); it says nothing about the page. Look at the screenshots
         before you say the page is done and quote the findings; a screenshot

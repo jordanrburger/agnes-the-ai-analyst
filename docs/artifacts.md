@@ -1254,14 +1254,17 @@ click-to-filter source carries `data-agnes-filter-off="sign_in"` or
 its own: read-only, bound to the running render job (`bnd.sb = "render"`), and
 alive only while that job runs, its caller can still read the artifact and the
 credential that asked for the render is still live. The job records that
-credential when it is queued and every data call checks it again against the
-credential's own record: a browser session (signing out ends it), a PAT with
-its lineage (revoking it or an ancestor ends it), a chat-session token (its
-expiry, signing out, and the chat session itself: an archived or deleted chat
-ends it, for an agent's render too) and an MCP connector token (its OAuth
-access-token record: revoked or expired ends it). A Storage API token has no
-local revocation record, so a render it asks for gets no data token and
-reports live data as `refused` with `reason: credential_not_bindable`. The data routes answer the
+credential when it is queued (its verified claims and the digest of the token,
+never the token) and every page grant, media request and data call replays
+them through the same decision normal sign-in takes
+(`app.auth.pat_resolver.resolve_verified_claims`): expiry, signing out, a
+revoked PAT or ancestor, a revoked or expired MCP connector token, a paused or
+deleted agent, a yielded task. The credential must still resolve to the same
+caller the render was asked for, so a record cannot be moved to another job.
+A render asked for from a chat also ends when that chat is archived or
+deleted. A Storage API token is verified against Keboola on every request and
+has no local record, so a render it asks for gets no data token and reports
+live data as `refused` with `reason: credential_not_bindable`. The data routes answer the
 token with exactly the caller's authority: a person reads as themselves,
 narrowed to the credential surface recorded when the render was asked for (a
 `stack` PAT stays `stack`) and, when the request came from a conversation, to
@@ -1284,10 +1287,14 @@ author code has answered and every component has drawn, and the state of each
 query (`ready`, `failed`, `refused`, `timed_out`, `pending` while an element
 that shows it has not drawn, `not_requested` for one the page never asked for);
 an answer that carries no rows because the snapshot is unavailable or withheld
-is `failed` with its reason. The render reads it through a reference the
-helper registers when it loads, which author code that replaces
-`window.Agnes.settled` later does not change. It is still the page's own
-account of itself, not a verification: author code runs in the same page.
+is `failed` with its reason. A later request of a query from author code
+(`Agnes.run` with other parameters) replaces the earlier one, and any change
+in what a component shows moves the generation.
+
+`live_data` is the page's own account of itself: the render reads
+`window.Agnes.settled()` from the page, and author code in the same page can
+change what it says. It catches live data that did not load; it never proves
+that the numbers on the page are right.
 
 The render waits for two settled observations at the same generation inside
 one deadline, the job's own deadline from the moment it was claimed, which the

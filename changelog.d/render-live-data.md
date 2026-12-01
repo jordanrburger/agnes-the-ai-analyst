@@ -13,3 +13,6 @@
   the asking conversation's audience, reads only the query set of the version it
   shows (`version_not_current` otherwise), may run filtered reads, waits within
   the job's own deadline, and reports `unstable` when the data kept changing.
+  Chat sessions, agent sessions and MCP connector tokens are followed through
+  the same check normal sign-in uses; `live_data` is the page's own account of
+  itself and never proves the numbers are right.

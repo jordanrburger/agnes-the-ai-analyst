@@ -37,78 +37,69 @@ def mint(job: dict[str, Any], *, share_id: str, host: str, ttl_s: int) -> str:
     return token
 
 
-def request_credential(request: Any) -> dict[str, Any] | None:
-    from app.artifacts.reader_auth import origin_credential
-    from app.auth.dependencies import non_interactive_credential_kind, request_credential_token
-    from app.auth.pat_resolver import OAUTH_TOKEN_HASH_CLAIM, credential_anchor_claims
-    from app.auth.session_binding import CARRIED_SESSION_CLAIM
+REPLAY_METHOD = "POST"
+REPLAY_PATH = "/api/render-jobs"
 
-    origin = origin_credential(request)
-    if origin is not None:
-        return origin
-    kind = non_interactive_credential_kind(request)
+
+def request_credential(request: Any) -> dict[str, Any] | None:
+    import hashlib
+
+    from app.auth.dependencies import is_local_dev_mode, request_credential_token
+
     state = getattr(request, "state", None)
     payload = getattr(state, "token_payload", None) if state is not None else None
-    payload = payload if isinstance(payload, dict) else {}
-    if kind == "an MCP connector token":
-        claims = credential_anchor_claims(payload, request_credential_token(request))
-        oauth_hash = claims.get(OAUTH_TOKEN_HASH_CLAIM)
-        return {"k": "mcp", OAUTH_TOKEN_HASH_CLAIM: oauth_hash} if oauth_hash else None
-    if kind == "a chat-session credential":
-        session_id = payload.get("chat_session_id") or payload.get(CARRIED_SESSION_CLAIM)
-        try:
-            iat, exp = int(payload["iat"]), int(payload["exp"])
-        except (KeyError, TypeError, ValueError):
-            return None
-        if not isinstance(session_id, str) or not session_id:
-            return None
-        return {"k": "chat", "sid": session_id, "iat": iat, "exp": exp}
+    token = request_credential_token(request)
+    if isinstance(payload, dict) and payload and token:
+        return {"k": "claims", "claims": dict(payload), "digest": hashlib.sha256(token.encode()).hexdigest()}
+    if is_local_dev_mode():
+        return {"k": "dev"}
     return None
 
 
-def _chat_credential_live(record: dict[str, Any], user: dict) -> bool:
-    import time
+def _replay_request() -> Any:
+    from starlette.requests import Request
 
-    from app.auth.pat_resolver import session_revoked
+    return Request({"type": "http", "method": REPLAY_METHOD, "path": REPLAY_PATH, "headers": [], "query_string": b""})
+
+
+def _chat_session_open(claims: dict[str, Any]) -> bool:
+    from app.auth.session_binding import CARRIED_SESSION_CLAIM
     from src.repositories import chat_session_repo
 
-    try:
-        iat, exp = int(record.get("iat") or 0), int(record.get("exp") or 0)
-    except (TypeError, ValueError):
-        return False
-    if not iat or not exp or time.time() >= exp or session_revoked(user, iat):
-        return False
-    session = chat_session_repo().get_session(str(record.get("sid") or ""))
-    if session is None or getattr(session, "archived", False):
-        return False
-    return str(getattr(session, "user_email", "") or "").lower() == str(user.get("email") or "").lower()
+    session_id = claims.get("chat_session_id") or claims.get(CARRIED_SESSION_CLAIM)
+    if not session_id:
+        return True
+    session = chat_session_repo().get_session(str(session_id))
+    return session is not None and not getattr(session, "archived", False)
 
 
-def credential_live(record: dict[str, Any], user: dict) -> bool:
-    from app.artifacts.reader_auth import origin_credential_live
-    from app.auth.pat_resolver import OAUTH_TOKEN_HASH_CLAIM, credential_anchor_refusal
+def credential_live(record: dict[str, Any], job: dict[str, Any]) -> bool:
+    from app.auth.dependencies import is_local_dev_mode
+    from app.auth.pat_resolver import resolve_verified_claims
+    from app.render import principal as render_principal
 
     kind = record.get("k")
-    if kind == "chat":
-        return _chat_credential_live(record, user)
-    if kind == "mcp":
-        anchor = {OAUTH_TOKEN_HASH_CLAIM: record.get(OAUTH_TOKEN_HASH_CLAIM)}
-        return credential_anchor_refusal(user, anchor) is None
-    return origin_credential_live(record, user)
+    if kind == "dev":
+        return is_local_dev_mode()
+    claims, digest = record.get("claims"), record.get("digest")
+    if kind != "claims" or not isinstance(claims, dict) or not isinstance(digest, str) or not digest:
+        return False
+    resolved, _reason = resolve_verified_claims(
+        dict(claims), token_digest=digest, request=_replay_request(), replay=True
+    )
+    if resolved is None or render_principal.caller_key(resolved) != job.get("caller_key"):
+        return False
+    return _chat_session_open(claims)
 
 
-def _origin_holds(job: dict[str, Any], user: dict, *, for_data: bool) -> bool:
+def _origin_holds(job: dict[str, Any], *, for_data: bool) -> bool:
     origin = (job.get("config") or {}).get("origin")
     if not isinstance(origin, dict):
         return not for_data
-    return credential_live(origin, user)
-
-
-def _principal_origin_holds(job: dict[str, Any], user: dict) -> bool:
-    origin = (job.get("config") or {}).get("origin")
-    if not isinstance(origin, dict) or origin.get("k") != "chat":
-        return True
-    return _chat_credential_live(origin, user)
+    try:
+        return credential_live(origin, job)
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def job_level(job: dict[str, Any], artifact: dict, *, for_data: bool = False) -> tuple[dict, str] | None:
@@ -122,13 +113,11 @@ def job_level(job: dict[str, Any], artifact: dict, *, for_data: bool = False) ->
     user = users_repo().get_by_id(str(job.get("user_id") or ""))
     if user is None or not account_usable(user):
         return None
+    if not _origin_holds(job, for_data=for_data):
+        return None
     if job.get("principal") is None:
-        if not _origin_holds(job, user, for_data=for_data):
-            return None
         level = reader_level(user, artifact)
     else:
-        if not _principal_origin_holds(job, user):
-            return None
         current = render_principal.current(job["principal"])
         level = effective_level(current, artifact) if current is not None else None
     return (user, level) if level else None
@@ -184,8 +173,21 @@ def redeem(token: str, *, share_id: str, number: int, host: str) -> RedeemedGran
 
 
 def binding_level(job_id: str, subject: str, artifact: dict) -> str | None:
-    authority = binding_authority(job_id, subject, artifact)
-    return authority[1] if authority else None
+    from src.repositories import render_jobs_repo
+
+    if not job_id or not subject:
+        return None
+    try:
+        jobs = render_jobs_repo()
+        if not jobs.running_for(job_id, subject):
+            return None
+        job = jobs.get(job_id)
+        if job is None or str(job.get("user_id")) != subject:
+            return None
+        access = job_level(job, artifact)
+    except Exception:  # noqa: BLE001
+        return None
+    return access[1] if access else None
 
 
 def _with_context(user: dict, job: dict[str, Any]) -> dict:

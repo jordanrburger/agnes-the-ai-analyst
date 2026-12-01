@@ -766,7 +766,9 @@ the screenshots and read the findings.
   `still_running` is a slow query, not a broken one. Never call a page done
   while its live data is `partial`, `unstable`, `refused`, `failed`,
   `timed_out` or `unobservable`. Read each viewport's `live_data` too: one
-  screen size can fail where another loaded.
+  screen size can fail where another loaded. `live_data` is the page's own
+  account of itself: it catches data that did not load, it never proves the
+  numbers are right.
 - A screenshot does not guarantee quality. It is one browser at a few sizes:
   say what you saw, never that the page "looks right" everywhere.
 

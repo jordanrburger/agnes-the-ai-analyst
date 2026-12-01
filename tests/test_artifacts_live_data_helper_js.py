@@ -1028,13 +1028,50 @@ Object.assign(scenarios, {
     return {settled: state.settled, a: [a.state, a.reason]};
   },
 
-  async probe_keeps_the_runtimes_own_check() {
-    routes = {'GET /': [MANIFEST]};
+  async a_later_direct_run_supersedes_an_earlier_one() {
+    routes = {
+      'GET /': [[200, {mode: 'shared', queries: [{name: 'a'}]}]],
+      'POST /a/runs': [[202, {run_key: 'k1', status: 'running', name: 'a', max_wait_s: 3660}],
+        [200, {run_key: 'k2', status: 'ready', columns: ['value'], rows: [[2]]}]],
+      'POST /token': [[200, {token: 'tok1', expires_in: 900}]],
+    };
+    routes['GET /a/runs/k1'] = {get length() { return 2; }, shift: () =>
+      clock - 1000000 > 100000 ? [200, {run_key: 'k1', status: 'failed', error: 'boom'}] : [202, {run_key: 'k1', status: 'running'}]};
     const Agnes = load();
     await settle();
-    Agnes.settled = () => ({settled: true, fake: true});
-    const probed = typeof window.__agnesRenderProbe === 'function' ? window.__agnesRenderProbe() : null;
-    return {probe: !!probed && probed.runtime === true && !probed.fake, overwritten: !!Agnes.settled().fake};
+    let slow = null;
+    Agnes.run('a', {params: {month: '2026-01'}}).then(() => { slow = 'ready'; }, e => { slow = 'failed'; });
+    await settle();
+    await Agnes.run('a', {params: {month: '2026-02'}});
+    const pick = () => {
+      const state = Agnes.settled();
+      return {settled: state.settled, pending: state.pending, a: state.queries.map(q => [q.name, q.state, q.rows])};
+    };
+    const shown = pick();
+    let guard = 0;
+    while (guard++ < 200 && !slow && await runNext()) { }
+    await settle();
+    return {shown, slow, later: pick()};
+  },
+
+  async a_local_change_of_what_a_card_shows_moves_the_generation() {
+    routes = {
+      'GET /': [[200, {mode: 'shared', queries: [{name: 'a', parameters: []}]}]],
+      'GET /a': [[200, {columns: ['value'], rows: [[5]]}]],
+    };
+    const defined = loadComponents();
+    await settle();
+    const kpi = new defined['agnes-kpi']();
+    kpi.setAttribute('query', 'a');
+    kpi.setAttribute('value', 'value');
+    kpi.connectedCallback();
+    await settle();
+    const before = window.Agnes.settled().generation;
+    const steady = window.Agnes.settled().generation;
+    kpi.applyFilter('region', ['EU']);
+    await settle();
+    const after = window.Agnes.settled().generation;
+    return {steady: steady === before, moved: after > before};
   },
 
   async settled_reports_a_refused_credential() {
@@ -3139,5 +3176,12 @@ def test_item11_a_binding_that_has_not_painted_keeps_its_query_not_ready():
     assert result == {"settled": False, "a": ["pending", "not_painted"]}
 
 
-def test_item16_the_render_probe_keeps_the_runtimes_own_check():
-    assert _run("probe_keeps_the_runtimes_own_check") == {"probe": True, "overwritten": True}
+def test_item7_a_later_direct_run_of_a_query_supersedes_a_slow_earlier_one():
+    result = _run("a_later_direct_run_supersedes_an_earlier_one")
+    assert result["shown"] == {"settled": True, "pending": 0, "a": [["a", "ready", 1]]}
+    assert result["slow"] == "failed"
+    assert result["later"] == {"settled": True, "pending": 0, "a": [["a", "ready", 1]]}
+
+
+def test_item8_a_local_change_of_what_a_card_shows_moves_the_generation():
+    assert _run("a_local_change_of_what_a_card_shows_moves_the_generation") == {"steady": True, "moved": True}

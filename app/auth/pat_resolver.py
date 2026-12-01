@@ -615,6 +615,39 @@ def resolve_token_to_user(
     payload = verify_token(token)
     if not payload:
         return None, "invalid_token"
+    return resolve_verified_claims(
+        payload,
+        token_digest=hashlib.sha256(token.encode()).hexdigest(),
+        token=token,
+        request=request,
+        allow_data_app_git_scope=allow_data_app_git_scope,
+        allow_data_app_preview_scope=allow_data_app_preview_scope,
+        allow_telemetry_scope=allow_telemetry_scope,
+        allow_directory_scim_scope=allow_directory_scim_scope,
+    )
+
+
+def resolve_verified_claims(
+    payload: dict[str, Any],
+    *,
+    token_digest: str,
+    token: str | None = None,
+    request: Request | None = None,
+    allow_data_app_git_scope: bool = False,
+    allow_data_app_preview_scope: bool = False,
+    allow_telemetry_scope: bool = False,
+    allow_directory_scim_scope: bool = False,
+    replay: bool = False,
+) -> tuple[dict[str, Any] | Principal | None, str | None]:
+    if replay:
+        import time as _time
+
+        exp = payload.get("exp")
+        if exp is None:
+            if payload.get("typ") not in _PAT_LIKE_TYPES:
+                return None, "invalid_token"
+        elif not isinstance(exp, (int, float)) or isinstance(exp, bool) or exp <= _time.time():
+            return None, "invalid_token"
     if payload.get("typ") not in GENERAL_AUTH_TOKEN_TYPES:
         return None, "wrong_token_type"
 
@@ -863,9 +896,11 @@ def resolve_token_to_user(
             ):
                 user["admin_gate_closed"] = True
         if payload.get("scope") == "mcp-oauth":
-            from app.auth.mcp_oauth import issued_access_token
+            from app.auth.mcp_oauth import issued_access_token, issued_access_token_digest_is_live
 
-            if issued_access_token(token) is None:
+            if token is not None and issued_access_token(token) is None:
+                return None, "invalid_token"
+            if token is None and not issued_access_token_digest_is_live(token_digest):
                 return None, "invalid_token"
             # F0 audit-context (Task 1): stamp so
             # src.audit_helpers.client_kind_from_user classifies every
@@ -896,7 +931,8 @@ def resolve_token_to_user(
 
         user.setdefault("credential_surface", "all")
         _carry_reader_session(user, payload)
-        _schedule_group_resync(user)
+        if not replay:
+            _schedule_group_resync(user)
         _stash_payload(request, payload)
         return user, None
 
@@ -935,8 +971,7 @@ def resolve_token_to_user(
     # Protects against a forged-but-unrevoked JWT using a stolen signing key.
     stored_hash = record.get("token_hash")
     if stored_hash:
-        actual = hashlib.sha256(token.encode()).hexdigest()
-        if actual != stored_hash:
+        if token_digest != stored_hash:
             return None, "pat_mismatch"
 
     # Defense-in-depth (agent delete): `DELETE /api/v1/agents/{id}` soft-
@@ -979,10 +1014,11 @@ def resolve_token_to_user(
         except Exception as exc:
             logger.warning("Could not audit PAT use from a new IP", exc_info=_redacted_exception(exc))
 
-    try:
-        tokens_repo.mark_used(payload["jti"], ip=current_ip)
-    except Exception as exc:
-        logger.warning("Could not record PAT use", exc_info=_redacted_exception(exc))
+    if not replay:
+        try:
+            tokens_repo.mark_used(payload["jti"], ip=current_ip)
+        except Exception as exc:
+            logger.warning("Could not record PAT use", exc_info=_redacted_exception(exc))
 
     # v106: credential data-read surface. Stashed on the user dict so the
     # RBAC primitives (src/rbac.py get_accessible_tables/can_access_table)
@@ -1003,7 +1039,7 @@ def resolve_token_to_user(
         user["job_run_id"] = str(payload[JOB_RUN_CLAIM])
     _carry_reader_session(user, payload)
 
-    if payload.get("typ") != "agent_pat":
+    if payload.get("typ") != "agent_pat" and not replay:
         _schedule_group_resync(user)
     _stash_payload(request, payload)
     return user, None

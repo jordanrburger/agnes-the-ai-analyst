@@ -407,6 +407,16 @@ def _record_refresh_reuse(client_id: str, token: str) -> None:
     )
 
 
+def issued_access_token_digest_is_live(token_digest: str) -> bool:
+    from app.auth.public_url import canonical_mcp_resource
+    from src.repositories import oauth_clients_repo
+
+    row = oauth_clients_repo().get_access_token_by_hash(token_digest)
+    return (
+        row is not None and _access_token_row_is_live(row) and canonical_mcp_resource(row.get("resource")) is not None
+    )
+
+
 def issued_access_token(token: str) -> AccessToken | None:
     from src.repositories import oauth_clients_repo
 

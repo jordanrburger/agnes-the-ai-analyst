@@ -1004,7 +1004,7 @@
 
   var BINDING_MARK = "agnes-binding";
   var requestLog = {
-    generation: 0, pending: 0, latest: Object.create(null), touched: Object.create(null),
+    generation: 0, latest: Object.create(null), touched: Object.create(null),
     manifest: "pending", manifestReason: null
   };
   var REFUSED_CODES = {
@@ -1042,15 +1042,16 @@
     requestLog.generation += 1;
     requestLog.touched[key] = requestLog.generation;
     if (mark === BINDING_MARK) { return promise; }
-    requestLog.pending += 1;
     var record = { name: key, generation: requestLog.generation, state: "pending", reason: null, rows: null };
     var byName = requestLog.latest[key] || (requestLog.latest[key] = Object.create(null));
+    if (variant.indexOf("run:") === 0) {
+      Object.keys(byName).forEach(function (other) { if (other.indexOf("run:") === 0) { delete byName[other]; } });
+    }
     byName[variant] = record;
     var done = function (outcome) {
       record.state = outcome.state;
       record.reason = outcome.reason;
       record.rows = outcome.rows;
-      requestLog.pending -= 1;
     };
     promise.then(function (body) { done(bodyOutcome(body)); }, function (error) {
       done({ state: requestOutcome(error), reason: requestReason(error), rows: null });
@@ -1126,8 +1127,25 @@
     });
   }
 
+  var bindingSignature = "";
+
+  function openRequests() {
+    var open = 0;
+    Object.keys(requestLog.latest).forEach(function (name) {
+      var byName = requestLog.latest[name];
+      Object.keys(byName).forEach(function (variant) { if (byName[variant].state === "pending") { open += 1; } });
+    });
+    return open;
+  }
+
   function settledState() {
     var bindings = displayedBindings();
+    var signature = JSON.stringify(bindings);
+    if (signature !== bindingSignature) {
+      bindingSignature = signature;
+      requestLog.generation += 1;
+    }
+    var open = openRequests();
     var unpainted = bindings.filter(function (binding) { return !binding.painted; }).length;
     var manifestDone = !hasData || requestLog.manifest !== "pending";
     return {
@@ -1138,9 +1156,9 @@
       manifest: { state: hasData ? requestLog.manifest : "not_applicable", reason: requestLog.manifestReason },
       disconnected: disconnected,
       refreshing: !!refreshing,
-      pending: requestLog.pending,
+      pending: open,
       unpainted: unpainted,
-      settled: manifestDone && requestLog.pending === 0 && !refreshing && unpainted === 0,
+      settled: manifestDone && open === 0 && !refreshing && unpainted === 0,
       queries: hasData ? queryStates(bindings) : []
     };
   }
@@ -1482,7 +1500,6 @@
     return;
   }
   componentsApi();
-  try { window.__agnesRenderProbe = settledState; } catch (err) { componentsApi(); }
 
   var ENTER_SUBMITS_TYPES = /^(text|search|url|tel|email|password|date|month|week|time|datetime-local|number|checkbox|radio)$/;
 

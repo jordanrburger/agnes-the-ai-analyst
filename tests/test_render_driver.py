@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import importlib.util
 from pathlib import Path
 from types import SimpleNamespace
@@ -27,6 +28,7 @@ class _Page:
         self.clock = clock
         self.observe = observe
         self.hang = hang
+        self.frozen = False
         self.shots = 0
         self.url = "https://hub.agnes.example.com/p/s/v/1/embed"
         self.started = clock.now
@@ -34,24 +36,26 @@ class _Page:
     def on(self, *_args) -> None:
         return None
 
-    def goto(self, url, *, wait_until, timeout):
+    async def goto(self, url, *, wait_until, timeout):
         self.clock.now += 1
         return SimpleNamespace(status=200)
 
-    def wait_for_load_state(self, *_args, timeout=0, **_kwargs) -> None:
+    async def wait_for_load_state(self, *_args, timeout=0, **_kwargs) -> None:
         if self.hang:
             self.clock.now += timeout / 1000
             raise TimeoutError("network never idle")
 
-    def wait_for_timeout(self, ms) -> None:
+    async def wait_for_timeout(self, ms) -> None:
         self.clock.now += ms / 1000
 
-    def evaluate(self, script):
+    async def evaluate(self, script):
+        if self.frozen:
+            await asyncio.Event().wait()
         if script == driver.SETTLED_JS:
             return self.observe(self.clock.now - self.started)
         return {"horizontal_overflow": False, "text_chars": 10, "document_height": 800}
 
-    def screenshot(self, *, timeout, **_kwargs) -> bytes:
+    async def screenshot(self, *, timeout, **_kwargs) -> bytes:
         self.shots += 1
         if self.hang:
             self.clock.now += timeout / 1000
@@ -67,13 +71,23 @@ class _Browser:
         self.hang = hang
         self.pages: list[_Page] = []
         self.init_scripts: list[str] = []
+        self.frozen = False
 
-    def new_context(self, **_kwargs):
+    async def new_context(self, **_kwargs):
         page = _Page(self.clock, self.observers.pop(0), hang=self.hang)
+        page.frozen = self.frozen
         self.pages.append(page)
-        return SimpleNamespace(
-            add_init_script=lambda script: self.init_scripts.append(script), new_page=lambda: page, close=lambda: None
-        )
+
+        async def add_init_script(script):
+            self.init_scripts.append(script)
+
+        async def new_page():
+            return page
+
+        async def close():
+            return None
+
+        return SimpleNamespace(add_init_script=add_init_script, new_page=new_page, close=close)
 
 
 def _state(*, settled: bool, generation: int, queries: list) -> dict:
@@ -92,7 +106,7 @@ def _state(*, settled: bool, generation: int, queries: list) -> dict:
 @pytest.fixture
 def clock(monkeypatch) -> _Clock:
     clock = _Clock()
-    monkeypatch.setattr(driver.time, "monotonic", lambda: clock.now)
+    monkeypatch.setattr(driver, "_now", lambda: clock.now)
     return clock
 
 
@@ -113,7 +127,7 @@ def test_r7_a_query_slower_than_the_budget_times_out_and_the_other_viewport_is_s
     )
     deadline = clock.now + 60
 
-    results = driver.render_all(browser, _spec(2), deadline, [])
+    results = asyncio.run(driver.render_all(browser, _spec(2), deadline, []))
 
     first, second = results
     assert first["live_data"]["timed_out"] is True
@@ -137,7 +151,7 @@ def test_r12_a_page_without_the_runtime_is_unobservable_and_never_waits(clock):
     browser = _Browser(clock, [lambda elapsed: None])
     deadline = clock.now + 60
 
-    (result,) = driver.render_all(browser, _spec(1), deadline, [])
+    (result,) = asyncio.run(driver.render_all(browser, _spec(1), deadline, []))
 
     assert result["live_data"] == {"runtime": False}
     assert clock.now - browser.pages[0].started < 3
@@ -156,7 +170,7 @@ def test_r6_a_generation_that_keeps_changing_is_not_taken_as_settled(clock):
 
     browser = _Browser(clock, [observe])
 
-    (result,) = driver.render_all(browser, _spec(1), clock.now + 60, [])
+    (result,) = asyncio.run(driver.render_all(browser, _spec(1), clock.now + 60, []))
 
     assert result["live_data"]["timed_out"] is False
     assert result["live_data"]["observed"]["generation"] == 5
@@ -193,7 +207,7 @@ def test_item8_generations_that_never_hold_still_are_unstable_not_settled(clock)
 
     browser = _Browser(clock, [observe])
 
-    (result,) = driver.render_all(browser, _spec(1), clock.now + 60, [])
+    (result,) = asyncio.run(driver.render_all(browser, _spec(1), clock.now + 60, []))
 
     assert result["live_data"]["timed_out"] is False
     assert result["live_data"]["unstable"] is True
@@ -210,7 +224,7 @@ def test_item8_a_change_between_the_last_check_and_the_screenshot_is_captured_ag
 
     browser = _Browser(clock, [observe])
 
-    (result,) = driver.render_all(browser, _spec(1), clock.now + 60, [])
+    (result,) = asyncio.run(driver.render_all(browser, _spec(1), clock.now + 60, []))
 
     assert browser.pages[0].shots == 2
     assert result["live_data"]["observed"]["generation"] == 2
@@ -226,7 +240,7 @@ def test_item9_a_hanging_page_still_returns_its_evidence_inside_the_job_deadline
     )
     deadline = clock.now + 60
 
-    results = driver.render_all(browser, _spec(2), deadline, [])
+    results = asyncio.run(driver.render_all(browser, _spec(2), deadline, []))
 
     assert clock.now <= deadline
     assert [r.get("skipped") for r in results] == [None, None]
@@ -249,13 +263,18 @@ def test_item15_tokens_are_redacted_from_console_text_and_request_urls():
     assert jwt not in driver.redact(f"https://hub.agnes.example.com/x?token={jwt}&q=1")
 
 
-def test_item16_every_page_gets_the_render_probe_before_author_code(clock):
+def test_item9_a_page_whose_scripts_never_answer_still_returns_its_screenshot(clock, monkeypatch):
+    monkeypatch.setattr(driver, "EVALUATE_LIMIT_S", 0.05)
     browser = _Browser(clock, [lambda elapsed: None])
+    browser.frozen = True
+    deadline = clock.now + 60
 
-    driver.render_all(browser, _spec(1), clock.now + 60, [])
+    (result,) = asyncio.run(driver.render_all(browser, _spec(1), deadline, []))
 
-    assert driver.RENDER_PROBE_JS in browser.init_scripts
-    assert "__agnesRenderProbe" in driver.SETTLED_JS and "window.Agnes.settled" not in driver.SETTLED_JS
+    assert result["png_b64"]
+    assert result["live_data"] == {"runtime": False}
+    assert "page did not answer: script evaluation timed out" in result["page_errors"]
+    assert clock.now <= deadline
 
 
 def test_item12_a_failed_manifest_stays_a_finding_even_when_a_query_answered():

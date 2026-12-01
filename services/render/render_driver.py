@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 import os
@@ -18,19 +19,14 @@ NETWORK_IDLE_MS = 3000
 SCREENSHOT_MS = 10000
 MIN_SCREENSHOT_MS = 500
 DATA_POLL_MS = 250
-PROBE_LIMIT_MS = 1000
+EVALUATE_LIMIT_S = 2.0
 SAFETY_S = 1.0
 DEFAULT_CAPTURE_RESERVE_S = 10.0
-RENDER_PROBE_JS = (
-    "(() => { let probe = null; try { Object.defineProperty(window, '__agnesRenderProbe', {"
-    " configurable: false, enumerable: false, get() { return probe; }, set(fn) {"
-    " if (probe || typeof fn !== 'function') { return; } let path = '';"
-    " try { const s = document.currentScript; path = s && s.src ? new URL(s.src).pathname : ''; } catch (e) {}"
-    " if (path === '/_static/agnes-artifact.js') { probe = fn; } } }); } catch (e) {} })();"
-)
-SETTLED_JS = (
-    "() => { const probe = window.__agnesRenderProbe; if (typeof probe !== 'function') { return null; }"
-    f" return Promise.race([Promise.resolve().then(() => probe()), new Promise(r => setTimeout(() => r(null), {PROBE_LIMIT_MS}))]); }}"
+SETTLED_JS = "() => (window.Agnes && typeof window.Agnes.settled === 'function') ? window.Agnes.settled() : null"
+METRICS_JS = (
+    "() => ({horizontal_overflow: document.documentElement.scrollWidth > window.innerWidth + 1,"
+    " text_chars: (document.body ? document.body.innerText.length : 0),"
+    " document_height: document.documentElement.scrollHeight})"
 )
 _BLOCK_SERVICE_WORKERS = (
     "try { if (navigator.serviceWorker) { navigator.serviceWorker.register = async () => undefined; } } catch (e) {}"
@@ -81,6 +77,10 @@ def _clip(text: str) -> str:
     return re.sub(r"[\x00-\x08\x0b-\x1f]", " ", redact_text(str(text)))[:MAX_TEXT]
 
 
+def _now() -> float:
+    return time.monotonic()
+
+
 def _push(bucket: list, item) -> None:
     if len(bucket) < MAX_ITEMS:
         bucket.append(item)
@@ -88,7 +88,7 @@ def _push(bucket: list, item) -> None:
 
 def _wait_for_proxy(proxy: str, deadline: float) -> bool:
     parts = urlsplit(proxy)
-    while time.monotonic() < deadline:
+    while _now() < deadline:
         try:
             socket.create_connection((parts.hostname, parts.port or 3128), timeout=1).close()
             return True
@@ -98,7 +98,7 @@ def _wait_for_proxy(proxy: str, deadline: float) -> bool:
 
 
 def job_deadline(spec: dict) -> float:
-    now = time.monotonic()
+    now = _now()
     deadline = now + float(spec.get("deadline_s") or 60)
     at = spec.get("deadline_at")
     if isinstance(at, (int, float)) and not isinstance(at, bool):
@@ -107,12 +107,27 @@ def job_deadline(spec: dict) -> float:
 
 
 def _left_ms(deadline: float, keep_s: float = 0.0) -> int:
-    return int((deadline - keep_s - time.monotonic()) * 1000)
+    return int((deadline - keep_s - _now()) * 1000)
 
 
-def _observe(page) -> dict | None:
+class _Unanswered(Exception):
+    pass
+
+
+async def _evaluate(page, script: str, deadline: float, page_errors: list) -> object:
+    limit = min(EVALUATE_LIMIT_S, deadline - SAFETY_S - _now())
+    if limit <= 0:
+        raise _Unanswered
     try:
-        value = page.evaluate(SETTLED_JS)
+        return await asyncio.wait_for(page.evaluate(script), timeout=limit)
+    except asyncio.TimeoutError:
+        _push(page_errors, "page did not answer: script evaluation timed out")
+        raise _Unanswered from None
+
+
+async def _observe(page, deadline: float, page_errors: list) -> dict | None:
+    try:
+        value = await _evaluate(page, SETTLED_JS, deadline, page_errors)
     except Exception:  # noqa: BLE001
         return None
     return value if isinstance(value, dict) else None
@@ -123,8 +138,8 @@ def _bounded(observed: dict) -> dict:
     return {**observed, "queries": queries[:MAX_ITEMS] if isinstance(queries, list) else []}
 
 
-def wait_for_data(page, until: float) -> dict:
-    observed = _observe(page)
+async def wait_for_data(page, until: float, deadline: float, page_errors: list) -> dict:
+    observed = await _observe(page, deadline, page_errors)
     if observed is None:
         return {"runtime": False}
     steady = None
@@ -133,67 +148,70 @@ def wait_for_data(page, until: float) -> dict:
         if settled and steady is not None and steady == observed.get("generation"):
             return {"runtime": True, "observed": _bounded(observed), "timed_out": False}
         steady = observed.get("generation") if settled else None
-        left_ms = int((until - time.monotonic()) * 1000)
+        left_ms = int((until - _now()) * 1000)
         if left_ms <= 0:
             result = {"runtime": True, "observed": _bounded(observed), "timed_out": not settled}
             if settled:
                 result["unstable"] = True
             return result
-        page.wait_for_timeout(min(DATA_POLL_MS, left_ms))
-        observed = _observe(page) or observed
+        await page.wait_for_timeout(min(DATA_POLL_MS, left_ms))
+        observed = await _observe(page, deadline, page_errors) or observed
 
 
-def _shoot(page, shot_args: dict, deadline: float, page_errors: list) -> bytes:
+async def _shoot(page, shot_args: dict, deadline: float, page_errors: list) -> bytes:
     timeout = min(SCREENSHOT_MS, _left_ms(deadline, SAFETY_S))
     if timeout < MIN_SCREENSHOT_MS:
         _push(page_errors, "screenshot skipped: render deadline")
         return b""
     try:
-        return page.screenshot(**{**shot_args, "timeout": timeout})
+        return await asyncio.wait_for(
+            page.screenshot(**{**shot_args, "timeout": timeout}), timeout=timeout / 1000 + 0.5
+        )
     except Exception as exc:  # noqa: BLE001
         _push(page_errors, _clip(f"screenshot failed: {type(exc).__name__}"))
         return b""
 
 
-def _generation(page) -> object:
-    observed = _observe(page)
+async def _generation(page, deadline: float, page_errors: list) -> object:
+    observed = await _observe(page, deadline, page_errors)
     return None if observed is None else observed.get("generation")
 
 
-def capture(page, shot_args: dict, deadline: float, until: float, live: dict, page_errors: list) -> tuple[bytes, dict]:
+async def capture(
+    page, shot_args: dict, deadline: float, until: float, live: dict, page_errors: list
+) -> tuple[bytes, dict]:
     if not live.get("runtime"):
-        return _shoot(page, shot_args, deadline, page_errors), live
+        return await _shoot(page, shot_args, deadline, page_errors), live
     png = b""
     for attempt in range(2):
-        before = _generation(page)
-        png = _shoot(page, shot_args, deadline, page_errors)
-        after = _generation(page)
+        before = await _generation(page, deadline, page_errors)
+        png = await _shoot(page, shot_args, deadline, page_errors)
+        after = await _generation(page, deadline, page_errors)
         expected = (live.get("observed") or {}).get("generation")
         if not png or before is None or after is None or before == after == expected:
             return png, live
         if attempt == 0:
-            live = wait_for_data(page, until)
+            live = await wait_for_data(page, until, deadline, page_errors)
             if not live.get("runtime"):
                 return png, live
     return png, {**live, "unstable": True}
 
 
-def render_one(browser, target: dict, spec: dict, deadline: float, remaining: int = 1) -> dict:
+async def render_one(browser, target: dict, spec: dict, deadline: float, remaining: int = 1) -> dict:
     console_errors: list[str] = []
     page_errors: list[str] = []
     failed: list[dict] = []
     reserve = float(spec.get("capture_reserve_s") or DEFAULT_CAPTURE_RESERVE_S)
     later = reserve * max(0, int(remaining) - 1)
-    context = browser.new_context(
+    context = await browser.new_context(
         viewport={"width": int(target["width"]), "height": int(target["height"])},
         color_scheme=spec.get("color_scheme") or "light",
         accept_downloads=False,
         java_script_enabled=True,
     )
     try:
-        context.add_init_script(script=_BLOCK_SERVICE_WORKERS)
-        context.add_init_script(script=RENDER_PROBE_JS)
-        page = context.new_page()
+        await context.add_init_script(script=_BLOCK_SERVICE_WORKERS)
+        page = await context.new_page()
 
         def on_console(msg) -> None:
             if msg.type == "error":
@@ -220,7 +238,7 @@ def render_one(browser, target: dict, spec: dict, deadline: float, remaining: in
             timed_out = True
         else:
             try:
-                response = page.goto(target["url"], wait_until="load", timeout=budget_ms)
+                response = await page.goto(target["url"], wait_until="load", timeout=budget_ms)
                 status = response.status if response is not None else None
                 ready = True
             except Exception as exc:  # noqa: BLE001
@@ -231,30 +249,28 @@ def render_one(browser, target: dict, spec: dict, deadline: float, remaining: in
             idle_ms = min(NETWORK_IDLE_MS, _left_ms(deadline, later + reserve))
             if idle_ms > 0:
                 try:
-                    page.wait_for_load_state("networkidle", timeout=idle_ms)
+                    await page.wait_for_load_state("networkidle", timeout=idle_ms)
                 except Exception:  # noqa: BLE001
                     pass
             settle_ms = min(SETTLE_MS, _left_ms(deadline, later + reserve))
             if settle_ms > 0:
-                page.wait_for_timeout(settle_ms)
+                await page.wait_for_timeout(settle_ms)
         until = deadline - reserve * max(1, int(remaining))
         live: dict = {"runtime": False}
         if ready:
-            live = wait_for_data(page, until)
-        metrics = {"horizontal_overflow": False, "text_chars": 0, "document_height": 0}
+            live = await wait_for_data(page, until, deadline, page_errors)
+        metrics: dict = {"horizontal_overflow": False, "text_chars": 0, "document_height": 0}
         try:
-            metrics = page.evaluate(
-                "() => ({horizontal_overflow: document.documentElement.scrollWidth > window.innerWidth + 1,"
-                " text_chars: (document.body ? document.body.innerText.length : 0),"
-                " document_height: document.documentElement.scrollHeight})"
-            )
+            measured = await _evaluate(page, METRICS_JS, deadline, page_errors)
+            if isinstance(measured, dict):
+                metrics = measured
         except Exception:  # noqa: BLE001
             pass
         shot_args: dict = {"type": "png"}
         if spec.get("full_page"):
             height = min(int(metrics.get("document_height") or target["height"]), MAX_FULL_PAGE_HEIGHT)
             shot_args.update({"full_page": True, "clip": {"x": 0, "y": 0, "width": target["width"], "height": height}})
-        png, live = capture(page, shot_args, deadline, until, live, page_errors)
+        png, live = await capture(page, shot_args, deadline, until, live, page_errors)
         return {
             "label": target["label"],
             "width": target["width"],
@@ -272,13 +288,16 @@ def render_one(browser, target: dict, spec: dict, deadline: float, remaining: in
             "png_b64": base64.b64encode(png).decode() if png else "",
         }
     finally:
-        context.close()
+        try:
+            await asyncio.wait_for(context.close(), timeout=max(0.1, min(2.0, deadline - _now())))
+        except Exception:  # noqa: BLE001
+            pass
 
 
-def render_all(browser, spec: dict, deadline: float, results: list) -> list:
+async def render_all(browser, spec: dict, deadline: float, results: list) -> list:
     targets = list(spec["targets"])
     for index, target in enumerate(targets):
-        if time.monotonic() > deadline - 3:
+        if _now() > deadline - 3:
             results.append(
                 {
                     "label": target["label"],
@@ -288,8 +307,21 @@ def render_all(browser, spec: dict, deadline: float, results: list) -> list:
                 }
             )
             continue
-        results.append(render_one(browser, target, spec, deadline, remaining=len(targets) - index))
+        results.append(await render_one(browser, target, spec, deadline, remaining=len(targets) - index))
     return results
+
+
+async def _run_browser(spec: dict, deadline: float, results: list) -> None:
+    from playwright.async_api import async_playwright
+
+    async with async_playwright() as pw:
+        browser = await pw.chromium.launch(
+            executable_path=CHROMIUM, headless=True, args=_ARGS, proxy={"server": spec["proxy"]}
+        )
+        try:
+            await render_all(browser, spec, deadline, results)
+        finally:
+            await browser.close()
 
 
 def main() -> int:
@@ -302,21 +334,12 @@ def main() -> int:
     if not os.path.exists(CHROMIUM):
         print(json.dumps({"ok": False, "error": "browser_missing"}))
         return 5
-    if not _wait_for_proxy(spec["proxy"], min(deadline, time.monotonic() + 15)):
+    if not _wait_for_proxy(spec["proxy"], min(deadline, _now() + 15)):
         print(json.dumps({"ok": False, "error": "proxy_unreachable"}))
         return 3
-    from playwright.sync_api import sync_playwright
-
     results: list = []
     try:
-        with sync_playwright() as pw:
-            browser = pw.chromium.launch(
-                executable_path=CHROMIUM, headless=True, args=_ARGS, proxy={"server": spec["proxy"]}
-            )
-            try:
-                render_all(browser, spec, deadline, results)
-            finally:
-                browser.close()
+        asyncio.run(_run_browser(spec, deadline, results))
     except Exception as exc:  # noqa: BLE001
         print(json.dumps({"ok": False, "error": "browser_failed", "detail": type(exc).__name__, "results": results}))
         return 4
