@@ -503,6 +503,48 @@ def test_pat_row_not_moved_to_the_survivor_stays_refused(env):
     assert env.client.get("/api/me", headers=pat).status_code == 401
 
 
+def _knowledge_repository(user_id: str) -> None:
+    from src.knowledge_repository.storage import repo_path
+    from src.repositories import knowledge_repositories_repo
+
+    knowledge_repositories_repo().create(user_id, [])
+    path = repo_path(user_id)
+    path.mkdir(parents=True)
+    (path / "HEAD").write_text(user_id)
+
+
+def _repository_owners(env) -> list[str]:
+    with env.engine.connect() as conn:
+        return list(conn.execute(sa.text("SELECT user_id FROM knowledge_repositories ORDER BY user_id")).scalars())
+
+
+def test_merge_moves_the_duplicates_knowledge_repository_when_the_survivor_has_none(env):
+    from src.knowledge_repository.storage import repo_path
+
+    _knowledge_repository("dup1")
+
+    report = _merge()
+
+    assert _repository_owners(env) == ["analyst1"]
+    assert (repo_path("analyst1") / "HEAD").read_text() == "dup1"
+    assert not repo_path("dup1").exists()
+    assert "moved" in report.files.values()
+
+
+def test_merge_keeps_the_duplicates_knowledge_repository_when_the_survivor_has_one(env):
+    from src.knowledge_repository.storage import repo_path
+
+    _knowledge_repository("analyst1")
+    _knowledge_repository("dup1")
+
+    report = _merge()
+
+    assert _repository_owners(env) == ["analyst1", "dup1"]
+    assert (repo_path("analyst1") / "HEAD").read_text() == "analyst1"
+    assert (repo_path("dup1") / "HEAD").read_text() == "dup1"
+    assert report.kept_by_policy["knowledge_repositories.user_id"].startswith("the merged account's own")
+
+
 def _agent(user_id: str, **modes) -> None:
     from src.repositories import agents_repo
 

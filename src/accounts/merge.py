@@ -15,7 +15,7 @@ from sqlalchemy.exc import IntegrityError
 from src.accounts.catalog import json_columns
 from src.accounts.email_change import account_row, pg_engine, rewrite_email_keys
 from src.accounts.errors import AccountChangeRefused
-from src.accounts.files import merge_user_paths
+from src.accounts.files import merge_user_paths, move_knowledge_repository
 from src.accounts.guards import privileged_addresses, raise_if_address_taken, require_person
 from src.accounts.moves import ColumnResult, move_all, quote, remaining, scan_unhandled_json
 from src.accounts.references import IDENTITY_TABLES, REFS, WORKFLOW_BINDINGS, Ref, email_live_refs, id_refs
@@ -103,6 +103,8 @@ CREDENTIAL_LABELS: dict[tuple[str, str], str] = {
 }
 UNLISTED_GRANTS = (("artifact_access_ends", "target_id"), ("artifact_ownership_transfers", "from_user_id"))
 ACCESS_GRANTS = frozenset({GROUP_MEMBERSHIP, *GRANT_LABELS, *UNLISTED_GRANTS})
+KNOWLEDGE_REPOSITORY_TABLES = "knowledge_repositor"
+KNOWLEDGE_REPOSITORY_KEPT = "the merged account's own knowledge repository; the survivor has one of its own"
 PARTLY_KEPT = {
     "workflow_versions.definition": "person bindings in workflows it does not own, of an account deactivated before "
     "the merge (bindings in its own workflows moved)",
@@ -537,6 +539,16 @@ def _unhandled_json(survivor: dict, merged: dict, final_email: str) -> dict[str,
         return scan_unhandled_json(conn, needles, json_columns(conn), exclude)
 
 
+def _has_knowledge_repository(conn: Connection, user_id: str) -> bool:
+    row = conn.execute(sa.text("SELECT 1 FROM knowledge_repositories WHERE user_id = :id"), {"id": user_id})
+    return row.first() is not None
+
+
+def _knowledge_repository_followed(merged_id: str, survivor_id: str) -> bool:
+    with pg_engine().connect() as conn:
+        return _has_knowledge_repository(conn, survivor_id) and not _has_knowledge_repository(conn, merged_id)
+
+
 def _merge_rows(
     conn: Connection,
     survivor: dict,
@@ -578,10 +590,17 @@ def _merge_rows(
     access_kept = _access_kept(conn, merged_id, tombstone, groups) if inactive else []
     own_workflows = _own_workflows(conn, merged_id) if inactive else []
     offers_cancelled = _cancel_transfer_offers(conn, merged_id) if inactive else []
+    repository_kept = _has_knowledge_repository(conn, merged_id) and _has_knowledge_repository(conn, survivor_id)
+    repository_refs = {
+        f"{ref.table}.{ref.column}"
+        for ref in id_refs(conn)
+        if repository_kept and ref.table.startswith(KNOWLEDGE_REPOSITORY_TABLES)
+    }
     refs = [
         ref
         for ref in id_refs(conn)
-        if not (inactive and (ref.table in PHONE_CHANNEL or f"{ref.table}.{ref.column}" in KEPT_WHEN_INACTIVE))
+        if f"{ref.table}.{ref.column}" not in repository_refs
+        and not (inactive and (ref.table in PHONE_CHANNEL or f"{ref.table}.{ref.column}" in KEPT_WHEN_INACTIVE))
     ]
     by_id = {
         **move_all(conn, refs, merged_id, survivor_id),
@@ -623,6 +642,7 @@ def _merge_rows(
             **_kept_by_policy(),
             **({f"{table}.user_id": PHONE_CHANNEL_KEPT for table in PHONE_CHANNEL} if inactive else {}),
             **(KEPT_WHEN_INACTIVE if inactive else {}),
+            **dict.fromkeys(sorted(repository_refs), KNOWLEDGE_REPOSITORY_KEPT),
         },
         identity_swaps=swaps,
         user_fields=fields,
@@ -690,6 +710,8 @@ def _move_files(report: MergeReport, merged_side: tuple[str, ...] = ()) -> Merge
             report.survivor_email,
             merged_side=merged_side,
         )
+        if _knowledge_repository_followed(report.merged_id, report.survivor_id):
+            files.update(move_knowledge_repository(report.merged_id, report.survivor_id))
     except Exception as error:
         logger.exception("account merge: the files step of %s failed", report.merged_id)
         files = {"files": f"error:{type(error).__name__}"}

@@ -165,3 +165,22 @@ def merge_user_paths(
         for source, target in pairs:
             outcomes[_label(source, root)] = _merge_into(source, target, merged_id, source_wins=survivor_side)
     return outcomes
+
+
+def move_knowledge_repository(merged_id: str, survivor_id: str) -> dict[str, str]:
+    from app.utils import get_data_dir
+    from src.knowledge_repository.storage import repo_path
+
+    source, target = repo_path(merged_id), repo_path(survivor_id)
+    label = _label(source, get_data_dir().resolve())
+    if not _exists(source):
+        return {label: "absent"}
+    if _exists(target):
+        return {label: "kept"}
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(source), str(target))
+    except OSError as exc:
+        logger.exception("could not move %s to %s", source, target)
+        return {label: f"error:{type(exc).__name__}"}
+    return {label: "moved"}
