@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { stringifySearch } from '../../searchParams'
 import {
   toggleHighlight,
   NOT_IN_DIRECTORY_PARAM,
@@ -59,7 +60,7 @@ describe('the People view', () => {
   })
 
   it('reads the needs fixing view', () => {
-    expect(parsePeopleSearch({ view: 'chart', hl: 'fixing' }).hl).toEqual(['fixing'])
+    expect(parsePeopleSearch({ view: 'chart', hl: 'fixing' }).hl).toBe('fixing')
   })
 
   it('opens a person panel from the address', () => {
@@ -89,8 +90,8 @@ describe('the People view', () => {
     expect(personPanelHref({ view: 'chart', unit_panel: 'Finance' }, 'chart', 'a@x.test')).toBe(
       '/people?view=chart&person=a%40x.test',
     )
-    expect(parsePeopleSearch({ view: 'chart', hl: 'questions' }).hl).toEqual(['questions'])
-    expect(parsePeopleSearch({ view: 'list', hl: 'gaps' }).hl).toEqual(['gaps'])
+    expect(parsePeopleSearch({ view: 'chart', hl: 'questions' }).hl).toBe('questions')
+    expect(parsePeopleSearch({ view: 'list', hl: 'gaps' }).hl).toBe('gaps')
   })
 
   it('remembers the last view and survives storage that throws', () => {
@@ -196,7 +197,7 @@ describe('old People URLs', () => {
 
 describe('the Groups highlight address', () => {
   it('reads a lone access_group as the Groups highlight with that group', () => {
-    expect(parsePeopleSearch({ access_group: 'g1' })).toEqual({ hl: ['groups'], groups: 'g1' })
+    expect(parsePeopleSearch({ access_group: 'g1' })).toEqual({ hl: 'groups', groups: 'g1' })
     expect(isLegacyPeopleSearch({ view: 'chart', access_group: 'g1' })).toBe(true)
     expect(isLegacyPeopleSearch({ view: 'chart', hl: 'groups', groups: 'g1' })).toBe(false)
     expect(to({ view: 'list', group: 'access_group', access_group: 'g1' })).toBe(
@@ -207,8 +208,8 @@ describe('the Groups highlight address', () => {
   const to = (raw: Record<string, unknown>) => peopleCanonicalHref(raw, undefined, false)
 
   it('keeps the coloured groups only while Groups is highlighted', () => {
-    expect(peopleHref({ hl: ['groups'], groups: 'g1,g2' }, 'list')).toContain('groups=g1%2Cg2')
-    expect(peopleHref({ hl: ['leads'], groups: 'g1' }, 'chart')).not.toContain('groups')
+    expect(peopleHref({ hl: 'groups', groups: 'g1,g2' }, 'list')).toContain('groups=g1%2Cg2')
+    expect(peopleHref({ hl: 'leads', groups: 'g1' }, 'chart')).not.toContain('groups')
     expect(groupIds(groupsParam(['a,b', 'c']))).toEqual(['a,b', 'c'])
     expect(groupIds(groupsParam([]))).toEqual([])
     expect(groupIds(undefined)).toBeUndefined()
@@ -221,20 +222,26 @@ describe('the Groups highlight address', () => {
 
 describe('several lit highlights in the address', () => {
   it('reads them in one order and drops what it does not know', () => {
-    expect(parsePeopleSearch({ view: 'chart', hl: 'away,leads' }).hl).toEqual(['leads', 'away'])
-    expect(parsePeopleSearch({ view: 'chart', hl: 'leads,bogus' }).hl).toEqual(['leads'])
+    expect(parsePeopleSearch({ view: 'chart', hl: 'away,leads' }).hl).toBe('leads,away')
+    expect(parsePeopleSearch({ view: 'chart', hl: 'leads,bogus' }).hl).toBe('leads')
     expect(parsePeopleSearch({ view: 'chart', hl: 'bogus' }).hl).toBeUndefined()
     expect(isLegacyPeopleSearch({ view: 'chart', hl: 'away,leads' })).toBe(true)
     expect(isLegacyPeopleSearch({ view: 'chart', hl: 'leads,away' })).toBe(false)
   })
 
+  it('keeps the address readable when the router writes the validated search back', () => {
+    const written = stringifySearch(parsePeopleSearch({ view: 'chart', hl: 'away,leads' }))
+    expect(written).toContain('hl=leads%2Caway')
+    expect(written).not.toContain('%5B')
+  })
+
   it('turns one on or off without touching the others, and leaves no empty hl', () => {
-    const both = toggleHighlight({ hl: ['leads'] }, 'away')
-    expect(both.hl).toEqual(['leads', 'away'])
+    const both = toggleHighlight({ hl: 'leads' }, 'away')
+    expect(both.hl).toBe('leads,away')
     expect(peopleHref(both, 'chart')).toContain('hl=leads%2Caway')
-    expect(peopleHref(toggleHighlight({ hl: ['leads'] }, 'leads'), 'chart')).not.toContain('hl=')
-    expect(toggleHighlight({ hl: ['groups', 'leads'], groups: 'g1' }, 'groups')).toEqual({
-      hl: ['leads'],
+    expect(peopleHref(toggleHighlight({ hl: 'leads' }, 'leads'), 'chart')).not.toContain('hl=')
+    expect(toggleHighlight({ hl: 'groups,leads', groups: 'g1' }, 'groups')).toEqual({
+      hl: 'leads',
     })
   })
 })

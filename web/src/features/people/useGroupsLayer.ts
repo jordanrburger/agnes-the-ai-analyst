@@ -12,6 +12,7 @@ import {
   groupIds,
   groupsParam,
   highlightsOf,
+  hlParam,
   peopleHref,
   type PeopleSearch,
   type PeopleViewId,
@@ -255,7 +256,7 @@ export function useGroupsLayer({
     if (!enabled)
       return onChange({
         ...extra,
-        hl: highlightsOf([...(search.hl ?? []), 'groups']),
+        hl: hlParam([...highlightsOf(search.hl), 'groups']),
         groups: groupsParam([id]),
       })
     setStored((prev) => ({ ...prev, seen: [...new Set([...prev.seen, id])] }))

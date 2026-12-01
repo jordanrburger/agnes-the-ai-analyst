@@ -60,7 +60,7 @@ export interface PeopleSearch {
   levels?: number
   who?: PeopleWho
   unit?: string
-  hl?: readonly PeopleHighlight[]
+  hl?: string
   groups?: string
   person?: string
   agent?: string
@@ -104,18 +104,20 @@ const hlText = (value: unknown): unknown => (Array.isArray(value) ? value.join('
 
 export const hlParam = (list: readonly PeopleHighlight[]): string => highlightsOf(list).join(',')
 
+export const litHighlights = (search: PeopleSearch): PeopleHighlight[] => highlightsOf(search.hl)
+
 export const hasHighlight = (search: PeopleSearch, hl: PeopleHighlight): boolean =>
-  search.hl?.includes(hl) === true
+  litHighlights(search).includes(hl)
 
 export function toggleHighlight(search: PeopleSearch, hl: PeopleHighlight): PeopleSearch {
   const on = hasHighlight(search, hl)
   const next = highlightsOf(
-    on ? (search.hl ?? []).filter((item) => item !== hl) : [...(search.hl ?? []), hl],
+    on ? litHighlights(search).filter((item) => item !== hl) : [...litHighlights(search), hl],
   )
   const rest: PeopleSearch = { ...search }
   delete rest.hl
   if (!next.includes('groups')) delete rest.groups
-  return next.length > 0 ? { ...rest, hl: next } : rest
+  return next.length > 0 ? { ...rest, hl: hlParam(next) } : rest
 }
 
 const whoOf = (value: unknown): PeopleWho | undefined => PEOPLE_WHO.find((who) => who === value)
@@ -200,8 +202,8 @@ export function parsePeopleSearch(raw: Record<string, unknown>): PeopleSearch {
         : undefined
   const asked = highlightsOf(raw.hl)
   const fromGroup = oldGroup ? HIGHLIGHT_OF_GROUP[oldGroup] : undefined
-  const hl: readonly PeopleHighlight[] | undefined =
-    asked.length > 0 ? asked : fromGroup ? [fromGroup] : undefined
+  const lit: readonly PeopleHighlight[] = asked.length > 0 ? asked : fromGroup ? [fromGroup] : []
+  const hl = lit.length > 0 ? hlParam(lit) : undefined
   const unit = text(raw.unit)
   const askedWho = whoOf(raw.who)
   const who: PeopleWho | undefined =
@@ -212,7 +214,7 @@ export function parsePeopleSearch(raw: Record<string, unknown>): PeopleSearch {
       : (askedWho ?? (oldGroup === 'my_unit' ? 'mine' : undefined))
   const outsideOnChart = view === 'chart' && unit === NOT_IN_DIRECTORY_PARAM
   const scoped = who === 'unit' && !outsideOnChart
-  const groups = hl?.includes('groups')
+  const groups = lit.includes('groups')
     ? (text(raw.groups) ?? (accessGroup ? groupsParam([accessGroup]) : undefined))
     : undefined
   return {
@@ -257,7 +259,7 @@ export function peopleHref(search: PeopleSearch, view: PeopleViewId): string {
   }
   if (next.who === 'unit' && !next.unit) delete next.who
   if (next.who !== 'unit') delete next.unit
-  const lit = search.hl ? highlightsOf(search.hl) : []
+  const lit = litHighlights(search)
   if (lit.length > 0) next.hl = hlParam(lit)
   else delete next.hl
   if (!lit.includes('groups')) delete next.groups
@@ -317,4 +319,4 @@ export const chartFocusHref = (focus: string, extra: PeopleSearch = {}): string 
 export const chartFromHref = (from: string): string => peopleHref({ from }, 'chart')
 
 export const chartGroupHref = (id: string): string =>
-  peopleHref({ hl: ['groups'], groups: groupsParam([id]) }, 'chart')
+  peopleHref({ hl: 'groups', groups: groupsParam([id]) }, 'chart')

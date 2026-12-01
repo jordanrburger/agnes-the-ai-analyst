@@ -10,43 +10,41 @@ describe('what Who and Light up ask the chart for', () => {
       groups: ['my_unit'],
     })
     expect(
-      chartScope({ who: 'mine', hl: ['leads'] }, { isAdmin: false, mine, coloured: [] }),
+      chartScope({ who: 'mine', hl: 'leads' }, { isAdmin: false, mine, coloured: [] }),
     ).toEqual({ groups: ['leads'], unit: 'Sales / EMEA' })
     expect(
-      chartScope({ who: 'mine', hl: ['leads'] }, { isAdmin: false, mine: nobody, coloured: [] }),
+      chartScope({ who: 'mine', hl: 'leads' }, { isAdmin: false, mine: nobody, coloured: [] }),
     ).toEqual({ groups: ['my_unit'] })
   })
 
   it('narrows a chosen unit, and maps the highlight names to the lenses of the API', () => {
     expect(
       chartScope(
-        { who: 'unit', unit: 'Sales', hl: ['questions', 'away'] },
+        { who: 'unit', unit: 'Sales', hl: 'questions,away' },
         { isAdmin: false, mine, coloured: [] },
       ),
     ).toEqual({ groups: ['operations', 'away'], unit: 'Sales' })
-    expect(chartScope({ hl: ['gaps'] }, { isAdmin: false, mine, coloured: [] }).groups).toEqual([
+    expect(chartScope({ hl: 'gaps' }, { isAdmin: false, mine, coloured: [] }).groups).toEqual([
       'coverage',
     ])
   })
 
   it('opens the paths to every coloured group, and keeps the other lit ones without any', () => {
-    expect(
-      chartScope({ hl: ['groups'] }, { isAdmin: false, mine, coloured: ['g1', 'g2'] }),
-    ).toEqual({
+    expect(chartScope({ hl: 'groups' }, { isAdmin: false, mine, coloured: ['g1', 'g2'] })).toEqual({
       groups: ['access_group'],
       accessGroups: ['g1', 'g2'],
     })
-    expect(chartScope({ hl: ['groups'] }, { isAdmin: false, mine, coloured: [] })).toEqual({
+    expect(chartScope({ hl: 'groups' }, { isAdmin: false, mine, coloured: [] })).toEqual({
       groups: [],
     })
     expect(
-      chartScope({ hl: ['leads', 'groups'] }, { isAdmin: false, mine, coloured: [] }).groups,
+      chartScope({ hl: 'leads,groups' }, { isAdmin: false, mine, coloured: [] }).groups,
     ).toEqual(['leads'])
   })
 
   it('keeps Needs fixing for admins', () => {
-    expect(effectiveHighlights({ hl: ['leads', 'fixing'] }, false)).toEqual(['leads'])
-    expect(chartScope({ hl: ['fixing'] }, { isAdmin: true, mine, coloured: [] }).groups).toEqual([
+    expect(effectiveHighlights({ hl: 'leads,fixing' }, false)).toEqual(['leads'])
+    expect(chartScope({ hl: 'fixing' }, { isAdmin: true, mine, coloured: [] }).groups).toEqual([
       'needs_fixing',
     ])
   })
@@ -58,7 +56,7 @@ describe('what Who and Light up ask the list for', () => {
       views: ['my_unit'],
       clients: [],
     })
-    expect(listScope({ who: 'mine', hl: ['leads', 'away'] }, { isAdmin: false, mine })).toEqual({
+    expect(listScope({ who: 'mine', hl: 'leads,away' }, { isAdmin: false, mine })).toEqual({
       views: ['leads', 'away'],
       clients: [],
       unit: 'Sales / EMEA',
@@ -66,11 +64,11 @@ describe('what Who and Light up ask the list for', () => {
   })
 
   it('builds the rows of Groups and Needs fixing on the page, beside the server views', () => {
-    expect(listScope({ hl: ['leads', 'groups'] }, { isAdmin: false, mine })).toEqual({
+    expect(listScope({ hl: 'leads,groups' }, { isAdmin: false, mine })).toEqual({
       views: ['leads'],
       clients: ['groups'],
     })
-    expect(listScope({ hl: ['fixing'] }, { isAdmin: true, mine }).clients).toEqual(['fixing'])
-    expect(listScope({ hl: ['fixing'] }, { isAdmin: false, mine }).clients).toEqual([])
+    expect(listScope({ hl: 'fixing' }, { isAdmin: true, mine }).clients).toEqual(['fixing'])
+    expect(listScope({ hl: 'fixing' }, { isAdmin: false, mine }).clients).toEqual([])
   })
 })

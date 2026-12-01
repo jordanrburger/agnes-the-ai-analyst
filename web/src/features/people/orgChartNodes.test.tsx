@@ -267,7 +267,7 @@ describe('a chart with several highlights lit', () => {
     const node = toChartTree(one, undefined, { groups: ['leads', 'away'] }).nodes.get(ana.id)
     render(<>{node?.badges}</>)
     expect(screen.getByText('Leads')).toBeTruthy()
-    expect(screen.getByText('Away')).toBeTruthy()
+    expect(screen.queryByText('Away')).toBeNull()
     expect(node?.note).toMatch(/2 matches below$/)
     expect(lensNoun({ groups: ['leads', 'away'] })).toEqual(['match', 'matches'])
   })

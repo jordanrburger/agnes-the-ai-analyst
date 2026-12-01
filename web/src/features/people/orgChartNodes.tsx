@@ -213,7 +213,7 @@ function chartNode(
     lenses.length > 1 && node.highlight_match
       ? (node.highlight_lenses ?? []).flatMap((name) => {
           const hl = HIGHLIGHT_OF_LENS[name]
-          return hl ? [HIGHLIGHT_LABELS[hl]] : []
+          return hl && hl !== 'away' ? [HIGHLIGHT_LABELS[hl]] : []
         })
       : []
   const [one, many] = lensNoun(lens)

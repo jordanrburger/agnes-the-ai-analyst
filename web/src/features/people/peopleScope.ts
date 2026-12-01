@@ -1,6 +1,7 @@
 import type { PeopleView } from './model'
 import {
   agentsShown,
+  litHighlights,
   type PeopleGroup,
   type PeopleHighlight,
   type PeopleSearch,
@@ -14,13 +15,13 @@ export interface MineUnit {
 export const effectiveHighlights = (
   search: PeopleSearch,
   isAdmin: boolean,
-): readonly PeopleHighlight[] => (search.hl ?? []).filter((hl) => hl !== 'fixing' || isAdmin)
+): readonly PeopleHighlight[] => litHighlights(search).filter((hl) => hl !== 'fixing' || isAdmin)
 
 export const isLit = (search: PeopleSearch, isAdmin: boolean, hl: PeopleHighlight): boolean =>
   effectiveHighlights(search, isAdmin).includes(hl)
 
 export const forcesAgents = (search: PeopleSearch): boolean =>
-  (search.hl ?? []).some((hl) => hl === 'agents' || hl === 'gaps')
+  litHighlights(search).some((hl) => hl === 'agents' || hl === 'gaps')
 
 export const includeAgents = (search: PeopleSearch): boolean =>
   agentsShown(search) || forcesAgents(search)
