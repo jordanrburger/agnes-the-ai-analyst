@@ -752,8 +752,12 @@ saved unknown key by sending `null`.
 
 If the overview lists stored settings that need attention, choose
 **Review stored settings**. In **Server & operations**, choose **Remove**
-beside each setting you want to clear, then **Review and save**. If an
-old audience hint is invalid, **Knowledge & memory** shows a warning.
+beside each setting you want to clear, then **Review and save**.
+If saving would restore group source settings that change how the source is
+used, the save is refused. Open **Group sources** to review and repair that
+source.
+
+If an old audience hint is invalid, **Knowledge & memory** shows a warning.
 Choose **Review audience settings** to open the field. Select **Keep these
 audiences**, then **Review and save**, to keep the valid choices and clear the
 invalid hint.

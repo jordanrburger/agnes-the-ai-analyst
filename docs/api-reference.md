@@ -835,7 +835,10 @@ parameters continue to use their own schemas. The overlay and settings
 responses return `stored_issues` entries with a `path` array (section first)
 and a `problem` of `unknown` or `invalid`. These entries identify paths
 without returning their stored values. Send a nested patch with `null` at
-the listed path to remove a leftover setting.
+the listed path to remove a leftover setting. If removing a malformed
+`group_sources` override would change how the source is used, the request
+returns 422. Review the configuration through the dedicated Group sources
+controls before changing it.
 A section that belongs to a locked switch (`agent_profiles`, `access`), and
 the key of a locked switch in any other section (`data_apps.enabled`,
 `data_apps.allow_same_origin`, `artifacts.enabled`, `agents.inbound_triggers.enabled`),
