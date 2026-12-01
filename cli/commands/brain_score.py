@@ -180,14 +180,14 @@ def _hidden_names(detail: dict, names: dict[str, str]) -> list[str]:
     return hidden
 
 
-def _checks_report(question: dict, personas: list[dict]) -> None:
+def _checks_report(question: dict, personas: list[dict], echo_summaries: bool) -> None:
     names = {p["id"]: _persona_name(p) for p in personas}
     hidden = []
     for item in question.get("expectations", []):
         who = names.get(item["persona_id"], _plain(item["persona_id"]))
         if item.get("content_hidden"):
             hidden.append(who)
-        else:
+        elif echo_summaries:
             typer.echo(f"{who}: {_block(item.get('checks_summary'))}")
     _hidden_notice(hidden)
 
@@ -303,10 +303,10 @@ def pin_set(
 
 def _saved_question(body: dict, personas: list[dict], as_json: bool, verb: str) -> None:
     if _emit(body, as_json):
-        _checks_report(body, personas)
+        _checks_report(body, personas, False)
         return
     typer.echo(f"{verb}: {_plain(body['id'])}  {_plain(body['question'])}")
-    _checks_report(body, personas)
+    _checks_report(body, personas, True)
     typer.echo("source: server")
 
 
@@ -361,8 +361,8 @@ def edit_question(
 ):
     """Change a question or its expected answers.
 
-    Fields you leave out stay as they are. A save is refused with expectation_changed when someone else changed the same expected
-    answer first; run it again after looking at the set.
+    Fields you leave out stay as they are. A save is refused with expectation_changed when
+    someone else changed the same expected answer first; run it again after looking at the set.
     """
     set_id = _resolve_set(set_ref)
     detail = _set_detail(set_id)
@@ -403,9 +403,12 @@ def edit_question(
 @questions_app.command("remove")
 def remove_question(
     question_id: str = typer.Argument(..., help="The question's id"),
+    as_json: bool = typer.Option(False, "--json"),
 ):
     """Remove a question; past runs keep it."""
     _ok(api_delete(f"{_BASE}/questions/{encode_segment(question_id)}"), 204)
+    if _emit({"removed_question": question_id}, as_json):
+        return
     typer.echo(f"Removed question {_plain(question_id)}")
     typer.echo("source: server")
 
@@ -414,6 +417,7 @@ def remove_question(
 def reorder_questions(
     set_ref: str = typer.Argument(..., metavar="SET", help="Set id or exact title"),
     question_ids: list[str] = typer.Argument(..., metavar="QUESTION_ID...", help="Every question id, in the new order"),
+    as_json: bool = typer.Option(False, "--json"),
 ):
     """Put the questions of a set in a new order.
 
@@ -421,6 +425,8 @@ def reorder_questions(
     """
     set_id = _resolve_set(set_ref)
     _ok(api_post(f"{_BASE}/sets/{encode_segment(set_id)}/questions/reorder", json={"ids": question_ids}), 204)
+    if _emit({"set_id": set_id, "ids": question_ids}, as_json):
+        return
     typer.echo(f"Reordered {len(question_ids)} questions")
     typer.echo("source: server")
 
@@ -454,8 +460,11 @@ def add_persona(
 @personas_app.command("remove")
 def remove_persona(
     persona_id: str = typer.Argument(..., help="The persona's id"),
+    as_json: bool = typer.Option(False, "--json"),
 ):
     """Remove a person from their set; their expected answers stay for past runs."""
     _ok(api_delete(f"{_BASE}/personas/{encode_segment(persona_id)}"), 204)
+    if _emit({"removed_persona": persona_id}, as_json):
+        return
     typer.echo(f"Removed person {_plain(persona_id)}")
     typer.echo("source: server")
