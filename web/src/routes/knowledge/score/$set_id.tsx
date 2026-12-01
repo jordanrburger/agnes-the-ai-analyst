@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { knowledgeNav } from '../../../features/knowledge/KnowledgeNav'
 import { useRun, useSet, type SetDetail } from '../../../features/brain-score/api'
 import { AttemptPanel } from '../../../features/brain-score/AttemptPanel'
+import { RunConfirm, StopRunConfirm } from '../../../features/brain-score/RunConfirm'
 import { QuestionPanel } from '../../../features/brain-score/QuestionPanel'
 import { runSection } from '../../../features/brain-score/RunGrid'
 import { RunsPanel } from '../../../features/brain-score/RunsPanel'
@@ -14,6 +15,7 @@ import {
   RenameSetDialog,
 } from '../../../features/brain-score/SetDialogs'
 import {
+  activeRunOf,
   SET_NOT_FOUND,
   setAside,
   setFacts,
@@ -29,7 +31,7 @@ export const Route = createFileRoute('/knowledge/score/$set_id')({
   component: BrainScoreSetRoute,
 })
 
-type Dialog = 'run' | 'rename' | 'archive' | 'add-person'
+type Dialog = 'run' | 'stop' | 'rename' | 'archive' | 'add-person'
 
 function BrainScoreSetRoute() {
   const { api, bootstrap } = Route.useRouteContext()
@@ -62,6 +64,8 @@ function BrainScoreSetRoute() {
       header={(s) => ({
         ...setHeader(s, {
           now,
+          activeRun: activeRunOf(s, run.data?.run),
+          stop: () => setDialog('stop'),
           busy: actions.busy,
           addQuestion,
           run: () => setDialog('run'),
@@ -111,6 +115,20 @@ function BrainScoreSetRoute() {
     >
       {set && (
         <>
+          <RunConfirm
+            api={api}
+            bootstrap={bootstrap}
+            set={set}
+            open={dialog === 'run'}
+            onClose={() => setDialog(null)}
+            onStarted={(runId) => open({ run: runId }, true)}
+          />
+          <StopRunConfirm
+            api={api}
+            run={activeRunOf(set, run.data?.run)}
+            open={dialog === 'stop'}
+            onClose={() => setDialog(null)}
+          />
           <RenameSetDialog
             api={api}
             set={set.set}

@@ -76,8 +76,22 @@ function lastRunWords(run: RunRow | undefined, now: Date): string | null {
   return run.started_by_name ? `last run by ${run.started_by_name}, ${when}` : `last run ${when}`
 }
 
+const runCost = (run: RunRow): string =>
+  run.budget_usd === null
+    ? formatUsd(run.cost_usd ?? 0)
+    : `${formatUsd(run.cost_usd ?? 0)} of ${formatUsd(run.budget_usd)}`
+
+const doneOf = (run: RunRow): string => ofText([run.coverage.done, run.coverage.planned])
+
+export const activeRunOf = (set: SetDetail, selected: RunRow | undefined): RunRow | undefined =>
+  selected && isActiveRun(selected.status)
+    ? selected
+    : set.runs.find((run) => isActiveRun(run.status))
+
 export interface SetHeaderContext {
   now: Date
+  activeRun?: RunRow
+  stop: () => void
   busy: boolean
   addQuestion: () => void
   run: () => void
@@ -107,8 +121,16 @@ export function setHeader(set: SetDetail, ctx: SetHeaderContext): DetailHeader {
     title: set.set.title,
     crumbs: [{ href: '/knowledge/score', label: 'Brain Score' }],
     subtitle,
-    status: archived ? { tone: 'stopped', label: 'Archived' } : undefined,
-    secondaryAction: (
+    status: ctx.activeRun
+      ? { tone: 'running', label: `Running · ${doneOf(ctx.activeRun)}` }
+      : archived
+        ? { tone: 'stopped', label: 'Archived' }
+        : undefined,
+    secondaryAction: ctx.activeRun ? (
+      <Button variant="secondary" onClick={ctx.stop}>
+        Stop run
+      </Button>
+    ) : (
       <Button
         variant="secondary"
         disabledReason={archived ? 'Unarchive the set first' : undefined}
@@ -117,7 +139,7 @@ export function setHeader(set: SetDetail, ctx: SetHeaderContext): DetailHeader {
         Add question
       </Button>
     ),
-    primaryAction: (
+    primaryAction: ctx.activeRun ? undefined : (
       <Button variant="primary" disabledReason={runBlocked} onClick={ctx.run}>
         {runAgainLabel(set)}
       </Button>
@@ -135,7 +157,17 @@ export function setHeader(set: SetDetail, ctx: SetHeaderContext): DetailHeader {
 }
 
 export function setFacts(set: SetDetail, run: RunDetail | undefined): StripFact[] {
-  if (!run || isActiveRun(run.run.status)) return []
+  if (!run) return []
+  if (isActiveRun(run.run.status)) {
+    const previous = set.runs.find(
+      (r) => r.id !== run.run.id && !isActiveRun(r.status) && r.score !== null,
+    )
+    return [
+      ...(previous ? [{ label: 'Previous run', value: formatNumber(previous.score!) }] : []),
+      { label: 'Done', value: doneOf(run.run) },
+      { label: 'Spent so far', value: runCost(run.run) },
+    ]
+  }
   const { breakdown } = run
   const { coverage } = run.run
   const score: StripFact[] = !run.run.complete
@@ -186,9 +218,34 @@ function cellWhere(set: SetDetail, cell: GridCell): string {
     .join(' · ')
 }
 
+function stopItem(run: RunRow): NoteItem | null {
+  const reason = run.stop_reason
+  if (!reason) return null
+  const budget =
+    run.budget_usd === null ? 'its budget' : `its budget of ${formatUsd(run.budget_usd)}`
+  if (reason === 'budget')
+    return { id: 'stopped', tone: 'warn', title: `This run stopped at ${budget}` }
+  if (reason === 'cancelled') return { id: 'stopped', tone: 'warn', title: 'This run was stopped' }
+  if (reason === 'switched_off')
+    return { id: 'stopped', tone: 'warn', title: 'This run stopped: Brain Score was switched off' }
+  if (reason === 'persona_inactive' || reason === 'persona_missing')
+    return {
+      id: 'stopped',
+      tone: 'danger',
+      title: 'This run stopped: a person in it was deactivated',
+    }
+  return {
+    id: 'stopped',
+    tone: 'danger',
+    title: 'This run stopped: you can no longer view as a person in it',
+  }
+}
+
 export function setNoteItems(set: SetDetail, run: RunDetail | undefined, open: Open): NoteItem[] {
-  if (!run) return []
+  if (!run || isActiveRun(run.run.status)) return []
   const items: NoteItem[] = []
+  const stop = stopItem(run.run)
+  if (stop) items.push(stop)
   const leaks = run.grid.filter((cell) => cell.leak)
   const firstLeak = leaks.find((cell) => cell.attempt_id !== null)
   if (leaks.length > 0) {
@@ -238,7 +295,7 @@ function runTone(run: RunRow): StatusTone {
 
 function runOutcome(run: RunRow): string {
   const cost = run.cost_usd === null ? null : formatUsd(run.cost_usd)
-  if (isActiveRun(run.status)) return ['Running', cost].filter(Boolean).join(' · ')
+  if (isActiveRun(run.status)) return [doneOf(run), cost].filter(Boolean).join(' · ')
   if (!run.complete) return ['Incomplete', cost].filter(Boolean).join(' · ')
   const change =
     run.change === null || run.change === 0
@@ -255,8 +312,17 @@ export interface SetAsideContext {
   removePerson: (id: string) => void
 }
 
-function costFacts(set: SetDetail): Fact[] {
+function costFacts(set: SetDetail, live: RunRow | undefined): Fact[] {
   const { cost } = set
+  if (live)
+    return [
+      { label: 'Spent so far', value: runCost(live) },
+      { label: 'Answers done', value: doneOf(live) },
+      {
+        label: 'Expected total',
+        value: live.estimate_usd === null ? '—' : `about ${formatUsd(live.estimate_usd)}`,
+      },
+    ]
   const perAnswer =
     cost.next_answers !== null && cost.per_answer_usd !== null
       ? `${pluralize(cost.next_answers, 'answer')} × about ${formatUsd(cost.per_answer_usd)}`
@@ -292,7 +358,11 @@ export function runActivityItems(
 ): ActivityRowItem[] {
   return runs.map((run) => ({
     id: run.id,
-    title: run.started_at ? momentText(run.started_at, now, { withDay: true }) : 'Queued',
+    title: isActiveRun(run.status)
+      ? 'Now · running'
+      : run.started_at
+        ? momentText(run.started_at, now, { withDay: true })
+        : 'Queued',
     tone: runTone(run),
     when: runOutcome(run),
     current: run.id === selectedRunId,
@@ -300,9 +370,17 @@ export function runActivityItems(
   }))
 }
 
-const runItems = (set: SetDetail, now: Date, ctx: SetAsideContext): ActivityRowItem[] =>
-  runActivityItems(set.runs.slice(0, SHOWN_RUNS), now, ctx.selectedRunId, (run) =>
-    ctx.open({ run }),
+const runItems = (
+  set: SetDetail,
+  live: RunRow | undefined,
+  now: Date,
+  ctx: SetAsideContext,
+): ActivityRowItem[] =>
+  runActivityItems(
+    set.runs.slice(0, SHOWN_RUNS).map((r) => (live && r.id === live.id ? live : r)),
+    now,
+    ctx.selectedRunId,
+    (run) => ctx.open({ run }),
   )
 
 function PersonRow({
@@ -347,11 +425,12 @@ function PersonRow({
 
 export function setAside(
   set: SetDetail,
-  _run: RunDetail | undefined,
+  run: RunDetail | undefined,
   ctx: SetAsideContext,
   now: Date = new Date(),
 ): DetailSection[] {
   const editable = set.set.archived_at === null
+  const live = run && isActiveRun(run.run.status) ? run.run : undefined
   const people: DetailSection =
     set.personas.length === 0
       ? {
@@ -384,8 +463,14 @@ export function setAside(
   return [
     {
       id: 'cost',
-      title: 'Cost',
-      body: <FactList layout="columns" label="Cost" facts={costFacts(set)} />,
+      title: live ? 'This run' : 'Cost',
+      body: (
+        <FactList
+          layout="columns"
+          label={live ? 'This run' : 'Cost'}
+          facts={costFacts(set, live)}
+        />
+      ),
     },
     {
       id: 'runs',
@@ -398,7 +483,7 @@ export function setAside(
         set.runs.length === 0 ? (
           <StateView state="empty" message="No runs yet" />
         ) : (
-          <ActivityList label="Runs" layout="compact" items={runItems(set, now, ctx)} />
+          <ActivityList label="Runs" layout="compact" items={runItems(set, live, now, ctx)} />
         ),
     },
     people,
