@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0697_passthrough_tool_names"
+    "0697_passthrough_tool_names",
+    "0701_app_menu_sections"
   ],
-  "stamp": "0698_agent_flags"
+  "stamp": "0698_merge_admin_tools_lift"
 }
