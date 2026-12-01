@@ -4008,8 +4008,12 @@ async def _deploy_locked(
                         status_code=422,
                         detail={"error": "deploy_check_failed", "deploy_check": deploy_check_result},
                     )
+            if not target_sha:
+                if payload.sha:
+                    raise HTTPException(status_code=400, detail=f"commit {payload.sha!r} not found in app repo {slug}")
+                raise HTTPException(status_code=409, detail="deploy_empty_repo")
             try:
-                sha = fast_forward_live(slug, target_sha or payload.sha)
+                sha = fast_forward_live(slug, target_sha)
             except ValueError as exc:
                 if "no commits to deploy" in str(exc):
                     raise HTTPException(status_code=409, detail="deploy_empty_repo") from exc

@@ -756,6 +756,30 @@ class TestDeploy:
         assert r.status_code == 409
         assert r.json()["detail"] == "deploy_empty_repo"
 
+    def test_deploy_refuses_a_target_that_did_not_resolve_before_the_exposure_scan(
+        self, client_as_user, fake_runner, seeded_repo_with_commit, monkeypatch
+    ):
+        import app.api.data_apps as data_apps_api
+        from src.data_apps import git_repos
+
+        real_resolve = git_repos.resolve_ref
+        live_before = real_resolve("sapp", git_repos.LIVE_REF)
+        calls: list[str] = []
+
+        def resolve_appearing_later(slug, ref):
+            calls.append(ref)
+            if ref == "release" and calls.count("release") == 1:
+                return None
+            return real_resolve(slug, "main" if ref == "release" else ref)
+
+        monkeypatch.setattr(data_apps_api, "resolve_ref", resolve_appearing_later)
+        monkeypatch.setattr(git_repos, "resolve_ref", resolve_appearing_later)
+
+        r = client_as_user.post("/api/data-apps/sapp/deploy", json={"sha": "release"})
+
+        assert r.status_code == 400
+        assert real_resolve("sapp", git_repos.LIVE_REF) == live_before
+
     def test_runner_down_sets_error(self, client_as_user, dead_runner, seeded_repo_with_commit):
         r = client_as_user.post("/api/data-apps/sapp/deploy", json={})
         assert r.status_code == 502
