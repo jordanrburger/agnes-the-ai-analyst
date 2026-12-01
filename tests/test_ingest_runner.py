@@ -161,7 +161,7 @@ def test_embedding_stops_between_slices_when_the_collection_is_deleted(e2e_env, 
 
     corpus_id = _new_corpus("ing-gone-between-slices")
     doc = tmp_path / "long.txt"
-    doc.write_text("word " * 30000, encoding="utf-8")
+    doc.write_text(" ".join(f"word{n}" for n in range(30000)), encoding="utf-8")
     file_id = _add_file(corpus_id, "long.txt", "txt", str(doc))
 
     encoded: list[int] = []
