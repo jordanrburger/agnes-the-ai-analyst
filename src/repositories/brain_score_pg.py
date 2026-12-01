@@ -43,6 +43,9 @@ def _advisory_key(name: str) -> int:
 
 
 _PIN_LOCK_KEY = _advisory_key("brain_score_pin")
+RESERVED = "reserved"
+OVER_BUDGET = "over_budget"
+CLAIM_LOST = "claim_lost"
 _SET_FIELDS = frozenset({"title", "description"})
 _QUESTION_FIELDS = frozenset({"question", "repeats", "trusted_path"})
 _RUN_FIELDS = frozenset(
@@ -716,25 +719,26 @@ class BrainScoreRepository:
             ).first()
             return row is not None
 
-    def reserve_for_attempt(self, run_id: str, attempt_id: str, *, claimed_at: Any, usd: Decimal) -> bool:
+    def reserve_for_attempt(self, attempt_id: str, *, claimed_at: Any, usd: Decimal) -> str:
         with self._engine.connect() as conn, conn.begin() as tx:
-            if self._claimed(conn, attempt_id, claimed_at) is None:
-                return False
+            held = self._claimed(conn, attempt_id, claimed_at)
+            if held is None:
+                return CLAIM_LOST
             reserved = conn.execute(
                 sa.text(
                     "UPDATE brain_score_runs SET reserved_usd = reserved_usd + :usd "
                     "WHERE id = :id AND cost_usd + reserved_usd + :usd <= budget_usd RETURNING id"
                 ),
-                {"id": run_id, "usd": usd},
+                {"id": held["run_id"], "usd": usd},
             ).first()
             if reserved is None:
                 tx.rollback()
-                return False
+                return OVER_BUDGET
             conn.execute(
                 sa.text("UPDATE brain_score_attempts SET reserved_usd = reserved_usd + :usd WHERE id = :id"),
                 {"id": attempt_id, "usd": usd},
             )
-        return True
+        return RESERVED
 
     @staticmethod
     def _claimed(conn: Connection, attempt_id: str, claimed_at: Any) -> dict | None:

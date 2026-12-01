@@ -263,7 +263,7 @@ def test_a_reclaim_returns_exactly_what_the_lost_attempt_held(scored_set, monkey
     repo.transition_run(run_id, ("queued",), "running")
     slot = repo.claim_next_slot(run_id, scored_set["persona_ids"][0])
     for usd in (Decimal("0.43"), Decimal("0.123457")):
-        assert repo.reserve_for_attempt(run_id, slot["id"], claimed_at=slot["started_at"], usd=usd)
+        assert repo.reserve_for_attempt(slot["id"], claimed_at=slot["started_at"], usd=usd) == "reserved"
     repo.record_attempt(slot["id"], chat_id="chat_lost")
     assert repo.reserve(run_id, Decimal("0.10"))
     executor = StubExecutor(ANSWERS)
@@ -273,6 +273,7 @@ def test_a_reclaim_returns_exactly_what_the_lost_attempt_held(scored_set, monkey
     assert Decimal(str(run["reserved_usd"])) == Decimal("0.10")
     assert len(executor.calls) == 4
     assert all(Decimal(str(a["reserved_usd"])) == 0 for a in repo.list_attempts(run_id))
+    assert repo.reserve_for_attempt(slot["id"], claimed_at=slot["started_at"], usd=Decimal("1")) == "claim_lost"
 
 
 def _attempt(run_id, *, persona, question, scored_set):
