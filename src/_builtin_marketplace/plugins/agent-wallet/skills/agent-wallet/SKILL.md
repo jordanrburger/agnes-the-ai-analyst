@@ -46,8 +46,7 @@ wins over the standing one.
 Creating, editing or revoking a mandate is a human act. You cannot do it and
 must not try, and you never automate it.
 
-- The user does it in the web agent builder: Agents, pick the agent, Spending
-  section.
+- The user does it on the web: Agents, open the agent, its Spending section.
 - Or from the CLI with their own full-surface personal token. The token
   `agnes auth login` saves is stack-scoped and is refused for this
   (`stack_surface_credential`); the user makes a full-surface token on their

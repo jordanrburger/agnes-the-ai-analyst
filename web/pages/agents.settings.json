@@ -1,0 +1,16 @@
+{
+  "path": "/agents/settings",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Technical settings",
+    "chrome": "app",
+    "guard": "agent_profiles",
+    "admin": false
+  },
+  "gate": {
+    "skip": "Never renders a page of its own: it always redirects. With the agent builder retired (agent_builder_retired and agent_chat_setup on) it opens the agent's chat (/agents?open=\u2026); otherwise it opens the builder at /agents/build with the same search, which the builder's own gate covers."
+  }
+}

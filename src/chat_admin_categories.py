@@ -518,6 +518,7 @@ _OTHER_ADMIN = frozenset(
         "issue-answer-timeout",
         "knowledge-repository-share-writeback",
         "memory-question-asks",
+        "new-agent-cleanup",
         "personal-agent-deliver",
         "personal-agent-digest",
         "personal-agent-provision",

@@ -155,7 +155,7 @@ status (draft or ready), instructions from an artifact, team channels, run
 limits and internet access, the runtime and answer review, triggers, the connection
 tools it may call (allowed actions), the tools it may use in unattended runs, who it is shared with, its spending budget,
 its monthly token cap, voice calls, how much it may do without asking you, pausing or resuming it,
-and making a copy, saving it as a template or deleting it. Sharing with more
+and making a copy, saving it as a template (not where your admin retired the agent builder) or deleting it. Sharing with more
 people, a spending budget, a trigger, internet access, a higher limit or token cap, a change
 to allowed actions or unattended tools and deleting always wait for **Apply change**. A new trigger's
 address and secret appear once on the card after you apply it.

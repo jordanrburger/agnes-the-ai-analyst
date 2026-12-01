@@ -28,7 +28,7 @@ pages, same names, only the placement differs.
   Plugins.
 - **Data Packages** — the Library opened at its data-packages band.
 - **Memory** — the Library opened at its memory-domains band.
-- **Agents** `/agents` — the agent builder.
+- **Agents** `/agents` — the user's agents: each opens in its chat with a side panel that sets it up.
 - **Admin** `/admin` — admins only; non-admins do not see this row.
 
 Plus a **global search** box, the **user menu** (Settings, Your activity,

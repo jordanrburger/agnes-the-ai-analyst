@@ -9,6 +9,7 @@ import {
   type PeopleSearchRow,
 } from './model'
 import { fixWords, groupDots } from './orgChartNodes'
+import { HIGHLIGHT_LABELS, HIGHLIGHT_OF_LENS } from './peopleScope'
 import type { PeopleHighlight } from './peopleView'
 import type { WhyColumn } from './PeopleTable'
 import { rowReasonKey } from './useFixingRows'
@@ -74,4 +75,36 @@ export function whyColumn(
       },
     }
   return undefined
+}
+
+export interface WhySources {
+  membership: ReadonlyMap<string, readonly LayerGroup[]>
+  reasons: ReadonlyMap<string, LinesNode>
+}
+
+export function litFor(
+  row: PeopleSearchRow,
+  lit: readonly PeopleHighlight[],
+  sources: WhySources,
+): string[] {
+  const from = new Set<PeopleHighlight>()
+  for (const name of row.matched_views ?? []) {
+    const hl = HIGHLIGHT_OF_LENS[name]
+    if (hl) from.add(hl)
+  }
+  if ((sources.membership.get((row.email ?? '').toLowerCase()) ?? []).length > 0) from.add('groups')
+  if (sources.reasons.has(rowReasonKey(row))) from.add('fixing')
+  return lit.filter((hl) => from.has(hl)).map((hl) => HIGHLIGHT_LABELS[hl])
+}
+
+export function whyColumns(lit: readonly PeopleHighlight[], sources: WhySources): WhyColumn[] {
+  const columns = lit.flatMap((hl) => {
+    const column = whyColumn(hl, sources)
+    return column ? [column] : []
+  })
+  if (lit.length < 2) return columns
+  return [
+    { header: 'Lit for', cell: (row) => litFor(row, lit, sources).join(', ') || null },
+    ...columns,
+  ]
 }
