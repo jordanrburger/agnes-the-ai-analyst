@@ -112,12 +112,9 @@ export function rowMenuItems(row: ChatRow, on: RowHandlers): OverflowMenuItem[] 
   if (!row.archived)
     items.push({ label: row.pinned ? 'Unpin' : 'Pin', onSelect: () => on.pin(row, !row.pinned) })
   items.push({ label: 'Rename', onSelect: () => on.rename(row) })
-  items.push(
-    row.archived
-      ? { label: 'Restore', onSelect: () => on.restore(row) }
-      : { label: 'Archive', onSelect: () => on.archive(row) },
-  )
-  items.push({ label: 'Delete', danger: true, onSelect: () => on.remove(row) })
+  if (row.archived) items.push({ label: 'Restore', onSelect: () => on.restore(row) })
+  else if (!row.home) items.push({ label: 'Archive', onSelect: () => on.archive(row) })
+  if (!row.home) items.push({ label: 'Delete', danger: true, onSelect: () => on.remove(row) })
   return items
 }
 

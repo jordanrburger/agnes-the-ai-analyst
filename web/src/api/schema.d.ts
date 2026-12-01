@@ -34655,6 +34655,7 @@ export interface components {
             agent_kind: "default" | "named" | "gone" | "none";
             agent_label: string;
             archived: boolean;
+            home: boolean;
             href: string;
             id: string;
             last_message_preview: string;

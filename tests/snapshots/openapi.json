@@ -41932,6 +41932,11 @@
             "title": "Archived",
             "type": "boolean"
           },
+          "home": {
+            "default": false,
+            "title": "Home",
+            "type": "boolean"
+          },
           "href": {
             "title": "Href",
             "type": "string"

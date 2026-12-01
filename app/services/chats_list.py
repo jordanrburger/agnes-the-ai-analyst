@@ -38,6 +38,7 @@ class ChatRow(BaseModel):
     updated_iso: str
     pinned: bool
     archived: bool
+    home: bool = False
     status: str
     search: str
     last_message_preview: str = ""
@@ -189,6 +190,7 @@ def build_chat_rows(app: Any, user: dict, curate: bool = False) -> list[dict]:
                 "updated_iso": updated.isoformat() if updated else "",
                 "pinned": pinned,
                 "archived": archived,
+                "home": is_main_conversation(s),
                 "status": "|".join(status),
                 "search": " ".join(
                     [title, agent_label, SURFACE_LABELS.get(s.surface.value, "")] + ([preview] if curate else [])
