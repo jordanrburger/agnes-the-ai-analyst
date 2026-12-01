@@ -193,6 +193,17 @@ redeploys the app, and only works on a Postgres-backed Agnes instance. Bring
 this up only if the user asks for per-viewer personalization; don't offer it
 unprompted.
 
+## 3c. Mark the first screen as ready
+
+After each new deployment Agnes opens the app once and keeps an app screenshot
+of its first screen for the app's card. Mark that screen as drawn, so the app
+screenshot waits for the real content instead of a loading state: set
+`window.__agnesReady = true` once the first data has rendered (the
+`nodejs-dashboard` scaffold does this in `src/App.tsx`), or add
+`<meta name="agnes-ready">` to a page that is complete when served. In
+Streamlit, end the first screen with
+`st.markdown('<meta name="agnes-ready">', unsafe_allow_html=True)`.
+
 ## 4. Visual-quality bar, chat voice, jargon ban
 
 - Real React + Vite + Tailwind. Charting libraries come from npm
