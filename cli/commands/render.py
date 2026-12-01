@@ -124,6 +124,13 @@ def render_command(
         )
         for line in (item.get("page_errors") or [])[:5] + (item.get("console_errors") or [])[:5]:
             typer.echo(f"    - {line}")
+    live = job.get("live_data") if isinstance(job.get("live_data"), dict) else None
+    if live and live.get("state") != "not_applicable":
+        typer.echo(f"  live data: {live.get('state')}" + (f" ({live['summary']})" if live.get("summary") else ""))
+        for query in live.get("queries") or []:
+            if query.get("state") not in ("ready", "not_requested"):
+                reason = f": {query['reason']}" if query.get("reason") else ""
+                typer.echo(f"    - {query.get('name')} {query.get('state')}{reason}")
     for path_saved in saved:
         typer.echo(f"  saved {path_saved}")
     typer.echo(job.get("notice") or "")

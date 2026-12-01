@@ -132583,6 +132583,16 @@
             "title": "Id",
             "type": "string"
           },
+          "live_data": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RenderLiveDataOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "notice": {
             "title": "Notice",
             "type": "string"
@@ -132664,6 +132674,116 @@
           "by_status"
         ],
         "title": "RenderJobs",
+        "type": "object"
+      },
+      "RenderLiveDataOut": {
+        "properties": {
+          "queries": {
+            "items": {
+              "$ref": "#/components/schemas/RenderLiveQueryOut"
+            },
+            "title": "Queries",
+            "type": "array"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "state": {
+            "enum": [
+              "ready",
+              "partial",
+              "refused",
+              "failed",
+              "timed_out",
+              "unobservable",
+              "not_applicable"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "title": "RenderLiveDataOut",
+        "type": "object"
+      },
+      "RenderLiveQueryOut": {
+        "properties": {
+          "generation": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Generation"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "rows": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rows"
+          },
+          "state": {
+            "enum": [
+              "ready",
+              "failed",
+              "refused",
+              "timed_out",
+              "pending",
+              "not_requested"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "state"
+        ],
+        "title": "RenderLiveQueryOut",
         "type": "object"
       },
       "RenderScreenshotOut": {
@@ -132802,6 +132922,16 @@
             "default": "",
             "title": "Label",
             "type": "string"
+          },
+          "live_data": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RenderLiveDataOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "page_errors": {
             "items": {

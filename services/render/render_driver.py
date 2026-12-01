@@ -14,6 +14,9 @@ MAX_ITEMS = 50
 MAX_TEXT = 500
 MAX_FULL_PAGE_HEIGHT = 8000
 SETTLE_MS = 500
+DATA_POLL_MS = 250
+DEFAULT_CAPTURE_RESERVE_S = 10.0
+SETTLED_JS = "() => (window.Agnes && typeof window.Agnes.settled === 'function') ? window.Agnes.settled() : null"
 _BLOCK_SERVICE_WORKERS = (
     "try { if (navigator.serviceWorker) { navigator.serviceWorker.register = async () => undefined; } } catch (e) {}"
 )
@@ -73,7 +76,37 @@ def _wait_for_proxy(proxy: str, deadline: float) -> bool:
     return False
 
 
-def render_one(browser, target: dict, spec: dict, deadline: float) -> dict:
+def _observe(page) -> dict | None:
+    try:
+        value = page.evaluate(SETTLED_JS)
+    except Exception:  # noqa: BLE001
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def _bounded(observed: dict) -> dict:
+    queries = observed.get("queries")
+    return {**observed, "queries": queries[:MAX_ITEMS] if isinstance(queries, list) else []}
+
+
+def wait_for_data(page, until: float) -> dict:
+    observed = _observe(page)
+    if observed is None:
+        return {"runtime": False}
+    steady = None
+    while True:
+        settled = bool(observed.get("settled"))
+        if settled and steady is not None and steady == observed.get("generation"):
+            return {"runtime": True, "observed": _bounded(observed), "timed_out": False}
+        steady = observed.get("generation") if settled else None
+        left_ms = int((until - time.monotonic()) * 1000)
+        if left_ms <= 0:
+            return {"runtime": True, "observed": _bounded(observed), "timed_out": not settled}
+        page.wait_for_timeout(min(DATA_POLL_MS, left_ms))
+        observed = _observe(page) or observed
+
+
+def render_one(browser, target: dict, spec: dict, deadline: float, remaining: int = 1) -> dict:
     console_errors: list[str] = []
     page_errors: list[str] = []
     failed: list[dict] = []
@@ -127,6 +160,10 @@ def render_one(browser, target: dict, spec: dict, deadline: float) -> dict:
             except Exception:  # noqa: BLE001
                 pass
             page.wait_for_timeout(SETTLE_MS)
+        live: dict = {"runtime": False}
+        if ready:
+            reserve = float(spec.get("capture_reserve_s") or DEFAULT_CAPTURE_RESERVE_S)
+            live = wait_for_data(page, deadline - reserve * max(1, int(remaining)))
         metrics = {"horizontal_overflow": False, "text_chars": 0, "document_height": 0}
         try:
             metrics = page.evaluate(
@@ -158,10 +195,28 @@ def render_one(browser, target: dict, spec: dict, deadline: float) -> dict:
             "failed_requests": failed,
             "horizontal_overflow": bool(metrics.get("horizontal_overflow")),
             "text_chars": int(metrics.get("text_chars") or 0),
+            "live_data": live,
             "png_b64": base64.b64encode(png).decode() if png else "",
         }
     finally:
         context.close()
+
+
+def render_all(browser, spec: dict, deadline: float, results: list) -> list:
+    targets = list(spec["targets"])
+    for index, target in enumerate(targets):
+        if time.monotonic() > deadline - 3:
+            results.append(
+                {
+                    "label": target["label"],
+                    "width": target["width"],
+                    "height": target["height"],
+                    "skipped": "deadline",
+                }
+            )
+            continue
+        results.append(render_one(browser, target, spec, deadline, remaining=len(targets) - index))
+    return results
 
 
 def main() -> int:
@@ -179,25 +234,14 @@ def main() -> int:
         return 3
     from playwright.sync_api import sync_playwright
 
-    results = []
+    results: list = []
     try:
         with sync_playwright() as pw:
             browser = pw.chromium.launch(
                 executable_path=CHROMIUM, headless=True, args=_ARGS, proxy={"server": spec["proxy"]}
             )
             try:
-                for target in spec["targets"]:
-                    if time.monotonic() > deadline - 3:
-                        results.append(
-                            {
-                                "label": target["label"],
-                                "width": target["width"],
-                                "height": target["height"],
-                                "skipped": "deadline",
-                            }
-                        )
-                        continue
-                    results.append(render_one(browser, target, spec, deadline))
+                render_all(browser, spec, deadline, results)
             finally:
                 browser.close()
     except Exception as exc:  # noqa: BLE001

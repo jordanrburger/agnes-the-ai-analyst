@@ -833,6 +833,7 @@
           this._shownSelection = null;
           this.removeAttribute("aria-busy");
           draw(this, staticResults);
+          this._paintedTicket = ticket;
           return;
         }
         var staged = this.stage();
@@ -873,6 +874,7 @@
           self._shownSelection = requested;
           self.removeAttribute("aria-busy");
           draw(self, results);
+          self._paintedTicket = ticket;
         });
       }
 
@@ -2949,7 +2951,12 @@
     }
   });
 
-  window.AgnesComponents = { version: CONTRACT_VERSION };
+  window.AgnesComponents = {
+    version: CONTRACT_VERSION,
+    unpainted: function () {
+      return registry.filter(function (el) { return el._ticket !== el._paintedTicket; }).length;
+    }
+  };
 
   define("agnes-kpi", function (el) { return [attr(el, "query"), attr(el, "target-query")]; }, renderKpi);
   define("agnes-table", queryOf, renderTable);

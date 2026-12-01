@@ -23,6 +23,7 @@ class RenderSettings:
     browser_cpus: float
     browser_pids: int
     browser_tmp_mb: int
+    capture_reserve_seconds: int = 10
 
     @property
     def queue_limit_seconds(self) -> int:
@@ -64,6 +65,7 @@ def settings() -> RenderSettings:
         browser_cpus=_float(section.get("browser_cpus"), 1.0, 0.25, 8.0),
         browser_pids=_int(section.get("browser_pids"), 512, 64, 4096),
         browser_tmp_mb=_int(section.get("browser_tmp_mb"), 256, 64, 4096),
+        capture_reserve_seconds=_int(section.get("capture_reserve_seconds"), 10, 3, 30),
     )
 
 

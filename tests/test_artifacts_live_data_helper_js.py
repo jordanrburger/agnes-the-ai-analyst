@@ -920,6 +920,52 @@ Object.assign(scenarios, {
   },
 });
 
+Object.assign(scenarios, {
+  async settled_waits_for_a_slow_filtered_card() {
+    routes = {
+      'GET /': [[200, {mode: 'shared', queries: [{name: 'a', parameters: [{name: 'from', type: 'date'}, {name: 'to', type: 'date'}]}, {name: 'b'}]}]],
+      'GET /a': [[200, {columns: ['value'], rows: [[5]]}]],
+      'POST /a/runs': [[202, {run_key: 'k1', status: 'running', name: 'a', max_wait_s: 3660}]],
+      'GET /a/runs/k1': runAnswer({filters: {params: {from: '2026-08-12', to: '2026-11-10'}}}),
+      'POST /token': [[200, {token: 'tok1', expires_in: 900}]],
+    };
+    const defined = loadComponents();
+    await settle();
+    const kpi = new defined['agnes-kpi']();
+    kpi.setAttribute('query', 'a');
+    kpi.setAttribute('value', 'value');
+    kpi.connectedCallback();
+    await settle();
+    const pick = () => {
+      const state = window.Agnes.settled();
+      return {settled: state.settled, pending: state.pending, unpainted: state.unpainted, generation: state.generation,
+        queries: state.queries.map(q => [q.name, q.state, q.rows])};
+    };
+    const snapshot = pick();
+    kpi.applyRange({last_days: 90});
+    await settle();
+    const during = pick();
+    let guard = 0;
+    while (guard++ < 500 && window.Agnes.settled().pending && await runNext()) { }
+    await settle();
+    return {snapshot, during, after: pick()};
+  },
+
+  async settled_reports_a_refused_credential() {
+    const refused = [403, {error: 'principal_not_supported'}];
+    routes = {'GET /': [refused], 'GET /a': [refused], 'POST /token': [refused]};
+    const defined = loadComponents();
+    await settle();
+    const kpi = new defined['agnes-kpi']();
+    kpi.setAttribute('query', 'a');
+    kpi.setAttribute('value', 'value');
+    kpi.connectedCallback();
+    await settle();
+    const state = window.Agnes.settled();
+    return {settled: state.settled, manifest: state.manifest, queries: state.queries.map(q => [q.name, q.state, q.reason])};
+  },
+});
+
 scenarios[SCENARIO]().then(r => console.log(JSON.stringify(r)), e => { console.error(e); process.exit(1); });
 """
 
@@ -2962,3 +3008,22 @@ def test_controls_turn_off_when_the_page_disconnects():
     assert result["before"] == [False, False, False, 1]
     assert result["after"] == [True, True, True, 0]
     assert result["reasons"] == ["disconnected"] * 4 and result["runs"] == 0
+
+
+def test_r6_a_render_is_not_settled_while_a_displayed_filtered_run_is_still_running():
+    result = _run("settled_waits_for_a_slow_filtered_card")
+    assert result["snapshot"]["settled"] is True
+    assert result["snapshot"]["queries"] == [["a", "ready", 1], ["b", "not_requested", None]]
+    assert result["during"]["settled"] is False
+    assert result["during"]["pending"] == 1 and result["during"]["unpainted"] == 1
+    assert ["a", "pending", None] in result["during"]["queries"]
+    assert result["after"]["settled"] is True and result["after"]["unpainted"] == 0
+    assert result["after"]["generation"] > result["snapshot"]["generation"]
+    assert ["a", "ready", 1] in result["after"]["queries"]
+
+
+def test_r6_a_refused_credential_settles_as_refused_not_as_ready():
+    result = _run("settled_reports_a_refused_credential")
+    assert result["settled"] is True
+    assert result["manifest"] == {"state": "refused", "reason": "principal_not_supported"}
+    assert result["queries"] == [["a", "refused", "principal_not_supported"]]

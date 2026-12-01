@@ -182,3 +182,40 @@ def test_render_jobs_on_duckdb_answer_the_typed_501(tmp_path, monkeypatch):
 
     assert (created.status_code, created.json()["error"]) == (501, "requires_postgres_backend")
     assert (polled.status_code, polled.json()["error"]) == (501, "requires_postgres_backend")
+
+
+def test_a_render_whose_live_data_did_not_load_is_a_finding_not_a_clean_render(jobs):
+    import base64
+
+    shot = base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"\x00" * 16).decode()
+    pending = {"name": "kpi", "state": "pending", "rows": None, "generation": 1}
+    observed = {"has_data": True, "settled": False, "manifest": {"state": "ready"}, "queries": [pending]}
+    base = {"label": "desktop", "width": 1280, "height": 800, "ready": True, "http_status": 200, "png_b64": shot}
+
+    service._finish("j1", status="done", results=[{**base}], data_applicable=False)
+    service._finish(
+        "j2",
+        status="done",
+        results=[{**base, "live_data": {"runtime": True, "observed": observed, "timed_out": True}}],
+        data_applicable=True,
+    )
+    service._finish("j3", status="done", results=[{**base, "live_data": {"runtime": False}}], data_applicable=True)
+
+    clean, slow, blind = jobs.finished
+    assert clean["outcome"] == "rendered" and clean["report"][0]["live_data"]["state"] == "not_applicable"
+    assert slow["outcome"] == "errors_found"
+    assert slow["report"][0]["live_data"]["queries"][0]["reason"] == "still_running"
+    assert blind["outcome"] == "errors_found" and blind["report"][0]["live_data"]["state"] == "unobservable"
+
+
+def test_r13_a_job_claimed_before_the_switch_went_off_is_cancelled_without_running_or_evidence(jobs, monkeypatch):
+    calls: list[dict] = []
+    monkeypatch.setattr(service, "enabled", lambda: False)
+    monkeypatch.setattr("app.render.runner_client.run", lambda spec, timeout: calls.append(spec) or {"ok": True})
+
+    assert service.execute({"id": "j1", "target_kind": "artifact", "artifact_id": "art1", "config": {}}) == "cancelled"
+
+    assert calls == []
+    assert jobs.finished == [
+        {"status": "cancelled", "outcome": None, "error": "cancelled_switch_off", "report": [], "evidence": []}
+    ]

@@ -2173,6 +2173,16 @@ guarantee how a page looks.
 read-only, so it asks for approval where tools do); CLI `agnes render` (waits
 and downloads them).
 
+**Live data.** An artifact render's page carries a read-only data token bound
+to the running job, answered with the caller's own authority (see
+[`artifacts.md` → Live data in a render](artifacts.md#live-data)). After the
+page loads, the driver polls `Agnes.settled()` until every data request has
+answered and every report component has drawn it, at a stable generation, or
+until the job deadline minus `render.capture_reserve_seconds` per viewport
+still to capture, and reports `live_data` per viewport; the app summarises it
+(`app/render/live_data.py`) and counts anything but `ready` or
+`not_applicable` as a finding.
+
 **Jobs.** Postgres only (`render_jobs`, `render_evidence`, revision
 `0569_render_jobs`; repository `render_jobs_repo()`), no Redis. Statuses
 `queued`, `running`, `done` (outcome `rendered` or `errors_found`), `failed`

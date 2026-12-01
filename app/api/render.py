@@ -33,6 +33,21 @@ class RenderFailedRequestOut(BaseModel):
     status: int | None = None
 
 
+class RenderLiveQueryOut(BaseModel):
+    name: str
+    state: Literal["ready", "failed", "refused", "timed_out", "pending", "not_requested"]
+    reason: str | None = None
+    rows: int | None = None
+    generation: int | None = None
+
+
+class RenderLiveDataOut(BaseModel):
+    state: Literal["ready", "partial", "refused", "failed", "timed_out", "unobservable", "not_applicable"]
+    reason: str | None = None
+    summary: str | None = None
+    queries: list[RenderLiveQueryOut] = Field(default_factory=list)
+
+
 class RenderViewportOut(BaseModel):
     label: str = ""
     width: int = 0
@@ -47,6 +62,7 @@ class RenderViewportOut(BaseModel):
     failed_requests: list[RenderFailedRequestOut] = Field(default_factory=list)
     horizontal_overflow: bool = False
     text_chars: int = 0
+    live_data: RenderLiveDataOut | None = None
     screenshot: RenderScreenshotOut | None = None
 
 
@@ -79,6 +95,7 @@ class RenderJobOut(BaseModel):
     target: RenderTargetOut
     config: RenderConfigOut
     viewports: list[RenderViewportOut] = Field(default_factory=list)
+    live_data: RenderLiveDataOut | None = None
     created_at: str | None = None
     started_at: str | None = None
     finished_at: str | None = None

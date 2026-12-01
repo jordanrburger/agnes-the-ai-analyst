@@ -1002,6 +1002,80 @@
     return null;
   }
 
+  var requestLog = { generation: 0, pending: 0, latest: Object.create(null), manifest: "pending", manifestReason: null };
+  var REFUSED_CODES = {
+    audience_exceeded: true, code_review_pending: true, principal_not_supported: true, disconnected: true,
+    sign_in_required: true, password_required: true, invalid_data_token: true
+  };
+  var STATE_RANK = { ready: 0, timed_out: 1, failed: 2, refused: 3, pending: 4 };
+
+  function requestOutcome(error) {
+    var code = (error && error.code) || null;
+    if (code === "run_timeout") { return "timed_out"; }
+    if (disconnected || REFUSED_CODES[code] || (error && (error.status === 401 || error.status === 403))) { return "refused"; }
+    return "failed";
+  }
+
+  function requestReason(error) {
+    if (error && error.code) { return String(error.code).slice(0, 64); }
+    return error && error.status ? "http_" + error.status : "failed";
+  }
+
+  function track(name, variant, promise) {
+    requestLog.generation += 1;
+    requestLog.pending += 1;
+    var record = { name: String(name).slice(0, 64), generation: requestLog.generation, state: "pending", reason: null, rows: null };
+    var byName = requestLog.latest[record.name] || (requestLog.latest[record.name] = Object.create(null));
+    byName[variant] = record;
+    var done = function (state, reason, rows) {
+      record.state = state;
+      record.reason = reason;
+      record.rows = rows;
+      requestLog.pending -= 1;
+    };
+    promise.then(function (body) {
+      var failedBody = body && typeof body.error === "string" && body.error;
+      done(failedBody ? "failed" : "ready", failedBody ? body.error.slice(0, 64) : null,
+        body && Array.isArray(body.rows) ? body.rows.length : null);
+    }, function (error) {
+      done(requestOutcome(error), requestReason(error), null);
+    });
+    return promise;
+  }
+
+  function runVariant(options) {
+    var opts = options || {};
+    return "run:" + JSON.stringify([opts.filters || null, opts.time_range || null, opts.params || null]);
+  }
+
+  function queryStates() {
+    var names = [];
+    var seen = Object.create(null);
+    ((manifest && manifest.queries) || []).concat(Object.keys(requestLog.latest).map(function (name) { return { name: name }; }))
+      .forEach(function (entry) {
+        var name = entry && typeof entry.name === "string" ? entry.name : "";
+        if (name && !seen[name]) { seen[name] = true; names.push(name); }
+      });
+    return names.map(function (name) {
+      var byName = requestLog.latest[name];
+      if (!byName) { return { name: name, state: "not_requested", reason: null, rows: null, generation: null }; }
+      var worst = null;
+      var generation = 0;
+      Object.keys(byName).forEach(function (variant) {
+        var record = byName[variant];
+        if (record.generation > generation) { generation = record.generation; }
+        if (!worst || STATE_RANK[record.state] > STATE_RANK[worst.state]) { worst = record; }
+      });
+      return { name: name, state: worst.state, reason: worst.reason, rows: worst.rows, generation: generation };
+    });
+  }
+
+  function unpaintedComponents() {
+    var components = window.AgnesComponents;
+    if (!components || typeof components.unpainted !== "function") { return 0; }
+    try { return Number(components.unpainted()) || 0; } catch (err) { return 0; }
+  }
+
   var Agnes = {
     /* One query's rows. Resolves with `{columns, rows, refreshed_at,
        stale_seconds, truncated, generation}`; in `viewer` mode a query that
@@ -1311,8 +1385,31 @@
       }
     },
 
+    settled: function () {
+      var unpainted = unpaintedComponents();
+      var manifestDone = !hasData || requestLog.manifest !== "pending";
+      return {
+        runtime: true,
+        has_data: hasData,
+        mode: (manifest && manifest.mode) || null,
+        generation: requestLog.generation,
+        manifest: { state: hasData ? requestLog.manifest : "not_applicable", reason: requestLog.manifestReason },
+        disconnected: disconnected,
+        refreshing: !!refreshing,
+        pending: requestLog.pending,
+        unpainted: unpainted,
+        settled: manifestDone && requestLog.pending === 0 && !refreshing && unpainted === 0,
+        queries: hasData ? queryStates() : []
+      };
+    },
+
     share: share
   };
+
+  var readQuery = Agnes.data;
+  var runQuery = Agnes.run;
+  Agnes.data = function (name) { return track(name, "data", readQuery(name)); };
+  Agnes.run = function (name, options) { return track(name, runVariant(options), runQuery(name, options)); };
 
   if (window.Agnes && window.Agnes.composed === true && typeof window.Agnes.data !== "function") {
     Agnes.dataset = window.Agnes.dataset;
@@ -1806,13 +1903,16 @@
 
     loadManifest().then(function () {
       manifestSettled = true;
+      requestLog.manifest = "ready";
       announce();
       document.dispatchEvent(new CustomEvent("agnes:data", { detail: Agnes.freshness() }));
       autoRefresh();
       if (dueOnOpen()) { window.setTimeout(refreshOnOpen, 0); }
       if (screenAsked) { screenSoon(); }
-    }, function () {
+    }, function (error) {
       manifestSettled = true;
+      requestLog.manifest = requestOutcome(error);
+      requestLog.manifestReason = requestReason(error);
       if (screenAsked) { screenSoon(); }
     });
   }
