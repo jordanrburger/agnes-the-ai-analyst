@@ -79,18 +79,18 @@ def screenshot_prefix(app_id: str) -> str:
 
 
 def _store() -> Any:
-    from src.data_apps.files_store import files_object_store
+    from src.artifacts.store import artifacts_object_store
 
-    return files_object_store()
+    return artifacts_object_store()
 
 
 def _store_blocked() -> str | None:
-    from src.data_apps.files_store import FilesStoreUnavailable
+    from src.artifacts.store import ArtifactsStoreUnavailable
 
     try:
         _store()
-    except FilesStoreUnavailable as exc:
-        return exc.reason
+    except ArtifactsStoreUnavailable as exc:
+        return "object_store_not_configured" if "is not configured" in str(exc) else "object_store_invalid"
     return None
 
 

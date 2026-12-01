@@ -982,3 +982,26 @@ def test_a_server_error_past_the_kept_diagnostics_still_fails_the_capture(pg):
 
     assert _run() == "retry"
     assert data_app_screenshots_repo().get(pg.app_id, deployment_id)["outcome"] == "app_request_failed"
+
+
+def test_app_screenshots_are_stored_in_the_artifacts_object_store(monkeypatch):
+    from app.render import app_screenshots
+    from src.artifacts.store import ArtifactsStoreUnavailable
+    from tests.artifacts.fakes import FakeObjectStore
+
+    store = FakeObjectStore()
+    monkeypatch.setattr("src.artifacts.store.artifacts_object_store", lambda: store)
+    assert app_screenshots._store() is store
+    assert app_screenshots._store_blocked() is None
+
+    def missing():
+        raise ArtifactsStoreUnavailable("artifacts.object_store.bucket is not configured")
+
+    monkeypatch.setattr("src.artifacts.store.artifacts_object_store", missing)
+    assert app_screenshots._store_blocked() == "object_store_not_configured"
+
+    def broken():
+        raise ArtifactsStoreUnavailable("artifacts.object_store.backend 'ftp' is not supported")
+
+    monkeypatch.setattr("src.artifacts.store.artifacts_object_store", broken)
+    assert app_screenshots._store_blocked() == "object_store_invalid"

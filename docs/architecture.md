@@ -2411,8 +2411,9 @@ have been opened. A usable picture (same checks as above, except that a `4xx` on
 never fails it, and, unless the first screen set the ready marker, no request to
 the app's own host answered with a `5xx`; the driver reports that as
 `own_host_server_error`, apart from its capped list of failed requests) is
-normalised to the same 1200x900 JPEG and stored in the data-app files object
-store at `data-app-screenshots/{app_id}/{deployment}-{lease}.jpg`, only when the
+normalised to the same 1200x900 JPEG and stored in the artifacts object store
+(the one artifact pictures use) at `data-app-screenshots/{app_id}/{deployment}-{lease}.jpg`,
+outside the `artifacts/` and `design-systems/` prefixes the artifact GC sweeps,, only when the
 main document answered 2xx; one transaction then takes the app's advisory lock,
 a share lock on the app's row (so an owner, identity, trash or deployed-sha
 change either commits first and is seen, or waits for the store) and the row

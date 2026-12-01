@@ -2007,7 +2007,7 @@ flowchart LR
   e_apiStore -->|"Validates content-system payloads [in-process]"| e_apiContentSystems
   e_apiDataApps -->|"Queues an app screenshot after a succeeded deployment, checks the job-bound…"| e_apiRender
   e_apiRender -->|"Takes one app screenshot at a time with a job-bound grant cookie and a ready…"| e_appsRunner
-  e_apiRender -->|"Stores and deletes app screenshots in the data-app files store [S3]"| e_objectStore
+  e_apiRender -->|"Stores and deletes app screenshots under data-app-screenshots/ in the…"| e_objectStore
   e_apiVoice -->|"The agent reads artifacts during a call [in-process]"| e_apiArtifactsService
   e_apiWeb -->|"Artifact attention conditions for the admin dashboard Needs fixing signals…"| e_apiArtifacts
   e_apiWeb -->|"Artifact list, detail and content-system pages [in-process]"| e_apiArtifactsService
