@@ -368,7 +368,9 @@ def test_admin_identity_replays_with_admin_closed_outside_admin_reads(broker_app
     from app import switches
 
     real = switches.switch_value
-    monkeypatch.setattr(switches, "switch_value", lambda name: False if name == "chat_broker_admin_reads" else real(name))
+    monkeypatch.setattr(
+        switches, "switch_value", lambda name: False if name == "chat_broker_admin_reads" else real(name)
+    )
 
     tok = _seed_admin_session("broker_admin_closed@test.com", "broker_admin_closed1")
 
@@ -493,7 +495,7 @@ def test_no_admin_get_route_mints_a_credential(broker_app):
     import inspect
     import re
 
-    from app.api.broker import _ADMIN_READ_METHODS, _ADMIN_PATH_PREFIX, _route_requires_admin
+    from app.api.broker import _ADMIN_PATH_PREFIX, _ADMIN_READ_METHODS, _route_requires_admin
 
     # Anything that hands a caller a fresh bearer-ish secret. Deliberately
     # narrow: a CSRF token minted for a rendered form is not this (it is
@@ -709,11 +711,11 @@ def test_anthropic_proxy_never_asks_upstream_for_an_encoding_it_cannot_decode(br
     completion opaque to the sandbox AND to `parse_usage`, so a real billed
     call reached the `llm_calls` ledger as 0 tokens / $0.00.
     """
-    import app.api.broker as broker_mod
-
     # httpx's own table — the point of the assertion is the RELATION between
     # what we ask for and what this client can decode, not one literal value.
     from httpx._decoders import SUPPORTED_DECODERS
+
+    import app.api.broker as broker_mod
 
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-static-KEY")
     monkeypatch.setattr(broker_mod.httpx, "AsyncClient", _HeaderCapturingClient)
@@ -3022,3 +3024,29 @@ def test_gateway_and_native_tickets_cannot_cross_broker_paths(broker_app, broker
     assert token not in serialized
     if scope.startswith("copilot_gateway:"):
         assert scope not in serialized
+
+
+@pytest.mark.parametrize(
+    ("origin", "surface", "restricted"),
+    [
+        (None, Surface.WEB, False),
+        ("session", Surface.WEB, False),
+        ("user_pat", Surface.API, False),
+        ("shared", Surface.WEB, False),
+        ("slack_dm", Surface.SLACK_DM, False),
+        ("schedule", Surface.API, True),
+        ("webhook", Surface.API, True),
+        ("artifact_watch", Surface.WEB, True),
+        ("agent_pat", Surface.API, True),
+        ("service", Surface.API, True),
+        ("agent_exchange", Surface.API, True),
+    ],
+)
+def test_only_unattended_origins_narrow_the_default_agent(origin, surface, restricted):
+    from types import SimpleNamespace
+
+    from app.api.broker import _unattended_default
+
+    session = SimpleNamespace(origin=origin, surface=surface)
+    assert _unattended_default(session, {"is_default": True}) is restricted
+    assert _unattended_default(session, {"is_default": False}) is False
