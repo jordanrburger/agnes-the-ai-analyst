@@ -7982,6 +7982,10 @@ button.resource-chip:active {
 }
 
 .list-row__note[data-tone='warning'] {
+  color: var(--ds-accent-warn-ink);
+}
+
+.list-row__note[data-tone='warning'] svg {
   color: var(--ds-accent-warn-icon);
 }
 

@@ -222,6 +222,7 @@ apiCollectionsApi -> extracts "Deletes a purged derived table's parquet and drop
 apiCollectionsApi -> wkOrchestrator "Rebuilds the collection source after a purge" "in-process"
 
 apiCollectionsIngest -> wkConvert "Text extraction" "in-process"
+apiCollectionsIngest -> xlsxParser "Reads large Excel sheets and returns typed parquet before replacing a table" "subprocess, stdio, files"
 apiCollectionsIngest -> wkOrchestrator "Rebuilds the collection's source after a tabular ingest" "in-process"
 apiCollectionsIngest -> extracts "collection parquet and extract.duckdb" "File"
 apiCollectionsIngest -> stateDisk "Content-addressed corpus files" "File"
