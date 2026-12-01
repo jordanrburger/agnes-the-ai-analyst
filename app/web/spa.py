@@ -2197,8 +2197,16 @@ def client_flags(request: Request | None, user: dict[str, Any] | None) -> dict[s
         "requires": requires,
     }
     if look_next(request):
-        flags["off"] = {name: off_payload(off, user) for name in FEATURES if (off := feature_off(name))}
+        flags["off"] = {
+            name: off_payload(off, user) for name in FEATURES if name != "wallet" and (off := feature_off(name))
+        }
         flags["off_paths"] = {prefix: {"name": name, "what": what} for prefix, (name, what) in PATH_NAMES.items()}
+    if (
+        isinstance(user, dict)
+        and access.get("wallet") is False
+        and _flag("wallet_off", lambda: feature_off("wallet") is not None)
+    ):
+        flags.setdefault("off", {})["wallet"] = off_payload(FEATURES["wallet"], user)
     return flags
 
 

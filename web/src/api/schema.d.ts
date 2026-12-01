@@ -29448,6 +29448,7 @@ export interface components {
             name: string;
             prefix: string;
             revoked_at: string | null;
+            scopes: string | null;
             surface: string | null;
             user_email?: string | null;
             user_id: string;
@@ -30099,6 +30100,7 @@ export interface components {
         AgentScheduleListItemOut: {
             enabled: boolean;
             id: string;
+            last_run?: components["schemas"]["ScheduleLastRunOut"] | null;
             last_run_at?: string | null;
             last_status?: string | null;
             name: string;
@@ -38547,39 +38549,15 @@ export interface components {
             people: number;
             synced_at?: string | null;
         };
-        EnterpriseLeader: {
-            active_days: number;
-            claude_code_tokens: number;
-            display_name: string;
-            is_me: boolean;
-            rank: number;
-            requests: number;
-            team_label: string;
-            tokens: number;
-        };
-        EnterpriseLeaderboard: {
-            rows: components["schemas"]["EnterpriseLeader"][];
-            teams: components["schemas"]["EnterpriseTeam"][];
-            top_count: number;
-        };
         EnterpriseProduct: {
             counted_by_otel: boolean;
             product?: string | null;
             requests: number | null;
             tokens: number | null;
         };
-        EnterpriseTeam: {
-            display_name: string;
-            initials: string;
-            name: string;
-            requests: number;
-            seat_users: number;
-            tokens: number;
-        };
         EnterpriseUsage: {
             first_day?: string | null;
             last_day?: string | null;
-            leaderboard?: components["schemas"]["EnterpriseLeaderboard"] | null;
             only_you: boolean;
             people: number;
             products: components["schemas"]["EnterpriseProduct"][];
@@ -44795,6 +44773,7 @@ export interface components {
         };
         NoteWritten: {
             agent_id: string;
+            checked_by?: ("agnes" | "reviewer") | null;
             client?: string | null;
             client_session_id?: string | null;
             flags: {
@@ -46872,6 +46851,7 @@ export interface components {
             schedule?: string | null;
             schedule_id?: string | null;
             timezone?: string | null;
+            tools?: string[] | null;
         };
         ProposedOrganisationMerge: {
             canonical_id: string;
@@ -48968,6 +48948,17 @@ export interface components {
             decisions: components["schemas"]["ScalingDecision"][];
             total: number;
         };
+        ScheduleLastRunOut: {
+            attention_reason?: string | null;
+            content_withheld: boolean;
+            finished_at?: string | null;
+            headline?: string | null;
+            needs_attention: boolean;
+            report_kind?: string | null;
+            run_id: string;
+            started_at?: string | null;
+            status: string;
+        };
         ScheduleOut: {
             agent_id: string;
             created_at?: string | null;
@@ -49011,6 +49002,8 @@ export interface components {
             status: string;
             target_schedule_id?: string | null;
             timezone: string;
+            tools: components["schemas"]["ScheduleToolOut"][];
+            tools_granted: string[];
             undoable: boolean;
             undone_at?: string | null;
         };
@@ -49068,6 +49061,13 @@ export interface components {
             schedule: string;
             schedule_label?: string | null;
             timezone: string;
+        };
+        ScheduleToolOut: {
+            key: string;
+            mutating: boolean;
+            name: string;
+            source: string;
+            standing: boolean;
         };
         SchedulerJobRow: {
             area: string;
@@ -50150,6 +50150,7 @@ export interface components {
             areas: components["schemas"]["SettingsArea"][];
             cards: components["schemas"]["SettingsCard"][];
             settings: components["schemas"]["SettingEntry"][];
+            stored_issues?: components["schemas"]["StoredConfigIssue"][];
         };
         ServerConfigUpdateRequest: {
             acknowledge_subprocessor: boolean;
@@ -52547,6 +52548,10 @@ export interface components {
         StoreSubmitterItem: {
             submitter_email?: string | null;
             submitter_id: string;
+        };
+        StoredConfigIssue: {
+            path: string[];
+            problem: "unknown" | "invalid";
         };
         StoredExecutionProfile: {
             egress_allow?: string[];

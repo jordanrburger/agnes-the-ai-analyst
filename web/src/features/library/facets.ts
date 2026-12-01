@@ -1,5 +1,5 @@
 import { matchesAllTerms } from '../../patterns/quickFilter'
-import { displayName, ownerName } from './display'
+import { hasSlugName, humanize, ownerName } from './display'
 import type { Facet } from '../../patterns'
 import { agentsState } from './AgentsUseIt'
 import { IN_STACK, type Entry, type LibraryPage } from './types'
@@ -161,7 +161,7 @@ export function entrySearchText(entry: Entry): string[] {
   const { page } = entry
   return [
     entry.name,
-    displayName(entry),
+    hasSlugName(entry) ? humanize(entry.name) : '',
     entry.description,
     page.type_label,
     page.owner_label,

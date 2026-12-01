@@ -162,7 +162,35 @@ def _names_missing_artifact(detail) -> bool:
     return detail.get("error") == "artifact_not_found" or message in _ARTIFACT_MISSING_MESSAGES
 
 
-def _fail(resp, *, ref: str | None = None) -> None:
+_DETAIL_LIST_LABELS = {"paths": "edited", "candidates": "candidate"}
+_DETAIL_LIST_SHOWN = 20
+
+
+def _detail_item_line(key: str, item: Any) -> str:
+    if not isinstance(item, dict):
+        return f"{terminal_plain(_DETAIL_LIST_LABELS.get(key, key))}: {terminal_plain(item)}"
+    text = item.get("error") or item.get("message") or item.get("msg")
+    if text is None:
+        return terminal_plain(json.dumps(item, default=str))
+    where = item.get("name") or item.get("path")
+    if not where and item.get("loc") is not None:
+        where = ".".join(str(part) for part in item["loc"])
+    if not where and item.get("index") is not None:
+        where = f"#{item['index']}"
+    return f"{terminal_plain(where)}: {terminal_plain(text)}" if where else terminal_plain(text)
+
+
+def _echo_detail_lists(detail: dict) -> None:
+    for key, value in detail.items():
+        if not isinstance(value, list):
+            continue
+        for item in value[:_DETAIL_LIST_SHOWN]:
+            typer.echo(f"  {_detail_item_line(key, item)}", err=True)
+        if len(value) > _DETAIL_LIST_SHOWN:
+            typer.echo(f"  ... and {len(value) - _DETAIL_LIST_SHOWN} more {terminal_plain(key)}", err=True)
+
+
+def _fail(resp, *, ref: str | None = None, as_json: bool = False) -> None:
     """Render a non-2xx response and exit(1). See module docstring for the
     two envelope shapes this has to handle."""
     try:
@@ -171,20 +199,28 @@ def _fail(resp, *, ref: str | None = None) -> None:
         body = None
     detail = body.get("detail") if isinstance(body, dict) else None
     names_artifact = _names_missing_artifact(detail)
+    if as_json:
+        if isinstance(detail, dict):
+            payload = dict(detail)
+        elif isinstance(detail, list):
+            payload = {"error": "invalid_request", "message": "the request was refused", "errors": detail}
+        else:
+            payload = {key: value for key, value in body.items() if key != "detail"} if isinstance(body, dict) else {}
+            payload.setdefault("error", f"http_{resp.status_code}")
+            message = detail if isinstance(detail, str) and detail else None
+            payload.setdefault("message", message or resp.text or f"HTTP {resp.status_code}")
+        typer.echo(json.dumps({**payload, "status": resp.status_code}, indent=2, default=str))
+        raise typer.Exit(1)
     if isinstance(detail, dict):
         message = detail.get("message") or detail.get("error") or f"HTTP {resp.status_code}"
         typer.echo(f"Error: {message} (HTTP {resp.status_code})", err=True)
         hint = detail.get("hint")
         if hint:
             typer.echo(f"  hint: {hint}", err=True)
-        paths = detail.get("paths")
-        if isinstance(paths, list):
-            for item in paths[:20]:
-                typer.echo(f"  edited: {_safe(item)}", err=True)
-        candidates = detail.get("candidates")
-        if isinstance(candidates, list):
-            for item in candidates[:20]:
-                typer.echo(f"  candidate: {_safe(item)}", err=True)
+        _echo_detail_lists(detail)
+    elif isinstance(detail, list):
+        typer.echo(f"Error: the request was refused (HTTP {resp.status_code})", err=True)
+        _echo_detail_lists({"errors": detail})
     elif isinstance(detail, str) and detail:
         typer.echo(f"Error: {detail} (HTTP {resp.status_code})", err=True)
     elif isinstance(body, dict) and body.get("error"):
@@ -522,7 +558,7 @@ def create(
         body["properties"] = properties
     resp = api_post(_BASE, json=body)
     if resp.status_code != 201:
-        _fail(resp)
+        _fail(resp, as_json=as_json)
     _print_publish_result(resp.json(), as_json=as_json)
 
 
@@ -574,6 +610,13 @@ def _submit_version(
     as_json: bool,
     parts: Path | None = None,
 ) -> None:
+    if html is None and markdown is None and parts is None:
+        typer.echo(
+            "update needs the page: pass --html FILE or --markdown FILE (or --parts FILE) "
+            "together with --queries, --actions or any other change.",
+            err=True,
+        )
+        raise typer.Exit(2)
     body = _content_body(html, markdown, markdown_source, parts)
     body["base_version"] = base_version
     body["require_head"] = bool(require_head)
@@ -614,7 +657,7 @@ def _submit_version(
         body["properties"] = properties
     resp = api_post(f"{_BASE}/{artifact_id}/versions", json=body)
     if resp.status_code != 201:
-        _fail(resp, ref=artifact_id)
+        _fail(resp, ref=artifact_id, as_json=as_json)
     row = resp.json()
     if as_json:
         typer.echo(json.dumps(row, indent=2, default=str))

@@ -1,7 +1,7 @@
 """data_app_screenshots: the queue and stored card pictures of hosted data apps
 
-Revision ID: 0704_data_app_screenshots
-Revises: 0703_corpus_chunk_embed_model
+Revision ID: 0705_data_app_screenshots
+Revises: 0704_schedule_tool_grants
 Create Date: 2026-12-01
 """
 
@@ -13,8 +13,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0704_data_app_screenshots"
-down_revision: str | Sequence[str] | None = "0703_corpus_chunk_embed_model"
+revision: str = "0705_data_app_screenshots"
+down_revision: str | Sequence[str] | None = "0704_schedule_tool_grants"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
