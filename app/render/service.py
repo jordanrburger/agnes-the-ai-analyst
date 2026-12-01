@@ -86,6 +86,7 @@ def submit(
     full_page: bool,
 ) -> dict[str, Any]:
     from app.artifacts.access import human_id
+    from src.rbac import _credential_surface
 
     _require_available()
     if not render_principal.supported(user):
@@ -102,6 +103,7 @@ def submit(
     wait = DEFAULT_WAIT_MS if wait_ms is None else int(wait_ms)
     if not 0 <= wait <= MAX_WAIT_MS:
         raise RenderRefused(422, "invalid_wait", f"wait_ms between 0 and {MAX_WAIT_MS}")
+    surface = {"surface": _credential_surface(user)} if isinstance(user, dict) else {}
     job: dict[str, Any] = {
         "id": uuid.uuid4().hex,
         "caller_key": render_principal.caller_key(user),
@@ -113,6 +115,7 @@ def submit(
             "color_scheme": scheme,
             "full_page": bool(full_page),
             **({"ref": str(artifact_id)} if artifact_id else {}),
+            **surface,
         },
         "retention_s": cfg.retention_minutes * 60,
     }
@@ -360,7 +363,7 @@ def public_view(job: dict[str, Any]) -> dict[str, Any]:
         "outcome": job.get("outcome"),
         "error": job.get("error"),
         "target": target,
-        "config": job.get("config") or {},
+        "config": {k: v for k, v in (job.get("config") or {}).items() if k != "surface"},
         "viewports": viewports,
         "created_at": job.get("created_at"),
         "started_at": job.get("started_at"),

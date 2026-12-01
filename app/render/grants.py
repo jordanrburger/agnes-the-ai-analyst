@@ -106,6 +106,17 @@ def redeem(token: str, *, share_id: str, number: int, host: str) -> RedeemedGran
 
 
 def binding_level(job_id: str, subject: str, artifact: dict) -> str | None:
+    authority = binding_authority(job_id, subject, artifact)
+    return authority[1] if authority else None
+
+
+def _with_surface(user: dict, job: dict[str, Any]) -> dict:
+    surface = (job.get("config") or {}).get("surface")
+    return {**user, "credential_surface": "all" if surface == "all" else "stack"}
+
+
+def binding_authority(job_id: str, subject: str, artifact: dict) -> tuple[Any, str] | None:
+    from app.render import principal as render_principal
     from src.repositories import render_jobs_repo
 
     if not job_id or not subject:
@@ -118,9 +129,15 @@ def binding_level(job_id: str, subject: str, artifact: dict) -> str | None:
         if job is None or str(job.get("user_id")) != subject:
             return None
         access = job_level(job, artifact)
+        if access is None:
+            return None
+        user, level = access
+        if job.get("principal") is None:
+            return _with_surface(user, job), level
+        current = render_principal.current(job["principal"])
     except Exception:  # noqa: BLE001
         return None
-    return access[1] if access else None
+    return (current, level) if current is not None else None
 
 
 def binding_holds(job_id: str, subject: str) -> bool:

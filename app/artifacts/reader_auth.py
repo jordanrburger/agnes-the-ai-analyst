@@ -1366,7 +1366,7 @@ class DataContext:
     artifact: dict
     #: ``None`` only for an anonymous reader of a published public snapshot
     #: (:func:`verify_data_token_or_public_snapshot`) -- read routes only.
-    user: dict
+    user: Any
     level: str
     claims: dict
     current_version: int | None = None
@@ -1377,7 +1377,9 @@ class DataContext:
 
     @property
     def user_id(self) -> str:
-        return str(self.user["id"])
+        from app.artifacts.access import human_id
+
+        return human_id(self.user)
 
     @property
     def reader(self) -> Any:
@@ -1582,9 +1584,13 @@ def _data_context(artifact: dict, claims: dict, method: str, renewal: bool) -> D
             hint="reload the document to get a fresh token",
         )
 
-    user = _narrowed_to_binding(user, claims["bnd"])
-
-    level = reader_level(user, artifact)
+    rendering = claims["bnd"].get("sb") == "render"
+    level: str | None
+    if rendering:
+        user, level = _render_authority(artifact, claims["bnd"], subject)
+    else:
+        user = _narrowed_to_binding(user, claims["bnd"])
+        level = reader_level(user, artifact)
     if not at_least(level, "read"):
         raise NotFound("no such artifact")
     _require_password_epoch(artifact, level, claims)
@@ -1595,10 +1601,31 @@ def _data_context(artifact: dict, claims: dict, method: str, renewal: bool) -> D
 
     viewing_as = bool(claims.get("vas"))
     require_audience(artifact, reader=bound_reader(user, claims["bnd"], view_as=viewing_as), status_code=403)
+    if rendering:
+        return DataContext(
+            artifact=artifact, user=user, level=str(level), claims=claims, current_version=current_version
+        )
     reader = dict(user)
     if claims.get("vas"):
         reader = _marked_view_as(reader)
     return DataContext(artifact=artifact, user=reader, level=str(level), claims=claims, current_version=current_version)
+
+
+def _render_authority(artifact: dict, binding: dict, subject: str) -> tuple[Any, str]:
+    from app.render.grants import binding_authority
+    from src.artifacts.errors import ArtifactError
+
+    authority = binding_authority(str(binding.get("job") or ""), subject, artifact)
+    if authority is None:
+        raise NotFound("no such artifact")
+    user, level = authority
+    if not isinstance(user, dict) and (artifact.get("data_mode") or "none") == "viewer":
+        raise ArtifactError(
+            "principal_not_supported",
+            403,
+            "viewer-mode live data belongs to each signed-in person; an agent's render cannot read it",
+        )
+    return user, level
 
 
 def renew_data_token(request: Request, share_id: str) -> tuple[str, int]:
