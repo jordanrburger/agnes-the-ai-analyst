@@ -141,12 +141,12 @@ def check_reranker() -> dict[str, Any]:
 
 
 def _throughput() -> float | None:
-    from src.ingest.embeddings import embed_texts
+    from src.ingest.embeddings import embed_configured_texts
 
     base = "Quarterly revenue grew in all regions while support costs fell. "
     texts = [f"{i} {base * 60}"[:THROUGHPUT_CHUNK_CHARS] for i in range(THROUGHPUT_CHUNKS)]
     started = time.monotonic()
-    vectors = embed_texts(texts)
+    vectors = embed_configured_texts(texts)
     elapsed = time.monotonic() - started
     if vectors is None or len(vectors) != len(texts):
         return None

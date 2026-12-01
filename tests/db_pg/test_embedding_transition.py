@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import sys
+from types import SimpleNamespace
+
 import pytest
 import sqlalchemy as sa
 
@@ -229,7 +232,8 @@ def test_the_backfill_builds_the_target_model_beside_the_serving_one_and_flips_a
 )
 def test_the_transition_runs_only_when_ready_and_without_an_endpoint(monkeypatch, ready, endpoint, enabled):
     monkeypatch.setattr(emb, "TRANSITION_READY", ready)
-    monkeypatch.setattr(emb, "_endpoint_config", lambda: object() if endpoint else None)
+    config = SimpleNamespace(model="m", revision="", dimensions=8)
+    monkeypatch.setattr(emb, "_endpoint_config", lambda: config if endpoint else None)
     monkeypatch.setattr("src.repositories.use_pg", lambda: True)
     monkeypatch.setattr(emb, "target_model_key", lambda: "bge-m3")
 
@@ -577,3 +581,108 @@ def test_an_aborted_transition_loses_its_partial_target_vectors_and_keeps_the_se
     assert _count(world, "SELECT count(*) FROM corpus_chunk_vectors WHERE chunk_id = 'ck3'") == 1
     assert _count(world, "SELECT count(*) FROM corpus_chunks WHERE embedding IS NOT NULL") == 2
     assert state.retired() == "bge-small"
+
+
+@pytest.fixture
+def builtin_extra(monkeypatch):
+    monkeypatch.setitem(sys.modules, "sentence_transformers", SimpleNamespace(__spec__=object()))
+
+
+def _vectors(chunks, ids):
+    found = chunks.list_embeddings_for_ids(collection_scope(["c1"]), ids)
+    return {i: "builtin" if v[0] == pytest.approx(LARGE[0]) else "endpoint" for i, v in found.items()}
+
+
+def _age_search(engine):
+    with engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE embedding_serving SET updated_at = now() - interval '1 hour' WHERE key = 'search'")
+        )
+
+
+def test_an_endpoint_fills_beside_the_builtin_vectors_then_takes_over_and_rolls_back(
+    world, embedding_endpoint, builtin_extra, monkeypatch
+):
+    from src.ingest import embedding_backfill
+
+    served, settings = embedding_endpoint
+    served["dims"] = settings[("embeddings", "dimensions")] = 1024
+    key = "BAAI/bge-m3#1024"
+    monkeypatch.setattr(embedding_backfill, "FILL_WINDOW", 1)
+    _chunk(world, "ck1", LARGE)
+    _chunk(world, "ck2", None)
+    chunks, state = _repos()
+    state.ensure("bge-m3")
+    state.set_search("builtin")
+
+    assert emb.search_vector_key() == "bge-m3"
+    assert emb.search_endpoint() is None
+
+    held = embedding_backfill.backfill_missing_embeddings()
+    assert (held["embedded"], held["remaining"], state.search()) == (2, True, "builtin")
+    assert _vectors(chunks, ["ck1", "ck2"]) == {"ck1": "builtin"}
+    with world.connect() as conn:
+        assert conn.execute(sa.text("SELECT chunk_id, model FROM corpus_chunk_vectors")).all() == [("ck1", key)]
+
+    switched = embedding_backfill.backfill_missing_embeddings()
+    assert (switched["embedded"], switched["rest_seconds"]) == (0, 2 * emb.SERVING_TTL_S)
+    assert state.search() == key
+    assert _vectors(chunks, ["ck1", "ck2"]) == {"ck1": "endpoint", "ck2": "endpoint"}
+
+    assert embedding_backfill.backfill_missing_embeddings()["remaining"] is True
+    _age_search(world)
+    assert embedding_backfill.backfill_missing_embeddings()["remaining"] is False
+    _chunk(world, "ck3", None)
+    steady = embedding_backfill.backfill_missing_embeddings()
+    assert (steady["embedded"], steady["remaining"]) == (1, False)
+
+    del settings[("embeddings", "url")], settings[("embeddings", "model")]
+    assert emb.search_vector_key() == "bge-m3"
+    assert _vectors(chunks, ["ck1", "ck2", "ck3"]) == {"ck1": "builtin"}
+
+    monkeypatch.setattr(embedding_backfill, "embedding_source_available", lambda: True)
+    monkeypatch.setattr(embedding_backfill, "embed_texts", lambda texts, model_key=None: [LARGE for _ in texts])
+    assert embedding_backfill.backfill_missing_embeddings()["embedded"] == 2
+    assert _vectors(chunks, ["ck1", "ck2", "ck3"]) == dict.fromkeys(["ck1", "ck2", "ck3"], "builtin")
+    assert _count(world, "SELECT count(*) FROM corpus_chunk_vectors WHERE model LIKE '%%#1024'") == 1
+    assert _count(world, "SELECT count(*) FROM corpus_chunks WHERE embedding_model = 'BAAI/bge-m3#1024'") == 2
+
+
+@pytest.mark.parametrize(
+    ("builtin", "stored", "dimensions", "held"),
+    [
+        ("bge-m3", [1024], 1024, False),
+        ("bge-small", [384], 8, True),
+        ("bge-small", [384, 8], 8, False),
+        ("bge-small", [], 8, False),
+        (None, [384], 8, False),
+    ],
+)
+def test_an_endpoint_is_held_back_only_when_there_are_builtin_vectors_to_keep_serving(
+    world, embedding_endpoint, builtin_extra, builtin, stored, dimensions, held
+):
+    _, settings = embedding_endpoint
+    settings[("embeddings", "dimensions")] = dimensions
+    for i, size in enumerate(stored):
+        _chunk(world, f"ck{i}", [0.1] * size)
+    _, state = _repos()
+    if builtin:
+        state.ensure(builtin)
+
+    key = f"BAAI/bge-m3#{dimensions}"
+    assert emb.search_vector_key() == (builtin if held else key)
+    assert state.search() == ("builtin" if held else key)
+
+
+def test_a_fill_continues_from_its_saved_position(world, embedding_endpoint):
+    from src.ingest import embedding_backfill
+
+    served, _ = embedding_endpoint
+    _chunk(world, "ck1", None, text="first")
+    _chunk(world, "ck2", None, text="second")
+    _, state = _repos()
+    state.fill("BAAI/bge-m3#8")
+    state.advance_fill("BAAI/bge-m3#8", "ck1", 1)
+
+    assert embedding_backfill.backfill_missing_embeddings()["embedded"] == 1
+    assert [r["input"] for r in served["requests"]] == [["second"]]

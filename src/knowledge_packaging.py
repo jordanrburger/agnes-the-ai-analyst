@@ -63,7 +63,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional
 
 from src.duckdb_conn import _open_duckdb
-from src.ingest.embeddings import embedding_dimension, embedding_model_name, vector_model_key
+from src.ingest.embeddings import embedding_dimension, embedding_model_name, search_vector_key
 
 logger = logging.getLogger(__name__)
 
@@ -249,7 +249,7 @@ def corpus_fingerprint(
     """
     h = hashlib.md5()
     dim = embedding_dimension()
-    serving = vector_model_key()
+    serving = search_vector_key()
     if serving is not None:
         h.update(f"model|{serving}|".encode())
     for batch in _package_chunk_batches(corpus_id, batch_size, exclude_sharepoint):

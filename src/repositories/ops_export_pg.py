@@ -9,7 +9,7 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
-from src.ingest.embeddings import embedding_dimension
+from src.ingest.embeddings import configured_embedding_dimension
 from src.service_accounts import HUMAN_KIND
 from src.sql_ident import quote_ident
 
@@ -365,7 +365,7 @@ class OpsExportPgRepository:
                 sample = f"{_CHUNKS_EMBEDDED_SAMPLE} TABLESAMPLE SYSTEM ({percent:.6f})"
             else:
                 sample = _CHUNKS_EMBEDDED_SAMPLE
-            chunks = conn.execute(sa.text(sample), {"dim": embedding_dimension()}).mappings().one()
+            chunks = conn.execute(sa.text(sample), {"dim": configured_embedding_dimension()}).mappings().one()
             sections = conn.execute(sa.text(_ARTIFACT_SECTIONS_EMBEDDED)).mappings().one()
         if total <= _SEARCH_INDEX_SAMPLE_ROWS:
             total = int(chunks["seen"])

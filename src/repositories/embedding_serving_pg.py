@@ -88,6 +88,15 @@ class EmbeddingServingPgRepository:
                 sa.text("SELECT updated_at FROM embedding_serving WHERE key = :k"), {"k": SEARCH_KEY}
             ).scalar()
 
+    def find_fill(self, model: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(sa.text(f"SELECT {_FILL_COLUMNS} FROM embedding_fill WHERE model = :m"), {"m": model})
+                .mappings()
+                .first()
+            )
+        return dict(row) if row else None
+
     def fill(self, model: str) -> dict[str, Any]:
         with self._engine.begin() as conn:
             conn.execute(
