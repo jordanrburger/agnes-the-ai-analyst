@@ -442,3 +442,32 @@ def test_waiting_for_slow_data_never_starves_a_later_viewport(clock):
     assert [result.get("skipped") for result in results] == [None, None, None]
     assert all(result["png_b64"] for result in results)
     assert all(result["live_data"]["timed_out"] for result in results)
+
+
+def test_three_viewports_with_eight_seconds_and_slow_data_all_get_their_screenshot(clock):
+    pending = [{"name": "a", "state": "pending", "rows": None, "generation": 1}]
+    browser = _Browser(clock, [lambda elapsed: _state(settled=False, generation=1, queries=pending)] * 3)
+
+    results = asyncio.run(driver.render_all(browser, _spec(3), clock.now + 8, []))
+
+    assert [result.get("skipped") for result in results] == [None, None, None]
+    assert all(result["png_b64"] for result in results)
+
+
+def test_a_console_line_stays_when_an_unmarked_failure_shares_the_url_of_a_marked_one(clock):
+    browser = _Browser(clock, [lambda elapsed: None])
+    url = "https://hub/p/s/data/sales"
+    text = "Failed to load resource: the server responded with a status of 404 ()"
+    browser.emit = [
+        (
+            "response",
+            SimpleNamespace(status=409, url=url, request=SimpleNamespace(url=url, headers={"x-agnes-runtime": "1"})),
+        ),
+        ("response", SimpleNamespace(status=404, url=url, request=SimpleNamespace(url=url, headers={}))),
+        ("console", SimpleNamespace(type="error", text=text, location={"url": url})),
+    ]
+
+    (result,) = asyncio.run(driver.render_all(browser, {**_spec(1), "live_data": True}, clock.now + 60, []))
+
+    assert [item["url"] for item in result["failed_requests"]] == [url]
+    assert len(result["console_errors"]) == 1

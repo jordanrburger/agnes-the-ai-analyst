@@ -1132,6 +1132,26 @@ Object.assign(scenarios, {
       marked: calls.every(c => c.runtime === '1')};
   },
 
+  async a_manifest_reload_in_flight_is_pending_and_a_stale_answer_is_ignored() {
+    let releaseOld = null;
+    routes = {'GET /': [[200, {mode: 'shared', queries: [{name: 'a'}]}]], 'POST /token': [[200, {token: 'tok1', expires_in: 900}]]};
+    loadComponents();
+    await settle();
+    routes['GET /'] = [['defer', new Promise(r => { releaseOld = r; })]];
+    (docListeners['agnes:data-sync'] || []).forEach(fn => fn({type: 'agnes:data-sync'}));
+    await settle();
+    const during = window.Agnes.settled();
+    routes['GET /'] = [[404, {error: 'no_such_artifact'}]];
+    routes['POST /refresh'] = [[200, {refreshed: false}]];
+    window.Agnes.refresh().catch(() => null);
+    await settle();
+    releaseOld([200, {mode: 'shared', queries: [{name: 'a'}]}]);
+    await settle();
+    const later = window.Agnes.settled();
+    return {during: [during.settled, during.manifest.state], later: later.manifest.state,
+      progressMarked: calls.filter(c => c.key.indexOf('fetch-progress') >= 0).some(c => c.runtime === '1')};
+  },
+
   async settled_reports_a_refused_credential() {
     const refused = [403, {error: 'principal_not_supported'}];
     routes = {'GET /': [refused], 'GET /a': [refused], 'POST /token': [refused]};
@@ -3268,4 +3288,11 @@ def test_a_failed_manifest_reload_is_recorded_and_every_runtime_request_is_marke
     assert result["first"] == "ready"
     assert result["later"] == {"state": "failed", "reason": "no_such_artifact"}
     assert result["moved"] is True and result["marked"] is True
+
+
+def test_a_manifest_reload_in_flight_is_pending_and_an_older_answer_never_overwrites_a_newer_one():
+    result = _run("a_manifest_reload_in_flight_is_pending_and_a_stale_answer_is_ignored")
+    assert result["during"] == [False, "pending"]
+    assert result["later"] == "failed"
+    assert result["progressMarked"] is False
 

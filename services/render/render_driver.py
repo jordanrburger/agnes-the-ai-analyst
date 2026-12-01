@@ -50,6 +50,7 @@ _ARGS = [
     "--disable-features=DnsOverHttps,MediaRouter,OptimizationHints",
 ]
 _RESERVE_SHARE = 0.5
+ADMISSION_S = 3.0
 _JWT = re.compile(r"eyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]*")
 _BEARER = re.compile(r"(bearer\s+)[A-Za-z0-9._~+/=-]+", re.IGNORECASE)
 
@@ -261,6 +262,7 @@ async def render_one(browser, target: dict, spec: dict, deadline: float, remaini
     reserve = min(float(spec.get("capture_reserve_s") or DEFAULT_CAPTURE_RESERVE_S), share * _RESERVE_SHARE)
 
     runtime_urls: set[str] = set()
+    other_urls: set[str] = set()
     held_console: list[tuple[str, str]] = []
 
     def runtime_request(request: object) -> bool:
@@ -309,12 +311,14 @@ async def render_one(browser, target: dict, spec: dict, deadline: float, remaini
             if runtime_request(getattr(resp, "request", None)):
                 runtime_urls.add(str(resp.url))
                 return
+            other_urls.add(str(resp.url))
             _push(failed, {"url": scrub(redact(resp.url), secrets), "status": int(resp.status)})
 
         def on_failed(req) -> None:
             if runtime_request(req):
                 runtime_urls.add(str(req.url))
                 return
+            other_urls.add(str(req.url))
             _push(failed, {"url": scrub(redact(req.url), secrets), "error": _clip(req.failure or "failed", secrets)})
 
         def on_page_error(exc) -> None:
@@ -347,7 +351,11 @@ async def render_one(browser, target: dict, spec: dict, deadline: float, remaini
                 except Exception:  # noqa: BLE001
                     pass
             await page.wait_for_timeout(SETTLE_MS)
-        until = min(deadline - reserve * count, _now() + (deadline - _now()) / count - reserve)
+        until = min(
+            deadline - reserve * count,
+            _now() + (deadline - _now()) / count - reserve,
+            deadline - reserve - (count - 1) * (ADMISSION_S + reserve),
+        )
         live: dict = {"runtime": False}
         if ready:
             live = await wait_for_data(page, until, deadline, page_errors)
@@ -364,7 +372,7 @@ async def render_one(browser, target: dict, spec: dict, deadline: float, remaini
             shot_args.update({"full_page": True, "clip": {"x": 0, "y": 0, "width": target["width"], "height": height}})
         png, live = await capture(page, shot_args, deadline, until, live, page_errors)
         for url, text in held_console:
-            if url not in runtime_urls:
+            if url not in runtime_urls or url in other_urls:
                 _push(console_errors, text)
         return {
             "label": target["label"],
@@ -394,7 +402,7 @@ async def render_one(browser, target: dict, spec: dict, deadline: float, remaini
 async def render_all(browser, spec: dict, deadline: float, results: list) -> list:
     targets = list(spec["targets"])
     for index, target in enumerate(targets):
-        if _now() > deadline - 3:
+        if _now() > deadline - ADMISSION_S:
             results.append(
                 {
                     "label": target["label"],

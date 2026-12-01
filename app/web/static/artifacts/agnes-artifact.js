@@ -201,7 +201,7 @@
     if (renewing) { return renewing; }
     renewing = fetch(base + "/token", {
       method: "POST",
-      headers: headers(),
+      headers: headers(base + "/token"),
       credentials: "omit",
       cache: "no-store"
     }).then(function (response) {
@@ -332,15 +332,16 @@
     return out;
   }
 
-  function headers() {
-    if (!token) { return { "Accept": "application/json", "X-Agnes-Runtime": "1" }; }
-    return { "Authorization": "Bearer " + token, "Accept": "application/json", "X-Agnes-Runtime": "1" };
+  function headers(url) {
+    var out = token ? { "Authorization": "Bearer " + token, "Accept": "application/json" } : { "Accept": "application/json" };
+    if (typeof url === "string" && (url === base || url.indexOf(base + "/") === 0)) { out["X-Agnes-Runtime"] = "1"; }
+    return out;
   }
 
   function send(url, method, payload) {
     var init = {
       method: method,
-      headers: headers(),
+      headers: headers(url),
       credentials: "omit",       /* the token is the only authority; see above */
       cache: "no-store"
     };
@@ -474,18 +475,26 @@
     });
   }
 
+  var manifestLoads = 0;
+
   function loadManifest() {
+    var load = ++manifestLoads;
+    requestLog.manifest = "pending";
+    requestLog.manifestReason = null;
+    requestLog.generation += 1;
     return call("", { method: "GET" }).then(function (body) {
+      if (load !== manifestLoads) { return body; }
       manifest = body;
       requestLog.manifest = "ready";
-      requestLog.manifestReason = null;
       requestLog.generation += 1;
       watchCadence();
       return body;
     }, function (error) {
-      requestLog.manifest = requestOutcome(error);
-      requestLog.manifestReason = requestReason(error);
-      requestLog.generation += 1;
+      if (load === manifestLoads) {
+        requestLog.manifest = requestOutcome(error);
+        requestLog.manifestReason = requestReason(error);
+        requestLog.generation += 1;
+      }
       throw error;
     });
   }
