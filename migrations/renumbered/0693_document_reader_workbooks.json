@@ -9,7 +9,8 @@
     "0698_agent_flags",
     "0699_upload_collection_labels",
     "0700_clear_false_outside_marks",
-    "0701_app_menu_sections"
+    "0701_app_menu_sections",
+    "0702_chunks_missing_embed_index"
   ],
-  "stamp": "0703_document_reader_workbooks"
+  "stamp": "0704_document_reader_workbooks"
 }

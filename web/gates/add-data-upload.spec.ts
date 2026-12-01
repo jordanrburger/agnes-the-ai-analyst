@@ -275,6 +275,11 @@ test('Confluence setup retries a rejected token without duplicating its source o
     writes.push('test')
     await route.fulfill({ json: { ok: true } })
   })
+  await page.route('**/api/jobs/test-job', (route) =>
+    route.fulfill({
+      json: { job: { id: 'test-job', status: 'done', finished_at: '2026-01-01T12:00:00Z' } },
+    }),
+  )
   await page.route('**/api/jobs', async (route) => {
     if (route.request().method() !== 'POST') return route.fallback()
     writes.push('sync')

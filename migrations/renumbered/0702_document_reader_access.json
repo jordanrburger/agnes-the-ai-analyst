@@ -1,0 +1,6 @@
+{
+  "apply": [
+    "0702_chunks_missing_embed_index"
+  ],
+  "stamp": "0703_document_reader_access"
+}

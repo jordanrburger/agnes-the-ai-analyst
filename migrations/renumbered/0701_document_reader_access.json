@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0701_app_menu_sections"
+    "0701_app_menu_sections",
+    "0702_chunks_missing_embed_index"
   ],
-  "stamp": "0702_document_reader_access"
+  "stamp": "0703_document_reader_access"
 }
