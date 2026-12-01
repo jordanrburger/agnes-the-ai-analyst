@@ -409,6 +409,7 @@ def render_workspace_prompt(*, has_models: bool) -> str:
         # icon-syntax rule), not gated on has_models — both arms need it.
         "chat_icons": list(CHAT_INLINE_ICON_NAMES),
         "data_app_agent_access": {"enabled": False},
+        "ontology": {"terms": []},
     }
     env = make_prompt_env()
     return env.from_string(_TEMPLATE_PATH.read_text(encoding="utf-8")).render(**context)

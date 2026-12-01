@@ -807,6 +807,53 @@ class TestDataSourcesOverviewEndpoint:
         finally:
             source_connections_repo().delete(conn_id)
 
+    def test_a_drive_connection_carries_its_sync_record_and_no_table_next_step(self, seeded_app):
+        import uuid
+
+        from src.repositories import source_connections_repo
+
+        conn_id = f"drive-{uuid.uuid4().hex[:8]}"
+        source_connections_repo().create(
+            id=conn_id,
+            name=f"Drive {conn_id[-4:]}",
+            source_type="google_drive",
+            config={
+                "folder_id": "F" * 12,
+                "collection_id": "gone",
+                "recursive": True,
+                "sync": {
+                    "last_run_at": "2026-11-25T10:00:00+00:00",
+                    "last_error": "3 of 12 stored documents under p are missing from the listing. Nothing was deleted. Check.",
+                    "last_result": {"added": 1, "updated": 0, "unchanged": 4, "deleted": 0, "failed_count": 0},
+                },
+            },
+        )
+        try:
+            body = self._get(seeded_app, seeded_app["admin_token"]).json()
+            assert body["google_drive_available"] is False
+            card = next(s for s in body["sources"] if s["id"] == conn_id)
+            cell = card["drive_sync"]
+            assert cell["folder_id"] == "F" * 12
+            assert cell["recursive"] is True
+            assert cell["schedule"] == "every 6h"
+            assert cell["collection_name"] is None
+            assert cell["deletion_refused"] is True
+            assert cell["last_result"]["unchanged"] == 4
+            assert card["feeds"]["next"] is None
+            assert card["file_source"] is None
+            refused = seeded_app["client"].post(
+                "/api/admin/source-connections",
+                json={
+                    "name": "Drive refused",
+                    "source_type": "google_drive",
+                    "config": {"folder_id": "F" * 12, "collection_id": "gone"},
+                },
+                headers=_auth(seeded_app["admin_token"]),
+            )
+            assert refused.status_code == 501
+        finally:
+            source_connections_repo().delete(conn_id)
+
     def test_derived_rows_come_after_connection_rows(self, seeded_app, monkeypatch):
         import app.web.source_state as source_state
 

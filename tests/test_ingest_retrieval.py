@@ -133,7 +133,7 @@ def test_search_idf_ranks_distinctive_term_over_common_term(e2e_env):
     # "kubernetes" is unique to kube.txt (high IDF); "data" is common to the
     # other four files (low IDF) — the distinctive-term match must win.
     assert res[0]["filename"] == "kube.txt"
-    assert res[0]["score"] > res[1]["score"]
+    assert all(res[0]["score"] > other["score"] for other in res[1:])
 
 
 def test_search_tiny_corpus_small_margin_is_low_confidence(e2e_env):

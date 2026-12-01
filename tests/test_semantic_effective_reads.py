@@ -47,6 +47,7 @@ RAW_READERS: dict[tuple[str, str], str] = {
         "volatile_counts_for",
     ): "re-derives the volatile-count check decide_locked ran on the stored document",
     ("src/semantic/cache_render.py", "render_semantic_cache"): "receives rows its callers made effective",
+    ("src/search/ontology_map.py", "_has_ontology"): "receives rows _ontology_state made effective",
     (
         "src/semantic/coverage.py",
         "_metrics_missing_relationships",

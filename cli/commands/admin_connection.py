@@ -741,7 +741,8 @@ def test_connection(
     body = resp.json()
     if body.get("ok"):
         project = body.get("project_name", "")
-        typer.echo(f"OK — project: {project}" if project else "OK")
+        detail = body.get("detail", "")
+        typer.echo(f"OK — project: {project}" if project else f"OK — {detail}" if detail else "OK")
     else:
         # `detail` is the fallback the "unsupported source type" answer uses
         # (the endpoint has no `error` to give for a probe it never ran) —

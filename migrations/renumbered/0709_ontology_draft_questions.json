@@ -1,0 +1,9 @@
+{
+  "apply": [
+    "0705_agent_app_append",
+    "0706_data_app_screenshots",
+    "0707_chat_message_copied_from",
+    "0708_drop_data_app_signals"
+  ],
+  "stamp": "0713_ontology_draft_questions"
+}

@@ -123,7 +123,17 @@ from src.models.client_sessions import (
     OtlpInboxRow,
     TelemetryBatch,
 )
-from src.models.collections import CorpusChunk, CorpusFile, CorpusFileEvent, CorpusFileSource, FileCorpus
+from src.models.collections import (
+    CorpusChunk,
+    CorpusFile,
+    CorpusFileEvent,
+    CorpusFileSource,
+    DocumentReaderAccess,
+    DocumentReaderFile,
+    DocumentReaderWorkbook,
+    DocumentSourceCollection,
+    FileCorpus,
+)
 from src.models.company_decisions import CompanyDecision, DecisionOffer
 from src.models.config import GlossaryTerm, InstanceTemplate, MetricDefinition, PersonalAccessToken
 from src.models.connections import ConnectionSecret, SourceConnection
@@ -619,6 +629,10 @@ __all__ = [
     "CorpusFile",
     "CorpusFileEvent",
     "CorpusFileSource",
+    "DocumentReaderAccess",
+    "DocumentReaderFile",
+    "DocumentReaderWorkbook",
+    "DocumentSourceCollection",
     "Correction",
     "DataApp",
     "AgentFlag",

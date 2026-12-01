@@ -226,3 +226,260 @@ def test_http_save_evidence_required_false_survives_into_the_model(tmp_path, mon
     model = client.get(f"/api/admin/semantic-models/{saved.json()['model']['slug']}", headers=headers).json()
     document = model["document"]
     assert "NOT required" in document
+
+
+def _seed_documents(texts):
+    from src.repositories import corpus_chunks_repo, corpus_files_repo, file_corpora_repo
+
+    corpus_id = file_corpora_repo().create(name="propose-src", slug="propose-src", description=None, created_by="u1")
+    for index, text in enumerate(texts):
+        file_id = corpus_files_repo().add(
+            corpus_id=corpus_id,
+            filename=f"doc{index}.md",
+            sha256=f"s{index}",
+            file_type="md",
+            size_bytes=len(text),
+            storage_path=f"/x{index}",
+        )
+        corpus_files_repo().set_status(file_id, status="indexed", detail={})
+        corpus_chunks_repo().add_many([{"corpus_id": corpus_id, "file_id": file_id, "ordinal": 0, "text": text}])
+    return corpus_id
+
+
+def test_http_propose_fills_an_empty_draft_from_a_sample_and_refuses_a_full_one(
+    tmp_path, monkeypatch, pg_engine_at_head
+):
+    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine_at_head)
+    headers = _auth(admin_token)
+    corpus_id = _seed_documents(
+        ["The billing application is owned by the payments squad.", "Runbook: restart billing."]
+    )
+    seen = {}
+
+    class _FakeExtractor:
+        def extract_json(self, prompt, max_tokens, json_schema, schema_name, system=None, **_):
+            seen.update(prompt=prompt, schema_name=schema_name)
+            return {
+                "name": "Company Wiki",
+                "entity_types": [
+                    {
+                        "name": "Service",
+                        "description": "A system. Signal - a named system.",
+                        "synonyms": ["application"],
+                    },
+                    {"name": "team", "description": "Owners. Signal - a named team.", "synonyms": ["squad"]},
+                ],
+                "relationship_types": [
+                    {"name": "owned_by", "from": "service", "to": "team", "description": "The team runs it."},
+                    {"name": "related_to", "from": "service", "to": "team"},
+                    {"name": "runs_in", "from": "service", "to": "nowhere"},
+                ],
+            }
+
+    import app.api.ontology as ontology_mod
+
+    monkeypatch.setattr(ontology_mod, "_make_extractor", lambda: _FakeExtractor())
+    draft_id = client.post("/api/admin/ontology/drafts", json={"name": "wiki"}, headers=headers).json()["id"]
+
+    r = client.post(
+        f"/api/admin/ontology/drafts/{draft_id}/propose", json={"collection_id": corpus_id}, headers=headers
+    )
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert set(body["node_types"]) == {"service", "team"}
+    assert body["node_types"]["service"]["synonyms"] == ["application"]
+    assert set(body["edge_types"]) == {"owned_by"}
+    assert {s["name"] for s in body["document_sample"]} == {"doc0.md", "doc1.md"}
+    assert {s["collection_id"] for s in body["document_sample"]} == {corpus_id}
+    assert body["leftover_report"].startswith("Drafted by the model from 2 sampled documents")
+    assert "billing application" in seen["prompt"] and seen["schema_name"] == "ontology_proposal"
+
+    again = client.post(
+        f"/api/admin/ontology/drafts/{draft_id}/propose", json={"collection_id": corpus_id}, headers=headers
+    )
+    assert again.status_code == 409 and again.json()["detail"]["error"] == "draft_not_empty"
+
+    from src.repositories import ontology_drafts_repo
+
+    class _EditedMeanwhile(_FakeExtractor):
+        def extract_json(self, *args, **kwargs):
+            ontology_drafts_repo().update(draft_id, node_types={"contract": {}}, edge_types={})
+            return super().extract_json(*args, **kwargs)
+
+    monkeypatch.setattr(ontology_mod, "_make_extractor", lambda: _EditedMeanwhile())
+    late = client.post(
+        f"/api/admin/ontology/drafts/{draft_id}/propose",
+        json={"collection_id": corpus_id, "replace": True},
+        headers=headers,
+    )
+    assert late.status_code == 409 and late.json()["detail"]["error"] == "draft_changed"
+    kept = client.get(f"/api/admin/ontology/drafts/{draft_id}", headers=headers).json()
+    assert kept["node_types"] == {"contract": {}}
+
+
+def test_ontology_builder_cannot_sample_a_managed_document(tmp_path, monkeypatch, pg_engine_at_head):
+    from datetime import timedelta
+
+    import src.repositories as repos
+    from tests.db_pg.test_exhaustive_snapshot_pg import _add
+
+    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine_at_head)
+    headers = _auth(admin_token)
+    collection = repos.file_corpora_repo().create(
+        name="Protected pilot", slug="private-ontology-fixture", description=None, created_by="admin1"
+    )
+    repos.source_connections_repo().create(id="managed-ontology", name="Managed source", source_type="test", config={})
+    access = repos.document_reader_access_repo()
+    assert access.reserve_collection("managed-ontology", collection)
+    file_id, blob = _add(repos, collection, "protected")
+    assert access.bind("managed-ontology", "admin1", collection, "subject")
+    refresh = access.begin_refresh("managed-ontology", "admin1", "subject")
+    assert access.publish(
+        refresh, {file_id: blob.sha256}, None, verified_at=refresh.started_at, lifetime=timedelta(minutes=5)
+    )
+    assert access.visible_file_ids("managed-ontology", "admin1") == {file_id}
+
+    draft = client.post("/api/admin/ontology/drafts", json={"name": "Pilot"}, headers=headers).json()["id"]
+    base = "/api/admin/ontology"
+    proposal = client.post(f"{base}/drafts/{draft}/propose", json={"collection_id": collection}, headers=headers)
+    preview = client.post(f"{base}/dry-run", json={"collection_id": collection, "file_id": file_id}, headers=headers)
+    sample = client.put(
+        f"{base}/drafts/{draft}", json={"suggest_sample": {"collection_id": collection}}, headers=headers
+    )
+    assert proposal.status_code == preview.status_code == sample.status_code == 404
+    assert proposal.json() == preview.json() == sample.json() == {"detail": "collection_not_found"}
+    quoted = {
+        "service": {"builder_example": {"quote": "protected text", "collection_id": collection, "file_id": file_id}}
+    }
+    reference = {"collection_id": collection, "file_id": file_id}
+    hidden = {"node_types": quoted, "dry_run_results": {**reference, "facts": []}, "document_sample": [reference]}
+    stored = client.put(f"{base}/drafts/{draft}", json=hidden, headers=headers).json()
+    current = client.get(f"{base}/drafts/{draft}", headers=headers).json()
+    listed = next(row for row in client.get(f"{base}/drafts", headers=headers).json() if row["id"] == draft)
+    for shown in (stored, current, listed):
+        assert shown["node_types"] == {"service": {}}
+        assert shown["dry_run_results"] is None
+        assert shown["document_sample"] == []
+    edited = {"service": {}, "team": {"description": "Owners."}}
+    client.put(f"{base}/drafts/{draft}", json={"node_types": edited, "document_sample": []}, headers=headers)
+    kept = repos.ontology_drafts_repo().get(draft)
+    assert kept["node_types"]["service"] == quoted["service"]
+    assert kept["node_types"]["team"] == {"description": "Owners."}
+    assert kept["document_sample"] == [reference]
+    renamed = {"platform": {}, "team": edited["team"]}
+    body = {"node_types": renamed, "node_type_renames": {"platform": "service"}}
+    shown = client.put(f"{base}/drafts/{draft}", json=body, headers=headers).json()
+    assert shown["node_types"]["platform"] == {}
+    kept = repos.ontology_drafts_repo().get(draft)
+    assert kept["node_types"] == {"platform": quoted["service"], "team": edited["team"]}
+    endpoint = f"{base}/drafts/{draft}"
+    edge = {"src": "platform", "dst": "team", **quoted["service"]}
+    wildcard = {"src": "*", "dst": "platform"}
+    client.put(endpoint, json={"edge_types": {"owned_by": edge, "any": wildcard}}, headers=headers).raise_for_status()
+    operation = "31811de5-e9cf-4e8d-b8bd-c244cfd81936"
+    drop = {"drop_type": {"operation_id": operation, "kind": "entity", "name": "platform"}}
+    for _ in range(2):
+        result = client.put(endpoint, json=drop, headers=headers)
+        result.raise_for_status()
+        assert result.json()["dropped_relationships"] == 2
+        assert result.json()["edge_types"] == {}
+        assert "protected text" not in result.text
+    edit = {
+        "node_types": {"team": {"description": "Edited meanwhile"}},
+        "expected_updated_at": result.json()["updated_at"],
+    }
+    viewed = client.put(endpoint, json=edit, headers=headers)
+    viewed.raise_for_status()
+    stale_edit = {"node_types": viewed.json()["node_types"], "expected_updated_at": viewed.json()["updated_at"]}
+    undo = {"undo_drop": operation}
+    for _ in range(2):
+        result = client.put(endpoint, json=undo, headers=headers)
+        result.raise_for_status()
+        assert result.json()["node_types"]["team"] == {"description": "Edited meanwhile"}
+        assert result.json()["skipped_relationships"] == {}
+        assert "protected text" not in result.text
+    assert client.put(endpoint, json=stale_edit, headers=headers).status_code == 409
+    latest = client.get(endpoint, headers=headers).json()
+    fresh_edit = {"node_types": {**latest["node_types"], "team": {}}, "expected_updated_at": latest["updated_at"]}
+    client.put(endpoint, json=fresh_edit, headers=headers).raise_for_status()
+    kept = repos.ontology_drafts_repo().get(draft)
+    assert kept["node_types"]["platform"] == quoted["service"]
+    assert kept["edge_types"] == {"owned_by": edge, "any": wildcard}
+    drop["drop_type"]["operation_id"] = "56325937-2fc8-4124-97a3-4f4b972ff197"
+    client.put(endpoint, json=drop, headers=headers).raise_for_status()
+    client.put(endpoint, json={"node_types": {}}, headers=headers).raise_for_status()
+    restored = client.put(endpoint, json={"undo_drop": drop["drop_type"]["operation_id"]}, headers=headers)
+    restored.raise_for_status()
+    assert restored.json()["skipped_relationships"] == {"owned_by": ["team"]}
+    assert restored.json()["edge_types"] == {"any": wildcard}
+    assert client.put(endpoint, json=undo, headers=headers).status_code == 409
+    replayed_drop = {"drop_type": {"operation_id": operation, "kind": "entity", "name": "platform"}}
+    assert client.put(endpoint, json=replayed_drop, headers=headers).status_code == 409
+    assert repos.ontology_drafts_repo().get(draft)["node_types"]["platform"] == quoted["service"]
+    from_sample = client.post(
+        f"{base}/drafts/{draft}/propose", json={"use_draft_sample": True, "replace": True}, headers=headers
+    )
+    assert from_sample.status_code == 422
+    assert from_sample.json()["detail"]["error"] == "no_readable_documents"
+
+
+def test_http_guided_flow_keeps_questions_and_sample_and_never_publishes_a_document_quote(
+    tmp_path, monkeypatch, pg_engine_at_head
+):
+    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine_at_head)
+    headers = _auth(admin_token)
+    corpus_id = _seed_documents(
+        ["The billing application is owned by the payments squad.", "Runbook: restart the ledger service."]
+    )
+    created = client.post(
+        "/api/admin/ontology/drafts", json={"name": "guided", "questions": ["Who owns billing?"]}, headers=headers
+    ).json()
+    url = f"/api/admin/ontology/drafts/{created['id']}"
+    client.put(url, json={"questions": ["Who owns billing?", " What runs where? "]}, headers=headers)
+    assert client.get(url, headers=headers).json()["questions"] == ["Who owns billing?", "What runs where?"]
+
+    suggested = client.put(url, json={"suggest_sample": {"collection_id": corpus_id}}, headers=headers).json()
+    assert len(suggested["document_sample"]) == 2
+    chosen = [entry for entry in suggested["document_sample"] if entry["name"] == "doc0.md"]
+    client.put(url, json={"document_sample": chosen}, headers=headers)
+
+    seen = {}
+
+    class _FakeExtractor:
+        def extract_json(self, prompt, **_):
+            seen["prompt"] = prompt
+            return {
+                "entity_types": [
+                    {"name": "service", "description": "A system.", "example": "billing application is owned by"},
+                    {"name": "team", "description": "Owners.", "example": "a quote the document does not hold"},
+                ],
+                "relationship_types": [],
+            }
+
+    import app.api.ontology as ontology_mod
+
+    monkeypatch.setattr(ontology_mod, "_make_extractor", lambda: _FakeExtractor())
+    proposed = client.post(f"{url}/propose", json={"use_draft_sample": True}, headers=headers)
+    assert proposed.status_code == 200, proposed.text
+    body = proposed.json()
+    assert "billing application" in seen["prompt"] and "ledger service" not in seen["prompt"]
+    assert body["document_sample"] == chosen
+    assert body["node_types"]["service"]["builder_example"]["quote"] == "billing application is owned by"
+    assert "builder_example" not in body["node_types"]["team"]
+
+    impact = client.get(url, params={"include_impact": True}, headers=headers).json()["impact"]
+    assert impact["in_scope"] == {"documents": 2, "estimated_cost_usd": None, "cost_basis": "no_history"}
+    assert impact["already_read"]["documents"] == 0
+
+    saved = client.post(f"{url}/save", headers=headers)
+    assert saved.status_code == 200, saved.text
+    model = client.get(f"/api/admin/semantic-models/{saved.json()['model']['slug']}", headers=headers).json()
+    assert "billing application is owned by" not in model["document"] + saved.json()["report"]
+    assert "builder_" not in model["document"] + saved.json()["report"]
+
+    types = client.get(url, headers=headers).json()["node_types"]
+    types["service"]["builder_accepted"] = True
+    accepted = client.put(url, json={"node_types": types}, headers=headers).json()
+    assert accepted["saved_model_slug"] == saved.json()["model"]["slug"]
+    types["service"]["description"] = "A changed description."
+    assert client.put(url, json={"node_types": types}, headers=headers).json()["saved_model_slug"] is None

@@ -170,6 +170,7 @@ __all__ = [
     "corpus_files_repo",
     "corpus_chunks_repo",
     "corpus_file_sources_repo",
+    "document_reader_access_repo",
     "corpus_file_events_repo",
     # Node graph over Collections
     "graph_repo",
@@ -821,6 +822,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     # Crawler-anchor mapping (fact-graph-over-Collections §6 prerequisite) —
     # PG-only, A3 ratchet: no DuckDB backend.
+    "document_reader_access": {
+        PG: ("src.repositories.document_reader_access_pg", "DocumentReaderAccessPgRepository"),
+    },
     "corpus_file_sources": {
         PG: ("src.repositories.corpus_file_sources_pg", "CorpusFileSourcesPgRepository"),
     },
@@ -2121,6 +2125,10 @@ def agents_repo() -> Any:
 
 def corpus_chunks_repo() -> Any:
     return _build("corpus_chunks")
+
+
+def document_reader_access_repo() -> Any:
+    return _build("document_reader_access")
 
 
 def corpus_file_sources_repo() -> Any:

@@ -227,3 +227,77 @@ def test_collection_mode_answers_follow_the_credential_surface(world):
     )
     assert status == 200
     assert "spcanary-client" not in put_body
+
+
+@pytest.mark.parametrize("bulk", [False, True], ids=["single", "bulk"])
+def test_retired_scope_does_not_readopt_native_confluence_collection(seeded_app_both, monkeypatch, bulk):
+    from unittest.mock import AsyncMock
+
+    from app.api import admin_sharepoint
+    from src.repositories import corpus_files_repo, source_connections_repo
+
+    monkeypatch.setenv("AGNES_SHAREPOINT_ENABLED", "true")
+    monkeypatch.setattr(admin_sharepoint, "_resolved_token", AsyncMock(return_value="fixture"))
+    monkeypatch.setattr(admin_sharepoint, "get_item_by_path", AsyncMock(return_value={"id": "retired-item"}))
+    client = seeded_app_both["client"]
+    headers = {"Authorization": f"Bearer {seeded_app_both['admin_token']}"}
+    connections_url = "/api/admin/source-connections"
+    sharepoint = client.post(
+        connections_url,
+        json={
+            "name": "Retired SharePoint",
+            "source_type": "sharepoint",
+            "config": {"tenant_id": "t", "client_id": "c"},
+        },
+        headers=headers,
+    )
+    assert sharepoint.status_code == 201, sharepoint.text
+    sharepoint_id = sharepoint.json()["id"]
+    scopes_url = f"/api/admin/sharepoint/connections/{sharepoint_id}/scopes"
+    scope = {"source_scope_id": "retired-item", "display_path": "Retired folder", "drive_id": "drive1"}
+    tick = client.post(scopes_url, json=scope, headers=headers)
+    assert tick.status_code == 201, tick.text
+    collection_id = tick.json()["collection_id"]
+    file_id = corpus_files_repo().add(
+        corpus_id=collection_id,
+        filename="retained.md",
+        sha256="retained-sha",
+        file_type="md",
+        size_bytes=9,
+        storage_path=None,
+    )
+    untick = client.delete(scopes_url, params={"source_scope_id": "retired-item"}, headers=headers)
+    assert untick.status_code == 200 and untick.json()["collection_kept"] is True, untick.text
+    corpus_files_repo().delete(file_id)
+
+    confluence = client.post(
+        connections_url,
+        json={
+            "name": "New Confluence owner",
+            "source_type": "confluence_service",
+            "config": {
+                "site_url": "https://example.atlassian.net",
+                "cloud_id": "48c9bb16-f9a4-42ca-9640-98894a4f091b",
+                "space_id": "17",
+                "service_account_email": "source@example.org",
+                "collection_id": collection_id,
+            },
+        },
+        headers=headers,
+    )
+    assert confluence.status_code == 201, confluence.text
+    request_url = f"{scopes_url}/bulk" if bulk else scopes_url
+    request_body = {"paths": ["Retired folder"], "drive_id": "drive1"} if bulk else scope
+    conflict = client.post(request_url, json=request_body, headers=headers)
+    assert conflict.status_code == 409, conflict.text
+    assert conflict.json()["detail"] == "document_source_collection_already_bound"
+    saved = source_connections_repo().get(sharepoint_id)["config"]
+    assert saved["scopes"] == []
+    assert saved["retired_scope_collections"]["retired-item"]["collection_id"] == collection_id
+
+    deleted = client.delete(f"{connections_url}/{confluence.json()['id']}", headers=headers)
+    assert deleted.status_code == 204, deleted.text
+    restored = client.post(request_url, json=request_body, headers=headers)
+    assert restored.status_code == (200 if bulk else 201), restored.text
+    restored_scope = restored.json()["created"][0] if bulk else restored.json()
+    assert restored_scope["collection_id"] == collection_id

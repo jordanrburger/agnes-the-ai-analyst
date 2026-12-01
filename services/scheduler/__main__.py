@@ -1016,6 +1016,18 @@ def _sharepoint_crawl_watch_schedule() -> "str | None":
     return "every 1h"
 
 
+def _document_source_sync_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no document-source-sync row")
+        return None
+    return "every 5m"
+
+
 def _telemetry_identity_watch_schedule() -> "str | None":
     try:
         from src.repositories import use_pg
@@ -1026,6 +1038,17 @@ def _telemetry_identity_watch_schedule() -> "str | None":
         logger.exception("scheduler: could not tell the app-state backend; no telemetry-identity-watch row")
         return None
     return "every 1h"
+
+
+def _document_reader_schedule() -> str | None:
+    from src.ingest.document_source_config import available_document_source_types
+    from src.repositories import use_pg
+
+    try:
+        return "every 1m" if use_pg() and available_document_source_types() else None
+    except Exception:
+        logger.exception("scheduler: unable to resolve document reader schedules")
+        return None
 
 
 def _data_app_jobs_due_schedule() -> "str | None":
@@ -1642,6 +1665,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "sharepoint-crawl-watch": {
         "kind": "sharepoint-crawl-watch",
         "idempotency_key": "sharepoint-crawl-watch",
+    },
+    "document-source-sync": {
+        "kind": "document-source-sync",
+        "idempotency_key": "document-source-sync",
     },
     "telemetry-identity-watch": {
         "kind": "telemetry-identity-watch",
@@ -2666,6 +2693,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
             )
         )
 
+    document_sync_sched = _document_source_sync_schedule()
+    if document_sync_sched is not None:
+        jobs.append(
+            (
+                "document-source-sync",
+                document_sync_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["document-source-sync"],
+            )
+        )
+
     identity_watch_sched = _telemetry_identity_watch_schedule()
     if identity_watch_sched is not None:
         jobs.append(
@@ -2690,6 +2730,12 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["service-account-token-expiry"],
             )
+        )
+
+    reader_schedule = _document_reader_schedule()
+    if reader_schedule:
+        jobs.append(
+            ("document-reader-schedules", reader_schedule, "/api/admin/document-reader-schedules/run-due", "POST", 60)
         )
 
     jobs_due_sched = _data_app_jobs_due_schedule()

@@ -15,7 +15,7 @@ def search_glossary(
     limit: int = typer.Option(20, "--limit", help="Max results"),
     json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
-    """Relevance-ranked search across glossary term + definition."""
+    """Relevance-ranked search across glossary term, definition and see-also names."""
     resp = api_get("/api/glossary/search", params={"q": query, "limit": limit})
     if resp.status_code != 200:
         typer.echo(f"Failed: {error_detail(resp)}", err=True)

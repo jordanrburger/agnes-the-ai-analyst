@@ -65,7 +65,7 @@ USER agnes
 COPY --chown=agnes:agnes src/__init__.py src/
 COPY --chown=agnes:agnes src/ingest/__init__.py src/ingest/builtin_models.py src/ingest/
 
-RUN DISABLE_SAFETENSORS_CONVERSION=1 python -c "from src.ingest.builtin_models import BUILTIN_MODELS; from sentence_transformers import SentenceTransformer; [SentenceTransformer(hf_id) for hf_id, _ in BUILTIN_MODELS.values()]"
+RUN DISABLE_SAFETENSORS_CONVERSION=1 python -c "from src.ingest.builtin_models import BUILTIN_MODELS, BUILTIN_RERANKERS; from sentence_transformers import CrossEncoder, SentenceTransformer; [SentenceTransformer(hf_id) for hf_id, _ in BUILTIN_MODELS.values()]; [CrossEncoder(hf_id) for hf_id in BUILTIN_RERANKERS.values()]"
 
 COPY --chown=agnes:agnes src/orchestrator_security.py src/
 COPY --chown=agnes:agnes connectors/__init__.py connectors/

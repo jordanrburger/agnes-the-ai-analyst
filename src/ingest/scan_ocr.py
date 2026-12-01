@@ -1387,6 +1387,10 @@ class ScanTranscriber:
     # -- rendering ---------------------------------------------------------
 
     def _render_page(self, pdf: Any, index: int) -> tuple[bytes, str]:
+        with PDFIUM_LOCK:
+            return self._render_page_locked(pdf, index)
+
+    def _render_page_locked(self, pdf: Any, index: int) -> tuple[bytes, str]:
         """One page → ``(image bytes, media type)``. Raises :class:`_PageFailed`."""
         page = None
         with PDFIUM_LOCK:

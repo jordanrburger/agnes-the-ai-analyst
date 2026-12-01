@@ -1,0 +1,6 @@
+{
+  "apply": [
+    "0708_drop_data_app_signals"
+  ],
+  "stamp": "0712_search_fp_no_endpoint"
+}

@@ -31,7 +31,7 @@ def _readable(file_set: FileSet, hashes: Mapping[str, str]) -> bool:
 
 
 def readable_file_sets(scope: ReadScope, file_sets: Mapping[str, FileSet]) -> set[str]:
-    if not scope.sp_active:
+    if not scope.sp_active and not scope.managed_documents:
         return set(file_sets)
     file_ids = {file_id for file_set in file_sets.values() for file_id in file_set.file_ids}
     hashes = _readable_file_hashes(scope, file_ids)
@@ -40,7 +40,9 @@ def readable_file_sets(scope: ReadScope, file_sets: Mapping[str, FileSet]) -> se
 
 def manifest_readable(scope: ReadScope, subject_kind: SubjectKind, ids: Iterable[str]) -> set[str]:
     wanted = list(dict.fromkeys(ids))
-    if not scope.sp_active:
+    from src.ingest.document_source_access import reserved_collection_ids
+
+    if not scope.sp_active and not (scope.managed_documents and reserved_collection_ids()):
         return set(wanted)
     return readable_file_sets(scope, dependencies.file_sets(subject_kind, wanted))
 
@@ -51,7 +53,7 @@ def filter_readable(
     rows: Sequence[dict[str, Any]],
     subject_id: Callable[[Mapping[str, Any]], str | None],
 ) -> list[dict[str, Any]]:
-    active = [scope for scope in scopes if scope.sp_active]
+    active = [scope for scope in scopes if scope.sp_active or scope.managed_documents]
     if not active:
         return list(rows)
     ids = {key for key in (subject_id(row) for row in rows) if key is not None}
@@ -93,3 +95,10 @@ def readable_agent_memories(scopes: Sequence[ReadScope], memories: Sequence[dict
     if not memories:
         return []
     return filter_readable(scopes, SubjectKind.AGENT_MEMORY, memories, _agent_memory_id)
+
+
+def unreadable_managed_sessions(principal: Any, session_ids: Iterable[str]) -> set[str]:
+    manifests = dependencies.managed_session_files(session_ids)
+    if not manifests:
+        return set()
+    return set(manifests) - readable_file_sets(read_scope_for_request(principal), manifests)
