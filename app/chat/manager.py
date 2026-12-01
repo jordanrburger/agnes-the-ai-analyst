@@ -4162,15 +4162,11 @@ class ChatManager:
         for chat_id, live in list(self._live.items()):
             if self._live_computer_id(live) != computer_id or live.state == SessionState.DEAD:
                 continue
-            if live.turn_in_flight or live._resume_lock.locked():
+            if live.turn_in_flight:
                 continue
             try:
                 if live.state == SessionState.ACTIVE:
-                    await self._pause_live(
-                        live,
-                        interrupt_reason="computer_released",
-                        still_wanted=functools.partial(self._still_idle_live, chat_id, live, check_sinks=False),
-                    )
+                    await self._pause_live(live, interrupt_reason="computer_released")
             except Exception:
                 logger.warning(
                     "computer %s: conversation %s could not be released", computer_id, chat_id, exc_info=True
@@ -4855,7 +4851,6 @@ class ChatManager:
             self._cancel_linger(live)
             return live
         if live is not None and live.state == SessionState.PAUSED:
-            self._cancel_linger(live)
             await self._resume_live(live)
             return live
         if live is not None:
@@ -6006,14 +6001,7 @@ class ChatManager:
                     return
             if live.sinks or live.turn_in_flight or live.state != SessionState.ACTIVE:
                 return
-            await self._pause_live(
-                live,
-                still_wanted=lambda: (
-                    self._still_idle_live(live.chat_id, live, check_sinks=True)
-                    and live.turn_id == turn_marker
-                    and not self._agent_job_turns.holds_chat(live.chat_id)
-                ),
-            )
+            await self._pause_live(live)
         except Exception:
             logger.debug("chat %s: unused preparation release failed", live.chat_id, exc_info=True)
 
@@ -6336,21 +6324,10 @@ class ChatManager:
         await asyncio.sleep(self._config.idle_grace_seconds)
         if live.sinks or live.state != SessionState.ACTIVE:
             return  # a sink came back, or state already changed
-        await self._pause_live(
-            live,
-            still_wanted=lambda: (
-                self._still_idle_live(live.chat_id, live, check_sinks=True)
-                and not self._agent_job_turns.holds_chat(live.chat_id)
-            ),
-        )
+        await self._pause_live(live)
 
     async def _pause_live(
-        self,
-        live: LiveSession,
-        *,
-        kill_on_failure: bool = True,
-        interrupt_reason: str = "session_paused",
-        still_wanted: Callable[[], bool] | None = None,
+        self, live: LiveSession, *, kill_on_failure: bool = True, interrupt_reason: str = "session_paused"
     ) -> None:
         """Snapshot the sandbox and mark the session PAUSED.
 
@@ -6371,28 +6348,6 @@ class ChatManager:
         partial-save.
         """
         # Fold active-time segment before changing state.
-        async with live._resume_lock:
-            if live.state not in (SessionState.ACTIVE, SessionState.IDLE):
-                return
-            if still_wanted is not None and not still_wanted():
-                return
-            if live.linger_task is asyncio.current_task():
-                live.linger_task = None
-            needs_kill = await self._pause_live_locked(
-                live, kill_on_failure=kill_on_failure, interrupt_reason=interrupt_reason
-            )
-        if needs_kill:
-            await self.kill(live.chat_id, reason="pause_failed")
-
-    def _still_idle_live(self, chat_id: str, live: LiveSession, *, check_sinks: bool) -> bool:
-        return (
-            self._live.get(chat_id) is live
-            and live.state == SessionState.ACTIVE
-            and not live.turn_in_flight
-            and not (check_sinks and live.sinks)
-        )
-
-    async def _pause_live_locked(self, live: LiveSession, *, kill_on_failure: bool, interrupt_reason: str) -> bool:
         if live.state == SessionState.ACTIVE:
             live.active_seconds_accum += time.monotonic() - live.active_since
         live.state = SessionState.PAUSED
@@ -6422,7 +6377,8 @@ class ChatManager:
             if not kill_on_failure:
                 raise
             logger.exception("pause failed for %s — falling back to kill", live.chat_id)
-            return True
+            await self.kill(live.chat_id, reason="pause_failed")
+            return
         self._interrupt_bound_turns(live, interrupt_reason)
         await self._install_runner(live, None)
         # A turn still in flight when the session parks has no future writer
@@ -6444,7 +6400,6 @@ class ChatManager:
         if live.turn_in_flight:
             self._close_turn(live, {"type": "done"}, reason="session_paused")
         self._repo.set_sandbox_paused_at(live.chat_id, datetime.now(UTC))
-        return False
 
     def _delegation_depth_of(self, session: ChatSession) -> int:
         """The depth-1 delegation guard's input for ``session``, derived from
@@ -6540,19 +6495,14 @@ class ChatManager:
 
     async def _resume_live(self, live: LiveSession) -> None:
         try:
-            resumed = await self._resume_live_unnoted(live)
+            await self._resume_live_unnoted(live)
         except Exception as exc:
             self._note_chat_start_failure(live.chat_id, exc)
             raise
-        if (
-            resumed
-            and live.state == SessionState.ACTIVE
-            and live.current_pump is not None
-            and not live.current_pump.done()
-        ):
+        if live.state == SessionState.ACTIVE and live.current_pump is not None and not live.current_pump.done():
             live.last_activity = datetime.now(UTC)
 
-    async def _resume_live_unnoted(self, live: LiveSession) -> bool:
+    async def _resume_live_unnoted(self, live: LiveSession) -> None:
         """Resume a PAUSED in-memory session by reconnecting the sandbox.
 
         Concurrency: this method is reachable from THREE concurrent call
@@ -6591,9 +6541,9 @@ class ChatManager:
             if live.state != SessionState.PAUSED:
                 # Another caller already resumed this session while we were
                 # waiting for the lock — nothing left to do.
-                return False
+                return
             if self._leaving_computer(live, None):
-                return False
+                return
             session = self._repo.get_session(live.chat_id)
             if session is not None and session.relay_protocol_version == 5:
                 live.expected_runner_protocol = 5
@@ -6642,10 +6592,10 @@ class ChatManager:
                 if not refs_cleared:
                     self._revoke_native_tickets(live.chat_id)
                 await self._respawn_fresh(live)
-                return True
+                return
             if session.sandbox_id is None or session.runner_pid is None:
                 await self._respawn_fresh(live)
-                return True
+                return
             import time as _t
 
             try:
@@ -6662,7 +6612,7 @@ class ChatManager:
                 if not refs_cleared:
                     self._repo.clear_sandbox_ref(live.chat_id)
                 await self._respawn_fresh(live)
-                return True
+                return
             await self._install_runner(live, handle)
             live.state = SessionState.ACTIVE
             live.active_since = _t.monotonic()
@@ -6684,7 +6634,6 @@ class ChatManager:
             # out (TCRD-290). Retry now: nothing else would, since a finished
             # turn is not replayed.
             self._retry_auto_title_if_untitled(live)
-            return True
 
     async def _destroy_old_sandbox(self, session: ChatSession) -> bool:
         sandbox_id = getattr(session, "sandbox_id", None)
@@ -15346,17 +15295,6 @@ class ChatManager:
         await self._keep_repository_leases()
 
         to_pause: list[str] = []
-        idle_candidates: dict[str, LiveSession] = {}
-
-        def still_idle(chat_id: str) -> bool:
-            live = idle_candidates[chat_id]
-            return (
-                self._live.get(chat_id) is live
-                and live.state in (SessionState.ACTIVE, SessionState.IDLE)
-                and not live.turn_in_flight
-                and (datetime.now(UTC) - live.last_activity).total_seconds() > idle_cutoff
-            )
-
         to_kill: list[tuple[str, str]] = []
 
         for chat_id, live in list(self._live.items()):
@@ -15414,7 +15352,6 @@ class ChatManager:
                     # the keepalive sweep, same as the pause branch does.
                     if not live.turn_in_flight:
                         to_kill.append((chat_id, "idle_ttl"))
-                        idle_candidates[chat_id] = live
                         continue
                 else:
                     # #1973: pausing mid-turn discards the in-flight answer —
@@ -15430,7 +15367,6 @@ class ChatManager:
                     # is the case that most needs the sandbox kept alive.
                     if not live.turn_in_flight:
                         to_pause.append(chat_id)
-                        idle_candidates[chat_id] = live
                         continue
             # Keepalive heartbeat for ACTIVE sessions with at least one sink —
             # or with a turn still running, which is the case a mid-answer
@@ -15446,10 +15382,16 @@ class ChatManager:
                     logger.debug("keepalive failed for %s", chat_id)
 
         for chat_id in to_pause:
-            live = idle_candidates[chat_id]
-            if not live._resume_lock.locked() and still_idle(chat_id):
+            live = self._live.get(chat_id)
+            if (
+                live is not None
+                and live.state in (SessionState.ACTIVE, SessionState.IDLE)
+                and not live.turn_in_flight
+                and not live._resume_lock.locked()
+                and (datetime.now(UTC) - live.last_activity).total_seconds() > idle_cutoff
+            ):
                 try:
-                    await self._pause_live(live, still_wanted=functools.partial(still_idle, chat_id))
+                    await self._pause_live(live)
                 except Exception:
                     logger.exception("reaper pause failed for %s — killing", chat_id)
                     await self.kill(chat_id, reason="reaper_pause_failed")
@@ -15458,8 +15400,6 @@ class ChatManager:
             # #867: per-item guard so one session that fails to kill doesn't
             # abort the rest of the sweep (and, with the loop guard above, can't
             # kill the reaper). Each sweep makes as much progress as it can.
-            if reason == "idle_ttl" and (idle_candidates[chat_id]._resume_lock.locked() or not still_idle(chat_id)):
-                continue
             try:
                 await self.kill(chat_id, reason=reason)
             except Exception:
@@ -15541,7 +15481,7 @@ class ChatManager:
                     # with the TTL expiring) but the same bug. It resumes; the
                     # next tick, 60s later, will find its timestamp cleared.
                     live = self._live.get(session.id)
-                    if live is not None and (live._resume_lock.locked() or live.state != SessionState.PAUSED):
+                    if live is not None and live._resume_lock.locked():
                         continue
                     if self._foreign_runtime_ref(session) is not None:
                         continue
