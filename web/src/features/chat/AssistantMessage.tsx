@@ -25,7 +25,7 @@ import { DataAppRows, type OpenDataApp } from './DataAppRows'
 import { dataAppsOf } from './dataApp'
 import { linkArtifactIds } from './sources'
 import { AnswerMarkdown } from './AnswerMarkdown'
-import { AnswerCardBody } from './AnswerCardBody'
+import { AnswerCardBody, cardBubbleTargets } from './AnswerCardBody'
 import { cardOf, linkBulletSources } from './answerCard'
 import { ArtifactCard } from './ArtifactCard'
 import { chipFilesOf, FileChips, type FileChipsContext } from './FileChips'
@@ -433,7 +433,10 @@ export const AssistantMessage = ({
         continue
       }
       if (card && index === cardSegment) {
-        if (bubbleTarget(message.turnId, segment.text)) return 'card'
+        const cardTargets = cardBubbleTargets(card, segment.text, claims, message.turnId, (raw) =>
+          linkArtifactIds(raw, claims),
+        )
+        if (cardTargets.menuAt !== null) return 'card'
         continue
       }
       const targets = proseTargets(segment.text)

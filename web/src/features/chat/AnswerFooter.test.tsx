@@ -199,11 +199,23 @@ describe('scheduled result actions', () => {
     { scheduled: true, standalone: false, bubbles: false },
     { scheduled: true, standalone: true, bubbles: false },
     { scheduled: true, standalone: false, bubbles: true },
+    { scheduled: true, standalone: false, bubbles: true, card: 'headline' as const },
+    { scheduled: true, standalone: false, bubbles: true, card: 'view' as const },
     { scheduled: false, standalone: false, bubbles: false },
     { scheduled: false, standalone: false, bubbles: true },
   ])(
-    'offers Run details only on a scheduled result, bound to its run ($scheduled, $standalone, $bubbles)',
-    async ({ scheduled, standalone, bubbles }) => {
+    'offers Run details only on a scheduled result, bound to its run ($scheduled, $standalone, $bubbles, $card)',
+    async ({
+      scheduled,
+      standalone,
+      bubbles,
+      card,
+    }: {
+      scheduled: boolean
+      standalone: boolean
+      bubbles: boolean
+      card?: 'headline' | 'view'
+    }) => {
       const user = userEvent.setup()
       const question = 'How many invoices are overdue?'
       const assign = vi.fn()
@@ -216,7 +228,11 @@ describe('scheduled result actions', () => {
       const onRunDetails = vi.fn((runId: string) => {
         if (standalone) openAgentRunDetails(null, 'agent-1', runId, true)
       })
-      const answer = 'The scheduled revenue total is 400 USD.'
+      const headline = 'The scheduled revenue total is 400 USD.'
+      const answer =
+        card === 'view'
+          ? '```agnes-view\n{"blocks":[{"type":"note","text":"Revenue is up."}]}\n```'
+          : headline
       const client = {} as TranscriptProps['notes']['client']
       render(
         <TooltipProvider>
@@ -278,10 +294,7 @@ describe('scheduled result actions', () => {
         </TooltipProvider>,
       )
       if (scheduled) {
-        expect(screen.getByText(answer).closest('[data-run-ids]')).toHaveAttribute(
-          'data-run-ids',
-          'run_1',
-        )
+        expect(document.querySelector('[data-run-ids]')).toHaveAttribute('data-run-ids', 'run_1')
         if (bubbles) {
           await user.click(screen.getByRole('button', { name: 'More actions' }))
           await user.click(await screen.findByRole('menuitem', { name: 'Run details' }))

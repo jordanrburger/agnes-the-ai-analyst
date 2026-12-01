@@ -14,6 +14,25 @@ import type { SourceClaim } from './model'
 
 const keep = (text: string) => text
 
+export const cardBubbleTargets = (
+  card: AnswerCardData,
+  text: string,
+  claims: readonly SourceClaim[],
+  turnId: string | undefined,
+  linkText: (text: string) => string = keep,
+) => {
+  const linked = linkBulletSources(text, claims).markdown
+  const split = splitHeadline(linked, card.headline)
+  const body = split ? split.rest : linked
+  const pieces = body ? answerPieces(body) : []
+  const headline = split ? bubbleTarget(turnId, split.headline, linkText(split.headline)) : null
+  const bodyTargets = pieces.map((piece) =>
+    piece.kind === 'view' ? null : bubbleTarget(turnId, piece.text, linkText(piece.text)),
+  )
+  const last = bodyTargets.reduce((found, target, at) => (target ? at : found), -1)
+  return { headline, bodyTargets, menuAt: last >= 0 ? last : headline ? -1 : null }
+}
+
 export const AnswerCardBody = ({
   card,
   text,
@@ -42,7 +61,7 @@ export const AnswerCardBody = ({
   const split = splitHeadline(linked, card.headline)
   const body = split ? split.rest : linked
   const pieces = body ? answerPieces(body) : []
-  const lastProse = pieces.reduce((last, piece, at) => (piece.kind === 'view' ? last : at), -1)
+  const targets = cardBubbleTargets(card, text, claims, turnId, linkText)
   const components = useMemo<BlockComponents>(
     () => ({
       a: ({ href = '', children }) => {
@@ -72,8 +91,8 @@ export const AnswerCardBody = ({
     <div className="tw:flex tw:flex-col tw:gap-3" data-answer-text>
       {split && (
         <ReactableBubble
-          target={bubbleTarget(turnId, split.headline, linkText(split.headline))}
-          extra={lastProse < 0 ? extra : undefined}
+          target={targets.headline}
+          extra={targets.menuAt === -1 ? extra : undefined}
         >
           <TextBubble>
             <AnswerMarkdown
@@ -95,8 +114,8 @@ export const AnswerCardBody = ({
         ) : (
           <ReactableBubble
             key={at}
-            target={bubbleTarget(turnId, piece.text, shown)}
-            extra={at === lastProse ? extra : undefined}
+            target={targets.bodyTargets[at] ?? null}
+            extra={at === targets.menuAt ? extra : undefined}
           >
             <TextBubble>{markdown}</TextBubble>
           </ReactableBubble>
