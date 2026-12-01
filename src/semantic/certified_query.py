@@ -27,7 +27,12 @@ MAX_LIST_ITEMS = 100
 NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
 _PLACEHOLDER_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
-_SPEC_KEYS = frozenset({"name", "type", "required", "default", "allowed", "min", "max"})
+_SPEC_KEYS = frozenset({"name", "type", "required", "default", "allowed", "min", "max", "format"})
+_YEAR_MONTH = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
+PARAM_FORMATS: dict[str, tuple[re.Pattern[str], str]] = {
+    "year_month": (_YEAR_MONTH, "a year and month YYYY-MM with the month 01 to 12, such as 2026-01"),
+}
+_FORMAT_TYPES = ("string", "string[]")
 _SENTINEL_PREFIX = "__cqp_"
 _IS_FOLLOWS = re.compile(r"\s*IS\b", re.IGNORECASE)
 
@@ -64,9 +69,10 @@ class ParamSpec:
     allowed: tuple[Any, ...] | None = None
     minimum: Any = None
     maximum: Any = None
+    format: str | None = None
 
     def as_dict(self) -> dict[str, Any]:
-        return {
+        out = {
             "name": self.name,
             "type": self.type,
             "required": self.required,
@@ -75,6 +81,9 @@ class ParamSpec:
             "min": _json_value(self.minimum),
             "max": _json_value(self.maximum),
         }
+        if self.format is not None:
+            out["format"] = self.format
+        return out
 
 
 def _json_value(value: Any) -> Any:
@@ -133,7 +142,18 @@ def coerce_value(param_type: str, value: Any, name: str) -> Any:
     raise CertifiedQueryError("invalid_parameter_spec", f"unknown type '{param_type}'")
 
 
+def check_format(spec: ParamSpec, value: Any) -> None:
+    if spec.format is None:
+        return
+    pattern, usage = PARAM_FORMATS[spec.format]
+    members = value if isinstance(value, (list, tuple)) else (value,)
+    for member in members:
+        if not isinstance(member, str) or pattern.fullmatch(member) is None:
+            raise CertifiedQueryError("invalid_parameter_value", f"parameter '{spec.name}' must be {usage}")
+
+
 def _check_constraints(spec: ParamSpec, value: Any) -> None:
+    check_format(spec, value)
     if is_list(spec.type):
         if spec.allowed is not None and any(member not in spec.allowed for member in value):
             raise CertifiedQueryError(
@@ -193,6 +213,18 @@ def normalize_parameters(
             raise CertifiedQueryError(
                 "invalid_parameter_spec", f"parameter '{name}' is a list, use allowed values instead of min and max"
             )
+        param_format = item.get("format")
+        if param_format is not None:
+            if not isinstance(param_format, str) or param_format not in PARAM_FORMATS:
+                raise CertifiedQueryError(
+                    "invalid_parameter_spec",
+                    f"parameter '{name}' format must be one of {', '.join(sorted(PARAM_FORMATS))}",
+                )
+            if param_type not in _FORMAT_TYPES:
+                raise CertifiedQueryError(
+                    "invalid_parameter_spec",
+                    f"parameter '{name}' format applies only to {' and '.join(_FORMAT_TYPES)} parameters",
+                )
         element_type = param_type[:-2] if is_list(param_type) else param_type
         if allowed_raw is not None and (minimum_raw is not None or maximum_raw is not None):
             raise CertifiedQueryError(
@@ -218,7 +250,9 @@ def normalize_parameters(
             default = coerce_value(param_type, item["default"], name)
         elif not required:
             raise CertifiedQueryError("invalid_parameter_spec", f"optional parameter '{name}' needs a default")
-        spec = ParamSpec(name, param_type, required, default, allowed, minimum, maximum)
+        spec = ParamSpec(name, param_type, required, default, allowed, minimum, maximum, param_format)
+        if allowed is not None:
+            check_format(spec, allowed)
         if default is not None:
             _check_constraints(spec, default)
         specs.append(spec)

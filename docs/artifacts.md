@@ -1301,7 +1301,7 @@ snapshot.
 
 **Reader parameters of SQL entries.** A `sql` entry may declare `parameters` in the certified query
 format (`src/semantic/certified_query.py::normalize_parameters`: name, type,
-`default`, `min`/`max` or `allowed`) and use them as `$name` placeholders:
+`default`, `min`/`max` or `allowed`, `format`) and use them as `$name` placeholders:
 
 ```json
 {"name": "gb_by_vertical",
@@ -1400,6 +1400,19 @@ format (`src/semantic/certified_query.py::normalize_parameters`: name, type,
   Every reader string value on an artifact SQL entry (list member or scalar,
   defaults and `allowed` included) with a backslash or a control character
   is refused, because the two engines also read backslashes differently.
+- **Formats.** A `string` or `string[]` parameter may declare `format`, a
+  name from `certified_query.PARAM_FORMATS`; the only one is `year_month`
+  (`^\d{4}-(0[1-9]|1[0-2])$`, so `2026-13`, `2026-1` and `26-01` fail).
+  There is no author-supplied regex, so a declaration cannot make the
+  validator slow. An unknown name, or a format on any other type, is refused
+  at publish (`invalid_parameter_spec`, listing the accepted names); the
+  default and every `allowed` value are checked at publish, and every
+  submitted value (each list member) in `resolve_values` before the query is
+  bound, as `422 invalid_parameter_value`. Certified queries share the
+  normalizer and accept `format` too; `ParamSpec.as_dict` adds the key only
+  when it is set, so existing certified definition hashes do not change. The
+  manifest projection carries `format`, and `<agnes-filter>` refuses a value
+  that does not match with the server's own message before sending it.
 - **`<agnes-filter param>`.** Drives one declared parameter on the components
   in `for` or, with `scope="report"`, every registered component whose query
   declares it (components connected later inherit it). Its targets must agree
