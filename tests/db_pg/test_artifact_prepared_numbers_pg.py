@@ -474,3 +474,53 @@ def test_the_sweep_drops_consents_of_a_report_no_longer_per_reader_in_one_statem
     assert swept["withdrawn"] == 2
     assert prepared.get_consent(stack["artifact"]["id"], READER) is None
     assert prepared.get_consent(stack["artifact"]["id"], OTHER) is None
+
+
+@pytest.fixture
+def main_origin(shared_app, stack, prepared, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    monkeypatch.setattr("src.artifacts.live_data.live_data_service", lambda: stack["live"])
+    test_client = TestClient(shared_app)
+    test_client.cookies.set("web_csrf", "page-token")
+    return test_client
+
+
+def _main_session(user_id: str = READER, **claims) -> dict:
+    from app.auth.jwt import create_access_token
+
+    token = create_access_token(user_id, f"{user_id}@example.com", extra_claims=claims or None)
+    return {"Authorization": f"Bearer {token}", "X-CSRF-Token": "page-token"}
+
+
+def test_the_reader_switches_on_from_the_viewer_only_with_the_pages_csrf_token(main_origin, stack, prepared):
+    path = f"/api/me/prepared-numbers/{stack['artifact']['id']}"
+    headers = _main_session()
+    without = {k: v for k, v in headers.items() if k != "X-CSRF-Token"}
+
+    refused = main_origin.put(path, headers=without)
+    assert refused.status_code == 403 and refused.json()["detail"]["error"] == "csrf_check_failed"
+    assert prepared.get_consent(stack["artifact"]["id"], READER) is None
+
+    accepted = main_origin.put(path, headers=headers)
+    assert accepted.status_code == 200, accepted.text
+    assert accepted.json()["consent"] is True
+    assert main_origin.get(path, headers=headers).json()["consent"] is True
+
+
+@pytest.mark.parametrize("method", ["GET", "PUT"])
+def test_a_chat_driven_session_cannot_tell_an_existing_report_from_a_missing_one(main_origin, stack, method):
+    driven = _main_session(driving_chat_session_id="chat-session-1")
+    existing = main_origin.request(method, f"/api/me/prepared-numbers/{stack['artifact']['id']}", headers=driven)
+    missing = main_origin.request(method, "/api/me/prepared-numbers/art_does_not_exist", headers=driven)
+
+    assert existing.status_code == missing.status_code == 404
+    assert existing.json() == missing.json()
+
+
+def test_a_public_link_alone_does_not_open_a_report_for_consent(main_origin, stack, monkeypatch):
+    monkeypatch.setattr("app.artifacts.access.effective_level", lambda user, artifact: None)
+    monkeypatch.setattr("app.artifacts.access.public_link_active", lambda artifact: True)
+    answer = main_origin.get(f"/api/me/prepared-numbers/{stack['artifact']['id']}", headers=_main_session())
+    assert answer.status_code == 404
+    assert answer.json()["detail"]["error"] == "artifact_not_found"

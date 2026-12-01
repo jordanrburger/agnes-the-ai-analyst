@@ -311,10 +311,11 @@ def test_a_report_the_person_can_no_longer_open_shows_no_title(monkeypatch):
             return {"id": artifact_id, "status": "final", "title": "Board plan Q4"}
 
     monkeypatch.setattr("src.repositories.artifacts_repo", lambda: Repo())
-    monkeypatch.setattr("app.artifacts.reader_auth.reader_level", lambda user, artifact: None)
+    monkeypatch.setattr("app.artifacts.access.effective_level", lambda user, artifact: None)
+    monkeypatch.setattr("app.artifacts.access.public_link_active", lambda artifact: True)
     row = {"artifact_id": "art_1", "title": "Board plan Q4"}
     assert me_prepared_numbers._shown_title(row, {"id": "u"}) == me_prepared_numbers.NO_LONGER_OPEN
-    monkeypatch.setattr("app.artifacts.reader_auth.reader_level", lambda user, artifact: "read")
+    monkeypatch.setattr("app.artifacts.access.effective_level", lambda user, artifact: "read")
     assert me_prepared_numbers._shown_title(row, {"id": "u"}) == "Board plan Q4"
 
 

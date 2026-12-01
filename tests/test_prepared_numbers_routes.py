@@ -15,9 +15,6 @@ def client(seeded_app, monkeypatch):
 
     monkeypatch.setattr(prepared_numbers, "enabled", lambda: True)
     monkeypatch.setattr("app.artifacts.access.ensure_artifacts_enabled", lambda: None)
-    monkeypatch.setattr(
-        "app.api.me_prepared_numbers._readable", lambda artifact_id, user: {"id": artifact_id, "data_mode": "viewer"}
-    )
     return seeded_app["client"]
 
 
@@ -36,8 +33,6 @@ def _session() -> dict:
     ("method", "path"),
     [
         ("GET", "/api/me/prepared-numbers"),
-        ("GET", f"/api/me/prepared-numbers/{ARTIFACT}"),
-        ("PUT", f"/api/me/prepared-numbers/{ARTIFACT}"),
         ("DELETE", f"/api/me/prepared-numbers/{ARTIFACT}"),
         ("DELETE", "/api/me/prepared-numbers"),
     ],
@@ -48,7 +43,7 @@ def test_a_session_driven_by_a_chat_cannot_reach_consent(client, method, path):
     assert answer.json()["detail"]["error"] == "interactive_session_required"
 
 
-@pytest.mark.parametrize("method", ["PUT", "DELETE"])
+@pytest.mark.parametrize("method", ["DELETE"])
 def test_a_consent_change_without_the_page_csrf_token_is_refused(client, method):
     refused = client.request(method, f"/api/me/prepared-numbers/{ARTIFACT}", headers=_session())
     assert refused.status_code == 403

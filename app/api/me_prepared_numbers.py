@@ -77,28 +77,41 @@ def _enabled() -> None:
         raise HTTPException(status_code=404, detail={"error": "prepared_numbers_disabled"})
 
 
-def _readable(artifact_id: str, user: Any) -> dict:
-    from app.artifacts.access import at_least
-    from app.artifacts.reader_auth import reader_level
+def _not_found() -> HTTPException:
+    return HTTPException(status_code=404, detail={"error": "artifact_not_found"})
+
+
+def _granted(user: Any, artifact: dict | None) -> bool:
+    from app.artifacts.access import at_least, effective_level
+    from app.artifacts.reader_auth import _without_admin
+
+    if artifact is None or artifact.get("status") == "trashed":
+        return False
+    return at_least(effective_level(_without_admin(user), artifact), "read")
+
+
+def _person_with_report(artifact_id: str, request: Request, user: Any) -> tuple[str, dict]:
     from src.artifacts.code_review import reader_view
+    from src.artifacts.prepared_numbers import main_origin_person
     from src.repositories import artifacts_repo
 
+    person = main_origin_person(request, user)
+    if person is None:
+        raise _not_found()
     artifact = artifacts_repo().get(artifact_id)
-    if artifact is None or artifact.get("status") == "trashed" or not at_least(reader_level(user, artifact), "read"):
-        raise HTTPException(status_code=404, detail={"error": "artifact_not_found"})
-    return reader_view(artifact)
+    if not _granted(user, artifact):
+        raise _not_found()
+    assert artifact is not None
+    return person, reader_view(artifact)
 
 
 NO_LONGER_OPEN = "A report you can no longer open"
 
 
 def _shown_title(row: dict, user: Any) -> str:
-    from app.artifacts.access import at_least
-    from app.artifacts.reader_auth import reader_level
     from src.repositories import artifacts_repo
 
-    artifact = artifacts_repo().get(str(row["artifact_id"]))
-    if artifact is None or artifact.get("status") == "trashed" or not at_least(reader_level(user, artifact), "read"):
+    if not _granted(user, artifacts_repo().get(str(row["artifact_id"]))):
         return NO_LONGER_OPEN
     return str(row.get("title") or "Untitled")
 
@@ -158,11 +171,11 @@ def switch_off_all_prepared_numbers(request: Request, user: Any = Depends(get_cu
 def prepared_numbers_state(artifact_id: str, request: Request, user: Any = Depends(get_current_user)) -> dict:
     """Whether the caller keeps their numbers of this report ready, and since when.
 
-    Only the person in their own browser session. Never carries a number.
+    Only the person in their own browser session with read access to the report; anyone else, and a
+    report that does not exist, get the same ``404 artifact_not_found``. Never carries a number.
     """
     _enabled()
-    artifact = _readable(artifact_id, user)
-    person = _person(request, user)
+    person, artifact = _person_with_report(artifact_id, request, user)
     from src.artifacts import prepared_numbers
     from src.artifacts.live_data import live_data_service
 
@@ -177,13 +190,13 @@ def switch_on_prepared_numbers(artifact_id: str, request: Request, user: Any = D
     computes them again each working-day morning with the caller's own sign-in.
     Only the person in their own browser session may switch it on: a personal
     access token, an agent, a chat session or an admin's view-as get ``403
-    interactive_session_required``. ``409 not_per_reader`` for a report without
+    interactive_session_required`` on the list routes and ``404 artifact_not_found`` here, the same
+    answer as for a missing report. ``409 not_per_reader`` for a report without
     per-reader data, ``409 vault_key_unstable`` when the server has no stable
     encryption key.
     """
     _enabled()
-    artifact = _readable(artifact_id, user)
-    person = _person(request, user)
+    person, artifact = _person_with_report(artifact_id, request, user)
     _csrf(request)
     from src.artifacts import prepared_numbers
     from src.artifacts.errors import ArtifactError
