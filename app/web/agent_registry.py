@@ -119,6 +119,7 @@ AGENTS: tuple[Agent, ...] = (
         "Claude Desktop can't run a terminal — connect it with the connector URL instead.",
         _icon_if_exists("claude-desktop.ico"),
         connect_guide=True,
+        switch="mcp_connector_ui",
     ),
     Agent(
         "claude-ai",
@@ -127,6 +128,7 @@ AGENTS: tuple[Agent, ...] = (
         "Claude.ai can't run a terminal — connect it with the connector URL instead.",
         None,
         connect_guide=True,
+        switch="mcp_connector_ui",
     ),
     Agent(
         "chatgpt",
@@ -135,6 +137,7 @@ AGENTS: tuple[Agent, ...] = (
         "ChatGPT can't run a terminal — connect it with the connector URL instead.",
         _icon_if_exists("chatgpt.ico"),
         connect_guide=True,
+        switch="mcp_connector_ui",
     ),
     Agent(
         "other",

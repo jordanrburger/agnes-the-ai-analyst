@@ -127,8 +127,8 @@ the same way Option A's templates point at the agent-API allowlist.
 
 ## Not exposing anything
 
-If you'd rather not run a tunnel at all, hide the "connect your AI client"
-instructions instead — on a VPN-only instance nobody can tunnel into, they
-only mislead. Set `AGNES_MCP_CONNECTOR_UI_ENABLED=0` (or
+If you'd rather not run a tunnel at all, hide the setup for AI clients that
+connect from their vendor's cloud (Claude, ChatGPT) instead; in-network
+setups stay. Set `AGNES_MCP_CONNECTOR_UI_ENABLED=0` (or
 `mcp.connector_ui_enabled: false` in `instance.yaml`) — see
 [`docs/feature-flags.md`](../../../docs/feature-flags.md).

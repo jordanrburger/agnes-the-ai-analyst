@@ -41166,7 +41166,6 @@ export interface components {
             is_admin: boolean;
             macos_app_connect_url: string | null;
             macos_app_download: boolean;
-            mcp_connector_ui: boolean;
             news_intro_html: string;
             onboarded: boolean;
             overview_html: string;

@@ -137,6 +137,24 @@ async function followRun(Agnes) {
 }
 
 const scenarios = {
+  async certified_prepared_rows_count_as_computed() {
+    const manifest = [200, {...MANIFEST[1], queries: [{name: 'a', refreshed_at: '2026-12-01T05:00:00+00:00'}, {name: 'b'}],
+      prepared: {available: true, consent: true, state: 'active'}}];
+    const certified = {columns: ['mrr'], rows: [[918]], row_count: 1, truncated: false, error: null,
+      refreshed_at: '2026-12-02T06:12:00+00:00', last_attempt_at: '2026-12-02T06:12:00+00:00',
+      as_of: '2026-12-02T06:00:00+00:00', completeness: {complete: true}, state: 'ok', run_date: '2026-12-02',
+      verification: {status: 'verified', expires_at: new Date(clock + 3600000).toISOString()}};
+    routes = {
+      'GET /': [manifest],
+      'GET /p/sh1/prepared': [[200, {prepared_at: '2026-12-02T06:12:00Z', expires_at: new Date(clock + 3600000).toISOString(), snapshots: {a: certified}, refused: {}}]],
+    };
+    const Agnes = load();
+    await settle();
+    const rows = (await Agnes.data('a')).rows;
+    const fresh = Agnes.freshness();
+    return {rows, notComputed: fresh.not_computed, reads: count('GET /a'), shownAt: fresh.refreshed_at};
+  },
+
   async prepared_rows_yield_to_a_query_completed_mid_refresh() {
     const running = {run_id: 'r1', status: 'running', sequence: 0, completed: [], error: null, poll_after_ms: 500};
     const manifest = [200, {...MANIFEST[1], prepared: {available: true, consent: true, state: 'active'}}];
@@ -1427,6 +1445,13 @@ def test_prepared_rows_are_never_served_after_an_audience_refusal():
     assert raced["verified"] == "live"
     assert raced["liveReads"] >= 1
     assert raced["prepared"] is None
+    certified = _run("certified_prepared_rows_count_as_computed")
+    assert certified == {
+        "rows": [[918]],
+        "notComputed": ["b"],
+        "reads": 0,
+        "shownAt": "2026-12-02T06:12:00+00:00",
+    }
 
 
 def test_a_failed_renewal_is_retried_with_backoff_not_a_disconnect():
