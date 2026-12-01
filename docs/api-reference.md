@@ -11722,11 +11722,11 @@ token is read from a hidden prompt.
 
 ### `/api/mcp` — MCP passthrough and per-table query
 
-For bearer authentication, Streamable HTTP (`/api/mcp/http`) accepts an Agnes
-personal access token (PAT) or an MCP OAuth access token issued for the
-connector. A browser session JWT is refused with `401 invalid_token`. The
-response points to the supported credentials, and its `WWW-Authenticate`
-challenge carries the OAuth discovery URL.
+For bearer authentication, Streamable HTTP (`/api/mcp/http`) accepts a
+personal access token (PAT) issued for a person or an MCP OAuth access token
+issued for the connector. Agent PATs and browser session JWTs are refused
+with `401 invalid_token`. The response points to the supported credentials,
+and its `WWW-Authenticate` challenge carries the OAuth discovery URL.
 
 The legacy SSE transport is mounted at `/api/mcp` and connects at
 `/api/mcp/sse`. It also accepts a browser session JWT in the

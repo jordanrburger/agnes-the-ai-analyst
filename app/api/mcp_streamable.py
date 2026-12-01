@@ -56,7 +56,6 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import AnyHttpUrl
 from starlette.applications import Starlette
-from starlette.datastructures import MutableHeaders
 from starlette.requests import Request
 from starlette.responses import Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
@@ -837,9 +836,6 @@ class _McpOAuthChallengeMiddleware:
        configured with the legacy hostname must not be handed a
        ``resource_metadata`` URL for a host it never asked about.
 
-    Any other case (pinned + canonical host, or pinned + an unrecognized
-    host) passes through untouched — the SDK's own pinned-issuer value is
-    already correct there.
     """
 
     def __init__(self, app: ASGIApp):
@@ -856,30 +852,34 @@ class _McpOAuthChallengeMiddleware:
             origin = public_base_url(request=request)
         else:
             origin = alias_public_base_url(request=request)
+        correct_metadata_url = f"{origin}{_MCP_OAUTH_PROTECTED_RESOURCE_PATH}" if origin is not None else None
         add_auth_hint = False
 
         async def send_wrapper(message: Message) -> None:
             nonlocal add_auth_hint
-            if message["type"] == "http.response.start" and message.get("headers"):
-                headers = MutableHeaders(scope=message)
-                challenge = headers.get("www-authenticate")
-                if challenge is not None:
-                    add_auth_hint = message["status"] == 401 and challenge.startswith(_SDK_AUTH_REQUIRED)
-                    if add_auth_hint:
-                        challenge = challenge.replace(
-                            'error_description="Authentication required"',
-                            f'error_description="{_AUTH_REQUIRED_DESCRIPTION}"',
-                            1,
-                        )
-                        headers["content-length"] = str(len(_AUTH_REQUIRED_BODY))
-                    if origin is not None:
-                        challenge = re.sub(
-                            r'resource_metadata="[^"]*"',
-                            f'resource_metadata="{origin}{_MCP_OAUTH_PROTECTED_RESOURCE_PATH}"',
-                            challenge,
-                        )
-                    headers["www-authenticate"] = challenge
+            if message["type"] == "http.response.start":
+                headers = []
+                for name, value in message.get("headers", []):
+                    if name.lower() == b"www-authenticate":
+                        challenge = value.decode("latin-1")
+                        if message["status"] == 401 and challenge.startswith(_SDK_AUTH_REQUIRED):
+                            add_auth_hint = True
+                            challenge = challenge.replace("Authentication required", _AUTH_REQUIRED_DESCRIPTION, 1)
+                        if correct_metadata_url is not None and "resource_metadata=" in challenge:
+                            challenge = re.sub(
+                                r'resource_metadata="[^"]*"',
+                                f'resource_metadata="{correct_metadata_url}"',
+                                challenge,
+                            )
+                        value = challenge.encode("latin-1")
+                    headers.append((name, value))
+                if add_auth_hint:
+                    headers = [(name, value) for name, value in headers if name.lower() != b"content-length"]
+                    headers.append((b"content-length", str(len(_AUTH_REQUIRED_BODY)).encode()))
+                message = {**message, "headers": headers}
             elif message["type"] == "http.response.body" and add_auth_hint:
+                if message.get("more_body", False):
+                    return
                 message = {**message, "body": _AUTH_REQUIRED_BODY}
             await send(message)
 

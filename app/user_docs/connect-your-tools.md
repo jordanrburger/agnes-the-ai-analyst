@@ -127,13 +127,9 @@ account cannot add {{ brand }} there.
 
 ## Tools that can't do the browser sign-in
 
-If a client reports `401 invalid_token` from the connector URL, sign in
-through the client's OAuth flow or configure it with a personal access token.
-The browser session used to sign in is separate from the connector credential.
-
 Some clients or locked-down setups can't finish a browser sign-in. For those,
-open [Connect your editor](/mcp-connect). It gives you a personal token and
-ready-to-paste config for Claude Code, Cursor and VS Code (Copilot):
+open [Connect your editor](/mcp-connect). It gives you a personal access token
+and ready-to-paste config for Claude Code, Cursor and VS Code (Copilot):
 
 - Until you generate a token, the snippets show `<your-token>` where it goes.
 - After you generate one, it is masked in the snippet. The eye button shows it;
@@ -146,6 +142,10 @@ ready-to-paste config for Claude Code, Cursor and VS Code (Copilot):
 
 You can also reach this page from the **Client can't complete the browser
 sign-in?** link under the tool guides on [Use {{ brand }} in your AI tool](/connect).
+
+If a client reports `401 invalid_token` from the connector URL, sign in
+through the client's OAuth flow or configure it with a personal access token.
+The browser session used to sign in is separate from the connector credential.
 
 ## What your assistant can do once connected
 
