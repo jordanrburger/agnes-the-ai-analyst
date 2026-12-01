@@ -32,14 +32,18 @@ def require_finite(number: float, text: str, hint: str) -> float:
     return number
 
 
+class NonFiniteJSONNumber(ValueError):
+    pass
+
+
 def _refuse_constant(name: str) -> float:
-    raise ValueError(f"{name} is not a finite number")
+    raise NonFiniteJSONNumber(f"{name} is not a finite number")
 
 
 def _finite_json_float(text: str) -> float:
     number = float(text)
     if not math.isfinite(number):
-        raise ValueError(f"{text} is not a finite number")
+        raise NonFiniteJSONNumber(f"{text} is not a finite number")
     return number
 
 

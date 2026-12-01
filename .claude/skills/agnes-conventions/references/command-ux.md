@@ -221,9 +221,10 @@ next correct step, not just echo the server error:
 ## Bad input is a usage error, never an internal error
 
 A parameter value the command cannot use is a usage error (exit 2) that names
-the parameter: a declared float while the arguments are parsed, a value whose
-type comes from a server schema after that schema is read and before the
-command's own request. Command-specific refusals keep their documented exit
+the parameter: a declared float while the arguments are parsed, a non-finite
+number in a value whose type comes from a server schema after that schema is
+read and before the command's own request (other malformed schema-typed values
+may still go to the server, which validates them). Command-specific refusals keep their documented exit
 code. `Error: internal CLI error` is reserved for bugs.
 
 - A float parameter (scalar or repeated) is declared with

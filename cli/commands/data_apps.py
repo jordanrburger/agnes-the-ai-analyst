@@ -126,7 +126,7 @@ from typer.core import TyperGroup
 from cli.client import AgnesTransportError, api_delete, api_get, api_patch, api_post, api_put
 from cli.config import get_token
 from cli.error_render import plain_sentence
-from cli.lib.numbers import FiniteFloat, loads_finite_json, require_finite
+from cli.lib.numbers import FiniteFloat, NonFiniteJSONNumber, loads_finite_json, require_finite
 from cli.lib.user_input import not_utf8, read_user_text
 from cli.query_hints import data_app_error_hint, data_app_not_found_hint, data_app_parent_hint
 from src.data_apps import sizes, tables
@@ -3249,6 +3249,8 @@ def _param_value(field: dict | None, raw: str, hint: str) -> object:
                 return require_finite(float(raw), raw, hint)
         if kind in ("array", "object"):
             return loads_finite_json(raw)
+    except NonFiniteJSONNumber as exc:
+        raise typer.BadParameter(str(exc), param_hint=hint) from None
     except ValueError:
         return raw
     return raw
