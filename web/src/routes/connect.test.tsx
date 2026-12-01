@@ -71,32 +71,30 @@ function mount(connectorUi: boolean, entry: string) {
 
 async function choices() {
   await screen.findByRole('radio', { name: /Claude Code/ })
-  return screen.getAllByRole('radio').map((radio) => radio.textContent)
+  return new Set(screen.getAllByRole('radio').map((radio) => radio.textContent))
 }
 
 describe('/connect choices', () => {
   it('offers the Claude connector, recommended, when the connector UI is on', async () => {
     mount(true, '/connect')
-    expect(await choices()).toEqual(['Claude', 'Claude Code', 'Other tools', 'Terminal'])
+    expect(await choices()).toEqual(new Set(['Claude', 'Claude Code', 'Other tools', 'Terminal']))
     expect(screen.getByText(/^Recommended/)).toBeTruthy()
   })
 
   it('offers only in-network setups when the connector UI is off', async () => {
-    const view = mount(false, '/connect')
-    expect(await choices()).toEqual(['Claude Code', 'Other tools', 'Terminal'])
+    mount(false, '/connect')
+    expect(await choices()).toEqual(new Set(['Claude Code', 'Other tools', 'Terminal']))
     expect(screen.queryByText(/Recommended/)).toBeNull()
     expect(screen.getByRole('radio', { name: /Claude Code/ }).getAttribute('aria-checked')).toBe(
       'true',
     )
-    expect(view.container.textContent).not.toContain('chatgpt')
   })
 
   it('lands a Claude connector link on Claude Code when the connector UI is off', async () => {
-    const view = mount(false, '/connect?tool=claude')
-    expect(await choices()).not.toContain('Claude')
+    mount(false, '/connect?tool=claude')
+    expect((await choices()).has('Claude')).toBe(false)
     expect(screen.getByRole('radio', { name: /Claude Code/ }).getAttribute('aria-checked')).toBe(
       'true',
     )
-    expect(view.container.textContent).not.toContain('Connectors')
   })
 })

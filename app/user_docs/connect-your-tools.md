@@ -99,6 +99,10 @@ To see exactly what your account can reach, ask your assistant to list its
 {{ brand }} tools once it is connected. The skills you have are in your
 [Library](/library).
 
+**Claude Desktop Cowork users:** each plugin's page has **Download for Cowork**.
+It gives you a zip file of that plugin, which you can upload as a personal
+plugin in Cowork.
+
 ## Reading BigQuery with your own Google account
 
 If your organization has {{ brand }} read BigQuery with each person's own

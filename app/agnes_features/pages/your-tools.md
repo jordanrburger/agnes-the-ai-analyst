@@ -91,7 +91,7 @@ caption: Once connected, your own assistant answers from Agnes with your permiss
 **Walkthrough: connect Claude Code.** In Agnes, open **Home** →
 **Set up your tools**, pick Claude Code and copy its `claude mcp add` command.
 Run it in a terminal, start a new Claude Code session, run `/mcp`, choose
-Agnes and **Authenticate**. Ask "What tables are available in Agnes?"; a list
+your workspace's short name and **Authenticate**. Ask "What tables are available in Agnes?"; a list
 means it works.
 
 ## Who controls it {#controls}

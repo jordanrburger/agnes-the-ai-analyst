@@ -1,12 +1,3 @@
-"""MCP connector UI switch (#1024, TEAG-3303).
-
-`mcp.connector_ui_enabled` (env `AGNES_MCP_CONNECTOR_UI_ENABLED`, default
-`true`) is turned off on an instance reachable only on a private network. Off,
-it hides only the setups whose client reaches Agnes from its vendor's cloud
-(Claude Desktop, Claude.ai and ChatGPT connectors); every setup that works
-in-network stays. It never touches the MCP protocol itself.
-"""
-
 from __future__ import annotations
 
 import pytest

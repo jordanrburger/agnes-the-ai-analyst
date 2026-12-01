@@ -62,7 +62,10 @@ they name something not listed here, that is fine: go to *Any other MCP
 client* below. If they name Gemini, go to *Gemini, and clients that want a
 Client ID* below.
 
-**Claude Desktop, claude.ai or ChatGPT**: skip Step 2. Give them
+**Claude Desktop, claude.ai or ChatGPT**: these reach this instance from
+their vendor's cloud. First ask whether **/home#connect** lists their tool;
+if it does not, this instance is not reachable from there, so offer Claude
+Code, Cursor or VS Code instead and stop here. Otherwise skip Step 2. Give them
 `<BASE_URL>/api/mcp/http` as the connector URL, or send them to
 **/home#connect**, which shows it and has the steps for their tool.
 `<BASE_URL>` is this instance's public origin, as Step 3 says: if you are
@@ -71,10 +74,7 @@ add it as a custom connector in the client and sign in to Agnes when the
 client asks. No token is involved, so there is nothing to generate and
 nothing to paste. On a Claude Team or Enterprise plan only a workspace admin
 can add a custom connector; if the button is greyed out, that is why, and
-the admin may already have added Agnes for everyone. These three clients
-reach this instance from their vendor's cloud: if **/home#connect** does not list
-their tool, this instance is not reachable from there, so offer Claude Code,
-Cursor or VS Code instead. Then go to Step 4.
+the admin may already have added Agnes for everyone. Then go to Step 4.
 
 ## Step 2 — send them for a token
 
@@ -145,11 +145,12 @@ and do not invent a setting or a config path.
   Cloud, whose form asks for a Client ID and Client Secret): it can connect.
   Whoever manages Gemini Enterprise for their company registers it with Agnes
   once and enters the two values in that form; after that each person signs
-  in with their own Agnes account. Send them to
-  **/documentation/connect-cloud-assistants#gemini-enterprise**, which has the one-off
-  command and every field of the form. Do not retype the command from
-  memory. It reaches this instance from Google's cloud: if that page does
-  not open, this instance is not reachable from there.
+  in with their own Agnes account. It reaches this instance from Google's
+  cloud, so first check that
+  **/documentation/connect-cloud-assistants#gemini-enterprise** opens; if it
+  does not, this instance is not reachable from there: say so and stop.
+  Otherwise send them there: it has the one-off command and every field of
+  the form. Do not retype the command from memory.
 - **Another client that asks for a Client ID and Client Secret**: the same
   one-off registration can work, but only when that client's callback
   address is allowed on this instance, which is an admin setting; see *When
