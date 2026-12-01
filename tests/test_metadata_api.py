@@ -106,6 +106,24 @@ class TestSaveMetadata:
         assert data["status"] == "ok"
         assert data["count"] == 2
 
+    def test_save_metadata_unregistered_table_returns_404(self, seeded_app):
+        c = seeded_app["client"]
+        headers = _auth(seeded_app["admin_token"])
+        table_id = "unregistered_metadata_table"
+        path = f"/api/admin/metadata/{table_id}"
+
+        saved = c.post(
+            path,
+            json={"columns": [{"column_name": "id", "description": "Primary key"}]},
+            headers=headers,
+        )
+        assert saved.status_code == 404
+        assert saved.json() == {"detail": f"Table not found: {table_id}"}
+
+        fetched = c.get(path, headers=headers)
+        assert fetched.status_code == 200
+        assert fetched.json() == {"table_id": table_id, "columns": []}
+
     def test_save_metadata_analyst_gets_403(self, seeded_app):
         c = seeded_app["client"]
         token = seeded_app["analyst_token"]

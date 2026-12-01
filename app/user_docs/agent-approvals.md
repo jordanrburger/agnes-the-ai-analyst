@@ -77,6 +77,10 @@ The owner of an agent can pre-approve single tools in the same section. Those to
 without a card in the agent's unattended runs and in the owner's own chats with the agent. They
 never apply to other people who use a shared agent.
 
+A schedule you set up with the agent in chat pre-approves the tools its runs need when it is
+saved, and its card lists them (see
+[Creating agents from chat](/documentation/creating-agents-from-chat)).
+
 ## Only you can change it
 
 Your choice can be changed only by you: signed in to Agnes, or, where your admin allows it, with

@@ -31,11 +31,7 @@ import {
   matchesAllTerms,
 } from '../../patterns'
 import { formatCount, formatUsd } from '../admin-adoption/sections'
-import {
-  enterpriseBoardSections,
-  enterpriseSections,
-  type EnterpriseState,
-} from './claudeEnterprise'
+import { enterpriseSections, type EnterpriseState } from './claudeEnterprise'
 import { LeaderboardPerson } from './leaderboardPerson'
 
 import {
@@ -1271,7 +1267,6 @@ export function activitySections(summary: ActivitySummary, ctx: ActivityContext)
     ...sections,
     ...enterpriseSections(ctx.enterprise),
     ...board,
-    ...enterpriseBoardSections(ctx.enterprise),
     ...skills,
     {
       id: 'record',

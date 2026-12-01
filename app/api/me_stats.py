@@ -560,36 +560,9 @@ class EnterpriseProduct(BaseModel):
     counted_by_otel: bool
 
 
-class EnterpriseLeader(BaseModel):
-    rank: int
-    display_name: str
-    team_label: str
-    tokens: int
-    requests: int
-    claude_code_tokens: int
-    active_days: int
-    is_me: bool
-
-
-class EnterpriseTeam(BaseModel):
-    name: str
-    display_name: str
-    initials: str
-    seat_users: int
-    tokens: int
-    requests: int
-
-
-class EnterpriseLeaderboard(BaseModel):
-    rows: list[EnterpriseLeader]
-    top_count: int
-    teams: list[EnterpriseTeam]
-
-
 class EnterpriseUsage(EnterpriseScope):
     tokens_outside_claude_code: int | None
     products: list[EnterpriseProduct]
-    leaderboard: EnterpriseLeaderboard | None = None
 
 
 class EnterpriseCount(BaseModel):
@@ -615,13 +588,9 @@ def get_claude_enterprise_activity(
 ) -> dict:
     """Claude Enterprise seat usage and engagement for the Activity center:
     totals by product over the rows the caller's package grant and row policy
-    allow. ``usage.leaderboard`` ranks the seat users those rows hold by tokens
-    outside Claude Code, with team totals, when the leaderboard is on and the
-    rows are not only the caller's own; it is ``null`` otherwise, when no seat
-    has usage outside Claude Code in the period, or when a row policy masks a
-    column the ranking uses. ``usage`` and ``engagement`` are ``null`` when the
-    caller cannot read that table or it has not synced yet. A read that returns
-    either is audited as ``usage.claude_enterprise_view``."""
+    allow. ``usage`` and ``engagement`` are ``null`` when the caller cannot
+    read that table or it has not synced yet. A read that returns either is
+    audited as ``usage.claude_enterprise_view``."""
     from app.services.activity_summary import resolve_period_days
     from app.services.claude_enterprise_activity import read_claude_enterprise_activity
 
@@ -635,11 +604,7 @@ def get_claude_enterprise_activity(
             user_id=str(user["id"]),
             action="usage.claude_enterprise_view",
             resource="claude_enterprise_usage",
-            params={
-                "days": period_days,
-                "tables": found["table_ids"],
-                "leaderboard_rows": len(((found["usage"] or {}).get("leaderboard") or {}).get("rows") or []),
-            },
+            params={"days": period_days, "tables": found["table_ids"]},
             result="success",
         )
     return {"days": period_days, "usage": found["usage"], "engagement": found["engagement"]}
