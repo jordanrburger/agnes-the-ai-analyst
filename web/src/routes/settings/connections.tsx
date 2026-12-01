@@ -21,6 +21,7 @@ import { chatQuestion, ToolPanel, TryInChat } from '../../features/my-connection
 import { failureText } from '../../features/user-memory/format'
 import { settingsNav, SettingsPending } from '../../features/settings/nav'
 import { IndexPage, matchesAllTerms, Note, ViewTabs, useLookNext } from '../../patterns'
+import { brandNames } from '../../brand'
 
 type ConnectionsSearch = {
   connected?: string
@@ -124,7 +125,7 @@ function MyConnectionsRoute() {
   const navigate = Route.useNavigate()
   const client = useMemo(() => myConnectionsApi(api), [api])
   const queryClient = useQueryClient()
-  const brand = bootstrap.instance.brand_short || bootstrap.instance.brand
+  const brand = brandNames(bootstrap.instance).short
   const params = {
     connected: search.connected,
     connect_error: search.connect_error,

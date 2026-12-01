@@ -109,7 +109,7 @@ export function canTypeAnswer(cards: readonly DecisionCard[]): boolean {
 
 export const WAITING_PLACEHOLDER: Record<Exclude<Waiting, null>, string> = {
   question: 'Answer the question above, or type your own answer…',
-  approval: 'Agnes is waiting for your OK above…',
+  approval: 'Waiting for your OK above…',
 }
 
 export const QUESTIONS_PLACEHOLDER = 'Answer the questions above…'

@@ -6016,14 +6016,14 @@ def register_foundation_tools(
         to_email: str = "",
         to_group: str = "",
     ) -> dict:
-        """Put a finding or an action in front of a person, in their Inbox and under Needs you on Home, until you resolve it. Use it for something a person must see or act on, such as a payment that looks like a duplicate invoice, with what you propose. `key` is your own stable id for the thing you flag (for example `bank:2026-10:item-4411`): raising the same key again updates the flag, or reopens it after it was resolved, so raise every open finding on each run without making duplicates. `kind` is `finding` (something wrong) or `action` (something a person should do). Name the accounting `document_number`, the `report` (for example `income_statement`, `balance_sheet`, `cash_flow`) and its `line` when you know them; `link` must be a page in Agnes. It goes to your owner unless you pass `to_email` (a person in a group you are shared with) or `to_group` (such a group, by name). The flag links to this run. Runs without a prompt.
+        """Put a finding or an action in front of a person, in their Inbox and under Needs you on Home, until you resolve it. Use it for something a person must see or act on, such as a payment that looks like a duplicate invoice, with what you propose. `key` is your own stable id for the thing you flag (for example `bank:2026-10:item-4411`): raising the same key again updates the flag, or reopens it after it was resolved, so raise every open finding on each run without making duplicates. `kind` is `finding` (something wrong) or `action` (something a person should do). Name the accounting `document_number`, the `report` (for example `income_statement`, `balance_sheet`, `cash_flow`) and its `line` when you know them; `link` must be a page on this instance. It goes to your owner unless you pass `to_email` (a person in a group you are shared with) or `to_group` (such a group, by name). The flag links to this run. Runs without a prompt.
 
         Args:
             key: Your stable id for what you flag; letters, digits and `._:-`.
             title: What is wrong or what to do, in one line.
             kind: `finding` or `action`.
             body: The detail and what you propose.
-            link: A page in Agnes that shows it, as a path or an Agnes URL.
+            link: A page on this instance that shows it, as a path or a full URL.
             document_number: The accounting document number it concerns.
             report: The report it concerns.
             line: The line of that report.

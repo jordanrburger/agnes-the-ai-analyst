@@ -2779,6 +2779,19 @@ class ChatManager:
 
             record_retrieved(decisions, user_id=owner.get("id"), source=SOURCE_CHAT, thread_id=str(live.chat_id))
 
+    def _attach_brain_sources(self, live: Any, frame: dict, owner: dict | None, recent_messages: list[Any]) -> None:
+        from app.chat.brain_sources import BrainSourceResolver, attach_brain_sources
+
+        def reader() -> Any:
+            person = owner if owner is not None else users_repo().get_by_email(live.user_email)
+            session_row = self._repo.get_session(live.chat_id) if person else None
+            return content_principal(session_row, dict(person)) if person and session_row is not None else None
+
+        resolver = BrainSourceResolver(reader)
+        for earlier in reversed(recent_messages):
+            resolver.note(earlier)
+        attach_brain_sources(frame["sources"], frame.get("content"), frame.get("parts"), resolver, chat_id=live.chat_id)
+
     def _done_completion(self, frame: dict, live: LiveSession | None = None) -> str:
         if getattr(self._runtime_for_session(live).provider, "done_provenance", False) is not True:
             return COMPLETION_UNVERIFIED
@@ -6621,6 +6634,7 @@ class ChatManager:
             # tickets _push_ticket_frame just pushed.
             self._revoke_native_tickets(live.chat_id)
             await self._push_ticket_frame(live)
+            live.last_activity = datetime.now(UTC)
             pump_task = asyncio.create_task(self._pump_subprocess_to_ws(live))
             wait_task = asyncio.create_task(self._wait_for_exit_and_respawn(live, live.session_dir or Path("/tmp")))
             live.tasks = [pump_task, wait_task]
@@ -7113,6 +7127,7 @@ class ChatManager:
         live.state = SessionState.ACTIVE
         live.active_since = _t.monotonic()
         if await self._push_respawned_runner_tickets(live):
+            live.last_activity = datetime.now(UTC)
             await self._broadcast(live, {"type": "ready"})
         # Conversation continuity for the fresh runner now travels as a
         # restored-context transcript uploaded in _spawn_runner (see
@@ -8488,6 +8503,7 @@ class ChatManager:
     ) -> None:
         if declares_records(frame["sources"]):
             self._attach_record_sources(live, frame["sources"])
+        self._attach_brain_sources(live, frame, owner, recent_messages)
         turn_parts = frame.get("parts")
         subject_ref = None
         session_row = None
@@ -15336,7 +15352,7 @@ class ChatManager:
                 to_kill.append((chat_id, "max_session_seconds"))
                 continue
             # Idle TTL: last_activity recency check.
-            if (now - live.last_activity).total_seconds() > idle_cutoff:
+            if not live._resume_lock.locked() and (now - live.last_activity).total_seconds() > idle_cutoff:
                 if self._config.on_detach != "pause":
                     # Same exemption as the pause branch below, extended to
                     # kill mode (#2834 / TEAG-215): idle_ttl_seconds and
@@ -15384,7 +15400,13 @@ class ChatManager:
 
         for chat_id in to_pause:
             live = self._live.get(chat_id)
-            if live is not None:
+            if (
+                live is not None
+                and live.state in (SessionState.ACTIVE, SessionState.IDLE)
+                and not live.turn_in_flight
+                and not live._resume_lock.locked()
+                and (datetime.now(UTC) - live.last_activity).total_seconds() > idle_cutoff
+            ):
                 try:
                     await self._pause_live(live)
                 except Exception:

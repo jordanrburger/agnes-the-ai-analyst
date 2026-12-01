@@ -472,6 +472,21 @@
       "AnswerSources": {
         "additionalProperties": false,
         "properties": {
+          "brain": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/BrainSource"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Brain"
+          },
           "cant_help": {
             "anyOf": [
               {
@@ -1239,6 +1254,61 @@
           "run_id"
         ],
         "title": "BackgroundResultReadyFrame",
+        "type": "object"
+      },
+      "BrainSource": {
+        "additionalProperties": false,
+        "properties": {
+          "changed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Changed At"
+          },
+          "page_id": {
+            "title": "Page Id",
+            "type": "string"
+          },
+          "taught_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Taught By"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Url"
+          }
+        },
+        "required": [
+          "page_id",
+          "title"
+        ],
+        "title": "BrainSource",
         "type": "object"
       },
       "CancelFrame": {

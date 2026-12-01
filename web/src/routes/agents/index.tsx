@@ -136,6 +136,7 @@ import { applyFacets } from '../../patterns/facets'
 import { matchesAllTerms } from '../../patterns/quickFilter'
 import { humanError } from '../../api/errorMessages'
 import { clearWhenChanged } from '../../patterns/listState'
+import { brandNames } from '../../brand'
 import { defaultAgentChatPath } from '../../features/chat-connections/returnParams'
 
 type AgentsSearch = {
@@ -269,7 +270,7 @@ function AgentsRoute() {
   const client = useMemo(() => agentsListApi(api), [api])
   const queryClient = useQueryClient()
   const connectionMarks = bootstrap.switches?.agent_chat_setup === true
-  const brand = bootstrap.instance.brand_short || bootstrap.instance.brand || 'Agnes'
+  const brand = brandNames(bootstrap.instance).short
   const userId = bootstrap.user.id ?? bootstrap.user.email ?? ''
   const landingHeld = useRef(false)
 
