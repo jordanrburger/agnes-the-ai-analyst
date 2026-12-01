@@ -166,6 +166,11 @@ def test_values_are_bound_to_their_labels():
     assert grade_answer("Revenue in 2025 was 1 250 400.", dated, "", judge=j).grade == "wrong"
     assert grade_answer("Revenue in 2026 was 1 250 400 (2025: 1 100 000).", dated, "", judge=j).grade == "right"
     assert grade_answer("Revenue in 2026 was 1 250 400 vs 1 100 000 in 2025.", dated, "", judge=j).grade == "right"
+    grew = "Revenue grew from 1 100 000 in 2025 to 1 250 400 in 2026."
+    assert grade_answer(grew, dated, "", judge=j).grade == "right"
+    march = _checks(values=[ExpectedValue("revenue", Decimal("1000"), "CZK", "2026-03", Decimal("1"))])
+    after = "Revenue was 900 Kč in February 2026 and 1 000 Kč in March 2026."
+    assert grade_answer(after, march, "", judge=j).grade == "right"
 
 
 def test_judge_settles_only_what_the_code_cannot():

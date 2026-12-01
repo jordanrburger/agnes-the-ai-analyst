@@ -73,6 +73,8 @@ _MONTH_PERIOD = re.compile(r"((?:19|20)\d{2})-(0[1-9]|1[0-2])")
 _YEAR_MONTH = re.compile(r"(?<!\d)((?:19|20)\d{2})-(0[1-9]|1[0-2])(?!\d)")
 _MONTH_YEAR = re.compile(r"(?<!\d)(0?[1-9]|1[0-2])/((?:19|20)\d{2})(?!\d)")
 _MONTH_OF = {name: month for month, names in _MONTHS.items() for name in names}
+_POSTFIX = frozenset({"in", "for", "during", "v", "ve", "za", "behem"})
+_POSTFIX_REACH = 40
 _CURRENCY_WORD = re.compile(r"kč|czk|eur|usd|€|\$", re.IGNORECASE)
 _ZERO_WORD = re.compile(r"\b(nula|zero|nulovy|nulova)\b")
 _CLOSERS = "*_)\"'”» \t\n"
@@ -101,6 +103,8 @@ class _Reading:
     amounts: list[Amount]
     labels: list[str | None]
     clauses: list[tuple[int, int]]
+    amount_starts: list[int]
+    amount_ends: list[int]
     periods: dict[int, tuple[list[_PeriodToken], list[int], list[int]]] = field(default_factory=dict)
 
     def period_of(self, amount: Amount) -> _PeriodToken | None:
@@ -110,10 +114,28 @@ class _Reading:
             self.periods[index] = (found, [t.end for t in found], [t.start for t in found])
         tokens, ends, starts = self.periods[index]
         back = bisect.bisect_right(ends, amount.start)
-        if back:
-            return tokens[back - 1]
         ahead = bisect.bisect_left(starts, amount.end)
-        return tokens[ahead] if ahead < len(tokens) else None
+        near = ([tokens[back - 1]] if back else []) + ([tokens[ahead]] if ahead < len(tokens) else [])
+        owned = [t for t in near if self._owner(t, self.clauses[index]) == amount.start]
+        return min(owned, key=lambda t: _gap(amount, t), default=None)
+
+    def _owner(self, token: _PeriodToken, clause: tuple[int, int]) -> int | None:
+        before = bisect.bisect_right(self.amount_ends, token.start)
+        after = bisect.bisect_left(self.amount_starts, token.end)
+        prev = self.amounts[before - 1] if before and self.amounts[before - 1].start >= clause[0] else None
+        nxt = self.amounts[after] if after < len(self.amounts) and self.amounts[after].start < clause[1] else None
+        if prev is not None and token.start - prev.end <= _POSTFIX_REACH:
+            between = _WORD.findall(_CURRENCY_WORD.sub(" ", self.text[prev.end : token.start]))
+            if len(between) == 1 and _fold(between[0]) in _POSTFIX:
+                return prev.start
+        gaps = sorted((_gap(a, token), a.start) for a in (prev, nxt) if a is not None)
+        if not gaps or len(gaps) == 2 and gaps[0][0] == gaps[1][0]:
+            return None
+        return gaps[0][1]
+
+
+def _gap(amount: Amount, token: _PeriodToken) -> int:
+    return token.start - amount.end if token.start >= amount.end else amount.start - token.end
 
 
 def refusal_kind(answer: str) -> RefusalKind:
@@ -205,7 +227,8 @@ def _read(answer: str, checks: Checks) -> _Reading:
     text = unicodedata.normalize("NFC", answer)
     amounts = [a for a in find_amounts(text) if not _is_period(a)]
     clauses = _clauses(text)
-    return _Reading(text, amounts, _bind(text, amounts, clauses, checks), clauses)
+    labels = _bind(text, amounts, clauses, checks)
+    return _Reading(text, amounts, labels, clauses, [a.start for a in amounts], [a.end for a in amounts])
 
 
 def _unit_code(unit: str | None) -> str | None:
