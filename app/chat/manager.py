@@ -2820,8 +2820,11 @@ class ChatManager:
         task.add_done_callback(self._cancel_evidence_tasks.discard)
 
     def _schedule_fast_path(self, live: LiveSession) -> None:
+        from app.auth.scoring_identity import is_scoring_runner
         from app.worker.kinds_brain_fast_path import CHAT, enqueue_fast_path
 
+        if is_scoring_runner(live.user_email):
+            return
         task = asyncio.create_task(asyncio.to_thread(enqueue_fast_path, CHAT, live.chat_id))
         self._fast_path_tasks.add(task)
         task.add_done_callback(self._fast_path_tasks.discard)
@@ -14752,8 +14755,10 @@ class ChatManager:
         if getattr(live, "channel_seat", False):
             live.auto_title_started = True
             return
+        from app.auth.scoring_identity import session_is_scoring
+
         session = self._repo.get_session(live.chat_id)
-        if session is None or session.title:
+        if session is None or session.title or session_is_scoring(session):
             # Either it already has a title (user-supplied at create
             # time, or a previous auto-title already landed and the
             # flag was reset by a respawn) or the session vanished.
