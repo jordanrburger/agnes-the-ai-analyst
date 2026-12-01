@@ -20,7 +20,7 @@ class TrustedScript(NamedTuple):
 TRUSTED_SCRIPTS: dict[str, TrustedScript] = {
     "/_static/agnes-components.js": TrustedScript(
         "artifacts/agnes-components.js",
-        "b434afe37c9e8d787d9bdefb6c97f1029af935f2579b55cbb466faa506e98668",
+        "e1cf642a71a30993c0526205abe540bcee3da6e17cf445c6e0ccd017fdbf334a",
         "Agnes's report components. It defines the custom elements <agnes-kpi>, <agnes-table>, <agnes-chart>, "
         "<agnes-provenance>, <agnes-filter>, <agnes-time-filter> and <agnes-action>. Each element reads the "
         "query named in its query, target-query or options-query attribute through Agnes.data or Agnes.run "

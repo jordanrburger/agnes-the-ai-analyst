@@ -30965,7 +30965,7 @@ export interface components {
             support: boolean;
         };
         ArtifactDataError: {
-            code: "access_policy" | "refresh_failed";
+            code: "access_policy" | "refresh_failed" | "row_cap_exceeded";
             message: string;
             query?: string | null;
         };
@@ -31025,6 +31025,7 @@ export interface components {
                 [key: string]: unknown;
             } | null;
             description?: string | null;
+            error_code?: string | null;
             last_attempt_at?: string | null;
             last_error?: string | null;
             locked?: boolean | null;
@@ -31082,7 +31083,9 @@ export interface components {
         };
         ArtifactDataSnapshot: {
             columns?: unknown[] | null;
+            error_code?: string | null;
             generation?: number | null;
+            hint?: string | null;
             last_error?: string | null;
             refreshed_at?: string | null;
             row_count?: number | null;
@@ -31292,6 +31295,7 @@ export interface components {
             columns?: unknown[] | null;
             computed_at?: string | null;
             error?: string | null;
+            error_code?: string | null;
             expires_at?: string | null;
             filters?: {
                 [key: string]: unknown;

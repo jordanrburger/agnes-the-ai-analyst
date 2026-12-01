@@ -32,7 +32,7 @@ CHECK_MISMATCH = "check_mismatch"
 CHECK_ERROR = "check_error"
 CHECK_OVERDUE = "check_overdue"
 DATA_TOO_OLD = "data_too_old"
-TRUNCATED = "truncated"
+ROW_CAP_EXCEEDED = "row_cap_exceeded"
 INPUT_COLUMN_MISSING = query_inputs.INPUT_COLUMN_MISSING
 FEATURE_DISABLED = "feature_disabled"
 LOCKED_TO_EARLIER_DEFINITION = "locked_to_earlier_definition"
@@ -801,6 +801,8 @@ def evaluate(
     if held is not None:
         unnamed = _without_missing_columns(evidence)
         return shown("unverified" if held.reason == FEATURE_DISABLED else "lapsed", held.reason, unnamed)
+    if row.get("truncated"):
+        return shown("unverified", ROW_CAP_EXCEEDED, None, None)
     if evidence is None or evidence.get("failed"):
         return shown("unverified", provenance.PROVENANCE_UNKNOWN, None, None)
     from app.instance_config import get_metric_governance_enabled
@@ -823,8 +825,6 @@ def evaluate(
         return shown("unverified", provenance.PROVENANCE_UNKNOWN, health=view)
     if evidence.get("unverified"):
         return shown("unverified", str(evidence["unverified"]), health=view)
-    if row.get("truncated"):
-        return shown("unverified", TRUNCATED, health=view)
     expires = evidence.get("expires_at")
     if not expires:
         return shown("unverified", provenance.PROVENANCE_UNKNOWN, health=view)

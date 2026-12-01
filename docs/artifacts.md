@@ -1018,7 +1018,42 @@ current access to every one of those tables and withholds the rows when a
 revision moved; a statement whose tables cannot be resolved caches nothing.
 Carried-forward rows keep the expiry they were first cached with — a failed
 refresh never extends it — and a withheld result, like a failed one, does
-not hold the next refresh back behind the cadence. A `shared` snapshot answers for the authority that
+not hold the next refresh back behind the cadence.
+
+**Row cap: the whole result or an error.** A run asks the query path for one
+row past the query's effective cap. When that row exists, the run fails with
+`row_cap_exceeded` ("query '<name>' returns more than <cap> rows; live data is
+never shown in part") and no row of it reaches anyone; a result of exactly
+the cap succeeds, so a top-N list is `ORDER BY … LIMIT N` with N at most the
+cap. When the query path's own row ceiling (`AGNES_MAX_QUERY_ROWS`) is
+lower than the cap, that ceiling is the cap the error names. When the byte
+budget cut the rows before the cap, the run fails with
+`result_too_large`, naming the byte limit. There is no count query and no
+second run, and no per-query opt-in to partial rows. The rule
+(`src/artifacts/row_cap.py`) covers every run path: shared refresh, viewer
+runs, filtered and parameter runs, certified entries with MCP inputs and
+queries over MCP fetches. Either failure drops the previous rows instead of
+carrying them forward, like an authorization failure; a transient failure
+still carries them. The failed write goes through the same refresh fence as
+a success, so a run that lost the fence writes nothing. A shared row (or a
+viewer entry) that failed over the cap keeps `truncated = true`, no object
+and no result id, with the message in `last_error`; the evidence of a failed
+certified run stays `failed`, and the verification reason is
+`row_cap_exceeded`, never `provenance_unknown`. Anything stored with
+`truncated = true` — a shared snapshot, a viewer entry, a retained viewer
+`result_id`, a filtered or parameter run, a fetch result, including those
+stored before this rule — is never served as rows: the named data endpoints
+answer `422 row_cap_exceeded` with the message and a hint, and every
+aggregate answer (the main-origin listing and the MCP `artifact_data` tool,
+the viewer refresh answer, the reader-host manifest, the shared refresh
+results) carries a per-query error (`error_code: "row_cap_exceeded"`, the
+message in `last_error`, no rows) without failing its sibling queries. A
+result stored before the rule cannot tell its real row count, so its message
+says only that it "exceeded its row limit". The relief is in the instance's
+hands: an admin raises `max_rows_per_query` live (up to 50 000), or the
+author aggregates, adds a reader filter (a date parameter) or builds a
+hosted data App. There is no rollout switch: the rule is a correctness fix.
+A page already open when the rule shipped keeps the rows it received. A `shared` snapshot answers for the authority that
 produced it: it is served only while its backing account and the artifact's
 `data_generation` still match what it was produced under. `data_generation`
 moves only when what PRODUCES the rows changes — the data mode, the backing
@@ -1112,8 +1147,13 @@ announce re-reads every panel. In `shared` mode
 `Agnes.refresh()` waits for the worker job (polling `/data/jobs/{id}` with
 backoff, at most 60 s) before `onData` fires, and resolves with the final
 summary (`status`: `done`, `failed`, `pending` or `not_refreshed`); the reader chrome itself
-(never the author's own script) shows "Data as of …", the last error,
-truncation and a manual Refresh control.
+(never the author's own script) shows "Data as of …", the last error
+(a query over its row cap included) and a manual Refresh control. A query
+over its row cap rejects `Agnes.data(name)` with `error.code =
+"row_cap_exceeded"` and the message as `error.message`; the helper drops that
+query's cached rows and verification, keeps the data token and leaves every
+other query alone, and a filtered or parameter run rejects `Agnes.run` with
+the same code.
 
 **Live data is for signed-in readers only** — `verify_data_token` refuses
 any caller with no resolved instance user (`403 sign_in_required`), which
@@ -1516,7 +1556,7 @@ An entry may also carry `"reader_filters": ["country"]` and
   verified one; one that commits after is caught by the serve-time evaluator.
 - **Serve-time evaluator.** Every snapshot answer carries `verification`:
   `status` is `verified`, `verified_narrowed`, `unverified` (reason `sql_entry`,
-  `scope_unknown`, `provenance_unknown`, `remote_table`, `truncated`, `invalid_time_values`) or `lapsed` (reason
+  `scope_unknown`, `provenance_unknown`, `remote_table`, `row_cap_exceeded`, `invalid_time_values`) or `lapsed` (reason
   `approval_revoked`, `definition_changed`, `data_too_old`, the last measured
   against the approval's `max_age_s` from `data_as_of`). `approval_revoked`
   and `definition_changed` withhold the rows; `data_too_old` does not. The
@@ -1673,7 +1713,7 @@ An entry may also carry `"reader_filters": ["country"]` and
     means that a newer certification exists or the definition or owner moved;
     such an entry shows its rows but is never verified: `unverified`
     `locked_to_earlier_definition`, or the reason of the result itself
-    (missing column, truncated, too old, unknown scope), which takes
+    (missing column, over its row cap, too old, unknown scope), which takes
     precedence. The daily check does not run for a certification that is not
     the newest, so its health is not read. A lock that is not behind is
     verified like any entry. A behind entry is not refreshed on open except
@@ -1715,7 +1755,7 @@ An entry may also carry `"reader_filters": ["country"]` and
     stored cover or preview picture may show older numbers after an unlock, as
     it may for an entry that follows.
 - **Verification.** The entry is `verified` only when, on top of the
-  provenance, freshness, `result_id` and truncation checks above, its daily
+  provenance, freshness, `result_id` and row cap checks above, its daily
   check is healthy (no check yet → `unverified` `check_missing`; mismatch,
   error or overdue → `lapsed` `check_mismatch`, `check_error`,
   `check_overdue`; these show the rows). The execution identity is not
@@ -1725,7 +1765,7 @@ An entry may also carry `"reader_filters": ["country"]` and
   the check's overdue window is used; a table synced less often than daily will
   show it). When no row of a reader's answer had a declared input column, the
   entry is `unverified` `input_column_missing` and its rows stay. The daily
-  check, provenance, truncation and `data_too_old` win over it; it wins over
+  check, provenance, the row cap and `data_too_old` win over it; it wins over
   the scope and the version lock. `missing_columns` (`{input: [columns]}`,
   `null` when none) names them also when another reason wins, never on
   withheld rows. An explicit null is present, and an answer without rows has no
@@ -1868,8 +1908,8 @@ allowlist with no author callbacks.
   pair are mutually exclusive. Status is the relative deviation from the
   target in the bad direction (`direction="higher"` by default): below
   `at-risk` (default `0.05`) is on track, below `off-track` (default `0.10`)
-  is at risk, otherwise off track. No row, several rows, a truncated
-  result, a null or non-numeric value or target, a target that is zero or
+  is at risk, otherwise off track. No row, several rows, a null or
+  non-numeric value or target, a target that is zero or
   negative, or invalid thresholds give *Unknown*, never a green status. It
   shows the delta against the target and no previous-period comparison.
 - **Verification chip.** The KPI and `<agnes-provenance>` read the
@@ -1891,7 +1931,9 @@ allowlist with no author callbacks.
 - **Metric column names.** A `metric` query's aggregate is always the column
   `value` and its time grain the column `period`.
 - **`<agnes-table>`** renders text cells, right-aligns numeric columns,
-  shows the first 200 rows and says when the result is truncated.
+  shows the first 200 rows of a complete result and says how many there are.
+  A query over its row cap shows its error message in the table, chart, KPI
+  or filter instead of any rows.
 - **Filters.** `<agnes-filter for="id,id" dimension=...>` (options from
   `options` or from an `options-query` entry, at most 200 distinct values,
   `multiple` for several; `param=...` drives a SQL reader parameter instead,

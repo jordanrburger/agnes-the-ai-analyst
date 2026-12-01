@@ -119,7 +119,16 @@ from app.artifacts.reader_auth import (
     view_as_refresh_refused,
 )
 from app.file_response import DisconnectAwareFileResponse
-from src.artifacts import covers, engagement, original_dates, previews, recent_opens, usage_telemetry, verified_metrics
+from src.artifacts import (
+    covers,
+    engagement,
+    original_dates,
+    previews,
+    recent_opens,
+    row_cap,
+    usage_telemetry,
+    verified_metrics,
+)
 from src.artifacts.code_review import (
     as_seen_at,
     reader_version,
@@ -6113,6 +6122,9 @@ def data_snapshot(name: str, request: Request, ctx: DataContext = _DATA_READ, li
     snapshot = _served_snapshot(ctx, name, live.snapshot(ctx.artifact, name, viewer=ctx.user))
     if snapshot is None:
         raise _no_snapshot(ctx)
+    refusal = row_cap.refused_snapshot(snapshot)
+    if refusal is not None:
+        raise refusal
     return _data_json(snapshot)
 
 
@@ -6200,8 +6212,11 @@ def _viewer_refresh_answer(request: Request, ctx: DataContext, live: Any, answer
     refused = {}
     for name, snapshot in live.viewer_snapshots(ctx.artifact, viewer=ctx.user).items():
         entry = _served_snapshot(ctx, name, snapshot)
+        capped = row_cap.refused_snapshot(entry)
         if entry is None:
             refused[name] = _refusal(_no_snapshot(ctx))
+        elif capped is not None:
+            refused[name] = _refusal(capped)
         else:
             served[name] = entry
     results = _encoded_object(

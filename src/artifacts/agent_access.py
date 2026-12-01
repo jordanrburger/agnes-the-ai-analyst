@@ -23,6 +23,7 @@ import hashlib
 import secrets
 from typing import Any, Literal
 
+from src.artifacts import row_cap
 from src.artifacts.errors import ArtifactError
 from src.artifacts.export_markdown import SOURCE_CONVERTED, SOURCE_ORIGINAL
 from src.artifacts.selectors import text_of_html
@@ -570,6 +571,9 @@ def read_query(
 
     if snapshot is None:
         raise ArtifactError("no_snapshot", 404, "no snapshot for this query yet")
+    refusal = row_cap.refused_snapshot(snapshot)
+    if refusal is not None:
+        raise refusal
 
     manifest = live.manifest(artifact)
     query = manifest.get(name) if manifest is not None else None

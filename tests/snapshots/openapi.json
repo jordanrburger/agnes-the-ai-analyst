@@ -16972,7 +16972,8 @@
           "code": {
             "enum": [
               "access_policy",
-              "refresh_failed"
+              "refresh_failed",
+              "row_cap_exceeded"
             ],
             "title": "Code",
             "type": "string"
@@ -17339,6 +17340,18 @@
             ],
             "title": "Description"
           },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "row_cap_exceeded when the query returns more rows than its cap; no rows are shown.",
+            "title": "Error Code"
+          },
           "last_attempt_at": {
             "anyOf": [
               {
@@ -17537,6 +17550,7 @@
                 "type": "null"
               }
             ],
+            "description": "Always false: a query over its row cap is an error, never part of its rows.",
             "title": "Truncated"
           }
         },
@@ -17767,6 +17781,18 @@
             ],
             "title": "Columns"
           },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "row_cap_exceeded when this query returns more rows than its cap: no rows, the reason in last_error, sibling queries unaffected.",
+            "title": "Error Code"
+          },
           "generation": {
             "anyOf": [
               {
@@ -17777,6 +17803,18 @@
               }
             ],
             "title": "Generation"
+          },
+          "hint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What to change when error_code is set.",
+            "title": "Hint"
           },
           "last_error": {
             "anyOf": [
@@ -17843,6 +17881,7 @@
                 "type": "null"
               }
             ],
+            "description": "Always false: a query over its row cap is an error, never part of its rows.",
             "title": "Truncated"
           },
           "verification": {
@@ -19543,6 +19582,18 @@
               }
             ],
             "title": "Error"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "On a failed run: row_cap_exceeded when the result would exceed the query's row cap, result_too_large when it reached the byte limit first.",
+            "title": "Error Code"
           },
           "expires_at": {
             "anyOf": [

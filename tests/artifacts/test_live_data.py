@@ -582,7 +582,9 @@ def test_a_result_over_the_byte_cap_is_refused_per_query(svc, repos, live, runne
     runner.default = FakeResult(columns=["n"], rows=[[i] for i in range(500)])
     out = live.refresh_shared(pub, actor_user_id="u1")
     assert "limit" in out["results"]["revenue"]["error"]
-    assert repos["data"].get(pub["id"], "revenue")["last_error"]
+    row = repos["data"].get(pub["id"], "revenue")
+    assert row["last_error"] and row["object_key"] == ""
+    assert row["source_tables"]
 
 
 # -- viewer mode ---------------------------------------------------------
@@ -1295,7 +1297,7 @@ def test_a_failed_viewer_refresh_keeps_the_last_good_rows(svc, repos, live, runn
     cached rows with an empty error result. It now carries them forward,
     labelled with the error and with their own (older) success time."""
     pub = _artifact(svc, repos, mode="viewer", refresh_min_interval_s=3600)
-    runner.results["SELECT 1 AS n FROM orders"] = FakeResult(columns=["amount"], rows=[[20], [30]], truncated=True)
+    runner.results["SELECT 1 AS n FROM orders"] = FakeResult(columns=["amount"], rows=[[20], [30]])
     live.refresh_viewer(pub, viewer=VIEWER)
     _age_viewer_cache(cache, seconds=7000)
     first_success = live.snapshot(pub, "revenue", viewer=VIEWER)["refreshed_at"]
@@ -1306,7 +1308,7 @@ def test_a_failed_viewer_refresh_keeps_the_last_good_rows(svc, repos, live, runn
     assert out["refreshed"] is True
     revenue = out["results"]["revenue"]
     assert revenue["rows"] == [[20], [30]] and revenue["columns"] == ["amount"]
-    assert revenue["row_count"] == 2 and revenue["truncated"] is True
+    assert revenue["row_count"] == 2 and revenue["truncated"] is False
     assert revenue["error"] == "warehouse is down"
     assert revenue["refreshed_at"] == first_success  # stale data is not relabelled fresh
     assert revenue["last_attempt_at"] > first_success
@@ -1613,6 +1615,151 @@ def test_viewer_mode_runs_under_the_viewer_row_whose_groups_resolve_live(svc, re
     live.refresh_viewer(pub, viewer=VIEWER)
     assert {c["user"]["id"] for c in runner.calls} == {"u2"}
     assert {c["user"]["email"] for c in runner.calls} == {"b@example.com"}
+
+
+def test_a_shared_run_over_its_row_cap_fails_with_no_rows_and_drops_the_last_ones(svc, repos, live, runner, limits):
+    pub = _artifact(svc, repos, mode="shared")
+    live.refresh_shared(pub, actor_user_id="u1")
+    tables = repos["data"].get(pub["id"], "revenue")["source_tables"]
+    _age_snapshots(repos, pub["id"], seconds=7200)
+    limits["max_rows_per_query"] = 3
+    runner.results["SELECT 1 AS n FROM orders"] = FakeResult(rows=[[1], [2], [3]], truncated=True)
+
+    out = live.refresh_shared(pub, actor_user_id="u1")
+
+    assert out["results"]["revenue"]["error_code"] == "row_cap_exceeded"
+    assert "more than 3 rows" in out["results"]["revenue"]["error"]
+    row = repos["data"].get(pub["id"], "revenue")
+    assert (row["object_key"], row["result_id"], row["truncated"], row["refreshed_at"]) == ("", None, True, None)
+    assert tables and row["source_tables"] == tables
+    snapshot = live.snapshot(pub, "revenue")
+    assert snapshot["rows"] == [] and snapshot["row_count"] is None and snapshot["truncated"] is False
+    assert snapshot["error_code"] == "row_cap_exceeded" and "more than 3 rows" in snapshot["last_error"]
+    assert live.snapshot(pub, "regions")["rows"] == [[1]]
+    entries = {q["name"]: q for q in live.manifest_for(pub)["queries"]}
+    assert entries["revenue"]["error_code"] == "row_cap_exceeded" and entries["revenue"]["row_count"] is None
+    assert entries["regions"]["last_error"] is None and entries["regions"]["row_count"] == 1
+
+
+def test_a_later_different_failure_after_an_over_cap_run_is_served_as_that_failure(svc, repos, live, runner, limits):
+    pub = _artifact(svc, repos, mode="shared")
+    limits["max_rows_per_query"] = 3
+    runner.results["SELECT 1 AS n FROM orders"] = FakeResult(rows=[[1], [2], [3]], truncated=True)
+    live.refresh_shared(pub, actor_user_id="u1")
+    _age_snapshots(repos, pub["id"], seconds=7200)
+    runner.results["SELECT 1 AS n FROM orders"] = RuntimeError("query timed out")
+
+    out = live.refresh_shared(pub, actor_user_id="u1")
+
+    assert out["results"]["revenue"]["error"] == "query timed out" and "error_code" not in out["results"]["revenue"]
+    row = repos["data"].get(pub["id"], "revenue")
+    assert (row["object_key"], row["truncated"], row["last_error"]) == ("", False, "query timed out")
+    snapshot = live.snapshot(pub, "revenue")
+    assert snapshot["rows"] == [] and snapshot["last_error"] == "query timed out" and "error_code" not in snapshot
+
+
+def test_exactly_the_cap_succeeds_and_a_byte_cut_below_it_names_the_byte_limit(svc, repos, live, runner, limits):
+    limits["max_rows_per_query"] = 3
+    pub = _artifact(svc, repos, mode="shared")
+    runner.results["SELECT 1 AS n FROM orders"] = FakeResult(rows=[[1], [2], [3]])
+    runner.results["SELECT 2 AS n FROM orders"] = FakeResult(rows=[[1], [2]], truncated=True)
+
+    out = live.refresh_shared(pub, actor_user_id="u1")
+
+    assert out["results"]["revenue"] == {"row_count": 3, "truncated": False, "error": None}
+    assert live.snapshot(pub, "revenue")["rows"] == [[1], [2], [3]]
+    cut = out["results"]["regions"]
+    assert "byte" in cut["error"] and "more than" not in cut["error"] and "error_code" not in cut
+    row = repos["data"].get(pub["id"], "regions")
+    assert (row["object_key"], row["truncated"]) == ("", False)
+    assert live.snapshot(pub, "regions")["rows"] == []
+
+
+def test_a_catalog_row_ceiling_below_the_cap_is_reported_as_the_row_cap(svc, repos, live, runner, monkeypatch):
+    monkeypatch.setenv("AGNES_MAX_QUERY_ROWS", "2")
+    pub = _artifact(svc, repos, mode="shared")
+    runner.results["SELECT 1 AS n FROM orders"] = FakeResult(rows=[[1], [2]], truncated=True)
+
+    out = live.refresh_shared(pub, actor_user_id="u1")
+
+    assert out["results"]["revenue"]["error_code"] == "row_cap_exceeded"
+    assert "more than 2 rows" in out["results"]["revenue"]["error"]
+
+
+def test_an_over_cap_refresh_that_lost_the_fence_writes_nothing(svc, repos, live, runner, limits):
+    pub = _artifact(svc, repos, mode="shared")
+    live.refresh_shared(pub, actor_user_id="u1")
+    _age_snapshots(repos, pub["id"], seconds=7200)
+    before = repos["data"].get(pub["id"], "revenue")
+    limits["max_rows_per_query"] = 1
+    runner.results["SELECT 1 AS n FROM orders"] = FakeResult(truncated=True)
+
+    out = live.refresh_shared({**pub, "head_version": (pub["head_version"] or 1) + 5}, actor_user_id="u1")
+
+    assert out.get("superseded") is True
+    after = repos["data"].get(pub["id"], "revenue")
+    assert (after["object_key"], after["truncated"], after["last_error"]) == (before["object_key"], False, None)
+    assert live.snapshot(pub, "revenue")["rows"] == [[1]]
+
+
+def test_a_viewer_run_over_its_cap_drops_the_cached_rows(svc, repos, live, runner, cache, limits):
+    pub = _artifact(svc, repos, mode="viewer")
+    runner.results["SELECT 1 AS n FROM orders"] = FakeResult(rows=[[99]])
+    live.refresh_viewer(pub, viewer=VIEWER)
+    _age_viewer_cache(cache, seconds=7200)
+    limits["max_rows_per_query"] = 1
+    runner.results["SELECT 1 AS n FROM orders"] = FakeResult(rows=[[99]], truncated=True)
+
+    out = live.refresh_viewer(pub, viewer=VIEWER)
+
+    revenue = out["results"]["revenue"]
+    assert revenue["rows"] == [] and revenue["refreshed_at"] is None
+    assert revenue["error_code"] == "row_cap_exceeded" and revenue["truncated"] is False
+    assert out["results"]["regions"]["rows"] == [[1]]
+    assert _cached_rows(cache, "revenue") == []
+    snapshot = live.snapshot(pub, "revenue", viewer=VIEWER)
+    assert snapshot["rows"] == [] and snapshot["error_code"] == "row_cap_exceeded"
+    assert "more than 1 rows" in snapshot["last_error"]
+
+
+def test_a_shared_result_stored_truncated_before_the_rule_is_served_as_the_refusal(svc, repos, live):
+    from src.artifacts import reader_data_status
+
+    pub = _artifact(svc, repos, mode="shared")
+    live.refresh_shared(pub, actor_user_id="u1")
+    with repos["data"].engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "UPDATE artifact_data_snapshots SET truncated = true "
+                "WHERE artifact_id = :pid AND query_name = 'revenue'"
+            ),
+            {"pid": pub["id"]},
+        )
+
+    snapshot = live.snapshot(pub, "revenue")
+    assert snapshot["rows"] == [] and snapshot["row_count"] is None and snapshot["truncated"] is False
+    assert snapshot["error_code"] == "row_cap_exceeded" and "exceeded its row limit" in snapshot["last_error"]
+    assert live.snapshot(pub, "regions")["rows"] == [[1]]
+    status = reader_data_status.summarise(live.manifest_for(pub))
+    assert status["last_error"]["code"] == "row_cap_exceeded" and status["truncated"] is False
+
+
+def test_a_viewer_result_stored_truncated_is_refused_also_by_its_result_id(svc, repos, released, cache):
+    pub = _artifact(svc, repos, mode="viewer")
+    result_id = _viewer_result_id(released, pub)
+    for key, raw in list(cache.values.items()):
+        payload = json.loads(raw)
+        if key.startswith("artdata:") and isinstance(payload, dict) and "results" in payload:
+            payload["results"]["revenue"]["truncated"] = True
+        elif key == f"artvr-r:{result_id}":
+            payload["truncated"] = True
+        cache.values[key] = json.dumps(payload)
+
+    snapshot = released.snapshot(pub, "revenue", viewer=VIEWER)
+    assert snapshot["rows"] == [] and snapshot["error_code"] == "row_cap_exceeded"
+    assert released.snapshot(pub, "regions", viewer=VIEWER)["rows"] == [[1]]
+    found = released.get_viewer_result(pub, result_id, VIEWER)
+    assert found["state"] == "withheld" and "rows" not in found and "row limit" in found["reason"]
 
 
 # -- second review round -------------------------------------------------

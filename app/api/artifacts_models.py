@@ -858,7 +858,7 @@ class ArtifactDataContact(_Out):
 
 class ArtifactDataError(_Out):
     query: str | None = None
-    code: Literal["access_policy", "refresh_failed"]
+    code: Literal["access_policy", "refresh_failed", "row_cap_exceeded"]
     message: str = Field(description="An approved reader-facing sentence; never the error text of the query.")
 
 
@@ -1151,8 +1151,13 @@ class ArtifactDataQuery(_Out):
     refreshed_at: str | None = None
     stale_seconds: int | None = None
     row_count: int | None = None
-    truncated: bool | None = None
+    truncated: bool | None = Field(
+        default=None, description="Always false: a query over its row cap is an error, never part of its rows."
+    )
     last_error: str | None = None
+    error_code: str | None = Field(
+        default=None, description="row_cap_exceeded when the query returns more rows than its cap; no rows are shown."
+    )
     last_attempt_at: str | None = None
     sql: str | None = Field(default=None, description="Editors only.")
     certified_query: str | None = Field(
@@ -1259,11 +1264,19 @@ class ArtifactDataSnapshot(_Out):
     columns: list[Any] | None = None
     rows: list[Any] | None = None
     row_count: int | None = None
-    truncated: bool | None = None
+    truncated: bool | None = Field(
+        default=None, description="Always false: a query over its row cap is an error, never part of its rows."
+    )
     refreshed_at: str | None = None
     stale_seconds: int | None = None
     generation: int | None = None
     last_error: str | None = None
+    error_code: str | None = Field(
+        default=None,
+        description="row_cap_exceeded when this query returns more rows than its cap: no rows, the reason in "
+        "last_error, sibling queries unaffected.",
+    )
+    hint: str | None = Field(default=None, description="What to change when error_code is set.")
     verification: ArtifactVerification | None = None
     verification_detail: ArtifactVerificationDetail | None = Field(
         default=None,
@@ -1478,6 +1491,11 @@ class ArtifactFilteredRun(_Out):
         description="The effective filters and resolved time range, or the resolved parameters (`params`).",
     )
     error: str | None = None
+    error_code: str | None = Field(
+        default=None,
+        description="On a failed run: row_cap_exceeded when the result would exceed the query's row cap, "
+        "result_too_large when it reached the byte limit first.",
+    )
     verification: ArtifactVerification | None = None
     verification_detail: ArtifactVerificationDetail | None = None
     title: str | None = Field(default=None, description="The artifact's title — author-written, untrusted text.")

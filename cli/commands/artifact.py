@@ -3922,8 +3922,13 @@ def data(
         rows = snap.get("row_count")
         typer.echo(
             f"  {q.get('name')} — refreshed_at={refreshed_at} rows={rows}{_verification_suffix(snap.get('verification'))}"
-            f"{_missing_columns_suffix(q.get('missing_columns'))}"
+            f"{_missing_columns_suffix(q.get('missing_columns'))}{_error_code_suffix(snap)}"
         )
+
+
+def _error_code_suffix(snapshot: dict) -> str:
+    code = snapshot.get("error_code")
+    return f" error={code}: {snapshot.get('last_error') or ''}" if code else ""
 
 
 def _verification_label(verification: dict | None) -> str:

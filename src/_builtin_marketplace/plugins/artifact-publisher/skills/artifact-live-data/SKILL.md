@@ -144,15 +144,18 @@ Each query is `{"name", "sql", "description"?, "max_rows"?}`:
   renders.
 - `description` — optional, up to 500 characters, shown to whoever
   maintains it.
-- `max_rows` — optional, at most 50000. Leave it out and the query returns
-  up to the instance's per-query row limit (default 5000), following it when
-  an admin raises it; a value you set is still capped by that limit. Set it
-  only to ask for fewer rows than that, e.g. what the page shows.
+- `max_rows` — optional, at most 50000. Leave it out and the query may
+  return up to the instance's per-query row cap (default 5000), following it
+  when an admin raises it; a value you set is still capped by that limit. A
+  query whose result would have MORE rows than its cap fails with
+  `row_cap_exceeded` and shows nothing, so never use `max_rows` to cut a
+  list: write `ORDER BY … LIMIT N` in the SQL (a result of exactly the cap is
+  fine).
 
 How to send them differs by surface:
 
 - **MCP and REST:** `queries` is the ARRAY:
-  `artifact_create(..., queries=[{"name": "revenue_by_region", "sql": "SELECT region, SUM(amount) AS revenue FROM orders GROUP BY region ORDER BY revenue DESC", "max_rows": 20}])`.
+  `artifact_create(..., queries=[{"name": "revenue_by_region", "sql": "SELECT region, SUM(amount) AS revenue FROM orders GROUP BY region ORDER BY revenue DESC LIMIT 20", "max_rows": 20}])`.
 - **CLI:** a file, `--queries queries.json`, containing either the array or
   `{"schema": 1, "queries": [...]}`.
 
@@ -461,6 +464,12 @@ async function renderDashboard() {
     try {
       result = await Agnes.data(name);
     } catch (err) {
+      // Over its row cap: no rows exist to show, say why.
+      if (err.code === "row_cap_exceeded") {
+        document.querySelector(selector).textContent = err.message;
+        drawn[name] = false;
+        continue;
+      }
       // Network, held viewer data, disconnected: keep the last good panel.
       if (!drawn[name]) document.querySelector(selector).textContent = "Live data could not be loaded.";
       continue;
@@ -478,7 +487,7 @@ async function renderDashboard() {
     const stamp = new Date(result.refreshed_at).toLocaleString();
     note(selector, result.last_error
       ? `Showing data from ${stamp}. Last refresh failed: ${result.last_error}`
-      : result.truncated ? `Showing the first ${result.rows.length} rows only.` : "");
+      : "");
   }
 }
 
@@ -523,33 +532,46 @@ document.addEventListener("DOMContentLoaded", () => {
   chart.update()`) rather than recreating it. Chart and table recipes:
   the `artifact-publisher` skill's `references/visualizations.md`.
 
-### Failures and truncation
+### Failures and the row cap
 
 - **An answer is not a success.** `Agnes.data` can resolve with a
   `last_error`, with no `rows`, or with no `refreshed_at`. Check all three
-  (and `truncated`) before drawing. Never render a missing or withheld
+  before drawing. Never render a missing or withheld
   result as an empty chart; show carried-forward rows as stale, with their
   original `refreshed_at`.
 - `Agnes.data` rejects on a network failure, held viewer data, or a
   disconnected page. Keep the last good panel.
+- **Live data is the whole result or an error, never part of it.** A query
+  whose result would have more rows than its row cap (the instance's
+  per-query limit, 5000 by default, or its own lower `max_rows`) rejects
+  `Agnes.data(name)` with `error.code === "row_cap_exceeded"` and the
+  reason in `error.message` ("query 'orders' returns more than 5000 rows;
+  live data is never shown in part"). Nothing of it is shown, its earlier
+  rows are dropped, and the other queries keep working; `Agnes.run` rejects
+  with the same code for a filtered or parameter run. `result_too_large` is
+  the same failure when the byte limit cut the rows first. Show the message
+  in that panel. To fix the query: aggregate in SQL (`GROUP BY`, `SUM`),
+  add a reader filter (a date parameter), write a top-N list as
+  `ORDER BY … LIMIT N` (exactly N rows is fine), or build a hosted data App
+  when the reader needs every row. An admin can raise the per-query limit up
+  to 50 000. `truncated` is always `false` now; do not branch on it.
 - `Agnes.refresh()` rejects on a network or HTTP failure and otherwise
   resolves with `status`: `done`, `failed` (the previous snapshot stays;
   per-query `last_error` says why), `not_refreshed` (inside the cadence),
   `pending` or `unknown`. For `pending` the helper keeps following the job
   and calls your `onData` function when the new snapshot lands.
-- `truncated: true` means the result hit its row cap; tell the reader or
-  narrow the query.
 - What Agnes shows on its own: the status bar shows held viewer data and a
   disconnected page (with the reload prompt); the reader menu — only when
-  the artifact's `reader_menu` is on — shows the last refresh, errors and
-  truncation. Show errors from your own Refresh control and panels rather
+  the artifact's `reader_menu` is on — shows the last refresh and errors,
+  a query over its row cap included. Show errors from your own Refresh control and panels rather
   than relying on the menu.
 
 ## Verify before handing out the link
 
 - **Shared mode:** `artifact_refresh(id)` (or `agnes artifact data ID
   --refresh`), wait, then `artifact_data(id)` until every query has a
-  snapshot. Check `last_error` and `truncated`; `last_error` is the
+  snapshot. Check `last_error` and `error_code` (`row_cap_exceeded`: the
+  query returns more rows than its cap and shows none); `last_error` is the
   readers' sentence, so run a failing query with `agnes query` to see the
   source's own message. Inside the cadence the
   refresh answers `429 refresh_too_soon` with `next_allowed_at`.

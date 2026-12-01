@@ -351,6 +351,40 @@ const scenarios = {
     return {painted, cached: kept_ && kept_.reason, reads: count('GET /a'), refreshes: count('POST /refresh')};
   },
 
+  async row_cap_refusal() {
+    const message = "query 'a' returns more than 5 rows; live data is never shown in part";
+    const capped = [422, {error: 'row_cap_exceeded', message, hint: 'aggregate in SQL'}];
+    routes = {'GET /': [MANIFEST], 'GET /a': [[200, {columns: ['n'], rows: [[1]], verification: {status: 'kept'}}]],
+      'GET /b': [[200, {columns: ['n'], rows: [[2]]}]]};
+    const Agnes = load();
+    await settle();
+    await Agnes.data('a');
+    await Agnes.data('b');
+    routes['GET /a'] = [capped];
+    const failed = await Agnes.data('a').then(() => null, e => ({code: e.code, message: e.message, status: e.status}));
+    const verification = await Agnes.verification('a').then(v => v, e => e.code);
+    const sibling = (await Agnes.data('b')).rows;
+    routes['POST /refresh'] = [[200, {refreshed: true, generation: 0, omitted: [], snapshots: {b: {columns: ['n'], rows: [[3]]}},
+      refused: {a: {status: 422, body: capped[1]}}}]];
+    await Agnes.refresh();
+    const reads = count('GET /a');
+    const seeded = await Agnes.data('a').then(() => null, e => e.code);
+    const seedReads = count('GET /a') - reads;
+    const bytes = "query 'a' reached the 200 byte result limit before it was complete; live data is never shown in part";
+    routes['POST /a/runs'] = [[200, {status: 'failed', error_code: 'result_too_large', error: bytes}]];
+    const tooLarge = await Agnes.run('a', {}).then(() => null, e => ({code: e.code, message: e.message}));
+    routes = {'GET /': [MANIFEST], 'GET /a': [capped]};
+    const defined = loadComponents();
+    await settle();
+    const kpi = new defined['agnes-kpi']();
+    kpi.setAttribute('query', 'a');
+    kpi.setAttribute('value', 'n');
+    kpi.connectedCallback();
+    await settle();
+    return {failed, verification, sibling, seeded, seedReads, tooLarge, kpi: kpi._results && kpi._results[0].rowCap,
+      disconnected: Agnes.freshness().disconnected, renewals: count('POST /token')};
+  },
+
   async refresh_seeds_rows() {
     routes = {
       'GET /': [MANIFEST],
@@ -749,6 +783,26 @@ def test_parallel_cold_panels_share_one_refresh():
     assert announced["synced"] == {"a": 1, "b": 2}
     assert announced["polled"] == {"a": 2, "b": 3}
     assert announced["changed"] == {"a": 3, "b": 4}
+
+
+def test_a_query_over_its_row_cap_rejects_alone_with_its_message_and_drops_its_cached_numbers():
+    message = "query 'a' returns more than 5 rows; live data is never shown in part"
+    bytes_message = (
+        "query 'a' reached the 200 byte result limit before it was complete; live data is never shown in part"
+    )
+    expected = {
+        "failed": {"code": "row_cap_exceeded", "message": message, "status": 422},
+        "verification": "row_cap_exceeded",
+        "sibling": [[2]],
+        "seeded": "row_cap_exceeded",
+        "seedReads": 0,
+        "tooLarge": {"code": "result_too_large", "message": bytes_message},
+        "kpi": True,
+        "disconnected": False,
+        "renewals": 0,
+    }
+    result = _run("row_cap_refusal")
+    assert result == expected
 
 
 def test_the_token_is_renewed_before_it_expires():
