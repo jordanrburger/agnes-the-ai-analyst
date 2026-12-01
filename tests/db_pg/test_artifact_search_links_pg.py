@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import re
+
 import pytest
 
 from src.artifacts.links import run_index_job
@@ -2301,6 +2303,7 @@ def _toast_bytes(conn) -> int:
     name = conn.execute(
         sa.text("SELECT reltoastrelid::regclass::text FROM pg_class WHERE oid = 'artifact_search_sections'::regclass")
     ).scalar()
+    assert re.fullmatch(r"pg_toast\.pg_toast_\d+", name)
     return conn.execute(sa.text(f"SELECT coalesce(sum(length(chunk_data)), 0) FROM {name}")).scalar()
 
 
@@ -2351,18 +2354,28 @@ def test_section_vectors_are_only_switched_above_the_row_cap_and_wait_for_the_lo
 
     from src.repositories import artifact_search_sections_pg, artifacts_repo
 
+    from src.artifacts import links
+
+    real_enqueue = links.enqueue_index
     sections, _config = _vector_sections(monkeypatch)
+    _switches_on(monkeypatch, "better_search")
+    monkeypatch.setattr(links, "enqueue_index", real_enqueue)
     c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     aid = _create(c, me, "Wide vectors", "Home text.")["id"]
     engine = artifacts_repo().engine
     before = _wide_sections(engine, [aid])
+    queued = "SELECT count(*) FROM jobs WHERE kind = 'artifacts-index' AND idempotency_key LIKE :key"
 
     with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as holder:
         holder.execute(sa.text("SELECT pg_advisory_lock(hashtext('artifact_search_sections:inline'))"))
         try:
             assert sections.ensure_inline_vectors() is False
+            with engine.begin() as conn:
+                conn.execute(sa.text("DELETE FROM jobs WHERE kind = 'artifacts-index'"))
+            links.repair_vector_column()
             with engine.connect() as conn:
                 assert conn.execute(sa.text(_STORAGE_SQL)).scalar() == "e"
+                assert conn.execute(sa.text(queued), {"key": "%artifacts-index-sweep%"}).scalar() == 1
         finally:
             holder.execute(sa.text("SELECT pg_advisory_unlock(hashtext('artifact_search_sections:inline'))"))
 

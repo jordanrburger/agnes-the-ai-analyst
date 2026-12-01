@@ -3396,17 +3396,23 @@ deletes the section rows (they are derived data) and changes the column to `vect
 the same sweep starts filling it again. Until the extension exists the search keeps
 using the in-memory path.
 
-**The vector column is stored in the row.** The column is converted with storage `MAIN`
-(pgvector's default, `EXTERNAL`, keeps every vector in the side table, which costs 4 to 5 extra
-page reads per row: reading 46,000 vectors took 1.0 s against 50 ms for counting them). `MAIN`
-keeps a vector in its row and moves it out of line only when the row would not fit a page, so a
-model with more than about 2,000 dimensions still works, which `PLAIN` would refuse. An instance
-that was converted earlier is switched by `ensure_inline_vectors` in the index job: it sets `MAIN`
-and, while the table has at most 100,000 rows, rewrites the vectors in batches of 200 artifacts.
-One run works for at most 60 seconds and the next index job continues after the last artifact done;
-both the position and the end are kept in the comment of the column. A bigger table is only
-switched, so rows written later are in the row. The rewrite casts through `real[]`, because an
-update that keeps the same value would keep the side-table pointer.
+**The vector column is stored in the row.** pgvector's default storage for the column,
+`EXTERNAL`, keeps every vector in the side table, which costs 4 to 5 extra page reads per row
+(reading 46,000 vectors took 1.0 s against 50 ms for counting them). Storage `MAIN` keeps a
+vector in its row and moves it out of line only when the row would not fit a page, so a model with
+more than about 2,000 dimensions still works, which `PLAIN` would refuse. Migration
+`0719_section_vectors_in_row` sets `MAIN` where the column is already `vector`, and
+`enable_vector` sets it when the column is converted (the conversion resets it). The rewrite of the
+vectors that are already stored is data work and runs in the artifact index job
+(`ensure_inline_vectors`, from `repair_vector_column`): while the table has at most 100,000 rows it
+updates the vectors in batches of at most 200 artifacts and about 3,000 rows, each batch its own
+transaction, under a session advisory lock. A run works for about 60 seconds (a batch gets a
+statement timeout of the time left, at least 30 seconds, and no batch starts when the time left is
+shorter than one and a half times the last one) and queues a continuation 30 seconds later; the
+position and the end are kept in the comment of the column (`inline vectors: after <artifact id>`,
+`inline vectors: done`). A bigger table is only switched, so rows written later are in the row. The
+rewrite casts through `real[]`, because an update that keeps the same value would keep the
+side-table pointer.
 
 **The vector index.** Once the column is `vector`, every sweep makes sure a partial HNSW
 expression index exists for the configured `search.embeddings.dimensions` (up to 2,000):
