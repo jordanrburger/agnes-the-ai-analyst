@@ -236,12 +236,14 @@ flowchart TB
   e_gateway -->|"Starts the computer; runs the session; stdin and frame stream [HTTP]"| e_computersRunner
   e_gateway -->|"Chat sessions, messages, agent runs and usage [SQL]"| e_appState
   e_gateway -->|"Routing leases, replay streams, notification pub/sub [in-process or Redis]"| e_coordination
+  e_gateway -->|"Sends large error JSON and its request ID and receives the annotated bytes…"| e_httpErrorWorker
   e_gateway -->|"Per-user and per-session workspaces [File]"| e_stateDisk
   e_gateway -->|"In-process calls into shared api code: broker policy, artifacts, repositories…"| e_api
   e_worker -->|"Claims jobs; writes catalog, knowledge, facts and audit rows [SQL]"| e_appState
   e_worker -->|"Connectors write the extract.duckdb contract [File]"| e_extracts
   e_worker -->|"Rebuilds master views under the rebuild mutex [DuckDB]"| e_analytics
   e_worker -->|"Singleton leases for some job kinds; publishes notify:{user} [in-process or…"| e_coordination
+  e_worker -->|"Sends large error JSON and its request ID and receives the annotated bytes…"| e_httpErrorWorker
   e_worker -->|"Marketplace clones, packaged knowledge, collected sessions [File]"| e_stateDisk
   e_worker -->|"Starts, polls, stops and removes App job containers; checks the preview…"| e_appsRunner
   e_scheduler -->|"Calls run-* and other endpoints on offset cadences [HTTP + bearer]"| e_api

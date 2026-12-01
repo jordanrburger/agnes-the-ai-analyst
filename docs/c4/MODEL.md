@@ -380,7 +380,7 @@ instance.yaml (the static file plus the admin-writable overlay, re-read when its
 
 *Component · Python, Starlette*
 
-The middleware wrapping every route on every role: request id, audit timing and fallback, security headers, the Origin and Sec-Fetch-Site CSRF gate, view-as read-only refusal, admin-gate-closed tokens, the artifacts body cap, gzip, and the data-app subdomain rewrite to /apps/\<slug>. Agnes-generated HTTP 5xx responses carry the current request ID in the body and header. SCIM and upstream error bodies keep their format, and their request ID is in the header. Streaming success responses stay outside response buffering.
+The middleware wrapping every route on every role: request id, audit timing and fallback, security headers, the Origin and Sec-Fetch-Site CSRF gate, view-as read-only refusal, admin-gate-closed tokens, the artifacts body cap, gzip, and the data-app subdomain rewrite to /apps/\<slug>. The middleware adds the current request ID to Agnes-generated HTTP 5xx bodies and response headers. HEAD carries the ID in its header. SCIM and upstream errors keep their bodies and carry the Agnes ID in the header. Streaming success responses stay outside response buffering.
 
 - Uses:
   - → `apiAccess` Access gates — Refuses every non-read under view-as [in-process]
@@ -2253,6 +2253,7 @@ Live chat and agent sessions: per-conversation executors, the turn pump, streame
   - → `computersRunner` computers-runner — Starts the computer; runs the session; stdin and frame stream [HTTP]
   - → `appState` App state — Chat sessions, messages, agent runs and usage [SQL]
   - → `coordination` Coordination backend — Routing leases, replay streams, notification pub/sub [in-process or Redis]
+  - → `httpErrorWorker` HTTP error JSON worker — Sends large error JSON and its request ID and receives the annotated bytes [stdio]
   - → `stateDisk` Instance data disk — Per-user and per-session workspaces [File]
   - → `api` role: api — In-process calls into shared api code: broker policy, artifacts, repositories [in-process]
   - → `worker` role: worker — Queues agent_response and agent_run jobs [job queue]
@@ -2638,6 +2639,7 @@ Durable jobs with lease and heartbeat: the data path (connectors, orchestrator, 
   - → `extracts` Extracts tree — Connectors write the extract.duckdb contract [File]
   - → `analytics` Analytics plane — Rebuilds master views under the rebuild mutex [DuckDB]
   - → `coordination` Coordination backend — Singleton leases for some job kinds; publishes notify:{user} [in-process or Redis]
+  - → `httpErrorWorker` HTTP error JSON worker — Sends large error JSON and its request ID and receives the annotated bytes [stdio]
   - → `stateDisk` Instance data disk — Marketplace clones, packaged knowledge, collected sessions [File]
   - → `appsRunner` apps-runner — Starts, polls, stops and removes App job containers; checks the preview service and takes queued artifact preview screenshots [HTTP]
 - Used by:
@@ -3730,6 +3732,8 @@ Reusable Python child processes that annotate Agnes-generated JSON server errors
 
 - Used by:
   - ← `api` role: api — Sends large error JSON and its request ID and receives the annotated bytes [stdio]
+  - ← `gateway` role: gateway — Sends large error JSON and its request ID and receives the annotated bytes [stdio]
+  - ← `worker` role: worker — Sends large error JSON and its request ID and receives the annotated bytes [stdio]
   - ← `apiMiddleware` HTTP middleware — Sends error JSON above 1 MiB with the request ID for annotation [stdio]
 
 ### Hosted data app — `dataApp`
