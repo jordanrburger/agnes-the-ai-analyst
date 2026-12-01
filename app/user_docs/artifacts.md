@@ -1388,6 +1388,16 @@ Markdown companion exactly.
 - If the answer was lost, repeat the command with the same idempotency key. You get the first receipt
   instead of a second version.
 
+The same edit can also change the title, summary or keywords, in the same new version, with or without a text
+change. What you leave out keeps the newest version's value, also when `--from-version` names an older page.
+An empty summary or keyword list clears it; a title cannot be empty. Where automatic summaries are on, {{ brand }} may write a new summary for a version whose summary you cleared, and keywords with it if the version has none; keywords you clear while the version keeps its summary stay cleared. Changing the title needs Editor access.
+The receipt names what changed, for example `v14 from v13: 0 text changes, markup unchanged, metadata changed:
+title, keywords; the look was not checked.` Access, data, mode and design are never changed this way.
+
+```bash
+agnes artifact edit <id> --base-version 13 --title "Q4 revenue review" --keywords "revenue, emea"
+```
+
 ### Editing into a working copy
 
 When your administrator has turned on the Agnes panel, `agnes artifact edit <id> --base-version 12 --old "Q3"

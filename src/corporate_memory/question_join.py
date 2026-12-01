@@ -14,7 +14,7 @@ from src.observability.llm_context import llm_context
 from src.repositories import memory_open_questions_repo
 
 JOIN_PURPOSE = "question_join"
-MAX_JOIN_TOKENS = 200
+MAX_JOIN_TOKENS = 1000
 MAX_QUESTION_SHORTLIST = 8
 _DELIMITER = re.compile(r"\b(?:BEGIN|END)\s+DATA\b", re.IGNORECASE)
 
@@ -66,6 +66,7 @@ def same_question(
                 schema_name="memory_question_join",
                 system=JOIN_SYSTEM,
                 timeout_s=timeout_s,
+                disable_thinking=True,
             )
     except PER_CALL_LLM_ERRORS:
         return None

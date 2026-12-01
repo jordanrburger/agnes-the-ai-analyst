@@ -822,6 +822,13 @@ def edit(
         help="version (default) publishes the edit as a new version; working-copy edits your private working "
         "copy and publishes nothing",
     ),
+    title: str | None = typer.Option(None, "--title", help="New title, published in the same version"),
+    summary: str | None = typer.Option(
+        None, "--summary", help="New summary, published in the same version; an empty string clears it"
+    ),
+    keywords: str | None = typer.Option(
+        None, "--keywords", help="Comma-separated keywords, published in the same version; an empty string clears them"
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Change chosen text on an HTML artifact; markup, styles and scripts stay.
@@ -843,6 +850,9 @@ def edit(
     --to working-copy applies the edit to your private working copy, started from the newest version on the
     first edit; readers keep seeing the version they see. Publish it with agnes artifact working-copy publish.
     --base-version is then the version the copy started from.
+
+    --title, --summary and --keywords change the version's metadata in the same new version, with or
+    without a text change; what you leave out keeps the newest version's value.
     """
     import uuid
 
@@ -852,6 +862,11 @@ def edit(
     take = {
         role: number for role, number in (("design", take_design), ("behaviour", take_behaviour)) if number is not None
     }
+    meta: dict[str, Any] = {
+        name: value for name, value in (("title", title), ("summary", summary)) if value is not None
+    }
+    if keywords is not None:
+        meta["keywords"] = [word.strip() for word in keywords.split(",") if word.strip()]
     if ops_file is not None:
         if old or new or span or span_new:
             raise typer.BadParameter("Use --ops-file or --old/--new and --span/--span-new, not both")
@@ -862,10 +877,16 @@ def edit(
         if not isinstance(ops, list):
             raise typer.BadParameter("The operations file is not a JSON list")
     else:
-        if len(old or []) != len(new or []) or len(span or []) != len(span_new or []) or not (old or span or take):
+        if (
+            len(old or []) != len(new or [])
+            or len(span or []) != len(span_new or [])
+            or not (old or span or take or meta)
+        ):
             raise typer.BadParameter("Give each --old a matching --new and each --span a matching --span-new")
         ops = [{"op": "replace_text", "old": before, "new": after} for before, after in zip(old or [], new or [])]
         ops += [{"op": "replace_text", "span": ident, "new": after} for ident, after in zip(span or [], span_new or [])]
+    if meta:
+        ops.append({"op": "set_meta", **meta})
     key = idempotency_key or uuid.uuid4().hex
     if idempotency_key is None:
         typer.echo(f"idempotency key: {key}", err=True)

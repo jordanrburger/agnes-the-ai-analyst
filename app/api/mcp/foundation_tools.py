@@ -20702,7 +20702,7 @@ def register_foundation_tools(
         take: _ArtifactEditTake = None,
         to: Literal["version", "working_copy"] = "version",
     ) -> dict:
-        """Edit the visible text of an existing HTML artifact (report, dashboard) and publish the result as its new version, as an Editor or explicitly granted agent. It cannot change a script or a live-data query on a single HTML page: for a chart, a computed date or a query an Editor reads the page with artifact_read(representation="html") and publishes it with artifact_update. Each item of ops is one object whose op field names the operation, with exactly these fields: replace_text {"op": "replace_text", "old": "EMEA grew 4%", "new": "EMEA grew 6%"} or {"op": "replace_text", "span": "s14_3f2a9c0d1b7e", "new": "Q3 revenue: $4.3M"} (old is the text as a reader sees it, span an id from artifact_outline); on a composed version also set_text {"op": "set_text", "block_id": "b3", "text": "Q3 revenue: $4.3M"}, insert_block {"op": "insert_block", "html": "<p>Next steps</p>", "after": "b3"} (or "before"), delete_block {"op": "delete_block", "block_id": "b5"}, set_block {"op": "set_block", "block_id": "b3", "html": "<p>New lead</p>"}, set_data {"op": "set_data", "dataset": "phases", "json_pointer": "/1/weeks", "value": 5}, put_data {"op": "put_data", "dataset": "phases", "json": [...]} and patch_part {"op": "patch_part", "part": "design", "old": "gap:1rem", "new": "gap:2rem"}. base_version is the newest version; take {"design": N, "behaviour": N} copies those parts from version N. Quote the answer's receipt.summary verbatim; when artifact_render is available, check the look with it (artifact_id, version = published_version) and report its outcome and every error it lists, otherwise say the look was not checked.
+        """Edit the visible text of an existing HTML artifact (report, dashboard) and publish the result as its new version, as an Editor or explicitly granted agent. It cannot change a script or a live-data query on a single HTML page: for a chart, a computed date or a query an Editor reads the page with artifact_read(representation="html") and publishes it with artifact_update. Each item of ops is one object whose op field names the operation, with exactly these fields: replace_text {"op": "replace_text", "old": "EMEA grew 4%", "new": "EMEA grew 6%"} or {"op": "replace_text", "span": "s14_3f2a9c0d1b7e", "new": "Q3 revenue: $4.3M"} (old is the text as a reader sees it, span an id from artifact_outline); on a composed version also set_text {"op": "set_text", "block_id": "b3", "text": "Q3 revenue: $4.3M"}, insert_block {"op": "insert_block", "html": "<p>Next steps</p>", "after": "b3"} (or "before"), delete_block {"op": "delete_block", "block_id": "b5"}, set_block {"op": "set_block", "block_id": "b3", "html": "<p>New lead</p>"}, set_data {"op": "set_data", "dataset": "phases", "json_pointer": "/1/weeks", "value": 5}, put_data {"op": "put_data", "dataset": "phases", "json": [...]} and patch_part {"op": "patch_part", "part": "design", "old": "gap:1rem", "new": "gap:2rem"}; on either kind set_meta {"op": "set_meta", "title": "Q3 revenue review", "summary": "...", "keywords": ["revenue"]} changes the title, summary or keywords in the same new version. base_version is the newest version; take {"design": N, "behaviour": N} copies those parts from version N. Quote the answer's receipt.summary verbatim; when artifact_render is available, check the look with it (artifact_id, version = published_version) and report its outcome and every error it lists, otherwise say the look was not checked.
 
         ops is a list of operations. On a single HTML page the only one is replace_text:
         {"op": "replace_text", "old": TEXT, "new": TEXT}, where old is the text
@@ -20748,6 +20748,15 @@ def register_foundation_tools(
         readers still see the old version. Read the copy's text with
         artifact_outline working_copy=true. The person publishes it; never
         publish on your own initiative.
+
+        {"op": "set_meta", "title"?, "summary"?, "keywords"?} (at most one per
+        edit, single HTML and composed alike, alone or with other operations)
+        sets the published version's title, summary or keywords. A field left
+        out keeps the newest version's value, never from_version's; an empty
+        summary or keywords clears it; an empty title is refused with
+        invalid_edit. It never changes access, data, mode or design, and sending a
+        title needs Editor access. The receipt's metadata_changed lists the
+        fields that changed. It does not apply to to="working_copy".
         """
         resolved = await _artifact_id(artifact_id)
         return await _artifact_call(

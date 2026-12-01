@@ -3,6 +3,8 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from src.artifacts.summaries import MAX_KEYWORD_CHARS, MAX_KEYWORDS, MAX_SUMMARY_CHARS
+
 MAX_OPS = 50
 MAX_TEXT_CHARS = 10_000
 MAX_SPAN_CHARS = 64
@@ -19,9 +21,11 @@ FIELDS: dict[str, tuple[frozenset[str], frozenset[str]]] = {
     "set_data": (frozenset({"dataset", "json_pointer", "value"}), frozenset()),
     "put_data": (frozenset({"dataset", "json"}), frozenset()),
     "patch_part": (frozenset({"part", "old", "new"}), frozenset()),
+    "set_meta": (frozenset(), frozenset({"title", "summary", "keywords"})),
 }
 SUPPORTED_OPS = tuple(FIELDS)
-COMPOSED_ONLY = frozenset(SUPPORTED_OPS) - {"replace_text"}
+META_FIELDS = ("title", "summary", "keywords")
+COMPOSED_ONLY = frozenset(SUPPORTED_OPS) - {"replace_text", "set_meta"}
 EXAMPLES: dict[str, dict[str, Any]] = {
     "replace_text": {"op": "replace_text", "old": "EMEA grew 4%", "new": "EMEA grew 6%"},
     "set_text": {"op": "set_text", "block_id": "b3", "text": "Q3 revenue: $4.3M"},
@@ -31,10 +35,13 @@ EXAMPLES: dict[str, dict[str, Any]] = {
     "set_data": {"op": "set_data", "dataset": "phases", "json_pointer": "/1/weeks", "value": 5},
     "put_data": {"op": "put_data", "dataset": "phases", "json": [{"name": "Pilot", "weeks": 6}]},
     "patch_part": {"op": "patch_part", "part": "design", "old": "gap:1rem", "new": "gap:2rem"},
+    "set_meta": {"op": "set_meta", "title": "Q3 revenue review", "keywords": ["revenue", "emea"]},
 }
 SPAN_EXAMPLE = {"op": "replace_text", "span": "s14_3f2a9c0d1b7e", "new": "Q3 revenue: $4.3M"}
 _END = r"(?![\s\S])"
 _STORABLE = r"^(?:[^\u0000\uD800-\uDFFF]|[\uD800-\uDBFF][\uDC00-\uDFFF])*$"
+_KEYWORD = r"^(?:[^,\u0000\uD800-\uDFFF]|[\uD800-\uDBFF][\uDC00-\uDFFF])*$"
+_NOT_BLANK = r"^(?=[\s\S]*\S)(?:[^\u0000\uD800-\uDFFF]|[\uD800-\uDBFF][\uDC00-\uDFFF])*$"
 _BLOCK_ID = {
     "type": "string",
     "pattern": rf"^[A-Za-z][A-Za-z0-9_-]{{0,{MAX_BLOCK_ID_CHARS - 1}}}{_END}",
@@ -127,6 +134,32 @@ _PROPERTIES: dict[str, dict[str, dict[str, Any]]] = {
             "description": "The text that replaces it",
         },
     },
+    "set_meta": {
+        "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500,
+            "pattern": _NOT_BLANK,
+            "description": "The new title; it cannot be empty",
+        },
+        "summary": {
+            "type": "string",
+            "maxLength": MAX_SUMMARY_CHARS,
+            "pattern": _STORABLE,
+            "description": "The new summary; an empty string clears it",
+        },
+        "keywords": {
+            "anyOf": [
+                {
+                    "type": "array",
+                    "items": {"type": "string", "maxLength": MAX_KEYWORD_CHARS, "pattern": _KEYWORD},
+                    "maxItems": MAX_KEYWORDS,
+                },
+                {"type": "string", "maxLength": 0},
+            ],
+            "description": "The new keywords as a list, each without commas; an empty list or empty string clears them",
+        },
+    },
 }
 _SUMMARIES = {
     "replace_text": "Replace text a reader sees; give exactly one of old or span",
@@ -137,6 +170,7 @@ _SUMMARIES = {
     "set_data": "Composed versions only: set one value inside a dataset",
     "put_data": "Composed versions only: replace or remove a whole dataset",
     "patch_part": "Composed versions only: replace CSS or script text that occurs once",
+    "set_meta": "Set the title, summary or keywords of the published version; a left-out field keeps the newest version's",
 }
 
 
@@ -144,6 +178,8 @@ def accepted(op: str) -> str:
     required, optional = FIELDS[op]
     if op == "replace_text":
         return "replace_text takes op, new and exactly one of old or span"
+    if op == "set_meta":
+        return "set_meta takes op and at least one of title, summary or keywords"
     words = ["op", *sorted(required)]
     text = f"{op} takes {', '.join(words)}"
     if optional:
@@ -183,6 +219,8 @@ def _branch(op: str, required: list[str], example_op: dict[str, Any]) -> dict[st
         "additionalProperties": False,
         "examples": [example_op],
     }
+    if op == "set_meta":
+        branch["minProperties"] = 2
     if op == "insert_block":
         branch["not"] = {
             "required": ["after", "before"],
