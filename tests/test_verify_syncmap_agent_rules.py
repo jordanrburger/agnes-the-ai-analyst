@@ -551,33 +551,21 @@ def test_bound_like_pattern_without_escape_warns_in_shipped_code(source, flagged
     assert [f.severity for f in _like_findings(source)] == ([WARN] if flagged else [])
 
 
-def test_escape_on_the_next_line_counts_only_for_the_predicate_ending_its_line():
-    escaped = 'sql = (\n    "SELECT id FROM t WHERE path LIKE :pattern "\n    "ESCAPE \'\\\\\'"\n)\n'
-    assert _like_findings(escaped, added=[2]) == []
-    unescaped = 'sql = (\n    "SELECT id FROM t WHERE path LIKE :pattern "\n    "ORDER BY id"\n)\n'
-    assert [f.line for f in _like_findings(unescaped, added=[2])] == [2]
-
-
-def test_an_edit_to_the_clause_after_a_predicate_does_not_report_the_predicate():
-    source = 'q = (\n    "WHERE email ILIKE :like"\n    " ORDER BY email"\n)\n'
-    assert _like_findings(source, added=[3]) == []
-
-
-def test_an_edit_to_the_quoted_end_of_a_bound_pattern_is_reported():
-    source = 'q = (\n    "WHERE name LIKE :p || "\n    "\'%\'"\n)\n'
-    assert [f.line for f in _like_findings(source, added=[3])] == [3]
-
-
-def test_a_like_inside_multiline_sql_is_reported_on_its_own_line():
-    source = 'q = """\n    SELECT id\n    FROM t\n    WHERE name ILIKE :q\n"""\n'
-    assert [f.line for f in _like_findings(source, added=[4])] == [4]
+@pytest.mark.parametrize(
+    ("source", "added", "reported"),
+    [
+        ('sql = (\n    "SELECT id FROM t WHERE path LIKE :pattern "\n    "ESCAPE \'\\\\\'"\n)\n', [2], []),
+        ('sql = (\n    "SELECT id FROM t WHERE path LIKE :pattern "\n    "ORDER BY id"\n)\n', [2], [2]),
+        ('q = (\n    "WHERE email ILIKE :like"\n    " ORDER BY email"\n)\n', [3], []),
+        ('q = (\n    "WHERE name LIKE :p || "\n    "\'%\'"\n)\n', [3], [3]),
+        ('q = """\n    SELECT id\n    FROM t\n    WHERE name ILIKE :q\n"""\n', [4], [4]),
+        ('q = """-- header\\n\nWHERE name LIKE :q\n"""\n', [2], [2]),
+    ],
+)
+def test_a_like_finding_lands_on_the_added_line_of_its_own_predicate(source, added, reported):
+    assert [f.line for f in _like_findings(source, added=added)] == reported
 
 
 @pytest.mark.parametrize("path", ["tests/test_foo.py", "connectors/jira/tests/test_foo.py"])
 def test_tests_are_outside_the_like_check(path):
     assert check_like_escape({path: [(1, 'q = " AND title ILIKE :search"')]}, {}) == []
-
-
-def test_a_line_after_an_escaped_newline_in_multiline_sql_is_reported_on_its_own_line():
-    source = 'q = """-- header\\n\nWHERE name LIKE :q\n"""\n'
-    assert [f.line for f in _like_findings(source, added=[2])] == [2]
