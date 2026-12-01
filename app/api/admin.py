@@ -1223,27 +1223,21 @@ def _validate_chat_gateway_provider(prospective: dict, *, only_when_in_use: bool
         )
 
 
-def _validate_chat_gateway(before: dict, prospective: dict) -> None:
-    from app.chat.llm_gateway import (
-        BASE_URL_FIELD,
-        PROVIDER,
-        SET_KEY_COMMAND,
-        base_url_problem,
-        configured_base_url,
-        configured_provider,
-        host_allowed,
-    )
+def _validate_chat_gateway_block(gateway: Any, *, allow_removals: bool = False) -> None:
+    if gateway is None:
+        return
+    from app.chat.llm_gateway import SET_KEY_COMMAND
     from connectors.llm.providers import SECRET_KEYS
 
-    before_llm, after_llm = _chat_llm_block(before), _chat_llm_block(prospective)
-    if before_llm == after_llm:
-        return
-    gateway = after_llm.get("gateway")
-    if gateway is not None and not isinstance(gateway, dict):
+    if not isinstance(gateway, dict):
         raise _ai_routing_refusal(
             "chat_llm_gateway_invalid", "chat.llm.gateway", "chat.llm.gateway maps base_url to the gateway's address"
         )
-    for key in sorted(str(key) for key in (gateway or {}) if key not in ("base_url", "provider")):
+    for key in sorted(
+        str(key)
+        for key, value in gateway.items()
+        if key not in ("base_url", "provider") and not (allow_removals and value is None)
+    ):
         if key in SECRET_KEYS:
             raise _ai_routing_refusal(
                 "chat_llm_gateway_key_in_config",
@@ -1253,6 +1247,22 @@ def _validate_chat_gateway(before: dict, prospective: dict) -> None:
         raise _ai_routing_refusal(
             "chat_llm_gateway_invalid", f"chat.llm.gateway.{key}", "chat.llm.gateway takes base_url and provider only"
         )
+
+
+def _validate_chat_gateway(before: dict, prospective: dict) -> None:
+    from app.chat.llm_gateway import (
+        BASE_URL_FIELD,
+        PROVIDER,
+        base_url_problem,
+        configured_base_url,
+        configured_provider,
+        host_allowed,
+    )
+
+    before_llm, after_llm = _chat_llm_block(before), _chat_llm_block(prospective)
+    if before_llm == after_llm:
+        return
+    _validate_chat_gateway_block(after_llm.get("gateway"))
     uses_gateway = _chat_llm_provider(after_llm) == PROVIDER
     _validate_chat_gateway_provider(prospective, only_when_in_use=False)
     named = configured_provider(after_llm)
@@ -16528,13 +16538,12 @@ def update_server_config(
 
     _validate_setting_value_sizes_in_patch(request.sections)
     _validate_retired_keys_in_patch(request.sections)
-    sections, unknown_removals = _split_config_patch(request.sections)
-    _validate_select_switches_in_patch(sections)
-    _validate_memory_auto_audience_hints_in_patch(sections)
+    _validate_select_switches_in_patch(request.sections)
+    _validate_memory_auto_audience_hints_in_patch(request.sections)
 
     # A `${VAR}` the overlay loader would keep verbatim is refused here, so the
     # editor never stores a reference that silently does nothing.
-    _validate_env_refs_in_patch(sections)
+    _validate_env_refs_in_patch(request.sections)
 
     # Credential-endpoint egress (#2515) — where an admin-editable URL may
     # send a server-held credential, which is a different question from
@@ -16543,11 +16552,13 @@ def update_server_config(
     # this field", not a complaint about the value the admin typed into it —
     # and `_validate_url_not_private` resolves the hostname, work worth
     # skipping for a field this request cannot write anyway.
-    _validate_endpoint_locks_in_patch(sections)
-    _validate_ai_section(sections)
-    _validate_ai_routing(sections)
-    _validate_ai_vertex_model_regions(sections)
+    _validate_endpoint_locks_in_patch(request.sections)
+    _validate_ai_section(request.sections)
+    _validate_ai_routing(request.sections)
+    _validate_ai_vertex_model_regions(request.sections)
+    _validate_chat_gateway_block(_chat_llm_block(request.sections).get("gateway"), allow_removals=True)
 
+    sections, unknown_removals = _split_config_patch(request.sections)
     _validate_server_section(sections)
 
     # SSRF protection — same gate the /configure wizard applies to
