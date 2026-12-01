@@ -294,6 +294,29 @@ def test_access_token_mark_used(config_engine):
     assert row["last_used_ip"] == "10.0.0.1"
     assert row["last_used_at"] is not None
 
+    repo.mark_repeat_use("t1", ip="10.0.0.2")
+    assert repo.get_by_id("t1")["last_used_at"] == row["last_used_at"]
+    repo.mark_repeat_use("t1", ip="10.0.0.1")
+    assert repo.get_by_id("t1")["last_used_at"] > row["last_used_at"]
+
+
+def test_access_token_repeat_use_skips_a_locked_row(config_engine):
+    import sqlalchemy as sa
+
+    from src.db_pg import bounded_statements
+    from src.repositories import access_token_repo
+
+    repo = access_token_repo()
+    repo.create(id="t1", user_id="u1", name="a", token_hash="h", prefix="p1")
+    repo.mark_used("t1", ip="10.0.0.1")
+    previous = repo.get_by_id("t1")["last_used_at"]
+
+    with config_engine.begin() as writer:
+        writer.execute(sa.text("SELECT id FROM personal_access_tokens WHERE id = 't1' FOR NO KEY UPDATE"))
+        with bounded_statements(1000):
+            repo.mark_repeat_use("t1", ip="10.0.0.1")
+        assert repo.get_by_id("t1")["last_used_at"] == previous
+
 
 def test_access_token_create_list_revoke_for_agent(config_engine):
     """PG parity for the agent-scoped access-token methods (c8f8248e): the

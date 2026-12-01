@@ -89,11 +89,49 @@ def test_access_token_repo_mark_used(fresh_db):
         repo.create(id=tid, user_id="u1", name="x",
                     token_hash=hashlib.sha256(b"r").hexdigest(), prefix="rrrrrrrr")
         assert repo.get_by_id(tid)["last_used_at"] is None
-        repo.mark_used(tid)
-        assert repo.get_by_id(tid)["last_used_at"] is not None
+        repo.mark_used(tid, ip="10.0.0.1")
+        used_at = repo.get_by_id(tid)["last_used_at"]
+        assert used_at is not None
+
+        repo.mark_repeat_use(tid, ip="10.0.0.2")
+        assert repo.get_by_id(tid)["last_used_at"] == used_at
+        repo.mark_repeat_use(tid, ip="10.0.0.1")
+        assert repo.get_by_id(tid)["last_used_at"] > used_at
     finally:
         conn.close()
         close_system_db()
+
+
+def test_repeat_pat_use_skips_a_write_already_in_flight():
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    from types import SimpleNamespace
+
+    from app.auth.pat_resolver import _record_repeat_use
+
+    started = Event()
+    release = Event()
+    calls = []
+
+    def mark_repeat_use(token_id, ip):
+        calls.append((token_id, ip))
+        if len(calls) == 1:
+            started.set()
+            assert release.wait(5)
+
+    repo = SimpleNamespace(mark_repeat_use=mark_repeat_use)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        first = pool.submit(_record_repeat_use, repo, "token", "10.0.0.1")
+        try:
+            assert started.wait(5)
+            _record_repeat_use(repo, "token", "10.0.0.1")
+            assert len(calls) == 1
+        finally:
+            release.set()
+        first.result()
+
+    _record_repeat_use(repo, "token", "10.0.0.1")
+    assert len(calls) == 2
 
 
 def test_pat_token_carries_typ_claim(fresh_db):

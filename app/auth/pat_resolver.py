@@ -22,6 +22,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import re
+import threading
 from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Literal, TypeGuard
@@ -36,6 +37,8 @@ if TYPE_CHECKING:
     from app.auth.session_principal import Principal
 
 logger = logging.getLogger(__name__)
+_repeat_use_lock = threading.Lock()
+_repeat_use_in_flight: set[str] = set()
 
 ResolutionReason = Literal[
     "no_token",
@@ -1036,7 +1039,10 @@ def resolve_token_to_user(
             logger.warning("Could not audit PAT use from a new IP", exc_info=_redacted_exception(exc))
 
     try:
-        tokens_repo.mark_used(payload["jti"], ip=current_ip)
+        if already_used and current_ip and current_ip == previous_ip:
+            _record_repeat_use(tokens_repo, payload["jti"], current_ip)
+        else:
+            tokens_repo.mark_used(payload["jti"], ip=current_ip)
     except Exception as exc:
         logger.warning("Could not record PAT use", exc_info=_redacted_exception(exc))
 
@@ -1063,6 +1069,18 @@ def resolve_token_to_user(
         _schedule_group_resync(user)
     _stash_payload(request, payload)
     return user, None
+
+
+def _record_repeat_use(tokens_repo: Any, token_id: str, ip: str) -> None:
+    with _repeat_use_lock:
+        if token_id in _repeat_use_in_flight:
+            return
+        _repeat_use_in_flight.add(token_id)
+    try:
+        tokens_repo.mark_repeat_use(token_id, ip=ip)
+    finally:
+        with _repeat_use_lock:
+            _repeat_use_in_flight.remove(token_id)
 
 
 def _channel_narrowed(session, intersection):
