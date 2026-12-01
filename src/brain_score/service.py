@@ -355,7 +355,7 @@ def _set_row(row: dict) -> dict:
         "needs_attention": {
             "leaks": _leaks(run),
             "open_drifts": int(row["open_drifts"]),
-            "incomplete": bool(run) and not finished,
+            "incomplete": bool(run) and not finished and run["status"] not in ("queued", "running"),
         },
         "last_run_at": run["started_at"] if run else None,
         "last_run_cost_usd": _usd(run["cost_usd"]) if run else None,
