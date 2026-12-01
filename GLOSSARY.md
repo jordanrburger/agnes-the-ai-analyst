@@ -677,7 +677,7 @@ Where an instance keeps the files of every Artifact: an S3-compatible bucket, a 
 _Avoid_: Store (the community marketplace), artifact storage, blob store
 
 **Row cap**:
-The most rows one live-data query of an Artifact may return: the instance's per-query allowance (5,000 unless an admin changed it, at most 50,000), or less when the query names its own `max_rows`. A query whose result would have more rows fails with an error and shows none of them; a result of exactly the cap is complete. Never partial rows: a top-N list is `ORDER BY … LIMIT N`.
+The most rows one live-data query of an Artifact may return: the instance's per-query allowance, or the query's own lower limit. A query whose result would have more rows fails with an error and shows none of them; a result of exactly the cap is complete. Never partial rows: a top list asks the query itself for only its first rows.
 _Avoid_: Truncated result, capped result
 
 **Verified number**:

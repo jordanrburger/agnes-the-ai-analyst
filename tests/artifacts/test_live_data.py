@@ -1640,6 +1640,23 @@ def test_a_shared_run_over_its_row_cap_fails_with_no_rows_and_drops_the_last_one
     assert entries["regions"]["last_error"] is None and entries["regions"]["row_count"] == 1
 
 
+def test_a_later_different_failure_after_an_over_cap_run_is_served_as_that_failure(svc, repos, live, runner, limits):
+    pub = _artifact(svc, repos, mode="shared")
+    limits["max_rows_per_query"] = 3
+    runner.results["SELECT 1 AS n FROM orders"] = FakeResult(rows=[[1], [2], [3]], truncated=True)
+    live.refresh_shared(pub, actor_user_id="u1")
+    _age_snapshots(repos, pub["id"], seconds=7200)
+    runner.results["SELECT 1 AS n FROM orders"] = RuntimeError("query timed out")
+
+    out = live.refresh_shared(pub, actor_user_id="u1")
+
+    assert out["results"]["revenue"]["error"] == "query timed out" and "error_code" not in out["results"]["revenue"]
+    row = repos["data"].get(pub["id"], "revenue")
+    assert (row["object_key"], row["truncated"], row["last_error"]) == ("", False, "query timed out")
+    snapshot = live.snapshot(pub, "revenue")
+    assert snapshot["rows"] == [] and snapshot["last_error"] == "query timed out" and "error_code" not in snapshot
+
+
 def test_exactly_the_cap_succeeds_and_a_byte_cut_below_it_names_the_byte_limit(svc, repos, live, runner, limits):
     limits["max_rows_per_query"] = 3
     pub = _artifact(svc, repos, mode="shared")

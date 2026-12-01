@@ -2248,7 +2248,7 @@ class LiveDataService:
             "row_count": kept.get("row_count") or 0,
             "bytes": kept.get("bytes") or 0,
             "columns": kept.get("columns"),
-            "truncated": bool(kept.get("truncated")),
+            "truncated": bool(kept.get("truncated")) and bool(kept.get("object_key")),
             "last_error": message,
             "succeeded": False,
             "source_bases": kept.get("source_bases"),
