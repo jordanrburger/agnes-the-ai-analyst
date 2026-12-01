@@ -37,28 +37,42 @@ describe('otherTools', () => {
 
 describe('selectionFor', () => {
   it('opens on Claude without a tool', () => {
-    expect(selectionFor(null, AGENTS, true).choice).toBe('claude')
+    expect(selectionFor(null, AGENTS).choice).toBe('claude')
   })
 
   it('maps both Claude surfaces to Claude', () => {
-    expect(selectionFor('claude-ai', AGENTS, true).choice).toBe('claude')
-    expect(selectionFor('claude-desktop', AGENTS, true).choice).toBe('claude')
+    expect(selectionFor('claude-ai', AGENTS).choice).toBe('claude')
+    expect(selectionFor('claude-desktop', AGENTS).choice).toBe('claude')
   })
 
   it('maps claude-code and cli to their own choices', () => {
-    expect(selectionFor('claude-code', AGENTS, true).choice).toBe('claude-code')
-    expect(selectionFor('cli', AGENTS, true).choice).toBe('terminal')
+    expect(selectionFor('claude-code', AGENTS).choice).toBe('claude-code')
+    expect(selectionFor('cli', AGENTS).choice).toBe('terminal')
   })
 
   it('selects another guided tool under Other tools', () => {
-    expect(selectionFor('cursor', AGENTS, true)).toEqual({ choice: 'other', other: 'cursor' })
+    expect(selectionFor('cursor', AGENTS)).toEqual({ choice: 'other', other: 'cursor' })
   })
 
   it('ignores an unknown tool', () => {
-    expect(selectionFor('nope', AGENTS, true).choice).toBe('claude')
+    expect(selectionFor('nope', AGENTS).choice).toBe('claude')
+  })
+})
+
+describe('selectionFor with the connector UI off', () => {
+  const IN_NETWORK = AGENTS.filter(
+    (a) => !['claude-desktop', 'claude-ai', 'chatgpt'].includes(a.id),
+  )
+
+  it('opens on Claude Code for no tool and for every cloud-side connector', () => {
+    for (const tool of [null, 'claude', 'claude-ai', 'claude-desktop', 'chatgpt']) {
+      expect(selectionFor(tool, IN_NETWORK).choice).toBe('claude-code')
+    }
   })
 
-  it('shows only the terminal when the connector UI is off', () => {
-    expect(selectionFor('cursor', AGENTS, false).choice).toBe('terminal')
+  it('keeps the in-network choices', () => {
+    expect(selectionFor('cursor', IN_NETWORK)).toEqual({ choice: 'other', other: 'cursor' })
+    expect(selectionFor('cli', IN_NETWORK).choice).toBe('terminal')
+    expect(selectionFor('claude-code', IN_NETWORK).choice).toBe('claude-code')
   })
 })

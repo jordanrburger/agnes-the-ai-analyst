@@ -328,7 +328,9 @@ user sees there, and when to send them.
   desktop app; **Claude Code**; **Other tools** for Codex, Cursor, VS Code and
   ChatGPT; **Terminal** for the `agnes` CLI and login token), three numbered
   steps per tool, a picture of where to click, example questions and a
-  *Having trouble?* section. `?tool=<id>` preselects a tool (`?tool=cli`
+  *Having trouble?* section. While the `mcp_connector_ui` switch is off,
+  Claude and ChatGPT, which reach the server from their vendor's cloud, are
+  not offered there or on `/home`. `?tool=<id>` preselects a tool (`?tool=cli`
   opens Terminal). With the switch on, the Help menu entry, the Getting
   started step, a new person's first sign-in and old `/home#connect`,
   `/home#cli`, `/home?tool=` and old connector links all lead here.

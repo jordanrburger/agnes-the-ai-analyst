@@ -14192,11 +14192,10 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("mcp", "connector_ui_enabled", True),
             "hint": (
-                "Expose the user-facing MCP connector surface — /me/ai-connector, "
-                "/mcp-connect, and the MCP tab of /home#connect, plus their "
-                "nav/palette entries. On by default. Turn off on a VPN/intranet-only "
-                "instance whose cloud-side MCP clients can never reach the endpoint, "
-                "so users are not shown a setup path that cannot work for them. UI "
+                "Show setup for MCP clients that reach the server from their vendor's "
+                "cloud: the Claude connector (claude.ai, Claude desktop) and ChatGPT. "
+                "On by default. Turn off on a VPN/intranet-only instance, which those "
+                "clients can never reach; in-network setups stay. UI "
                 "only — the MCP protocol endpoints keep serving in-network clients "
                 "regardless."
             ),

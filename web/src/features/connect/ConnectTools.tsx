@@ -15,7 +15,13 @@ import { guideSteps } from '../home/ConnectGuide'
 import { MacosApp } from '../home/MacosApp'
 import { OsProvider } from '../home/parts'
 import { serverKey } from '../home/serverKey'
-import { selectionFor, otherTools, type ToolChoice, type ToolSelection } from './tools'
+import {
+  hasClaudeConnector,
+  selectionFor,
+  otherTools,
+  type ToolChoice,
+  type ToolSelection,
+} from './tools'
 import { TerminalAllowNote, TerminalSetup } from './TerminalSetup'
 import { TerminalTroubleshooting, Troubleshooting } from './Troubleshooting'
 
@@ -45,7 +51,7 @@ export function useMarkSeen(client: HomeApi) {
 export function useToolSelection(data: HomePage | undefined, tool: string | null) {
   const [picked, setPicked] = useState<Partial<ToolSelection>>({})
   const initial = data
-    ? selectionFor(tool, data.agents, data.mcp_connector_ui)
+    ? selectionFor(tool, data.agents)
     : ({ choice: 'claude', other: null } satisfies ToolSelection)
   return {
     choice: picked.choice ?? initial.choice,
@@ -77,6 +83,7 @@ export function ConnectChoice({
   onPick: (choice: ToolChoice) => void
 }) {
   const hasOthers = otherTools(agents).length > 0
+  const hasClaude = hasClaudeConnector(agents)
   return (
     <div className="tw:flex tw:flex-col tw:items-center">
       <Segmented
@@ -85,13 +92,15 @@ export function ConnectChoice({
         value={choice}
         onValueChange={(next: string) => next && onPick(next as ToolChoice)}
       >
-        <Segmented.Item value="claude">
-          <Mark
-            src={logo(agents, ['claude-desktop', 'claude-ai', 'claude-code'])}
-            fallback={<SparklesIcon size={18} />}
-          />
-          Claude
-        </Segmented.Item>
+        {hasClaude ? (
+          <Segmented.Item value="claude">
+            <Mark
+              src={logo(agents, ['claude-desktop', 'claude-ai', 'claude-code'])}
+              fallback={<SparklesIcon size={18} />}
+            />
+            Claude
+          </Segmented.Item>
+        ) : null}
         <Segmented.Item value="claude-code">
           <Mark src={logo(agents, ['claude-code'])} fallback={<TerminalIcon size={18} />} />
           Claude Code
@@ -107,7 +116,9 @@ export function ConnectChoice({
           Terminal
         </Segmented.Item>
       </Segmented>
-      <p className="setup-tools-note">{CHOICE_NOTE[choice]}</p>
+      <p className="setup-tools-note">
+        {choice === 'other' && !hasClaude ? 'Codex, Cursor and VS Code' : CHOICE_NOTE[choice]}
+      </p>
     </div>
   )
 }
@@ -204,7 +215,7 @@ export function ConnectBody({
 
   const guideId = choice === 'claude' || choice === 'claude-code' ? choice : pickedOther?.id
   const steps = guideId
-    ? guideSteps(guideId, brand, url, brandShort).map((step) => ({
+    ? guideSteps(guideId, brand, url, brandShort, hasClaudeConnector(data.agents)).map((step) => ({
         id: step.title,
         title: step.title,
         body: step.body,

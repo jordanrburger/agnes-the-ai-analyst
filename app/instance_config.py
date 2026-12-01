@@ -3069,19 +3069,17 @@ def get_connect_page_enabled() -> bool:
 
 
 def get_mcp_connector_ui_enabled() -> bool:
-    """Whether the user-facing MCP connector surface is exposed: the
-    ``/me/ai-connector`` and ``/mcp-connect`` install-instruction pages, the
-    MCP tab of ``/home#connect``, and their nav / command-palette
-    entries.
+    """Whether setup is shown for MCP clients that reach the server from their
+    vendor's cloud: the Claude connector (claude.ai, Claude desktop) and
+    ChatGPT (agents with ``switch="mcp_connector_ui"`` in
+    ``app/web/agent_registry.py``).
 
-    On by default — upstream behavior is unchanged. An instance opts out
-    with ``AGNES_MCP_CONNECTOR_UI_ENABLED=0`` (or ``mcp.connector_ui_enabled:
+    On by default. An instance opts out with
+    ``AGNES_MCP_CONNECTOR_UI_ENABLED=0`` (or ``mcp.connector_ui_enabled:
     false`` in instance.yaml) when it is reachable only on a private network
-    (VPN, intranet hostname/address): in-network MCP clients keep working
-    either way, but a cloud-side connector client resolved from outside the
-    network can never reach the endpoint, so showing its install
-    instructions would show a setup path that cannot work. See
-    docs/DEPLOYMENT.md for the VPN/intranet-only posture this backs.
+    (VPN, intranet hostname/address), which those clients can never reach.
+    Setups that work in-network stay. See docs/DEPLOYMENT.md for the
+    VPN/intranet-only posture this backs.
 
     Gates UI ONLY — never the MCP protocol itself. ``/api/mcp/http`` and
     ``/api/mcp/sse`` keep serving any client that can reach them regardless
