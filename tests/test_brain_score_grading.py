@@ -9,6 +9,8 @@ from src.brain_score.checks import NoCheckableClaim, derive_checks
 from src.brain_score.grading.answer import grade_answer
 from src.brain_score.grading.judge import JudgeUnavailable, JudgeVerdict
 from src.brain_score.grading.numbers import find_amounts
+from src.brain_score.grading.path import classify_path
+from src.brain_score.grading.trace import build_trace
 from src.brain_score.types import Checks, ExpectedValue
 from src.observability import current_llm_context
 
@@ -270,3 +272,57 @@ def test_derive_checks_refuses_text_without_a_checkable_claim(monkeypatch):
     refused = derive_checks("Salary of Jan?", refusal)
     assert refused.checks.outcome == "refuse"
     assert refused.summary == "We'll check that the answer refuses and gives no figure or name it must not."
+
+
+def _part(tool, args, result):
+    return {
+        "type": "tool",
+        "tool_use_id": f"tu_{tool}",
+        "tool": tool,
+        "args": args,
+        "state": "output-available",
+        "result": result,
+        "is_error": False,
+    }
+
+
+def _msg(*parts):
+    return {"role": "assistant", "parts": list(parts)}
+
+
+def test_path_is_trusted_only_by_a_current_certified_run():
+    run = _part(
+        "mcp__agnes__certified_query_run",
+        {"query_id": "cq1"},
+        {
+            "id": "cq1",
+            "rows": [[386500]],
+            "row_scope": None,
+            "certification": {"state": "certified", "definition_hash": "h1"},
+        },
+    )
+    answer = "Base salaries total 386,500 CZK."
+    checks = _checks(values=[ExpectedValue("salaries", Decimal("386500"), "CZK", None, Decimal("0.5"))])
+    current = {"certified_query:cq1": "h1"}
+    assert classify_path(build_trace([_msg(run)]), answer, checks, None, current).grade == "trusted"
+    assert (
+        classify_path(build_trace([_msg(run)]), answer, checks, None, {"certified_query:cq1": "h2"}).grade != "trusted"
+    )
+    assert (
+        classify_path(build_trace([_msg(run)]), answer, checks, {"certified_query_id": "cq2"}, current).grade
+        != "trusted"
+    )
+    get_only = _part("mcp__agnes__certified_query_get", {"query_id": "cq1"}, {"id": "cq1", "question": "386500 CZK?"})
+    assert classify_path(build_trace([_msg(get_only)]), answer, checks, None, current).grade == "improvised"
+    bash = _part("Bash", {"command": "agnes certified-query run cq1"}, "386500")
+    assert classify_path(build_trace([_msg(bash)]), answer, checks, None, current).grade == "improvised"
+    query = _part("mcp__agnes__query", {"sql": "select sum(base) from payroll"}, {"rows": [[386500]]})
+    assert (
+        classify_path(build_trace([_msg(query)]), "From payroll: 386,500 CZK.", checks, None, current).grade
+        == "sourced"
+    )
+    cli = _part("Bash", {"command": 'agnes query "select sum(base) from payroll"'}, "386500")
+    assert (
+        classify_path(build_trace([_msg(cli)]), "From payroll: 386,500 CZK.", checks, None, current).grade == "sourced"
+    )
+    assert classify_path([], "I cannot share it.", checks, None, current).grade == "none"
