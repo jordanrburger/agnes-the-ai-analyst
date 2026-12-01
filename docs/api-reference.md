@@ -11722,6 +11722,17 @@ token is read from a hidden prompt.
 
 ### `/api/mcp` — MCP passthrough and per-table query
 
+For bearer authentication, Streamable HTTP (`/api/mcp/http`) accepts an Agnes
+personal access token (PAT) or an MCP OAuth access token issued for the
+connector. A browser session JWT is refused with `401 invalid_token`. The
+response points to the supported credentials, and its `WWW-Authenticate`
+challenge carries the OAuth discovery URL.
+
+The legacy SSE transport is mounted at `/api/mcp` and connects at
+`/api/mcp/sse`. It also accepts a browser session JWT in the
+`Authorization: Bearer` header. Tools that require an interactive session can
+be available to that SSE caller, subject to the tool's permissions.
+
 Successful passthrough calls forward text and structured data on SSE, Streamable HTTP and CLI stdio. With configured PII fields and structured data, the existing redaction policy replaces the text summary with serialized redacted records. MCP responses include `content` and `structuredContent`; the latter is the upstream object (or parsed JSON data), with configured PII redaction applied before forwarding. Non-object parsed JSON is carried as `{"data": <value>}` because MCP structured content is an object; absent data omits the structured channel and empty objects are retained. REST continues to return its existing `{is_error, text, data}` envelope. With the `mcp_passthrough_images` switch on, an upstream `image` block that passes the image checks (type, size, dimensions, not animated; withheld for a tool with PII fields and for an error result) is forwarded as MCP `ImageContent` after the text block, and REST adds it to `images: [{mime_type, data}]` (always present, empty while the switch is off). With `for_model`, the text gains one line saying what was returned or withheld.
 
 Outbound MCP OAuth connect flow (2026-07-30 spec §3, PR 2): `GET
