@@ -1711,7 +1711,7 @@ Admin only. `transcript_access`, `audit_log_access` and `full_data_access` are l
 - /api/admin/knowledge-digests
 - /api/admin/knowledge-digests/{digest_id}
 
-### /api/admin/brain-score — Brain Score authoring
+### `/api/admin/brain-score` — Brain Score authoring
 
 - /api/admin/brain-score/summary
 - /api/admin/brain-score/sets
@@ -1756,6 +1756,13 @@ holds it, and nothing is saved.
 - `GET /people?q=` lists at most 20 active people the caller may view as (the
   persona picker); `GET /definitions?q=` lists at most 20 readable approved
   metrics and certified queries (the Should use picker).
+
+CLI: `agnes brain-score sets list|show|create|rename|archive|unarchive|pin`,
+`questions add|edit|remove|reorder` (`--expected`, `--per-person`,
+`--asked-as`, `--should-use`, `--repeats`) and `personas add|remove`. A set is
+named by id or exact title. `sets show` names on stderr each person whose
+answers are hidden from you; a switched-off server prints a readable error and
+exits 1. Text output ends with `source: server`, `--json` labels `origin: server`.
 
 **Content hiding.** Expected answers belong to the persona. For a persona the
 caller may not view as, `expected_text` and `checks_summary` are left out (not

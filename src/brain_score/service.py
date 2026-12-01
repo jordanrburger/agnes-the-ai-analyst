@@ -375,6 +375,10 @@ def get_set(caller: dict, set_id: str) -> dict:
     return _set_out(_set_or_404(brain_score_repo(), set_id))
 
 
+def get_writable_set(caller: dict, set_id: str) -> dict:
+    return _set_out(_writable_set(brain_score_repo(), set_id))
+
+
 def rename_set(caller: dict, set_id: str, title: str) -> dict:
     clean = _line(title, "title", TITLE_MAX)
     repo = brain_score_repo()
@@ -745,13 +749,14 @@ def remove_persona(caller: dict, persona_id: str) -> None:
         repo.remove_persona(persona_id)
 
 
-def find_people(caller: dict, q: str) -> list[dict]:
+def find_people(caller: dict, q: str) -> tuple[list[dict], bool]:
     query = _checked_text(q, "q", QUERY_MAX, multiline=False)
     if not is_user_admin(caller["id"]):
-        return []
+        return [], False
     rows = users_repo().search_people(query, exclude_user_id="", limit=PEOPLE_READ)
     kept = [
         r for r in rows if is_person({"email": r.get("email")}) and viewer_still_permitted(caller["id"], r["user_id"])
     ]
     kept.sort(key=lambda r: ((r.get("name") or r.get("email") or "").casefold(), r.get("email") or ""))
-    return [{"user_id": r["user_id"], "name": r.get("name"), "email": r.get("email")} for r in kept[:PEOPLE_SHOWN]]
+    shown = [{"user_id": r["user_id"], "name": r.get("name"), "email": r.get("email")} for r in kept[:PEOPLE_SHOWN]]
+    return shown, len(kept) > PEOPLE_SHOWN

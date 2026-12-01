@@ -314,7 +314,7 @@ def get_set(set_id: str, admin: dict = Depends(require_admin)):
 def rename_set(set_id: str, body: BrainScoreSetRenameIn, admin: dict = Depends(require_admin)):
     """Rename a set; an archived set refuses with 409 `set_archived`."""
     if body.title is None:
-        return _served(lambda: service.get_set(admin, set_id))
+        return _served(lambda: service.get_writable_set(admin, set_id))
     title = body.title
     return _served(lambda: service.rename_set(admin, set_id, title))
 
@@ -437,8 +437,8 @@ def remove_persona(persona_id: str, admin: dict = Depends(require_admin)):
 @router.get("/people", response_model=BrainScorePeopleListOut)
 def find_people(q: str = Query("", max_length=service.QUERY_MAX), admin: dict = Depends(require_admin)):
     """Active people the caller may view as, matching `q` by name or email (at most 20; the persona picker)."""
-    people = _served(lambda: service.find_people(admin, q), where="query")
-    return {"data": people, "has_more": False, "next_cursor": None}
+    people, has_more = _served(lambda: service.find_people(admin, q), where="query")
+    return {"data": people, "has_more": has_more, "next_cursor": None}
 
 
 @router.get("/definitions", response_model=BrainScoreDefinitionListOut)
