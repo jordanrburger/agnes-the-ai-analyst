@@ -638,7 +638,9 @@ log records the append under the agent's owner with the agent's id. This applies
 to agents that run with their own scope. An agent whose every mode is `all`,
 run by its owner outside action mode, uses its owner's own sign-in instead, so it
 writes, declares and deletes as its owner would; its appends are recorded under
-the owner and its rows carry no submitter.
+the owner and its rows carry no submitter unless the app passes a viewer
+assertion. A run that may not write at all, such as an action-mode run or one
+restricted after reading outside text, cannot append either.
 
 A table cannot be deleted while it is a member of a data package: the delete
 is refused and names the packages you can see. Ask a package manager to remove

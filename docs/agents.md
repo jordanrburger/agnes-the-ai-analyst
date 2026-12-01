@@ -444,7 +444,10 @@ the `/agents` builder as clients, and run one-shot with
   `agent_id` and `via: agent`. This covers sessions that carry an agent-session token; an
   all-`all` agent run by its owner outside action mode gets the owner's own token
   (`app/api/broker.py`) and is authorized as the owner. Over MCP the agent reaches the tool on
-  stdio (`agnes mcp`); the SSE and Streamable HTTP transports refuse agent-session tokens.
+  stdio (`agnes mcp`) and on Streamable HTTP through the broker's registered native ticket
+  (`app/api/sandbox_foundation.py`); a bare agent-session JWT is refused on Streamable HTTP and
+  SSE. The broker's own write limits still apply first: an action-mode run and a run restricted
+  after reading outside text cannot append.
 - **The broker enforces model and budget.** The secret broker holds each agent to its
   pinned model and to `token_budget_monthly` before forwarding to the LLM, refusing an
   exhausted budget with `429 budget_exhausted` (`app/api/broker_agent_policy.py::check_budget`).
