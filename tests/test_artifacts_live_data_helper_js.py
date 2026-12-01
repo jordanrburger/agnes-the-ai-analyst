@@ -2028,7 +2028,8 @@ const scenarios = {
     table.isConnected = true;
     table.connectedCallback();
     await settle();
-    return {lateShows, reattached: picks(table).filter(b => b.attrs['aria-pressed'] === 'true').map(b => b.text)};
+    return {lateShows, reattached: picks(table).filter(b => b.attrs['aria-pressed'] === 'true').map(b => b.text),
+      status: statusOf(table)};
   },
 
   async focus_stays_in_the_source_when_its_result_or_reset_goes_away() {
@@ -2094,6 +2095,42 @@ const scenarios = {
     window.Agnes = Agnes;
     await settle();
     return {ok: true};
+  },
+
+  async two_drills_on_overlapping_numbers_both_stay_off() {
+    entries = {src: {parameters: []}, kq: {parameters: [LIST]}};
+    tables = {src: {columns: ['account'], rows: [['A'], ['B']]}};
+    make('agnes-kpi', {query: 'kq', value: 'value'}, 'k1');
+    make('agnes-kpi', {query: 'kq', value: 'value'}, 'k2');
+    const narrow = make('agnes-table', {query: 'src', drill: 'accounts', 'drill-for': 'k1'}, 't1');
+    const wide = make('agnes-table', {query: 'src', drill: 'accounts', 'drill-for': 'k1,k2'}, 't2');
+    await settle();
+    const enabled = el => picks(el).filter(b => !b.disabled);
+    const before = {narrow: enabled(narrow).length, wide: enabled(wide).length};
+    for (const el of [narrow, wide]) {
+      const button = enabled(el)[0];
+      if (button) { button.fire('click'); await settle(); }
+    }
+    return {before, after: {narrow: enabled(narrow).length, wide: enabled(wide).length},
+      notes: [noteOf(narrow) !== '', noteOf(wide) !== ''], runs: runs.length};
+  },
+
+  async a_parent_click_cannot_clear_a_child_that_lost_its_numbers() {
+    const CAMP = {name: 'campaigns', type: 'string[]', default: [], all: true};
+    entries = {acc: {parameters: []}, camp: {parameters: []}, kq: {parameters: [LIST, CAMP]}};
+    tables = {acc: {columns: ['account'], rows: [['A']]}, camp: {columns: ['campaign'], rows: [['c1']]}};
+    make('agnes-kpi', {query: 'kq', value: 'value'}, 'k1');
+    make('agnes-kpi', {query: 'kq', value: 'value'}, 'k2');
+    const parent = make('agnes-table', {query: 'acc', drill: 'accounts', 'drill-clears': 'campaigns'}, 'p1');
+    const child = make('agnes-table', {query: 'camp', drill: 'campaigns'}, 'c1');
+    await settle();
+    await tap(child, 'c1');
+    make('agnes-filter', {param: 'campaigns', for: 'k1', options: 'c1'});
+    await settle();
+    const from = runs.length;
+    await tap(parent, 'A');
+    return {childOff: noteOf(child) !== '', runs: runs.length - from, refused: statusOf(parent) !== '' && statusOf(parent).indexOf('Filtering') < 0,
+      picked: picks(parent).filter(b => b.attrs['aria-pressed'] === 'true').length};
   },
 
   async a_filter_waits_for_the_report_before_saying_nothing_takes_it() {
@@ -2428,7 +2465,11 @@ def test_two_filters_with_unapplied_ticks_can_each_be_reset():
 
 
 def test_late_and_reattached_controls_show_the_current_choice():
-    assert _filter("late_and_reattached_controls_show_the_current_choice") == {"lateShows": "A", "reattached": ["B"]}
+    assert _filter("late_and_reattached_controls_show_the_current_choice") == {
+        "lateShows": "A",
+        "reattached": ["B"],
+        "status": "",
+    }
 
 
 def test_focus_stays_in_the_source_when_its_result_or_reset_goes_away():
@@ -2450,3 +2491,14 @@ def test_every_bar_is_reachable_from_choose_values():
 
 def test_a_drill_source_connecting_before_the_helper_does_not_throw():
     assert _filter("a_drill_source_connecting_before_the_helper_does_not_throw") == {"ok": True}
+
+
+def test_two_drills_on_partly_overlapping_numbers_both_stay_off():
+    result = _filter("two_drills_on_overlapping_numbers_both_stay_off")
+    assert result["before"] == result["after"] == {"narrow": 0, "wide": 0}
+    assert result["notes"] == [True, True] and result["runs"] == 0
+
+
+def test_a_parent_click_cannot_clear_a_child_that_lost_its_numbers():
+    result = _filter("a_parent_click_cannot_clear_a_child_that_lost_its_numbers")
+    assert result == {"childOff": True, "runs": 0, "refused": True, "picked": 0}

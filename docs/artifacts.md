@@ -1417,10 +1417,17 @@ format (`src/semantic/certified_query.py::normalize_parameters`: name, type,
   when this source's parameter changes; a loop or a name nothing on the
   page sets disables the source), checks it against every affected target
   (type, `allowed`, date `min`/`max` and calendar validity, 100 members,
-  4,096 bytes, backslashes; a filter choice that fails is refused with a
-  message and nothing is written), checks that no control touched by the
-  change, cascades included, covers a partly overlapping set of numbers,
-  and refuses when another multi-select filter whose value would change
+  4,096 bytes, backslashes; a value, from a click or a filter, outside a
+  declaring target's declaration is refused with a message and nothing is
+  written, while a target in an explicit `for` whose query does not
+  declare the parameter is not checked and keeps saying it does not
+  support that filter), checks, for the parameter a click sets and every
+  parameter a `drill-clears` cascade resets, every filter and drill source
+  declared for it on the page, valid or not and however late it joined:
+  any disabled drill or any two of them covering partly overlapping sets of
+  numbers refuses the whole change (two plain filters with partly
+  overlapping `for` and no drill involved keep working as before), and
+  refuses when another multi-select filter whose value would change
   holds unapplied ticks (a filter's own *Reset* always discards its own
   ticks), writes everything, drops every affected component's in-flight
   answer at once, and runs each affected component once after a 250 ms

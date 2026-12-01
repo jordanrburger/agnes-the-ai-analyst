@@ -1368,7 +1368,7 @@
     return isFilterDriver(el) ? reportScope(el) : !attr(el, "drill-for");
   }
 
-  function paramTargets(el) {
+  function paramTargets(el, declared) {
     var name = driverParam(el);
     var found;
     if (driverReport(el)) {
@@ -1380,7 +1380,8 @@
         return target && typeof target.applyParam === "function";
       });
     }
-    return found.filter(function (target, i) { return !drives(target, name) && found.indexOf(target) === i; });
+    var excluded = declared ? declares : drives;
+    return found.filter(function (target, i) { return !excluded(target, name) && found.indexOf(target) === i; });
   }
 
   function specsOf(targets, name) {
@@ -1398,10 +1399,10 @@
     return (!!state.mode && state.mode !== "none") || (Array.isArray(state.queries) && state.queries.length > 0);
   }
 
-  function paramShape(el) {
+  function paramShape(el, targets) {
     var name = driverParam(el);
     var filter = isFilterDriver(el);
-    var specs = specsOf(paramTargets(el), name);
+    var specs = specsOf(targets || paramTargets(el), name);
     if (!specs.length) {
       if (!manifestLoaded()) { return { loading: true }; }
       if (driverReport(el)) { return { error: "No number on this page takes " + name }; }
@@ -1631,7 +1632,15 @@
   }
 
   function channelProblem(origin, steps) {
-    if (!isFilterDriver(origin) && !drillValid(origin)) { return drillConfig(origin).problem || "This click is turned off"; }
+    if (!isFilterDriver(origin) && !drillValid(origin)) { return drillProblem(origin); }
+    var names = [];
+    steps.forEach(function (step, at) {
+      if ((at > 0 || !isFilterDriver(origin)) && names.indexOf(step.name) < 0) { names.push(step.name); }
+    });
+    for (var n = 0; n < names.length; n++) {
+      var problem = declaredProblem(names[n]);
+      if (problem) { return problem; }
+    }
     for (var i = 0; i < steps.length; i++) {
       for (var j = i + 1; j < steps.length; j++) {
         var a = steps[i];
@@ -1644,6 +1653,27 @@
       for (var k = 0; k < drills.length; k++) {
         var cfg = drillConfig(drills[k]);
         if (!cfg.ok && !cfg.loading) { return cfg.problem; }
+      }
+    }
+    return "";
+  }
+
+  function drillProblem(el) {
+    var cfg = drillConfig(el);
+    if (cfg.problem) { return cfg.problem; }
+    return el._drillMissing ? "Column " + el._drillMissing + " is not in this query's result" : "This click is turned off";
+  }
+
+  function declaredProblem(name) {
+    var drivers = declaredDrivers(name);
+    for (var i = 0; i < drivers.length; i++) {
+      if (!isFilterDriver(drivers[i]) && !drillValid(drivers[i])) { return drillProblem(drivers[i]); }
+      for (var j = i + 1; j < drivers.length; j++) {
+        var a = paramTargets(drivers[i], true);
+        var b = paramTargets(drivers[j], true);
+        if (sharesAny(a, b) && !sameMembers(a, b)) {
+          return "Controls for " + name + " on this page cover overlapping sets of numbers, so it cannot be changed here";
+        }
       }
     }
     return "";
@@ -1722,13 +1752,23 @@
     return !!name && name !== "from" && name !== "to" && isDrill(el) && attr(el, "drill") === name && drillValid(el);
   }
 
+  function declares(el, name) {
+    return !!name && name !== "from" && name !== "to" && isDrill(el) && attr(el, "drill") === name
+      && (el.tagName !== "AGNES-CHART" || attr(el, "type") === "bar");
+  }
+
+  function declaredDrivers(name) {
+    return paramFilters.filter(function (filter) {
+      return filter.isConnected && attr(filter, "param") === name && !paramAuthorProblem(filter);
+    }).concat(registry.filter(function (source) { return !!source._shell && declares(source, name); }));
+  }
+
   function drillValid(el) {
     if (validity.has(el)) { return validity.get(el); }
     if (!validity.size) {
       var turn = validity;
       Promise.resolve().then(function () { if (validity === turn) { validity = new Map(); } });
     }
-    validity.set(el, true);
     var cfg = drillConfig(el);
     var valid = (!!cfg.ok || !!cfg.loading) && !el._drillMissing;
     validity.set(el, valid);
@@ -1796,11 +1836,11 @@
   }
 
   function scopeClash(el, name, targets) {
-    var drivers = paramDrivers(name);
+    var drivers = declaredDrivers(name);
     for (var i = 0; i < drivers.length; i++) {
       var other = drivers[i];
       if (other === el) { continue; }
-      var theirs = paramTargets(other);
+      var theirs = paramTargets(other, true);
       if (sharesAny(theirs, targets) && !sameMembers(theirs, targets)) {
         var who = isFilterDriver(other) ? "The " + driverLabel(other) + " filter" : "Another chart or table";
         return who + " sets " + name + " on a different set of numbers; give both the same numbers or none in common";
@@ -1814,10 +1854,10 @@
     if (!name) { return { problem: "Name the query parameter in drill" }; }
     if (name === "from" || name === "to") { return { problem: "from and to are set by <agnes-time-filter>, not drill" }; }
     if (el.tagName === "AGNES-CHART" && attr(el, "type") !== "bar") { return { problem: "Click to filter works on bar charts only" }; }
-    var shape = paramShape(el);
+    var targets = paramTargets(el, true);
+    var shape = paramShape(el, targets);
     if (shape.loading) { return { loading: true }; }
     if (shape.error) { return { problem: shape.error }; }
-    var targets = paramTargets(el);
     var problem = scopeClash(el, name, targets) || clearsProblem(el);
     if (problem) { return { problem: problem }; }
     return { ok: true, name: name, shape: shape, targets: targets, specs: specsOf(targets, name) };
@@ -1853,6 +1893,7 @@
 
   function adoptDrill(el, cfg) {
     el._drill.adopted = true;
+    el._shell.status.textContent = "";
     var state = channelState(el, cfg.name, driverReport(el));
     if (state) {
       el._drill.has = state.has;
