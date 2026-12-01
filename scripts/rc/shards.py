@@ -48,7 +48,16 @@ class Shard:
 def load_shards(path: Path = DEFAULT_SHARDS) -> list[Shard]:
     try:
         raw = yaml.safe_load(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError, LookupError, ArithmeticError, AttributeError, TypeError, yaml.YAMLError) as exc:
+    except (
+        OSError,
+        ValueError,
+        LookupError,
+        ArithmeticError,
+        AttributeError,
+        TypeError,
+        RecursionError,
+        yaml.YAMLError,
+    ) as exc:
         raise ShardError(f"cannot read {path}: {type(exc).__name__}") from exc
     rows = raw.get("shards") if isinstance(raw, dict) else None
     if not isinstance(rows, list) or not rows:
