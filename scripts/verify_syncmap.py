@@ -1417,12 +1417,12 @@ def _sql_like_spans(text: str) -> list[tuple[int, int]]:
             if match.group().isupper() or positional_context
             else _SQL_LEADING_POSITIONAL_RE.search(operand)
         )
-        operand_end = match.end() + len(operand)
+        operand_end = match.end() + len(operand.rstrip())
         escaped = _SQL_ESCAPE_RE.search(operand) and not any(
             match.end() <= start < operand_end for start in empty_escapes
         )
         if bound and not escaped:
-            spans.append((match.start(), match.end() + len(operand)))
+            spans.append((match.start(), operand_end))
     return spans
 
 

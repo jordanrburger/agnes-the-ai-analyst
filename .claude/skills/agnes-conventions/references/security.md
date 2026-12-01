@@ -328,7 +328,8 @@ clause.
 
 Check: `scripts/verify_syncmap.py` (`check_like_escape`) warns once, at the
 first added line, for each offending predicate or call; findings on one line
-are merged. It reads SQL only from Python string expressions (decoded, with
+are merged. It reads SQL only from Python string expressions (single-line
+literals decoded, multiline and f-string bodies read as written, with
 adjacent literals joined as Python joins them), masks quoted SQL text, quoted
 identifiers and SQL comments, and checks each `LIKE`/`ILIKE` predicate up to
 the next `AND`/`OR`/`LIKE`/clause keyword, top-level comma or closing
