@@ -880,6 +880,15 @@ class ChatRepository:
         ).fetchall()
         return [_row_to_session(r) for r in rows]
 
+    def list_agent_computer_sessions(self, agent_id: str) -> list[ChatSession]:
+        if self._sessions_pg is not None:
+            return self._sessions_pg.list_agent_computer_sessions(agent_id)
+        rows = self._conn.execute(
+            _SESSION_SELECT + " WHERE s.agent_id = ? AND s.sandbox_id LIKE 'computer:%'" + _SESSION_GROUP,
+            [agent_id],
+        ).fetchall()
+        return [_row_to_session(r) for r in rows]
+
     def list_recently_active(self, *, limit: int = 200) -> list[ChatSession]:
         """Sessions with at least one message, most-recently-active first,
         capped at *limit*. Cross-user (no owner filter) — same shape as

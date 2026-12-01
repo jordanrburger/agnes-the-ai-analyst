@@ -3,11 +3,15 @@ from types import SimpleNamespace
 
 import pytest
 
-migration = importlib.import_module("migrations.versions.0657_claims_file_corpus_index")
+MIGRATIONS = [
+    importlib.import_module("migrations.versions.0657_claims_file_corpus_index"),
+    importlib.import_module("migrations.versions.0702_chunks_missing_embed_index"),
+]
 
 
+@pytest.mark.parametrize("migration", MIGRATIONS, ids=lambda m: m.INDEX_NAME)
 @pytest.mark.parametrize("large", [False, True])
-def test_the_index_is_built_at_startup_only_on_a_small_claims_table(monkeypatch, caplog, large):
+def test_the_index_is_built_at_startup_only_on_a_small_table(monkeypatch, caplog, large, migration):
     built: list[str] = []
     bind = SimpleNamespace(execute=lambda *_a, **_k: SimpleNamespace(scalar=lambda: large))
     monkeypatch.setattr(

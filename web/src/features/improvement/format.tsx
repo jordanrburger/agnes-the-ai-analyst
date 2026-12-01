@@ -207,6 +207,7 @@ export interface NextStep {
   href?: string
   action?: NextStepAction
   secondaryAction?: NextStepAction
+  obvious?: boolean
 }
 
 export const SKILL_NOT_APPLIED =
@@ -336,6 +337,7 @@ export function nextStep(
       label: HELD_FOR_PEOPLE,
       detail: 'Agnes did not decide this one. Read the statement and approve or reject it.',
       action: { kind: 'approve', label: 'Approve' },
+      obvious: true,
     }
   const check = checkState(proposal)
   if (proposal.needs_person === 'recheck_failed') return recheckStep(proposal)
@@ -389,6 +391,7 @@ export function nextStep(
     label: 'Ready to approve',
     detail: 'The checks passed. Read the statement and approve it.',
     action: { kind: 'approve', label: 'Approve' },
+    obvious: true,
   }
 }
 

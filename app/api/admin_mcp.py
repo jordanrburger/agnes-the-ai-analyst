@@ -240,6 +240,7 @@ class MCPOAuthClient(BaseModel):
 
 class MCPToolCreated(BaseModel):
     tool_id: str
+    exposed_name: str
 
 
 _DISPLAY_NAME_MAX = 120
@@ -434,7 +435,7 @@ class CreateToolRequest(BaseModel):
     tool_id: str | None = None  # auto-generated when omitted
     source_id: str
     original_name: str
-    exposed_name: str
+    exposed_name: str | None = None
     mode: str
     table_id: str | None = None
     input_schema: dict[str, Any] | None = None
@@ -2910,8 +2911,26 @@ def _refuse_reserved_tool_name(exposed_name: str | None) -> None:
         raise HTTPException(status_code=409, detail="tool_name_reserved")
 
 
+def _refuse_uncallable_passthrough_name(mode: str, exposed_name: str) -> None:
+    from src.mcp_tool_shape import passthrough_name_problem
+
+    if mode == PASSTHROUGH and (problem := passthrough_name_problem(exposed_name)):
+        raise HTTPException(status_code=400, detail=problem)
+
+
+def _exposed_name_for_new_tool(payload: CreateToolRequest, source: dict) -> str:
+    if payload.exposed_name is not None:
+        _refuse_uncallable_passthrough_name(payload.mode, payload.exposed_name)
+        return payload.exposed_name
+    if payload.mode != PASSTHROUGH:
+        raise HTTPException(status_code=400, detail="exposed_name is required for a materialize tool")
+    from app.services.mcp_member_access import free_passthrough_name
+
+    return free_passthrough_name(str(source.get("name") or payload.source_id), payload.original_name)
+
+
 @router.post("/mcp-tools", status_code=201, response_model=MCPToolCreated)
-async def create_mcp_tool(
+def create_mcp_tool(
     payload: CreateToolRequest,
     user: dict = Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
@@ -2928,18 +2947,19 @@ async def create_mcp_tool(
     src = src_repo.get(payload.source_id)
     if not src:
         raise HTTPException(status_code=404, detail="mcp_source_not_found")
-    _refuse_reserved_tool_name(payload.exposed_name)
+    exposed_name = _exposed_name_for_new_tool(payload, src)
+    _refuse_reserved_tool_name(exposed_name)
     _refuse_materialize_on_oauth_source(src, payload.mode)
     tool_id = payload.tool_id or str(uuid.uuid4())
     repo = tool_registry_repo()
     if repo.get(tool_id) is not None:
         raise HTTPException(status_code=409, detail="tool_id_exists")
     try:
-        repo.upsert(
+        inserted = repo.create(
             tool_id=tool_id,
             source_id=payload.source_id,
             original_name=payload.original_name,
-            exposed_name=payload.exposed_name,
+            exposed_name=exposed_name,
             mode=payload.mode,
             table_id=payload.table_id,
             input_schema=payload.input_schema,
@@ -2955,6 +2975,8 @@ async def create_mcp_tool(
     except (duckdb.ConstraintException, sa_exc.IntegrityError) as exc:
         logger.warning("mcp tool create rejected by a database constraint: %s", exc)
         raise HTTPException(status_code=409, detail="mcp_tool_conflict") from exc
+    if not inserted:
+        raise HTTPException(status_code=409, detail="tool_id_exists")
     from app.services.mcp_member_access import grant_new_tool
 
     grant_new_tool(payload.source_id, tool_id)
@@ -2965,11 +2987,11 @@ async def create_mcp_tool(
         f"mcp_tool:{tool_id}",
         {
             "source_id": payload.source_id,
-            "exposed_name": payload.exposed_name,
+            "exposed_name": exposed_name,
             "mode": payload.mode,
         },
     )
-    return {"tool_id": tool_id}
+    return {"tool_id": tool_id, "exposed_name": exposed_name}
 
 
 @router.get("/mcp-tools", response_model=list[MCPToolSummary])
@@ -3043,6 +3065,8 @@ async def update_mcp_tool(
         merged["admin_read_only"] = not merged["mutating"]
     if merged["exposed_name"] != existing.get("exposed_name"):
         _refuse_reserved_tool_name(merged["exposed_name"])
+    if merged["exposed_name"] != existing.get("exposed_name") or merged["mode"] != existing.get("mode"):
+        _refuse_uncallable_passthrough_name(merged["mode"], merged["exposed_name"])
     if (
         merged["mode"] != existing.get("mode")
         or merged["source_id"] != existing.get("source_id")

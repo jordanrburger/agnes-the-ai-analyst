@@ -28,6 +28,8 @@ from pathlib import Path
 # (the policy is a ratchet, not a sweep). Tuple of (cli_cmd, mcp_tool).
 _COHORT: dict[str, tuple[str, str]] = {
     "/api/v1/monitoring/sets": ("monitoring sets list", "monitoring_sets"),
+    "/api/v1/agent-flags": ("agent flag list", "flags_list"),
+    "/api/v1/agent-flags/{flag_id}": ("agent flag show", "flag_get"),
     "/api/brain-pages/read": ("memory page", "brain_page"),
     "/api/v1/monitoring/sets/{set_id}": ("monitoring sets show", "monitoring_set_get"),
     "/api/v1/monitoring/sets/{set_id}/indicators": ("monitoring indicators add", "monitoring_indicator_save"),
@@ -3296,6 +3298,8 @@ _EXEMPT: dict[str, str] = {
     "/api/me/home/pins/{pin_id}": "removes one of the caller's own pinned Home tiles - Home page only",
     "/api/nav-pins": "caller's own pinned apps and app tabs in the left menu - a web-only arrangement of the rail, not data an agent reads or changes",
     "/api/nav-pins/{pin_id}": "removes one of the caller's own pinned apps or tabs from the left menu - rail arrangement only, web only",
+    "/api/app-menu": "the shared left-menu sections built from hosted apps' pages, filtered to apps the caller can open - feeds the web rail only, not data an agent reads or changes",
+    "/api/app-menu/{slug}": "an admin arranges one app's pages as a shared left-menu section from the app's settings sheet - web rail arrangement only",
     "/api/me/home/tile-candidates": "lists what the caller can pin to their Home - feeds the Home customise picker only",
     "/api/me/home/pins/metric": "pins a semantic-layer metric to the caller's own Home from the Add numbers dialog - Home page only",
     "/api/me/home/metrics/{metric_id}": "one metric value for a Home tile - the CLI and MCP already read metrics and run their SQL through the query surfaces",
@@ -4052,6 +4056,10 @@ _EXEMPT: dict[str, str] = {
     "/api/v1/agent-tasks/{task_id}/retry": _AGENT_TASK_OWNER_REASON,
     "/api/v1/agent-tasks/continue": _AGENT_TASK_SESSION_REASON,
     "/api/v1/agent-tasks/ask": _AGENT_QUESTION_ASK_REASON,
+    "/api/v1/agent-flags/{flag_id}/resolve": (
+        "the running agent's own `flag_resolve` tool: only a run or conversation of the agent that raised the "
+        "flag may resolve it, and the agent comes from the session, so it has no CLI verb"
+    ),
     "/api/v1/own-sharing-rules": _SHARING_RULES_RUN_REASON,
     "/api/v1/me/agent-exchange-policy": _EXCHANGE_POLICY_REASON,
     "/api/v1/agent-questions/{question_id}/answer": _AGENT_QUESTION_ANSWER_REASON,
@@ -5469,6 +5477,10 @@ _EXEMPT: dict[str, str] = {
     "/api/v1/agents/{agent_id}/avatar": (
         "owner's presentation choice (colour and accessory of the avatar the web UI draws) "
         "behind a rollout switch; nothing an agent or script needs, so no CLI/MCP surface"
+    ),
+    "/api/me/preferences/admin-tools/agents/{agent_id}": (
+        "an admin's own switch for admin tools in their web conversations with an agent; it refuses every chat, "
+        "agent and personal token so an agent can never give itself admin tools, hence no CLI/MCP surface"
     ),
     "/api/v1/agents/{agent_id}/listing": (
         "which shared agents the caller keeps in their own /agents web list - a web-only arrangement "

@@ -25,7 +25,7 @@ TITLE_MAX_CHARS = 120
 _MESSAGE_COLUMNS = (
     "id, session_id, role, content, tool_calls, parts, tokens_in, tokens_out, "
     "cache_read_tokens, cache_creation_tokens, llm_calls, llm_duration_ms, llm_ttfb_ms, "
-    "model, sender_email, turn_id, client_msg_id, created_at"
+    "model, sender_email, turn_id, client_msg_id, sender_agent_id, sender_session_id, created_at"
 )
 
 
@@ -113,6 +113,8 @@ def _to_message(r) -> ChatMessage:
         sender_email=r["sender_email"],
         turn_id=r["turn_id"],
         client_msg_id=r["client_msg_id"],
+        sender_agent_id=r["sender_agent_id"],
+        sender_session_id=r["sender_session_id"],
         created_at=r["created_at"],
     )
 

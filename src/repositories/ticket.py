@@ -64,3 +64,9 @@ class TicketRepository:
 
     def revoke_session(self, session_id: str) -> None:
         self.conn.execute("DELETE FROM chat_broker_tickets WHERE session_id = ?", [session_id])
+
+    def purge_expired(self, session_id: str) -> None:
+        self.conn.execute(
+            "DELETE FROM chat_broker_tickets WHERE session_id = ? AND expires_at <= ?",
+            [session_id, datetime.now(timezone.utc)],
+        )

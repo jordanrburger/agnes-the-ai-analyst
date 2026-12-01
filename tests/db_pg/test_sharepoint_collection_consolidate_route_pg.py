@@ -198,7 +198,7 @@ class TestConsolidateCollectionsRoute:
 
         r = client.post(
             f"{BASE}/{conn_id}/collections/consolidate",
-            json={"target": {"name": "One Big Site"}},
+            json={"target": {"name": "  One Big Site  "}},
             headers=_auth(token),
         )
         assert r.status_code == 200, r.text

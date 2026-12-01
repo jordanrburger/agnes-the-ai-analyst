@@ -5,12 +5,12 @@ import pytest
 from app.chat.runtime_workspace import WorkspaceTransferError, restore_workspace, save_workspace
 
 
-
 def _enter_engine(chat_id):
     from app.chat import runtime_handoff
 
     with runtime_handoff._locked_runtime_state(chat_id) as state:
         state.update(runtime="kai-agent", seed_pending=False)
+
 
 def test_workspace_roundtrip_keeps_nested_files_and_previous_versions(tmp_path, monkeypatch):
     monkeypatch.setenv("DATA_DIR", str(tmp_path))

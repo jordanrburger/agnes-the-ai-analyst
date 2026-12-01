@@ -310,10 +310,9 @@ def _agent_chat_setup_enabled() -> bool:
 
 
 def _settings_card_rails() -> str:
-    from app.api.agent_settings_outcomes import enabled
     from app.chat.agent_profile import SETTINGS_CARD_RAILS
 
-    return SETTINGS_CARD_RAILS if enabled() else ""
+    return SETTINGS_CARD_RAILS
 
 
 def _chief_of_staff_enabled() -> bool:

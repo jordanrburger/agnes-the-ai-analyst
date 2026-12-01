@@ -1581,6 +1581,7 @@ flowchart LR
   e_gwChatManager -->|"Renews the writer lease of a live sandbox every minute, frees one whose run…"| e_apiKnowledgeRepository
   e_wkRuntime -->|"collections-purge runs the derived-table purge [in-process]"| e_apiCollectionsApi
   e_wkRuntime -->|"collections-purge re-ingests the file [in-process]"| e_apiCollectionsIngest
+  e_wkRuntime -->|"collections-rebuild rebuilds a collection once for the table files waiting on…"| e_apiCollectionsIngest
   e_wkCrawler -->|"Ingests the converted document [in-process]"| e_apiCollectionsIngest
   e_wkCrawler -->|"Upserts and purges corpus file rows and sweeps fact orphans [in-process]"| e_apiCollectionsApi
   e_wkFacts -->|"Ships facts through the facts ingest core [in-process]"| e_apiCollectionsApi
@@ -1961,7 +1962,7 @@ flowchart LR
   e_apiArtifactsReader -->|"Records product events [in-process]"| e_apiProductEvents
   e_apiArtifactsService -->|"Writes and streams version blobs; presigns raw downloads [in-process]"| e_apiArtifactsBlobStore
   e_apiArtifactsService -->|"Resolves and pins a version's content system [in-process]"| e_apiContentSystems
-  e_apiArtifactsService -->|"Validates a version's queries.json at publish [in-process]"| e_apiArtifactsLiveData
+  e_apiArtifactsService -->|"Validates a version's queries.json at publish; runs new or changed shared-mode…"| e_apiArtifactsLiveData
   e_apiArtifactsService -->|"Watches, grants and mention fan-out [in-process]"| e_apiArtifactsSharing
   e_apiArtifactsService -->|"Queues summarize and the security review for each head version [job queue]"| e_wkArtifactsJobs
   e_apiArtifactsService -->|"Owner change webhooks [job queue]"| e_wkDeliveries
@@ -1987,6 +1988,7 @@ flowchart LR
   e_apiArtifactsLiveData -->|"Re-checks the viewer's table access on every serve [in-process]"| e_apiGrants
   e_apiArtifactsLiveData -->|"Policy revision a cached viewer result is bound to [in-process]"| e_apiPolicies
   e_apiArtifactsLiveData -->|"Records product events [in-process]"| e_apiProductEvents
+  e_apiArtifactsLiveData -->|"Tells the owner when a committed shared refresh turns a query over its row cap…"| e_apiNotify
   e_apiArtifactsBlobStore -->|"ObjectStore interface and S3 client [in-process]"| e_wkMirror
   e_apiArtifactsBlobStore -->|"Backend settings and vault-held credentials [in-process]"| e_apiConfig
   e_apiArtifactsBlobStore -->|"Artifact blobs [S3]"| e_objectStore
@@ -2373,6 +2375,7 @@ flowchart LR
   e_apiArtifactsService -->|"Records product events [in-process]"| e_apiProductEvents
   e_apiArtifactsSharing -->|"Grantee, access-request and mention notifications [in-process]"| e_apiNotify
   e_apiArtifactsLiveData -->|"Records product events [in-process]"| e_apiProductEvents
+  e_apiArtifactsLiveData -->|"Tells the owner when a committed shared refresh turns a query over its row cap…"| e_apiNotify
   e_apiStackApi -->|"Records product events [in-process]"| e_apiProductEvents
   e_apiMarketplaceApi -->|"Review verdict and verification notices to submitters and authors [in-process]"| e_apiNotify
   e_apiInstanceAdmin -->|"Queues analytics-rebuild, knowledge-packaging and other registered kinds [job…"| e_wkRuntime
@@ -3181,6 +3184,7 @@ flowchart LR
   e_wkRuntime -->|"collections-purge runs the derived-table purge [in-process]"| e_apiCollectionsApi
   e_wkRuntime -->|"data-app-tables-rebuild runs the owed view rebuild [in-process]"| e_apiDataAppTables
   e_wkRuntime -->|"collections-purge re-ingests the file [in-process]"| e_apiCollectionsIngest
+  e_wkRuntime -->|"collections-rebuild rebuilds a collection once for the table files waiting on…"| e_apiCollectionsIngest
   e_wkRuntime -->|"jira-refresh updates _meta; jira-org-refresh rebuilds organizations [in-process]"| e_apiJiraConnector
   e_wkRuntime -->|"admin-queue-notifications, sharepoint-crawl-watch, telemetry-identity-watch…"| e_apiNotify
   e_wkRuntime -->|"data-app-jobs-due starts, polls, stops and removes App job containers [HTTP]"| e_appsRunner

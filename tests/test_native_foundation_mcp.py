@@ -191,7 +191,7 @@ def test_foundation_allowlist_matches_the_http_surfaces_read_only_annotations():
     pytest.importorskip("mcp", reason="mcp package not installed")
     from mcp.server.mcpserver import MCPServer
 
-    from app.api.mcp.foundation_tools import ADMIN_TOOL_NAMES, FOUNDATION_TOOL_NAMES, register_foundation_tools
+    from app.api.mcp.foundation_tools import FOUNDATION_TOOL_NAMES, register_foundation_tools
     from app.chat import runner
 
     mcp = MCPServer("probe")
@@ -201,7 +201,6 @@ def test_foundation_allowlist_matches_the_http_surfaces_read_only_annotations():
         t.name
         for t in tools
         if t.name in FOUNDATION_TOOL_NAMES
-        and t.name not in ADMIN_TOOL_NAMES
         and t.annotations is not None
         and t.annotations.read_only_hint is True
         and not t.annotations.open_world_hint
@@ -219,7 +218,8 @@ def test_the_gate_lets_a_foundation_read_through_and_asks_for_everything_else():
     assert runner._mcp_tool_is_read_only("mcp__agnes-foundation__whoami")
     assert runner._mcp_tool_is_read_only("mcp__agnes-foundation__certified_query_run")
     assert not runner._mcp_tool_is_read_only("mcp__agnes-foundation__data_app_deploy")
-    assert not runner._mcp_tool_is_read_only("mcp__agnes-foundation__admin_config_surface")
+    assert runner._mcp_tool_is_read_only("mcp__agnes-foundation__admin_config_surface")
+    assert not runner._mcp_tool_is_read_only("mcp__agnes-foundation__admin_job_enqueue")
     assert not runner._mcp_tool_is_read_only("mcp__some-plugin__whoami")
     assert not runner._mcp_tool_is_read_only("mcp__agnes__whoami")
     assert runner._tool_runs_ungated("mcp__agnes-foundation__report_cant_answer")
@@ -604,19 +604,11 @@ def test_the_bearer_scheme_is_read_the_same_way_by_the_gate_and_by_authenticatio
 
 
 @pytest.fixture
-def chat_admin_reads_on(monkeypatch):
-    from app import switches
-
-    real = switches.switch_value
-    monkeypatch.setattr(switches, "switch_value", lambda name: True if name == "chat_admin_reads" else real(name))
-
-
-@pytest.fixture
 def chat_admin_reads_off(monkeypatch):
     from app import switches
 
     real = switches.switch_value
-    monkeypatch.setattr(switches, "switch_value", lambda name: False if name == "chat_admin_reads" else real(name))
+    monkeypatch.setattr(switches, "switch_value", lambda name: False if name == "chat_broker_admin_reads" else real(name))
 
 
 def _chat_bearer(email: str, agent_id: str | None = None) -> dict:
@@ -662,7 +654,7 @@ def test_switch_off_a_feature_refusal_in_an_admin_chat_names_the_chat_not_the_ac
 
 
 def test_switch_on_an_admins_own_web_chat_reads_with_admin_rights_and_still_writes_without(
-    seeded_app, chat_admin_reads_on
+    seeded_app
 ):
     client = seeded_app["client"]
     auth = _chat_bearer("admin@test.com")
@@ -675,7 +667,7 @@ def test_switch_on_an_admins_own_web_chat_reads_with_admin_rights_and_still_writ
     assert "acts without your admin rights" in write.json()["detail"]
 
 
-def test_switch_on_the_sandbox_cli_and_the_tools_agree(seeded_app, chat_admin_reads_on):
+def test_switch_on_the_sandbox_cli_and_the_tools_agree(seeded_app):
     session_id = _native_session("admin@test.com")
     replayed = seeded_app["client"].post(
         "/api/broker/agnes-api", headers=_ticket(session_id, "main"), json={"method": "GET", "path": "/api/me"}
@@ -684,7 +676,7 @@ def test_switch_on_the_sandbox_cli_and_the_tools_agree(seeded_app, chat_admin_re
     assert replayed.json()["is_admin"] is True
 
 
-def test_switch_on_a_non_admin_chat_is_unchanged(seeded_app, chat_admin_reads_on):
+def test_switch_on_a_non_admin_chat_is_unchanged(seeded_app):
     client = seeded_app["client"]
     auth = _chat_bearer("analyst@test.com")
     me = client.get("/api/me", headers=auth).json()
@@ -692,7 +684,7 @@ def test_switch_on_a_non_admin_chat_is_unchanged(seeded_app, chat_admin_reads_on
     assert client.get("/api/admin/server-config", headers=auth).status_code == 403
 
 
-def test_switch_on_an_admins_scoped_agent_session_stays_restricted(seeded_app, chat_admin_reads_on):
+def test_switch_on_an_admins_scoped_agent_session_stays_restricted(seeded_app):
     from src.repositories import users_repo
 
     admin_id = users_repo().get_by_email("admin@test.com")["id"]
@@ -752,7 +744,6 @@ def test_the_opening_needs_a_read_a_chat_identity_token_and_the_switch(monkeypat
     monkeypatch.setattr(admin_gate, "is_own_web_chat", lambda _s, _u: True)
     chat = {"admin_gate_closed": True, "scope": "chat", "typ": "session", "chat_session_id": "s1", "sub": "admin1"}
     real = switches.switch_value
-    monkeypatch.setattr(switches, "switch_value", lambda name: True if name == "chat_admin_reads" else real(name))
     assert admin_gate.chat_admin_reads_open(chat, "GET") is True
     assert admin_gate.chat_admin_reads_open(chat, "HEAD") is True
     for method in ("POST", "PUT", "PATCH", "DELETE", ""):
@@ -762,12 +753,12 @@ def test_the_opening_needs_a_read_a_chat_identity_token_and_the_switch(monkeypat
     assert admin_gate.chat_admin_reads_open({**chat, "typ": "co_session"}, "GET") is False
     assert admin_gate.chat_admin_reads_open({k: v for k, v in chat.items() if k != "chat_session_id"}, "GET") is False
     assert admin_gate.chat_admin_reads_open({**chat, "admin_gate_closed": False}, "GET") is False
-    monkeypatch.setattr(switches, "switch_value", lambda name: False if name == "chat_admin_reads" else real(name))
+    monkeypatch.setattr(switches, "switch_value", lambda name: False if name == "chat_broker_admin_reads" else real(name))
     assert admin_gate.chat_admin_reads_open(chat, "GET") is False
 
 
 def test_switch_on_an_admins_own_chat_lists_and_runs_admin_read_tools_but_no_admin_write_tool(
-    live_foundation_stack, chat_admin_reads_on
+    live_foundation_stack
 ):
     from app.api.mcp.foundation_tools import ADMIN_TOOL_NAMES, TOOL_DOCS
 

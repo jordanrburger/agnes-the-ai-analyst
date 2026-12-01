@@ -26,6 +26,7 @@ export interface OverflowMenuItem {
   disabled?: boolean
   disabledReason?: string
   external?: boolean
+  current?: boolean
   separator?: boolean
   keepFocus?: boolean
   items?: OverflowMenuItem[]
@@ -40,6 +41,7 @@ export interface OverflowMenuProps {
   size?: 'icon' | 'icon-sm'
   trigger?: ReactNode
   align?: 'start' | 'end'
+  side?: 'bottom' | 'right'
   open?: boolean
   onOpenChange?: (open: boolean) => void
   header?: ReactNode
@@ -235,7 +237,12 @@ function Item({
   if (item.href && !item.disabled) {
     return (
       <DropdownMenu.Item asChild className={className}>
-        <AppLink href={item.href} external={item.external}>
+        <AppLink
+          href={item.href}
+          external={item.external}
+          aria-current={item.current ? 'page' : undefined}
+        >
+          {item.icon}
           {item.label}
         </AppLink>
       </DropdownMenu.Item>
@@ -372,6 +379,7 @@ export function OverflowMenu({
   size = 'icon',
   trigger,
   align = 'end',
+  side,
   open: openProp,
   onOpenChange,
   header,
@@ -397,6 +405,7 @@ export function OverflowMenu({
       </DropdownMenu.Trigger>
       <DropdownMenu.Content
         align={align}
+        side={side}
         className={described(safe)}
         data-row-activate-ignore
         onCloseAutoFocus={(event) => {

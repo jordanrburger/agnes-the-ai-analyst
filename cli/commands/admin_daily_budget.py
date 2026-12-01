@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 from urllib.parse import quote
 
 import typer
@@ -106,6 +107,9 @@ def set_topup(
     The amount replaces extra budget already given today. It applies to their next
     message without a restart and ends at midnight UTC.
     """
+    if not math.isfinite(amount):
+        typer.echo("The amount must be a finite number.", err=True)
+        raise typer.Exit(2)
     if amount <= 0:
         typer.echo("The amount must be more than 0; use `clear` to remove today's extra budget.", err=True)
         raise typer.Exit(2)

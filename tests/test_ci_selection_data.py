@@ -312,7 +312,7 @@ def test_side_by_side_scores_each_selector_on_the_runs_both_could_evaluate() -> 
     assert section["runs_not_evaluated"] == 1
     assert section["overall"]["change_level_recall"] == 0.5
     assert section["current_selector_on_same_runs"]["change_level_recall"] == 0.25
-    assert [miss["run_id"] for miss in section["misses"]] == ["1", "4"]
+    assert [miss["run_id"] for miss in section["misses"]] == ["4", "1"]
     assert section["missed_run_ids"] == ["1", "4"]
     assert section["overall"]["runs_with_missed_tests"] == 2
     assert section["evaluation_errors"] == 0
@@ -369,6 +369,41 @@ def test_misses_are_counted_once_per_pull_request_and_classified_only_from_evide
     assert classify_cut_short("5", attempt="2") == "unknown"
     assert classify_cut_short("4") == "unknown"
     assert classify_cut_short("9") == "unknown"
+
+
+def test_a_failure_another_run_of_the_same_pull_request_code_passed_is_not_counted() -> None:
+    def attempt(run_id: str, shard: str, event: str = "merge_group") -> flakiness_score.Attempt:
+        return flakiness_score.Attempt(
+            run_id, "1", event, run_id * 40, "b" * 40, "01", {("test-pg", shard)}, pr_number="7143"
+        )
+
+    index = flakiness_score.RunIndex(
+        [
+            attempt("1", "10"),
+            attempt("2", "3"),
+            attempt("3", "3"),
+            attempt("4", "3"),
+            attempt("5", "3", event="workflow_dispatch"),
+            attempt("6", "9"),
+        ],
+        {
+            ("2", "1", "test-pg", "3"): {"t/test_m.py", "t/test_n.py"},
+            ("3", "1", "test-pg", "3"): {"t/test_m.py", "t/test_p.py"},
+            ("4", "1", "test-pg", "3"): {"t/test_o.py"},
+            ("5", "1", "test-pg", "3"): {"t/test_q.py"},
+            ("6", "1", "test-pg", "9"): {"t/test_q.py"},
+        },
+    )
+    broken = flakiness_score.Result("4", "1", "merge_group", "4" * 40, "b" * 40, "test-pg", "3", "failed", False, "01")
+    failing = {"t/test_m.py::a", "t/test_o.py::c", "t/test_p.py::d", "t/test_q.py::e"}
+    runs = [shadow_recall.Run("1", "merge_group", "1" * 40, "b" * 40, "01", failing, "7143", "1")]
+    codes = {("1", "1"): "p" * 40, ("2", "1"): "p" * 40, ("3", "1"): "q" * 40, ("4", "1"): "p" * 40}
+    codes |= {("5", "1"): "p" * 40, ("6", "1"): "p" * 40}
+    by_test = {"t/test_o.py::other": [broken]}
+
+    found = shadow_recall.passed_on_same_code(runs, {"1": failing}, index, by_test, codes)
+    assert found == {"1": {"t/test_m.py::a"}}
+    assert shadow_recall.passed_on_same_code(runs, {"1": failing}, index, by_test, {}) == {"1": set()}
 
 
 def test_a_run_crossing_the_window_start_keeps_its_failures() -> None:

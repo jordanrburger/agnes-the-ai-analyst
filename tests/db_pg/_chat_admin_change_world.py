@@ -32,8 +32,6 @@ def admin_change_world(state_backend, seeded_app_both, monkeypatch):
 
     monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
     overrides: dict[str, object] = {
-        "chat_admin_writes": True,
-        "chat_admin_reads": True,
         "chat_broker_admin_reads": True,
     }
     real = switches.switch_value

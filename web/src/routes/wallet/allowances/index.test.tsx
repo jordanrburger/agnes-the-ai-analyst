@@ -463,11 +463,12 @@ describe('Wallet allowances', () => {
     expect(row.queryByRole('button', { name: 'Freeze' })).not.toBeInTheDocument()
   })
 
-  it('shows a deleted person by id', async () => {
+  it('shows a deleted user without exposing the id as their name', async () => {
     renderAt(PAGE, {
       'GET /api/v1/wallet/allowances': () => json([{ ...ALLOWANCE, user: DELETED_USER }]),
     })
-    expect(await screen.findByText('Deleted user · user-gone')).toBeInTheDocument()
+    expect(await screen.findByText('Deleted user')).toBeInTheDocument()
+    expect(screen.queryByText(/user-gone/)).not.toBeInTheDocument()
   })
 
   it('explains an empty list', async () => {

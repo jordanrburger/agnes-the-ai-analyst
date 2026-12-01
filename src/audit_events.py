@@ -1500,6 +1500,19 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A running unattended agent asked one of its contacts a question about a task and went to wait for the answer.",
     ),
+    "agent.flag.raised": AuditEvent(
+        "agent.flag.raised",
+        "mutation",
+        "A running agent raised, updated or reopened an Agent flag for its owner, a person in a group it is shared "
+        "with, or such a group. Params carry the flag id, its kind, the outcome and how many people it reached, "
+        "never its text.",
+    ),
+    "agent.flag.resolved": AuditEvent(
+        "agent.flag.resolved",
+        "mutation",
+        "A running agent resolved an Agent flag it had raised. Params carry the flag id and the outcome, never "
+        "the resolution text.",
+    ),
     "agent.task.wait": AuditEvent(
         "agent.task.wait",
         "mutation",
@@ -2525,6 +2538,11 @@ CATALOG: dict[str, AuditEvent] = {
     "agent.avatar.reset": AuditEvent(
         "agent.avatar.reset", "mutation", "An agent's owner cleared the hand-picked avatar so Agnes chooses it again."
     ),
+    "agent.admin_tools.update": AuditEvent(
+        "agent.admin_tools.update",
+        "mutation",
+        "An admin turned admin tools on or off for their own conversations with one of their agents.",
+    ),
     "agent.listing.update": AuditEvent(
         "agent.listing.update",
         "mutation",
@@ -2572,6 +2590,16 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "nav_pin.removed": AuditEvent(
         "nav_pin.removed", "mutation", "A person removed a pinned app or tab from their left menu."
+    ),
+    "data_app.menu_section.set": AuditEvent(
+        "data_app.menu_section.set",
+        "mutation",
+        "An admin put a hosted data app's pages into the shared left menu as a named section, or changed that section.",
+    ),
+    "data_app.menu_section.remove": AuditEvent(
+        "data_app.menu_section.remove",
+        "mutation",
+        "An admin took a hosted data app's section out of the shared left menu.",
     ),
     "home.usage.read": AuditEvent(
         "home.usage.read", "read", "An admin read an instance-wide usage number on their Home."

@@ -3,6 +3,8 @@ import { ChatThinking, chatReading } from '../../patterns'
 import { JumpToLatest } from '@keboola/design'
 import { Fragment, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { activityLabel, activityMoment } from './activityLabel'
+import { AgentExchangeLine } from './AgentExchangeLine'
+import { exchangePlan } from './agentExchange'
 import type { SendFeedback } from './AnswerFooter'
 import type { SendBadAnswer } from './badAnswer'
 import {
@@ -201,6 +203,7 @@ export const Transcript = ({
     () => standingByMessage(state.items, state.liveStanding),
     [state.items, state.liveStanding],
   )
+  const exchanges = useMemo(() => exchangePlan(state.items), [state.items])
   const placedRuns = useMemo(
     () =>
       placeRuns(
@@ -337,11 +340,23 @@ export const Transcript = ({
         />
       )
     }
-    const { message } = item
+    const step = exchanges[index]
+    const message = step?.message ?? item.message
+    const rowsAt = step?.rowsAt
     if (message.role === 'user')
       return (
         <Fragment key={message.id}>
-          <UserMessage message={message} viewer={viewer} onRetry={onRetry} onDiscard={onDiscard} />
+          {(step?.rows ?? []).map((exchange) => (
+            <AgentExchangeLine key={exchange.key} exchange={exchange} identity={identity} />
+          ))}
+          {!step?.hidden && (
+            <UserMessage
+              message={message}
+              viewer={viewer}
+              onRetry={onRetry}
+              onDiscard={onDiscard}
+            />
+          )}
           {(standing.get(message.persistedId ?? message.id) ?? []).map((event) => (
             <StandingLine key={event.revisionId} event={event} context={notes} />
           ))}
@@ -395,6 +410,16 @@ export const Transcript = ({
           onBadAnswer={onBadAnswer}
           canFix={canFixAnswer && index === lastAnswer && !message.producerRunId}
           resultOnly={resultOnly}
+          exchangeAt={
+            rowsAt && rowsAt.size > 0
+              ? (toolUseId) => {
+                  const exchange = rowsAt.get(toolUseId)
+                  return exchange ? (
+                    <AgentExchangeLine exchange={exchange} identity={identity} />
+                  ) : null
+                }
+              : undefined
+          }
         />
       </div>
     )

@@ -2,7 +2,7 @@ import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError } from '../../api/errors'
-import { ViewerPage } from '../../patterns'
+import { AppLink, ViewerPage } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import { humanError } from '../../api/errorMessages'
 import { KindTile } from '../../patterns/KindTile'
@@ -60,14 +60,22 @@ import {
 import { lastUserText } from '../../features/chat/transcriptReducer'
 import {
   ROOT_TAB,
+  FRAME_ARRIVAL_WAIT_MS,
+  FRAME_MENU_TYPE,
+  FRAME_NAVIGATE_WAIT_MS,
   FRAME_THEME_TYPE,
+  locationFromFrame,
+  locationLabel,
+  type FrameLocation,
   frameAskAllowed,
   askFromFrame,
   currentScheme,
+  frameNavigates,
   frameOrigin,
   frameTarget,
   isIsolatedOrigin,
   isReadyFromFrame,
+  navigateMessage,
   pinnableTabs,
   tabsOf,
 } from '../../features/data-app-view/model'
@@ -75,6 +83,9 @@ import { useAppAsk } from '../../features/data-app-view/useAppAsk'
 import { usePageKnown } from '../../features/data-app-view/usePageKnown'
 import { usePreviewGrant } from '../../features/data-app-view/usePreviewGrant'
 import { usePinMenu } from '../../features/nav-pins/usePinMenu'
+import { sectionOf, sectionTabIds } from '../../features/app-menu/model'
+import { useAppMenu } from '../../features/app-menu/useAppMenu'
+import { pageSwitchItems } from '../../features/data-app-view/pageSwitcher'
 import { LeaveGuard } from '../../patterns/leaveGuard'
 import { brandNames } from '../../brand'
 import { useNarrow, type ComposerHandle } from '../../patterns'
@@ -110,6 +121,12 @@ const NOT_SERVED_STATES = new Set(['stopped', 'failed', 'error'])
 const WAKING_STATES = new Set(['sleeping', 'deploying'])
 const WAKING_POLL_MS = 3000
 const WAKING_POLL_FOR_MS = 450_000
+
+function canvasWindow(): Window | null {
+  return (
+    document.querySelector<HTMLIFrameElement>('.viewer-page__canvas iframe')?.contentWindow ?? null
+  )
+}
 
 function DataAppViewRoute() {
   const { slug } = Route.useParams()
@@ -160,10 +177,6 @@ function DataAppViewRoute() {
   const needsGrant = running && !!app && !isIsolatedOrigin(app.url) && app.my_role === 'owner'
   const grant = usePreviewGrant(api, slug, needsGrant, attempt)
 
-  useEffect(() => {
-    if (app) document.title = `${app.name} — ${bootstrap.instance.name}`
-  }, [app, bootstrap.instance.name])
-
   const sheetHref = (section: AppSheetSection) => {
     const params = new URLSearchParams()
     if (search.tab) params.set('tab', search.tab)
@@ -174,7 +187,20 @@ function DataAppViewRoute() {
   const pageHref = `/apps/detail/${encodeURIComponent(slug)}`
   const notFound = <StateView size="page" state="not_found" message="This app no longer exists." />
 
-  const declared = tabsOf(access.data?.tabs, app?.name ?? 'App')
+  const menu = useAppMenu(pinsOn && running, false)
+  const menuSection = sectionOf(menu.data?.sections, slug)
+  const menuShown = menuSection !== null && menuSection.items.length > 0
+  const menuTabs = menuSection
+    ? [...menuSection.items, ...(menuSection.more ?? [])].map((item) => ({
+        id: item.tab_id,
+        label: item.label,
+        path: item.path,
+      }))
+    : undefined
+  const declared = tabsOf(
+    access.data?.tabs && access.data.tabs.length > 0 ? access.data.tabs : menuTabs,
+    app?.name ?? 'App',
+  )
   const startTab = search.tab ? null : (declared.find((tab) => tab.id !== ROOT_TAB) ?? null)
   const activeTab = declared.find((tab) => tab.id === search.tab && tab.id !== ROOT_TAB) ?? startTab
   const waitingForTabs = running && agentAccessOn && access.isPending
@@ -184,6 +210,87 @@ function DataAppViewRoute() {
     if (startTabId)
       void navigate({ search: (prev) => ({ ...prev, tab: startTabId }), replace: true })
   }, [startTabId, navigate])
+  const menuShownRef = useRef(menuShown)
+  const [location, setLocation] = useState<FrameLocation | null>(null)
+  const reportedTab = useRef<string | null>(null)
+  const activeTabId = activeTab?.id ?? null
+  const [frameTabId, setFrameTabId] = useState<string | null>(activeTabId)
+  const [frameVisit, setFrameVisit] = useState(0)
+  const frameTabRef = useRef(activeTabId)
+  const frameShows = useRef<string | null>(activeTabId)
+  const navigatesInPlace = useRef(false)
+  const arriving = useRef<string | null>(null)
+  const arrivalTimer = useRef<number | undefined>(undefined)
+  const tabPaths = useRef<ReadonlyMap<string, string>>(new Map())
+  tabPaths.current = new Map(declared.map((tab) => [tab.id, tab.path]))
+  const frameTargetOrigin = useRef<string | null>(null)
+  frameTargetOrigin.current =
+    app?.url !== undefined ? frameOrigin(app.url, window.location.origin) : null
+  useEffect(() => {
+    if (activeTabId !== null && activeTabId === reportedTab.current) {
+      reportedTab.current = null
+      return
+    }
+    reportedTab.current = null
+    setLocation(null)
+    window.clearTimeout(arrivalTimer.current)
+    const reload = (tab: string | null) => {
+      navigatesInPlace.current = false
+      arriving.current = tab
+      arrivalTimer.current = window.setTimeout(() => {
+        arriving.current = null
+      }, FRAME_ARRIVAL_WAIT_MS)
+      if (frameTabRef.current === tab && frameShows.current !== tab)
+        setFrameVisit((visit) => visit + 1)
+      frameTabRef.current = tab
+      frameShows.current = tab
+      setFrameTabId(tab)
+    }
+    const path = activeTabId === null ? undefined : tabPaths.current.get(activeTabId)
+    const frame = canvasWindow()
+    const origin = frameTargetOrigin.current
+    if (
+      activeTabId !== null &&
+      path !== undefined &&
+      navigatesInPlace.current &&
+      frameShows.current !== activeTabId &&
+      frame !== null &&
+      origin !== null
+    ) {
+      const tab = activeTabId
+      arriving.current = tab
+      frame.postMessage(navigateMessage(tab, path), origin)
+      arrivalTimer.current = window.setTimeout(() => {
+        if (frameShows.current !== tab) reload(tab)
+      }, FRAME_NAVIGATE_WAIT_MS)
+      return
+    }
+    reload(activeTabId)
+  }, [activeTabId])
+  useEffect(() => () => window.clearTimeout(arrivalTimer.current), [])
+  const opsOpen = search.ops !== undefined
+  useEffect(() => {
+    if (!opsOpen) return
+    window.clearTimeout(arrivalTimer.current)
+    arriving.current = null
+    navigatesInPlace.current = false
+    frameTabRef.current = activeTabId
+    frameShows.current = activeTabId
+    setFrameTabId(activeTabId)
+  }, [opsOpen, activeTabId])
+  const frameTab = declared.find((tab) => tab.id === frameTabId && tab.id !== ROOT_TAB) ?? activeTab
+  const knownTabs = useRef<ReadonlySet<string>>(new Set())
+  knownTabs.current = new Set(declared.filter((tab) => tab.id !== ROOT_TAB).map((tab) => tab.id))
+  const currentTab = useRef(activeTabId)
+  currentTab.current = activeTabId
+  const pageTitle = activeTab ? (location?.title ?? activeTab.label) : null
+  const inMenu = new Set(menuShown ? sectionTabIds(menuSection) : [])
+  const pageItems = menuShown ? [] : pageSwitchItems(slug, declared, inMenu, activeTabId)
+  const appName = app?.name
+  useEffect(() => {
+    if (appName)
+      document.title = `${pageTitle ? `${pageTitle} — ` : ''}${appName} — ${bootstrap.instance.name}`
+  }, [appName, pageTitle, bootstrap.instance.name])
   const appParams = new URLSearchParams()
   if (search.tab) appParams.set('tab', search.tab)
   if (search.chat) appParams.set('chat', search.chat)
@@ -203,10 +310,18 @@ function DataAppViewRoute() {
     enabled: pinsOn && running,
     slug,
     appName: app?.name ?? slug,
-    tabs: pinnableTabs(declared),
+    tabs: pinnableTabs(declared.filter((tab) => !inMenu.has(tab.id))),
+    listed: menuShown
+      ? {
+          label: menuSection.label,
+          tabs: declared.filter((tab) => inMenu.has(tab.id)),
+        }
+      : null,
   })
 
-  const activeAskTab = activeTab ?? declared[0] ?? null
+  const activeAskTab = activeTab
+    ? { ...activeTab, label: locationLabel(activeTab.label, location) }
+    : (declared[0] ?? null)
   const page = usePageKnown(`${slug}:${activeTab?.id ?? ''}:${attempt}`, running)
   const pageTab = askedTab(activeAskTab, page.known)
   const askContext = appAskContext(slug, app?.name ?? slug, pageTab)
@@ -395,6 +510,33 @@ function DataAppViewRoute() {
     askBusy.current = ask.session.state.turnInFlight
   })
   const appUrl = app?.url
+  const onLocation = useRef((_location: FrameLocation) => undefined as void)
+  onLocation.current = (next: FrameLocation) => {
+    const tab = next.tab
+    if (arriving.current !== null) {
+      if (tab !== arriving.current) return
+      arriving.current = null
+      window.clearTimeout(arrivalTimer.current)
+    }
+    setLocation(next)
+    frameShows.current = tab
+    if (tab === null || !knownTabs.current.has(tab) || tab === currentTab.current) return
+    reportedTab.current = tab
+    void navigate({ search: (prev) => ({ ...prev, tab }), replace: true })
+  }
+  menuShownRef.current = menuShown
+  const menuTold = useRef(false)
+  useEffect(() => {
+    if (!running || appUrl === undefined) return
+    if (!menuShown && !menuTold.current) return
+    menuTold.current = menuShown
+    document
+      .querySelector<HTMLIFrameElement>('.viewer-page__canvas iframe')
+      ?.contentWindow?.postMessage(
+        { type: FRAME_MENU_TYPE, shown: menuShown },
+        frameOrigin(appUrl, window.location.origin),
+      )
+  }, [running, appUrl, menuShown])
   useEffect(() => {
     if (!running || appUrl === undefined) return
     const origin = frameOrigin(appUrl, window.location.origin)
@@ -411,7 +553,18 @@ function DataAppViewRoute() {
     const onMessage = (event: MessageEvent) => {
       if (event.origin !== origin) return
       if (isReadyFromFrame(event.data)) {
+        if (event.source === frameWindow()) navigatesInPlace.current = frameNavigates(event.data)
         sendTheme(event.source as Window | null)
+        if (menuShownRef.current)
+          (event.source as Window | null)?.postMessage(
+            { type: FRAME_MENU_TYPE, shown: true },
+            origin,
+          )
+        return
+      }
+      const location = locationFromFrame(event.data)
+      if (location !== null) {
+        if (event.source === frameWindow()) onLocation.current(location)
         return
       }
       const question = askFromFrame(event.data)
@@ -485,7 +638,9 @@ function DataAppViewRoute() {
         return {
           back: { href: '/apps', label: 'All apps' },
           lead: <KindTile kind="app" size={20} />,
-          title: entity.name,
+          title: pageTitle ? `${entity.name} · ${pageTitle}` : entity.name,
+          titleMenu: pageItems.length > 0,
+          menuLabel: pageItems.length > 0 ? 'Pages and actions' : undefined,
           marks:
             entity.kind === 'linked' ? (
               linkedBadge(entity)
@@ -528,11 +683,25 @@ function DataAppViewRoute() {
               />
             ) : undefined,
           menu: [
+            ...pageItems,
             ...(canOpenApp(entity)
-              ? [{ label: 'Open in a new tab', href: entity.url, external: true }]
+              ? [
+                  {
+                    label: 'Open in a new tab',
+                    href: entity.url,
+                    external: true,
+                    separator: pageItems.length > 0,
+                  },
+                ]
               : []),
-            { label: canManage ? 'Settings' : 'Details', href: settingsHref },
-            ...pinItems,
+            {
+              label: canManage ? 'App settings' : 'Details',
+              href: settingsHref,
+              separator: pageItems.length > 0 && !canOpenApp(entity),
+            },
+            ...((pageItems.length > 0 || menuShown) && pinItems.length > 0
+              ? [{ label: 'Pin to menu', items: pinItems }]
+              : pinItems),
             ...(headerActions?.menu ?? []).filter(
               (item) => !('label' in item) || item.label !== 'Open in a new tab',
             ),
@@ -757,17 +926,46 @@ function DataAppViewRoute() {
           )
         const open = (path: string, title: string) => (
           <AppCanvas
-            key={attempt}
+            key={`${attempt}:${frameVisit}`}
             grant={grant}
             target={frameTarget({ url: entity.url, slug, myRole: entity.my_role }, path)}
             title={title}
             openHref={entity.url}
-            onRetry={() => setAttempt((n) => n + 1)}
+            onRetry={() => {
+              frameTabRef.current = currentTab.current
+              frameShows.current = currentTab.current
+              setFrameTabId(currentTab.current)
+              setAttempt((n) => n + 1)
+            }}
             onLoadStart={setFrameLoadStart}
           />
         )
-        if (!activeTab) return withAsk(open('', entity.name))
-        return withAsk(open(activeTab.path, `${entity.name} — ${activeTab.label}`))
+        const skipToAsk =
+          canAsk && availability.enabled ? (
+            <AppLink
+              href="#ask-agnes"
+              className="skip-link skip-link--ask"
+              onClick={(event) => {
+                event.preventDefault()
+                if (composer.current) composer.current.focus()
+                else {
+                  setPanel(ASK_PANEL)
+                  focusLater(() => composer.current)
+                }
+              }}
+            >
+              {`Skip to Ask ${brand}`}
+            </AppLink>
+          ) : null
+        const canvas = frameTab
+          ? open(frameTab.path, `${entity.name} — ${frameTab.label}`)
+          : open('', entity.name)
+        return withAsk(
+          <>
+            {skipToAsk}
+            {canvas}
+          </>,
+        )
       }}
       panels={() => []}
       panel={panel}

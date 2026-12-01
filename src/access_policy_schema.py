@@ -139,10 +139,19 @@ def _resolve_for_reader(expression: exp.Expression, params: dict) -> exp.Express
     return _resolve_for_reader(default, params)
 
 
+def _with_star_replacements(projections: list[exp.Expression]) -> list[exp.Expression]:
+    expanded: list[exp.Expression] = []
+    for projection in projections:
+        expanded.append(projection)
+        if isinstance(projection, exp.Star):
+            expanded.extend(projection.args.get("replace") or [])
+    return expanded
+
+
 def reader_masked_columns(policy_sql: str, params: dict) -> frozenset[str]:
     """Lower-cased columns the policy certainly masks for the reader whose identity is ``params``.
 
-    - A bare column, a rename to itself and ``*`` are never masked.
+    - A bare column, a rename to itself and ``*`` are never masked; a ``* REPLACE (expr AS col)`` is judged like ``expr AS col``.
     - A ``CASE`` whose conditions use only the reader's identity is resolved to the branch this reader gets.
     - A ``CASE`` with a condition that cannot be decided from the identity alone names nothing.
     - A built-in Last 4 or Partial email mask, bare or as the fallback of a resolved ``CASE``, counts as a mask.
@@ -156,7 +165,7 @@ def reader_masked_columns(policy_sql: str, params: dict) -> frozenset[str]:
     if not isinstance(statement, exp.Select):
         return frozenset()
     masked: set[str] = set()
-    for projection in statement.expressions:
+    for projection in _with_star_replacements(statement.expressions):
         name, is_masked = _classify(projection)
         if not is_masked or not name:
             continue
