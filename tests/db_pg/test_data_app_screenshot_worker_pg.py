@@ -385,7 +385,7 @@ def test_turning_the_switch_off_discards_a_running_capture_hides_pictures_and_on
     assert app_screenshots.drain() == 0
 
     _switch(monkeypatch, True)
-    assert pg.client.get(url, headers=_auth(pg.owner)).status_code == 200
+    assert pg.client.get(url, headers=_auth(pg.owner)).status_code == 404
     assert app_screenshots.sweep()["queued_backfill"] == 1
     assert repo.get(pg.app_id, newer)["status"] == "queued"
 
@@ -891,3 +891,21 @@ def test_the_sweep_stops_queueing_code_whose_three_openings_are_spent(pg):
     _deploy(pg.app_id, "wake-redeploy")
 
     assert app_screenshots.sweep()["queued_backfill"] == 0
+
+
+def test_a_picture_of_older_code_stops_showing_once_new_code_is_deployed_but_survives_a_wake(pg):
+    from src.repositories import data_apps_repo
+
+    _deploy(pg.app_id)
+    assert _run() == "rendered"
+    url = f"/api/data-apps/{SLUG}/screenshot"
+
+    _deploy(pg.app_id, "wake-redeploy")
+    assert pg.client.get(url, headers=_auth(pg.owner)).status_code == 200
+    assert _listed(pg, pg.owner)["cover_source"] == "rendered"
+
+    data_apps_repo().record_deploy(pg.app_id, "def456")
+
+    assert pg.client.get(url, headers=_auth(pg.owner)).status_code == 404
+    card = _listed(pg, pg.owner)
+    assert (card["cover_url"], card["cover_source"]) == (None, None)

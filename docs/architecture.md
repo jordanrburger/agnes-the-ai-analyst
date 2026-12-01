@@ -2365,10 +2365,12 @@ not `wake-redeploy` (a wake records its own deployment of the same code);
 resizes record no deployment and add nothing. A newer row supersedes the app's
 pending one. Every row has a deadline 15 minutes after it was queued. The
 `render-sweep` job also queues running, eligible apps with no row for their
-current deployment and no stored picture of the same `deployed_sha`, within
-`render.previews.backfill_per_hour`. Every way a row is queued (deployment,
-backfill, the current deployment after a superseded row) skips a deployment
-that is not a succeeded `prod` deployment or whose trigger is `wake-redeploy`.
+current deployment, no stored picture of the same `deployed_sha` and fewer than
+three tries already spent on that `deployed_sha`, within
+`render.previews.backfill_per_hour`; it takes the current succeeded `prod`
+deployment whatever its trigger, so an app that only ever woke up still gets a
+first picture. The deployment hook and the current deployment queued after a
+superseded row skip a deployment whose trigger is `wake-redeploy`.
 A cancelled or superseded row queued again keeps its count of tries, so a
 deployment opens the app at most three times. Eligible means hosted, not trashed, not a
 draft, deployed, data identity `owner` or a Service account (never `viewer`),
@@ -2400,7 +2402,8 @@ grant is revoked when the job ends. A runner that does not echo
 the row back without spending a try, as do a busy browser, a refused payload
 and a runner that could not be reached at all; a runner connection that fails
 after the request was sent spends the try (`runner_lost`), because the app may
-have been opened. A usable picture (same checks as above) is
+have been opened. A usable picture (same checks as above, and no request to the app's own
+host answered with an error other than `404`) is
 normalised to the same 1200x900 JPEG and stored in the data-app files object
 store at `data-app-screenshots/{app_id}/{deployment}-{lease}.jpg`, only when the
 main document answered 2xx; one transaction then takes the app's advisory lock,
@@ -2434,7 +2437,8 @@ the grant closes when it is revoked or stops holding.
 
 **Serving.** `GET /api/data-apps/{slug}/screenshot` serves the picture to
 anyone who may open the app, `private, no-cache` with an `ETag`, only while
-the switch is on, the app has no uploaded cover, is eligible and still has the
+the switch is on, the app has no uploaded cover, is eligible, still runs the
+`deployed_sha` the picture was taken of (a wake keeps it) and still has the
 data identity, owner and Service account it had when the picture was taken.
 `cover_url` prefers an uploaded cover, then the picture, then nothing, and
 `cover_source` says which (`author`, `rendered` or `null`). Deleting an app

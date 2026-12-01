@@ -630,7 +630,10 @@ def servable(app: Mapping[str, Any], picture: Mapping[str, Any] | None, *, autho
         return False
     if grants.ineligible_reason(app, author_cover=author_cover) is not None:
         return False
-    return grants.identity_matches(picture.get("authority"), app)
+    authority = picture.get("authority")
+    if not isinstance(authority, Mapping) or authority.get("deployed_sha") != str(app.get("deployed_sha") or ""):
+        return False
+    return grants.identity_matches(authority, app)
 
 
 def pictures_for(apps: list[Mapping[str, Any]], author_covers: set[str]) -> dict[str, dict[str, Any]]:

@@ -45,9 +45,11 @@ takes an app screenshot of its first screen for the card, unless the owner uploa
 The app sees a neutral visitor, not a person: no name, email or groups. An app screenshot
 is taken only for apps that read data as their owner or a Service account, never for apps that read
 data as each viewer, and only on an instance where apps have their own web address. It stops showing
-when the app changes owner or the identity it reads data as, and the next deployment takes a new one.
-{{ brand }} opens the app at most three times per deployment in total, and a failed attempt never replaces
-an earlier app screenshot. If your app needs a signed-in person to draw anything, or opening it
+when the app changes owner or the identity it reads data as, and when new code is deployed: until the new
+deployment's app screenshot is taken, the card shows the placeholder. Waking a sleeping app keeps the app
+screenshot, because the code is the same. {{ brand }} opens the app at most three times per deployment in total,
+and a failed attempt never replaces an earlier app screenshot; a first screen on which one of the app's own
+requests failed (an error answer from the app, not a missing file) counts as failed. If your app needs a signed-in person to draw anything, or opening it
 has a side effect, upload a cover image instead. An app can tell {{ brand }} its first screen is ready by setting
 `window.__agnesReady = true` once its first data has rendered, or by adding
 `<meta name="agnes-ready">` to the page (in Streamlit,
