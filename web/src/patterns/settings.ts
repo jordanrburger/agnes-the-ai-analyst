@@ -23,11 +23,9 @@ export interface SettingOption {
   label: string
 }
 
-export interface DraftEntry {
-  value: SettingValue
-  reset?: boolean
-  repair?: true
-}
+export type DraftEntry =
+  | { value: SettingValue; reset?: boolean; repair?: true; invalid?: never }
+  | { invalid: { text: string; message: string }; value?: never; reset?: never; repair?: never }
 
 export type Draft = Record<string, DraftEntry>
 
@@ -255,7 +253,7 @@ export function formatValue(item: Displayable, value: SettingValue | undefined):
 
 export function currentValue(draft: Draft, key: string, inForce: SettingValue): SettingValue {
   const entry = draft[key]
-  return entry ? entry.value : inForce
+  return entry && !entry.invalid ? entry.value : inForce
 }
 
 export function withEdit(
@@ -266,7 +264,7 @@ export function withEdit(
 ): Draft {
   const rest = { ...draft }
   delete rest[key]
-  if (!next.reset && !next.repair && sameValue(next.value, inForce)) return rest
+  if (!next.invalid && !next.reset && !next.repair && sameValue(next.value, inForce)) return rest
   return { ...rest, [key]: next }
 }
 

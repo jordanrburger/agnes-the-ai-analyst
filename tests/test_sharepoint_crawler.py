@@ -568,6 +568,53 @@ def _run(
 
 
 class TestDeltaFlow:
+    def test_preparation_profile_replays_only_its_scope_and_keeps_source_hash(self, crawl_env, monkeypatch):
+        scopes = [_drive_scope(), _drive_scope(source_scope_id="b!other", collection_id="other")]
+        connection = _connection(scopes)
+        other_delta = f"{GRAPH}/drives/b!other/root/delta"
+        selected_ctag = "first-version"
+
+        def handler(request):
+            if request.url.path.endswith("/content"):
+                return _content_response()
+            other = "b!other" in request.url.path
+            item = _file_item(item_id="other" if other else "item1", ctag="other-version" if other else selected_ctag)
+            delta = other_delta if other else DRIVE_DELTA
+            return httpx.Response(200, json={"value": [item], "@odata.deltaLink": delta + "?token=saved"})
+
+        monkeypatch.setattr(
+            "src.ingest.document_preparation.preparation_with_docling",
+            lambda: lambda path, mime, *, source_path: ConvertResult(f"# cpu {source_path}"),
+        )
+        seen = _install_graph(monkeypatch, handler)
+        assert _run(connection, monkeypatch)["new"] == 2
+        source_hash = FakeIngestor.instances[-1].ingested[0]["source_sha256"]
+        scopes[0].update(preparation_profile="docling-cuda", preparation_revision="first")
+        seen.clear()
+        _run(connection, monkeypatch)
+        (prepared,) = FakeIngestor.instances[-1].ingested
+        assert prepared["collection_id"] == "col1" and prepared["markdown"].startswith("# cpu ")
+        assert prepared["source_sha256"] == source_hash
+        assert any("b!other/root/delta?token=saved" in request for request in seen)
+        assert not any("b!drive1/root/delta?token=saved" in request for request in seen)
+        legacy = crawler.load_state("conn1")
+        legacy["preparation_profiles"]["b!drive1"]["b!drive1"] = "docling-cuda:first"
+        legacy["ctags"]["graph:item1"] = "docling-cuda:first\nfirst-version"
+        crawler.save_state("conn1", legacy)
+        scopes[0]["preparation_profile"] = "docling-cpu"
+        seen.clear()
+        _run(connection, monkeypatch)
+        assert not FakeIngestor.instances[-1].ingested
+        assert any("b!drive1/root/delta?token=saved" in request for request in seen)
+        selected_ctag = "second-version"
+        _run(connection, monkeypatch)
+        (updated,) = FakeIngestor.instances[-1].ingested
+        assert updated["collection_id"] == "col1" and updated["markdown"].startswith("# cpu ")
+        scopes[0].update(preparation_profile="default", preparation_revision="second")
+        _run(connection, monkeypatch)
+        (original,) = FakeIngestor.instances[-1].ingested
+        assert original["source_sha256"] == source_hash and original["markdown"] == "# converted"
+
     def test_pages_through_delta_and_persists_the_delta_link(self, crawl_env, monkeypatch):
         def handler(request: httpx.Request) -> httpx.Response:
             url = str(request.url)
@@ -4631,7 +4678,13 @@ class TestBundledShardCrawlsEachScopeIntoItsOwnCollection:
         _install_fake_state_store(monkeypatch, FakeStateStore())
         _install_runs_repo(monkeypatch)
         scope_a = _drive_scope(drive_id="b!drive1")
-        scope_b = _drive_scope(source_scope_id="b!drive2", collection_id="col2", drive_id="b!drive2")
+        scope_b = _drive_scope(
+            source_scope_id="b!drive2", collection_id="col2", drive_id="b!drive2", preparation_profile="docling-cuda"
+        )
+        monkeypatch.setattr(
+            "src.ingest.document_preparation.preparation_with_docling",
+            lambda: lambda path, mime, *, source_path: ConvertResult("prepared on cpu"),
+        )
         connection = _connection([scope_a, scope_b])
         monkeypatch.setattr("src.repositories.source_connections_repo", lambda: FakeSourceConnectionsRepo(connection))
 
@@ -4663,6 +4716,8 @@ class TestBundledShardCrawlsEachScopeIntoItsOwnCollection:
 
         landed = {row["stable_id"]: row["collection_id"] for row in FakeIngestor.instances[-1].ingested}
         assert landed == {"graph:itemA": "col1", "graph:itemB": "col2"}
+        markdown = {row["stable_id"]: row["markdown"] for row in FakeIngestor.instances[-1].ingested}
+        assert markdown == {"graph:itemA": "# converted", "graph:itemB": "prepared on cpu"}
 
 
 class TestKnownTargetTotals:

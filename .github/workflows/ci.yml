@@ -1556,7 +1556,7 @@ jobs:
           prune-cache: true
 
       - name: Install dependencies
-        run: scripts/ci/install-from-lock.sh dev server
+        run: scripts/ci/install-from-lock.sh dev server extraction
 
       - name: Pull the chat-sandbox stand-in image
         # tests/test_chat_docker_provider_daemon.py skips itself when this

@@ -13,7 +13,7 @@ import logging
 from collections.abc import Sequence
 
 from src.corpus_allowlist import classify
-from src.ingest.chunking import chunk_text
+from src.ingest.chunking import chunk_text, chunks_as_stored
 from src.ingest.collection_lock import (
     CollectionIngestBusy,
     CollectionLockLost,
@@ -24,6 +24,7 @@ from src.ingest.collection_rebuild import AWAITING_REBUILD, is_awaiting_rebuild
 from src.ingest.document import SourceDocument, embed_chunks, extract_document
 from src.ingest.embeddings import embedding_dimension, embedding_reuse_identity
 from src.ingest.formats import TABULAR_EXTS
+from src.ingest.markdown_sections import SECTION_VERSION
 from src.ingest.pages import pdf_page_starts, stored_source_name
 from src.ingest.spreadsheet import (
     TEXT_COLUMNS_NOTE,
@@ -209,8 +210,10 @@ def _chunk_embed_store(corpus_id: str, file_id: str, source) -> tuple[int, bool]
     pages = [c.page for c in chunks]
     if not any(page is not None for page in pages):
         previous = chunks_repo.list_chunk_pages(file_id)
-        if [(p["ordinal"], p["text"]) for p in previous] == [(c.ordinal, c.text) for c in chunks]:
-            pages = [p["page"] for p in previous]
+        if any(p["page"] is not None for p in previous):
+            kept = chunks_as_stored(source, [(p["ordinal"], p["text"]) for p in previous])
+            if kept is not None:
+                chunks, pages = kept, [p["page"] for p in previous]
     model = embedding_reuse_identity()
     try:
         known = chunks_repo.reusable_vectors(file_id, model)
@@ -579,7 +582,14 @@ def ingest_file(
                 status="needs_review",
                 detail={"tier": 1, "kind": "document", "reason": "extraction produced no text chunks"},
             )
-        detail = {"tier": 1, "kind": "document", "chunk_count": n, "embedded": embedded, "image_count": image_count}
+        detail = {
+            "tier": 1,
+            "kind": "document",
+            "chunk_count": n,
+            "embedded": embedded,
+            "image_count": image_count,
+            "sections": SECTION_VERSION,
+        }
         if scan_ocr_used:
             detail["scan_ocr"] = True
         if notes:
