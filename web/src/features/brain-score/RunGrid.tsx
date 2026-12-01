@@ -95,6 +95,11 @@ interface CellProps {
   onOpenAttempt: (attemptId: string) => void
 }
 
+const SELECTED_CELL = {
+  background: 'var(--ds-state-selected-bg)',
+  color: 'var(--ds-state-selected-ink)',
+}
+
 function GridCellView({
   question,
   persona,
@@ -124,7 +129,7 @@ function GridCellView({
       variant="invisible"
       size="small"
       block
-      className={pressed ? 'tw:bg-selected tw:text-selected-foreground' : undefined}
+      style={pressed ? SELECTED_CELL : undefined}
       aria-pressed={pressed}
       onClick={() => onOpenAttempt(attemptId)}
     >
