@@ -882,6 +882,7 @@ class LiveDataService:
             prior = previous.get(query.name)
             resolution = None
             tables: list[str] | None = None
+            read: list[str] | None = None
             try:
                 sql = reader_params.default_sql(query) if query.parameters else query.sql
                 if query.metric is not None or query.certified is not None:
@@ -941,7 +942,9 @@ class LiveDataService:
                 }
                 evidence = certified_entries.attempt_evidence(resolution) if prior is None else prior.get("evidence")
                 write = self._carried_write(query, prior, message, evidence)
-                writes.append({**write, "truncated": True} if over_cap else write)
+                if isinstance(exc, row_cap.PartialResult):
+                    write = {**write, "truncated": over_cap, "source_tables": read}
+                writes.append(write)
                 continue
             self.store.put_bytes(key, payload, hashlib.md5(payload, usedforsecurity=False).hexdigest())
             results[query.name] = {
@@ -2458,7 +2461,7 @@ class LiveDataService:
             **({"inputs": inputs} if inputs is not None else {}),
         )
         if result.truncated:
-            row_cap.check(query.name, len(result.rows), True, cap, max_result_bytes())
+            row_cap.check(query.name, len(result.rows), True, min(cap, _catalog_row_ceiling()), max_result_bytes())
         # Normalized ONCE, here, so the size check, the stored object, the
         # viewer cache and the reader's JSON response all encode the same
         # values. The runner is a protocol: the catalog runner already
@@ -3397,6 +3400,12 @@ def _policy_reason(exc: BaseException) -> str | None:
     detail = getattr(exc, "detail", None)
     reason = detail.get("reason") if isinstance(detail, dict) else None
     return reason if isinstance(reason, str) and reason.startswith("policy_") else None
+
+
+def _catalog_row_ceiling() -> int:
+    from app.api.query import _max_query_rows
+
+    return _max_query_rows()
 
 
 def _over_cap(exc: BaseException) -> bool:

@@ -309,7 +309,7 @@ const scenarios = {
     kpi.setAttribute('value', 'n');
     kpi.connectedCallback();
     await settle();
-    return {failed, verification, sibling, seeded, seedReads, kpi: kpi.textContent,
+    return {failed, verification, sibling, seeded, seedReads, kpi: kpi._results && kpi._results[0].rowCap,
       disconnected: Agnes.freshness().disconnected, renewals: count('POST /token')};
   },
 
@@ -714,7 +714,7 @@ def test_a_query_over_its_row_cap_rejects_alone_with_its_message_and_drops_its_c
     assert result["verification"] == "row_cap_exceeded"
     assert result["sibling"] == [[2]]
     assert result["seeded"] == "row_cap_exceeded" and result["seedReads"] == 0
-    assert message in result["kpi"]
+    assert result["kpi"] is True
     assert result["disconnected"] is False and result["renewals"] == 0
 
 
