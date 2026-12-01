@@ -1960,22 +1960,32 @@ class ImprovementProposalsPgRepository:
         with self._engine.connect() as conn:
             return [dict(r._mapping) for r in conn.execute(stmt)]
 
-    def reviewed_for_item(self, item_id: str, *, reader: MemoryReader) -> list[dict]:
+    def reviewed_by_person(self, item_id: str, *, not_decided_by: str, reader: MemoryReader) -> bool:
         reader.require_organisation()
         proposals = self._proposals
-        stmt = (
-            sa.select(proposals)
-            .where(
+        listed = proposals.c.payload["conflict_item_ids"]
+        names_conflicts = (
+            sa.case((sa.func.jsonb_typeof(listed) == "array", sa.func.jsonb_array_length(listed)), else_=0) > 0
+        )
+        stmt = sa.select(
+            sa.exists().where(
                 proposals.c.target_kind == TARGET_KIND_MEMORY,
                 proposals.c.status.in_((STATUS_APPLIED, STATUS_REJECTED)),
                 sa.func.coalesce(proposals.c.policy_decision, "review") == "review",
-                proposals.c.target_id == item_id,
+                proposals.c.decided_by.is_not(None),
+                proposals.c.decided_by != not_decided_by,
+                sa.or_(
+                    sa.and_(
+                        proposals.c.target_id == item_id,
+                        sa.or_(proposals.c.action == "resolve_conflict", names_conflicts),
+                    ),
+                    listed.contains([item_id]),
+                ),
                 reader.proposal_clause(proposals),
             )
-            .order_by(proposals.c.created_at, proposals.c.id)
         )
         with self._engine.connect() as conn:
-            return [dict(r._mapping) for r in conn.execute(stmt)]
+            return bool(conn.execute(stmt).scalar())
 
     def open_for_targets(self, target_ids: Sequence[str], *, reader: MemoryReader) -> list[dict]:
         reader.require_organisation()

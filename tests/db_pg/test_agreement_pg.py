@@ -135,8 +135,20 @@ def test_a_fact_a_person_settled_in_review_is_left_to_people(store):
     from src.corporate_memory.review import decide
 
     proposals, items = store
-    earlier = _conflict(proposals, NINETY, _said("u_x", NINETY, "t_x"))
-    decide(earlier["id"], decision="reject", actor_id="admin1", note="14 days is right")
+    earlier = proposals.create(
+        action="update",
+        subject="refund window",
+        target_id="mem_other",
+        payload={
+            "title": "refund window",
+            "statement": NINETY,
+            "scope": "all",
+            "domain_ids": [],
+            "conflict_item_ids": ["mem_refunds"],
+        },
+        evidence=[_said("u_x", NINETY, "t_x")],
+    )
+    decide(earlier["id"], decision="reject", actor_id="admin1", note="14 days is right in both")
     _, _, versions = _two_versions(proposals)
     grouping = Grouping(versions)
     assert settle_by_agreement("mem_refunds", model=lambda: grouping) is None
@@ -207,3 +219,20 @@ def test_an_edited_winning_draft_is_screened_again_through_the_autopilot(store):
     assert items.get("mem_refunds", reader=MemoryReader.organisation())["statement"] == edited
     payload = proposals.get(thirty["id"], reader=MemoryReader.organisation())["payload"]
     assert payload[SCREENED_STATEMENT_KEY] == edited
+
+
+def test_a_run_out_of_calls_resumes_from_the_kept_grouping(store):
+    from src.corporate_memory.autopilot import Judging, _settle_by_agreement
+
+    proposals, items = store
+    edited = "Refunds are accepted within 30 days of delivery."
+    thirty = _conflict(proposals, edited, _said("u_a", THIRTY, "t_a"), _said("u_b", THIRTY, "t_b"), screened=THIRTY)
+    versions = [{"statement": THIRTY, "people": ["u_a", "u_b"], "proposals": [thirty["id"]], "stored": False}]
+    first = Grouping(versions, screen={"approve": True, "reason": "both said 30 days"})
+    assert _settle_by_agreement("mem_refunds", Judging(extractor=first, agreement_budget=1)) is None
+    assert first.calls == 1 and first.screened == []
+    second = Grouping(versions, screen={"approve": True, "reason": "both said 30 days"})
+    outcome = _settle_by_agreement("mem_refunds", Judging(extractor=second, agreement_budget=1))
+    assert outcome is not None and outcome.applied == thirty["id"]
+    assert second.calls == 1 and len(second.screened) == 1
+    assert items.get("mem_refunds", reader=MemoryReader.organisation())["statement"] == edited

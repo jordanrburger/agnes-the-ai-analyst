@@ -14,6 +14,7 @@ logger = logging.getLogger(__name__)
 AGREEMENT_KEY = "settled_by_agreement"
 OTHER_VERSIONS_KEY = "other_versions"
 CHECKED_KEY = "agreement_checked"
+GROUPED_KEY = "agreement_grouped"
 SCREENED_STATEMENT_KEY = "agreement_screened_statement"
 MIN_PEOPLE = 2
 HIDDEN_EVIDENCE = ("withdrawal", "recheck")
@@ -82,6 +83,10 @@ class Said:
 
 
 class _Stale(Exception):
+    pass
+
+
+class Deferred(Exception):
     pass
 
 
@@ -230,7 +235,7 @@ def group(
 
 
 def versions_of(
-    item: dict, proposals: list[dict], heard: Heard, model: Callable[[], Any]
+    proposals: list[dict], heard: Heard, fetch: Callable[[], list[dict] | None]
 ) -> tuple[set[str], list[Version]] | None:
     said = heard.said
     people = {s.user_id for s in said}
@@ -247,7 +252,7 @@ def versions_of(
             said[0].statement, sorted({s.proposal_id for s in said}), set(people), list(proposed), backers
         )
         return set(), [version]
-    grouped = group(model(), str(item.get("statement") or ""), said, str(item["id"]), proposed)
+    grouped = fetch()
     if grouped is None:
         return None
     entries = [e for e in grouped if isinstance(e, dict)]
@@ -262,7 +267,8 @@ def versions_of(
     versions: list[Version] = []
     for entry in entries:
         members = {str(p) for p in entry.get("people") or [] if people_seen.get(str(p)) == 1}
-        own = sorted({str(p) for p in entry.get("proposals") or [] if wording_seen.get(str(p)) == 1})
+        listed = {str(p) for p in entry.get("proposals") or []}
+        own = [pid for pid in proposed if pid in listed and wording_seen.get(pid) == 1]
         if not members:
             continue
         if entry.get("stored") is True:
@@ -290,13 +296,9 @@ def winner(stored: set[str], versions: list[Version]) -> Version | None:
 
 def people_settled(item_id: str) -> bool:
     from src.corporate_memory.autopilot import AUTOPILOT_ACTOR
-    from src.corporate_memory.conflict_owner import is_conflict
     from src.repositories import improvement_proposals_repo
 
-    return any(
-        is_conflict(p) and str(p.get("decided_by") or "") not in ("", AUTOPILOT_ACTOR)
-        for p in improvement_proposals_repo().reviewed_for_item(item_id, reader=_reader())
-    )
+    return improvement_proposals_repo().reviewed_by_person(item_id, not_decided_by=AUTOPILOT_ACTOR, reader=_reader())
 
 
 def _people_word(count: int) -> str:
@@ -444,7 +446,23 @@ def settle_by_agreement(
         from src.corporate_memory.llm_client import build_memory_extractor
 
         model = build_memory_extractor
-    found = versions_of(item, proposals, heard, model)
+    oldest = str(proposals[0]["id"])
+    cached = (proposals[0].get("payload") or {}).get(GROUPED_KEY)
+
+    def fetch() -> list[dict] | None:
+        if isinstance(cached, dict) and cached.get("fingerprint") == checked:
+            return list(cached.get("versions") or [])
+        grouped = group(model(), str(item.get("statement") or ""), said, item_id, _proposed(proposals))
+        if grouped is not None:
+            improvement_proposals_repo().set_payload_value(
+                oldest, GROUPED_KEY, {"fingerprint": checked, "versions": grouped}
+            )
+        return grouped
+
+    try:
+        found = versions_of(proposals, heard, fetch)
+    except Deferred:
+        return None
     if found is None:
         return None
     backing, versions = found
@@ -452,7 +470,7 @@ def settle_by_agreement(
     chosen = winner(stored, versions)
     repo = improvement_proposals_repo()
     if chosen is None:
-        repo.set_payload_value(str(proposals[0]["id"]), CHECKED_KEY, checked)
+        repo.set_payload_value(oldest, CHECKED_KEY, checked)
         return None
     behind = (
         f"what the Brain said came from {_people_word(len(stored))}."
@@ -463,7 +481,7 @@ def settle_by_agreement(
     done, retry = _apply(item, chosen, proposals, len(stored), note, screen)
     if done is None:
         if not retry:
-            repo.set_payload_value(str(proposals[0]["id"]), CHECKED_KEY, checked)
+            repo.set_payload_value(oldest, CHECKED_KEY, checked)
         return None
     applied, closed = done
     logger.info(

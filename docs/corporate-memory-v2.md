@@ -2205,8 +2205,10 @@ storing. Off, every step below behaves as described in the rest of this document
    same answer in other words is one version); identical wordings, compared exactly apart from whitespace, need
    no call. A person the grouping puts in two versions counts for none. The inputs, including the ids of the
    live evidence rows, are fingerprinted (payload key `agreement_checked` on the oldest conflict), so an
-   unchanged tie or a refused draft is not checked again until someone reports anew, and a sweep makes at most
-   `limit` agreement model calls (grouping and screening), apart from the proposals it judges. The version with the most people wins when it has at least 2
+   unchanged tie or a refused draft is not checked again until someone reports anew. The grouping reply is kept
+   under the same fingerprint (`agreement_grouped`), and a sweep makes at most `limit` agreement model calls
+   (grouping and screening); a check that runs out is deferred, not refused, and the next sweep resumes it from
+   the kept grouping. The version with the most people wins when it has at least 2
    (`MIN_PEOPLE`), more than the stored item and more than every other version: a proposal that states it is
    approved as `agnes-autopilot` with `policy_decision` `auto`, as its own drafted statement, which must have
    been screened in exactly this wording (payload key `agreement_screened_statement`; an edited draft is
@@ -2218,8 +2220,8 @@ storing. Off, every step below behaves as described in the rest of this document
    conflict proposal on the item is rejected with a note naming the winner, and each decision request closes
    with "Settled by agreement: …". One person against the stored item, a tie, or fewer people than the stored
    side changes nothing. Once a person decided a conflict about the item in review (an applied or rejected
-   conflict proposal targeting it with `policy_decision` `review` not decided by Agnes, with or without a
-   decision request),
+   conflict proposal that targets it or lists it in `conflict_item_ids`, with `policy_decision` `review`, not
+   decided by Agnes, with or without a decision request; one indexed existence check),
    Agnes never settles that item by agreement again; new versions go to people.
    **Answered questions** (`src/corporate_memory/answered_questions.py`). After Agnes stores a fact, and in each
    sweep for facts of the last 14 days checked before the latest ask of some open question (the proposal's payload

@@ -1032,6 +1032,10 @@ class MemoryAutopilotRunOut(BaseModel):
     questions_answered: int = Field(
         0, description="Open knowledge questions this run closed because a stored fact answers them."
     )
+    budget_used: int | None = Field(
+        None,
+        description="How much of `limit` the run used: proposals decided, failed, or held after a model call.",
+    )
 
 
 class MemorySourceGapPromotionIn(BaseModel):

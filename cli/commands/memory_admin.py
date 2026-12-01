@@ -1349,7 +1349,8 @@ def autopilot_run(
         for key in ("approved", "rejected", "skipped", "error"):
             totals[key] += int(run.get(key) or 0)
         totals["held"] = len(held)
-        judged = int(run["approved"]) + int(run["rejected"]) + int(run["error"])
+        used = run.get("budget_used")
+        judged = int(used) if used is not None else int(run["approved"]) + int(run["rejected"]) + int(run["error"])
         if limit:
             left -= judged
         if rejected or not run["remaining"] or not judged or (limit and left <= 0):

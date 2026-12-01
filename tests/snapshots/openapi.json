@@ -102963,6 +102963,18 @@
             "title": "Approved",
             "type": "integer"
           },
+          "budget_used": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How much of `limit` the run used: proposals decided, failed, or held after a model call.",
+            "title": "Budget Used"
+          },
           "error": {
             "title": "Error",
             "type": "integer"

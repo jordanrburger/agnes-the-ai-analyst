@@ -108,6 +108,7 @@ class Judging:
     answered: int = 0
     agreement_calls: int = 0
     agreement_budget: int = SWEEP_LIMIT
+    screens: int = 0
 
     def model(self):
         if self.extractor is None:
@@ -301,6 +302,7 @@ def _hold_conflict(proposal: dict[str, Any], judging: Judging, done: Callable[..
             return _reject(proposal, GONE_NOTE, done)
         if not any(row.get("withdrawn_at") is None for row in proposal.get("evidence") or []):
             return done("skipped", "no visible evidence yet")
+        judging.screens += 1
         verdict = screen_conflict(judging.model(), proposal, target=_target(proposal), timeout_s=JUDGE_TIMEOUT_SECONDS)
         if verdict is None:
             return done("error", "the model gave no usable answer; the next sweep retries")
@@ -342,12 +344,14 @@ def _sweep_questions(judging: Judging, deadline: float | None = None) -> int:
 
 
 def _settle_by_agreement(item_id: str, judging: Judging):
-    from src.corporate_memory.agreement import settle_by_agreement
+    from src.corporate_memory.agreement import Deferred, settle_by_agreement
 
     if not item_id or judging.agreement_calls >= judging.agreement_budget:
         return None
 
     def model():
+        if judging.agreement_calls >= judging.agreement_budget:
+            raise Deferred
         judging.agreement_calls += 1
         return judging.model()
 
@@ -358,7 +362,11 @@ def _settle_by_agreement(item_id: str, judging: Judging):
         fresh = improvement_proposals_repo().get(str(proposal["id"]), reader=MemoryReader.organisation())
         if fresh is None:
             return False
-        verdict = screen_conflict(model(), fresh, target=_target(fresh), timeout_s=JUDGE_TIMEOUT_SECONDS)
+        try:
+            extractor = model()
+        except Deferred:
+            return None
+        verdict = screen_conflict(extractor, fresh, target=_target(fresh), timeout_s=JUDGE_TIMEOUT_SECONDS)
         return None if verdict is None else verdict.approve
 
     try:
@@ -436,7 +444,7 @@ def rejudge_rejected(*, limit: int = SWEEP_LIMIT, extractor=None) -> dict[str, A
         return {"status": "skipped", "reason": "brain_autopilot off"}
     proposals = improvement_proposals_repo()
     ids = proposals.rejected_by(AUTOPILOT_ACTOR, target_kind=TARGET_KIND_MEMORY, reader=MemoryReader.organisation())
-    judging = Judging(extractor=extractor)
+    judging = Judging(extractor=extractor, agreement_budget=limit)
     for proposal_id in ids[:limit]:
         if proposals.reopen_rejected(proposal_id, decided_by=AUTOPILOT_ACTOR):
             _audit_reopened(proposal_id)
@@ -488,11 +496,13 @@ def sweep(*, limit: int = SWEEP_LIMIT, deadline: float | None = None, extractor=
         if judged >= limit or (deadline is not None and time.monotonic() >= deadline):
             remaining += len(ids) - position
             break
+        screens = judging.screens
         result = settle_quietly(proposal_id, judging)
-        if result is None or result.outcome in (APPROVED, REJECTED, "error"):
+        if result is None or result.outcome in (APPROVED, REJECTED, "error") or judging.screens > screens:
             judged += 1
     return {
         **_summary(judging, opened=len(ids), remaining=remaining),
+        "budget_used": judged,
         "repaired": repaired,
         "questions_answered": judging.answered + _sweep_questions(judging, deadline),
     }
