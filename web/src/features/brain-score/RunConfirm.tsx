@@ -13,9 +13,7 @@ import { pluralize } from '../../patterns/pluralize'
 import { brainScoreKeys, SETS_PREFIX, type RunPlan, type SetDetail, type RunDetail } from './api'
 import { personaName } from './setView'
 
-type StartResult = Awaited<ReturnType<typeof startRun>>
-
-const isPlan = (body: StartResult): body is RunPlan => 'estimate_usd' in body
+const isPlan = (body: object): body is RunPlan => 'estimate_usd' in body
 
 function startRun(api: ApiClient, setId: string, confirm: boolean, key: string) {
   return unwrap(
@@ -53,8 +51,7 @@ export function RunConfirm({
     queryKey: [...brainScoreKeys.set(setId), 'plan', key],
     queryFn: async (): Promise<RunPlan> => {
       const body = await startRun(api, setId, false, key)
-      if (!isPlan(body)) throw new Error('This set already has a run in progress.')
-      return body
+      return body as RunPlan
     },
     enabled: open,
     gcTime: 0,
@@ -92,10 +89,7 @@ export function RunConfirm({
       confirmLabel="Run"
       busyLabel="Starting…"
       busy={start.isPending}
-      confirmDisabled={!data || data.answers === 0}
-      confirmDisabledReason={
-        data && data.answers === 0 ? 'Everyone in this set is left out' : undefined
-      }
+      confirmDisabled={!data}
       loading={!data && !plan.error ? 'Pricing the run' : undefined}
       error={error ? humanError(error) : undefined}
       onCancel={close}
@@ -151,7 +145,13 @@ export function StopRunConfirm({
           params: { path: { run_id: run!.id } },
         }),
       ),
-    meta: { success: 'Run stopped.', errorShownInline: true },
+    meta: {
+      success: (data: unknown) =>
+        (data as { cancelled?: boolean }).cancelled === false
+          ? 'This run had already ended.'
+          : 'Run stopped.',
+      errorShownInline: true,
+    },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: brainScoreKeys.run(run!.id) })
       void queryClient.invalidateQueries({ queryKey: brainScoreKeys.set(run!.set_id) })

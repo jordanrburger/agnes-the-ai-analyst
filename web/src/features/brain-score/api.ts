@@ -100,6 +100,7 @@ export function useSet(api: ApiClient, setId: string) {
       unwrap(
         api.GET('/api/admin/brain-score/sets/{set_id}', { params: { path: { set_id: setId } } }),
       ),
+    refetchInterval: (q) => (q.state.data?.runs.some((r) => isActiveRun(r.status)) ? 3000 : false),
   })
 }
 

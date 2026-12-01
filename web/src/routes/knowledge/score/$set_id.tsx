@@ -1,5 +1,5 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { knowledgeNav } from '../../../features/knowledge/KnowledgeNav'
 import { useRun, useSet, type SetDetail } from '../../../features/brain-score/api'
 import { AttemptPanel } from '../../../features/brain-score/AttemptPanel'
@@ -57,6 +57,10 @@ function BrainScoreSetRoute() {
     })
   const addQuestion = () => open({ question: 'new' })
   const set = query.data
+  const activeRun = set ? activeRunOf(set, run.data?.run) : undefined
+  useEffect(() => {
+    if (!activeRun && dialog === 'stop') setDialog(null)
+  }, [activeRun, dialog])
   return (
     <DetailPage<SetDetail>
       query={query}
@@ -64,7 +68,7 @@ function BrainScoreSetRoute() {
       header={(s) => ({
         ...setHeader(s, {
           now,
-          activeRun: activeRunOf(s, run.data?.run),
+          activeRun,
           stop: () => setDialog('stop'),
           busy: actions.busy,
           addQuestion,
@@ -125,7 +129,7 @@ function BrainScoreSetRoute() {
           />
           <StopRunConfirm
             api={api}
-            run={activeRunOf(set, run.data?.run)}
+            run={activeRun}
             open={dialog === 'stop'}
             onClose={() => setDialog(null)}
           />

@@ -86,7 +86,7 @@ const doneOf = (run: RunRow): string => ofText([run.coverage.done, run.coverage.
 export const activeRunOf = (set: SetDetail, selected: RunRow | undefined): RunRow | undefined =>
   selected && isActiveRun(selected.status)
     ? selected
-    : set.runs.find((run) => isActiveRun(run.status))
+    : set.runs.find((run) => run.id !== selected?.id && isActiveRun(run.status))
 
 export interface SetHeaderContext {
   now: Date

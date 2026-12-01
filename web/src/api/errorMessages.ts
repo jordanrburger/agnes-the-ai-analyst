@@ -329,6 +329,15 @@ const MESSAGES: Record<string, Message> = {
     'This capability has changed meanwhile. Reload the page to see what is current.',
   capability_evidence_not_found: 'This question is no longer open.',
   capability_evidence_decided: 'You already answered this. Reload the Inbox to see it.',
+  run_in_progress: (info) =>
+    sentence(info.message) ||
+    'This set already has a run in progress. Wait for it to end or stop it.',
+  nothing_to_run: (info) =>
+    sentence(info.message) || 'Nobody in this set can be asked right now. Check the people in it.',
+  plan_too_large: (info) =>
+    sentence(info.message) ||
+    'This run is too large. Remove some questions or people and try again.',
+  set_archived: (info) => sentence(info.message) || 'This set is archived. Unarchive it first.',
   invalid_content: (info) => sentence(info.message) || 'Check what you entered and try again.',
   vault_key_invalid:
     'Secrets cannot be stored because the encryption key on this instance is not valid. Ask an admin to fix it.',
