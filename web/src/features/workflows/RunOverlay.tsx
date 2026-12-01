@@ -110,7 +110,6 @@ export function overlayStatuses(
   return statuses
 }
 
-
 export function takenWords(
   info: Pick<DiagramInfo, 'outcomeWords'> | undefined,
   step: Pick<RunStep, 'decision'> | undefined,
@@ -263,15 +262,7 @@ export function RunOverlayDiagram({
             loops: 'back',
           })
         : null,
-    [
-      tooManyRounds,
-      shownMode,
-      model,
-      definition,
-      rootSteps,
-      pinned?.agent_runs,
-      starter,
-    ],
+    [tooManyRounds, shownMode, model, definition, rootSteps, pinned?.agent_runs, starter],
   )
   const drawing = tooManyRounds ? null : unrolled
   const graph = folded ?? laned
