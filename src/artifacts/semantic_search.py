@@ -11,6 +11,7 @@ from typing import Any
 
 import sqlalchemy as sa
 
+from src.artifacts import search_mirror
 from src.artifacts.search_models import (
     SearchModelError,
     SearchModelSkipped,
@@ -409,6 +410,9 @@ def _semantic(
                 memory=memory,
                 memory_deadline=deadline,
                 windows=SECTION_WINDOWS,
+                index_model=(
+                    search_mirror.serving_model(config.fingerprint, config.dimensions) if in_database else None
+                ),
                 **filters,
             )
         by_id = {c["id"]: c for c in candidates}

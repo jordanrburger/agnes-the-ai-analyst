@@ -1,9 +1,15 @@
-import { Button, Skeleton } from '@keboola/design'
+import { Button } from '@keboola/design'
 import { ChevronRight, Sparkles } from '@keboola/design/icons'
 import type { ReactNode } from 'react'
 import { AppLink, ListRow, clock, toDate } from '../../patterns'
 import { ConnectTile } from '../../patterns/ConnectTile'
-import { LandingCard, LandingGroup, LandingList, LandingRunRow } from '../../patterns/LandingPage'
+import {
+  LandingCard,
+  LandingGroup,
+  LandingList,
+  LandingRunRow,
+  LandingSkeletonRows,
+} from '../../patterns/LandingPage'
 import { SectionFailed } from '../../patterns/SectionEmpty'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
 import { askInChat } from '../../patterns/askHandoff'
@@ -366,19 +372,6 @@ export function NeedItemRow({
   )
 }
 
-export function LoadingRows({ count = 2 }: { count?: number }) {
-  return (
-    <div className="landing-day__loading" aria-busy="true" aria-label="Loading">
-      {Array.from({ length: count }, (_, i) => i).map((i) => (
-        <div key={i} className="landing-day__skeleton">
-          <Skeleton className="landing-day__skeleton-mark" />
-          <Skeleton className="landing-day__skeleton-line" />
-        </div>
-      ))}
-    </div>
-  )
-}
-
 export function ConnectGroupTile({ group }: { group: DayGroup }) {
   const pluginsOn = usePluginsDestination()
   const href =
@@ -422,7 +415,7 @@ export function ConnectedSoon({ group }: { group: DayGroup }) {
 function GroupBody({ group, now, onRetry }: { group: DayGroup; now: Date; onRetry?: () => void }) {
   if (group.state === 'not-offered' || group.state === 'not-connected' || group.state === 'expired')
     return <ConnectGroupTile group={group} />
-  if (group.state === 'loading') return <LoadingRows />
+  if (group.state === 'loading') return <LandingSkeletonRows rows={2} />
   if (group.state === 'error')
     return (
       <SectionFailed
@@ -572,7 +565,7 @@ export function TodayCard({
           {runsShown && (
             <LandingGroup title="Agent runs">
               {runs === undefined ? (
-                <LoadingRows />
+                <LandingSkeletonRows rows={2} />
               ) : runs === null ? (
                 <GroupBody
                   group={{

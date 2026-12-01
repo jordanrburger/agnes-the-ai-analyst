@@ -8,7 +8,7 @@ import { FormReceipts } from '../../features/workflows/FormReceipts'
 import { formAnswers, formFields, formValues } from '../../features/workflows/formStart'
 import { FORM_KEY, FORM_RUNS_KEY, RUNS_KEY } from '../../features/workflows/keys'
 import type { WorkflowForm } from '../../features/workflows/types'
-import { Note, StateView } from '../../patterns'
+import { LoadFailed, Note, StateView } from '../../patterns'
 import { FormPage, type FormValues } from '../../patterns/FormPage'
 import { toast } from '../../patterns/toast'
 import { searchFlag } from '../../searchParams'
@@ -191,7 +191,7 @@ function WorkflowFormRoute() {
             message="This form does not exist, is not open to you, or its workflow is not active."
           />
         ) : (
-          <StateView state="failed" message="Failed to load the form. Reload to try again." />
+          <LoadFailed what="the form" query={query} />
         )
       }
     />

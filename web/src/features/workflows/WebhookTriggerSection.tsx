@@ -7,6 +7,7 @@ import {
   ConfirmAction,
   CopyValue,
   FactList,
+  LoadFailed,
   Note,
   ResultDialog,
   StateView,
@@ -267,9 +268,13 @@ export function WebhookTriggerSection({ api, show }: { api: ApiClient; show: Wor
         </Note>
       )}
       {trigger.isPending ? (
-        <StateView state="loading" size="inline" message="Loading…" />
+        <StateView state="loading" size="inline" message="Loading the start settings…" />
       ) : trigger.isError ? (
-        <StateView state="failed" size="inline" message={workflowError(trigger.error)} />
+        <LoadFailed
+          what="the start settings"
+          query={trigger}
+          reason={workflowError(trigger.error)}
+        />
       ) : armed ? (
         <>
           <FactList facts={facts} layout="properties" label="Start from another system" />

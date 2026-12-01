@@ -189,7 +189,10 @@ def test_required_overview_marks_members_without_sessions_stale(admin_client, st
     from app.auth.pat_resolver import TELEMETRY_SCOPE
 
     mint_pat(
-        "analyst1", "analyst@test.com", CreateTokenRequest(name="otel", scope=TELEMETRY_SCOPE, expires_in_days=None)
+        "analyst1",
+        "analyst@test.com",
+        CreateTokenRequest(name="otel", scope=TELEMETRY_SCOPE, expires_in_days=None),
+        allowed_scopes={TELEMETRY_SCOPE},
     )
     policy = {"sections": {"session_telemetry": {"required_for_groups": ["contractors", "Nobody"]}}}
     assert admin_client.post("/api/admin/server-config", json=policy).status_code == 200

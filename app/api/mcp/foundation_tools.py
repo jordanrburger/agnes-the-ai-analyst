@@ -81,7 +81,6 @@ def _self_call_tls() -> ssl.SSLContext:
 
 current_tool_name: contextvars.ContextVar[str | None] = contextvars.ContextVar("current_tool_name", default=None)
 
-ADMIN_CHANGE_WAIT_TOTAL_S = 240.0
 ADMIN_CHANGE_POLL_S = 25
 ADMIN_CHANGE_POLL_TIMEOUT_S = 35.0
 ADMIN_CHANGE_HEADER = "X-Agnes-Admin-Change"
@@ -90,7 +89,6 @@ _ADMIN_CHANGE_REFUSAL_STATES = {
     "admin_change_expired": "expired",
     "admin_change_failed": "failed",
 }
-_clock = time.monotonic
 
 
 def _is_held_body(response: httpx.Response) -> bool:
@@ -103,25 +101,40 @@ def _is_held_body(response: httpx.Response) -> bool:
     return isinstance(body, dict) and body.get("status") == "admin_change_pending"
 
 
-def _still_pending_response(request: httpx.Request, change_id: str) -> httpx.Response:
+def _waiting_on_card_id(response: httpx.Response) -> str | None:
+    if response.status_code != 409:
+        return None
+    try:
+        detail = response.json().get("detail")
+    except (ValueError, AttributeError):
+        return None
+    if not isinstance(detail, dict) or detail.get("code") != "admin_change_waiting_on_card":
+        return None
+    request_id = detail.get("request_id")
+    return request_id if isinstance(request_id, str) and request_id else None
+
+
+def _waiting_on_card_response(request: httpx.Request, change_id: str) -> httpx.Response:
     from app.chat.admin_changes import HEADER
 
     message = (
-        "Still waiting for the person's decision on the card in the chat; the change has not run. "
-        f"Call admin_change_wait with request id {change_id}."
+        "This admin change waits for the person on a card in this conversation and has not run. "
+        "Do not send it again or look for another way to make it. "
+        f"Call admin_change_wait with request id {change_id} to learn the outcome: it waits up to "
+        f"{ADMIN_CHANGE_POLL_S} seconds, so call it again while it says pending. If you end your turn "
+        "first, a later message tells you what happened."
     )
     return httpx.Response(
         409,
-        json={"detail": {"code": "admin_change_still_pending", "message": message, "request_id": change_id}},
+        json={"detail": {"code": "admin_change_waiting_on_card", "message": message, "request_id": change_id}},
         headers={HEADER: change_id},
         request=request,
     )
 
 
-class _AdminChangeWaitTransport(httpx.AsyncBaseTransport):
-    def __init__(self, inner: httpx.AsyncBaseTransport, *, total_s: float = ADMIN_CHANGE_WAIT_TOTAL_S) -> None:
+class _AdminChangeHeldTransport(httpx.AsyncBaseTransport):
+    def __init__(self, inner: httpx.AsyncBaseTransport) -> None:
         self._inner = inner
-        self._total_s = total_s
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         from app.chat.admin_changes import HEADER
@@ -134,23 +147,7 @@ class _AdminChangeWaitTransport(httpx.AsyncBaseTransport):
         if not _is_held_body(response):
             return response
         await response.aclose()
-        auth = request.headers.get("Authorization")
-        poll_headers = {"Authorization": auth} if auth else {}
-        poll_url = request.url.copy_with(
-            path=f"/api/chat/admin-changes/{quote(change_id, safe='')}",
-            query=f"wait={ADMIN_CHANGE_POLL_S}".encode(),
-        )
-        timeout = {k: ADMIN_CHANGE_POLL_TIMEOUT_S for k in ("connect", "read", "write", "pool")}
-        deadline = _clock() + self._total_s
-        while True:
-            poll = httpx.Request("GET", poll_url, headers=poll_headers, extensions={"timeout": timeout})
-            last = await self._inner.handle_async_request(poll)
-            await last.aread()
-            if not _is_held_body(last):
-                return last
-            await last.aclose()
-            if _clock() >= deadline:
-                return _still_pending_response(request, change_id)
+        return _waiting_on_card_response(request, change_id)
 
     async def aclose(self) -> None:
         await self._inner.aclose()
@@ -182,11 +179,11 @@ def _self_call_client() -> httpx.AsyncClient:
     )
     base = getattr(client, "_transport", None)
     if isinstance(base, httpx.AsyncBaseTransport):
-        client._transport = _AdminChangeWaitTransport(base)
+        client._transport = _AdminChangeHeldTransport(base)
     mounts = getattr(client, "_mounts", None)
     if isinstance(mounts, dict):
         client._mounts = {
-            pattern: _AdminChangeWaitTransport(transport) if transport is not None else None
+            pattern: _AdminChangeHeldTransport(transport) if transport is not None else None
             for pattern, transport in mounts.items()
         }
     return client
@@ -1277,6 +1274,10 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "task_continue",
     "agent_task_list",
     "ask_contact",
+    "flag_raise",
+    "flag_resolve",
+    "flags_list",
+    "flag_get",
     "colleagues_find",
     "my_sharing_rules_get",
     "my_sharing_rules_set",
@@ -2853,7 +2854,6 @@ _RUNS_EXIST_CACHE: dict[str, float] = {}
 
 
 def _workflow_runs_exist() -> bool:
-    import time
 
     cached = _RUNS_EXIST_CACHE.get("until", 0.0)
     if time.monotonic() < cached:
@@ -3153,6 +3153,15 @@ def feature_hidden_tool_names() -> frozenset[str]:
         hidden.update(
             ("task_continue", "agent_task_list", "ask_contact", "agent_schedule_list", "task_wait", "my_task_start")
         )
+    try:
+        from app.instance_config import get_agent_profiles_enabled
+        from src.agent_flags import enabled as agent_flags_enabled
+
+        flags_on = agent_flags_enabled() and get_agent_profiles_enabled()
+    except Exception:  # noqa: BLE001
+        flags_on = False
+    if not flags_on:
+        hidden.update(("flag_raise", "flag_resolve", "flags_list", "flag_get"))
     from src.chief_of_staff.provisioning import CHIEF_OF_STAFF_TOOLS
     from src.chief_of_staff.provisioning import enabled as chief_of_staff_enabled
 
@@ -3176,10 +3185,6 @@ def feature_hidden_tool_names() -> frozenset[str]:
                 "connection_offer",
             )
         )
-    from app.api.agent_settings_outcomes import enabled as settings_card_outcomes_enabled
-
-    if not settings_card_outcomes_enabled():
-        hidden.add("agent_settings_withdraw")
     if chat_setup_on or feature_enabled_with_legacy(
         "data_apps", "enabled", env_var="AGNES_DATA_APPS_ENABLED", default=False
     ):
@@ -3819,6 +3824,11 @@ def register_foundation_tools(
 
         Returns ranked chunks with citations (``filename``, ``ordinal``, ``text``,
         ``score``). Optionally restrict to one collection via ``collection_id``.
+        Each hit also carries ``page`` (the passage's page, when the index knows
+        it), ``modified_at`` and ``modified_by`` (when the source system, e.g.
+        SharePoint, last changed the file and who did), each ``null`` when
+        unknown. An uploaded file has no source, so its ``modified_at`` and
+        ``modified_by`` are always ``null``.
         The response's ``retrieval`` field says how results were ranked:
         ``hybrid`` (lexical + semantic) or ``lexical_only`` — the degraded
         mode when the server has no embedding model installed.
@@ -5951,7 +5961,10 @@ def register_foundation_tools(
                 if detail.get(key):
                     denied[key] = detail[key]
             return denied
-        return {"status": "denied", "reason": (data.get("error") if isinstance(data, dict) else None) or f"http_{status}"}
+        return {
+            "status": "denied",
+            "reason": (data.get("error") if isinstance(data, dict) else None) or f"http_{status}",
+        }
 
     @tool(read_only=False, idempotent=True)
     async def task_continue(subject_id: str, label: str = "") -> dict:
@@ -5984,6 +5997,118 @@ def register_foundation_tools(
         """
         payload = {"contact_email": contact_email, "question": question, "tried": tried}
         status, data = await _wallet_call("POST", "/api/v1/agent-tasks/ask", json_body=payload)
+        if status == 200:
+            return data
+        detail = data.get("detail") if isinstance(data, dict) else None
+        reason = detail.get("code") if isinstance(detail, dict) else data.get("error")
+        return {"status": "denied", "reason": reason or f"http_{status}"}
+
+    @tool(read_only=False, idempotent=True)
+    async def flag_raise(
+        key: str,
+        title: str,
+        kind: str = "finding",
+        body: str = "",
+        link: str = "",
+        document_number: str = "",
+        report: str = "",
+        line: str = "",
+        to_email: str = "",
+        to_group: str = "",
+    ) -> dict:
+        """Put a finding or an action in front of a person, in their Inbox and under Needs you on Home, until you resolve it. Use it for something a person must see or act on, such as a payment that looks like a duplicate invoice, with what you propose. `key` is your own stable id for the thing you flag (for example `bank:2026-10:item-4411`): raising the same key again updates the flag, or reopens it after it was resolved, so raise every open finding on each run without making duplicates. `kind` is `finding` (something wrong) or `action` (something a person should do). Name the accounting `document_number`, the `report` (for example `income_statement`, `balance_sheet`, `cash_flow`) and its `line` when you know them; `link` must be a page on this instance. It goes to your owner unless you pass `to_email` (a person in a group you are shared with) or `to_group` (such a group, by name). The flag links to this run. Runs without a prompt.
+
+        Args:
+            key: Your stable id for what you flag; letters, digits and `._:-`.
+            title: What is wrong or what to do, in one line.
+            kind: `finding` or `action`.
+            body: The detail and what you propose.
+            link: A page on this instance that shows it, as a path or a full URL.
+            document_number: The accounting document number it concerns.
+            report: The report it concerns.
+            line: The line of that report.
+            to_email: A person other than your owner, in a group you are shared with.
+            to_group: A group you are shared with.
+
+        Returns the flag with `outcome` (`created`, `updated`, `reopened`, `unchanged`) and `delivered_to`. Mirrors ``POST /api/v1/agent-flags``.
+        """
+        payload = {
+            "key": key,
+            "title": title,
+            "kind": kind,
+            "body": body or None,
+            "link": link or None,
+            "document_number": document_number or None,
+            "report": report or None,
+            "line": line or None,
+            "to_email": to_email or None,
+            "to_group": to_group or None,
+        }
+        status, data = await _wallet_call("POST", "/api/v1/agent-flags", json_body=payload)
+        if status == 200:
+            return data
+        detail = data.get("detail") if isinstance(data, dict) else None
+        reason = detail.get("code") if isinstance(detail, dict) else data.get("error")
+        return {"status": "denied", "reason": reason or f"http_{status}"}
+
+    @tool(read_only=False, idempotent=True)
+    async def flag_resolve(flag: str, resolution: str = "") -> dict:
+        """Resolve a flag you raised when what it flagged is gone, so it leaves the person's Needs you. Pass its id or your `key`, and in `resolution` what changed, in one line. Resolve only your own flags; list the open ones with `flags_list`. Runs without a prompt.
+
+        Args:
+            flag: The flag's id or the `key` you raised it with.
+            resolution: What changed, in one line.
+
+        Mirrors ``POST /api/v1/agent-flags/{flag_id}/resolve``.
+        """
+        status, data = await _wallet_call(
+            "POST",
+            f"/api/v1/agent-flags/{quote(flag, safe='')}/resolve",
+            json_body={"resolution": resolution or None},
+        )
+        if status == 200:
+            return data
+        detail = data.get("detail") if isinstance(data, dict) else None
+        reason = detail.get("code") if isinstance(detail, dict) else data.get("error")
+        return {"status": "denied", "reason": reason or f"http_{status}"}
+
+    @tool(read_only=True)
+    async def flags_list(
+        agent: str = "", report: str = "", state: str = "open", limit: int = 100, offset: int = 0
+    ) -> dict:
+        """List Agent flags: those addressed to the person you act for or to a group they are in, and those raised by agents they own. Filter by `agent` (an agent id; pass your own to see what you flagged before and resolve what is gone), `report` and `state` (`open`, `resolved`, `all`).
+
+        Args:
+            agent: Only flags this agent raised.
+            report: Only flags about this report.
+            state: `open` (default), `resolved` or `all`.
+            limit: At most this many, up to 200.
+            offset: Skip this many, to read the next page when `has_more` is true.
+
+        Returns ``{data, has_more}``. Mirrors ``GET /api/v1/agent-flags`` and ``agnes agent flag list``.
+        """
+        params: dict[str, str | int] = {"state": state, "limit": limit, "offset": offset}
+        if agent:
+            params["agent"] = agent
+        if report:
+            params["report"] = report
+        status, data = await _wallet_call("GET", "/api/v1/agent-flags", params=params)
+        if status == 200:
+            return data
+        detail = data.get("detail") if isinstance(data, dict) else None
+        reason = detail.get("code") if isinstance(detail, dict) else data.get("error")
+        return {"status": "denied", "reason": reason or f"http_{status}"}
+
+    @tool(read_only=True)
+    async def flag_get(flag_id: str) -> dict:
+        """Read one Agent flag by its id: what was flagged, the document, report and line, who it is for, its state and resolution. For the person it is addressed to (directly or through a group), the person whose run raised it, or the owner of the agent that raised it.
+
+        Args:
+            flag_id: The flag's id, as `flags_list` returns it.
+
+        Mirrors ``GET /api/v1/agent-flags/{flag_id}`` and ``agnes agent flag show``.
+        """
+        status, data = await _wallet_call("GET", f"/api/v1/agent-flags/{quote(flag_id, safe='')}")
         if status == 200:
             return data
         detail = data.get("detail") if isinstance(data, dict) else None
@@ -6247,7 +6372,7 @@ def register_foundation_tools(
 
         ``responsibilities`` is the full list (at most 10, each 1 to 300 characters) of what the agent answers for; it replaces the agent's list. ``capabilities`` is a list of ``{"name", "description"}`` (at most 10) added to the agent's Capabilities, or changing the description of one it holds. An agent proposes both with ``agent_responsibilities_propose`` and ``capability_propose``. Refusals: ``people_disabled``, ``capability_name_invalid``, ``capability_limit``.
 
-        In the person's own live turn the change is usually applied at once (`status: applied`) and the chat shows it with an Undo; tell them in one line what changed. Where the person chose to approve every change, or for a new or changed routine or a changed check, it may instead become a card (`status: pending`), so always read `status`. In a scheduled, triggered or delegated run, or for a critical change (a connection signed in with the owner's account, a new allowed action, team channels, more internet access, a higher run limit, a new runtime or review policy, a higher or removed monthly token cap, turning voice calls on, sharing with more people, a spending budget, a trigger, a change to unattended tools, a looser approval level, deleting the agent, pausing the agent of this chat), it becomes a card the person confirms (`status: pending`); say so and do not claim it is done. `ignored` lists values that were not accepted or are switched off on this instance. Nothing the person cannot use is ever added (`scope_item_not_accessible`). A refusal changes nothing; for an agent you just created it still exists, so say in one line what was not set and why. Runs without a prompt.
+        In the person's own live turn the change is usually applied at once (`status: applied`) and the chat shows it with an Undo; tell them in one line what changed. Where the person chose to approve every change, or for a new or changed routine or a changed check, it may instead become a card (`status: pending`), so always read `status`. In a scheduled, triggered or delegated run, or for a critical change (a connection signed in with the owner's account, a new allowed action, team channels, more internet access, a higher run limit, a new runtime or review policy, a higher or removed monthly token cap, turning voice calls on, sharing with more people, a spending budget, a trigger, a change to unattended tools, a looser approval level, deleting the agent, pausing the agent of this chat), it becomes a card the person confirms (`status: pending`); say so and do not claim it is done. `ignored` lists values that were not accepted or are switched off on this instance. Nothing the person cannot use is ever added (`scope_item_not_accessible`). A new schedule waits until the agent's connections work: `connections_not_ready` names the connections the person must sign in to or get access to first (`detail.connections`); call `connection_offer` for each in this turn and add the schedule again once they have. A refusal changes nothing; for an agent you just created it still exists, so say in one line what was not set and why. Runs without a prompt.
 
         Mirrors ``POST /api/v1/agent-settings-changes``.
         """
@@ -6304,6 +6429,17 @@ def register_foundation_tools(
             return data
         detail = data.get("detail") if isinstance(data, dict) else None
         reason = detail.get("code") if isinstance(detail, dict) else data.get("error")
+        if reason == "connections_not_ready":
+            return {
+                "status": "denied",
+                "reason": reason,
+                "detail": detail,
+                "next_step": "Now, in this turn, call connection_offer for each connection in detail.connections whose "
+                "needs is sign_in_or_access. For one whose needs is admin_turned_off, offer no card: an admin turned "
+                "it off, so say only an admin can turn it back on, or offer to remove it from the agent. The schedule "
+                "was not added: tell the person in one plain sentence that you add it once these work, and add it "
+                "with the same call after they do.",
+            }
         return {"status": "denied", "reason": reason or f"http_{status}", "detail": detail}
 
     @tool(read_only=True)
@@ -11366,7 +11502,13 @@ def register_foundation_tools(
             state = "executed"
         else:
             state = "error"
-        return {"source": "server", "state": state, "status": r.status_code, "body": body}
+        result = {"source": "server", "state": state, "status": r.status_code, "body": body}
+        if state == "pending":
+            result["next"] = (
+                "The person has not decided yet and nothing has run. Call admin_change_wait again to keep waiting; "
+                "if you end your turn instead, a later message tells you what happened."
+            )
+        return result
 
     @tool(read_only=False)
     async def admin_register_table(
@@ -13638,7 +13780,10 @@ def register_foundation_tools(
         result is the newer of two things: the newest finished run of that kind,
         whoever started it (``source`` job, with its ``job_id``), and a scheduler
         call that failed to queue it at all (``source`` scheduler, a dispatch
-        failure such as an unreachable app or an HTTP error).
+        failure such as an unreachable app or an HTTP error). A job of that kind
+        that has been due for more than an hour with no worker claiming it
+        overrides the result as failed (``source`` job, no ``job_id``, ``at``
+        when it became due), and counts as a failure at that time.
         ``reported`` is false until the scheduler has
         written its status where the app can read it; ``stale`` is true when it
         has not reported for more than 5 minutes.
@@ -13842,8 +13987,9 @@ def register_foundation_tools(
         Mirrors ``POST /api/admin/run-knowledge-packaging`` and
         ``agnes admin knowledge packaging run``. Requires an admin PAT.
         Raises on a 409 (a run is already in flight — the error body
-        carries the in-flight ``job_id``) or a 501 (this process/instance
-        has no worker role, so nothing would ever claim the job).
+        carries the in-flight ``job_id``). Any process may enqueue it; a
+        worker process claims it, so on an instance with no worker at all
+        the job stays queued.
         """
         async with _self_call_client() as c:
             r = await c.post(
@@ -17735,6 +17881,10 @@ def register_foundation_tools(
         readable link to hand a person (``https://<agnes>/a/<four-words>``) and
         ``share_markdown`` the same link titled, ``[Title](share_url)``; ``url``
         is the reader link, the fallback when ``share_url`` is null.
+        With shared data, each query is run once before anything is written:
+        one over its row cap refuses the publish with ``422
+        row_cap_exceeded``; ``warnings`` lists each query the check could not
+        run (``row_check_unavailable``), and the artifact is published anyway.
         Mirrors ``POST /api/artifacts`` and ``agnes artifact create``.
         Postgres-backed instances only (A3 PG-first ratchet) — a
         DuckDB-backed instance answers ``501 requires_postgres_backend``.
@@ -17926,7 +18076,10 @@ def register_foundation_tools(
                               ``409 look_locked``.
 
         Returns ``{"number", "state": "live", "url", "raw_url", "meta_url",
-        "versions_url", "review_url", ...}``. Mirrors
+        "versions_url", "review_url", "warnings", ...}``. With shared data,
+        each new or changed query is run once first: one over its row cap
+        refuses the publish with ``422 row_cap_exceeded``; ``warnings`` lists
+        each query the check could not run. Mirrors
         ``POST /api/artifacts/{id}/versions`` and ``agnes artifact update``.
         """
         artifact_id = await _artifact_id(artifact_id)
@@ -18953,14 +19106,21 @@ def register_foundation_tools(
         ``{"from": "2026-01-01", "to": "2026-03-31"}``: typed as declared,
         within each parameter's min and max, ``from`` not after ``to``; a date
         may also be ``"today"``, ``{"days_ago": N}``, ``{"months_ago": N}``,
-        ``{"month_end_ago": N}`` or ``{"year_start": N}`` (UTC). Parameters you
+        ``{"month_end_ago": N}`` or ``{"year_start": N}`` (UTC). A ``string[]``
+        or ``int[]`` parameter takes a JSON array, for example
+        ``{"accounts": ["A", "B"]}``: a set (order and repeats do not matter),
+        at most 100 values, ``[]`` for none, which reads every row only where
+        the entry's ``parameters`` show ``"all": true``. Parameters you
         leave out take their defaults. The result is the author's own SQL,
         so it stays unverified.
 
         In ``"viewer"`` data mode, a caller's FIRST read of a query
         computes it fresh under that caller's own access (cooldown-gated
-        against repeated re-runs); later reads answer from that cached
-        result. Use ``artifact_data`` to list a document's query names.
+        against repeated re-runs); later reads answer from that kept result
+        and never refresh it. ``as_of`` says when its numbers were fetched
+        and ``due`` is true once it is older than one refresh period or from
+        an earlier UTC day; opening the report in the browser refreshes it.
+        Use ``artifact_data`` to list a document's query names.
         ``audience_exceeded`` with ``reason`` ``"reader"`` means only the
         people behind this call may not get the numbers; ``"artifact"``
         means nobody gets them.
@@ -18980,7 +19140,7 @@ def register_foundation_tools(
 
         Returns ``{"artifact_id", "title", "share_id", "url", "name", "mode",
         "columns", "rows", "row_count", "truncated", "refreshed_at",
-        "description", "error", "error_connection"?, "stale_seconds"?, "verification", "untrusted",
+        "description", "error", "error_connection"?, "stale_seconds"?, "as_of"?, "due"?, "verification", "untrusted",
         "notice"}`` — ``error_connection`` (``{"key", "label"}``) names the caller's own source
         connection to connect when ``error`` is ``credential_missing``/``credential_expired``;
         cite the artifact as ``[title](url)`` and ``refreshed_at`` alongside
@@ -21822,7 +21982,9 @@ def register_foundation_tools(
             return r.json()
 
     @tool(read_only=False, title="List Or Delete Idle Apps")
-    async def admin_data_apps_gc(idle_days: int = 90, delete: bool = False, trash: bool = False) -> dict:
+    async def admin_data_apps_gc(
+        idle_days: int = 90, delete: bool = False, trash: bool = False, preview_request_id: str = ""
+    ) -> dict:
         """Preview, or delete, hosted apps nobody has used for a while (admin only).
 
         Without ``delete`` this only lists the apps that match (a dry run).
@@ -21831,29 +21993,71 @@ def register_foundation_tools(
         owner's delete would: their tables, files and credentials go too. Never pass ``delete``
         without showing the preview to the user and getting their agreement.
 
+        In a chat the preview itself can wait for the person on a card: then the answer is
+        ``{"state": "waiting_on_card", "step": "preview", "request_id"}``. Once that card has run, call
+        again with ``delete=true`` and ``preview_request_id`` to delete what the approved preview found
+        without a new preview; the delete asks on its own card.
+
         Args:
             idle_days: Apps not used for at least this many days (7 to 3650, default 90).
             delete: Delete the matches instead of listing them.
             trash: Work on the apps that stayed in trash longer than ``data_apps.trash_retention_days`` instead;
                    the data they collected is kept.
+            preview_request_id: The ``request_id`` of a preview that waited on a card and has run.
 
         Returns ``{"dry_run", "idle_days", "candidates", "deleted", "failed"}``.
-        Mirrors ``POST /api/admin/data-apps/gc`` and ``agnes admin apps gc [--trash]``.
+        Mirrors ``POST /api/admin/data-apps/gc`` and ``agnes admin apps gc [--trash] [--from-preview]``.
         """
-        scope = {"trash": True} if trash else {"idle_days": idle_days}
+        scope: dict[str, Any] = {"trash": True} if trash else {"idle_days": idle_days}
         async with _self_call_client() as c:
-            r = await c.post(
-                f"{base_url}/api/admin/data-apps/gc",
-                headers=headers_fn(),
-                json={**scope, "dry_run": True},
-                timeout=300,
-            )
+            if preview_request_id:
+                r = await c.get(
+                    f"{base_url}/api/chat/admin-changes/{_path_segment(preview_request_id)}",
+                    headers=headers_fn(),
+                    timeout=ADMIN_CHANGE_POLL_TIMEOUT_S,
+                )
+                if _waiting_on_card_id(r) == preview_request_id:
+                    return {
+                        "state": "waiting_on_card",
+                        "step": "preview",
+                        "request_id": preview_request_id,
+                        "next": "The preview has not run yet. Call admin_change_wait with this request id, "
+                        "then call again.",
+                    }
+            else:
+                r = await c.post(
+                    f"{base_url}/api/admin/data-apps/gc",
+                    headers=headers_fn(),
+                    json={**scope, "dry_run": True},
+                    timeout=300,
+                )
             if _is_data_apps_disabled_response(r):
                 return _data_apps_disabled_payload()
+            waiting = _waiting_on_card_id(r)
+            if waiting:
+                return {
+                    "state": "waiting_on_card",
+                    "step": "preview",
+                    "request_id": waiting,
+                    "next": (
+                        "The preview waits for the person on a card and nothing was deleted. Once it has run "
+                        "(admin_change_wait), call admin_data_apps_gc again with delete=true and "
+                        f"preview_request_id={waiting}; the delete asks on its own card."
+                        if delete
+                        else "The preview waits for the person on a card. Once it has run, admin_change_wait with "
+                        "this request id returns the preview."
+                    ),
+                }
             _raise_for_status_with_detail(r)
             preview = r.json()
             if not delete or not preview["candidates"]:
                 return preview
+            if preview_request_id:
+                scope = (
+                    {"trash": True, "trash_days": preview["idle_days"]}
+                    if preview.get("trash")
+                    else {"idle_days": preview["idle_days"]}
+                )
             r = await c.post(
                 f"{base_url}/api/admin/data-apps/gc",
                 headers=headers_fn(),
@@ -21865,6 +22069,15 @@ def register_foundation_tools(
                 },
                 timeout=300,
             )
+            waiting = _waiting_on_card_id(r)
+            if waiting:
+                return {
+                    "state": "waiting_on_card",
+                    "step": "delete",
+                    "request_id": waiting,
+                    "next": "The delete waits for the person on its own card and nothing was deleted yet. Follow it "
+                    "with admin_change_wait; do not call admin_data_apps_gc again for it.",
+                }
             _raise_for_status_with_detail(r)
             return r.json()
 

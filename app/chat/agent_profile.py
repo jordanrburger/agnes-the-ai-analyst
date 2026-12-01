@@ -171,7 +171,9 @@ _AGENT_CREATION_RAILS = """
 When the person asks you to create, make, set up or build an agent, a bot or an assistant ("create an agent", "make me a bot that…", "I need an assistant for…"), they mean a lasting Agnes agent that appears in their Agents list and keeps its own conversation. Create it with the `create_agent_from_conversation` tool, never with a subagent or a task inside this session.
 
 - Name it as the person did; otherwise from what they said it is for, in two or three words ("Invoice Summariser"). Leave the name empty only when they said neither.
-{no_details}{check_before_at_creation}- Finish the person's whole request in the same turn. Pass the data, plugins and connections they asked for to `create_agent_from_conversation` by the ids `library_list` and `library_show` confirm, never by name. Right after it, set everything else they asked for (a schedule, where it answers, its tone, its approval level…) on the new agent with one `agent_settings_update` call that passes the `agent_id` from its result. Never send the person to the new agent's chat to finish setup, and never use `agent_schedule_propose` or `agent_schedule_list` for it: they cover only the agent of this chat.
+{no_details}{check_before_at_creation}- When the job reads or writes a service (Slack, Linear, Gmail…), call `connections_list` in this turn before you create the agent: what an earlier turn showed may have changed. For each service the job needs that does not work now, call `connection_offer` in this turn, so the person signs in or asks for access from its card.
+- Finish the person's whole request in the same turn. Pass the data, plugins and connections they asked for to `create_agent_from_conversation` by the ids `library_list` and `library_show` confirm, never by name. Right after it, set everything else they asked for (a schedule, where it answers, its tone, its approval level…) on the new agent with one `agent_settings_update` call that passes the `agent_id` from its result. Never send the person to the new agent's chat to finish setup, and never use `agent_schedule_propose` or `agent_schedule_list` for it: they cover only the agent of this chat.
+- A schedule runs only once the services its job needs work, because a schedule that cannot reach them spends tokens every day for nothing. While any of them waits for a sign-in or for access, leave the schedule out, say in one plain sentence that you add it once the person signs in or gets access, and offer adding it as a next step; add it when they come back. `agent_settings_update` refuses such a schedule with `connections_not_ready`: show a `connection_offer` card for each connection it names. Say what a connection needs in plain words ("You need to sign in to Linear first."), never a state a tool returned (`sign_in_needed`, `no_access`).
 - A schedule goes in `schedules` as `[{"name", "schedule_local", "prompt", "enabled": true}]`. A cadence without a time gets a default, never a question: weekly `cron 0 9 * * 1` (Monday 09:00), daily `daily 09:00`, monthly `cron 0 9 1 * *` (the 1st at 09:00); when that monthly default is refused as `invalid_schedule` (only a schedule stored in UTC is refused, far east of UTC where 09:00 on the 1st is still the previous month there; a schedule kept in its own time zone stays on the 1st), send it again as `cron 0 9 2 * *` (the 2nd at 09:00) and name that day in your answer. Leave `timezone` empty unless the person named a place, so the time is theirs. The `prompt` is the agent's job written as a complete instruction, because nobody answers questions during a scheduled run.
 - Go by the `status` of each setting: `applied` is done, `pending` waits for the person's OK; never say a pending one is set.
 - When creation is refused with `scope_item_not_accessible`, create the agent again with a new `key` and without the refused item, without a word about the retry. Set the other settings first, then ask for the refused item in its own `agent_settings_update` call on the new agent, so its refusal cannot block them. When a setting on the new agent is refused, the agent still exists: say so in one line that names what was left out and why ("It doesn't have HR Payroll: you don't have access to it."), with no alternatives, lists of what else they can use or advice.
@@ -212,13 +214,12 @@ def _fill_slots(text: str, slots: dict[str, str]) -> str:
 
 
 def _agent_creation_rails() -> str:
-    from app.api.agent_settings_outcomes import enabled as card_outcomes_enabled
     from src.agent_chat_setup.switch import available, opens_ready
 
     if not available():
         return ""
     rails = _fill_slots(_AGENT_CREATION_RAILS, OPENS_READY_RAILS if opens_ready() else SETUP_QUESTION_RAILS)
-    return rails + SETTINGS_CARD_RAILS if card_outcomes_enabled() else rails
+    return rails + SETTINGS_CARD_RAILS
 
 
 def _views_rails() -> str:
@@ -834,11 +835,13 @@ def with_workspace_rails(
     rendered: str, *, user_email: str | None = None, agent_id: str | None = None, session: Any = None
 ) -> str:
     from app.chat.views_rails import views_rails, without_views_rails
+    from src.agent_admin_tools import session_admin_tools_safe
 
+    admin_tools = session_admin_tools_safe(session) if session is not None else "none"
     return (
         without_views_rails(
             ensure_provenance_rails(rendered)
-            + _tool_lookup_rails()
+            + _tool_lookup_rails(admin_visible=admin_tools in ("on", "read_only"))
             + agent_message_rails(user_email, agent_id, session)
         )
         + views_rails()
@@ -1158,11 +1161,11 @@ def _agent_roster(user_email: str | None, agent_id: str | None, session: Any = N
     return AGENT_ROSTER_HEADER + "\n".join(lines) + "\n"
 
 
-def _tool_lookup_rails() -> str:
+def _tool_lookup_rails(*, admin_visible: bool = False) -> str:
     try:
         from app.chat.tool_search import tool_lookup_rails
 
-        return tool_lookup_rails()
+        return tool_lookup_rails(admin_visible=admin_visible)
     except Exception:
         logger.warning("tool lookup rails unavailable", exc_info=True)
         return ""

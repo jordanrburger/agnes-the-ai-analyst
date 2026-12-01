@@ -6,6 +6,7 @@ import {
   type Fact,
   useSectionSubheadingTag,
 } from '../../patterns'
+import { personLabel } from '../../patterns/personLabel'
 import { metricPath } from '../metrics/url'
 import { declarationsOf, describeDeclaration } from './state'
 import type { CertifiedQueryDetail } from './types'
@@ -23,8 +24,18 @@ export function DefinitionSection({ row }: { row: CertifiedQueryDetail }) {
         ''
       ),
     },
-    { label: 'Owner', value: row.owner?.email ?? row.owner?.user_id ?? 'No owner' },
-    { label: 'Created by', value: row.created_by_email ?? row.created_by },
+    {
+      label: 'Owner',
+      value: row.owner
+        ? personLabel({ id: row.owner.user_id, email: row.owner.email })
+        : 'No owner',
+      title: row.owner?.email ? undefined : row.owner?.user_id,
+    },
+    {
+      label: 'Created by',
+      value: personLabel({ id: row.created_by, email: row.created_by_email }),
+      title: row.created_by_email ? undefined : row.created_by,
+    },
     { label: 'Updated', value: row.updated_at ? <Timestamp value={row.updated_at} /> : '' },
   ].filter((fact) => fact.value !== '')
   return (

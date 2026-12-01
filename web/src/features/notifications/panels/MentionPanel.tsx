@@ -1,5 +1,5 @@
 import { AppLink } from '../../../patterns/AppLink'
-import { Button, Skeleton, Textarea } from '@keboola/design'
+import { Button, Textarea } from '@keboola/design'
 import { Markdown } from '../../../patterns/markdown'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useId, useMemo, useState } from 'react'
@@ -154,8 +154,8 @@ export function MentionPanel({
 
   if (thread.isPending) {
     return (
-      <div role="status" aria-busy="true" aria-label="Loading" style={WRAP_STYLE}>
-        <Skeleton height="lg" />
+      <div style={WRAP_STYLE}>
+        <StateView state="loading" message="Loading the comment…" />
       </div>
     )
   }

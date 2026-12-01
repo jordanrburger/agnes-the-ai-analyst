@@ -31,6 +31,7 @@ from src.issue_answer_hold import (
     EFFECT_ROUTED,
     OUTCOME_ESCALATED,
     OUTCOME_NO_REPLY,
+    OUTCOME_PARTICIPANT_ASKED,
     OUTCOME_REOPENED,
     OUTCOME_REPORTER_ASKED,
     OUTCOME_REPORTER_REPLIED,
@@ -381,20 +382,31 @@ def _back_to_open(conn: Connection, issue_id: str) -> bool:
     )
 
 
-def _ask_for_person(conn: Connection, issue_id: str, *, outcome: str = OUTCOME_REPORTER_ASKED) -> bool:
+def _ask_for_person(conn: Connection, issue_id: str, *, outcome: str) -> bool:
     moved = _back_to_open(conn, issue_id)
     end_hold(conn, issue_id, outcome=outcome, route=True)
     return moved
 
 
+def _asked_outcome(*, by_reporter: bool) -> str:
+    return OUTCOME_REPORTER_ASKED if by_reporter else OUTCOME_PARTICIPANT_ASKED
+
+
 def _apply_reply_rule(
-    conn: Connection, issue_id: str, state: str, *, verdict: str | None, thanks: bool, author_id: str | None
+    conn: Connection,
+    issue_id: str,
+    state: str,
+    *,
+    verdict: str | None,
+    thanks: bool,
+    author_id: str | None,
+    by_reporter: bool,
 ) -> str:
     if state == "solved":
         if verdict == VERDICT_NONE:
             return EFFECT_NONE
         if verdict == VERDICT_ESCALATE:
-            _ask_for_person(conn, issue_id)
+            _ask_for_person(conn, issue_id, outcome=_asked_outcome(by_reporter=by_reporter))
             return EFFECT_ROUTED
         if verdict == VERDICT_RESOLVED or (verdict is None and thanks):
             resolved = resolve_held(conn, issue_id, outcome=OUTCOME_REPORTER_RESOLVED, note=REPLY_NOTE)
@@ -1848,7 +1860,13 @@ class IssueReportsPgRepository:
             effect = None
             if ruled:
                 effect = _apply_reply_rule(
-                    conn, issue_id, str(hold_state), verdict=verdict, thanks=thanks, author_id=author_id
+                    conn,
+                    issue_id,
+                    str(hold_state),
+                    verdict=verdict,
+                    thanks=thanks,
+                    author_id=author_id,
+                    by_reporter=author_kind == "reporter",
                 )
             elif reopens_awaiting and replying and report["status"] == "awaiting_customer":
                 reopened = conn.execute(
@@ -2044,7 +2062,7 @@ class IssueReportsPgRepository:
                 )
         return {"comment_id": comment_id, "replayed": False}
 
-    def ask_for_person(self, issue_id: str) -> bool:
+    def ask_for_person(self, issue_id: str, *, by_reporter: bool) -> bool:
         with self._engine.begin() as conn:
             if (
                 conn.execute(sa.text("SELECT 1 FROM issue_reports WHERE id = :id FOR UPDATE"), {"id": issue_id}).first()
@@ -2056,7 +2074,7 @@ class IssueReportsPgRepository:
             ).first()
             if hold is None or hold[0] not in ACTIVE_STATES:
                 raise AnswerRefused("not_held", hold[1] if hold else None)
-            return _ask_for_person(conn, issue_id)
+            return _ask_for_person(conn, issue_id, outcome=_asked_outcome(by_reporter=by_reporter))
 
     def resolve_unanswered(self, issue_id: str) -> dict[str, Any] | None:
         with self._engine.begin() as conn:

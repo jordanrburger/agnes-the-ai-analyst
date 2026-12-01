@@ -37,10 +37,16 @@ The override stays necessary after an SDK upgrade: mcp 1.30 passes an explicit e
 
 from __future__ import annotations
 
+import asyncio
 import logging
+from collections.abc import Hashable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
+from typing import Any
 
 from mcp import ClientSession, types
 
+from src import mcp_call_timings, refresh_auth_cache
 from src.schema_evaluation import EvaluatorUnavailable, evaluate_async
 
 logger = logging.getLogger(__name__)
@@ -55,6 +61,18 @@ _MAX_REASON_CHARS = 500
 _COULD_NOT_CHECK = "Could not check the structured content returned by tool {name} against its output schema"
 
 
+_schema_namespace: ContextVar[Hashable | None] = ContextVar("mcp_tool_schema_namespace", default=None)
+
+
+@contextmanager
+def tool_schema_namespace(namespace: Hashable) -> Iterator[None]:
+    token = _schema_namespace.set(namespace)
+    try:
+        yield
+    finally:
+        _schema_namespace.reset(token)
+
+
 def _reason(message: str) -> str:
     return message if len(message) <= _MAX_REASON_CHARS else message[:_MAX_REASON_CHARS] + "..."
 
@@ -67,18 +85,32 @@ class BoundedClientSession(ClientSession):
     def expect_reply(self) -> None:
         self.reply_received = False
 
+    async def _output_schema(self, name: str) -> Any:
+        if name in self._tool_output_schemas:
+            return self._tool_output_schemas[name]
+        namespace = _schema_namespace.get()
+        cached = refresh_auth_cache.tool_schemas_cached(namespace)
+        if cached:
+            found = await asyncio.to_thread(refresh_auth_cache.cached_tool_schema, namespace, name)
+            if found is not refresh_auth_cache.UNLISTED:
+                return found
+        with mcp_call_timings.step("list_tools_ms"):
+            await self.list_tools()
+        if cached:
+            await asyncio.to_thread(refresh_auth_cache.publish_tool_schemas, namespace, dict(self._tool_output_schemas))
+        return self._tool_output_schemas.get(name, refresh_auth_cache.UNLISTED)
+
     async def validate_tool_result(self, name: str, result: types.CallToolResult) -> None:
         """The SDK's hook of the same name, with the ``jsonschema.validate`` call replaced by
         :func:`src.schema_evaluation.evaluate_async`. See the module docstring."""
         self.reply_received = True
-        if name not in self._tool_output_schemas:
-            # The SDK refreshes its cache for a tool it has not listed yet.
-            await self.list_tools()
-
-        if name not in self._tool_output_schemas:
+        timings = mcp_call_timings.current()
+        if timings is not None:
+            timings.reply_received()
+        output_schema = await self._output_schema(name)
+        if output_schema is refresh_auth_cache.UNLISTED:
             logger.warning("Tool %s not listed by server, cannot validate any structured content", name)
             return
-        output_schema = self._tool_output_schemas[name]
         if output_schema is None:
             return
 

@@ -289,10 +289,8 @@ export const BootstrapSchema = z.object({
       admin_apps_status_marks: z.boolean().optional(),
       learned_check_results: z.boolean().optional(),
       watch_channel_edit: z.boolean().optional(),
-      inline_agent_output: z.boolean().optional(),
       agent_first_prompts: z.boolean().optional(),
       simple_agents_list: z.boolean().optional(),
-      compact_agent_panel: z.boolean().optional(),
       agent_chat_setup: z.boolean().optional(),
       agent_opens_ready: z.boolean().optional(),
       mcp_display_names: z.boolean().optional(),
@@ -386,4 +384,18 @@ export function readBootstrap(doc: Document = document): Bootstrap {
   const el = doc.getElementById('agnes-bootstrap')
   if (!el?.textContent) throw new BootstrapMissingError()
   return parseBootstrap(el.textContent)
+}
+
+let guardsRead: { text: string; guards: Record<string, boolean> } | null = null
+
+export function guardOn(name: string): boolean {
+  if (typeof document === 'undefined') return true
+  try {
+    const text = document.getElementById('agnes-bootstrap')?.textContent ?? ''
+    if (guardsRead?.text !== text)
+      guardsRead = { text, guards: parseBootstrap(text).flags?.guards ?? {} }
+    return guardsRead.guards[name] !== false
+  } catch {
+    return true
+  }
 }

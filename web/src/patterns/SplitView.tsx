@@ -19,7 +19,7 @@ import { SplitPaneContext } from './PaneHost'
 import { SPLIT_QUERY, useNarrow } from './useNarrow'
 import './SplitView.css'
 
-const MIN_HEIGHT = 384
+const MIN_HEIGHT = 240
 const ASIDE_DEFAULT = 440
 const ASIDE_MIN = 320
 const ASIDE_WIDE = '65%'

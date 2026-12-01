@@ -3,7 +3,13 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { detailBackFor } from '../../../bootstrap'
 import { humanError } from '../../../api/errorMessages'
-import { chatHref, ConfirmAction, DetailPage, type OverflowMenuItem } from '../../../patterns'
+import {
+  chatHref,
+  ConfirmAction,
+  DetailPage,
+  LoadFailed,
+  type OverflowMenuItem,
+} from '../../../patterns'
 import { StateView } from '../../../patterns/StateView'
 import { flashToast, toast } from '../../../patterns/toast'
 import { FilePreviewDialog } from '../../../features/chat/FilePreviewDialog'
@@ -36,6 +42,7 @@ import {
   uploadedMessage,
   type UploadTarget,
 } from '../../../features/library-collection/words'
+import { brandNames } from '../../../brand'
 
 const FALLBACK_BACK = { href: '/library', label: 'Library' }
 
@@ -68,7 +75,7 @@ function CollectionRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => collectionApi(api), [api])
   const queryClient = useQueryClient()
-  const brand = bootstrap.instance.brand_short || bootstrap.instance.brand || 'Agnes'
+  const brand = brandNames(bootstrap.instance).short
   const canChat = bootstrap.user.can_chat === true
 
   const queryKey = [
@@ -285,7 +292,7 @@ function CollectionRoute() {
       aside={(p) => asideSections(p, { onShare: () => setSharing(true) })}
       stickyAside
       loading="Loading collection…"
-      failed={<StateView state="failed" message="Failed to load this collection." />}
+      failed={<LoadFailed what="this collection" query={query} />}
       notFound={<StateView state="not_found" message="This collection no longer exists." />}
     >
       {page && preview && (

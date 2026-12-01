@@ -2562,8 +2562,9 @@ class TestMeStatsSmoke:
         r = seeded_app_both["client"].get("/api/me/stats/queries", headers=_admin_headers(seeded_app_both))
         assert r.status_code == 200
 
-    def test_stats_sync(self, seeded_app_both):
-        r = seeded_app_both["client"].get("/api/me/stats/sync", headers=_admin_headers(seeded_app_both))
+    @pytest.mark.parametrize("tab", ["sync", "claude-enterprise"])
+    def test_stats_sync(self, seeded_app_both, tab):
+        r = seeded_app_both["client"].get(f"/api/me/stats/{tab}", headers=_admin_headers(seeded_app_both))
         assert r.status_code == 200
 
 
@@ -7410,6 +7411,40 @@ class TestAgentListingSmoke:
         assert own.status_code == 403, own.text
         unknown = env["client"].put("/api/v1/agents/nope/listing", json={"listed": True}, headers=analyst)
         assert unknown.status_code == 403, unknown.text
+
+
+class TestAgentAdminToolsSmoke:
+    def test_admin_turns_admin_tools_on_for_an_own_unrestricted_agent_only(self, seeded_app_both):
+        import uuid as _uuid
+
+        from src import agent_admin_tools
+        from src.repositories import agents_repo
+
+        env = seeded_app_both
+        admin = _admin_headers(env)
+        own_id = str(_uuid.uuid4())
+        narrowed_id = str(_uuid.uuid4())
+        agents_repo().create(id=own_id, owner_user_id="admin1", name="Admin Own", slug="admin-own")
+        agents_repo().create(
+            id=narrowed_id, owner_user_id="admin1", name="Admin Narrowed", slug="admin-narrowed", tables_mode="selected"
+        )
+        path = "/api/me/preferences/admin-tools/agents/{}"
+
+        got = env["client"].get(path.format(own_id), headers=admin)
+        if env["backend"] == "duckdb":
+            assert got.status_code == 501, got.text
+            return
+        assert got.status_code == 200, got.text
+        assert got.json() == {"agent_id": own_id, "enabled": False, "available": True, "reason": None}
+        narrowed = env["client"].get(path.format(narrowed_id), headers=admin).json()
+        assert narrowed["available"] is False and narrowed["reason"]
+        assert env["client"].get(path.format(own_id), headers=_analyst_headers(env)).status_code == 403
+
+        on = env["client"].put(path.format(own_id), json={"enabled": True}, headers=admin)
+        assert on.status_code == 200 and on.json()["enabled"] is True
+        assert agent_admin_tools.enabled_for("admin1", agents_repo().get_by_id(own_id)) is True
+        refused = env["client"].put(path.format(narrowed_id), json={"enabled": True}, headers=admin)
+        assert refused.status_code == 400 and refused.json()["detail"]["error"] == "admin_tools_unavailable"
 
 
 class TestAgentInstructionRevisionsSmoke:

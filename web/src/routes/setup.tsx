@@ -1,9 +1,10 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useMemo } from 'react'
-import { DetailPage, Note, StateView } from '../patterns'
+import { DetailPage, LoadFailed, Note, StateView } from '../patterns'
 import { setupApi, type SetupInstall } from '../features/setup/api'
 import { setupSections } from '../features/setup/sections'
+import { brandNames } from '../brand'
 
 export const Route = createFileRoute('/setup')({
   component: SetupRoute,
@@ -13,7 +14,7 @@ function SetupRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => setupApi(api), [api])
   const install = useQuery({ queryKey: ['setup', 'install'], queryFn: () => client.install() })
-  const brand = bootstrap.instance.brand || 'Agnes'
+  const brand = brandNames(bootstrap.instance).full
 
   useEffect(() => {
     document.title = `Setup local agent — ${bootstrap.instance.name || 'AI Harness'}`
@@ -44,7 +45,7 @@ function SetupRoute() {
       }
       sections={(setup) => setupSections(setup, brand)}
       loading="Loading the setup guide…"
-      failed={<StateView state="failed" message="Failed to load the setup guide." />}
+      failed={<LoadFailed what="the setup guide" query={install} />}
       notFound={<StateView state="not_found" message="The setup guide is not available." />}
     />
   )

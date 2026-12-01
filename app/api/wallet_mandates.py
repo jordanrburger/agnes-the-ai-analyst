@@ -18,7 +18,7 @@ from app.auth.access import (
 )
 from app.auth.dependencies import require_human_credential
 from app.auth.group_sources import group_labels
-from app.instance_config import get_compact_agent_panel_enabled, get_value
+from app.instance_config import get_value
 from app.resource_types import ResourceType
 from src.audit_helpers import log_safe
 from src.repositories import users_repo, wallet_finance_repo, wallet_repo
@@ -600,7 +600,7 @@ def list_mandates(
     limit: int = Query(50, ge=1, le=500),
     usage: bool = Query(
         False,
-        description="Add `settled_usd`, `pending_usd` and `remaining_usd` to your own mandates; only while the `compact_agent_panel` switch is on",
+        description="Add `settled_usd`, `pending_usd` and `remaining_usd` to your own mandates",
     ),
     user: dict = Depends(require_human_credential),
 ):
@@ -619,7 +619,7 @@ def list_mandates(
     if mandate_id:
         filters["id"] = mandate_id
     views = with_spenders([mandate_view(r) for r in repo.list_mandates(**filters)[:limit]])
-    if usage and get_compact_agent_panel_enabled():
+    if usage:
         return _with_usage(views, user["id"])
     return JSONResponse([MandateView(**v).model_dump(mode="json", exclude=USAGE_FIELDS) for v in views])
 

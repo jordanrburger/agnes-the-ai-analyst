@@ -8,11 +8,13 @@ import {
   AppLink,
   CodeBlock,
   FactList,
+  LoadFailed,
   Note,
   StateView,
   Timestamp,
   type DetailPageProps,
   type DetailSection,
+  type FailedQuery,
   type QueryLike,
 } from '../../patterns'
 import { toast } from '../../patterns/toast'
@@ -95,11 +97,13 @@ export function useReportActionPage({
     declared && headVersion != null
       ? { artifactId, version: headVersion, action: declared }
       : undefined
-  const query: QueryLike<ActionEntity> = entity
-    ? { data: entity, isPending: false, isError: false }
+  const refetch = () => list.refetch()
+  const query: QueryLike<ActionEntity> & FailedQuery = entity
+    ? { refetch, data: entity, isPending: false, isError: false }
     : list.isPending
-      ? { isPending: true, isError: false }
+      ? { refetch, isPending: true, isError: false }
       : {
+          refetch,
           isPending: false,
           isError: true,
           error: list.error ?? new ApiError('No such action', 404),
@@ -311,7 +315,9 @@ export function useReportActionPage({
           </Note>
         ) : null}
         {runParam && runQuery.isError ? (
-          <Note tone="warn">This earlier run can&apos;t be loaded.</Note>
+          <Note tone="warn" action={{ label: 'Try again', onClick: () => void runQuery.refetch() }}>
+            This earlier run can&apos;t be loaded.
+          </Note>
         ) : null}
         {prepare.isError && prepare.error instanceof ApiError && prepare.error.status === 409 ? (
           <Note tone="warn">{errorText(prepare.error)}</Note>
@@ -320,7 +326,7 @@ export function useReportActionPage({
     ),
     sections,
     loading: 'Loading action…',
-    failed: <StateView state="failed" message="Failed to load this action." />,
+    failed: <LoadFailed what="this action" query={query} />,
     notFound: <StateView state="not_found" message="This report has no such action." />,
   }
 }

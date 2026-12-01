@@ -1,5 +1,5 @@
 import { Button } from '@keboola/design'
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { ListRow, Note, ReorderList, SidePanelSection, type ReorderItem } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import { AGENT_RESPONSIBILITIES_MAX, type AgentResponsibility } from '../people/model'
@@ -41,6 +41,7 @@ export function ResponsibilitiesSection({
   canPropose = true,
   isAdmin = false,
   missing = [],
+  frame,
 }: {
   agentId: string
   items: readonly AgentResponsibility[]
@@ -48,6 +49,7 @@ export function ResponsibilitiesSection({
   canPropose?: boolean
   isAdmin?: boolean
   missing?: readonly ProposalSetting[]
+  frame?: (body: ReactNode) => ReactNode
 }) {
   const [editing, setEditing] = useState<Editing>(null)
   const save = useResponsibilitiesSave(agentId)
@@ -87,68 +89,65 @@ export function ResponsibilitiesSection({
   }))
   const current = typeof editing === 'object' && editing ? (texts[editing.index] ?? null) : null
 
-  return (
-    <SidePanelSection title="Responsibilities">
-      {canEdit ? (
-        <>
-          {canPropose ? null : (
-            <Note
-              tone="neutral"
-              action={
-                isAdmin && missing[0]
-                  ? { label: 'Open settings', href: PROPOSAL_SETTINGS[missing[0]].href }
-                  : undefined
-              }
-            >
-              {proposalHint(missing)}
-            </Note>
-          )}
-          <ReorderList
-            label="Responsibilities"
-            items={reorder}
-            empty="It has no responsibilities yet. Add what it answers for, or let it propose them."
-            onMove={(from, to) => {
-              const next = [...texts]
-              const [moved] = next.splice(from, 1)
-              if (moved !== undefined) next.splice(to, 0, moved)
-              submit(next, 'Order saved.')
-            }}
-          />
-          <Button
-            variant="inline"
-            size="small"
-            disabled={items.length >= AGENT_RESPONSIBILITIES_MAX}
-            disabledReason={
-              items.length >= AGENT_RESPONSIBILITIES_MAX
-                ? `An agent has at most ${AGENT_RESPONSIBILITIES_MAX} responsibilities.`
-                : undefined
-            }
-            onClick={() => setEditing('new')}
-          >
-            Add responsibility
-          </Button>
-          <ResponsibilityDialog
-            key={editing === null ? 'closed' : editing === 'new' ? 'new' : editing.index}
-            open={editing !== null}
-            current={current}
-            saving={save.isPending}
-            error={save.error ? responsibilitiesRefusal(save.error) : undefined}
-            onSave={(text) => {
-              if (editing === 'new') submit([...texts, text], 'Responsibility added.')
-              else if (editing)
-                submit(
-                  texts.map((existing, at) => (at === editing.index ? text : existing)),
-                  'Responsibility saved.',
-                )
-            }}
-            onClose={close}
-          />
-        </>
-      ) : (
-        items.map((item, index) => (
-          <ListRow key={index} interactive={false} title={item.text} sub={provenance(item)} />
-        ))
+  const body = canEdit ? (
+    <>
+      {canPropose ? null : (
+        <Note
+          tone="neutral"
+          action={
+            isAdmin && missing[0]
+              ? { label: 'Open settings', href: PROPOSAL_SETTINGS[missing[0]].href }
+              : undefined
+          }
+        >
+          {proposalHint(missing)}
+        </Note>
       )}
-    </SidePanelSection>
+      <ReorderList
+        label="Responsibilities"
+        items={reorder}
+        empty="It has no responsibilities yet. Add what it answers for, or let it propose them."
+        onMove={(from, to) => {
+          const next = [...texts]
+          const [moved] = next.splice(from, 1)
+          if (moved !== undefined) next.splice(to, 0, moved)
+          submit(next, 'Order saved.')
+        }}
+      />
+      <Button
+        variant="inline"
+        size="small"
+        disabled={items.length >= AGENT_RESPONSIBILITIES_MAX}
+        disabledReason={
+          items.length >= AGENT_RESPONSIBILITIES_MAX
+            ? `An agent has at most ${AGENT_RESPONSIBILITIES_MAX} responsibilities.`
+            : undefined
+        }
+        onClick={() => setEditing('new')}
+      >
+        Add responsibility
+      </Button>
+      <ResponsibilityDialog
+        key={editing === null ? 'closed' : editing === 'new' ? 'new' : editing.index}
+        open={editing !== null}
+        current={current}
+        saving={save.isPending}
+        error={save.error ? responsibilitiesRefusal(save.error) : undefined}
+        onSave={(text) => {
+          if (editing === 'new') submit([...texts, text], 'Responsibility added.')
+          else if (editing)
+            submit(
+              texts.map((existing, at) => (at === editing.index ? text : existing)),
+              'Responsibility saved.',
+            )
+        }}
+        onClose={close}
+      />
+    </>
+  ) : (
+    items.map((item, index) => (
+      <ListRow key={index} interactive={false} title={item.text} sub={provenance(item)} />
+    ))
   )
+  return frame ? frame(body) : <SidePanelSection title="Responsibilities">{body}</SidePanelSection>
 }

@@ -12,6 +12,7 @@
   var nudging = false;
   var settledHeight = -1;
   var settleTimer = null;
+  var fitted = false;
 
   function nextFrame(callback) {
     if (window.requestAnimationFrame) { window.requestAnimationFrame(callback); }
@@ -25,7 +26,7 @@
   }
 
   function nudge() {
-    if (nudging || nudges >= MAX_NUDGES || !document.body) { return; }
+    if (fitted || nudging || nudges >= MAX_NUDGES || !document.body) { return; }
     nudging = true;
     nudges += 1;
     var value = root.style.getPropertyValue("padding-bottom");
@@ -71,6 +72,15 @@
   window.addEventListener("message", function (event) {
     var data = event.data;
     if (event.source === window.parent && data && typeof data === "object" && data.type === "pub-shown") { nudge(); }
+  });
+
+  document.addEventListener("agnes:fit-view", function (event) {
+    var was = fitted;
+    fitted = !!event.detail;
+    if (was && !fitted) {
+      nudges = Math.min(nudges, MAX_NUDGES - 1);
+      nudge();
+    }
   });
 
   if (document.readyState === "complete") { nudge(); }

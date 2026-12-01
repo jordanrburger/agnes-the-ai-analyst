@@ -126,8 +126,8 @@ def _chat_admin_policy_switches() -> tuple[Switch, ...]:
             description=(
                 f"What an admin's own web chat may do for {CATEGORY_DESCRIPTIONS[category]}: allow runs the "
                 "change at once and shows it, ask holds it for the person to decide on a card in their browser, "
-                "deny refuses it. A tainted conversation or an outside value turns allow into ask. Needs "
-                "chat_admin_writes on. Read on every request."
+                "deny refuses it. A tainted conversation or an outside value turns allow into ask. "
+                "Read on every request."
             ),
         )
         for category, default in CHAT_ADMIN_CATEGORIES.items()
@@ -376,24 +376,6 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="inline_agent_output",
-        purpose="rollout",
-        issue=6766,
-        introduced="2026-11-06",
-        config_keys=("features", "inline_agent_output"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Agent work stays in the main chat: on the Agents page the side panel opens closed, has no Runs tab, "
-            "and run details show in the chat; run history stays on the agent's schedules and in admin. Off: the "
-            "Runs tab works as before."
-        ),
-    ),
-    Switch(
         name="agent_first_prompts",
         purpose="rollout",
         issue=6788,
@@ -409,25 +391,6 @@ SWITCHES: tuple[Switch, ...] = (
             "An agent you have not talked to yet opens with its greeting (or one line on what it does) and "
             "suggested first prompts from the data it reaches, instead of an empty page. Off: the empty page. "
             "Read on every page load."
-        ),
-    ),
-    Switch(
-        name="compact_agent_panel",
-        purpose="rollout",
-        issue=6793,
-        introduced="2026-11-07",
-        config_keys=("features", "compact_agent_panel"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "The agent's side panel on the Agents page becomes a narrow column of small cards you can collapse, "
-            "each shown only once it has something in it: about the agent, what it works with, its activity, work "
-            "in progress, outputs, schedule and spending. About fields save as you leave them, with Undo. "
-            "Off: the wider tabbed panel. Read on every page load."
         ),
     ),
     Switch(
@@ -557,7 +520,7 @@ SWITCHES: tuple[Switch, ...] = (
             "sharing, spending, voice calls, approval level, pause, copy, template, delete; `agent_settings_get` reads "
             "them), and `agent_secret_offer` shows a card whose secure form takes the agent's tokens and secrets "
             "outside the chat."
-            " On an agent they own, a person also adds a connection by clicking: the chat box's + menu (Connection) and, with `compact_agent_panel`, the Works with card's Add open a picker of the registered services, and the chosen one shows the same connection card as the `connection_offer` tool."
+            " On an agent they own, a person also adds a connection by clicking: the chat box's + menu (Connection) and the Works with card's Add open a picker of the registered services, and the chosen one shows the same connection card as the `connection_offer` tool."
         ),
     ),
     Switch(
@@ -710,47 +673,6 @@ SWITCHES: tuple[Switch, ...] = (
             "time estimate. When the agent can't help it says why as `cant_help:` in its sources block, and the web "
             "chat shows a Can't help card with its two next steps on keys 1 and 2. Off: the cards and the prompt "
             "behave as before."
-        ),
-    ),
-    Switch(
-        name="plain_approval_cards",
-        purpose="rollout",
-        issue=6777,
-        introduced="2026-11-06",
-        config_keys=("features", "plain_approval_cards"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            'Every chat approval card says in one plain sentence what the agent wants to do ("Send a Slack '
-            'message to #sales: …", "Run a command in your workspace: …"), for Agnes tools, connected MCP tools '
-            "and sandbox commands alike. A tool without its own wording gets a sentence built from its name and "
-            "up to three main arguments, each cut to 120 characters; secret-looking arguments are never quoted. "
-            "The raw call stays under Details. Off: only artifact tools get a plain sentence."
-        ),
-    ),
-    Switch(
-        name="settings_card_outcomes",
-        purpose="rollout",
-        issue=8056,
-        introduced="2026-11-23",
-        config_keys=("features", "settings_card_outcomes"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "An agent learns what happened to the settings cards it proposed in a chat: at the start of the next "
-            "turn there it is told which were applied, declined, undone, failed or expired, wherever they were "
-            "decided, so it stops calling an applied change pending. In the owner's live turn it can withdraw a "
-            "card it proposed by mistake in the same chat (agent_settings_withdraw, which never applies "
-            "anything); the card then shows Withdrawn. It says a pending change waits for the person's OK on "
-            "the card and never that it is saved or set up. Off: no outcome note, no withdraw, wording as before."
         ),
     ),
     Switch(
@@ -1094,8 +1016,8 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "The Home page at /dashboard (what needs you, your agents' results, recent chats, "
-            "a calendar card) and its rail item. On, the sidebar also leads with one 'Ask or "
-            "search' field in place of New chat and Search (⌘K and ⇧⌘O open it), groups its rows "
+            "a calendar card) and its rail item. On, Home comes first in the sidebar, and one 'Ask or "
+            "search' field replaces New chat and Search (⌘K and ⇧⌘O open it). The sidebar groups its rows "
             "and moves Wallet into the account menu. Unset, it follows new_look: whoever "
             "sees the new look gets Home. Off: /dashboard keeps "
             "redirecting to Chat, or to the Library without a chat grant. Hides UI only."
@@ -1662,55 +1584,6 @@ SWITCHES: tuple[Switch, ...] = (
             "MUTATIONS are always refused from sandboxes, independent of this switch. Read "
             "live per request by `app/api/broker.py` (no restart needed), unlike the other "
             "chat.* switches that resolve through `load_chat_config` at boot."
-        ),
-    ),
-    Switch(
-        name="chat_admin_reads",
-        purpose="rollout",
-        issue=7803,
-        introduced="2026-11-19",
-        default_on_since="2026-11-26",
-        config_keys=("features", "chat_admin_reads"),
-        env_var="",
-        kind="bool",
-        default=True,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Admin reads in an admin's own web chat: a GET or HEAD request the chat makes with its own "
-            "credential (the agnes CLI in the sandbox and the agent-foundation tools alike) runs with the "
-            "admin rights of the one person behind the conversation, as their own agnes login would, so "
-            "whoami and server_info report the chat as admin and the admin read tools are listed. Changes "
-            "that need admin rights are still refused from a chat, because the approval card is not "
-            "enforced on the server. Co-sessions, channel threads, agent conversations other than the "
-            "person's own unrestricted agent, delegated and workflow conversations, and Slack or Teams "
-            "conversations keep acting without admin rights. Needs chat_broker_admin_reads on. Off: as "
-            "before, the chat reads and writes without admin rights except the read-only admin routes "
-            "chat_broker_admin_reads replays. Read on every request."
-        ),
-    ),
-    Switch(
-        name="chat_admin_writes",
-        purpose="rollout",
-        issue=7818,
-        introduced="2026-11-19",
-        config_keys=("features", "chat_admin_writes"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Admin writes in an admin's own web chat: a write the chat makes with its own credential falls "
-            "into a category whose policy (chat_admin_policy_*) is allow, ask or deny. Allow runs it at once "
-            "and shows it, ask holds it for a card the person decides in their browser, deny refuses it. A "
-            "fixed core stays closed whatever the policy: break-glass and transcript access, durable "
-            "credentials, person-only actions and the settings of this feature. A conversation that read "
-            "untrusted content turns allow into ask. Needs chat_admin_reads and chat_broker_admin_reads on, "
-            "and cannot be turned on while data_apps.allow_same_origin is on. Off: a chat's admin writes are "
-            "refused as before. Read on every request."
         ),
     ),
     Switch(
@@ -3203,6 +3076,22 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="scan_ocr",
+        purpose="kill",
+        config_keys=("extraction", "scan_ocr", "enabled"),
+        env_var="",
+        kind="bool",
+        default=True,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Read the pages of a PDF that has no text layer with the vision model, for uploads to collections "
+            "and SharePoint crawls. On when the instance has a model credential and nothing is set. Off, no page "
+            "is sent to a model: an uploaded scan is rejected and a crawled one is reported as empty."
+        ),
+    ),
+    Switch(
         name="extraction_facts_spend_cap",
         purpose="rollout",
         introduced="2026-11-04",
@@ -3936,6 +3825,32 @@ SWITCHES: tuple[Switch, ...] = (
             "default): pausing answers `409 autonomous_agent_disabled`; a pause that already exists stays in "
             "force and can be resumed; no Slack message is sent and no new task starts. Postgres only. Turn on only once every "
             "gateway, API process and worker runs a release that carries it."
+        ),
+    ),
+    Switch(
+        name="agent_flags",
+        purpose="rollout",
+        issue=8783,
+        introduced="2026-11-30",
+        config_keys=("features", "agent_flags"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Agent flags: an agent puts a finding or an action in front of a person, from inside its own run or "
+            "conversation (`POST /api/v1/agent-flags`, MCP `flag_raise`). A flag carries a title, a body, an "
+            "Agnes link, a document number and the report and line it concerns, links to the run that raised "
+            "it, and goes to the agent's owner, a person in a group the agent is shared with, or such a group "
+            "(`403 flag_recipient_not_allowed` for anyone else). It shows in the Inbox and under Needs you on "
+            "Home until the agent resolves it (`POST /api/v1/agent-flags/{flag_id}/resolve`, MCP "
+            "`flag_resolve`); the same `key` updates or reopens it. People list the flags addressed to them "
+            "or raised by agents they own (`GET /api/v1/agent-flags`, `agnes agent flag list|show`, MCP `flags_list` and `flag_get`), "
+            "filtered by report. Raising and resolving are audited as `agent.flag.raised` and "
+            "`agent.flag.resolved`. Off: the routes answer `404 agent_flags_disabled` and the tools are not "
+            "listed; flags already in the Inbox stay there. Postgres only. Live, read on every request."
         ),
     ),
     Switch(
@@ -5196,6 +5111,24 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="chat_reaction_turns",
+        purpose="kill",
+        config_keys=("features", "chat_reaction_turns"),
+        env_var="",
+        kind="bool",
+        default=True,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "A reaction starts a short agent turn: in the web chat, an emoji reaction on the agent's message, "
+            "while the agent is not busy, lets it act at once; a yes such as 👍 on a question or offer of the "
+            "agent's is taken as the answer, and any other reaction gets no reply. Each such turn is billed like "
+            "a message. Off: a reaction reaches the agent only at the start of its next turn, as before. Read on "
+            "every reaction."
+        ),
+    ),
+    Switch(
         name="inprocess_llm_runtime",
         purpose="rollout",
         issue=5658,
@@ -5471,6 +5404,70 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="collections_rerank",
+        purpose="rollout",
+        issue=8750,
+        introduced="2026-11-30",
+        config_keys=("features", "collections_rerank"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Collections search re-orders its best `search.reranker.top_n` passages with the search re-ranker set under "
+            "`search.reranker`, as artifact search does, so the text of those passages goes to that re-ranker. Off: "
+            "Collections search ranks by embeddings and words only and sends nothing to the re-ranker. A query with a "
+            "digit, fewer than five words or mostly capitalised words (a name or a code) is never sent: the re-ranker "
+            "loses exact matches. With no re-ranker set, or when it fails, the order is unchanged. Live: read on every search."
+        ),
+    ),
+    Switch(
+        name="search_index_mirror",
+        purpose="rollout",
+        issue=5352,
+        introduced="2026-11-29",
+        config_keys=("features", "search_index_mirror"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Copies notes, artifact sections and Collection chunks into the one search index "
+            "(search_documents and search_vectors): on each write, in the writer's transaction, and in the "
+            "sweeps that catch up. Nothing reads the index until its own switch is on, so this one only decides "
+            "whether the copy is kept. Off: nothing new is copied and the sweeps do nothing, but a removal or a move still reaches the index, so erasing a repository or a file leaves no copy behind; rows already copied stay "
+            "as they are and a sweep fills the gap after the switch is turned on again. Collection chunks written while it is off are not caught up by a sweep. Turn it on before "
+            "`artifact_search_index` or `knowledge_repository_search_index`, which find nothing in an empty index, and turn them off before turning this off. "
+            "Postgres only. Live: read on every write."
+        ),
+    ),
+    Switch(
+        name="artifact_search_index",
+        purpose="rollout",
+        issue=8671,
+        introduced="2026-11-27",
+        config_keys=("features", "artifact_search_index"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Artifact semantic search, nearby and similar passages take their candidates from the one search index "
+            "(search_documents and search_vectors) instead of the artifact section index alone. Who may find which "
+            "artifact does not change. Only a copy that matches the section now is returned, so an artifact whose "
+            "copy into the index has not finished is not found by meaning. Applies once the index over search_vectors "
+            "is built, which the artifact index job does; until then the section index answers. Needs "
+            "`better_search` and pgvector; without pgvector nothing changes. Off: the section index answers, as "
+            "before. Read on every search."
+        ),
+    ),
+    Switch(
         name="knowledge_repository_sharing",
         purpose="rollout",
         issue=5117,
@@ -5713,26 +5710,6 @@ SWITCHES: tuple[Switch, ...] = (
             "Off: the promote and draft actions answer 404; withdraw still takes back a suggestion already "
             "sent, and promotions already submitted keep settling. Needs corporate memory and session "
             "analysis. Postgres only. Read on every request."
-        ),
-    ),
-    Switch(
-        name="library_upload_scan_ocr",
-        purpose="rollout",
-        issue=6418,
-        introduced="2026-11-03",
-        config_keys=("features", "library_upload_scan_ocr"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Scan OCR for files uploaded to a collection: a PDF with no text layer (page images only) is "
-            "transcribed by the vision model, with the same settings, triage and cost gate as a SharePoint "
-            "crawl, when `extraction.scan_ocr.enabled` is on too. A transcription that fails leaves the file "
-            "in Needs review with the reason. Off, or with scan OCR off: such a PDF is rejected as a scan, as "
-            "before. Read on every upload."
         ),
     ),
     Switch(
@@ -6565,7 +6542,7 @@ def switch_value(name: str) -> Any:
     if switch.kind == "int":
         try:
             return int(raw)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             return switch.default
 
     if switch.kind == "select" and isinstance(raw, bool):

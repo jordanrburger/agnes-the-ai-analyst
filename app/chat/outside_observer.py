@@ -65,7 +65,7 @@ def _compute_eligible(session_id: str) -> bool:
     from app.auth.admin_gate import chat_admin_writes_session_eligible
 
     user_id = _owner_id(session_id)
-    return bool(user_id) and chat_admin_writes_session_eligible(session_id, user_id)
+    return bool(user_id) and chat_admin_writes_session_eligible(session_id, user_id, ignore_admin_tools=True)
 
 
 def _is_eligible(session_id: str) -> bool:
@@ -351,7 +351,7 @@ def _observe(session_id: str, wire: Wire, body: bytes) -> None:
         if call_id and not _first_seen(session_id, call_id, text):
             continue
         try:
-            tool = canonical_tool_name(name, wire="anthropic" if wire == "anthropic" else "openai")
+            tool = canonical_tool_name(name)
             untrusted = [s for s in classify_result(tool, arguments, text) if not s.trusted]
             if not untrusted:
                 continue

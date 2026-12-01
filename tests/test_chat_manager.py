@@ -1087,6 +1087,35 @@ def test_crash_respawns_with_notice(manager: ChatManager):
     asyncio.run(_run())
 
 
+def test_runner_that_finds_the_computer_disk_full_says_so_and_does_not_respawn(manager: ChatManager):
+    async def _run():
+        handles = [FakeHandle(), FakeHandle()]
+        spawn_calls = iter(handles)
+
+        async def fake_spawn(**kw):
+            return next(spawn_calls)
+
+        manager._provider.spawn = fake_spawn
+
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        ws = FakeWS()
+        attach_task = asyncio.create_task(manager.attach(s.id, ws))
+        await _wait_until(lambda: _ws_seated(manager, s.id, ws))
+        await attach_task
+        handles[0].emit({"type": "error", "kind": "computer_disk_full"})
+        handles[0].emit_eof()
+        handles[0].killed = True
+        await _wait_until(lambda: (live := manager._live.get(s.id)) is None or live.state == SessionState.DEAD)
+        errors = [m for m in ws.sent if m.get("type") == "error"]
+        assert [(m["kind"], m.get("reason")) for m in errors] == [("computer_start_failed", "computer_disk_full")]
+        assert errors[0]["message"]
+        assert manager._live.get(s.id) is None or manager._live[s.id].handle is handles[0]
+
+        await manager.kill(s.id, reason="test_done")
+
+    asyncio.run(_run())
+
+
 def test_runner_exit_during_shutdown_is_restart_not_crash(manager: ChatManager):
     async def _run():
         handle = FakeHandle()
@@ -2532,7 +2561,7 @@ def test_kill_between_turns_persists_nothing_extra(manager: ChatManager):
 from tests.chat_fakes import FakeProvider
 
 
-def _make_pause_manager(tmp_path, linger_seconds=0):
+def _make_pause_manager(tmp_path, linger_seconds=0, idle_ttl_seconds=10**9):
     """ChatManager with FakeProvider and on_detach='pause'."""
     conn = migrated_system_db()
     repo = ChatRepository(conn)
@@ -2550,7 +2579,7 @@ def _make_pause_manager(tmp_path, linger_seconds=0):
             detach_linger_seconds=linger_seconds,
             idle_grace_seconds=linger_seconds,
             paused_ttl_seconds=7 * 24 * 3600,
-            idle_ttl_seconds=10**9,
+            idle_ttl_seconds=idle_ttl_seconds,
         ),
     )
 
@@ -3064,6 +3093,55 @@ def test_idle_ttl_pauses_instead_of_kills(tmp_path):
             await attach_task
         except (asyncio.CancelledError, Exception):
             pass
+
+    asyncio.run(_run())
+
+
+def test_idle_ttl_reaper_does_not_pause_a_session_mid_resume(tmp_path):
+    from app.chat.types import RELAY_PROTOCOL_VERSION
+
+    async def _run():
+        from datetime import datetime as _dt
+        from datetime import timedelta
+
+        mgr = _make_pause_manager(tmp_path, linger_seconds=0, idle_ttl_seconds=60)
+        provider = mgr._provider
+        s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
+        ws = FakeWS()
+        await mgr.attach(s.id, ws)
+        live = mgr._live[s.id]
+        live.sinks = []
+        parked = live.handle
+        await mgr._pause_live(live)
+        assert live.state == SessionState.PAUSED
+        assert provider.paused.get(parked.sandbox_id) is parked
+        row = mgr._repo.get_session(s.id)
+        assert mgr._repo.confirm_runner_protocol(
+            s.id, sandbox_id=row.sandbox_id, runner_pid=row.runner_pid, version=RELAY_PROTOCOL_VERSION
+        )
+        stale = _dt.now(UTC) - timedelta(hours=2)
+        live.last_activity = stale
+
+        parked.stdin_reached.clear()
+        parked.stdin_gate = asyncio.Event()
+        reopened = FakeWS()
+        resume_task = asyncio.create_task(mgr.attach(s.id, reopened))
+        await asyncio.wait_for(parked.stdin_reached.wait(), timeout=10)
+        live.last_activity = stale
+        reap_task = asyncio.create_task(mgr._reap_once())
+        assert await _wait_until(lambda: reap_task.done() or parked.sandbox_id in provider.paused)
+        assert parked.sandbox_id not in provider.paused, "the reaper paused a sandbox mid-resume"
+        parked.stdin_gate.set()
+        await asyncio.wait_for(asyncio.gather(reap_task, resume_task), timeout=10)
+
+        assert live.state == SessionState.ACTIVE
+        assert live.handle is parked
+        assert any(frame.get("type") == "ready" for frame in reopened.sent)
+        await asyncio.wait_for(mgr._reap_once(), timeout=10)
+        assert live.state == SessionState.ACTIVE
+        assert live.handle is parked
+
+        await mgr.kill(s.id, reason="test_done")
 
     asyncio.run(_run())
 
@@ -4349,6 +4427,52 @@ def test_kill_releases_routing_lease(manager: ChatManager):
         assert routing.owner_of(s.id) is None
         # Freed, not just expired — another gateway could claim it right away.
         assert routing.claim_session(s.id, "other-gateway:999", ttl_s=60) is True
+
+    asyncio.run(_run())
+
+
+def _ticket_pushes(handle: FakeHandle) -> list[dict]:
+    frames = [json.loads(line) for chunk in handle._stdin_buf for line in chunk.splitlines() if line.strip()]
+    return [frame for frame in frames if frame.get("type") == "ticket_push"]
+
+
+def test_a_session_live_past_the_ticket_lifetime_gets_fresh_tickets(manager: ChatManager, monkeypatch):
+    from app.chat import manager as manager_mod
+    from src.repositories import ticket_repo
+
+    elapsed = 0.0
+    clock = MagicMock(wraps=time)
+    clock.monotonic.side_effect = lambda: time.monotonic() + elapsed
+    monkeypatch.setattr(manager_mod, "time", clock)
+
+    async def _run():
+        nonlocal elapsed
+        handle = FakeHandle()
+        manager._provider.spawn = AsyncMock(return_value=handle)
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        attach_task = asyncio.create_task(manager.attach(s.id, FakeWS()))
+        await _wait_until(lambda: len(_ticket_pushes(handle)) == 1)
+        first = _ticket_pushes(handle)[0]
+
+        await manager._renew_routing_leases()
+        assert len(_ticket_pushes(handle)) == 1
+
+        elapsed = 51 * 60
+        await manager._renew_routing_leases()
+        await _wait_until(lambda: len(_ticket_pushes(handle)) == 2)
+        renewed = _ticket_pushes(handle)[1]
+        assert set(renewed) == set(first)
+        for scope in ("main", "mcp"):
+            assert renewed[scope] != first[scope]
+            assert ticket_repo().resolve(renewed[scope])["scope"] == scope
+
+        await manager._renew_routing_leases()
+        await asyncio.sleep(0)
+        assert len(_ticket_pushes(handle)) == 2
+
+        await manager.kill(s.id, reason="test_done")
+        handle.emit_eof()
+        await attach_task
 
     asyncio.run(_run())
 

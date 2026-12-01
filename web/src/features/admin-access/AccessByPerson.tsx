@@ -2,7 +2,14 @@ import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query'
 import { useEffect, useMemo } from 'react'
 import type { ApiClient } from '../../api/client'
 import { humanError } from '../../api/errorMessages'
-import { DetailPage, ListRow, Note, PrimaryActionButton, StateView } from '../../patterns'
+import {
+  DetailPage,
+  ListRow,
+  LoadFailed,
+  Note,
+  PrimaryActionButton,
+  StateView,
+} from '../../patterns'
 import { ListPaneHeader } from '../../patterns/ListPaneHeader'
 import { useUrlSearchTerm } from '../../patterns/listState'
 import { pluralize } from '../../patterns/pluralize'
@@ -98,12 +105,9 @@ export function useAccessByPerson({ api, selfId, open, term, onSearch }: AccessB
           </p>
         )}
         {people.isPending ? (
-          <StateView state="loading" message="Loading people" />
+          <StateView state="loading" message="Loading people…" />
         ) : people.isError ? (
-          <StateView
-            state="failed"
-            message={`Could not load people: ${humanError(people.error)}`}
-          />
+          <LoadFailed what="people" query={people} />
         ) : rows.length === 0 ? (
           <StateView
             state={term ? 'nothing_found' : 'empty'}
@@ -144,7 +148,7 @@ export function useAccessByPerson({ api, selfId, open, term, onSearch }: AccessB
   const pane = selected ? (
     <DetailPage<AdminUser>
       key={selected.id}
-      query={{ data: selected, isPending: false, isError: false }}
+      query={{ data: selected, isPending: false, isError: false, refetch: people.refetch }}
       wide
       loading="Loading person"
       notFound="This person no longer exists."

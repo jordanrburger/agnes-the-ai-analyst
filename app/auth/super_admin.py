@@ -95,11 +95,14 @@ def _is_narrowed(user_id: str) -> bool:
 
 
 def _user_row(user_id: str) -> dict | None:
+    from src import refresh_auth_cache
     from src.repositories import users_repo
     from src.request_memo import memoized
 
     repo = users_repo()
-    return memoized(("user_row", user_id), lambda: repo.get_by_id(user_id), tables=("users",), on=repo)
+    return memoized(
+        ("user_row", user_id), lambda: refresh_auth_cache.user_row(repo, user_id), tables=("users",), on=repo
+    )
 
 
 def _is_scheduler(row: dict) -> bool:
@@ -112,13 +115,14 @@ def _is_scheduler(row: dict) -> bool:
 
 
 def _super_admin_group_id() -> str | None:
+    from src import refresh_auth_cache
     from src.repositories import user_groups_repo
     from src.request_memo import memoized
 
     repo = user_groups_repo()
     row = memoized(
         ("group_by_name", SYSTEM_SUPER_ADMIN_GROUP),
-        lambda: repo.get_by_name(SYSTEM_SUPER_ADMIN_GROUP),
+        lambda: refresh_auth_cache.group_by_name(repo, SYSTEM_SUPER_ADMIN_GROUP),
         tables=("user_group",),
         on=repo,
     )
@@ -129,13 +133,14 @@ def _is_super_admin_member(user_id: str) -> bool:
     group_id = _super_admin_group_id()
     if group_id is None:
         return False
+    from src import refresh_auth_cache
     from src.repositories import user_group_members_repo
     from src.request_memo import memoized
 
     members = user_group_members_repo()
     memberships = memoized(
         ("group_meta", user_id),
-        lambda: members.list_groups_with_meta_for_user(user_id),
+        lambda: refresh_auth_cache.group_meta(members, user_id),
         tables=("user_group",),
         on=members,
     )

@@ -96,7 +96,14 @@ def _granted_to_groups(tool_id: Any, group_ids: List[str]) -> bool:
     if not group_ids:
         return False
     if not request_memo.active():
-        return tool_registry_repo().is_granted_to_groups(tool_id, group_ids)
+        from src import refresh_auth_cache
+
+        tools = tool_registry_repo()
+        return refresh_auth_cache.refresh_cached(
+            ("tool_registry.is_granted_to_groups", tool_id, frozenset(group_ids)),
+            lambda: tools.is_granted_to_groups(tool_id, group_ids),
+            on=tools,
+        )
     ordered = sorted(group_ids)
     granted = request_memo.memoized(
         ("granted_tool_ids", tuple(ordered)), lambda: tool_registry_repo().granted_tool_ids_for_groups(ordered)
@@ -401,16 +408,20 @@ def _mcp_source_ids_without_any_grant(source_ids: Iterable[str]) -> set:
     ids = set(source_ids)
     if not ids:
         return set()
+    from src import refresh_auth_cache
     from src.repositories import resource_grants_repo
     from src.request_memo import memoized
 
     from app.resource_types import ResourceType
 
+    grants = resource_grants_repo()
     granted_anywhere = memoized(
         ("mcp_source_ids_with_any_grant",),
-        lambda: {
-            g["resource_id"] for g in resource_grants_repo().list_all(resource_type=ResourceType.MCP_SOURCE.value)
-        },
+        lambda: refresh_auth_cache.refresh_cached(
+            ("resource_grants.mcp_source_ids_with_any_grant",),
+            lambda: {g["resource_id"] for g in grants.list_all(resource_type=ResourceType.MCP_SOURCE.value)},
+            on=grants,
+        ),
     )
     return ids - granted_anywhere
 
@@ -1279,6 +1290,33 @@ def redact_response(
         return text, data
     redacted = redact_pii(data, pii_fields)
     return json.dumps(redacted), redacted
+
+
+EMBEDDED_FILE_WITHHELD = (
+    "[An embedded file was left out: this tool has masked fields, and fields inside a file cannot be masked.]"
+)
+
+
+_TERMINAL_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")
+
+
+def bounded_file_text(embedded: str) -> str:
+    from src.mcp_tooling import passthrough_max_chars
+
+    cap = passthrough_max_chars()
+    if len(embedded) <= cap:
+        return _TERMINAL_CONTROL.sub("", embedded)
+    note = f"\n[The embedded file was shortened from {len(embedded):,} to {cap:,} characters.]"
+    return _TERMINAL_CONTROL.sub("", embedded[: max(0, cap - len(note))]) + note
+
+
+def passthrough_text(result: Any, pii_fields: Optional[List[str]]) -> Tuple[str, Optional[Any]]:
+    text, data = redact_response(text=result.text, data=result.data, pii_fields=pii_fields)
+    embedded = getattr(result, "resource_text", "")
+    if not isinstance(embedded, str) or not embedded:
+        return text, data
+    addition = EMBEDDED_FILE_WITHHELD if pii_fields else bounded_file_text(embedded)
+    return (f"{text}\n{addition}" if text else addition), data
 
 
 def _quoted(value: str) -> str:

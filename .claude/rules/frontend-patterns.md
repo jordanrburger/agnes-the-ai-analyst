@@ -76,7 +76,7 @@ and `guard`, passed once as the archetype's children, keeps the leave warning.
 A `FormPage` section whose content is another pattern rather than fields (an
 `EditableRows` table saved as one draft) passes `body(onDirtyChange)` instead of
 `fields`: the section keeps its card, title and `intro`, the pattern owns its own
-submit, and the `onDirtyChange` it is handed feeds the page's leave warning. A single field whose control is another pattern (rows that build one value saved with the section's other fields) is a `kind: 'custom'` field instead: its `render({ value, onChange })` keeps the value a string the form saves; never use it for a single control a declared kind already covers.
+submit, and the `onDirtyChange` it is handed feeds the page's leave warning. A single field whose control is another pattern (rows that build one value saved with the section's other fields) is a `kind: 'custom'` field instead: its `render({ value, onChange })` keeps the value a string the form saves; never use it for a single control a declared kind already covers. Picking one of a few options that each need a sentence or more to read (two statements to choose between) is `kind: 'choice'`: the design system's radio cards with a `body` and `meta` per option, `layout: 'columns'` to put two side by side, and `required` checked at the field; a short option list stays `select`.
 Import
 `ProseView` from `patterns/ProseView`, not the barrel, for the same reason as
 `FormPage`. Its renderer is exported from the same module as `ProseBlock`:
@@ -217,6 +217,9 @@ chips row yet, so a list that needs one grows `IndexPage` as a pattern change
 instead of placing the chips itself. A feature does not build its own filter bar, and a
 design-system `Select` is not a list filter. The filter bars already in
 `web/src/features/` predate this rule; do not copy them.
+A named facet can set `valueInTitle` to keep repeated labels readable by
+putting raw values in the hover title and accessible description. With two
+or more options, the search field can match the value as well as its label.
 
 ## Design-system components, not page CSS
 

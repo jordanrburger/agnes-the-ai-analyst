@@ -1,2 +1,0 @@
-### Added
-- **The default agent knows that data apps with agent access are a data source.** While "Agent access to data apps" is on, the workspace prompt and the MCP server instructions tell the agent to find readable apps with `data_apps_list` and `data_app_agent_info`, read their views, state which identity a view ran as, say when rows were cut off, and combine the rows with catalog tables in its own code. Nothing changes while the switch is off. See `app/user_docs/data-apps.md`.

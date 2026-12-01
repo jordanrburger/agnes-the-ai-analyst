@@ -1,6 +1,6 @@
 import { Button, Checkbox, FormGroup, Label, SearchInput, TextInput } from '@keboola/design'
 import { useState } from 'react'
-import { Note, PanelSteps, StateView } from '../../patterns'
+import { LoadFailed, Note, PanelSteps, StateView, type FailedQuery } from '../../patterns'
 import { foldAccents } from './format'
 import type { AdminGroup } from './types'
 import { pluralize } from '../../patterns/pluralize'
@@ -18,7 +18,7 @@ export interface InviteForm {
 export interface InvitePanelProps {
   open: boolean
   onOpenChange: (open: boolean) => void
-  groups: { data: AdminGroup[] | undefined; isPending: boolean; isError: boolean }
+  groups: FailedQuery & { data: AdminGroup[] | undefined; isPending: boolean; isError: boolean }
   busy: boolean
   error: string | null
   onSubmit: (form: InviteForm) => void
@@ -165,10 +165,10 @@ export function InvitePanel({
       {groups.isPending ? (
         <StateView state="loading" message="Loading groups…" />
       ) : groups.isError ? (
-        <StateView
-          state="failed"
-          message="Could not load groups — you can still invite this person and add groups on their page."
-        />
+        <>
+          <LoadFailed what="the groups" query={groups} />
+          <Note tone="neutral">You can still invite this person and add groups on their page.</Note>
+        </>
       ) : visible.length === 0 ? (
         <p>
           {search.trim()
@@ -216,7 +216,7 @@ export function InvitePanel({
               }}
             />
           </FormGroup>
-          {groupError && <StateView state="failed" message={groupError} />}
+          {groupError && <Note tone="danger">{groupError}</Note>}
           <div className="tw:flex tw:gap-2">
             <Button type="button" variant="primary" size="small" onClick={() => void createGroup()}>
               Create
@@ -245,7 +245,7 @@ export function InvitePanel({
           + New group
         </Button>
       )}
-      {error && <StateView state="failed" message={error} />}
+      {error && <Note tone="danger">{error}</Note>}
     </>
   )
 

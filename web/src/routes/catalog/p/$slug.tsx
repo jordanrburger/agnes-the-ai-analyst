@@ -2,7 +2,7 @@ import { createFileRoute } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
 import { detailBackFor } from '../../../bootstrap'
-import { DetailPage } from '../../../patterns'
+import { DetailPage, LoadFailed } from '../../../patterns'
 import { StateView } from '../../../patterns/StateView'
 import { toast } from '../../../patterns/toast'
 import { packageDetailApi } from '../../../features/catalog-package-detail/api'
@@ -21,6 +21,7 @@ import type { DataPackageDetail } from '../../../features/catalog-package-detail
 import { tableLabel } from '../../../features/catalog-package-detail/format'
 import { humanError } from '../../../api/errorMessages'
 import { termParams, useUrlSearchTerm } from '../../../patterns/listState'
+import { brandNames } from '../../../brand'
 
 type PackageDetailSearch = { from?: string; source?: string; q?: string }
 
@@ -43,7 +44,7 @@ function CatalogPackageDetailRoute() {
   const { from, source } = Route.useSearch()
   const { api, bootstrap } = Route.useRouteContext()
   const canChat = bootstrap.user.can_chat === true
-  const brand = bootstrap.instance.brand_short || bootstrap.instance.brand || 'Agnes'
+  const brand = brandNames(bootstrap.instance).short
   const client = useMemo(() => packageDetailApi(api), [api])
   const queryClient = useQueryClient()
   const accessClient = useMemo(() => packageAccessApi(api), [api])
@@ -151,7 +152,7 @@ function CatalogPackageDetailRoute() {
       wide
       variant="showcase"
       loading="Loading package…"
-      failed={<StateView state="failed" message="Failed to load this package." />}
+      failed={<LoadFailed what="this package" query={query} />}
       notFound={<StateView state="not_found" message="This package no longer exists." />}
     ></DetailPage>
   )

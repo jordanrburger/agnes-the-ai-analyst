@@ -144,6 +144,7 @@ class UsageSessionSummary(Base):
     cache_creation_tokens: Mapped[int] = mapped_column(BigInteger, server_default=text("0"), nullable=False)
     user_id: Mapped[str | None] = mapped_column(String, nullable=True)
     origin: Mapped[str | None] = mapped_column(String, nullable=True)
+    claude_account: Mapped[str | None] = mapped_column(String, nullable=True)
 
     __table_args__ = (
         Index("idx_usage_session_started_file", "started_at", "session_file"),

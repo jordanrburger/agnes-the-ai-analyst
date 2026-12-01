@@ -2,7 +2,7 @@ import { createFileRoute, useRouterState } from '@tanstack/react-router'
 import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { toast } from '../../patterns/toast'
-import { DetailPage, Note, StateView, type DetailSection } from '../../patterns'
+import { DetailPage, LoadFailed, Note, StateView, type DetailSection } from '../../patterns'
 import {
   MetricReference,
   type MetricReferenceBlock,
@@ -131,7 +131,7 @@ function MetricDetailRoute() {
       })}
       sections={sections}
       loading="Loading…"
-      failed={<StateView state="failed" message="Failed to load this metric." />}
+      failed={<LoadFailed what="this metric" query={query} />}
       notFound={
         <StateView state="not_found" message="This metric does not exist or you cannot read it." />
       }

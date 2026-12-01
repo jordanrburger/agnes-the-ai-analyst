@@ -493,10 +493,10 @@ function EffectiveAccessBody({ access }: { access: Loaded<EffectiveAccess> }) {
   )
 }
 
-function tokenStatus(token: UserToken, now: number): { label: string; tone: StatusTone } {
-  if (token.revoked_at) return { label: 'Revoked', tone: 'stopped' }
+export function tokenStatus(token: UserToken, now: number): { label: string; tone: StatusTone } {
+  if (token.revoked_at) return { label: 'Revoked', tone: 'unavailable' }
   if (token.expires_at && new Date(token.expires_at).getTime() < now)
-    return { label: 'Expired', tone: 'stopped' }
+    return { label: 'Expired', tone: 'unavailable' }
   return { label: 'Active', tone: 'ready' }
 }
 
@@ -533,7 +533,7 @@ function TokensBody({ tokens, now, busy, onRevoke }: TokensProps) {
       id: 'status',
       header: 'Status',
       cell: (t) => {
-        return <StatusMark {...tokenStatus(t, now)} />
+        return <StatusMark {...tokenStatus(t, now)} quiet />
       },
     },
   ]

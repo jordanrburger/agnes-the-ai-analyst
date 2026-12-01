@@ -44,6 +44,7 @@ interface BuilderShellBase {
   leave?: LeaveCopy
   tabParam?: string
   blocked?: BuilderBlocked
+  failed?: ReactNode
 }
 
 export interface BuilderConversationLead {
@@ -463,13 +464,18 @@ export function BuilderShell(props: BuilderShellProps) {
     leave,
     tabParam,
     blocked,
+    failed,
   } = props
   const stacked = useNarrow(BUILDER_STACK_QUERY)
-  if (blocked)
+  if (blocked || failed)
     return (
       <div className="builder-shell">
         <PageHeader {...header} />
-        <Blocked blocked={blocked} />
+        {failed ? (
+          <div className="builder-shell__blocked">{failed}</div>
+        ) : (
+          blocked && <Blocked blocked={blocked} />
+        )}
         <LeaveGuard dirty={dirty} tabParam={tabParam} copy={leave} />
       </div>
     )

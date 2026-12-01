@@ -1,7 +1,12 @@
 import { audienceExceededMessage, statusMessage } from '../../api/errorMessages'
-import { SHARING_PENDING, SHARING_PENDING_HELP } from '../../patterns/sharing'
+import {
+  SHARING_PENDING,
+  SHARING_PENDING_HELP,
+  sharingTooltip,
+  type SharingLevel,
+} from '../../patterns/sharing'
 import { pluralWord, pluralize } from '../../patterns/pluralize'
-import { endErrorMessage } from '../artifact-detail/accessEnds'
+import { endErrorMessage, hasEnded } from '../artifact-detail/accessEnds'
 
 const END_ERRORS = [
   'invalid_access_end',
@@ -73,6 +78,9 @@ export interface OpenRequest {
   linkTitle?: string | null
   publicLinks?: boolean
   instanceName?: string | null
+  linkPassword?: boolean
+  linkCollaborators?: LinkCollaborators | null
+  linkOwner?: ShareOwner | null
   editPeople?: boolean
 }
 
@@ -310,6 +318,70 @@ export function groupName(m: Model, id: string): string | null {
 
 export function isEveryoneId(m: Model, id: string): boolean {
   return id === EVERYONE || !!m.groups.find((g) => g.id === id)?.is_everyone
+}
+
+const MAX_NAMED_GROUPS = 3
+
+export interface ShareOwner {
+  name: string
+  you: boolean
+}
+
+export interface LinkGroup {
+  id: string
+  name: string
+}
+
+export interface LinkCollaborators {
+  people: number
+  groups: LinkGroup[]
+}
+
+export interface LinkReach {
+  instanceName: string
+  publicLinks: boolean
+  password: boolean
+  owner?: ShareOwner | null
+  collaborators?: LinkCollaborators | null
+}
+
+export const ownerWord = (owner?: ShareOwner | null): string =>
+  owner?.you ? 'You' : owner?.name || 'the owner'
+
+export function savedAudience(m: Model, reach: LinkReach, now = Date.now()): string {
+  const words = (level: SharingLevel, ownerName?: string) =>
+    sharingTooltip(level, { instanceName: reach.instanceName, ownerName }).replace(/\.$/, '')
+  if (m.audience === 'public_link' && reach.publicLinks)
+    return reach.password ? 'Anyone with the link and the password' : words('public')
+  const live = (id: string) => !hasEnded(m.groupEndsAtOpen[endKey(m, id)], now)
+  const granted = m.granted.filter(live)
+  const locked = m.locked.filter((g) => live(g.id))
+  const everyone =
+    m.audience === 'everyone' ||
+    granted.some((id) => isEveryoneId(m, id)) ||
+    locked.some((g) => isEveryoneId(m, g.id))
+  if (everyone) return words('everyone')
+  const byId = new Map<string, string | null>([
+    ...granted.map((id): [string, string | null] => [id, groupName(m, id)]),
+    ...locked.map((g): [string, string | null] => [g.id, g.name]),
+    ...(reach.collaborators?.groups ?? []).map((g): [string, string | null] => [g.id, g.name]),
+  ])
+  const named = [...byId.values()].filter((name): name is string => Boolean(name))
+  const unnamed = byId.size - named.length
+  const names = [
+    ...named,
+    ...(unnamed ? [unnamed === 1 ? 'a group' : `${unnamed} other groups`] : []),
+  ]
+  const people =
+    m.peopleAtOpen.filter((p) => !hasEnded(p.endsAt, now)).length +
+    (reach.collaborators?.people ?? 0)
+  const parts = [
+    ...(byId.size > MAX_NAMED_GROUPS ? [pluralize(byId.size, 'group', 'groups')] : names),
+    ...(people ? [pluralize(people, 'person', 'people')] : []),
+    ...(reach.collaborators === null ? ['the people who can edit it'] : []),
+  ]
+  if (parts.length) return joinNames([ownerWord(reach.owner), ...parts])
+  return words('private', reach.owner?.you ? undefined : reach.owner?.name)
 }
 
 export type Tone = 'neutral' | 'info' | 'warn' | 'danger'

@@ -43,8 +43,9 @@ EXCLUDED_FROM_SWEEP = {
         "its routes are admin-only and sit behind the people and directory switches too, which the sweep's personas "
         "do not hold; covered by tests/db_pg/test_unit_groups_pg.py"
     ),
+    "collections_rerank": "gates a call to the search re-ranker inside Collections search and has no page or route to probe; covered by tests/test_ingest_retrieval.py",
+    "search_index_mirror": "gates a background copy into the search index and has no page or route to probe; covered by tests/test_search_index_mirror_switch.py",
     "data_app_autoscaling": "gates a background agent that has no page or route to probe yet",
-    "chat_admin_writes": "only changes what a chat sandbox's own credential may write; the personas hold person tokens, so there is nothing to probe; covered by tests/test_admin_server_config.py",
     "chat_admin_policy_data_apps": "only changes what a chat sandbox's own credential may write; the personas hold person tokens, so there is nothing to probe; covered by tests/test_admin_server_config.py",
     "chat_admin_policy_tables": "only changes what a chat sandbox's own credential may write; the personas hold person tokens, so there is nothing to probe; covered by tests/test_admin_server_config.py",
     "chat_admin_policy_jobs_routine": "only changes what a chat sandbox's own credential may write; the personas hold person tokens, so there is nothing to probe; covered by tests/test_admin_server_config.py",
@@ -132,6 +133,7 @@ class StatusProbe:
     on: tuple[int, ...]
     off_code: str | None = None
     method: str = "GET"
+    on_code: str | None = None
 
 
 @dataclass(frozen=True)
@@ -200,6 +202,7 @@ SWEEP: dict[str, SweptFlag] = {
     "learned_check_results": SweptFlag(("features", "learned_check_results")),
     "better_search": SweptFlag(("features", "better_search")),
     "bge_m3_default": SweptFlag(("features", "bge_m3_default")),
+    "artifact_search_index": SweptFlag(("features", "artifact_search_index"), inert_while_off=("better_search",)),
     "studio": SweptFlag(
         ("studio", "enabled"),
         (
@@ -348,9 +351,17 @@ SWEEP: dict[str, SweptFlag] = {
         ("features", "agent_workflows_engine"),
         (
             StatusProbe("admin", "/api/workflows", (404,), (200,), off_code="feature_disabled"),
-            StatusProbe("analyst_a", "/api/workflows", (404,), (404,), off_code="feature_disabled"),
+            StatusProbe(
+                "analyst_a",
+                "/api/workflows",
+                (404,),
+                (404,),
+                off_code="feature_disabled",
+                on_code="feature_disabled",
+            ),
         ),
         surface_needs_on=("artifacts",),
+        surface_needs_off=("agent_workflows",),
     ),
     "agnes_features": SweptFlag(
         ("features", "agnes_features"),
@@ -438,6 +449,11 @@ SWEEP: dict[str, SweptFlag] = {
         ),
     ),
     "data_app_jobs": SweptFlag(("features", "data_app_jobs")),
+    "agent_flags": SweptFlag(
+        ("features", "agent_flags"),
+        (StatusProbe("analyst_a", "/api/v1/agent-flags", (404,), (200, 501)),),
+        surface_needs_on=("agent_profiles",),
+    ),
     "ai_settings_redesign": SweptFlag(("features", "ai_settings_redesign")),
     "owned_groups": SweptFlag(("features", "owned_groups")),
     "data_app_service_identity": SweptFlag(("features", "data_app_service_identity")),
@@ -507,8 +523,6 @@ SWEEP: dict[str, SweptFlag] = {
     "chat_artifact_sharing": SweptFlag(("features", "chat_artifact_sharing")),
     "chat_passthrough_read_only_autoallow": SweptFlag(("features", "chat_passthrough_read_only_autoallow")),
     "agent_opens_ready": SweptFlag(("features", "agent_opens_ready")),
-    "plain_approval_cards": SweptFlag(("features", "plain_approval_cards")),
-    "settings_card_outcomes": SweptFlag(("features", "settings_card_outcomes")),
     "approval_levels": SweptFlag(
         ("features", "approval_levels"),
         (StatusProbe("admin", "/api/me/preferences/approval-level", (404,), (200,)),),
@@ -600,10 +614,8 @@ SWEEP: dict[str, SweptFlag] = {
     "quick_choices": SweptFlag(("features", "quick_choices")),
     "answer_card": SweptFlag(("features", "answer_card")),
     "chat_views": SweptFlag(("features", "chat_views")),
-    "inline_agent_output": SweptFlag(("features", "inline_agent_output")),
     "agent_first_prompts": SweptFlag(("features", "agent_first_prompts")),
     "simple_agents_list": SweptFlag(("features", "simple_agents_list")),
-    "compact_agent_panel": SweptFlag(("features", "compact_agent_panel")),
     "quiet_telemetry": SweptFlag(
         ("features", "quiet_telemetry"),
         (
@@ -687,7 +699,6 @@ SWEEP: dict[str, SweptFlag] = {
     ),
     "telemetry_session_download": SweptFlag(("features", "telemetry_session_download")),
     "open_counts": SweptFlag(("features", "open_counts")),
-    "library_upload_scan_ocr": SweptFlag(("features", "library_upload_scan_ocr")),
     "graph_source_anchors": SweptFlag(("graph", "source_anchors")),
     "graph_record_route": SweptFlag(("graph", "record_route")),
     "artifact_comment_flow": SweptFlag(("features", "artifact_comment_flow")),
@@ -733,6 +744,9 @@ def _probe_mismatches(probes: tuple[Probe, ...], clients, slug_prefix: str, *, o
             code = error_code(response)
             if response.status_code not in allowed:
                 mismatches.append(f"{where}: status {response.status_code}, expected one of {allowed}")
+            elif on and probe.on_code is not None:
+                if code != probe.on_code:
+                    mismatches.append(f"{where}: detail {code!r}, expected {probe.on_code!r}")
             elif probe.off_code and (code == probe.off_code) is on:
                 mismatches.append(f"{where}: detail {code!r}, off-state code is {probe.off_code!r}")
         elif isinstance(probe, MarkerProbe):

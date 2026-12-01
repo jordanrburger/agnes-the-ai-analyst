@@ -1,8 +1,8 @@
 import { Button } from '@keboola/design'
-import { ChevronLeftIcon } from '@keboola/design/icons'
 import {
   lazy,
   memo,
+  useCallback,
   Suspense,
   useEffect,
   useLayoutEffect,
@@ -16,14 +16,19 @@ import type { Bootstrap } from '../../bootstrap'
 import type { ScheduleRow } from '../agent-schedules/types'
 import type { AgentConversationHost, AgentMenuActions } from '../agent-conversation/host'
 import type { PanelConversation, PanelFileAction } from '../agent-conversation/model'
+import type { ScheduleHint } from './revealHints'
 import { AGENT_PANEL_TOGGLE } from '../chat/AgentPanelButton'
-import { ChatLoading } from '../chat/ChatLoading'
+import { BackToAgents } from '../chat/ThreadHeader'
 import { StateView } from '../../patterns'
 import { LeaveGuard } from '../../patterns/leaveGuard'
 import { DISCARD_EDITS } from './unsavedEdits'
 import type { AgentIndexRow } from './model'
+import { ConversationSkeleton, headerMetaFor, rememberHeaderMeta } from './skeletons'
 
 const loadAgentChat = () => import('./AgentChat')
+const REVEAL_HOLD_MS = 10_000
+const VEIL_DELAY_MS = 160
+const VEIL_MIN_MS = 360
 const AgentChat = lazy(() => loadAgentChat().then((module) => ({ default: module.AgentChat })))
 
 export const preloadAgentChat = () => {
@@ -37,7 +42,9 @@ const NO_SCHEDULES: readonly ScheduleRow[] = []
 export interface ConversationContext {
   agent: AgentIndexRow
   schedules: readonly ScheduleRow[]
+  scheduleHint?: ScheduleHint | null
   topicsVersion: number
+  schedulesReady?: boolean
 }
 
 type FileRequest = { n: number; request: PanelFileAction }
@@ -60,9 +67,10 @@ export interface ConversationPaneProps {
   onClose: () => void
   show?: { id: string; n: number } | null
   onRunDetails?: (runId: string, inChat: boolean) => void
-  onSession?: (sessionId: string | null, pinned: boolean) => void
+  onSession?: (sessionId: string | null, pinned: boolean, picked?: boolean) => void
   onArtifacts?: (conversation: PanelConversation) => void
   onHistoryPainted?: () => void
+  onRevealed?: () => void
   fileAction?: FileRequest | null
   connectionPick?: number
   onConnectionsChanged?: () => void
@@ -77,6 +85,7 @@ export interface ConversationPaneProps {
   onMarkHandled?: (schedule: ScheduleRow) => void
   onAgentCreated?: () => void
   onAgentDeleted?: (agentId: string) => void
+  coldStart?: boolean
 }
 
 interface Kept {
@@ -88,7 +97,7 @@ interface Kept {
 }
 
 interface Replay {
-  session?: { sessionId: string | null; pinned: boolean }
+  session?: { sessionId: string | null; pinned: boolean; picked?: boolean }
   artifacts?: PanelConversation
   connection?: { agentId: string; available: boolean }
 }
@@ -96,9 +105,10 @@ interface Replay {
 interface PaneLink {
   panel: (key: string, open: boolean | 'toggle') => void
   runDetails: (key: string, runId: string, inChat: boolean) => void
-  session: (key: string, sessionId: string | null, pinned: boolean) => void
+  session: (key: string, sessionId: string | null, pinned: boolean, picked?: boolean) => void
   artifacts: (key: string, conversation: PanelConversation) => void
   painted: (key: string) => void
+  revealed: (key: string) => void
   connectionAvailable: (key: string, agentId: string, available: boolean) => void
   connectionsChanged: (key: string, agentId: string | null) => void
   schedulesChanged: (key: string, agentId: string) => void
@@ -132,6 +142,10 @@ const KeptConversation = memo(function KeptConversation({
   connectionPick,
   actions,
   link,
+  onBack,
+  coldStart,
+  behind,
+  onShown,
   boxRef,
 }: {
   api: ApiClient
@@ -146,17 +160,83 @@ const KeptConversation = memo(function KeptConversation({
   connectionPick: { n: number } | null
   actions: AgentMenuActions
   link: PaneLink
+  onBack?: () => void
+  coldStart: boolean
+  behind: boolean
+  onShown: (key: string) => void
   boxRef?: RefObject<HTMLDivElement | null>
 }) {
   const { key } = entry
+  const [painted, setPainted] = useState(false)
+  const [revealed, setRevealed] = useState(false)
+  const known = view?.agent != null && view.schedulesReady !== false
+  const [veiled, setVeiled] = useState(coldStart)
+  useEffect(() => {
+    if (revealed || veiled) return
+    const timer = window.setTimeout(() => setVeiled(true), VEIL_DELAY_MS)
+    return () => window.clearTimeout(timer)
+  }, [revealed, veiled])
+  const frameRef = useRef<HTMLDivElement | null>(null)
+  const agentId = view?.agent?.id ?? null
+  const ready = painted && known
+  const [veiledAt, setVeiledAt] = useState<number | null>(null)
+  useEffect(() => {
+    if (veiled && veiledAt === null && !revealed) setVeiledAt(Date.now())
+  }, [veiled, veiledAt, revealed])
+  useEffect(() => {
+    if (revealed || !ready) return
+    const wait = veiledAt === null || coldStart ? 0 : veiledAt + VEIL_MIN_MS - Date.now()
+    if (wait <= 0) {
+      setRevealed(true)
+      return
+    }
+    const timer = window.setTimeout(() => setRevealed(true), wait)
+    return () => window.clearTimeout(timer)
+  }, [revealed, ready, veiledAt, coldStart])
+  useEffect(() => {
+    if (!revealed || !ready || !active) return
+    const has = frameRef.current?.querySelector('.chat-thread-header__sub') != null
+    rememberHeaderMeta([entry.agentRef, ...(agentId ? [agentId] : [])], has)
+  }, [revealed, ready, active, entry.agentRef, agentId])
+  useEffect(() => {
+    if (revealed) link.revealed(key)
+  }, [revealed, link, key])
+  useEffect(() => {
+    if (revealed) return
+    const timer = window.setTimeout(() => setRevealed(true), REVEAL_HOLD_MS)
+    return () => window.clearTimeout(timer)
+  }, [revealed])
+  useEffect(() => {
+    if (revealed || veiled) onShown(key)
+  }, [revealed, veiled, onShown, key])
+  const live = active && revealed
+  const [calm, setCalm] = useState(false)
+  useEffect(() => {
+    if (!live) {
+      setCalm(false)
+      return
+    }
+    let frame = window.requestAnimationFrame(() => {
+      frame = window.requestAnimationFrame(() => setCalm(true))
+    })
+    return () => window.cancelAnimationFrame(frame)
+  }, [live])
+  useEffect(() => {
+    if (!revealed || !active || !window.matchMedia?.('(pointer: fine)').matches) return
+    if (document.activeElement && document.activeElement !== document.body) return
+    frameRef.current?.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message"]')?.focus()
+  }, [revealed, active])
   const callbacks = useMemo(
     () => ({
       onPanel: (open: boolean | 'toggle') => link.panel(key, open),
       onRunDetails: (runId: string, inChat: boolean) => link.runDetails(key, runId, inChat),
-      onSession: (sessionId: string | null, pinned: boolean) =>
-        link.session(key, sessionId, pinned),
+      onSession: (sessionId: string | null, pinned: boolean, picked?: boolean) =>
+        link.session(key, sessionId, pinned, picked),
       onArtifacts: (conversation: PanelConversation) => link.artifacts(key, conversation),
-      onHistoryPainted: () => link.painted(key),
+      onHistoryPainted: () => {
+        setPainted(true)
+        link.painted(key)
+      },
       onConnectionAvailable: (agentId: string, available: boolean) =>
         link.connectionAvailable(key, agentId, available),
       onConnectionsChanged: (agentId: string | null) => link.connectionsChanged(key, agentId),
@@ -172,30 +252,57 @@ const KeptConversation = memo(function KeptConversation({
     () => ({
       ...callbacks,
       active,
+      revealed,
       agent: view?.agent ?? null,
       schedules: view?.schedules ?? NO_SCHEDULES,
+      scheduleHint: view?.scheduleHint ?? null,
+      schedulesReady: view?.schedulesReady ?? true,
       topicsVersion: view?.topicsVersion ?? 0,
       panelOpen,
       showRun,
       fileAction,
       connectionPick,
       actions,
+      onBack,
     }),
-    [callbacks, active, view, panelOpen, showRun, fileAction, connectionPick, actions],
+    [
+      callbacks,
+      active,
+      revealed,
+      view,
+      panelOpen,
+      showRun,
+      fileAction,
+      connectionPick,
+      actions,
+      onBack,
+    ],
   )
   return (
     <div
-      ref={boxRef}
+      ref={(el) => {
+        frameRef.current = el
+        if (boxRef) boxRef.current = el
+      }}
       role="region"
       aria-label={title}
       className={
         active
           ? 'agents-conversation__frame'
-          : 'agents-conversation__frame agents-conversation__frame--kept'
+          : behind
+            ? 'agents-conversation__frame agents-conversation__frame--behind'
+            : 'agents-conversation__frame agents-conversation__frame--kept'
       }
       inert={!active}
+      data-veiled={revealed ? undefined : ''}
+      data-settling={live && calm ? undefined : ''}
     >
-      <Suspense fallback={<ChatLoading />}>
+      {revealed || !veiled ? null : (
+        <div className="agents-conversation__veil">
+          <ConversationSkeleton meta={headerMetaFor(agentId ?? entry.agentRef)} />
+        </div>
+      )}
+      <Suspense fallback={null}>
         <AgentChat
           api={api}
           bootstrap={bootstrap}
@@ -220,6 +327,7 @@ export function ConversationPane(props: ConversationPaneProps) {
     context,
     onSession,
     fullScreen,
+    coldStart = false,
     panelOpen,
     onPanel,
     onClose,
@@ -249,6 +357,17 @@ export function ConversationPane(props: ConversationPaneProps) {
     identities.current.set(first.key, `${agentId}:${sessionId ?? ''}`)
     return { kept: [first], active: first.key }
   })
+  const [track, setTrack] = useState<{ active: string; previous: string | null }>(() => ({
+    active: pane.active,
+    previous: null,
+  }))
+  if (track.active !== pane.active) setTrack({ active: pane.active, previous: track.active })
+  const [shown, setShown] = useState<ReadonlySet<string>>(() => new Set())
+  const markShown = useCallback(
+    (key: string) =>
+      setShown((current) => (current.has(key) ? current : new Set(current).add(key))),
+    [],
+  )
   const keptRef = useRef(pane.kept)
   keptRef.current = pane.kept
   const activeKey = useRef(pane.active)
@@ -269,13 +388,13 @@ export function ConversationPane(props: ConversationPaneProps) {
       runDetails: (key, runId, inChat) => {
         if (live(key)) latest.current.onRunDetails?.(runId, inChat)
       },
-      session: (key, sessionId, pinned) => {
+      session: (key, sessionId, pinned, picked) => {
         remember(key, { session: { sessionId, pinned } })
         if (!live(key)) return
         const now = latest.current
         identities.current.set(key, `${now.agentId}:${pinned ? (sessionId ?? '') : ''}`)
-        if (now.onSession) now.onSession(sessionId, pinned)
-        else missedSession.current = { sessionId, pinned }
+        if (now.onSession) now.onSession(sessionId, pinned, picked)
+        else missedSession.current = { sessionId, pinned, picked }
       },
       artifacts: (key, conversation) => {
         remember(key, { artifacts: conversation })
@@ -283,6 +402,9 @@ export function ConversationPane(props: ConversationPaneProps) {
       },
       painted: (key) => {
         if (live(key)) latest.current.onHistoryPainted?.()
+      },
+      revealed: (key) => {
+        if (live(key)) latest.current.onRevealed?.()
       },
       connectionAvailable: (key, agent, available) => {
         remember(key, { connection: { agentId: agent, available } })
@@ -376,7 +498,7 @@ export function ConversationPane(props: ConversationPaneProps) {
     const missed = missedSession.current
     if (!onSession || !missed) return
     missedSession.current = null
-    onSession(missed.sessionId, missed.pinned)
+    onSession(missed.sessionId, missed.pinned, missed.picked)
   }, [onSession])
 
   useEffect(() => {
@@ -391,16 +513,28 @@ export function ConversationPane(props: ConversationPaneProps) {
   const viewAgent = context?.agent
   const viewSchedules = context?.schedules
   const viewTopics = context?.topicsVersion ?? 0
+  const viewReady = context?.schedulesReady ?? true
+  const viewHint = context?.scheduleHint ?? null
   const view = useMemo<ConversationContext | null>(
     () =>
       viewAgent && viewSchedules
-        ? { agent: viewAgent, schedules: viewSchedules, topicsVersion: viewTopics }
+        ? {
+            agent: viewAgent,
+            schedules: viewSchedules,
+            scheduleHint: viewHint,
+            topicsVersion: viewTopics,
+            schedulesReady: viewReady,
+          }
         : null,
-    [viewAgent, viewSchedules, viewTopics],
+    [viewAgent, viewSchedules, viewHint, viewTopics, viewReady],
   )
+  const viewFor = (entry: Kept): ConversationContext | null =>
+    view && (view.agent.id === entry.agentRef || view.agent.slug === entry.agentRef) ? view : null
   useEffect(() => {
-    if (view) views.current.set(pane.active, view)
-  }, [view, pane.active])
+    const entry = pane.kept.find((k) => k.key === pane.active)
+    if (view && entry && (view.agent.id === entry.agentRef || view.agent.slug === entry.agentRef))
+      views.current.set(pane.active, view)
+  }, [view, pane.active, pane.kept])
 
   const fileTarget = useRef<{ request: FileRequest | null; key: string }>({
     request: fileAction,
@@ -451,12 +585,9 @@ export function ConversationPane(props: ConversationPaneProps) {
         }
         copy={DISCARD_EDITS}
       />
-      {fullScreen ? (
+      {chatOff && fullScreen ? (
         <div className="agent-detail__back">
-          <Button variant="invisible" size="small" onClick={onClose}>
-            <ChevronLeftIcon aria-hidden size={18} />
-            Agents
-          </Button>
+          <BackToAgents onBack={onClose} />
         </div>
       ) : null}
       {chatOff ? (
@@ -485,7 +616,7 @@ export function ConversationPane(props: ConversationPaneProps) {
                 entry={entry}
                 active={active}
                 title={active ? title : 'Conversation'}
-                view={active ? view : (views.current.get(entry.key) ?? null)}
+                view={(active ? viewFor(entry) : null) ?? views.current.get(entry.key) ?? null}
                 panelOpen={active && panelOpen}
                 showRun={active ? show : null}
                 fileAction={
@@ -496,6 +627,10 @@ export function ConversationPane(props: ConversationPaneProps) {
                 }
                 actions={actions}
                 link={link}
+                onBack={active && fullScreen ? onClose : undefined}
+                coldStart={coldStart}
+                behind={!active && entry.key === track.previous && !shown.has(pane.active)}
+                onShown={markShown}
                 boxRef={active ? activeBox : undefined}
               />
             )

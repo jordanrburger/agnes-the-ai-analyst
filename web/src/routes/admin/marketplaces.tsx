@@ -292,7 +292,7 @@ function MarketplacesRoute() {
             marketplace={detailsFor}
             plugins={plugins.data}
             loading={plugins.isPending}
-            error={plugins.isError ? (plugins.error as Error).message : null}
+            failed={plugins.isError ? plugins : null}
             reachBusyPlugin={reachBusyPlugin}
             onRequestToggle={(p) => setPluginToggle({ marketplaceId: detailsFor.id, plugin: p })}
           />

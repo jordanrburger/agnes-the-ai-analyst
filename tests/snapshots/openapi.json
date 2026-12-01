@@ -3295,6 +3295,34 @@
         "title": "ActionsList",
         "type": "object"
       },
+      "ActivityClaudeAccounts": {
+        "properties": {
+          "enterprise_org": {
+            "title": "Enterprise Org",
+            "type": "integer"
+          },
+          "no_account": {
+            "title": "No Account",
+            "type": "integer"
+          },
+          "other_account": {
+            "title": "Other Account",
+            "type": "integer"
+          },
+          "unknown": {
+            "title": "Unknown",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "enterprise_org",
+          "other_account",
+          "no_account",
+          "unknown"
+        ],
+        "title": "ActivityClaudeAccounts",
+        "type": "object"
+      },
       "ActivityCount": {
         "properties": {
           "count": {
@@ -3428,6 +3456,11 @@
               }
             ],
             "title": "Top Count"
+          },
+          "with_seat": {
+            "default": false,
+            "title": "With Seat",
+            "type": "boolean"
           }
         },
         "required": [
@@ -3639,6 +3672,16 @@
           "active_days": {
             "title": "Active Days",
             "type": "integer"
+          },
+          "claude_accounts": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ActivityClaudeAccounts"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "daily": {
             "items": {
@@ -4107,6 +4150,17 @@
           "request_id": {
             "title": "Request Id",
             "type": "string"
+          },
+          "requested_by_deleted": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requested By Deleted"
           },
           "requested_by_email": {
             "anyOf": [
@@ -5352,7 +5406,7 @@
                 "type": "null"
               }
             ],
-            "description": "While the owner holds the computer for an agent's hand request, the screen of the agent that asked, which is the one the owner works on; null when the hold is on the owner's own screen. Present only with the `computer_browser` switch on and only on the single-computer read and the take-control answer."
+            "description": "While the owner holds an agent's screen (the one they took, or the one of the agent that asked for a hand), that screen, which is the one the owner works on; null when the hold is on the owner's own screen. Present only with the `computer_browser` switch on and only on the single-computer read and the take-control answer."
           },
           "id": {
             "title": "Id",
@@ -5822,7 +5876,7 @@
         "type": "object"
       },
       "AdminTokenItem": {
-        "description": "Admin list row: adds owner identity + last IP for incident response.",
+        "description": "Admin list row with owner identity, last IP and stored scope.",
         "properties": {
           "created_at": {
             "title": "Created At",
@@ -5884,6 +5938,18 @@
             ],
             "title": "Revoked At"
           },
+          "scopes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Stored personal access token scope. Null when no scope was stored.",
+            "title": "Scopes"
+          },
           "surface": {
             "anyOf": [
               {
@@ -5920,7 +5986,8 @@
           "expires_at",
           "last_used_at",
           "revoked_at",
-          "user_id"
+          "user_id",
+          "scopes"
         ],
         "title": "AdminTokenItem",
         "type": "object"
@@ -7079,6 +7146,57 @@
         "title": "AgentAccountability",
         "type": "object"
       },
+      "AgentAdminTools": {
+        "description": "Whether admin tools are on in the calling admin's own conversations with one of their agents.",
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "available": {
+            "description": "The agent can have admin tools: you own it and it is not narrowed.",
+            "title": "Available",
+            "type": "boolean"
+          },
+          "enabled": {
+            "description": "Admin tools are on in your conversations with this agent.",
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the agent cannot have admin tools, when it cannot.",
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "agent_id",
+          "enabled",
+          "available"
+        ],
+        "title": "AgentAdminTools",
+        "type": "object"
+      },
+      "AgentAdminToolsUpdate": {
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "title": "AgentAdminToolsUpdate",
+        "type": "object"
+      },
       "AgentApprovalLevel": {
         "description": "Your approval level for one agent: `level` is your override (null uses your default), `effective` is what applies, held to `limit`, the highest level the instance admin allows.",
         "properties": {
@@ -7901,6 +8019,10 @@
       },
       "AgentMessageOut": {
         "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
           "conversation_id": {
             "title": "Conversation Id",
             "type": "string"
@@ -7921,6 +8043,7 @@
         "required": [
           "status",
           "to",
+          "agent_id",
           "conversation_id",
           "note"
         ],
@@ -12637,6 +12760,139 @@
         "title": "AnswerOut",
         "type": "object"
       },
+      "AppMenuItem": {
+        "properties": {
+          "aliases": {
+            "description": "Other declared pages that open the same screen; visiting one marks this item.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Aliases",
+            "type": "array"
+          },
+          "href": {
+            "description": "`/apps/view/<slug>?tab=<tab id>`.",
+            "title": "Href",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "path": {
+            "description": "The page's path inside the app, as the app declares it.",
+            "title": "Path",
+            "type": "string"
+          },
+          "tab_id": {
+            "title": "Tab Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tab_id",
+          "label",
+          "path",
+          "href"
+        ],
+        "title": "AppMenuItem",
+        "type": "object"
+      },
+      "AppMenuList": {
+        "properties": {
+          "sections": {
+            "items": {
+              "$ref": "#/components/schemas/AppMenuSection"
+            },
+            "title": "Sections",
+            "type": "array"
+          }
+        },
+        "required": [
+          "sections"
+        ],
+        "title": "AppMenuList",
+        "type": "object"
+      },
+      "AppMenuSection": {
+        "properties": {
+          "app_name": {
+            "title": "App Name",
+            "type": "string"
+          },
+          "app_slug": {
+            "title": "App Slug",
+            "type": "string"
+          },
+          "covers": {
+            "description": "Other declared pages at the same path as an item, without its query.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Covers",
+            "type": "array"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AppMenuItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "more": {
+            "description": "The app's other declared pages, neither listed nor covered; used to mark one as current while it is open.",
+            "items": {
+              "$ref": "#/components/schemas/AppMenuItem"
+            },
+            "title": "More",
+            "type": "array"
+          }
+        },
+        "required": [
+          "app_slug",
+          "app_name",
+          "label",
+          "items"
+        ],
+        "title": "AppMenuSection",
+        "type": "object"
+      },
+      "AppMenuSectionSave": {
+        "properties": {
+          "label": {
+            "maxLength": 40,
+            "minLength": 1,
+            "title": "Label",
+            "type": "string"
+          },
+          "position": {
+            "default": 0,
+            "maximum": 1000.0,
+            "minimum": 0.0,
+            "title": "Position",
+            "type": "integer"
+          },
+          "tab_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 12,
+            "minItems": 1,
+            "title": "Tab Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "label",
+          "tab_ids"
+        ],
+        "title": "AppMenuSectionSave",
+        "type": "object"
+      },
       "AppliedPurchaseFilters": {
         "properties": {
           "agent_id": {
@@ -16346,6 +16602,14 @@
             ],
             "title": "Visibility"
           },
+          "warnings": {
+            "description": "Live-data queries this publish could not check against their row cap: the publish went through and a reader whose result is over the cap sees an error.",
+            "items": {
+              "$ref": "#/components/schemas/ArtifactPublishWarning"
+            },
+            "title": "Warnings",
+            "type": "array"
+          },
           "writing_style_ref": {
             "anyOf": [
               {
@@ -16734,7 +16998,8 @@
           "code": {
             "enum": [
               "access_policy",
-              "refresh_failed"
+              "refresh_failed",
+              "row_cap_exceeded"
             ],
             "title": "Code",
             "type": "string"
@@ -17016,6 +17281,31 @@
       },
       "ArtifactDataQuery": {
         "properties": {
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Certified entries with MCP inputs: when the shown numbers' data was fetched (data_as_of).",
+            "title": "As Of"
+          },
+          "attempt": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set when the latest refresh failed and the earlier result is still shown: {at, state, reason}.",
+            "title": "Attempt"
+          },
           "behind": {
             "anyOf": [
               {
@@ -17075,6 +17365,18 @@
               }
             ],
             "title": "Description"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "row_cap_exceeded when the query returns more rows than its cap; no rows are shown.",
+            "title": "Error Code"
           },
           "last_attempt_at": {
             "anyOf": [
@@ -17274,6 +17576,7 @@
                 "type": "null"
               }
             ],
+            "description": "Always false: a query over its row cap is an error, never part of its rows.",
             "title": "Truncated"
           }
         },
@@ -17504,6 +17807,18 @@
             ],
             "title": "Columns"
           },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "row_cap_exceeded when this query returns more rows than its cap: no rows, the reason in last_error, sibling queries unaffected.",
+            "title": "Error Code"
+          },
           "generation": {
             "anyOf": [
               {
@@ -17514,6 +17829,18 @@
               }
             ],
             "title": "Generation"
+          },
+          "hint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What to change when error_code is set.",
+            "title": "Hint"
           },
           "last_error": {
             "anyOf": [
@@ -17580,6 +17907,7 @@
                 "type": "null"
               }
             ],
+            "description": "Always false: a query over its row cap is an error, never part of its rows.",
             "title": "Truncated"
           },
           "verification": {
@@ -17610,6 +17938,12 @@
       "ArtifactDataStatus": {
         "description": "Live-data state of one version for the caller, as the reader host would answer that caller's frame.",
         "properties": {
+          "as_of_due": {
+            "default": false,
+            "description": "The oldest numbers shown are older than one cadence or from an earlier UTC day.",
+            "title": "As Of Due",
+            "type": "boolean"
+          },
           "can_refresh": {
             "default": false,
             "title": "Can Refresh",
@@ -17624,6 +17958,14 @@
                 "type": "null"
               }
             ]
+          },
+          "failed_updates": {
+            "description": "Queries that still show numbers although their last update failed.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Failed Updates",
+            "type": "array"
           },
           "frame": {
             "$ref": "#/components/schemas/ArtifactFrameState"
@@ -17706,6 +18048,26 @@
               }
             ],
             "title": "Next Allowed At"
+          },
+          "not_computed": {
+            "description": "Queries with no numbers yet.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Not Computed",
+            "type": "array"
+          },
+          "oldest_as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the oldest numbers shown were fetched (their as_of, else their refresh).",
+            "title": "Oldest As Of"
           },
           "oldest_refreshed_at": {
             "anyOf": [
@@ -17804,6 +18166,14 @@
           "version": {
             "title": "Version",
             "type": "integer"
+          },
+          "withheld": {
+            "description": "Queries whose numbers are not shown.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Withheld",
+            "type": "array"
           }
         },
         "required": [
@@ -19238,6 +19608,18 @@
               }
             ],
             "title": "Error"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "On a failed run: row_cap_exceeded when the result would exceed the query's row cap, result_too_large when it reached the byte limit first.",
+            "title": "Error Code"
           },
           "expires_at": {
             "anyOf": [
@@ -24403,6 +24785,52 @@
         "title": "ArtifactPresenceRoster",
         "type": "object"
       },
+      "ArtifactPublishWarning": {
+        "properties": {
+          "code": {
+            "const": "row_check_unavailable",
+            "title": "Code",
+            "type": "string"
+          },
+          "query": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The query the row cap could not be checked for; null when none was checked.",
+            "title": "Query"
+          },
+          "reason": {
+            "description": "A fixed sentence for reason_code.",
+            "title": "Reason",
+            "type": "string"
+          },
+          "reason_code": {
+            "description": "Why the check did not run; never carries engine or query text.",
+            "enum": [
+              "deadline",
+              "engine_error",
+              "no_account",
+              "not_started",
+              "not_checked_viewer_mode",
+              "byte_limit"
+            ],
+            "title": "Reason Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "reason_code",
+          "reason"
+        ],
+        "title": "ArtifactPublishWarning",
+        "type": "object"
+      },
       "ArtifactQueriesChange": {
         "properties": {
           "added": {
@@ -24477,6 +24905,31 @@
             ],
             "title": "Artifact Id"
           },
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Per-reader results: when the shown numbers were fetched (data_as_of for certified entries with MCP inputs, else the refresh time).",
+            "title": "As Of"
+          },
+          "attempt": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set when the latest refresh failed and the earlier result is still shown: {at, state, reason}.",
+            "title": "Attempt"
+          },
           "columns": {
             "items": {},
             "title": "Columns",
@@ -24517,6 +24970,18 @@
               }
             ],
             "title": "Description"
+          },
+          "due": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Per-reader results: true when the kept result is older than one refresh period or from an earlier UTC day; reads answer from the kept result and never refresh it.",
+            "title": "Due"
           },
           "error": {
             "anyOf": [
@@ -24590,7 +25055,7 @@
                 "type": "null"
               }
             ],
-            "description": "Queries over fetches: the UTC date the run resolved.",
+            "description": "Queries over fetches and per-reader catalog queries: the UTC date the run resolved.",
             "title": "Run Date"
           },
           "share_id": {
@@ -28334,6 +28799,14 @@
               }
             ],
             "title": "Versions Url"
+          },
+          "warnings": {
+            "description": "Live-data queries this publish could not check against their row cap: the publish went through and a reader whose result is over the cap sees an error.",
+            "items": {
+              "$ref": "#/components/schemas/ArtifactPublishWarning"
+            },
+            "title": "Warnings",
+            "type": "array"
           },
           "writing_style_digest": {
             "anyOf": [
@@ -32977,6 +33450,58 @@
           "sentences"
         ],
         "title": "BrainSentencesOut",
+        "type": "object"
+      },
+      "BrainSource": {
+        "description": "A Brain page the answer used: its title, link, and who last changed the fact within the last 30 days.",
+        "properties": {
+          "changed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Changed At"
+          },
+          "page_id": {
+            "title": "Page Id",
+            "type": "string"
+          },
+          "taught_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Taught By"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          }
+        },
+        "required": [
+          "page_id",
+          "title"
+        ],
+        "title": "BrainSource",
         "type": "object"
       },
       "BrainSourceCardOut": {
@@ -41997,6 +42522,39 @@
         "title": "CitationTerm",
         "type": "object"
       },
+      "ClaudeEnterpriseActivityResponse": {
+        "properties": {
+          "days": {
+            "title": "Days",
+            "type": "integer"
+          },
+          "engagement": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EnterpriseEngagement"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "usage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EnterpriseUsage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "days"
+        ],
+        "title": "ClaudeEnterpriseActivityResponse",
+        "type": "object"
+      },
       "ClaudeMdResponse": {
         "properties": {
           "content": {
@@ -45574,7 +46132,7 @@
                 "type": "null"
               }
             ],
-            "description": "While the owner holds the computer for an agent's hand request, the screen of the agent that asked, which is the one the owner works on; null when the hold is on the owner's own screen. Present only with the `computer_browser` switch on and only on the single-computer read and the take-control answer."
+            "description": "While the owner holds an agent's screen (the one they took, or the one of the agent that asked for a hand), that screen, which is the one the owner works on; null when the hold is on the owner's own screen. Present only with the `computer_browser` switch on and only on the single-computer read and the take-control answer."
           },
           "id": {
             "title": "Id",
@@ -52849,6 +53407,7 @@
           },
           "scope": {
             "default": "general",
+            "description": "Controls where the token can be used and how long it can last. Personal token creation accepts `general` or `bootstrap-analyst` (at most one hour). Service account token creation also accepts `telemetry`, which is limited to telemetry ingestion.",
             "title": "Scope",
             "type": "string"
           },
@@ -52962,8 +53521,15 @@
             "type": "boolean"
           },
           "exposed_name": {
-            "title": "Exposed Name",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exposed Name"
           },
           "input_schema": {
             "anyOf": [
@@ -53058,7 +53624,6 @@
         "required": [
           "source_id",
           "original_name",
-          "exposed_name",
           "mode"
         ],
         "title": "CreateToolRequest",
@@ -61290,6 +61855,17 @@
             ],
             "title": "Confirmed At"
           },
+          "conflict": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MemoryConflictOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a contradiction in the Brain (origin `memory_conflict`), read one at a time: the statement the Brain holds now and the new one, each with who said it and when."
+          },
           "context": {
             "anyOf": [
               {
@@ -69219,6 +69795,334 @@
         "title": "EnsuredConversationOut",
         "type": "object"
       },
+      "EnterpriseCount": {
+        "properties": {
+          "metric": {
+            "title": "Metric",
+            "type": "string"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "required": [
+          "metric",
+          "value"
+        ],
+        "title": "EnterpriseCount",
+        "type": "object"
+      },
+      "EnterpriseEngagement": {
+        "properties": {
+          "counts": {
+            "items": {
+              "$ref": "#/components/schemas/EnterpriseCount"
+            },
+            "title": "Counts",
+            "type": "array"
+          },
+          "first_day": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Day"
+          },
+          "last_day": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Day"
+          },
+          "only_you": {
+            "title": "Only You",
+            "type": "boolean"
+          },
+          "people": {
+            "title": "People",
+            "type": "integer"
+          },
+          "synced_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Synced At"
+          }
+        },
+        "required": [
+          "people",
+          "only_you",
+          "counts"
+        ],
+        "title": "EnterpriseEngagement",
+        "type": "object"
+      },
+      "EnterpriseLeader": {
+        "properties": {
+          "active_days": {
+            "title": "Active Days",
+            "type": "integer"
+          },
+          "claude_code_tokens": {
+            "title": "Claude Code Tokens",
+            "type": "integer"
+          },
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "is_me": {
+            "title": "Is Me",
+            "type": "boolean"
+          },
+          "rank": {
+            "title": "Rank",
+            "type": "integer"
+          },
+          "requests": {
+            "title": "Requests",
+            "type": "integer"
+          },
+          "team_label": {
+            "title": "Team Label",
+            "type": "string"
+          },
+          "tokens": {
+            "title": "Tokens",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "rank",
+          "display_name",
+          "team_label",
+          "tokens",
+          "requests",
+          "claude_code_tokens",
+          "active_days",
+          "is_me"
+        ],
+        "title": "EnterpriseLeader",
+        "type": "object"
+      },
+      "EnterpriseLeaderboard": {
+        "properties": {
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/EnterpriseLeader"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "teams": {
+            "items": {
+              "$ref": "#/components/schemas/EnterpriseTeam"
+            },
+            "title": "Teams",
+            "type": "array"
+          },
+          "top_count": {
+            "title": "Top Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "rows",
+          "top_count",
+          "teams"
+        ],
+        "title": "EnterpriseLeaderboard",
+        "type": "object"
+      },
+      "EnterpriseProduct": {
+        "properties": {
+          "counted_by_otel": {
+            "title": "Counted By Otel",
+            "type": "boolean"
+          },
+          "product": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Product"
+          },
+          "requests": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requests"
+          },
+          "tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tokens"
+          }
+        },
+        "required": [
+          "tokens",
+          "requests",
+          "counted_by_otel"
+        ],
+        "title": "EnterpriseProduct",
+        "type": "object"
+      },
+      "EnterpriseTeam": {
+        "properties": {
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "initials": {
+            "title": "Initials",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "requests": {
+            "title": "Requests",
+            "type": "integer"
+          },
+          "seat_users": {
+            "title": "Seat Users",
+            "type": "integer"
+          },
+          "tokens": {
+            "title": "Tokens",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "display_name",
+          "initials",
+          "seat_users",
+          "tokens",
+          "requests"
+        ],
+        "title": "EnterpriseTeam",
+        "type": "object"
+      },
+      "EnterpriseUsage": {
+        "properties": {
+          "first_day": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Day"
+          },
+          "last_day": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Day"
+          },
+          "leaderboard": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EnterpriseLeaderboard"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "only_you": {
+            "title": "Only You",
+            "type": "boolean"
+          },
+          "people": {
+            "title": "People",
+            "type": "integer"
+          },
+          "products": {
+            "items": {
+              "$ref": "#/components/schemas/EnterpriseProduct"
+            },
+            "title": "Products",
+            "type": "array"
+          },
+          "synced_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Synced At"
+          },
+          "tokens_outside_claude_code": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tokens Outside Claude Code"
+          }
+        },
+        "required": [
+          "people",
+          "only_you",
+          "tokens_outside_claude_code",
+          "products"
+        ],
+        "title": "EnterpriseUsage",
+        "type": "object"
+      },
       "EntityDraft": {
         "description": "The unsaved draft, as the page currently has it.\n\nUntrusted, and used only to build the prompt \u2014 nothing here is written\nanywhere, and the fields that come back are re-validated on the way out.\n\nEvery field TRUNCATES rather than rejecting, for the same reason\n``BuilderMessage.text`` does: this is replayed context, not authored\ninput. A body long enough to exceed the cap is legal everywhere else in\nthe product \u2014 the markdown upload takes 512 KB and the store's own\n``skill_md`` is unbounded \u2014 so rejecting it here meant an author could\nwrite something the builder then refused to discuss, with a 422 whose\ntext blamed their last message. The prompt only ever shows a truncated\npanel anyway (see ``panel_prompt_section``).",
         "properties": {
@@ -76380,6 +77284,573 @@
         "title": "FinanceSharingBody",
         "type": "object"
       },
+      "FlagAgent": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "FlagAgent",
+        "type": "object"
+      },
+      "FlagBody": {
+        "properties": {
+          "body": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Body"
+          },
+          "document_number": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Number"
+          },
+          "key": {
+            "description": "Your own stable id for what you flag, such as `bank:2026-10:item-4411`. Raising the same key again updates the flag, or reopens it after it was resolved.",
+            "maxLength": 100,
+            "title": "Key",
+            "type": "string"
+          },
+          "kind": {
+            "default": "finding",
+            "description": "`finding`: something wrong you found. `action`: something a person should do.",
+            "enum": [
+              "finding",
+              "action"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "line": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The line of the report.",
+            "title": "Line"
+          },
+          "link": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A page in Agnes, as a path or an Agnes URL.",
+            "title": "Link"
+          },
+          "report": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The report it concerns, such as `balance_sheet`.",
+            "title": "Report"
+          },
+          "title": {
+            "description": "What is wrong or what to do, in one line.",
+            "maxLength": 200,
+            "title": "Title",
+            "type": "string"
+          },
+          "to_email": {
+            "anyOf": [
+              {
+                "maxLength": 320,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A person: the agent's owner or someone in a group the agent is shared with.",
+            "title": "To Email"
+          },
+          "to_group": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A group the agent is shared with, by name or id.",
+            "title": "To Group"
+          }
+        },
+        "required": [
+          "key",
+          "title"
+        ],
+        "title": "FlagBody",
+        "type": "object"
+      },
+      "FlagChangeOut": {
+        "properties": {
+          "agent": {
+            "$ref": "#/components/schemas/FlagAgent"
+          },
+          "body": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Body"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "delivered_to": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delivered To"
+          },
+          "document_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Number"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "line": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Line"
+          },
+          "link": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Link"
+          },
+          "outcome": {
+            "enum": [
+              "created",
+              "updated",
+              "reopened",
+              "unchanged",
+              "resolved",
+              "already_resolved"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          },
+          "report": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Report"
+          },
+          "resolution": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolution"
+          },
+          "resolved_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved At"
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id"
+          },
+          "run_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Url"
+          },
+          "state": {
+            "enum": [
+              "open",
+              "resolved"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "to": {
+            "$ref": "#/components/schemas/FlagRecipient"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "key",
+          "kind",
+          "state",
+          "title",
+          "agent",
+          "to",
+          "created_at",
+          "updated_at",
+          "outcome"
+        ],
+        "title": "FlagChangeOut",
+        "type": "object"
+      },
+      "FlagListOut": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/FlagOut"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "has_more": {
+            "default": false,
+            "title": "Has More",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "FlagListOut",
+        "type": "object"
+      },
+      "FlagOut": {
+        "properties": {
+          "agent": {
+            "$ref": "#/components/schemas/FlagAgent"
+          },
+          "body": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Body"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "document_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Number"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "line": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Line"
+          },
+          "link": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Link"
+          },
+          "report": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Report"
+          },
+          "resolution": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolution"
+          },
+          "resolved_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved At"
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id"
+          },
+          "run_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Url"
+          },
+          "state": {
+            "enum": [
+              "open",
+              "resolved"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "to": {
+            "$ref": "#/components/schemas/FlagRecipient"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "key",
+          "kind",
+          "state",
+          "title",
+          "agent",
+          "to",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "FlagOut",
+        "type": "object"
+      },
+      "FlagRecipient": {
+        "properties": {
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "type": {
+            "enum": [
+              "user",
+              "group"
+            ],
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "title": "FlagRecipient",
+        "type": "object"
+      },
+      "FlagResolveBody": {
+        "properties": {
+          "resolution": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What changed, in one line.",
+            "title": "Resolution"
+          }
+        },
+        "title": "FlagResolveBody",
+        "type": "object"
+      },
       "FleaEditLintFinding": {
         "properties": {
           "doc_url": {
@@ -77821,6 +79292,11 @@
             "default": 0,
             "title": "Tables Kept",
             "type": "integer"
+          },
+          "trash": {
+            "default": false,
+            "title": "Trash",
+            "type": "boolean"
           }
         },
         "required": [
@@ -85598,6 +87074,18 @@
         "additionalProperties": true,
         "description": "One comment in a report's thread, with the files uploaded onto it.\n\nThe three attachment lists name files support attached that the thread\ncannot show, by the tracker id in their URL. ``removed_attachments``:\nsupport removed the file. ``unavailable_attachments``: the instance\nstopped trying to fetch it. ``pending_attachments``: it has not been\nfetched yet. A file is in at most one list, removed first.",
         "properties": {
+          "author_deleted": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The comment points to an author account that no longer exists.",
+            "title": "Author Deleted"
+          },
           "author_display_name": {
             "anyOf": [
               {
@@ -86270,6 +87758,18 @@
           "created_by": {
             "title": "Created By",
             "type": "string"
+          },
+          "created_by_deleted": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The report points to a reporter account that no longer exists.",
+            "title": "Created By Deleted"
           },
           "created_by_email": {
             "anyOf": [
@@ -87798,6 +89298,353 @@
         "title": "IssueResponderRef",
         "type": "object"
       },
+      "IssueSharedQueueEnvelope": {
+        "properties": {
+          "categorizes": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Categorizes"
+          },
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/IssueSharedQueueRow"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "mirror_gap": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/IssueMirrorGap"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mirror Gap"
+          },
+          "responder_queue": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Responder Queue"
+          },
+          "truncated": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IssueQueueTruncated"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "data",
+          "count"
+        ],
+        "title": "IssueSharedQueueEnvelope",
+        "type": "object"
+      },
+      "IssueSharedQueueRow": {
+        "properties": {
+          "body": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Body"
+          },
+          "comment_count": {
+            "title": "Comment Count",
+            "type": "integer"
+          },
+          "context_json": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Context Json"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "title": "Created By",
+            "type": "string"
+          },
+          "created_by_deleted": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The report points to a reporter account that no longer exists.",
+            "title": "Created By Deleted"
+          },
+          "created_by_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By Email"
+          },
+          "external_attempts": {
+            "title": "External Attempts",
+            "type": "integer"
+          },
+          "external_category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "External Category"
+          },
+          "external_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "External Error"
+          },
+          "external_filed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "External Filed At"
+          },
+          "external_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "External Key"
+          },
+          "external_key_history": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "External Key History",
+            "type": "array"
+          },
+          "external_replies_closed": {
+            "default": false,
+            "title": "External Replies Closed",
+            "type": "boolean"
+          },
+          "external_updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "External Updated At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "last_activity_at": {
+            "format": "date-time",
+            "title": "Last Activity At",
+            "type": "string"
+          },
+          "next_attempt_at": {
+            "format": "date-time",
+            "title": "Next Attempt At",
+            "type": "string"
+          },
+          "number": {
+            "title": "Number",
+            "type": "integer"
+          },
+          "page_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Url"
+          },
+          "removed_attachment_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Removed Attachment Ids"
+          },
+          "resolution_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolution Note"
+          },
+          "resolved_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved At"
+          },
+          "resolved_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved By"
+          },
+          "screenshot_expected": {
+            "title": "Screenshot Expected",
+            "type": "boolean"
+          },
+          "screenshot_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Screenshot Path"
+          },
+          "source_surface": {
+            "title": "Source Surface",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "webhook_delivered_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Webhook Delivered At"
+          }
+        },
+        "required": [
+          "id",
+          "number",
+          "title",
+          "kind",
+          "status",
+          "created_by",
+          "source_surface",
+          "created_at",
+          "updated_at",
+          "last_activity_at",
+          "next_attempt_at",
+          "external_attempts",
+          "screenshot_expected",
+          "comment_count"
+        ],
+        "title": "IssueSharedQueueRow",
+        "type": "object"
+      },
       "IssueStaffQueueEnvelope": {
         "properties": {
           "categorizes": {
@@ -87902,6 +89749,18 @@
           "created_by": {
             "title": "Created By",
             "type": "string"
+          },
+          "created_by_deleted": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The report points to a reporter account that no longer exists.",
+            "title": "Created By Deleted"
           },
           "created_by_email": {
             "anyOf": [
@@ -90894,6 +92753,11 @@
             "title": "Display Name",
             "type": "string"
           },
+          "enterprise": {
+            "default": false,
+            "title": "Enterprise",
+            "type": "boolean"
+          },
           "is_me": {
             "title": "Is Me",
             "type": "boolean"
@@ -90905,6 +92769,17 @@
           "rank": {
             "title": "Rank",
             "type": "integer"
+          },
+          "seat_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seat Tokens"
           },
           "team_label": {
             "title": "Team Label",
@@ -95755,13 +97630,18 @@
       },
       "MCPToolCreated": {
         "properties": {
+          "exposed_name": {
+            "title": "Exposed Name",
+            "type": "string"
+          },
           "tool_id": {
             "title": "Tool Id",
             "type": "string"
           }
         },
         "required": [
-          "tool_id"
+          "tool_id",
+          "exposed_name"
         ],
         "title": "MCPToolCreated",
         "type": "object"
@@ -98988,6 +100868,44 @@
         "title": "MemoryActionRequest",
         "type": "object"
       },
+      "MemoryAutopilotMergeOut": {
+        "properties": {
+          "into": {
+            "title": "Into",
+            "type": "string"
+          },
+          "source_gap_id": {
+            "title": "Source Gap Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source_gap_id",
+          "into"
+        ],
+        "title": "MemoryAutopilotMergeOut",
+        "type": "object"
+      },
+      "MemoryAutopilotRepairOut": {
+        "properties": {
+          "converted": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Converted",
+            "type": "array"
+          },
+          "merged": {
+            "items": {
+              "$ref": "#/components/schemas/MemoryAutopilotMergeOut"
+            },
+            "title": "Merged",
+            "type": "array"
+          }
+        },
+        "title": "MemoryAutopilotRepairOut",
+        "type": "object"
+      },
       "MemoryAutopilotResultOut": {
         "properties": {
           "item_id": {
@@ -99084,6 +101002,9 @@
           "remaining": {
             "title": "Remaining",
             "type": "integer"
+          },
+          "repaired": {
+            "$ref": "#/components/schemas/MemoryAutopilotRepairOut"
           },
           "results": {
             "items": {
@@ -99550,6 +101471,108 @@
           "budget_too_small"
         ],
         "title": "MemoryCheckWaitOut",
+        "type": "object"
+      },
+      "MemoryConflictOut": {
+        "properties": {
+          "current": {
+            "$ref": "#/components/schemas/MemoryConflictSideOut"
+          },
+          "new": {
+            "$ref": "#/components/schemas/MemoryConflictSideOut"
+          },
+          "question": {
+            "title": "Question",
+            "type": "string"
+          },
+          "subject": {
+            "title": "Subject",
+            "type": "string"
+          }
+        },
+        "required": [
+          "subject",
+          "question",
+          "current",
+          "new"
+        ],
+        "title": "MemoryConflictOut",
+        "type": "object"
+      },
+      "MemoryConflictSideOut": {
+        "properties": {
+          "also": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Also",
+            "type": "array"
+          },
+          "choice": {
+            "enum": [
+              "new",
+              "current"
+            ],
+            "title": "Choice",
+            "type": "string"
+          },
+          "item_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Item Id"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "said_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Said At"
+          },
+          "said_by": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Said By",
+            "type": "array"
+          },
+          "statement": {
+            "title": "Statement",
+            "type": "string"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          }
+        },
+        "required": [
+          "choice",
+          "label",
+          "statement",
+          "said_by",
+          "said_at"
+        ],
+        "title": "MemoryConflictSideOut",
         "type": "object"
       },
       "MemoryCosignIn": {
@@ -100555,6 +102578,22 @@
             "title": "Action",
             "type": "string"
           },
+          "closes_on_retire": {
+            "anyOf": [
+              {
+                "enum": [
+                  "approve",
+                  "reject"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How retiring this item closes the proposal: `approve` for a retire proposal, `reject` for an unedited proposal filed because the item's check stopped passing; null when it stays in Review, including when the reader may not decide it.",
+            "title": "Closes On Retire"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -101552,6 +103591,17 @@
             },
             "title": "Conflict Items",
             "type": "array"
+          },
+          "conflict_request": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProposalConflictRequestOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a contradiction, the decision request filed for it (origin `memory_conflict`): the open one, else the latest. Settle it with `POST /api/decision-requests/{request_id}/decision` and `memory_conflict_choice`. Null for any other proposal, when none was filed, or when the caller may not see the request."
           },
           "cosigns": {
             "description": "Curators who co-signed this proposal for one of its domains (\"Looks right for Sales\"), one per domain, while curator review tools are on. Only co-signs of the current statement and domains are listed. A co-sign is a note for the admin who decides: it neither approves nor rejects anything.",
@@ -105137,6 +107187,20 @@
       },
       "MessageSources": {
         "properties": {
+          "brain": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/BrainSource"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Brain"
+          },
           "cant_help": {
             "anyOf": [
               {
@@ -106268,6 +108332,7 @@
           },
           "scope": {
             "default": "general",
+            "description": "Controls where the token can be used and how long it can last. Personal token creation accepts `general` or `bootstrap-analyst` (at most one hour). Service account token creation also accepts `telemetry`, which is limited to telemetry ingestion.",
             "title": "Scope",
             "type": "string"
           },
@@ -123302,6 +125367,25 @@
         "title": "PromptPutRequest",
         "type": "object"
       },
+      "ProposalConflictRequestOut": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "status": {
+            "description": "The decision request's status: `open` while the people behind each version can settle it, then `decided`, or `withdrawn` once the proposal was decided in memory review.",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "status"
+        ],
+        "title": "ProposalConflictRequestOut",
+        "type": "object"
+      },
       "ProposeScheduleRequest": {
         "properties": {
           "action": {
@@ -138463,7 +140547,7 @@
             "title": "Job Id"
           },
           "source": {
-            "description": "scheduler: the scheduler's own call to the app; job: the newest finished job of the row's kind, whoever started it (the scheduler, an admin or a workflow), so it is the job's health, not one tick's.",
+            "description": "scheduler: the scheduler's own call to the app; job: the newest finished job of the row's kind, whoever started it (the scheduler, an admin or a workflow), so it is the job's health, not one tick's; or, as a failure, a job of that kind due for more than an hour that no worker has claimed (no job_id, at = when it became due).",
             "enum": [
               "scheduler",
               "job"
@@ -145502,7 +147586,7 @@
                 "type": "null"
               }
             ],
-            "description": "The token's tag: `general`, or `telemetry` for a token that reaches only the telemetry ingest.",
+            "description": "Scope set at issuance. `general` follows the account's access. `bootstrap-analyst` lasts at most one hour. `telemetry` is limited to telemetry ingestion.",
             "title": "Scope"
           },
           "scopes": {
@@ -152397,6 +154481,17 @@
           "requested_by": {
             "title": "Requested By",
             "type": "string"
+          },
+          "requested_by_deleted": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requested By Deleted"
           },
           "requested_by_email": {
             "title": "Requested By Email",
@@ -163143,6 +165238,25 @@
           }
         },
         "title": "TagsUpdate",
+        "type": "object"
+      },
+      "TakeControlBody": {
+        "properties": {
+          "display": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The screen to take, by its `display`: an agent's screen from `screens`, or any other value (the owner's own screen is `:99`) for the owner's own screen. It wins over a pending hand request. Without it the hold goes to the screen of the agent that asked for a hand, else to the owner's own screen.",
+            "title": "Display"
+          }
+        },
+        "title": "TakeControlBody",
         "type": "object"
       },
       "TaskContact": {
@@ -189408,7 +191522,7 @@
     },
     "/api/admin/adoption/users/{user_id}/kpis": {
       "get": {
-        "description": "One user's adoption numbers for the selected window.\n\n``cost_usd`` comes from the shared read model, keyed on ``users.id`` \u2014 the\nsame computation behind that user's own /me/activity, so the admin view and\nthe analyst view of one person's spend cannot drift apart.\n\nThat key is NARROWER than the one the numbers beside it use: the adoption\nrows match ``user_id OR username`` so that legacy sessions ingested before\nthe v45 backfill (``user_id IS NULL``, username = the email local-part)\nstill count toward this person's activity. Pricing cannot follow them \u2014\nthere is no id to attribute the spend to \u2014 so a user with legacy sessions\nwould otherwise read as tokens over N sessions priced over fewer, with\nnothing on the card saying so. ``cost_unpriced_sessions`` is that\ndifference, measured with the SAME query and predicate (a second call with\nan unmatchable username isolates the id-only population), and is ``0`` for\neveryone whose sessions all carry an id. A non-zero value means\n``cost_usd`` understates the tokens next to it. ``upload_only`` is true\nwhen the person holds no telemetry token and none of their sessions\nreceived telemetry in the window (``null`` while the telemetry off\nnotice switch is off).",
+        "description": "One user's adoption numbers for the selected window.\n\n``cost_usd`` comes from the shared read model, keyed on ``users.id`` \u2014 the\nsame computation behind that user's own /me/activity, so the admin view and\nthe analyst view of one person's spend cannot drift apart.\n\nAdoption counts also include legacy sessions with no user ID whose\nusername matches the account's email local-part. Sessions with a different\nuser ID belong to that account even when the username matches.\nCost is available only for sessions that carry a user ID.\n``cost_unpriced_sessions`` counts the other sessions by comparing the\nsame query with and without the username fallback. A non-zero value\nmeans the displayed cost covers fewer sessions than the displayed tokens.\n``upload_only`` is true\nwhen the person holds no telemetry token and none of their sessions\nreceived telemetry in the window (``null`` while the telemetry off\nnotice switch is off).",
         "operationId": "adoption_user_kpis_api_admin_adoption_users__user_id__kpis_get",
         "parameters": [
           {
@@ -215051,7 +217165,7 @@
     },
     "/api/admin/run-knowledge-packaging": {
       "post": {
-        "description": "Enqueue a ``knowledge-packaging`` worker job (K3, #798).\n\nTCRD-296 synthesis C.15: this used to run the packaging pass INLINE,\nsynchronously, inside the request \u2014 the scheduler's own 600s client\ntimeout was the only bound on it, and a pass slower than that left the\nNEXT scheduler tick free to fire a second, overlapping call. Two\noverlapping in-process runs raced each other hard enough to OOM the\napp (see ``src.knowledge_packaging``'s module docstring for the exact\ncollision). This endpoint is now a thin enqueue: the actual pass runs\nas the ``knowledge-packaging`` worker job kind\n(``app/worker/kinds.py::_run_knowledge_packaging``), which supplies the\nsingle-run guarantee (idempotency-keyed enqueue below, plus a\nbelt-and-braces PG advisory lock inside the handler) and a wall-clock\ntime budget \u2014 a scheduler tick can no longer overlap a still-running\npass. Poll ``GET /api/jobs/{job_id}`` (or ``agnes admin jobs show\n<job_id>``) for the result, or use\n``GET /api/admin/knowledge-packaging/status`` for a summary of the\nlast run.\n\nReturns 202 with ``{\"status\": \"queued\", \"job_id\": ...}`` on a fresh\nenqueue. Returns 409 with the in-flight ``job_id`` when a run is\nalready ``'queued'``/``'running'`` (the scheduler's own cadence can\nlegitimately outpace a slow pass \u2014 this is expected, not an error to\npage on). Returns 501 (typed ``requires_worker_role``) when this\nprocess has no worker role: enqueueing here would leave the job\n``'queued'`` forever with nothing to claim it \u2014 see\n``docs/observability.md`` -> \"Knowledge packaging\" for the operator\nfix (give a process ``AGNES_ROLE`` including ``worker`` \u2014 the default\n``all`` role already does).",
+        "description": "Enqueue a ``knowledge-packaging`` worker job (K3, #798).\n\nTCRD-296 synthesis C.15: this used to run the packaging pass INLINE,\nsynchronously, inside the request \u2014 the scheduler's own 600s client\ntimeout was the only bound on it, and a pass slower than that left the\nNEXT scheduler tick free to fire a second, overlapping call. Two\noverlapping in-process runs raced each other hard enough to OOM the\napp (see ``src.knowledge_packaging``'s module docstring for the exact\ncollision). This endpoint is now a thin enqueue: the actual pass runs\nas the ``knowledge-packaging`` worker job kind\n(``app/worker/kinds.py::_run_knowledge_packaging``), which supplies the\nsingle-run guarantee (idempotency-keyed enqueue below, plus a\nbelt-and-braces PG advisory lock inside the handler) and a wall-clock\ntime budget \u2014 a scheduler tick can no longer overlap a still-running\npass. Poll ``GET /api/jobs/{job_id}`` (or ``agnes admin jobs show\n<job_id>``) for the result, or use\n``GET /api/admin/knowledge-packaging/status`` for a summary of the\nlast run.\n\nReturns 202 with ``{\"status\": \"queued\", \"job_id\": ...}`` on a fresh\nenqueue. Returns 409 with the in-flight ``job_id`` when a run is\nalready ``'queued'``/``'running'`` (the scheduler's own cadence can\nlegitimately outpace a slow pass \u2014 this is expected, not an error to\npage on).",
         "operationId": "run_knowledge_packaging_api_admin_run_knowledge_packaging_post",
         "parameters": [
           {
@@ -238044,6 +240158,190 @@
         ]
       }
     },
+    "/api/app-menu": {
+      "get": {
+        "operationId": "list_app_menu_api_app_menu_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppMenuList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List App Menu",
+        "tags": [
+          "app-menu"
+        ]
+      }
+    },
+    "/api/app-menu/{slug}": {
+      "delete": {
+        "operationId": "delete_app_menu_section_api_app_menu__slug__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete App Menu Section",
+        "tags": [
+          "app-menu"
+        ]
+      },
+      "put": {
+        "operationId": "save_app_menu_section_api_app_menu__slug__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AppMenuSectionSave"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppMenuSection"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Save App Menu Section",
+        "tags": [
+          "app-menu"
+        ]
+      }
+    },
     "/api/artifact-ownership-transfers/{transfer_id}": {
       "get": {
         "description": "One offer, of any status. `404 not_found` for anyone but the owner who made it and the person it\nis offered to.",
@@ -259864,7 +262162,7 @@
     },
     "/api/collections/{collection_id}/files/{file_id}/reingest": {
       "post": {
-        "description": "Re-run ingestion for one file (after a fix, a new extractor, or a\npre-status-honesty backfill).\n\nPurges the file's derived artifacts first \u2014 the derived table_registry\nrow/parquet for tabular files (chunks are cleared by the ingest itself,\nwhich is idempotent) \u2014 then resets the row to ``pending`` and re-runs\n``ingest_file``. Returns 202 with the pending row.\n\nWorker-role process (single-box ``all``) \u2192 purge runs inline, then\n``ingest_file`` is scheduled as a FastAPI BackgroundTask \u2014 unchanged from\nbefore this endpoint existed on role-split deployments, since purge always\ncompletes first.\n\nProcess WITHOUT the worker role (role-split ``api`` replica) \u2192 purge and\nre-ingest must run as ONE ordered unit on the worker plane, not decoupled:\nan enqueued purge job racing an in-process ``ingest_file`` BackgroundTask\ncould have the purge land *after* the re-ingest completes and delete the\nfreshly rebuilt table (same deterministic ``table_id``). So a single\n``collections-purge`` job is enqueued with ``reingest_after_purge=True``;\nthe worker handler purges, then calls ``ingest_file`` \u2014 always in that\norder, in one job.",
+        "description": "Re-run ingestion for one file (after a fix, a new extractor, or a\npre-status-honesty backfill).\n\nPurges the file's derived artifacts first \u2014 the derived table_registry\nrow/parquet for tabular files (chunks are cleared by the ingest itself,\nwhich is idempotent) \u2014 then resets the row to ``pending`` and re-runs\n``ingest_file``. Returns 202 with the pending row. A tabular file then\nstays ``processing`` until one rebuild of its collection, shared with the\nfiles queued alongside it, makes its table queryable.\n\nWorker-role process (single-box ``all``) \u2192 purge runs inline, then\n``ingest_file`` is scheduled as a FastAPI BackgroundTask \u2014 unchanged from\nbefore this endpoint existed on role-split deployments, since purge always\ncompletes first.\n\nProcess WITHOUT the worker role (role-split ``api`` replica) \u2192 purge and\nre-ingest must run as ONE ordered unit on the worker plane, not decoupled:\nan enqueued purge job racing an in-process ``ingest_file`` BackgroundTask\ncould have the purge land *after* the re-ingest completes and delete the\nfreshly rebuilt table (same deterministic ``table_id``). So a single\n``collections-purge`` job is enqueued with ``reingest_after_purge=True``;\nthe worker handler purges, then calls ``ingest_file`` \u2014 always in that\norder, in one job.",
         "operationId": "reingest_file_api_collections__collection_id__files__file_id__reingest_post",
         "parameters": [
           {
@@ -267828,7 +270126,7 @@
     },
     "/api/decision-requests/{request_id}/decision": {
       "post": {
-        "description": "Answer a request with a company decision: record a new one, or link an active one (`link_decision_id`).\n\nA decision recorded for another decider stays pending, and the request stays open until they confirm it.\nA request that comes from a conflict in corporate memory also needs `memory_conflict_choice`: `new` applies the\nnewer statement to corporate memory, `current` keeps the item and rejects the change. The decision's statement is\nthe chosen one (leave `statement` out, or give the same text). Such a request is decided by its decider\nthemselves with a new decision, never recorded on someone else's behalf or answered by a linked decision.",
+        "description": "Answer a request with a company decision: record a new one, or link an active one (`link_decision_id`).\n\nA decision recorded for another decider stays pending, and the request stays open until they confirm it.\nA request that comes from a contradiction in the Brain also needs `memory_conflict_choice`: `new` makes the new\nstatement replace what the Brain says now, `current` keeps it and rejects the change. The decision's statement is\nthe chosen one (leave `statement` out, or give the same text), and its title is the subject when `title` is left\nout. Such a request is decided by its decider themselves with a new decision, never recorded on someone else's\nbehalf or answered by a linked decision.",
         "operationId": "decide_decision_request_api_decision_requests__request_id__decision_post",
         "parameters": [
           {
@@ -274354,7 +276652,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/IssueQueueEnvelope"
+                  "$ref": "#/components/schemas/IssueSharedQueueEnvelope"
                 }
               }
             },
@@ -285449,6 +287747,144 @@
         ]
       }
     },
+    "/api/me/preferences/admin-tools/agents/{agent_id}": {
+      "get": {
+        "description": "Admins only: whether admin tools are on in your own conversations with one of your agents. A narrowed agent (selected data, connections, memory or plugins) can never have them (`available: false` with the reason). Your default agent starts with them on, every other agent off. `404 admin_tools_not_your_agent` for an agent you do not own, `501` on a DuckDB-backed instance.",
+        "operationId": "get_agent_admin_tools_api_me_preferences_admin_tools_agents__agent_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentAdminTools"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Agent Admin Tools",
+        "tags": [
+          "me-preferences"
+        ]
+      },
+      "put": {
+        "description": "Admins only: turn admin tools on or off in your own conversations with one of your agents. Nobody else who talks to the agent is affected. Browser session only: a chat, agent or personal token is refused, so an agent can never give itself admin tools. `400 admin_tools_unavailable` for a narrowed agent, `404 admin_tools_not_your_agent` for an agent you do not own, `501` on a DuckDB-backed instance. An open conversation gets the change with its next message.",
+        "operationId": "set_agent_admin_tools_api_me_preferences_admin_tools_agents__agent_id__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentAdminToolsUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentAdminTools"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Agent Admin Tools",
+        "tags": [
+          "me-preferences"
+        ]
+      }
+    },
     "/api/me/preferences/approval-level": {
       "get": {
         "description": "Your default approval level for every agent you use. `ask` until you choose otherwise. `limit` is the highest level the instance admin allows (`features.approval_level_limit`) and `effective` your level held to it. With `agent_surface_parity` on, also readable with the CLI login token and your Claude connector; never from an agent run.",
@@ -286805,6 +289241,80 @@
         ]
       }
     },
+    "/api/me/stats/claude-enterprise": {
+      "get": {
+        "description": "Claude Enterprise seat usage and engagement for the Activity center:\ntotals by product over the rows the caller's package grant and row policy\nallow. ``usage.leaderboard`` ranks the seat users those rows hold by tokens\noutside Claude Code, with team totals, when the leaderboard is on and the\nrows are not only the caller's own; it is ``null`` otherwise, when no seat\nhas usage outside Claude Code in the period, or when a row policy masks a\ncolumn the ranking uses. ``usage`` and ``engagement`` are ``null`` when the\ncaller cannot read that table or it has not synced yet. A read that returns\neither is audited as ``usage.claude_enterprise_view``.",
+        "operationId": "get_claude_enterprise_activity_api_me_stats_claude_enterprise_get",
+        "parameters": [
+          {
+            "description": "Period in days; one of 7, 30 or 90, anything else falls back to 30",
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Period in days; one of 7, 30 or 90, anything else falls back to 30",
+              "title": "Days"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClaudeEnterpriseActivityResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Claude Enterprise Activity",
+        "tags": [
+          "me"
+        ]
+      }
+    },
     "/api/me/stats/queries": {
       "get": {
         "description": "Audit-log rows where ``action LIKE 'query.%'`` for the caller.\n\nCovers query.local (DuckDB on parquet), query.hybrid (BQ + local\njoin), query.remote (BQ direct), and query.internal (admin\ninternal queries that get attributed to the actor). Cursor\npagination on (timestamp, id) so streams under concurrent\nwrites don't double-render rows.",
@@ -287028,7 +289538,7 @@
     },
     "/api/me/stats/summary": {
       "get": {
-        "description": "The Activity center's header for the caller: the \"Your activity\" strip\n(active days, sessions, daily rhythm, tools, data, milestones, prompts),\nthe switch-gated community leaderboard (``null`` when the switch is off),\nthe time of the caller's last ``agnes push`` session upload, and\n``upload_only``: true when the caller holds no telemetry token and none\nof their sessions received telemetry in the period, so only\nsessions uploaded from their Agnes workspace are counted (``null`` while\nthe telemetry off notice switch is off). A leaderboard that names other\npeople is audited as ``usage.leaderboard_view``.",
+        "description": "The Activity center's header for the caller: the \"Your activity\" strip\n(active days, sessions, daily rhythm, tools, data, milestones, prompts),\nthe switch-gated community leaderboard (``null`` when the switch is off),\nthe time of the caller's last ``agnes push`` session upload, and\n``upload_only``: true when the caller holds no telemetry token and none\nof their sessions received telemetry in the period, so only\nsessions uploaded from their Agnes workspace are counted (``null`` while\nthe telemetry off notice switch is off). A leaderboard that names other\npeople is audited as ``usage.leaderboard_view``. When the caller may read\nother people's Claude Enterprise seat rows (the same package grant and row\npolicy as ``/claude-enterprise``), each person's tokens outside Claude Code\nfrom the seat data are added to their ranking tokens, a seat user with no\nClaude Code telemetry ranks too, and a row says ``enterprise`` and its\n``seat_tokens``.",
         "operationId": "get_activity_summary_api_me_stats_summary_get",
         "parameters": [
           {
@@ -287597,7 +290107,7 @@
     },
     "/api/memory/autopilot/runs": {
       "post": {
-        "description": "Let Agnes judge open memory proposals now. Admins only; `404` while `brain_autopilot` is off.\n\nGoes through every open memory proposal, oldest first, and judges up to `limit` of them with one model call\neach: an approved one is stored by Agnes, a rejected one closes with the reason in `decision_note`. A conflict,\na proposal naming an agreed metric or glossary term, or one that widens an item is held for people instead\n(a conflict also gets its decision request). `remaining` counts the open proposals this run did not reach.\nWith `rejected: true` it instead reopens up to `limit` proposals Agnes rejected and judges them again.",
+        "description": "Let Agnes judge open memory proposals now. Admins only; `404` while `brain_autopilot` is off.\n\nGoes through every open memory proposal, oldest first, and judges up to `limit` of them with one model call\neach: an approved one is stored by Agnes, a rejected one closes with the reason in `decision_note`. A conflict,\na proposal naming an agreed metric or glossary term, or one that widens an item is held for people instead\n(a conflict also gets its decision request). `remaining` counts the open proposals this run did not reach.\nBefore judging, an open source gap that carries `resolve_conflict` is turned into a memory contradiction, or\nmerged into the open contradiction about the same stored item; `repaired` lists both.\nWith `rejected: true` it instead reopens up to `limit` proposals Agnes rejected and judges them again.",
         "operationId": "run_memory_autopilot_api_memory_autopilot_runs_post",
         "parameters": [
           {
@@ -288543,7 +291053,7 @@
     },
     "/api/memory/items/{item_id}/retire": {
       "post": {
-        "description": "Retire a memory item so it is no longer delivered. Its history is kept.\n\nA curator retires only an item whose domains are all domains they curate. Open retire proposals for the item\nclose as applied, since what they propose is done; other open proposals stay in Review. Retiring an item that\nis already retired answers `409 target_not_active` and still closes any retire proposal left open.",
+        "description": "Retire a memory item so it is no longer delivered. Its history is kept.\n\nA curator retires only an item whose domains are all domains they curate. Open retire proposals for the item\nclose as applied, since what they propose is done, and an unchanged proposal opened because the item's re-check\nfailed closes as rejected, since retiring is one of the two answers it asks for; other open proposals stay in\nReview. Each item's `open_proposals` says which way retiring closes each one (`closes_on_retire`).\nRetiring an item that is already retired answers `409 target_not_active` and still closes any of those proposals\nleft open.",
         "operationId": "retire_memory_item_api_memory_items__item_id__retire_post",
         "parameters": [
           {
@@ -303741,6 +306251,341 @@
         ]
       }
     },
+    "/api/v1/agent-flags": {
+      "get": {
+        "description": "The Agent flags addressed to you or to a group you are in, those your own runs and conversations raised, and those raised by agents you own: `{data, has_more}`, open ones first, newest first; page with `limit` and `offset`. Filter by `agent`, `report` (such as `balance_sheet`, for a report's detail) and `state`. `run_url` is set only for the person whose run or conversation raised the flag.",
+        "operationId": "list_agent_flags_api_v1_agent_flags_get",
+        "parameters": [
+          {
+            "description": "Only flags this agent raised (its id).",
+            "in": "query",
+            "name": "agent",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only flags this agent raised (its id).",
+              "title": "Agent"
+            }
+          },
+          {
+            "in": "query",
+            "name": "report",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 100,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Report"
+            }
+          },
+          {
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "default": "open",
+              "enum": [
+                "open",
+                "resolved",
+                "all"
+              ],
+              "title": "State",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 10000,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FlagListOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Agent Flags",
+        "tags": [
+          "agent-flags"
+        ]
+      },
+      "post": {
+        "description": "Raise an Agent flag from inside a running agent's conversation or run: a finding (something wrong) or an action (something a person should do) for the agent's owner (the default), a person in a group the agent is shared with (`to_email`), or such a group (`to_group`); anyone else gets `403 flag_recipient_not_allowed`. It shows in the recipient's Inbox and under Needs you on Home until the agent resolves it, and links to the run that raised it. `link` must point into Agnes (`422 link_not_agnes`). The same `key` from the same agent updates the flag in place, or reopens it when it was resolved; an identical repeat changes nothing (`outcome: unchanged`) but restores a missing Inbox item. A key another person's run raised is refused with `409 flag_key_in_use` unless you own the agent. The agent and the run come from the session, never from the body; a session without an agent gets `409 flag_requires_agent_session`.",
+        "operationId": "raise_agent_flag_api_v1_agent_flags_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FlagBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FlagChangeOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Raise Agent Flag",
+        "tags": [
+          "agent-flags"
+        ]
+      }
+    },
+    "/api/v1/agent-flags/{flag_id}": {
+      "get": {
+        "description": "One Agent flag, for a person it was addressed to (directly or through a group), the person whose run or conversation raised it, or the owner of the agent that raised it; anyone else gets `404 flag_not_found`.",
+        "operationId": "get_agent_flag_api_v1_agent_flags__flag_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "flag_id",
+            "required": true,
+            "schema": {
+              "title": "Flag Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FlagOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Agent Flag",
+        "tags": [
+          "agent-flags"
+        ]
+      }
+    },
+    "/api/v1/agent-flags/{flag_id}/resolve": {
+      "post": {
+        "description": "Resolve an Agent flag the same agent raised, by its id or its `key`, when what it flagged is gone. It leaves Needs you for everyone it reached, and `resolution` says what changed. Only a run or conversation of the agent that raised it can resolve it, and only for the person it was raised for or the agent's owner; anything else gets `404 flag_not_found`. Resolving twice is harmless (`outcome: already_resolved`); raising the same key again reopens it.",
+        "operationId": "resolve_agent_flag_api_v1_agent_flags__flag_id__resolve_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "flag_id",
+            "required": true,
+            "schema": {
+              "title": "Flag Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FlagResolveBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FlagChangeOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Resolve Agent Flag",
+        "tags": [
+          "agent-flags"
+        ]
+      }
+    },
     "/api/v1/agent-messages": {
       "post": {
         "description": "Send a message to another agent from the running agent's conversation, asynchronously: the call returns at once and the reply, if any, arrives later as a new message in the calling conversation. `to` is an agent (slug, id or name) the person owns or may use, a colleague's agent, or a colleague by name or email (their own agent answers when their Sharing Rules allow it); when the calling conversation was opened by another agent's message, `to` naming that agent replies into its conversation. The receiving agent sees the message as if its person wrote it, marked as from the sending agent. The sender is the calling session, never the body. Refusals: `422 to_required|message_empty|message_too_long`, `403 requires_agent_session`, `409 agent_not_runnable` (with `candidates`) / `colleague_not_accepting` / `colleague_ambiguous` / `session_private` / `companion_session` / `agent_paused` / `budget_exhausted`, `429 agent_message_limit` / `recipient_busy`.",
@@ -304562,7 +307407,7 @@
         ]
       },
       "post": {
-        "description": "Change the settings of an agent the person owns, from a chat session: name, role, instructions, tone, greeting, knowledge, plugins, connections, sign-in modes, surfaces, action policy, schedules (the full list, clock times in the owner's time zone or `timezone`; a schedule sent back with its stored cadence, or the one shown in the owner's time zone, keeps its own time zone), `check_before` (what the agent checks with the person before acting: `writes`, `outside`, `deletes`, `every_step`), `status`, `runtime`, `run_review`, `instructions_artifact` (an artifact id, `\"\"` stops), `channels_allowed`, `execution_profile` and `voice` (both merged; `null` resets a field), `paused` and `computer` (the computer it works on: a computer id of the person's, `own` or an empty string for none). A setting switched off on this instance is returned in `ignored`. While the People section is on, `parent_agent_id` (an agent's id or its exact name among the owner's agents), `unit_path` and `backup_user_id` set where the agent sits (`400 agent_parent_invalid`, `agent_unit_follows_parent`, `agent_unit_unknown`, `agent_backup_invalid`, and `agent_unit_outside_owner_unit` when an owner who is not an admin would put the agent, or a unit it leads, outside their own unit and the units below it; `409 people_disabled` while off), and `leads_unit` makes the agent lead an agent-led unit of that name under its own unit, whose members are the agents under it (an empty string or `null` removes the unit; `400 agent_unit_name_invalid`, `agent_unit_lead_invalid` for the Personal agent or for an owner who is not an admin and has no unit in the directory, `409 agent_unit_name_taken`). `responsibilities` is the full list (at most 10 items of 1 to 300 characters) of what the agent answers for and replaces its list; `capabilities` is a list of `{name, description?}` (at most 10) added to the agent's Capabilities as declared (`400 capability_name_invalid`, `capability_description_invalid`, `409 capability_limit`; `409 people_disabled` while the People section is off). `reason` (up to 300 characters) is shown to the owner with a proposal. `agent_id` defaults to the agent of the calling session. In the owner's live human turn (web, Slack or Teams) with an agent they own the change is applied at once (`status: applied`) and can be undone; any other turn (a scheduled, triggered or delegated run) records a proposal the owner confirms (`status: pending`), and so does a critical change (a connection signed in with the owner's account, a new allowed action, allowing team channels, more internet access, a raised run limit, another sandbox or resuming a paused agent) and pausing the agent of the calling session. The owner's approval level for the agent decides in their live turn: `ask` makes every change a proposal, `except_critical` applies it at once unless it is critical, and `everything` applies it at once, critical changes and schedules too; adding or changing a schedule and changing a `check_before` that is set are critical, and deleting the agent, a looser `my_approval_level`, more `unattended_tools`, sharing with everyone and removing every allowed-action limit always wait for the owner. A turn with an agent someone else owns and shared with the person only proposes. Values are checked like `PUT /api/v1/agents/{agent_id}`; ids the person cannot use are refused (`scope_item_not_accessible`), invalid values are returned in `ignored`. `404 agent_not_found`, `400 nothing_to_change`, `429 too_many_pending_changes`.",
+        "description": "Change the settings of an agent the person owns, from a chat session: name, role, instructions, tone, greeting, knowledge, plugins, connections, sign-in modes, surfaces, action policy, schedules (the full list, clock times in the owner's time zone or `timezone`; a schedule sent back with its stored cadence, or the one shown in the owner's time zone, keeps its own time zone), `check_before` (what the agent checks with the person before acting: `writes`, `outside`, `deletes`, `every_step`), `status`, `runtime`, `run_review`, `instructions_artifact` (an artifact id, `\"\"` stops), `channels_allowed`, `execution_profile` and `voice` (both merged; `null` resets a field), `paused` and `computer` (the computer it works on: a computer id of the person's, `own` or an empty string for none). A setting switched off on this instance is returned in `ignored`. While the People section is on, `parent_agent_id` (an agent's id or its exact name among the owner's agents), `unit_path` and `backup_user_id` set where the agent sits (`400 agent_parent_invalid`, `agent_unit_follows_parent`, `agent_unit_unknown`, `agent_backup_invalid`, and `agent_unit_outside_owner_unit` when an owner who is not an admin would put the agent, or a unit it leads, outside their own unit and the units below it; `409 people_disabled` while off), and `leads_unit` makes the agent lead an agent-led unit of that name under its own unit, whose members are the agents under it (an empty string or `null` removes the unit; `400 agent_unit_name_invalid`, `agent_unit_lead_invalid` for the Personal agent or for an owner who is not an admin and has no unit in the directory, `409 agent_unit_name_taken`). `responsibilities` is the full list (at most 10 items of 1 to 300 characters) of what the agent answers for and replaces its list; `capabilities` is a list of `{name, description?}` (at most 10) added to the agent's Capabilities as declared (`400 capability_name_invalid`, `capability_description_invalid`, `409 capability_limit`; `409 people_disabled` while the People section is off). `reason` (up to 300 characters) is shown to the owner with a proposal. `agent_id` defaults to the agent of the calling session. In the owner's live human turn (web, Slack or Teams) with an agent they own the change is applied at once (`status: applied`) and can be undone; any other turn (a scheduled, triggered or delegated run) records a proposal the owner confirms (`status: pending`), and so does a critical change (a connection signed in with the owner's account, a new allowed action, allowing team channels, more internet access, a raised run limit, another sandbox or resuming a paused agent) and pausing the agent of the calling session. The owner's approval level for the agent decides in their live turn: `ask` makes every change a proposal, `except_critical` applies it at once unless it is critical, and `everything` applies it at once, critical changes and schedules too; adding or changing a schedule and changing a `check_before` that is set are critical, and deleting the agent, a looser `my_approval_level`, more `unattended_tools`, sharing with everyone and removing every allowed-action limit always wait for the owner. A turn with an agent someone else owns and shared with the person only proposes. Values are checked like `PUT /api/v1/agents/{agent_id}`; ids the person cannot use are refused (`scope_item_not_accessible`), invalid values are returned in `ignored`. A new or resumed schedule on an agent with a connection that does not work yet is refused with `409 connections_not_ready`, listing them in `connections` (`needs`: `sign_in_or_access`, or `admin_turned_off` for a connection an admin turned off), and so is confirming such a proposal; nothing changes. A connection works when the owner may use it and the agent has a credential for it at run time: the owner's sign-in, or the agent's own token for a connection that takes one. `404 agent_not_found`, `400 nothing_to_change`, `429 too_many_pending_changes`.",
         "operationId": "change_agent_settings_api_v1_agent_settings_changes_post",
         "parameters": [
           {
@@ -305104,7 +307949,7 @@
     },
     "/api/v1/agent-settings-changes/{change_id}/withdraw": {
       "post": {
-        "description": "Withdraw a settings change the agent proposed in this chat and that still waits for the owner, when it was proposed by mistake: the card shows it as withdrawn and nothing changes. It only takes a proposal back and never applies anything. Only from the owner's live human turn (web, Slack or Teams) in the same chat that proposed it, with an agent they own (CLI `agnes agent settings-change withdraw`, MCP `agent_settings_withdraw`). `403 human_turn_required` from a scheduled, triggered or delegated run, a shared agent or outside a chat; `403 change_from_another_chat` for a change proposed in another chat; `404 change_not_found`; `409 change_applied_use_undo` once it was applied (the person takes it back with Undo on its card); `409 change_not_pending` once it was declined, undone, withdrawn or expired. Behind `settings_card_outcomes` (`404 settings_card_outcomes_disabled`).",
+        "description": "Withdraw a settings change the agent proposed in this chat and that still waits for the owner, when it was proposed by mistake: the card shows it as withdrawn and nothing changes. It only takes a proposal back and never applies anything. Only from the owner's live human turn (web, Slack or Teams) in the same chat that proposed it, with an agent they own (CLI `agnes agent settings-change withdraw`, MCP `agent_settings_withdraw`). `403 human_turn_required` from a scheduled, triggered or delegated run, a shared agent or outside a chat; `403 change_from_another_chat` for a change proposed in another chat; `404 change_not_found`; `409 change_applied_use_undo` once it was applied (the person takes it back with Undo on its card); `409 change_not_pending` once it was declined, undone, withdrawn or expired.",
         "operationId": "withdraw_settings_change_api_v1_agent_settings_changes__change_id__withdraw_post",
         "parameters": [
           {
@@ -318031,7 +320876,7 @@
     },
     "/api/v1/computers/{computer_id}/hand-back": {
       "post": {
-        "description": "Hand a computer back to its agents: the hold and any open hand request are cleared and the *Needs you* item resolved. When an agent asked for the hand from a conversation, that conversation gets a message from the owner that the computer is back (with the optional `note`), so the agent carries on. Only the owner, signed in as a person. Audited as `computer.hand_back`.",
+        "description": "Hand a computer back to its agents: the hold is cleared, and so are the open hand request and its *Needs you* item unless the owner held another agent's screen than the one that asked. The conversation the owner helped gets a message from the owner that the computer is back (with the optional `note`), so the agent carries on: the one that asked for the hand, or the one whose screen the owner took. Only the owner, signed in as a person. Audited as `computer.hand_back`.",
         "operationId": "hand_back_api_v1_computers__computer_id__hand_back_post",
         "parameters": [
           {
@@ -319735,7 +322580,7 @@
     },
     "/api/v1/computers/{computer_id}/take-control": {
       "post": {
-        "description": "Take control of a computer's screen: the agent's browser tools wait (each call is refused with a message to wait) until the owner hands back, so the owner can sign in or finish a step by hand. Taking control twice is the same as once. `409 computer_not_running` while the computer is asleep, starting or failed. Only the owner, signed in as a person. Audited as `computer.hold`.",
+        "description": "Take control of a computer's screen: the agent's browser tools wait (each call is refused with a message to wait) until the owner hands back, so the owner can sign in or finish a step by hand. `display` names the screen to take (the one the owner is looking at): an agent's screen, or the owner's own for any display no live agent screen has; without it the hold goes to the screen of the agent that asked for a hand, else to the owner's own screen. Taking control twice is the same as once. `409 computer_not_running` while the computer is asleep, starting or failed. Only the owner, signed in as a person. Audited as `computer.hold`.",
         "operationId": "take_control_api_v1_computers__computer_id__take_control_post",
         "parameters": [
           {
@@ -319764,6 +322609,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/TakeControlBody"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {
@@ -329774,13 +332636,13 @@
             }
           },
           {
-            "description": "Add `settled_usd`, `pending_usd` and `remaining_usd` to your own mandates; only while the `compact_agent_panel` switch is on",
+            "description": "Add `settled_usd`, `pending_usd` and `remaining_usd` to your own mandates",
             "in": "query",
             "name": "usage",
             "required": false,
             "schema": {
               "default": false,
-              "description": "Add `settled_usd`, `pending_usd` and `remaining_usd` to your own mandates; only while the `compact_agent_panel` switch is on",
+              "description": "Add `settled_usd`, `pending_usd` and `remaining_usd` to your own mandates",
               "title": "Usage",
               "type": "boolean"
             }

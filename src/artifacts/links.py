@@ -10,6 +10,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import urlsplit
 
+from src.artifacts import search_mirror
 from src.artifacts.errors import ArtifactError, NotFound, StorageFailed
 from src.artifacts.refs import ArtifactRefError, parse_artifact_ref
 from src.artifacts.search_models import (
@@ -49,6 +50,8 @@ MAX_PAGE_TEXT_CHARS = 400_000
 MAX_PAGE_SECTIONS = 200
 PAGE_READ_CHUNK_BYTES = 1 << 16
 OUTLINE_UNAVAILABLE = "outline_unavailable"
+_search_index_rests: dict[str, float] = {}
+_templates_seen: dict[str, tuple[float, ...]] = {}
 
 SNIPPET_START = ""
 SNIPPET_STOP = ""
@@ -542,6 +545,24 @@ def repair_vector_column() -> None:
             log.exception("artifacts: building the section vector index failed")
 
 
+def ensure_search_vector_indexes() -> None:
+    from app.switches import switch_value
+    from src.repositories import search_index_repo
+
+    if not switch_value("artifact_search_index"):
+        return
+    for fingerprint in dict.fromkeys(filter(None, (_current_fingerprint(), _current_target_fingerprint()))):
+        if time.monotonic() < _search_index_rests.get(fingerprint, 0.0):
+            continue
+        try:
+            built = search_index_repo().ensure_vector_index(fingerprint)
+        except Exception:
+            built = False
+            log.exception("artifacts: building the search index of %s failed", fingerprint)
+        if not built:
+            _search_index_rests[fingerprint] = time.monotonic() + search_mirror.BUILD_REQUEST_SECONDS
+
+
 def _write_sections(
     artifact_id: str,
     number: int,
@@ -756,6 +777,7 @@ def run_index_job(payload: dict) -> dict:
     if exhausted:
         repair_vector_column()
         mirror_full = sync_search_index(svc, payload.get("mirror_after")) >= SWEEP_BATCH
+        ensure_search_vector_indexes()
     config = semantic_indexing() if exhausted else None
     more = bool(indexed) if not exhausted else mirror_full
     if config is not None:
@@ -793,7 +815,16 @@ def _detect_templates(config: EmbeddingsConfig) -> None:
     from src.artifacts import templates
 
     try:
-        templates.detect(config)
+        signature = (
+            *_sections_repo().template_signature(config.fingerprint),
+            templates.nearby_template_min_artifacts(),
+            templates.nearby_template_similarity(),
+        )
+        if _templates_seen.get(config.fingerprint) == signature:
+            return
+        outcome = templates.detect(config)
+        if outcome.get("status") == "done" and not outcome.get("errors"):
+            _templates_seen[config.fingerprint] = signature
     except Exception:
         log.exception("artifacts: template detection failed")
 

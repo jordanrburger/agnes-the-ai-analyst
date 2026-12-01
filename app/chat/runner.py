@@ -316,7 +316,74 @@ _FOUNDATION_MCP_SERVER_NAME = "agnes-foundation"
 
 _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
     {
+        "activity",
+        "admin_access_picture",
+        "admin_artifacts_data_approvals",
+        "admin_artifacts_deactivated_owners",
+        "admin_artifacts_overview",
+        "admin_artifacts_owned_by",
+        "admin_artifacts_usage",
+        "admin_cards_report",
+        "admin_change_wait",
+        "admin_config_surface",
+        "admin_data_app_scaling_decisions",
+        "admin_data_apps_usage",
+        "admin_directory_corrections",
+        "admin_directory_departed",
+        "admin_directory_differences",
+        "admin_directory_import_get",
+        "admin_directory_import_history",
+        "admin_directory_main_source",
+        "admin_directory_main_source_preview",
+        "admin_directory_only_in_provider",
+        "admin_directory_orphans",
+        "admin_directory_person_get",
+        "admin_directory_provider_notices",
+        "admin_directory_sources",
+        "admin_directory_sync_status",
+        "admin_directory_unmatched",
+        "admin_issue_triage_health",
+        "admin_issue_triage_history",
+        "admin_job_get",
+        "admin_jobs_list",
+        "admin_knowledge_digest_get",
+        "admin_knowledge_digests_list",
+        "admin_knowledge_packaging_status",
+        "admin_scheduled_jobs",
+        "admin_semantic_coverage",
+        "admin_semantic_layer_coverage",
+        "admin_session_analysis_history",
+        "admin_session_analysis_status",
+        "admin_session_sensitivity_backfill_estimate",
+        "admin_session_taxonomy",
+        "admin_source_connections_list",
+        "admin_store_lint_findings",
+        "admin_telemetry_health",
+        "admin_telemetry_identities",
+        "admin_telemetry_identity_claims",
+        "admin_telemetry_ingest_status",
+        "admin_telemetry_quiet",
+        "admin_telemetry_required",
+        "admin_telemetry_worker_load",
+        "certification_request_list",
+        "data_request_get",
+        "data_request_list",
+        "issue_connector_get",
+        "issue_connector_list",
+        "issue_queue_list",
+        "list_contributed_skills",
+        "semantic_dataset_links_list",
+        "semantic_dataset_links_unmapped",
+        "semantic_feedback_list",
+        "semantic_layer_health",
+        "semantic_model_coverage",
+        "semantic_mutes_list",
+        "semantic_source_list",
+        "semantic_source_preview",
+        "wallet_catalog_status",
         "agent_attention",
+        "flags_list",
+        "flag_get",
         "connection_offer",
         "package_access_offer",
         "connections_list",
@@ -1079,6 +1146,8 @@ _POSTING_TOOLS = frozenset(
         "task_continue",
         "agent_task_list",
         "ask_contact",
+        "flag_raise",
+        "flag_resolve",
         "task_wait",
         "my_schedules_list",
         "my_schedule_set",
@@ -2863,11 +2932,24 @@ def _install_agnes_cli(diagnostics: dict | None = None, *, expected_wheel_sha256
             _record_installed_cli(expected_wheel_sha256)
     except Exception as exc:
         print(f"agnes CLI install failed: {exc}", file=sys.stderr, flush=True)
-        if expected_wheel_sha256:
+        if expected_wheel_sha256 or _disk_full():
             raise RuntimeError("The expected CLI artifact could not be installed") from exc
     finally:
         if diagnostics is not None:
             diagnostics["wheel_install_ms"] = _elapsed_ms(installing_ns)
+
+
+_DISK_FULL_BYTES = 64 * 1024 * 1024
+
+
+def _disk_full() -> bool:
+    for path in (sys.prefix, _SANDBOX_WHEEL_DIR):
+        try:
+            if shutil.disk_usage(path).free < _DISK_FULL_BYTES:
+                return True
+        except OSError:
+            continue
+    return False
 
 
 def _run_cli_install(selected: str) -> None:
@@ -5926,12 +6008,17 @@ async def amain() -> None:
         # `pip install --no-deps <uploaded wheel>` — it hits no network and
         # needs no broker. The relay only has to be up before the AGENT
         # subprocess spawns (`claude`, `agnes mcp`), which come further below.
-        _install_agnes_cli(
-            copilot_diagnostics,
-            expected_wheel_sha256=(
-                arguments.expected_cli_wheel_sha256 if os.environ.get("AGNES_HARNESS") == "copilot" else None
-            ),
-        )
+        try:
+            _install_agnes_cli(
+                copilot_diagnostics,
+                expected_wheel_sha256=(
+                    arguments.expected_cli_wheel_sha256 if os.environ.get("AGNES_HARNESS") == "copilot" else None
+                ),
+            )
+        except Exception:
+            if os.environ.get("AGNES_ON_COMPUTER") == "1" and _disk_full():
+                _emit({"type": "error", "kind": "computer_disk_full"})
+            raise
         # Now start the in-sandbox loopback relay and repoint this process's env
         # at it, before any CLI/MCP agent subprocess spawn — the real agent
         # loop's `claude` spawn and `_agnes_mcp_servers()`'s `agnes mcp` spawn

@@ -31,7 +31,6 @@ MAX_STRING_VALUE_CHARS = 1000
 DEFAULT_ROW_LIMIT = 1000
 HARD_MAX_ROW_LIMIT = 5000
 PARAMETER_TYPES = ("string", "number", "date")
-MAX_ACTIONS = 20
 MAX_SIGNAL_KINDS = 20
 MAX_ONE_OF = 100
 MAX_UI_TARGETS = 30
@@ -416,13 +415,26 @@ def _tab_ref(raw: dict[str, Any], code: str, **detail: Any) -> str:
     return value
 
 
+def _safe_tab_query(query: str) -> bool:
+    if any(c in query for c in ("\\", "#", "?")) or any(ord(c) < 33 for c in query):
+        return False
+    try:
+        decoded = unquote(query, errors="strict")
+    except UnicodeDecodeError:
+        return False
+    return not any(c in decoded for c in ("\\", "#")) and not any(ord(c) < 32 for c in decoded)
+
+
 def _safe_tab_path(path: Any) -> bool:
+    if not isinstance(path, str) or len(path) > 500:
+        return False
+    path, mark, query = path.partition("?")
+    if mark and not _safe_tab_query(query):
+        return False
     if (
-        not isinstance(path, str)
-        or not path.startswith("/")
+        not path.startswith("/")
         or path.startswith("//")
-        or len(path) > 500
-        or any(c in path for c in ("\\", "?", "#"))
+        or any(c in path for c in ("\\", "#"))
         or any(ord(c) < 32 for c in path)
         or _ENCODED_PATH_CHAR.search(path)
     ):
@@ -765,8 +777,6 @@ def parse_views_file(raw: str, *, max_bytes: int = VIEWS_FILE_MAX_BYTES) -> View
     raw_actions = data.get("actions", [])
     if not isinstance(raw_actions, list):
         raise _invalid("views_file_invalid_shape", expected='"actions" is a list')
-    if len(raw_actions) > MAX_ACTIONS:
-        raise _invalid("views_file_too_many_actions", max=MAX_ACTIONS)
     actions = tuple(_parse_action(a) for a in raw_actions)
     if len({a.name for a in actions}) != len(actions):
         raise _invalid("action_name_duplicate")

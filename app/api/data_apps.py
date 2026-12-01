@@ -856,6 +856,17 @@ def _purge_app_nav_pins(slug: str) -> None:
         logger.warning("_purge_app_nav_pins: delete failed for app %s: %s", slug, exc)
 
 
+def _purge_app_menu_section(slug: str) -> None:
+    from src.repositories import RequiresPostgresBackend, app_menu_sections_repo
+
+    try:
+        app_menu_sections_repo().delete_for_app(slug)
+    except RequiresPostgresBackend:
+        return
+    except Exception as exc:
+        logger.warning("_purge_app_menu_section: delete failed for app %s: %s", slug, exc)
+
+
 def _purge_app_signals(app_id: str) -> None:
     from src.data_apps import signals_service
 
@@ -4762,6 +4773,7 @@ async def _delete_data_app_row(
             repo.delete(row["id"])
             await run_in_threadpool(_purge_app_collaborators, row["id"])
             await run_in_threadpool(_purge_app_nav_pins, slug)
+            await run_in_threadpool(_purge_app_menu_section, slug)
             await run_in_threadpool(_purge_app_signals, row["id"])
             _audit(
                 conn,
@@ -4808,6 +4820,7 @@ async def _delete_data_app_row(
         await run_in_threadpool(_purge_app_deployments, row["id"])
         await run_in_threadpool(_purge_app_collaborators, row["id"])
         await run_in_threadpool(_purge_app_nav_pins, slug)
+        await run_in_threadpool(_purge_app_menu_section, slug)
         await run_in_threadpool(_purge_app_signals, row["id"])
 
         _audit(

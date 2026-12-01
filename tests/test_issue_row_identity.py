@@ -122,16 +122,12 @@ class TestTheLocalNumberStaysReachable:
         moved = {**row, "external_key": "EXT-42", "external_key_history": ["EXT-9"]}
         assert header_line(moved).startswith("#7 \u00b7 EXT-42 \u00b7 follows EXT-9 \u00b7 resolved")
 
-    def test_both_cli_groups_share_one_header_and_one_truncation(self):
-        """`agnes issue show` and `agnes admin issue show` print the same
-        report; a second copy of the rule is how they drift."""
-        from cli.commands.admin_issue import _fit as admin_fit
+    def test_both_cli_groups_print_the_same_report_header(self):
         from cli.commands.admin_issue import _header_line as admin_header
-        from cli.commands.issue import _fit, _header_line
+        from cli.commands.issue import _header_line
 
         row = {"number": 7, "external_key": "SUP-9", "status": "open", "created_at": "t", "created_by": "u"}
         assert admin_header(row) == _header_line(row)
-        assert admin_fit("Technical issues", 12) == _fit("Technical issues", 12) == "Technical \u2026"
 
 
 class TestTheAgentReadingTheTableIsToldTheSameThing:

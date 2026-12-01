@@ -26,3 +26,27 @@ it('offers Approve only when approving would be accepted, and says why not', () 
   expect(blocked?.action).toMatchObject({ label: 'Approve' })
   expect(blocked?.detail).toMatch(/without the data/)
 })
+
+const versionInput = (versionShut = false): BannerInput => ({
+  trashed: false,
+  showing: 30,
+  head: 32,
+  versionShut,
+  onDismissVersion: vi.fn(),
+  onBackToCurrent: vi.fn(),
+  onCompareOlder: vi.fn(),
+  changes: null,
+  highlight: false,
+  onHighlight: vi.fn(),
+  onDismissChanges: vi.fn(),
+  onCompare: vi.fn(),
+  requests: [],
+  onDecide: vi.fn(),
+})
+
+it('lets the other-version note close, and leaves it out once closed', () => {
+  const input = versionInput()
+  bannerItems(input)[0]?.onDismiss?.()
+  expect(input.onDismissVersion).toHaveBeenCalledOnce()
+  expect(bannerItems(versionInput(true))).toEqual([])
+})

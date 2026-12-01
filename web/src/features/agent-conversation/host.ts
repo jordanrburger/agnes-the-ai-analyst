@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useRef } from 'react'
 import type { AgentIndexRow } from '../agents-list/model'
 import type { ScheduleRow } from '../agent-schedules/types'
 import type { PanelConversation, PanelFileAction } from './model'
+import type { ScheduleHint } from '../agents-list/revealHints'
 
 export interface AgentMenuActions {
   share: () => void
@@ -14,8 +15,11 @@ export interface AgentMenuActions {
 
 export interface AgentConversationHost {
   active: boolean
+  revealed?: boolean
   agent: AgentIndexRow | null
   schedules: readonly ScheduleRow[]
+  scheduleHint?: ScheduleHint | null
+  schedulesReady?: boolean
   topicsVersion: number
   panelOpen: boolean
   showRun: { id: string; n: number } | null
@@ -24,7 +28,7 @@ export interface AgentConversationHost {
   actions: AgentMenuActions
   onPanel: (open: boolean | 'toggle') => void
   onRunDetails: (runId: string, inChat: boolean) => void
-  onSession: (sessionId: string | null, pinned: boolean) => void
+  onSession: (sessionId: string | null, pinned: boolean, picked?: boolean) => void
   onArtifacts: (conversation: PanelConversation) => void
   onHistoryPainted: () => void
   onConnectionAvailable: (agentId: string, available: boolean) => void
@@ -34,6 +38,7 @@ export interface AgentConversationHost {
   onAgentCreated: () => void
   onAgentDeleted: (agentId: string) => void
   onUnsavedChange: (unsaved: boolean) => void
+  onBack?: () => void
 }
 
 export const AgentConversationHostContext = createContext<AgentConversationHost | null>(null)

@@ -348,6 +348,11 @@ def collections_search(
 
     Returns ranked chunks with citations (``filename``, ``ordinal``, ``text``,
     ``score``). Optionally restrict to one collection via ``collection_id``.
+    Each hit also carries ``page`` (the passage's page, when the index knows
+    it), ``modified_at`` and ``modified_by`` (when the source system, e.g.
+    SharePoint, last changed the file and who did), each ``null`` when
+    unknown. An uploaded file has no source, so its ``modified_at`` and
+    ``modified_by`` are always ``null``.
 
     The response's ``retrieval`` field says how results were ranked:
     ``hybrid`` (lexical + semantic) or ``lexical_only`` — the degraded mode

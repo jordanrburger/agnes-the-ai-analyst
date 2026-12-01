@@ -425,7 +425,10 @@ with `--mcp-out` every registered MCP foundation tool, so a tool `tools/list`
 hides on the RC (a feature that is off) still gets an inventory row. `build_inventory.py` assigns each
 page, API route (shown or hidden), WebSocket, MCP tool, CLI command and flag
 to a charter; adjust the split when one charter gets far more than the
-others. The bootstrap `routes` list per persona (`routes.<persona>.json`) is
+others. It also writes the rules it applied to
+`$RUN/coverage/owner_rules.json` (`--owner-rules-out` moves it): `version`, `fallback`, `page` and `flag`
+owners, `api` (`prefixes`, the ordered `rules` of `pattern` and `owner`, first match wins, `non_prefixed_owner`,
+`unmatched_post`: the owner, `applies_to` openapi routes only, `unless_path_ends_with`), `mcp.rules` and `cli` (`first_word` owners, `root_owner`). The bootstrap `routes` list per persona (`routes.<persona>.json`) is
 C1's input for what the client is told about.
 
 ## 4. Charters
@@ -514,6 +517,13 @@ must-check lines name (one per line). `--patch-scope $RUN/scope/patch_rows.txt`
 then records every row that no agent touched, is not in that file and is not
 C1's as `n/a:patch mode, outside the diff`; an in-scope row nobody recorded
 stays `missing`, and a row an agent recorded keeps its status.
+
+`--rows-file <file>` replaces the inventory as the row set for a run whose rows are not inventory rows (daily
+mode): one row id per line (the first word, so a must-check line works; blank and `#` lines are ignored). A listed
+row no agent recorded, or recorded with an empty status, is `not-reached`, a status of its own next to `pass`,
+`fail`, `blocked`, `deferred` and `n/a`; a status an agent wrote (`deferred: cap`, `deferred: time`) is kept.
+Rows agents recorded outside the file follow the listed rows. It cannot be combined with `--patch-scope`; the
+inventory is read only for the owner column. A daily agent `D<n>` is read from its `coverage_status.csv`, or, when it has none, from the `<row> #<pr> | <status> | ...` lines of its `checklist.md` (the first line of a row wins, `-on` lines are skipped). A line's first word must contain a dash, which skips headings and instruction text.
 
 Rows left `blocked` because a check only ran `--help` or never executed get a
 second-pass agent (`C6b` for CLI rows); checks blocked because a flag was OFF

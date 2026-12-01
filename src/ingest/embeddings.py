@@ -28,6 +28,7 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_BUILTIN = "bge-m3"
 MIN_COSINE_DEFAULT = {"bge-m3": 0.5, "bge-small": 0.58}
+SAME_TOPIC_COSINE = {"bge-m3": 0.57, "bge-small": 0.70}
 LEGACY_BUILTIN = "bge-small"
 CPU_PERCENT_DEFAULT = 25
 TRANSITION_READY = True
@@ -218,6 +219,10 @@ def builtin_min_cosine() -> float:
     return MIN_COSINE_DEFAULT[builtin_model_key()]
 
 
+def builtin_same_topic_cosine() -> float:
+    return SAME_TOPIC_COSINE[builtin_model_key()]
+
+
 def default_min_cosine() -> float:
     config = _endpoint_config()
     if config is not None:
@@ -379,6 +384,20 @@ def embedding_model_name() -> str:
         revision = f"@{config.revision}" if config.revision else ""
         return f"{config.model}{revision}#{config.dimensions}"
     return builtin_model_name()
+
+
+def embedding_reuse_identity() -> str:
+    model = embedding_model_name()
+    if _endpoint_config() is not None:
+        return model
+    from src.repositories import use_pg
+
+    if not use_pg():
+        return model
+    from src.artifacts import search_models
+
+    config = search_models.builtin_config_for(builtin_model_key())
+    return f"{model}@{config.revision}" if config and config.revision else model
 
 
 def _endpoint_config():

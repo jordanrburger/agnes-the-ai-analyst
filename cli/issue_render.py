@@ -14,20 +14,7 @@ from __future__ import annotations
 
 from typing import Any
 
-
-def fit(value: Any, width: int) -> str:
-    """A column value, truncated so one long cell cannot shear the table.
-
-    `external_category` is the tracker's own label; `app/api/support.py`
-    bounds it on ingest, but to a length far past any terminal column.
-
-    Strictly `<`, not `<=`: the caller pads this into a fixed-width field, so
-    a value of exactly `width` leaves NO space before the next column and the
-    row reads `SUP-12345678Technical issues`. Truncating at `width` keeps one
-    space, which is what makes the columns columns.
-    """
-    text = str(value or "")
-    return text if len(text) < width else text[: width - 2] + "…"
+from src.person_labels import DELETED_USER
 
 
 def header_line(row: dict[str, Any]) -> str:
@@ -54,9 +41,25 @@ def header_line(row: dict[str, Any]) -> str:
         parts.append("replies closed")
     elif row.get("external_replies_closed"):
         parts.append("ticket closed")
+    return " · ".join(parts) + f" · filed {row.get('created_at')} by {reporter_name(row)}{via_suffix(row)}"
+
+
+def reporter_name(row: dict[str, Any]) -> str:
     reporter = (row.get("external_reporter") or {}).get("name")
-    who = reporter or row.get("created_by_email") or row.get("created_by")
-    return " · ".join(parts) + f" · filed {row.get('created_at')} by {who}{via_suffix(row)}"
+    if reporter:
+        return str(reporter)
+    if row.get("created_by_deleted"):
+        return DELETED_USER
+    if row.get("created_by_email"):
+        return str(row["created_by_email"])
+    if row.get("source_surface") == "connector":
+        return "External reporter"
+    reporter_id = str(row.get("created_by") or "")
+    if reporter_id == "system:session-analysis":
+        return "Session analysis"
+    if reporter_id.startswith("system:"):
+        return "System"
+    return reporter_id or "—"
 
 
 def via_suffix(item: dict[str, Any]) -> str:
@@ -65,7 +68,14 @@ def via_suffix(item: dict[str, Any]) -> str:
 
 
 def comment_author(comment: dict[str, Any]) -> str:
-    who = comment.get("author_display_name") or comment.get("author_email") or comment.get("author_id") or "—"
     if comment.get("automated"):
-        return f"Automated answer via {who}"
+        source = (
+            comment.get("author_display_name") or (comment.get("via") or {}).get("name") or comment.get("author_email")
+        )
+        return f"Automated answer via {source}" if source else "Automated answer"
+    who = (
+        DELETED_USER
+        if comment.get("author_deleted")
+        else comment.get("author_display_name") or comment.get("author_email") or comment.get("author_id") or "—"
+    )
     return f"{who}{via_suffix(comment)}"

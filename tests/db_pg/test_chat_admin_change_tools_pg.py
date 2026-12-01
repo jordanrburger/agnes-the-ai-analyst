@@ -72,7 +72,7 @@ def test_a_tool_without_a_category_set_is_never_listed(admin_change_world, monke
 def test_the_listing_is_unchanged_when_not_eligible(admin_change_world, monkeypatch):
     world = admin_change_world
     world.set_policy("other_admin", "allow")
-    world.overrides["chat_admin_writes"] = False
+    world.overrides["data_apps_allow_same_origin"] = True
     names = _listed(world, monkeypatch)
     assert "admin_register_table" not in names
     assert "admin_change_wait" not in names

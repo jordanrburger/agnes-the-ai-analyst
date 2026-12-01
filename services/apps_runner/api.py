@@ -793,7 +793,7 @@ def job_status(slug: str, run_id: str, x_runner_token: str | None = Header(defau
         return {"container": "absent", "exit_code": None, "oom_killed": False}
     state = (getattr(c, "attrs", None) or {}).get("State") or {}
     status = str(state.get("Status") or c.status or "")
-    if status in ("running", "paused", "restarting", "removing"):
+    if status in ("created", "running", "paused", "restarting", "removing"):
         return {"container": "running", "exit_code": None, "oom_killed": False}
     code = state.get("ExitCode") if status in ("exited", "dead") else None
     return {

@@ -31,19 +31,27 @@ def state(row: dict[str, Any]) -> dict[str, Any]:
     return {"held": bool(row.get("held_by_user_id")), "held_at": _iso(row.get("held_at")), "hand_request": request}
 
 
-def hold(row: dict[str, Any], user: dict[str, Any]) -> dict[str, Any]:
+def hold(row: dict[str, Any], user: dict[str, Any], display: str | None = None) -> dict[str, Any]:
     if row.get("held_by_user_id"):
         return row
-    profile = _asking_profile(row)
-    target = _screen_of(row, profile) if profile else None
+    if display:
+        target = _screen_on(row, display)
+    else:
+        profile = _asking_profile(row)
+        target = _screen_of(row, profile) if profile else None
     updated = computers_repo().update(
         row["id"],
         held_by_user_id=str(user["id"]),
         held_at=datetime.now(UTC),
-        held_profile=profile if target else None,
+        held_profile=_profile_of(target) if target else None,
     )
     if target is None:
         _start_owner_browser(updated)
+    _audit_hold(row, user, target)
+    return updated
+
+
+def _audit_hold(row: dict[str, Any], user: dict[str, Any], target: dict[str, Any] | None) -> None:
     write_audit(
         user_email=user["email"],
         action="computer.hold",
@@ -54,7 +62,21 @@ def hold(row: dict[str, Any], user: dict[str, Any]) -> dict[str, Any]:
         },
         user_id=user["id"],
     )
-    return updated
+
+
+def _profile_of(screen: dict[str, Any]) -> str:
+    from src.computers import screens
+
+    return screens.profile_key(screen.get("agent_id"))
+
+
+def _screen_on(row: dict[str, Any], display: str) -> dict[str, Any] | None:
+    from src.computers import screens
+    from src.computers.config import browser_enabled
+
+    if not browser_enabled():
+        return None
+    return next((item for item in screens.screens_for(row) if item.get("display") == display), None)
 
 
 def _asking_profile(row: dict[str, Any]) -> str | None:
@@ -95,12 +117,19 @@ def held_screen(row: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def hand_back(row: dict[str, Any], user: dict[str, Any]) -> tuple[dict[str, Any], str | None]:
-    session_id = row.get("hand_request_session_id")
-    on_agent_screen = held_profile(row) is not None
-    cleared = {"held_by_user_id": None, "held_at": None, "held_profile": None, **dict.fromkeys(_REQUEST_FIELDS)}
+    profile = held_profile(row)
+    screen = _screen_of(row, profile) if profile else None
+    asking = _asking_profile(row) if row.get("hand_requested_at") else None
+    answers_request = profile is None or asking is None or asking == profile
+    session_id = row.get("hand_request_session_id") if answers_request else None
+    if session_id is None and screen is not None:
+        session_id = screen.get("session_id")
+    cleared: dict[str, Any] = {"held_by_user_id": None, "held_at": None, "held_profile": None}
+    if answers_request:
+        cleared.update(dict.fromkeys(_REQUEST_FIELDS))
     updated = computers_repo().update(row["id"], **cleared)
     recording_id = _stop_recording(row["id"])
-    if not on_agent_screen:
+    if profile is None:
         _request_capture(row["id"])
     write_audit(
         user_email=user["email"],
@@ -108,7 +137,8 @@ def hand_back(row: dict[str, Any], user: dict[str, Any]) -> tuple[dict[str, Any]
         details={"computer_id": row["id"], "resumes": bool(session_id), "recording_id": recording_id},
         user_id=user["id"],
     )
-    _resolve(row, "Handed back")
+    if answers_request:
+        _resolve(row, "Handed back")
     return updated, session_id
 
 

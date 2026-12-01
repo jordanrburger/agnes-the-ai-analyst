@@ -1,3 +1,0 @@
-### Fixed
-- A table's profile now belongs to exactly one registered table. Deleting a table removes its own profile, including sample and top values, and no longer touches the profile of another table whose id equals the deleted table's name; a profile requested by table name is resolved through the registry.
-  Stored profiles are cleared once by the upgrade, because an existing one cannot be attributed to a single table, and are written again by the next sync or by `POST /api/catalog/profile/{table}/refresh`. Until then a table shows no profile statistics and a metric contract check on it answers that column metadata is not available yet. The DuckDB to Postgres copy no longer copies profiles for the same reason.

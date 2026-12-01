@@ -18,13 +18,14 @@ TOPIC_THREAD = "topic"
 POST_KEY_PREFIX = "personal_agent"
 AGENT_POST_KEY_PREFIX = "agent_post:"
 POST_KEY_PREFIXES = (POST_KEY_PREFIX, AGENT_POST_KEY_PREFIX)
+OPENING_KEY_PREFIXES = ("agent-greeting-", "agent-setup-")
 UNSEEN_POSTS_LIMIT = 10
 TITLE_MAX_CHARS = 120
 
 _MESSAGE_COLUMNS = (
     "id, session_id, role, content, tool_calls, parts, tokens_in, tokens_out, "
     "cache_read_tokens, cache_creation_tokens, llm_calls, llm_duration_ms, llm_ttfb_ms, "
-    "model, sender_email, turn_id, client_msg_id, created_at"
+    "model, sender_email, turn_id, client_msg_id, sender_agent_id, sender_session_id, created_at"
 )
 
 
@@ -112,6 +113,8 @@ def _to_message(r) -> ChatMessage:
         sender_email=r["sender_email"],
         turn_id=r["turn_id"],
         client_msg_id=r["client_msg_id"],
+        sender_agent_id=r["sender_agent_id"],
+        sender_session_id=r["sender_session_id"],
         created_at=r["created_at"],
     )
 
@@ -255,7 +258,9 @@ class AgentConversationPgRepository:
                         "LEFT JOIN LATERAL (SELECT m.created_at FROM chat_messages m "
                         "WHERE m.session_id = s.id AND (m.role = 'user' "
                         "OR starts_with(m.client_msg_id, :prefix_main) "
-                        "OR starts_with(m.client_msg_id, :prefix_topic)) "
+                        "OR starts_with(m.client_msg_id, :prefix_topic) "
+                        "OR starts_with(m.client_msg_id, :prefix_greeting) "
+                        "OR starts_with(m.client_msg_id, :prefix_setup)) "
                         "ORDER BY m.created_at DESC, m.id DESC LIMIT 1) inbound ON true "
                         "WHERE s.user_email = :user_email AND s.agent_thread = 'main'"
                     ),
@@ -263,6 +268,8 @@ class AgentConversationPgRepository:
                         "user_email": user_email,
                         "prefix_main": POST_KEY_PREFIXES[0],
                         "prefix_topic": POST_KEY_PREFIXES[1],
+                        "prefix_greeting": OPENING_KEY_PREFIXES[0],
+                        "prefix_setup": OPENING_KEY_PREFIXES[1],
                     },
                 )
                 .mappings()
@@ -288,6 +295,35 @@ class AgentConversationPgRepository:
         if row is None:
             raise LookupError(f"not an agent thread: {session_id}")
         return int(row[0])
+
+    def append_opening(self, *, session_id: str, content: str, client_msg_id: str) -> None:
+        try:
+            with self._engine.begin() as conn:
+                insert_message_on(
+                    conn,
+                    msg_id=f"msg_{secrets.token_hex(6)}",
+                    now=datetime.now(UTC),
+                    session_id=session_id,
+                    role="assistant",
+                    content=content,
+                    tool_calls=None,
+                    parts=None,
+                    tokens_in=None,
+                    tokens_out=None,
+                    cache_read_tokens=None,
+                    cache_creation_tokens=None,
+                    llm_calls=None,
+                    llm_duration_ms=None,
+                    llm_ttfb_ms=None,
+                    model=None,
+                    sender_email=None,
+                    turn_id=None,
+                    client_msg_id=client_msg_id,
+                )
+                self.advance_agent_post_seq(conn, session_id)
+        except sa.exc.IntegrityError as exc:
+            if "uq_chat_messages_session_client_msg_id" not in str(exc.orig):
+                raise
 
     def ensure_main_on(self, conn: Connection, *, session_id: str, user_email: str, agent_id: str) -> ChatSession:
         return self._ensure_main_on(conn, session_id, user_email, agent_id)

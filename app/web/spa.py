@@ -59,10 +59,8 @@ from app.instance_config import (
     get_agent_profiles_enabled,
     get_agnes_features_enabled,
     get_artifacts_apps_merged_enabled,
-    get_compact_agent_panel_enabled,
     get_contribute_skill_enabled,
     get_agent_data_app_access_enabled,
-    get_inline_agent_output_enabled,
     get_instance_brand,
     get_instance_brand_short,
     get_instance_logo_svg,
@@ -347,6 +345,18 @@ def _agent_conversations_enabled() -> bool:
     return conversations_enabled()
 
 
+def _agent_topics_enabled() -> bool:
+    from app.chat.agent_conversations import topics_enabled
+
+    return topics_enabled()
+
+
+def _approval_levels_enabled() -> bool:
+    from app.chat.approval_level import enabled
+
+    return enabled()
+
+
 def _directory_enabled() -> bool:
     from src.directory.resolve import directory_enabled
 
@@ -403,6 +413,8 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "agent_chat_setup": _agent_chat_setup_available,
     "agent_chat_setup_switch": _agent_chat_setup_switched_on,
     "agent_conversations": _agent_conversations_enabled,
+    "agent_topics": _agent_topics_enabled,
+    "approval_levels": _approval_levels_enabled,
     "directory": _directory_enabled,
 }
 REQUEST_GUARDS: dict[str, Callable[[Request, dict[str, Any] | None], bool]] = {
@@ -2185,8 +2197,16 @@ def client_flags(request: Request | None, user: dict[str, Any] | None) -> dict[s
         "requires": requires,
     }
     if look_next(request):
-        flags["off"] = {name: off_payload(off, user) for name in FEATURES if (off := feature_off(name))}
+        flags["off"] = {
+            name: off_payload(off, user) for name in FEATURES if name != "wallet" and (off := feature_off(name))
+        }
         flags["off_paths"] = {prefix: {"name": name, "what": what} for prefix, (name, what) in PATH_NAMES.items()}
+    if (
+        isinstance(user, dict)
+        and access.get("wallet") is False
+        and _flag("wallet_off", lambda: feature_off("wallet") is not None)
+    ):
+        flags.setdefault("off", {})["wallet"] = off_payload(FEATURES["wallet"], user)
     return flags
 
 
@@ -2334,10 +2354,8 @@ def build_bootstrap(
         "admin_apps_status_marks": get_admin_apps_status_marks_enabled(),
         "learned_check_results": get_learned_check_results_enabled(),
         "watch_channel_edit": get_watch_channel_edit_enabled(),
-        "inline_agent_output": get_inline_agent_output_enabled(),
         "agent_first_prompts": get_agent_first_prompts_enabled(),
         "simple_agents_list": get_simple_agents_list_enabled(),
-        "compact_agent_panel": get_compact_agent_panel_enabled(),
         "agent_chat_setup": agent_chat_setup_available(),
         "agent_opens_ready": bool(switch_value("agent_opens_ready")),
         "mcp_display_names": bool(switch_value("mcp_display_names")),

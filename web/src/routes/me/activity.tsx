@@ -10,8 +10,9 @@ import {
   type RecordView,
   type RhythmMetric,
 } from '../../features/me-activity/sections'
-import { DetailPage, StateView, useLookNext } from '../../patterns'
+import { DetailPage, LoadFailed, StateView, useLookNext } from '../../patterns'
 import { termParams } from '../../patterns/listState'
+import { brandNames } from '../../brand'
 
 const VIEW_ALIASES: Record<string, RecordView> = { token: 'tokens', data: 'queries', syncs: 'sync' }
 
@@ -53,6 +54,13 @@ function MeActivityRoute() {
     placeholderData: keepPreviousData,
   })
 
+  const enterprise = useQuery({
+    queryKey: ['me-activity', 'claude-enterprise', days],
+    queryFn: () => meActivityApi(api).claudeEnterprise(days),
+    staleTime: 5 * 60_000,
+    placeholderData: keepPreviousData,
+  })
+
   useEffect(() => {
     document.title = `Activity center — ${bootstrap.instance.name}`
   }, [bootstrap.instance.name])
@@ -61,6 +69,7 @@ function MeActivityRoute() {
     void navigate({ search: (prev) => ({ ...prev, ...patch }), replace: true, resetScroll: false })
   const context = {
     api,
+    refetchSummary: query.refetch,
     days,
     updating: query.isPlaceholderData,
     view,
@@ -68,6 +77,11 @@ function MeActivityRoute() {
     onDaysChange: (next: number) => setSearch({ days: next }),
     onRhythmChange: (next: RhythmMetric) => setSearch({ rhythm: next }),
     onViewChange: (next: RecordView) => setSearch({ view: next }),
+    enterprise: {
+      data: enterprise.data,
+      failed: enterprise.isError,
+      retry: () => void enterprise.refetch(),
+    },
   }
 
   return (
@@ -81,13 +95,13 @@ function MeActivityRoute() {
           : undefined,
         subtitle: summary.leaderboard
           ? 'Small habits, shared momentum: your progress, your team, and a little friendly competition.'
-          : `Small habits add up: how often you show up with ${bootstrap.instance.brand_short || bootstrap.instance.brand}, what your sessions reach for, and what they cost.`,
+          : `Small habits add up: how often you show up with ${brandNames(bootstrap.instance).short}, what your sessions reach for, and what they cost.`,
       })}
       notes={activityNotes}
       sections={(summary) => activitySections(summary, context)}
       wide
       loading="Loading your activity…"
-      failed={<StateView state="failed" message="Failed to load your activity." />}
+      failed={<LoadFailed what="your activity" query={query} />}
       notFound={<StateView state="not_found" message="Activity is not available." />}
     />
   )

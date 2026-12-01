@@ -8,7 +8,7 @@ import {
   type AdoptionWindow,
 } from '../../features/admin-adoption/api'
 import { adoptionSections } from '../../features/admin-adoption/sections'
-import { DetailPage, StateView } from '../../patterns'
+import { DetailPage, LoadFailed, StateView } from '../../patterns'
 import { termParams, useUrlSearchTerm } from '../../patterns/listState'
 
 type AdoptionSearch = { window?: AdoptionWindow; people_q?: string; skills_q?: string }
@@ -62,7 +62,7 @@ function AdminAdoptionRoute() {
       }
       wide
       loading="Loading adoption…"
-      failed={<StateView state="failed" message="Failed to load adoption." />}
+      failed={<LoadFailed what="adoption data" query={query} />}
       notFound={<StateView state="not_found" message="Adoption is not available." />}
     />
   )

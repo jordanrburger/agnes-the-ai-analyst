@@ -2,7 +2,7 @@ import { retryWhileServerIsAway } from '../../api/queryClient'
 import { readBootstrap } from '../../bootstrap'
 import { Button, ButtonInline } from '@keboola/design'
 import { Link2Icon } from '@keboola/design/icons'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import {
   AppLink,
@@ -19,8 +19,10 @@ import { AgentAvatar } from '../../patterns/AgentAvatar'
 import { useAgentConversationHost } from '../agent-conversation/host'
 import { sameOriginParent } from '../chat/railBridge'
 import { connectionCardKey, type ChatConnectionsClient, type ConnectionCard } from './api'
+import { cardHintFor, rememberCardHint } from '../agents-list/revealHints'
 import { cardDetail, cardState, cardTitle, oauthHint } from './copy'
 import { returnParams } from './returnParams'
+import { markSignInStarted } from './signInReturn'
 
 const FAILED = 'That didn’t work. Try again.'
 
@@ -55,6 +57,69 @@ const adminModePaused = (): boolean => {
   }
 }
 
+const cardRef = (card: ConnectionCard) => card.source_id ?? `service:${card.name}`
+
+const rememberedCard = (card: ConnectionCard): ConnectionCard | null => {
+  if (!card.source_id) return null
+  const hint = cardHintFor(card.session_id, card.source_id)
+  if (!hint || (hint.paused ?? false) !== adminModePaused()) return null
+  return {
+    ...card,
+    kind: hint.kind,
+    source_id: hint.source_id,
+    href: hint.href,
+    oauth_setup_href: hint.oauth_setup_href,
+    admin: hint.admin,
+    attach: hint.attach,
+    owner: hint.owner,
+    redirect: hint.redirect,
+  } as ConnectionCard
+}
+
+const rememberLive = (card: ConnectionCard, live: ConnectionCard) => {
+  if (!card.source_id) return
+  rememberCardHint(card.session_id, card.source_id, {
+    kind: live.kind,
+    source_id: live.source_id ?? null,
+    href: live.href ?? null,
+    oauth_setup_href: live.oauth_setup_href ?? null,
+    admin: live.admin ?? null,
+    attach: live.attach ?? null,
+    owner: live.owner ?? null,
+    redirect: live.redirect ?? null,
+    paused: adminModePaused(),
+  })
+}
+
+const liveCardQuery = (card: ConnectionCard, client: ChatConnectionsClient) => ({
+  queryKey: connectionCardKey(card.session_id, cardRef(card)),
+  queryFn: () =>
+    client
+      .card(card.source_id ? { sourceId: card.source_id } : { service: card.name }, card.session_id)
+      .then((live) => {
+        rememberLive(card, live)
+        return live
+      }),
+  initialData: rememberedCard(card) ?? card,
+  initialDataUpdatedAt: 0,
+  retry: retryWhileServerIsAway,
+  refetchOnWindowFocus: 'always' as const,
+})
+
+export function useConnectionCardsLive(
+  cards: readonly ConnectionCard[],
+  client: ChatConnectionsClient,
+): boolean {
+  const states = useQueries({ queries: cards.map((card) => liveCardQuery(card, client)) })
+  return states.every(
+    (state, index) =>
+      state.dataUpdatedAt > 0 ||
+      state.isError ||
+      state.failureCount > 0 ||
+      rememberedCard(cards[index]!) !== null,
+  )
+}
+
 export const ConnectionOfferCard = ({
   card,
   client,
@@ -64,19 +129,13 @@ export const ConnectionOfferCard = ({
 }) => {
   const queryClient = useQueryClient()
   const host = useAgentConversationHost()
-  const target = card.source_id ? { sourceId: card.source_id } : { service: card.name }
-  const key = connectionCardKey(card.session_id, card.source_id ?? `service:${card.name}`)
-  const live = useQuery({
-    queryKey: key,
-    queryFn: () => client.card(target, card.session_id),
-    initialData: card,
-    initialDataUpdatedAt: 0,
-    retry: retryWhileServerIsAway,
-    refetchOnWindowFocus: 'always',
-  })
+  const query = liveCardQuery(card, client)
+  const key = query.queryKey
+  const live = useQuery(query)
   const current = live.data
+  const known = live.dataUpdatedAt > 0 || rememberedCard(card) !== null
   const browserDecides =
-    live.dataUpdatedAt === 0 &&
+    !known &&
     !live.isError &&
     live.failureCount === 0 &&
     ((card.kind === 'request_access' && !card.admin && viewerIsAdmin()) ||
@@ -88,7 +147,13 @@ export const ConnectionOfferCard = ({
 
   const liveHref = useRef(card.href ?? '')
   liveHref.current = current.href ?? liveHref.current
-  const retry = useRef<() => void>(() => openConnect(liveHref.current))
+  const liveSourceId = useRef(card.source_id)
+  liveSourceId.current = current.source_id ?? liveSourceId.current
+  const startSignIn = () => {
+    markSignInStarted(card.session_id, liveSourceId.current)
+    openConnect(liveHref.current)
+  }
+  const retry = useRef<() => void>(startSignIn)
   const liveSource = current.source_id
   const refetch = live.refetch
   const agentId = card.agent_id ?? null
@@ -116,6 +181,7 @@ export const ConnectionOfferCard = ({
       (next) => {
         setBusy(false)
         if (next) {
+          rememberLive(card, next)
           queryClient.setQueryData(key, next)
           afterwards?.(next)
         } else void live.refetch()
@@ -156,12 +222,7 @@ export const ConnectionOfferCard = ({
 
   const action =
     current.kind === 'connect' && current.href && current.redirect ? (
-      <Button
-        variant="primary"
-        size="small"
-        disabled={busy}
-        onClick={() => openConnect(current.href ?? '')}
-      >
+      <Button variant="primary" size="small" disabled={busy} onClick={startSignIn}>
         Connect {current.name}
       </Button>
     ) : current.kind === 'connect' && current.href ? (
@@ -234,7 +295,7 @@ export const ConnectionOfferCard = ({
         <ChatCardHead mark={logo} title={cardTitle(current)} sub={cardState(current)} />
       )}
       <ChatCardActions note={cardDetail(current)}>{action}</ChatCardActions>
-      {current.kind === 'connect' && current.oauth_setup_href && live.dataUpdatedAt > 0 && (
+      {current.kind === 'connect' && current.oauth_setup_href && known && (
         <Note
           tone="neutral"
           actions={[{ label: 'Set up sign-in', href: current.oauth_setup_href, external: true }]}

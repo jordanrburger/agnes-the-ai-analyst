@@ -45,13 +45,13 @@ describe('ProseView — states', () => {
     expect(screen.getByText('Failed to load')).toBeInTheDocument()
   })
 
-  it('renders nothing for a failure with no failed node', () => {
-    const { container } = view(
+  it('says the page failed to load when there is no failed node', () => {
+    view(
       'x',
       { failed: undefined },
       { isPending: false, isError: true, error: new ApiError('boom', 500) },
     )
-    expect(container).toBeEmptyDOMElement()
+    expect(screen.getByText(/Couldn't load this page\./)).toBeInTheDocument()
   })
 })
 

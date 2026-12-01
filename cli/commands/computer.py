@@ -359,10 +359,11 @@ def _hand_line(row: dict) -> str:
 @computer_app.command("take-control", rich_help_panel=_BROWSER)
 def computer_take_control(
     computer_id: str = typer.Argument(..., help="The computer's id"),
+    display: str = typer.Option("", "--display", help="The agent's screen to take, by its display (e.g. :100)"),
     json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ) -> None:
     """Take control of a computer's screen so its agents' browser waits."""
-    resp = api_post(f"{_base(computer_id)}/take-control")
+    resp = api_post(f"{_base(computer_id)}/take-control", json={"display": display} if display else None)
     if resp.status_code != 200:
         _fail(resp)
     row = resp.json()

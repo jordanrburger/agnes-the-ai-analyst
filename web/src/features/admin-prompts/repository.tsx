@@ -10,6 +10,7 @@ import {
   IndexSection,
   ResultDialog,
   RowActions,
+  LoadFailed,
   StateView,
   Timestamp,
   type Column,
@@ -238,9 +239,9 @@ export function RepositoryTab({ client, data, toast, changed }: RepositoryTabPro
         }
       >
         {repository.isPending ? (
-          <StateView state="loading" message="Loading the template repository" />
+          <StateView state="loading" message="Loading the template repository…" />
         ) : repository.isError ? (
-          <StateView state="failed" message={failureMessage(repository.error)} />
+          <LoadFailed what="the template repository" query={repository} />
         ) : configured ? (
           <FactList facts={repoFacts} />
         ) : (

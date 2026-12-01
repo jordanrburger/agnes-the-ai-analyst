@@ -283,7 +283,7 @@ export const Composer = ({
           history={history}
           placeholder={placeholderFor(readOnly, paused, waitingOn, idlePlaceholder)}
           aria-label="Message"
-          autoFocus
+          autoFocus={!touch}
         />
       </AiBeam>
       {streaming && onSteer && !waitingOn && (

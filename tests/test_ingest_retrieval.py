@@ -869,11 +869,12 @@ def test_relevance_floor_drops_weak_chunks():
     chunks = [
         {"id": "match", "file_id": "f1", "text": "sourdough starter feeding schedule", "embedding": weak},
         {"id": "weak", "file_id": "f2", "text": "what is the plan for the quarter", "embedding": weak},
+        {"id": "unembedded", "file_id": "f3", "text": "starter motor wiring diagram for the plan", "embedding": None},
     ]
     query = "what is the sourdough starter"
 
     on, _ = retrieval.rank_chunks(chunks, query, q_vec=q_vec)
-    assert [ch["id"] for _s, ch in on] == ["match"]
+    assert [ch["id"] for _s, ch in on] == ["match", "unembedded"]
 
 
 def test_collection_ranking_follows_the_endpoint_vector_and_falls_back_to_words(embedding_endpoint):
@@ -893,3 +894,176 @@ def test_collection_ranking_follows_the_endpoint_vector_and_falls_back_to_words(
     served["mode"] = "ok"
     meaning, _ = retrieval.rank_chunks(chunks, "network signal")
     assert [chunk["id"] for _, chunk in meaning] == ["b", "a"]
+
+
+def test_a_hit_carries_its_page_and_null_source_change_for_an_upload(e2e_env):
+    """`page` is passed through when the index knows it; an uploaded file has
+    no source system, so who changed it and when are null, never guessed
+    from the upload time."""
+    from src.ingest.retrieval import search
+
+    cid = _seed(
+        "rs-page",
+        [
+            {"ordinal": 0, "text": "renewal term is twenty four months", "page": 3},
+            {"ordinal": 1, "text": "renewal fee schedule appendix"},
+        ],
+    )
+    hits = {h["ordinal"]: h for h in search(collection_scope([cid]), "renewal")}
+    assert hits[0]["page"] == 3
+    assert hits[1]["page"] is None
+    assert all(h["modified_at"] is None and h["modified_by"] is None for h in hits.values())
+
+
+def test_page_of_keeps_only_real_page_numbers():
+    from src.ingest.retrieval import _page_of
+
+    assert _page_of(2) == 2
+    assert [_page_of(v) for v in (None, 0, -1, True, "2", 2.0)] == [None] * 6
+
+
+@pytest.fixture
+def rerank_endpoint(monkeypatch):
+    import http.server
+    import json
+    import threading
+
+    from src.artifacts import search_models
+
+    served = {"mode": "ok", "requests": [], "favour": ""}
+
+    class _Handler(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            served["requests"].append(body)
+            results = [
+                {"index": i, "relevance_score": 1.0 if served["favour"] in doc else 0.0}
+                for i, doc in enumerate(body["documents"])
+            ]
+            self.send_response(500 if served["mode"] == "error" else 200)
+            out = json.dumps({"results": results}).encode()
+            self.send_header("Content-Length", str(len(out)))
+            self.end_headers()
+            self.wfile.write(out)
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    settings = {
+        ("reranker", "url"): f"http://127.0.0.1:{server.server_port}/v1/rerank",
+        ("reranker", "model"): "m",
+        ("reranker", "timeout_ms"): 5_000,
+        ("deadline_ms",): 10_000,
+    }
+    served["settings"] = settings
+    served["port"] = server.server_port
+    monkeypatch.setattr(search_models, "_value", lambda *k: settings.get(k))
+    monkeypatch.setattr(search_models, "_require_allowed", lambda url: None)
+    monkeypatch.setattr(search_models, "_api_key", lambda: None)
+    yield served
+    server.shutdown()
+    server.server_close()
+
+
+def test_search_reranks_the_candidates_and_keeps_the_order_when_the_reranker_fails(
+    e2e_env, rerank_endpoint, monkeypatch
+):
+    from app import switches
+    from src.ingest.retrieval import search
+
+    real = switches.switch_value
+    on = {"collections_rerank": False}
+    monkeypatch.setattr(switches, "switch_value", lambda name: on[name] if name in on else real(name))
+
+    cid = _seed(
+        "rerank",
+        [
+            {"ordinal": 0, "text": "invoice payment terms and invoice payment terms again"},
+            {"ordinal": 1, "text": "invoice payment terms"},
+            {"ordinal": 2, "text": "invoice payment"},
+            {"ordinal": 3, "text": "invoice zzmarker weather sports travel garden kitchen music holiday"},
+        ],
+    )
+    scope = collection_scope([cid])
+    query = "which invoice payment terms apply to this contract"
+    plain = search(scope, query, k=2)
+    lookups = (
+        "invoice payment terms",
+        "Invoice Payment Terms Contract Overview",
+        "which invoice payment terms apply to INV-42",
+        "invoice payment terms apply",
+        "which Invoice Payment terms apply",
+        "what\u2019s the invoice payment",
+    )
+    questions = (
+        "which invoice payment terms apply",
+        "which Invoice Payment terms apply to this contract",
+        "Which Acme invoice payment terms apply",
+    )
+    lookup_plain = [search(scope, text, k=2) for text in lookups]
+    assert len(plain) == 2
+    assert 3 not in [h["ordinal"] for h in plain]
+    assert rerank_endpoint["requests"] == []
+
+    on["collections_rerank"] = True
+    rerank_endpoint.update(mode="ok", favour="zzmarker")
+    assert [search(scope, text, k=2) for text in lookups] == lookup_plain
+    assert rerank_endpoint["requests"] == []
+    for text in questions:
+        before = len(rerank_endpoint["requests"])
+        search(scope, text, k=2)
+        assert len(rerank_endpoint["requests"]) == before + 1, text
+
+    rerank_endpoint.update(mode="error")
+    failed = search(scope, query, k=2)
+    assert [h["chunk_id"] for h in failed] == [h["chunk_id"] for h in plain]
+
+    rerank_endpoint.update(mode="ok")
+    hits = search(scope, query, k=2)
+    assert len(hits) == 2
+    assert hits[0]["ordinal"] == 3
+    assert [h["score"] for h in hits] == [h["score"] for h in plain]
+
+    rerank_endpoint["settings"][("reranker", "top_n")] = 2
+    before = len(rerank_endpoint["requests"])
+    wide = search(scope, query, k=3)
+    assert len(wide) == 3
+    assert [len(r["documents"]) for r in rerank_endpoint["requests"][before:]] == [2]
+
+    rerank_endpoint["settings"].pop(("reranker", "top_n"))
+    tied = _seed(
+        "rerank-tie",
+        [
+            {"ordinal": 0, "text": "invoice payment terms alpha"},
+            {"ordinal": 1, "text": "invoice payment terms beta"},
+        ],
+    )
+    rerank_endpoint.update(favour="beta")
+    pair = search(collection_scope([tied]), query, k=2)
+    assert [h["ordinal"] for h in pair] == [1, 0]
+    assert pair[0]["score"] > pair[1]["score"]
+
+    rerank_endpoint["settings"][("reranker", "top_n")] = 2
+    rerank_endpoint.update(favour="gamma")
+    triple = _seed(
+        "rerank-tail",
+        [{"ordinal": n, "text": f"invoice payment terms {word}"} for n, word in enumerate(("alpha", "beta", "gamma"))],
+    )
+    rows = search(collection_scope([triple]), query, k=3)
+    scores = [h["score"] for h in rows]
+    assert len(rows) == 3
+    assert scores == sorted(set(scores), reverse=True)
+
+
+def test_rerank_never_pushes_a_score_below_zero(rerank_endpoint):
+    from src.artifacts.search_models import reranker_config
+    from src.ingest.retrieval import _rerank_top
+
+    rerank_endpoint["settings"][("reranker", "top_n")] = 2
+    rerank_endpoint.update(favour="b")
+    top = [(0.5, {"text": "a"}), (0.0, {"text": "b"}), (0.0, {"text": "c"}), (0.0, {"text": "d"})]
+    ranked = _rerank_top(top, "q", reranker_config())
+    assert [chunk["text"] for _score, chunk in ranked][:2] == ["b", "a"]
+    assert all(score >= 0 for score, _chunk in ranked)

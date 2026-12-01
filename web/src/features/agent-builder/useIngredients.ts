@@ -82,6 +82,7 @@ export function useIngredients(api: ApiClient, scope: IngredientsScope) {
     plugins: marketplace.data?.items ?? null,
     pluginsPartial: marketplace.data?.complete === false,
     pluginsFailed: marketplace.isError,
+    pluginsQuery: marketplace,
     connections: connections.data ?? null,
     connectionsFailed: connections.isError,
     myConnections: myConnections.data ?? null,

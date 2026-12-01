@@ -127,6 +127,7 @@ from src.models.collections import CorpusChunk, CorpusFile, CorpusFileEvent, Cor
 from src.models.company_decisions import CompanyDecision, DecisionOffer
 from src.models.config import GlossaryTerm, InstanceTemplate, MetricDefinition, PersonalAccessToken
 from src.models.connections import ConnectionSecret, SourceConnection
+from src.models.agent_flags import AgentFlag
 from src.models.data_app_collaborators import DataAppCollaborator
 from src.models.data_app_signals import DataAppSignal, DataAppSignalFollow, DataAppSignalReport
 from src.models.data_app_deployments import DataAppDeployment
@@ -152,7 +153,7 @@ from src.models.agent_connection_sign_ins import AgentConnectionSignIn
 from src.models.content_system_example_imports import ContentSystemExampleImport
 from src.models.design_systems import DesignSystem, DesignSystemVersion
 from src.models.export_watermarks import ExportWatermark
-from src.models.extraction import ExtractionRun
+from src.models.extraction import ExtractionRun, ExtractionRunDay
 from src.models.extraction_conditions import ExtractionCondition
 from src.models.extraction_coverage import ExtractionCoverage
 from src.models.graph_collection_stats import (
@@ -201,6 +202,7 @@ from src.models.data_package_quality_reports import DataPackageQualityReport
 from src.models.brain_pages import BrainArea, BrainAssignment, BrainCommentLink, BrainPageState, BrainRestructure, BrainTopic
 from src.models.home_pins import HomePin
 from src.models.nav_pins import NavPin
+from src.models.app_menu_sections import AppMenuSection
 from src.models.monitoring import (
     MonitoringDeliveryReceipt,
     MonitoringEvaluation,
@@ -350,7 +352,12 @@ from src.models.session_topics import (
 from src.models.share_requests import ShareRequest
 from src.models.connection_access_requests import ConnectionAccessRequest
 from src.models.package_access_requests import PackageAccessRequest
-from src.models.embedding_serving import CorpusChunkVector, EmbeddingServing, KnowledgeRepositoryChunkVector
+from src.models.embedding_serving import (
+    CorpusChunkReuse,
+    CorpusChunkVector,
+    EmbeddingServing,
+    KnowledgeRepositoryChunkVector,
+)
 from src.models.sharepoint_access import SpContentDependency
 from src.models.sharepoint_state import (
     SharepointConnectionState,
@@ -389,7 +396,7 @@ from src.models.teams import TeamsBindingCode, TeamsIdentity, TeamsThread
 from src.models.user_agent_listings import UserAgentListing
 from src.models.user_journey import UserJourneyState
 from src.models.user_memory_settings import UserMemorySetting
-from src.models.user_preferences import UserAgentApprovalLevel, UserPreference
+from src.models.user_preferences import UserAgentAdminTools, UserAgentApprovalLevel, UserPreference
 from src.models.daily_budget_topups import DailyBudgetTopup
 from src.models.voice import (
     AgentInstructionArtifact,
@@ -614,6 +621,7 @@ __all__ = [
     "CorpusFileSource",
     "Correction",
     "DataApp",
+    "AgentFlag",
     "DataAppCollaborator",
     "DataAppSignal",
     "DataAppSignalFollow",
@@ -646,6 +654,7 @@ __all__ = [
     "ExtractionCondition",
     "ExtractionCoverage",
     "ExtractionRun",
+    "ExtractionRunDay",
     "Node",
     "NodeAlias",
     "NodeAliasFileSource",
@@ -692,6 +701,7 @@ __all__ = [
     "BrainTopic",
     "HomePin",
     "NavPin",
+    "AppMenuSection",
     "MonitoringDeliveryReceipt",
     "MonitoringEvaluation",
     "MonitoringEvaluationRequest",
@@ -823,6 +833,7 @@ __all__ = [
     "ShareRequest",
     "ConnectionAccessRequest",
     "PackageAccessRequest",
+    "CorpusChunkReuse",
     "CorpusChunkVector",
     "EmbeddingServing",
     "KnowledgeRepositoryChunkVector",
@@ -886,6 +897,7 @@ __all__ = [
     "AgentVoiceSettings",
     "PhoneEnrolmentChallenge",
     "UserPhoneNumber",
+    "UserAgentAdminTools",
     "UserAgentApprovalLevel",
     "UserAgentListing",
     "UserPreference",

@@ -31,4 +31,45 @@ describe('AskAppBar', () => {
     expect(onSubmit).toHaveBeenCalledWith('Why is revenue down?')
     expect(screen.queryByRole('status')).toBeNull()
   })
+
+  it('names what Agnes reads in the placeholder', () => {
+    render(
+      <AskAppBar
+        {...base}
+        onSubmit={vi.fn()}
+        availability={{ enabled: true }}
+        context={{
+          kind: 'data_app',
+          id: 'cfo/control-room',
+          label: 'Finance Overview — Control Room',
+        }}
+      />,
+    )
+    expect(screen.getByRole('textbox')).toHaveAttribute(
+      'placeholder',
+      'Ask Agnes about Finance Overview — Control Room…',
+    )
+  })
+
+  it('keeps the page context visible once a question is typed', () => {
+    const context = {
+      kind: 'data_app' as const,
+      id: 'finance/cash-flow',
+      label: 'Finance app — Cash flow',
+    }
+    const { rerender } = render(
+      <AskAppBar {...base} onSubmit={vi.fn()} availability={{ enabled: true }} context={context} />,
+    )
+    expect(screen.queryByText('About Finance app — Cash flow')).toBeNull()
+    rerender(
+      <AskAppBar
+        {...base}
+        value="Why did cash drop?"
+        onSubmit={vi.fn()}
+        availability={{ enabled: true }}
+        context={context}
+      />,
+    )
+    expect(screen.getByText('About Finance app — Cash flow')).toBeInTheDocument()
+  })
 })

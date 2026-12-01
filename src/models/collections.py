@@ -135,6 +135,11 @@ class CorpusChunk(Base):
         # migration time — see that migration's docstring for the operator
         # follow-up; the query it backs still works without it.
         sa.Index("idx_corpus_chunks_corpus_id", "corpus_id"),
+        sa.Index(
+            "idx_corpus_chunks_missing_embedding",
+            "id",
+            postgresql_where=sa.text("embedding IS NULL"),
+        ),
     )
 
     id: Mapped[str] = mapped_column(String, primary_key=True)
@@ -164,6 +169,7 @@ class CorpusChunk(Base):
     # same reason. Not a GENERATED STORED column: adding one rewrites the
     # whole table under an exclusive lock — see the migration's docstring.
     tsv: Mapped[str | None] = mapped_column(TSVECTOR(), nullable=True)
+    embedding_model: Mapped[str | None] = mapped_column(String, nullable=True)
     section_path: Mapped[str | None] = mapped_column(String, nullable=True)
     page: Mapped[int | None] = mapped_column(Integer, nullable=True)
     bbox: Mapped[str | None] = mapped_column(String, nullable=True)
@@ -201,6 +207,7 @@ class CorpusFileSource(Base):
     source_sha256: Mapped[str | None] = mapped_column(String, nullable=True)
     source_url: Mapped[str | None] = mapped_column(String, nullable=True)
     source_modified_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True), nullable=True)
+    source_modified_by: Mapped[str | None] = mapped_column(String, nullable=True)
 
 
 class CorpusFileEvent(Base):

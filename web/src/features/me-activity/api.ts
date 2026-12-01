@@ -13,6 +13,7 @@ export type SelfAudit = components['schemas']['SelfAuditResponse']
 export type SelfSync = components['schemas']['SelfSyncResponse']
 export type AuditEventRow = components['schemas']['AuditEventRow']
 export type AuditCursor = components['schemas']['AuditCursor']
+export type ClaudeEnterpriseActivity = components['schemas']['ClaudeEnterpriseActivityResponse']
 
 export const SESSIONS_PAGE = 25
 const EVENTS_PAGE = 50
@@ -25,6 +26,10 @@ export function meActivityApi(api: ApiClient) {
   return {
     summary: (days: number): Promise<ActivitySummary> =>
       unwrap(api.GET('/api/me/stats/summary', { params: { query: { days: String(days) } } })),
+    claudeEnterprise: (days: number): Promise<ClaudeEnterpriseActivity> =>
+      unwrap(
+        api.GET('/api/me/stats/claude-enterprise', { params: { query: { days: String(days) } } }),
+      ),
     tokens: (days: number): Promise<SelfTokens> =>
       unwrap(api.GET('/api/me/stats/tokens', { params: { query: { days } } })),
     sessions: (days: number, offset: number): Promise<SelfSessions> =>

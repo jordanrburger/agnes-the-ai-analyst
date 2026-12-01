@@ -2,7 +2,7 @@ import { ResourceChip } from '../../patterns/ResourceChip'
 import { SHARING_DECLINED, SHARING_LABEL, SHARING_PENDING } from '../../patterns/sharing'
 import { isRecipient, type AgentIndexRow } from './model'
 
-export const ADMIN_ADDED_WORDS = 'Added by an admin'
+const ADMIN_ADDED_WORDS = 'Added by an admin'
 
 export interface AgentAccessFacts {
   recipient: boolean

@@ -459,7 +459,16 @@ def protect_knowledge_content(payload: dict, *, search: bool = False) -> dict:
                 **hit,
                 **{
                     field: fence_untrusted(hit[field])
-                    for field in (*SEARCH_TEXT_FIELDS, "filename", "path", "section_path", "section", "title", "name")
+                    for field in (
+                        *SEARCH_TEXT_FIELDS,
+                        "filename",
+                        "path",
+                        "section_path",
+                        "section",
+                        "title",
+                        "name",
+                        "modified_by",
+                    )
                     if isinstance(hit.get(field), str) and hit[field]
                 },
             }
@@ -1329,6 +1338,10 @@ TITLE_OVERRIDES: dict[str, str] = {
     "my_sharing_rules_set": "Set What I May Share With Other People's Agents",
     "approval_level_get": "Get How Much My Agents May Do Without Asking",
     "ask_contact": "Ask A Contact A Question About My Task",
+    "flag_raise": "Add A Flag For A Person",
+    "flag_resolve": "Close A Flag I Raised",
+    "flags_list": "List Agent Flags",
+    "flag_get": "Get An Agent Flag",
     "task_wait": "Pause My Task Until A Later Time",
     "my_schedules_list": "List My Agent's Own Schedules",
     "my_schedule_set": "Set One Of My Agent's Own Schedules",

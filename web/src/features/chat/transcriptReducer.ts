@@ -25,6 +25,7 @@ import {
   isReadOnlyKind,
   RESTARTING_NOTICE_ID,
   restartedCopy,
+  updatedCopy,
 } from './errorCopy'
 import type {
   AdminChangeDecisionCard,
@@ -80,6 +81,7 @@ export type TranscriptAction =
   | { type: 'prepend'; messages: readonly HistoryMessage[]; brand: string }
   | { type: 'restoreUnsent'; submits: readonly { clientMsgId: string; text: string }[] }
   | { type: 'dropNotice'; id: string }
+  | { type: 'newVersion'; brand: string; reload: () => void }
   | {
       type: 'decisionSending'
       requestId: string
@@ -420,6 +422,7 @@ const withOpenAssistant = (
       role: 'assistant',
       parts: [],
       streaming: true,
+      arrivedLive: true,
       turnId: seed.turnId,
       createdAt: seed.createdAt,
     }
@@ -989,6 +992,19 @@ const finalise = (message: ChatMessage, frame: AssistantMessageFrame): ChatMessa
   }
 }
 
+const silentAnswer = (items: readonly TranscriptItem[], frame: AssistantMessageFrame): boolean => {
+  if (
+    frame.content.trim() ||
+    frame.parts?.length ||
+    frame.tool_calls?.length ||
+    frame.interrupted_reason ||
+    frame.interrupted_message
+  )
+    return false
+  const open = items[openAssistantIndex(items)]
+  return open === undefined || (open.kind === 'message' && open.message.parts.length === 0)
+}
+
 const onAssistantMessage = (state: TranscriptState, frame: AssistantMessageFrame, now: number) => {
   if (openAssistantIndex(state.items) === -1) {
     const index = lastAnswerIndex(state.items)
@@ -1241,7 +1257,7 @@ const onError = (state: TranscriptState, frame: ErrorFrame, now: number, brand: 
 
 const restartedItems = (items: readonly TranscriptItem[], brand: string): TranscriptItem[] =>
   items.map((it) =>
-    it.kind === 'notice' && it.notice.id === RESTARTING_NOTICE_ID
+    it.kind === 'notice' && it.notice.id === RESTARTING_NOTICE_ID && !it.notice.action
       ? noticeItem({
           id: RESTARTING_NOTICE_ID,
           tone: 'info',
@@ -1308,10 +1324,25 @@ const onFrame = (
         })),
       }
     case 'activity':
+      if (frame.kind === 'reaction' && !frame.emoji)
+        return state.activity?.kind === 'reaction'
+          ? {
+              ...state,
+              activity: null,
+              turnInFlight:
+                state.activeTurnId !== undefined ||
+                (state.queuedTurnIds?.length ?? 0) > 0 ||
+                hasSending(state),
+            }
+          : state
       return {
         ...state,
         turnInFlight: true,
-        activity: { kind: frame.kind, tool: frame.tool ?? null },
+        activity:
+          state.activity?.kind === 'reaction' &&
+          (frame.kind === 'thinking' || frame.kind === 'starting')
+            ? state.activity
+            : { kind: frame.kind, tool: frame.tool ?? null, emoji: frame.emoji ?? null },
       }
     case 'tool_call':
       return {
@@ -1326,6 +1357,13 @@ const onFrame = (
     case 'assistant_message':
       if (openAssistantIndex(state.items) === -1 && answeredTurn(state.items, frame.turn_id))
         return state
+      if (silentAnswer(state.items, frame))
+        return {
+          ...state,
+          activity: null,
+          items: dropOpenAssistant(state.items),
+          artifacts: Array.isArray(frame.artifacts) ? frame.artifacts : state.artifacts,
+        }
       return {
         ...state,
         activity: null,
@@ -2222,6 +2260,21 @@ export const transcriptReducer = (
         sending: action.sending,
         ...(card.kind === 'approval' && action.submitted ? { submitted: action.submitted } : {}),
       }))
+    case 'newVersion':
+      return {
+        ...state,
+        items: state.items.map((it) =>
+          it.kind === 'notice' && it.notice.id === RESTARTING_NOTICE_ID
+            ? noticeItem({
+                id: RESTARTING_NOTICE_ID,
+                tone: 'info',
+                text: updatedCopy(action.brand),
+                retry: false,
+                action: { label: 'Reload', run: action.reload },
+              })
+            : it,
+        ),
+      }
     case 'dropNotice':
       return {
         ...state,

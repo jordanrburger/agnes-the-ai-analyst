@@ -69,7 +69,10 @@ and, per tool, fixed or allowed values for named arguments (for example a
 (owner only), which lists the tools the agent can reach
 (`GET /api/v1/agents/{agent_id}/action-tools`, `agnes agent action-policy <slug> --list-tools`)
 and offers a typed field per scalar argument. The server also refuses a value whose
-type does not match the tool's published schema. It is Postgres-only. A policy only narrows:
+type does not match the tool's published schema. A saved policy limits the agent's
+connection (passthrough) tools to the listed ones on every surface (chats, schedules
+and report actions); foundation tools are not filtered. The builder names the read
+tools the agent would lose before saving, and the CLI lists them after saving. It is Postgres-only. A policy only narrows:
 the agent's connection scope and the reader's grants still apply first.
 
 The policy is enforced where tools are listed and where they are called, on

@@ -178,7 +178,8 @@ describe('AdminDatabaseRoute', () => {
           error: { step: 'copy', message: 'disk full' },
         }),
     })
-    await screen.findByText('Migration failed: copy: disk full')
+    expect(await screen.findByRole('alert')).toHaveTextContent('Migration failed')
+    expect(screen.getByRole('alert')).toHaveTextContent('copy: disk full')
   })
 
   it('keeps a failed job on screen after the state stops reporting it', async () => {
@@ -191,12 +192,12 @@ describe('AdminDatabaseRoute', () => {
       'GET /api/admin/db/job/job-1': () =>
         json({ ...RUNNING_JOB, status: 'failed', error: { message: 'disk full' } }),
     })
-    await screen.findByText('Migration failed: disk full')
+    expect(await screen.findByRole('alert')).toHaveTextContent('disk full')
     await waitFor(() => expect(stateCalls).toBeGreaterThan(1))
-    expect(screen.getByRole('alert')).toHaveTextContent('Migration failed: disk full')
+    expect(screen.getByRole('alert')).toHaveTextContent('Migration failed')
     await userEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
     await screen.findByRole('button', { name: 'Enable side-car Postgres' })
-    expect(screen.queryByText('Migration failed: disk full')).not.toBeInTheDocument()
+    expect(screen.queryByText('Migration failed')).not.toBeInTheDocument()
   })
 
   it('does not offer cancellation for a pending job', async () => {
@@ -248,6 +249,6 @@ describe('AdminDatabaseRoute', () => {
 
   it('shows a failure state when the backend state request fails', async () => {
     mount({ 'GET /api/admin/db/state': () => json({ detail: 'boom' }, 500) })
-    await screen.findByText('Failed to load the database backend state.')
+    await screen.findByText(/Couldn't load the database backend state\./)
   })
 })

@@ -6,7 +6,7 @@ from src.artifacts.links import run_index_job
 from tests.artifacts.fakes import FakeObjectStore
 from tests.db_pg.test_artifacts_api_pg import _auth, _other_user, _skip_unless_pg
 
-pytestmark = pytest.mark.pg_only
+pytestmark = [pytest.mark.pg_only, pytest.mark.usefixtures("search_index_mirror_on")]
 
 FILLER = " The field notes run long enough to count as a whole section of the document." * 4
 
@@ -1252,3 +1252,269 @@ def test_a_quote_is_refused_unless_it_names_one_section_exactly():
         with pytest.raises(PassageRefused) as refused:
             locate_section(section_rows, "Plan", quote)
         assert refused.value.status == status, quote
+
+
+def _found(c, tok, query: str) -> list[tuple[str, str]]:
+    r = c.get("/api/artifacts", params={"q": query, "sort": "relevance"}, headers=tok)
+    assert r.status_code == 200, r.text
+    return [(row["id"], row["best_section"]["snippet"]) for row in r.json()["data"] if row.get("best_section")]
+
+
+def test_search_and_nearby_from_the_one_index_answer_the_same_for_each_reader(
+    state_backend, seeded_app_both, monkeypatch
+):
+    _skip_unless_pg(state_backend)
+    import sqlalchemy as sa
+
+    from app.artifacts.similar import SimilarReader, results
+    from src.artifacts import links, search_mirror, semantic_search
+    from src.repositories import artifact_search_sections_repo, artifacts_repo, search_index_repo, users_repo
+    from src.repositories.artifact_search_sections_pg import hnsw_index_name
+
+    sections = artifact_search_sections_repo()
+    if not sections.enable_vector():
+        pytest.skip("pgvector is not installed on the test Postgres server")
+    config = _config()
+    enqueue = links.enqueue_index
+    _model(monkeypatch, config)
+    _switches_on(monkeypatch, "better_search")
+
+    asked = [1.0, 0.0, 0.0, 0.0]
+
+    class Pending:
+        elapsed_ms = None
+
+        def result(self):
+            return asked
+
+        def cancel(self):
+            pass
+
+    monkeypatch.setattr(semantic_search, "embeddings_config", lambda: config)
+    monkeypatch.setattr(semantic_search, "deadline_ms", lambda: 10000)
+    monkeypatch.setattr(semantic_search, "start_query_embedding", lambda cfg, query, deadline: Pending())
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    other = _auth(_other_user(state_backend))
+    source = _create(c, me, "Field guide", f"One|alpha{FILLER}", f"Two|alpha too{FILLER}", instance_audience="everyone")
+    secret = _create(c, me, "Private notes", f"First|alpha{FILLER}")
+    shared = _create(
+        c, me, "Open notes", f"Here|beta{FILLER}", f"Copy|alpha copy{FILLER}", instance_audience="everyone"
+    )
+    far = _create(c, me, "Far away", f"Only|delta{FILLER}")
+    _indexed(source, secret, shared, far)
+    assert sections.ensure_vector_index(config.dimensions)
+
+    def similar(user_id: str) -> dict:
+        pub = artifacts_repo().get(source)
+        reader = SimilarReader(pub, users_repo().get_by_id(user_id))
+        return results(reader, "alpha The field notes run long enough", int(pub["head_version"]))
+
+    def answers() -> list:
+        return [
+            (_nearby(c, tok, source).json(), _found(c, tok, "alpha"), similar(user_id))
+            for tok, user_id in ((me, "analyst1"), (other, "other1"))
+        ]
+
+    before = answers()
+    assert before[1][2]["status"] == "ok" and before[1][2]["data"]
+    assert secret in {item["artifact_id"] for item in before[0][0]["data"]}
+    assert [item["artifact_id"] for item in before[1][0]["data"]] == [shared]
+    assert {i for i, _ in before[1][1]} == {source, shared}
+
+    engine = artifacts_repo().engine
+
+    def drop_section_index() -> None:
+        with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+            conn.execute(sa.text(f"DROP INDEX IF EXISTS {hnsw_index_name(config.dimensions)}"))
+
+    def sweeps() -> int:
+        with engine.begin() as conn:
+            found = conn.execute(
+                sa.text("DELETE FROM jobs WHERE kind = 'artifacts-index' AND payload_json NOT LIKE '%artifact_id%'")
+            )
+        return found.rowcount
+
+    def matched_headings(body: dict) -> set:
+        return {pair["heading"].split(" > ")[-1] for item in body["data"] for pair in item["pairs"]}
+
+    with monkeypatch.context() as on:
+        _switches_on(on, "better_search", "artifact_search_index")
+        on.setattr(links, "enqueue_index", enqueue)
+        on.setattr(links, "_search_index_rests", {})
+        on.setattr(search_mirror, "_next_build_request", 0.0)
+        sweeps()
+        assert _nearby(c, me, source).json() == before[0][0]
+        assert sweeps() == 1
+        drop_section_index()
+        assert _nearby(c, me, source).json()["index"]["status"] == "pending"
+        links.run_index_job({})
+        assert search_index_repo().vector_index_dimensions(config.fingerprint) == config.dimensions
+        drop_section_index()
+        sweeps()
+        on.setattr(search_mirror, "_next_build_request", 0.0)
+        assert answers() == before
+        assert sweeps() == 0
+        on.setattr(links, "enqueue_index", lambda artifact_id=None, **kw: None)
+
+        with monkeypatch.context() as narrow:
+            narrow.setattr(semantic_search, "CANDIDATES", 1)
+            narrow.setattr(semantic_search, "ANN_SECTIONS", 1)
+            asked[:] = [0.0, 0.0, 1.0, 0.0]
+            assert [i for i, _ in _found(c, me, "zebra")] == [far]
+            asked[:] = [1.0, 0.0, 0.0, 0.0]
+
+        shared_docs = "SELECT id FROM search_documents WHERE owner_ref = :id"
+        assert "Copy" in matched_headings(_nearby(c, other, source).json())
+        with engine.begin() as conn:
+            conn.execute(sa.text(f"DELETE FROM search_vectors WHERE doc_id IN ({shared_docs})"), {"id": shared})
+        assert shared in {i for i, _ in _found(c, other, "alpha")}
+
+        sections.sync_search_index([shared])
+        with engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "UPDATE search_documents SET content = 'older text' "
+                    "WHERE owner_ref = :id AND content LIKE '%alpha copy%'"
+                ),
+                {"id": shared},
+            )
+        assert matched_headings(_nearby(c, other, source).json()) == {"Here"}
+
+        with engine.begin() as conn:
+            conn.execute(
+                sa.text("UPDATE search_documents SET content = 'older text' WHERE owner_ref = :id"), {"id": shared}
+            )
+        theirs, found, _ = answers()[1]
+        assert theirs["data"] == []
+        assert shared not in {i for i, _ in found}
+
+    assert sections.ensure_vector_index(config.dimensions)
+    theirs, found, _ = answers()[1]
+    assert [item["artifact_id"] for item in theirs["data"]] == [shared]
+    assert shared in {i for i, _ in found}
+
+
+def test_template_sections_do_not_crowd_out_a_target_on_the_one_index(state_backend, seeded_app_both, monkeypatch):
+    _skip_unless_pg(state_backend)
+    import sqlalchemy as sa
+
+    from src.artifacts import links, nearby
+    from src.repositories import artifact_search_sections_repo, artifacts_repo
+
+    sections = artifact_search_sections_repo()
+    if not sections.enable_vector():
+        pytest.skip("pgvector is not installed on the test Postgres server")
+    _model(monkeypatch, _config())
+    _switches_on(monkeypatch, "better_search", "artifact_search_index")
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    source = _create(c, me, "Field guide", f"One|alpha{FILLER}")
+    copied = _create(c, me, "Copied header", f"Head|alpha{FILLER}")
+    target = _create(c, me, "Open notes", f"Here|beta{FILLER}")
+    _indexed(source, copied, target)
+    with artifacts_repo().engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE artifact_search_sections SET template = TRUE WHERE artifact_id = :i"), {"i": copied}
+        )
+    sections.sync_search_index([copied])
+    links.ensure_search_vector_indexes()
+    monkeypatch.setattr(nearby, "ANN_FIRST", 1)
+    monkeypatch.setattr(nearby, "ANN_WIDE", 1)
+
+    body = _nearby(c, me, source).json()
+    assert body["index"]["status"] == "ok"
+    assert [item["artifact_id"] for item in body["data"]] == [target]
+
+    with monkeypatch.context() as counted:
+        tuning = nearby.Tuning
+        counted.setattr(nearby, "Tuning", lambda: tuning(templates=False))
+        assert [item["artifact_id"] for item in _nearby(c, me, source).json()["data"]] == [copied]
+
+    with artifacts_repo().engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO artifact_search_sections (artifact_id, page_id, ordinal, version_number, page_version, "
+                "heading_path, text, embedding, model_fingerprint, generation, template) "
+                "SELECT artifact_id, page_id, ordinal, version_number, page_version, heading_path, text, embedding, "
+                "'next|4|', generation + 1, FALSE FROM artifact_search_sections WHERE artifact_id = :i"
+            ),
+            {"i": copied},
+        )
+    sections.sync_search_index([copied])
+    assert [item["artifact_id"] for item in _nearby(c, me, source).json()["data"]] == [target]
+
+    outdated = _create(c, me, "Old notes", f"Gone|alpha{FILLER}")
+    _indexed(outdated)
+    with artifacts_repo().engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE search_documents SET content = 'older text' WHERE owner_ref = :i"), {"i": outdated}
+        )
+    monkeypatch.setattr(nearby, "ANN_WIDE", 2)
+    assert [item["artifact_id"] for item in _nearby(c, me, source).json()["data"]] == [target]
+
+
+def test_template_detection_runs_again_only_after_the_sections_changed(
+    state_backend, seeded_app_both, memory_index, monkeypatch
+):
+    _skip_unless_pg(state_backend)
+    import sqlalchemy as sa
+
+    from src.artifacts import links, templates
+    from src.repositories import artifacts_repo
+
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    monkeypatch.setattr(templates, "nearby_template_min_artifacts", lambda: 3)
+    monkeypatch.setattr(links, "_templates_seen", {})
+    copies = [_create(c, me, f"Component {n}", f"Done|omega{FILLER}", f"Other|plain{FILLER}") for n in "ABCD"]
+    _indexed(*copies)
+
+    def flagged() -> int:
+        with artifacts_repo().engine.connect() as conn:
+            return conn.execute(sa.text("SELECT count(*) FROM artifact_search_sections WHERE template")).scalar_one()
+
+    def sweep() -> None:
+        for _ in range(5):
+            result = run_index_job({})
+            assert result["status"] == "swept" and not result["errors"]
+            if not result.get("continued"):
+                return
+        raise AssertionError("the sweep never finished")
+
+    sweep()
+    assert flagged() == 8
+    with artifacts_repo().engine.begin() as conn:
+        conn.execute(sa.text("UPDATE artifact_search_sections SET template = false"))
+
+    sweep()
+    assert flagged() == 0
+
+    _indexed(_create(c, me, "Component E", f"Done|omega{FILLER}", f"Other|plain{FILLER}"))
+    sweep()
+    assert flagged() == 10
+
+    edited = c.post(
+        f"/api/artifacts/{copies[0]}/versions",
+        json={"base_version": 1, "markdown": f"# Component A\n\n## Done\n\nalpha{FILLER}\n\n## Other\n\nplain{FILLER}"},
+        headers=me,
+    )
+    assert edited.status_code == 201, edited.text
+    _indexed(copies[0])
+    sweep()
+    assert flagged() == 9
+
+    assert c.delete(f"/api/artifacts/{copies[1]}", headers=me).status_code == 204
+    run_index_job({"artifact_id": copies[1]})
+    sweep()
+    assert flagged() == 4
+
+    with artifacts_repo().engine.begin() as conn:
+        conn.execute(sa.text("UPDATE artifact_search_sections SET template = false"))
+        conn.execute(
+            sa.text("UPDATE artifact_search_sections SET generation = generation - 1 WHERE artifact_id = :i"),
+            {"i": copies[2]},
+        )
+    sweep()
+    assert flagged() == 4
+
+    monkeypatch.setattr(templates, "nearby_template_min_artifacts", lambda: 4)
+    sweep()
+    assert flagged() == 0

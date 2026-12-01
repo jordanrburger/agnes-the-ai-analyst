@@ -28,6 +28,7 @@ interface Options {
   enabled: boolean
   origin: string
   frameWindow: () => Window | null
+  onForwarded?: () => void
 }
 
 export function useAppUiCommands({
@@ -36,13 +37,16 @@ export function useAppUiCommands({
   enabled,
   origin,
   frameWindow,
+  onForwarded,
 }: Options): AppUiCommands {
   const client = useMemo(() => uiCommandsApi(api), [api])
   const [confirming, setConfirming] = useState<UiCommand | null>(null)
   const decision = useRef<((allowed: boolean) => void) | null>(null)
   const frame = useRef(frameWindow)
+  const forwarded = useRef(onForwarded)
   useEffect(() => {
     frame.current = frameWindow
+    forwarded.current = onForwarded
   })
 
   useEffect(() => {
@@ -75,6 +79,7 @@ export function useAppUiCommands({
         }
         waiting = { id: command.id, settle }
         target.postMessage(commandMessage(command), origin)
+        forwarded.current?.()
       })
 
     const deadlines = new Map<string, number>()

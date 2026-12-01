@@ -2,12 +2,13 @@ import { createFileRoute } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { useEffect } from 'react'
 import { detailBackFor } from '../../../bootstrap'
-import { DetailPage, type PageHeaderStatus } from '../../../patterns'
+import { DetailPage, LoadFailed, type PageHeaderStatus } from '../../../patterns'
 import { StateView } from '../../../patterns/StateView'
 import { headerActions } from '../../../features/catalog-recipe-detail/HeaderActions'
 import { recipeDetailApi } from '../../../features/catalog-recipe-detail/api'
 import { mainSections, recipeFacts } from '../../../features/catalog-recipe-detail/sections'
 import type { RecipeDetail } from '../../../features/catalog-recipe-detail/types'
+import { brandNames } from '../../../brand'
 
 const RECIPE_STATUS: Record<string, PageHeaderStatus | undefined> = {
   draft: { label: 'Draft', tone: 'draft' },
@@ -38,7 +39,7 @@ function CatalogRecipeDetailRoute() {
     }
   }, [query.data, bootstrap.instance.name])
 
-  const brand = bootstrap.instance.brand_short || bootstrap.instance.brand || 'Agnes'
+  const brand = brandNames(bootstrap.instance).short
   const back = detailBackFor(bootstrap, `/catalog/r/${slug}`) ?? FALLBACK_BACK
 
   return (
@@ -64,7 +65,7 @@ function CatalogRecipeDetailRoute() {
       wide
       variant="showcase"
       loading="Loading recipe…"
-      failed={<StateView state="failed" message="Failed to load this recipe." />}
+      failed={<LoadFailed what="this recipe" query={query} />}
       notFound={<StateView state="not_found" message="This recipe no longer exists." />}
     />
   )

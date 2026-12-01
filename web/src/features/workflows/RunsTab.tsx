@@ -3,6 +3,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useRouter, useRouterState } from '@tanstack/react-router'
 import { useMemo, useRef, useState } from 'react'
 import type { ApiClient } from '../../api/client'
+import { loadFailureReason } from '../../api/errorMessages'
 import { ApiError } from '../../api/errors'
 import {
   ActivityList,
@@ -12,6 +13,7 @@ import {
   FactList,
   FactStrip,
   InfoTip,
+  LoadFailed,
   NothingFound,
   Note,
   StateView,
@@ -220,7 +222,8 @@ export function RunsTab({
     return <StateView state="blocked" message="Only an Editor of this workflow can see its runs." />
   }
   if (runs.isPending && !tooLong) return <StateView state="loading" message="Loading runs…" />
-  if (runs.isError) return <StateView state="failed" message={workflowError(runs.error)} />
+  if (runs.isError)
+    return <LoadFailed what="the runs" query={runs} reason={workflowError(runs.error)} />
 
   const canStart = mayTest && show.active_version != null
   const canReplay = isOwner && show.active_version != null
@@ -408,8 +411,12 @@ export function RunsTab({
             <FactStrip label="Runs summary" facts={summaryFacts(summary.data, going)} />
           )}
           {!tooLong && summary.isError && (
-            <Note tone="warn" heading="The summary is not available">
-              {workflowError(summary.error)}
+            <Note
+              tone="warn"
+              heading="The summary is not available"
+              action={{ label: 'Try again', onClick: () => void summary.refetch() }}
+            >
+              {loadFailureReason(summary.error)}
             </Note>
           )}
           {tooLong ? null : stale ? (
@@ -443,7 +450,11 @@ export function RunsTab({
             disabled={loadOlder.isPending}
             onClick={() => loadOlder.mutate({ before: lastShown.id, key: newestKey })}
           >
-            {loadOlder.isPending ? 'Loading…' : 'Load older runs'}
+            {loadOlder.isPending
+              ? 'Loading…'
+              : loadOlder.isError
+                ? 'Try loading older runs again'
+                : 'Load older runs'}
           </Button>
         </div>
       )}

@@ -102,7 +102,7 @@ export function ConsentsSection({
       cell: (row) =>
         row.expires_at ? <Timestamp value={row.expires_at} dateOnly /> : 'No end date',
     },
-    { id: 'status', header: 'State', cell: (row) => <StatusMark {...consentStatus(row)} /> },
+    { id: 'status', header: 'State', cell: (row) => <StatusMark {...consentStatus(row)} quiet /> },
     {
       id: 'act',
       header: <span className="tw:sr-only">Actions</span>,

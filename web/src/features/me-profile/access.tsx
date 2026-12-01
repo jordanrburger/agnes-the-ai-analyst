@@ -6,6 +6,7 @@ import {
   FactList,
   IndexSection,
   Note,
+  LoadFailed,
   StateView,
   type Column,
   type Fact,
@@ -200,17 +201,17 @@ export function AccessBody({
   connections,
 }: {
   connections: ReadonlySet<string> | null
-  query: { data: EffectiveAccess | undefined; isPending: boolean; isError: boolean; error: unknown }
+  query: {
+    data: EffectiveAccess | undefined
+    isPending: boolean
+    isError: boolean
+    error: unknown
+    refetch: () => unknown
+  }
 }) {
   const { term, setTerm } = useUrlSearchTerm()
   const [selection, setSelection] = useState<FacetSelection>({})
-  if (query.isError)
-    return (
-      <StateView
-        state="failed"
-        message="Failed to load — the effective-access readout could not be fetched. Reload to try again."
-      />
-    )
+  if (query.isError) return <LoadFailed what="your effective access" query={query} />
   const live = query.data?.items.filter((item) => !item.unresolved)
   const gone = (query.data?.items.length ?? 0) - (live?.length ?? 0)
   const unknownConnections =

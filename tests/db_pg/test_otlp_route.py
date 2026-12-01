@@ -23,7 +23,10 @@ def otlp_client(tmp_path, monkeypatch, pg_engine):
 @pytest.fixture
 def telemetry_token(otlp_client):
     return mint_pat(
-        "analyst1", "analyst@test.com", CreateTokenRequest(name="otel", scope=TELEMETRY_SCOPE, expires_in_days=None)
+        "analyst1",
+        "analyst@test.com",
+        CreateTokenRequest(name="otel", scope=TELEMETRY_SCOPE, expires_in_days=None),
+        allowed_scopes={TELEMETRY_SCOPE},
     ).token
 
 

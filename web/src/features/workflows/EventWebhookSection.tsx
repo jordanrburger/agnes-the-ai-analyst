@@ -6,6 +6,7 @@ import {
   ConfirmAction,
   CopyValue,
   FactList,
+  LoadFailed,
   ResultDialog,
   StateView,
   StatusMark,
@@ -182,9 +183,9 @@ export function EventWebhookSection({ api, show }: { api: ApiClient; show: Workf
       }
     >
       {hook.isPending ? (
-        <StateView state="loading" size="inline" message="Loading…" />
+        <StateView state="loading" size="inline" message="Loading the run events…" />
       ) : hook.isError ? (
-        <StateView state="failed" size="inline" message={workflowError(hook.error)} />
+        <LoadFailed what="the run events" query={hook} reason={workflowError(hook.error)} />
       ) : configured ? (
         <FactList facts={facts} layout="properties" label="Run events" />
       ) : (

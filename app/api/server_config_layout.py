@@ -1027,6 +1027,15 @@ FIELDS: dict[str, _Field] = {
         "deletes them, once the Background job retention switch is on. Queued and running jobs and "
         "agent runs stay. 0 keeps them forever.",
     },
+    "retention.extraction_runs_days": {
+        "label": "Keep extraction run details for",
+        "area": "privacy",
+        "group": "Retention",
+        "tier": "advanced",
+        "unit": "days",
+        "help": "How long to keep the detail of every extraction run before the hourly cleanup replaces it with "
+        "one summary row per day. The newest runs of each source stay. 0 keeps everything.",
+    },
     "retention.web_journeys_days": {
         "label": "Keep chat timing samples for",
         "area": "privacy",
@@ -1481,8 +1490,8 @@ FIELDS: dict[str, _Field] = {
         "area": "integrations",
         "group": "Ops export",
         "tier": "advanced",
-        "help": "On by default. Turn off to send aggregates only, without the recent LLM calls, sessions, "
-        "audit errors, signals, proposals, memory items and checks.",
+        "help": "On by default. Turn off to leave out the recent LLM calls, sessions, audit errors, signals, "
+        "proposals, memory items and checks; the daily totals and instance snapshots are still sent.",
     },
     "ops_export.include_product_events": {
         "label": "Include product events",
@@ -1606,6 +1615,21 @@ FIELDS: dict[str, _Field] = {
         "group": "Integrations",
         "tier": "advanced",
         "help": "How many recent per-reader results of each query stay inspectable by id, 1 to 50.",
+    },
+    "artifacts.limits.viewer_result_retention_s": {
+        "label": "Per-reader last good result kept",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "How long a reader's own last good numbers of a per-reader report stay available to that "
+        "reader, so the report opens with them while newer ones are fetched. 0 to 2,592,000, never less than "
+        "two refresh cadences. Numbers from a table with a row policy for that reader, or from a report that "
+        "asks the warehouse as each person (passthrough), keep two cadences. At 0, numbers of a certified "
+        "query with MCP inputs are dropped after a failed refresh, other numbers are kept after a failed "
+        "refresh for up to two cadences as before, and numbers from an earlier day are not shown but "
+        "computed again. Only that reader sees them; every "
+        "open re-checks their access. Applies to the next refresh.",
     },
     "artifacts.limits.max_working_copies_per_user": {
         "label": "Working copies per person",
@@ -1939,6 +1963,15 @@ FIELDS: dict[str, _Field] = {
         "help": "The most rows one live-data query of a report returns, 1 to 50,000. A query that names no "
         "max_rows gets this many; one that does gets the lower of the two.",
     },
+    "artifacts.limits.max_parameters_per_query": {
+        "label": "Reader parameters per live-data query",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "How many reader parameters (filters a reader sets) one live-data SQL query of an artifact may "
+        "declare, 1 to 100. Checked when an author publishes; artifacts already published keep working after "
+        "it is lowered.",
+    },
     "artifacts.limits.max_result_bytes": {
         "label": "Largest live-data result",
         "area": "server",
@@ -1948,6 +1981,16 @@ FIELDS: dict[str, _Field] = {
         "help": "The largest result one live-data query of a report may store, 64 KiB to 32 MiB. "
         "A larger result is refused. Results are parsed in server memory on every read, so raise it only "
         "as far as reports need.",
+    },
+    "artifacts.limits.publish_row_check_s": {
+        "label": "Row check time at publish",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "How long publishing a report with shared data may spend running its new or changed queries "
+        "once, 1 to 20 seconds, so the publish answers within the CLI and MCP timeouts. A query over its row cap stops the publish; one the check cannot finish in "
+        "time is published with a warning.",
     },
     "artifacts.limits.max_filtered_cache_bytes_per_artifact": {
         "label": "Filtered result cache per report",
@@ -2012,6 +2055,17 @@ FIELDS: dict[str, _Field] = {
         "ticked means nobody. Meant for people whose machines are not under the organisation's "
         "device management.",
         "control": "checks",
+    },
+    "session_telemetry.enterprise_organization_ids": {
+        "label": "Claude Enterprise organization ids",
+        "area": "privacy",
+        "group": "Session telemetry",
+        "tier": "advanced",
+        "help": "Claude organization ids that count as this company's Claude Enterprise organization. "
+        "A Claude Code session whose telemetry names one of them is labelled as run under the Enterprise "
+        "organization; one naming another id as another account; one naming none as no account. "
+        "Empty labels no session either way. Sessions already projected keep their label until projected again.",
+        "control": "chips",
     },
     "session_telemetry.quiet_after_hours": {
         "label": "Quiet telemetry window (hours)",
@@ -3318,14 +3372,24 @@ FIELDS: dict[str, _Field] = {
         "On by default. Turning it off takes effect on the next image without a restart.",
         "control": "toggle",
     },
-    "features.library_upload_scan_ocr": {
-        "label": "Read scanned PDFs uploaded to collections",
+    "extraction.scan_ocr.enabled": {
+        "label": "Read scanned PDFs with AI",
         "area": "knowledge",
         "group": "SharePoint & extraction",
-        "tier": "advanced",
-        "help": "Reads an uploaded PDF that has only page images with scan OCR, the same way a SharePoint crawl "
-        "reads it. Needs scan OCR turned on in instance.yaml, which costs money per page. Off, such a PDF is rejected.",
+        "tier": "basic",
+        "help": "Sends the pages of a PDF without a text layer to the configured AI provider, which costs money "
+        "per page. On by default where a model credential exists. Turning it off takes effect on the next file.",
         "control": "toggle",
+    },
+    "extraction.scan_ocr.daily_spend_cap_usd": {
+        "label": "Scan OCR daily spend cap",
+        "area": "knowledge",
+        "group": "SharePoint & extraction",
+        "tier": "basic",
+        "unit": "USD",
+        "help": "Most scanned-PDF reading may spend in one UTC day; 25 when unset, 0 stops it. At this "
+        "amount scanned documents wait until the next day or until you raise it. Needs the Postgres app-state "
+        "backend: on DuckDB an unset amount leaves scan OCR uncapped and an amount set stops it.",
     },
     "extraction.facts.enabled": {
         "label": "Extract facts from documents",
@@ -4449,16 +4513,6 @@ FIELDS: dict[str, _Field] = {
         "table then says so and points to its successor, instead of saying the table is not in the reader's stack.",
         "control": "toggle",
     },
-    "features.chat_admin_reads": {
-        "label": "Admin reads in an admin's own chat",
-        "area": "chat",
-        "group": "Chat approvals",
-        "tier": "advanced",
-        "help": "Lets the tools and the CLI of an admin's own web chat read with that admin's rights, so the "
-        "chat can look up admin-only data and reports itself as admin. Changes that need admin rights stay "
-        "refused from a chat. Needs Admin reads inside chat sandbox on. On by default.",
-        "control": "toggle",
-    },
     "features.data_request_source_hints": {
         "label": "Where the missing data lives, on Data Requests",
         "area": "knowledge",
@@ -5345,25 +5399,6 @@ FIELDS: dict[str, _Field] = {
         "next group sync. Off: a group appears when its first member is synced.",
         "control": "toggle",
     },
-    "features.inline_agent_output": {
-        "label": "Agent work in the main chat",
-        "area": "chat",
-        "group": "Chat",
-        "tier": "advanced",
-        "help": "The Agents page side panel opens closed and has no Runs tab, and run details show in the chat; "
-        "run history stays on the agent's schedules and in admin. Off by default.",
-        "control": "toggle",
-    },
-    "features.compact_agent_panel": {
-        "label": "Compact agent panel",
-        "area": "chat",
-        "group": "Chat",
-        "tier": "advanced",
-        "help": "Beside an agent's chat on the Agents page, a narrow panel of small cards you can collapse or hide: "
-        "about the agent, what it works with, activity, work in progress, outputs, schedule and spending. About "
-        "fields save as you leave them, with Undo. Off by default.",
-        "control": "toggle",
-    },
     "features.simple_agents_list": {
         "label": "Simple agents list",
         "area": "chat",
@@ -5524,25 +5559,6 @@ FIELDS: dict[str, _Field] = {
         "continues and Esc skips the question or denies the action. The agent also asks only when the answer "
         "changes the result, offers at most three described options, and keeps plans to five steps with a time "
         "estimate. A saved workspace prompt is unaffected. Off by default.",
-        "control": "toggle",
-    },
-    "features.plain_approval_cards": {
-        "label": "Plain-language approval cards",
-        "area": "chat",
-        "group": "Chat",
-        "tier": "advanced",
-        "help": "Every approval card in chat says in one plain sentence what the agent wants to do, for every tool "
-        "and sandbox command; the raw call stays under Details. Off by default.",
-        "control": "toggle",
-    },
-    "features.settings_card_outcomes": {
-        "label": "Agents know what happened to their settings cards",
-        "area": "ai",
-        "group": "Agents",
-        "tier": "advanced",
-        "help": "On its next turn an agent is told which settings cards it proposed were applied, declined or "
-        "expired, and it can withdraw a card it proposed by mistake in the same chat instead of asking you to "
-        "decline it. Off by default.",
         "control": "toggle",
     },
     "features.semantic_drafter_access": {
@@ -6756,6 +6772,33 @@ FIELDS: dict[str, _Field] = {
         "help": "A search finds artifacts with any of its words, ranked by relevance. With an embedding model below it also ranks by meaning and shows the section that matched best. Off by default.",
         "control": "toggle",
     },
+    "features.collections_rerank": {
+        "label": "Re-rank Collections search results",
+        "area": "integrations",
+        "group": "Artifact search",
+        "tier": "advanced",
+        "help": "Collections search re-orders its best passages with the search re-ranker, so their text goes to it. "
+        "Off by default; needs a re-ranker under search.reranker.",
+        "control": "toggle",
+    },
+    "features.search_index_mirror": {
+        "label": "Copy writes into the one search index",
+        "area": "integrations",
+        "group": "Artifact search",
+        "tier": "advanced",
+        "help": "Keeps the one search index up to date with notes, artifact sections and Collection chunks. Turn it on "
+        "before the switches that read the index. Off by default; rows already copied stay when it is turned off.",
+        "control": "toggle",
+    },
+    "features.artifact_search_index": {
+        "label": "Artifact search from the one index",
+        "area": "integrations",
+        "group": "Artifact search",
+        "tier": "advanced",
+        "help": "Searches artifacts by meaning and finds nearby ones in the one search index. Who may find which "
+        "artifact does not change. Needs better search and pgvector. Off by default.",
+        "control": "toggle",
+    },
     "features.bge_m3_default": {
         "label": "BGE-M3 as the default search model",
         "area": "integrations",
@@ -7460,7 +7503,7 @@ FIELDS: dict[str, _Field] = {
         "control": "number",
         "help": "From 0 to 1. A passage that has every query word once scores 0.5, so keep it below 0.5. "
         "Lower it if people miss documents they expect; raise it if unrelated results show up. "
-        "Only used while Hide weak search results is on.",
+        "A passage without a stored vector is kept when it has any content word of the query instead.",
     },
     "knowledge.retrieval.min_cosine": {
         "label": "Search: meaning a result must match",
@@ -7468,8 +7511,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Knowledge & memory",
         "tier": "advanced",
         "control": "number",
-        "help": "From 0 to 1. Lower it if people miss documents they expect; raise it if unrelated results show up. "
-        "Only used while Hide weak search results is on.",
+        "help": "From 0 to 1. Lower it if people miss documents they expect; raise it if unrelated results show up.",
     },
     "knowledge.packaging.max_chunks": {
         "label": "Largest collection to package",
@@ -7547,6 +7589,16 @@ FIELDS: dict[str, _Field] = {
         "at the next safe point, and the agent answers all waiting messages in one reply, unrelated tasks in "
         "separate parts. Web chat only, agents' conversations included. Off by default: each message gets its "
         "own answer.",
+        "control": "toggle",
+    },
+    "features.chat_reaction_turns": {
+        "label": "Let a reaction start a turn",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "An emoji reaction on the agent's message, while the agent is not busy, lets it act at once: a 👍 "
+        "on its question or offer is a yes, and other reactions get no reply. Each such turn is billed like a "
+        "message. Off: the agent sees reactions only at the start of its next turn.",
         "control": "toggle",
     },
     "chat.durable_turn_lease_seconds": {
@@ -8197,6 +8249,13 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "An agent's owner can pause an agent, an unattended run's message to its owner also sends one Slack direct message with a link, an agent can keep a task per subject across runs, and it can ask one of its contacts a question and wait for the answer. Needs agent conversations, agent topics and durable agent runs. Off by default.",
     },
+    "features.agent_flags": {
+        "label": "Let agents flag findings and actions for people",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "A running agent can put a finding or an action in the Inbox and under Needs you of its owner, of a person in a group it is shared with, or of such a group, with the document and report it concerns and a link to its run, and close it when the problem is gone. Off by default.",
+    },
     "features.chat_clear_command_enabled": {
         "label": "Let people clear an agent's context with /clear",
         "area": "server",
@@ -8722,18 +8781,6 @@ _CHAT_ADMIN_CATEGORY_LABELS: dict[str, str] = {
     "other_admin": "Other admin changes",
 }
 
-FIELDS["features.chat_admin_writes"] = {
-    "label": "Admin writes in an admin's own chat",
-    "area": "chat",
-    "group": _CHAT_ADMIN_GROUP,
-    "tier": "advanced",
-    "help": "Lets an admin's own web chat make admin changes with a share of that admin's rights. Each change "
-    "falls into a category below, and the category decides whether it runs at once, waits for the person's "
-    "approval or is refused. A fixed core stays closed whatever you choose. Needs Admin reads in an admin's "
-    "own chat and Admin reads inside chat sandbox on, and cannot be turned on while data apps run on the "
-    "main origin. Off by default.",
-    "control": "toggle",
-}
 for _category, _label in _CHAT_ADMIN_CATEGORY_LABELS.items():
     FIELDS[f"chat_admin_policy.{_category}"] = {
         "label": _label,
@@ -8800,10 +8847,10 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
     (("render.previews.",), {"key": "features.artifact_static_previews", "values": [True]}),
     (("search.",), {"key": "features.better_search", "values": [True]}),
     (("wallet.",), {"key": "wallet.enabled", "values": [True]}),
-    (("chat_admin_policy.", "chat_admin_trust."), {"key": "features.chat_admin_writes", "values": [True]}),
     (("mcp_edge_identity.",), {"key": "features.mcp_edge_identity", "values": [True]}),
     (("instance.activity_leaderboard_teams",), {"key": "instance.activity_leaderboard", "values": [True]}),
     (("features.activity_skills",), {"key": "instance.activity_leaderboard", "values": [True]}),
+    (("features.artifact_search_index",), {"key": "features.better_search", "values": [True]}),
     (("session_telemetry.quiet_after_hours",), {"key": "features.quiet_telemetry", "values": [True]}),
     (
         ("session_telemetry.claims_statement_timeout_s", "session_telemetry.claims_read_timeout_s"),

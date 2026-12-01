@@ -24,6 +24,7 @@ _CORPUS_FILES_UNSCOPED = _Methods(
     (
         "delete",
         "get",
+        "get_many",
         "get_by_path",
         "list_children",
         "list_ids_outside_sharepoint",
@@ -38,6 +39,9 @@ _CORPUS_FILES_UNSCOPED = _Methods(
 _CORPUS_CHUNKS_UNSCOPED = _Methods(
     (
         "delete_for_file",
+        "reusable_vectors",
+        "park_vectors",
+        "clear_parked_vectors",
         "list_for_file",
         "list_text_for_file",
         "list_for_corpus",
@@ -92,6 +96,8 @@ READ_GUARD_ALLOW: dict[str, dict[str, tuple]] = {
             "src/models/",
             "src/ingest/runner.py",
             "src/ingest/bundle.py",
+            "src/search/collection_copy.py",
+            "src/search/collection_mirror.py",
             "src/knowledge_packaging.py",
             "connectors/sharepoint/",
             "app/api/admin_extraction.py",

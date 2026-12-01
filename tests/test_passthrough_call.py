@@ -28,6 +28,7 @@ def _seed(
     pii_fields: list[str] | None = None,
     rate_limit_pm: int | None = None,
     grant: bool = True,
+    url: str = "https://upstream.example/mcp",
 ) -> dict:
     conn = get_system_db()
     if scope == "per_user":
@@ -35,7 +36,7 @@ def _seed(
             id=source_id,
             name=name,
             transport="http",
-            url="https://upstream.example/mcp",
+            url=url,
             auth_method="bearer",
             auth_secret_env="READER_UP_SHARED_TOKEN",
             scope="per_user",
@@ -177,7 +178,14 @@ def test_audit_params_name_the_attributed_run_and_keep_artifact_and_plain_calls_
         for ctx in (plain, _ctx(), run):
             assert _call(seed["tool_id"], ctx=ctx).kind == "ok"
     rows, _ = audit_repo().query(action="mcp.passthrough_call", limit=3)
-    params = [r["params"] if isinstance(r["params"], dict) else json.loads(r["params"]) for r in rows]
+    params = [
+        {
+            key: value
+            for key, value in (r["params"] if isinstance(r["params"], dict) else json.loads(r["params"])).items()
+            if not key.endswith("_ms")
+        }
+        for r in rows
+    ]
     base = {"tool_id": seed["tool_id"], "is_error": False, "credential": "user"}
     assert sorted(params, key=json.dumps) == sorted(
         [
@@ -187,6 +195,64 @@ def test_audit_params_name_the_attributed_run_and_keep_artifact_and_plain_calls_
         ],
         key=json.dumps,
     )
+
+
+def test_a_fetch_run_records_how_long_each_step_of_its_call_took(seeded_app, monkeypatch, caplog):
+    import json
+    import logging
+
+    from app.services.passthrough_call import Attribution
+    from src.artifacts.mcp_fetch import run_fetches
+    from src.repositories import audit_repo
+    from tests._mcp_status_stub import stub_server
+
+    fetch = {
+        "name": "issues",
+        "source": "reader-tm",
+        "tool": "search",
+        "arguments": {},
+        "rows_path": "items",
+        "columns": [{"name": "id", "path": "id", "type": "BIGINT"}],
+    }
+    caplog.set_level(logging.INFO, logger="src.artifacts.mcp_fetch")
+    with stub_server() as base:
+        seed = _seed(source_id="src_reader_tm", name="reader-tm", url=f"{base}/rows")
+        _connect(monkeypatch, seed["source_id"])
+        run = asyncio.run(
+            run_fetches(
+                [fetch],
+                ANALYST,
+                run_date=date(2026, 11, 28),
+                deadline=time.monotonic() + 30,
+                attribution=Attribution("art1", 1, "run1"),
+                budget=lambda artifact_id, cap: True,
+                admit=lambda fetch: None,
+            )
+        )
+    assert run.fetches["issues"].kind == "ok", run.fetches["issues"]
+    rows, _ = audit_repo().query(action="mcp.passthrough_call", limit=1)
+    params = rows[0]["params"] if isinstance(rows[0]["params"], dict) else json.loads(rows[0]["params"])
+    steps = (
+        "queue_ms",
+        "gate_ms",
+        "credential_ms",
+        "session_ms",
+        "call_ms",
+        "list_tools_ms",
+        "schema_wait_ms",
+        "schema_ms",
+        "normalize_ms",
+        "thread_cpu_ms",
+    )
+    for key in steps:
+        assert isinstance(params[key], int) and params[key] >= 0, key
+    assert "follower_wait_ms" not in params
+    assert params["session_new"] == 1
+    assert params["credential_ms"] <= params["session_ms"]
+    assert isinstance(params["page_slot_ms"], int) and params["page_slot_ms"] >= 0
+    closed = [record for record in caplog.records if record.getMessage() == "mcp run sessions closed"]
+    assert [record.sessions_opened for record in closed] == [1]
+    assert 0 <= closed[0].close_ms <= closed[0].run_ms
 
 
 def test_a_missing_reader_credential_at_forward_needs_a_connection(seeded_app, monkeypatch):

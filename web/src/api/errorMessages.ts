@@ -432,6 +432,22 @@ export function humanError(error: unknown): string {
   return statusMessage(error.status)
 }
 
+const RELOAD_SUFFIX = ` ${RELOAD}`
+
+export function loadFailureReason(error: unknown): string {
+  const text = humanError(error)
+  const reason = text.endsWith(RELOAD_SUFFIX) ? text.slice(0, -RELOAD_SUFFIX.length) : text
+  return reason.charAt(0).toUpperCase() + reason.slice(1)
+}
+
+export function isNotFoundError(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 404
+}
+
+export function isForbiddenError(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 403
+}
+
 export interface PlacedErrors {
   at: (field: string) => string | undefined
   rest: string | undefined

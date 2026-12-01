@@ -7,6 +7,7 @@ import {
   chatHref,
   ConfirmAction,
   DetailPage,
+  LoadFailed,
   Note,
   type OverflowMenuItem,
 } from '../../../../patterns'
@@ -37,6 +38,7 @@ import {
   pageTitle,
   shareDialogNote,
 } from '../../../../features/library-file/words'
+import { brandNames } from '../../../../brand'
 
 const FALLBACK_BACK = { href: '/library?section=files', label: 'Library' }
 
@@ -54,7 +56,7 @@ function FileRoute() {
   const navigate = useNavigate()
   const client = useMemo(() => fileApi(api), [api])
   const collections = useMemo(() => collectionApi(api), [api])
-  const brand = bootstrap.instance.brand_short || bootstrap.instance.brand || 'Agnes'
+  const brand = brandNames(bootstrap.instance).short
   const canChat = bootstrap.user.can_chat === true
 
   const query = useQuery({
@@ -241,7 +243,7 @@ function FileRoute() {
       }
       stickyAside
       loading="Loading file…"
-      failed={<StateView state="failed" message="Failed to load this file." />}
+      failed={<LoadFailed what="this file" query={query} />}
       notFound={<StateView state="not_found" message="This file no longer exists." />}
     >
       {page && previewing && (

@@ -4,8 +4,10 @@ import {
   ActivityList,
   FacetChips,
   FacetFilter,
+  LoadFailed,
   StateView,
   type Facet,
+  type FailedQuery,
   useFacetMenu,
   type FacetSelection,
 } from '../../patterns'
@@ -38,6 +40,8 @@ export function RunsIndex({
   fetchingMore,
   onMore,
   state,
+  failed,
+  failedMore,
 }: {
   runs: IndexRun[]
   facets: Facet<IndexRun>[]
@@ -50,7 +54,9 @@ export function RunsIndex({
   hasMore: boolean
   fetchingMore: boolean
   onMore: () => void
-  state: 'loading' | 'error' | 'ready'
+  state: 'loading' | 'ready'
+  failed?: FailedQuery
+  failedMore?: FailedQuery
 }) {
   const { term, setTerm } = useUrlSearchTerm('runs_q')
   const [all, setAll] = useState(term.trim() !== '')
@@ -80,7 +86,7 @@ export function RunsIndex({
   }, [all, hasMore, fetchingMore, onMore, runs.length])
 
   if (state === 'loading') return <StateView state="loading" message="Loading runs…" />
-  if (state === 'error') return <StateView state="failed" message="Runs could not be loaded." />
+  if (failed) return <LoadFailed what="the runs" query={failed} />
   if (runs.length === 0) return <StateView state="empty" message="No runs yet." />
 
   const feed = (items: IndexRun[], recent: boolean) => (
@@ -109,7 +115,7 @@ export function RunsIndex({
         {feed(runs, true)}
         {runs.length > RECENT || hasMore ? (
           <div className="run-index__more">
-            <ButtonInline variant="link-reverse" onClick={() => setAll(true)}>
+            <ButtonInline color="link" onClick={() => setAll(true)}>
               Show all runs
             </ButtonInline>
           </div>
@@ -161,7 +167,9 @@ export function RunsIndex({
       ) : (
         feed(shown, false)
       )}
-      {hasMore ? (
+      {failedMore ? (
+        <LoadFailed what="older runs" query={failedMore} />
+      ) : hasMore ? (
         <div ref={sentinel}>
           <Button variant="invisible" size="small" onClick={onMore} disabled={fetchingMore}>
             {fetchingMore ? 'Getting older runs…' : 'Show older runs'}

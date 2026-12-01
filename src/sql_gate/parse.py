@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import contextvars
 import json
+import functools
 import logging
 import re
 import threading
@@ -268,6 +269,37 @@ _inspections: contextvars.ContextVar[dict[str, _Inspection] | None] = contextvar
 )
 
 
+_INSPECTED_MAX_ENTRIES = 512
+_INSPECTED_MAX_SQL_BYTES = 16384
+
+
+class _NotRemembered(Exception):
+    def __init__(self, inspection: _Inspection) -> None:
+        super().__init__()
+        self.inspection = inspection
+
+
+def _cacheable_text(sql: str) -> bool:
+    return len(sql) <= _INSPECTED_MAX_SQL_BYTES and len(sql.encode("utf-8", "surrogatepass")) <= _INSPECTED_MAX_SQL_BYTES
+
+
+def _inspect_uncached(sql: str) -> _Inspection:
+    try:
+        document = _serialize(sql)
+    except Exception as exc:
+        _warn_serialize_failure(exc)
+        raise _SerializeFailed from exc
+    return _Inspection(_parsed(sql, document), _base_table_names(document))
+
+
+@functools.lru_cache(maxsize=_INSPECTED_MAX_ENTRIES)
+def _inspect_remembered(sql: str) -> _Inspection:
+    inspection = _inspect_uncached(sql)
+    if not isinstance(inspection.parsed, ParsedSql):
+        raise _NotRemembered(inspection)
+    return inspection
+
+
 @contextmanager
 def inspection_scope() -> Iterator[None]:
     token = _inspections.set({})
@@ -281,12 +313,13 @@ def _inspect(sql: str) -> _Inspection:
     memo = _inspections.get()
     if memo is not None and sql in memo:
         return memo[sql]
-    try:
-        document = _serialize(sql)
-    except Exception as exc:
-        _warn_serialize_failure(exc)
-        raise _SerializeFailed from exc
-    inspection = _Inspection(_parsed(sql, document), _base_table_names(document))
+    if _cacheable_text(sql):
+        try:
+            inspection = _inspect_remembered(sql)
+        except _NotRemembered as refused:
+            inspection = refused.inspection
+    else:
+        inspection = _inspect_uncached(sql)
     if memo is not None:
         memo[sql] = inspection
     return inspection

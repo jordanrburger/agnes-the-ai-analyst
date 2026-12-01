@@ -141,14 +141,12 @@ def test_eligibility_walks_the_preconditions_and_fails_closed(monkeypatch):
     assert admin_gate.chat_admin_change_eligibility(chat, "POST") is None
 
 
-def test_the_three_switches_and_postgres_gate_the_writes(monkeypatch):
+def test_the_switches_and_postgres_gate_the_writes(monkeypatch):
     from app import switches
 
     import app.secrets_vault as vault
 
     flags = {
-        "chat_admin_writes": True,
-        "chat_admin_reads": True,
         "chat_broker_admin_reads": True,
         "data_apps_allow_same_origin": False,
     }
@@ -159,7 +157,7 @@ def test_the_three_switches_and_postgres_gate_the_writes(monkeypatch):
     monkeypatch.setattr("src.repositories.use_pg", lambda: False)
     assert admin_gate.chat_admin_writes_on() is False
     monkeypatch.setattr("src.repositories.use_pg", lambda: True)
-    for name in ("chat_admin_writes", "chat_admin_reads", "chat_broker_admin_reads"):
+    for name in ("chat_broker_admin_reads",):
         off = {**flags, name: False}
         monkeypatch.setattr(switches, "switch_value", lambda n, off=off: off[n])
         assert admin_gate.chat_admin_writes_on() is False

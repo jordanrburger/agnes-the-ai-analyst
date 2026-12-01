@@ -10,7 +10,7 @@ vi.mock('@tanstack/react-router', () => ({
   useBlocker: () => ({ status: 'idle' }),
   useRouteContext: () => ({
     bootstrap: {
-      instance: { brand_short: 'Agnes' },
+      instance: { brand: 'Agnes', brand_short: 'Agnes' },
       artifacts: {},
       switches: { artifact_agnes_panel: true },
     },

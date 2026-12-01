@@ -4,12 +4,11 @@ import { AppLink, Timestamp } from '../../patterns'
 import { formatNumber } from '../../patterns/numberFormat'
 import { SectionFailed } from '../../patterns/SectionEmpty'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
-import { LandingSection } from '../../patterns/LandingPage'
+import { LandingSection, LandingSkeletonRows } from '../../patterns/LandingPage'
 import { keepAcronyms } from '../../patterns/titleText'
 import type { AgentIndexRow } from '../agents-list/model'
 import type { AgentResult, Loaded } from './api'
 import { reportHeadline } from './model'
-import { LoadingRows } from './YourDay'
 import { lastShape, useRememberShape } from './lastShape'
 import { useWeekRunCount, useWeekShown } from './UpNext'
 
@@ -58,7 +57,7 @@ export function DoneForYou({
       {before}
       {results === undefined ? (
         remembered === 0 ? null : (
-          <LoadingRows count={Math.min(remembered ?? 2, 2)} />
+          <LandingSkeletonRows rows={Math.min(remembered ?? 2, 2)} />
         )
       ) : results === null ? (
         <SectionFailed title="Your agents’ recent work couldn’t be loaded" onRetry={onRetry} />

@@ -44,7 +44,7 @@ export function AgentChat({
     [host, reportUnsaved],
   )
   const apply = (to: string | null, pinned?: boolean) => {
-    if (to !== null && pinned !== undefined) host.onSession(to, pinned)
+    if (to !== null && pinned !== undefined) host.onSession(to, pinned, true)
     setChatId(to)
   }
   const switchTo = (to: string | null, pinned?: boolean) => {

@@ -306,6 +306,16 @@ dispatch on the configured [analytics backend](#analytics-data-plane-legacy-vs-d
 Convenience wrapper that calls `rebuild()` in full (partial rebuild is not possible because
 `analytics.duckdb` is written fresh from scratch each time). Used after Jira webhooks.
 
+A collection upload or reingest does not call it per file. The table file is written without a rebuild and
+stays `processing` with `awaiting_rebuild` in its detail; one rebuild of the collection then covers every file
+waiting on it and marks each `indexed` once its view answers (`src/ingest/collection_rebuild.py`). With a
+separate worker that rebuild is the `collections-rebuild` job, keyed per collection and queued 10 s ahead so a
+burst folds into one queued job; a request that lands while it runs queues one follow-up. In a single process it
+runs after the request's ingests, one at a time per collection. While the burst is ingesting or its rebuild is
+queued or running, a waiting file is not read as a crashed ingest however long it waits; once neither holds, the
+usual 15-minute rule lets a reingest or re-upload recover the file, and any later rebuild of the collection
+finishes it. A waiting file cannot be moved to another collection while its rebuild is live (409 `file_indexing`).
+
 On the `ducklake` backend the equivalent call is genuinely incremental instead —
 see below.
 
@@ -1964,7 +1974,15 @@ description: `agnes-config/views.json` read at the app's deployed version (`depl
 - Frame protocol of `/apps/view/{slug}` (`web/src/features/data-app-view/`): the app posts
   `agnes:ask` and `agnes:ready` to the page, the page posts `agnes:theme` and
   `agnes:command` (`{id, target, kind, parameters}`) to the app with the app's origin as target
-  origin. The app answers `agnes:command-result` (`{id, ok, message, result}`); the page accepts it
+  origin. When the app's pages are in a left-menu section, the page posts `agnes:menu
+  {shown}` so the app can hide its own sidebar; the app posts `agnes:location {tab, title,
+  period, company}` whenever it shows another page, and the page follows it (highlight, `?tab=`
+  replaced, header, Ask context), accepting it only from the framed window and origin. An app
+  whose `agnes:ready` carries `navigate: true` gets `agnes:navigate {tab, path}` when the person
+  picks another page in Agnes and should show it with `history.replaceState` (Agnes already
+  added the history entry) and answer with `agnes:location`; without an answer for that tab
+  within 1.5 seconds, or for an app that doesn't opt in, Agnes reloads the frame at the page's
+  path. The app answers `agnes:command-result` (`{id, ok, message, result}`); the page accepts it
   only from the framed window and origin, and reports a frame silent for 12 seconds as failed. A
   destructive target first shows an Allow / Decline bar; the app's own confirmation dialogs stay a
   human step.
@@ -2395,7 +2413,9 @@ below). The `ingest` lane (8 slots) runs no jobs: it drains the telemetry inbox
 queues behind the light lane (`app/worker/otlp_inbox_drain.py`). A process that lists lanes explicitly and omits `agent` never runs
 `agent_response` jobs. A process that runs `light` also spawns the implicit `workflow` lane, which runs only
 `workflow-run` jobs with `workflows.run_slots` slots (default 2, read on every poll); it is not an
-`AGNES_WORKER_LANES` token, the same way `interactive` comes with `extraction`. Mirrors `AGNES_ROLE`'s
+`AGNES_WORKER_LANES` token, the same way `interactive` comes with `extraction`. A process that runs `light` also
+spawns the implicit `person` lane (2 slots), which runs only `artifacts-filtered-run`, so a reader's filtered run
+never waits behind a long light-lane job such as `knowledge-packaging` or `artifacts-index`. Mirrors `AGNES_ROLE`'s
 env-var convention, including failing loudly on an unknown token.
 
 **Kinds registry** (`app/worker/kinds.py::register_all_kinds()`,
@@ -2650,7 +2670,7 @@ load-bearing.
 
 | Concern | Where | Contract |
 |---|---|---|
-| Convert to markdown | `src/ingest/convert.py`, `pdf_structure.py`, `scan_ocr.py` | bytes + filename → markdown; knows nothing about the source. Office formats of a Collections upload go through the same call (`src/ingest/text_extract.py`); an uploaded PDF is read there by Docling or pypdf, and one with no text layer reaches `scan_ocr.transcribe_upload_scan` from `src/ingest/runner.py` only with the `library_upload_scan_ocr` switch and `extraction.scan_ocr.enabled` on |
+| Convert to markdown | `src/ingest/convert.py`, `pdf_structure.py`, `scan_ocr.py` | bytes + filename → markdown; knows nothing about the source. Office formats of a Collections upload go through the same call (`src/ingest/text_extract.py`); an uploaded PDF is read there by Docling or pypdf, and one with no text layer reaches `scan_ocr.transcribe_upload_scan` from `src/ingest/runner.py` when scan OCR is on (`extraction.scan_ocr.enabled`, by default where a model credential exists) |
 | Document to text and vectors | `src/ingest/document.py` | `SourceDocument` (text or a file, plus its type) → `extract_document` → `ExtractResult`, and `embed_chunks` → one vector per chunk, in slices with a hook run before each; knows no source and no collection, so an adapter that has a document from anywhere (a Markdown or HTML page, an Office file) calls these and stores the result itself. `src/ingest/runner.py` calls the same pieces for a collection file |
 | Anonymize | `src/anonymization*.py` | markdown → redacted markdown, fail-closed; per-scope flag decided by the caller |
 | Ingest | `POST /api/collections/{id}/files` internals, `corpus_files` repos | collection + stable_id + markdown; source-neutral idempotence |

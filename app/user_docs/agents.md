@@ -85,9 +85,9 @@ start a plain chat with {{ brand }}.
 
 An open agent keeps its actions in its header. If it is yours, **Share…** sits next
 to **More actions**, which holds **Edit agent**, **Save as template…**,
-**Duplicate** and **Delete…**. The side panel's
-**About** tab shows what the agent does, its instructions, owner, schedules, what
-it works with and who it is shared with.
+**Duplicate** and **Delete…**. The side panel beside its chat shows what the
+agent does, its instructions, what it works with, its activity, its outputs and
+its schedules (see [The agent panel](#the-agent-panel)).
 
 **Duplicate** in an agent's **More actions** menu makes your own copy with the same
 role, instructions, tone and greeting, plus the data you can access. An agent set to
@@ -154,9 +154,9 @@ The configuration panel's sections:
 
 The builder's **Name** field takes up to 40 characters. Through the API or
 `agnes agent create` / `agnes agent update`, a name is one line of at most
-120 characters, without control characters, invisible formatting marks or
-invalid Unicode, and a description is at most 500 characters; a request that breaks either rule is
-refused and says which. A schedule's name follows the same rule for line
+120 characters with at least one visible character. Control characters, invisible
+formatting marks and invalid Unicode are refused. A description is at most
+500 characters. A schedule's name follows the same rule for line
 breaks, control characters and invalid Unicode. Accents and emoji remain valid
 in these names. Agent template names also reject invalid Unicode.
 The monthly token cap cannot be negative. A cap of 0 is a real cap: every run
@@ -376,24 +376,12 @@ Mark it as handled with the × beside it. In the panel's **Schedules** list a ru
 that waits for a tool approval reads **Needs you** with **Allow the tool** or
 **See why**.
 
-**Run details** on a card opens the run in the **Runs** tab of the agent's
-panel, with what happened and its full conversation. **Continue in chat**
-there opens that run's conversation in chat, so you can pick it up where it
-stopped and reach the files it saved under **Files**. With the Agents and
-Inbox workflow switched on, a run's report stays in the chat instead: a long
-one is folded until you choose **Show full report**, and the line at the top
-of the card (the schedule and the time) opens that run's row in the **Runs**
-tab, with how it went, how long it took and its transcript. Clicking a run in
-that list takes the chat to its report. The same tab lists the agent's
-schedules, each with **Run now** to test it once without moving its
-next run, and the agent's run history, which you can filter by schedule.
-
-Where your admin has switched on agent work in the main chat, the side panel
-of your own agent starts closed and has only **Files** and **About**: **Run
-details** on a card takes you to that run's report in the chat, and **Manage**
-next to the schedules in **About** opens the agent's schedule settings. Run
-history stays under **History** on the agent's schedules. An agent shared with
-you keeps its **Runs** tab, the list of your own runs of it.
+**Run details** on a card opens the run in the agent's panel, with what
+happened and its full conversation. **Continue in chat** there opens that
+run's conversation in chat, so you can pick it up where it stopped and reach
+the files it saved under **Outputs**. The panel's **Activity** card lists the
+agent's recent runs, and its **Schedule** card lists the schedules, each with
+**Run now** to test it once without moving its next run.
 
 A run that reaches its run budget stops there: the conversation says the
 run budget was reached, and the run is recorded as failed for that reason, so
@@ -447,7 +435,8 @@ An agent's tools from connected services (passthrough tools) depend on who is
 running it: your groups' grants, whether the connection signs in with your own
 account, and whether you have connected it. [Agents](/agents) shows a
 **Tools for you** section for each agent, and `agnes agent tools <agent>`
-prints the same list. Every tool is one of:
+prints the same list. Use `--json` to see tool and connection names
+shortened with an ellipsis in the table. Every tool is one of:
 
 - **available** — the agent can use it for you;
 - **limited** — it is offered but a call may be refused, for example because
@@ -675,16 +664,17 @@ or `--each-person <connection>`.
 ## The simple agents list
 
 Where your administrator has switched on the simple agents list, the list on
-[Agents](/agents) starts with Agnes, on her own above the others with a star
+[Agents](/agents) starts with {{ brand }}, on her own above the others with a star
 on her picture, because she is your default agent. Opening her shows your one lasting
 conversation with her in the middle of the page; it stays there and never
 shows among **Chats**. Below her are your other agents in one list, ordered by
-the newest message from you or another agent, or the newest finished run: an
-agent that just received work, such as a handoff, moves up under Agnes.
+the newest message from you or another agent, its opening message, or the
+newest finished run: an agent that just received work, such as a handoff, or
+that {{ brand }} just created for you, moves up under {{ brand }}.
 Changing an agent's settings doesn't move it. Each row shows the agent's
 picture, name and a one-line preview of its last message. A dot and a bold
-name mean it posted something you haven't read yet; opening the agent clears
-it. A separate mark shows when it needs you: a question, a failed run or one
+name mean it posted something you haven't read yet, including the greeting of
+an agent {{ brand }} created for you; opening the agent clears it. A separate mark shows when it needs you: a question, a failed run or one
 running too long. The **⋯** menu, or a right-click on the row, has **Mark as
 unread** (**Mark as read** while it is unread) and, on your own agents,
 **Rename** and **Delete**. **+** asks for a name, and Enter creates the agent
@@ -705,11 +695,10 @@ only your list: the agent stays shared with you, its link still works and you
 can still reach it in chat, Slack or the CLI; writing to it again does not
 bring it back, only **Add** does.
 
-## The compact agent panel
+## The agent panel
 
-Where your administrator has switched on the compact agent panel, the panel
-beside an agent's chat on [Agents](/agents) is narrower and made of small
-cards. A card shows only once it has something in it:
+The panel beside an agent's chat on [Agents](/agents) is a narrow column of
+small cards. A card shows only once it has something in it:
 
 - **About**: open from the start. **What I do** (one line on what it is
   for), its instructions and **Asks before**: which of its actions wait for
@@ -728,7 +717,9 @@ cards. A card shows only once it has something in it:
   panel; **Runs** takes you back.
 - **In progress**: work handed between this agent and your other agents that
   is still running or waiting for you.
-- **Outputs**: files from this conversation and from the agent's runs.
+- **Outputs**: files from this conversation and from the agent's runs. An
+  image from this conversation shows a small preview; click a file to open
+  it.
 - **Schedule**: when the agent runs on its own. For your own agent, each
   schedule's **⋯** menu has **Run now** (also for a paused schedule: it runs
   once and stays paused), **Pause** or **Resume** and **Delete…** (it asks
@@ -738,6 +729,22 @@ cards. A card shows only once it has something in it:
   the agent builder, which the default agent does not have.
 - **Spending**: for the person who funds it, the agent's Spending Mandate and
   how much of it the agent has spent this period.
+- **Place** and **Responsibilities**: where [People](/people) is on, who the
+  agent answers to, its backup and what it answers for. The agent's owner
+  changes them here.
+- **Admin tools**: for an admin, on their own agent. Turn it on and the agent
+  can read and change what needs admin rights, with your admin rights, in your
+  own conversations with it; some changes ask you on a card first. Nobody else
+  who talks to the agent gets them. Your default agent starts with admin tools
+  on, every other agent with them off. Only an agent with access to all your
+  data, connections, memory and plugins can have them; on a narrowed agent the
+  card says so. The change reaches an open conversation with your next
+  message, and an agent without admin tools tells you where to turn them on
+  when you ask it for an admin task.
+
+A run that is still going has **Stop** in its details, for the agent's owner
+when the instance allows stopping runs; it asks first and the run ends at its
+next safe point.
 
 Click a card's title to fold it; it stays folded the next time, and a folded
 card shows a short summary beside its title, such as when the agent runs. The
@@ -1271,8 +1278,13 @@ a warning; the entry is still kept.
 
 An agent can be limited to exactly the tools it needs and to fixed values for
 arguments like a destination channel. Report actions do not need a policy: they
-open an ordinary chat with the agent. Only the agent's owner or an admin sets
-this:
+open an ordinary chat with the agent. A saved policy limits the agent's connection
+tools to the listed ones everywhere (chats, schedules and report actions), not
+only in report actions, so any other connection tool it can reach today stops
+being available; built-in tools are not affected. The builder names the tools
+that read data you would lose before you save, and the command line lists them
+after saving.
+Only the agent's owner or an admin sets this:
 
 ```bash
 agnes agent action-policy <slug>                                   # show the policy

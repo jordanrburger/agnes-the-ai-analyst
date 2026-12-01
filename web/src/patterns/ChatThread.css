@@ -310,6 +310,14 @@
   min-height: 56px;
 }
 
+.chat-thread-header__leading {
+  display: flex;
+  flex: none;
+  align-items: center;
+  margin-inline-start: -10px;
+  margin-inline-end: -8px;
+}
+
 .chat-thread-header__who {
   display: flex;
   flex: 1;
@@ -757,7 +765,8 @@ a.chat-agent-chip:focus-visible {
   background: var(--ds-surface);
 }
 
-.chat-data__body {
+.chat-data__body,
+.chat-data__scroller {
   overflow-x: auto;
 }
 

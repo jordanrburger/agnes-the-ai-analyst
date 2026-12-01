@@ -26,6 +26,7 @@ INSTANCE_TABLES = (
     "instance_version",
     "instance_health",
     "instance_chat",
+    "instance_switches",
     "memory_impact",
     "memory_impact_nodes",
     "llm_routes",

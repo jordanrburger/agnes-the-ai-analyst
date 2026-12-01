@@ -66,12 +66,21 @@ variable "prod_instance" {
     still consumes. Run `scripts/capacity-guard.sh` around any apply that
     creates, replaces or resizes a VM (docs/DEPLOYMENT.md). Same field on
     `dev_instances`.
+
+    `computers_disk_gb` (default 0, none) creates a separate pd-balanced disk
+    for the Computers Incus pool `agnes` and attaches it as
+    `/dev/disk/by-id/google-agnes-computers`, without a VM replacement. The
+    module only attaches it: moving the pool onto it is an operator step
+    (docs/computers.md → Move the pool to a dedicated disk). The disk is
+    `prevent_destroy`, so a smaller size or 0 fails the plan; grow it only.
+    Same field on `dev_instances`.
   EOT
   type = object({
-    name         = string
-    machine_type = optional(string, "e2-small")
-    disk_size_gb = optional(number, 30)
-    data_disk_gb = optional(number, 50)
+    name              = string
+    machine_type      = optional(string, "e2-small")
+    disk_size_gb      = optional(number, 30)
+    data_disk_gb      = optional(number, 50)
+    computers_disk_gb = optional(number, 0)
     # GCE-side guard: while true, neither `terraform destroy` nor
     # `gcloud compute instances delete` can remove this VM until someone
     # clears the flag. Worth turning on for any instance carrying customer
@@ -459,13 +468,14 @@ variable "dev_instances" {
     lack `/opt/agnes-host/` and the startup `docker cp` fails-loud.
   EOT
   type = list(object({
-    name         = string
-    machine_type = optional(string, "e2-small")
-    disk_size_gb = optional(number, 30)
-    data_disk_gb = optional(number, 20)
-    image_tag    = optional(string, "dev")
-    tls_mode     = optional(string, "none")
-    domain       = optional(string, "")
+    name              = string
+    machine_type      = optional(string, "e2-small")
+    disk_size_gb      = optional(number, 30)
+    data_disk_gb      = optional(number, 20)
+    computers_disk_gb = optional(number, 0)
+    image_tag         = optional(string, "dev")
+    tls_mode          = optional(string, "none")
+    domain            = optional(string, "")
     # See prod_instance.deletion_protection. Declared here too because
     # Terraform silently drops attributes absent from the type — a dev entry
     # setting it against an object type that does not declare it would be

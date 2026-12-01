@@ -47,11 +47,12 @@ export function capacityLine(capacity: ComputerCapacity): string {
   return capacity.running >= capacity.max ? `${used} · new starts wait for an idle one` : used
 }
 
+export const OWNER_DISPLAY = ':99'
+
 export function screenSrc(row: Pick<Computer, 'id' | 'view_path'>, interactive: boolean): string {
   const url = new URL(row.view_path, 'http://placeholder.invalid')
   url.searchParams.set('embedded', '1')
-  if (interactive) url.searchParams.delete('view_only')
-  else url.searchParams.set('view_only', '1')
+  url.searchParams.set('view_only', interactive ? '0' : '1')
   if (!url.searchParams.has('path'))
     url.searchParams.set('path', `computers/${row.id}/view/websockify`)
   return `${url.pathname}${url.search}`

@@ -73,7 +73,12 @@ export function errorText(run: RunInfo | null): string {
   if (!run) return ''
   if (run.error) return run.error
   const disabledReason = run.scan_ocr?.disabled_reason
-  return disabledReason ? `OCR: paused — provider refused (${disabledReason})` : ''
+  if (!disabledReason) return ''
+  if (disabledReason === 'daily_spend_cap')
+    return 'OCR: paused — daily spend cap reached, use Retry empty after 00:00 UTC'
+  if (disabledReason === 'daily_spend_cap_unreadable')
+    return 'OCR: paused — daily spend cap cannot be checked'
+  return `OCR: paused — provider refused (${disabledReason})`
 }
 
 export function phaseText(run: RunInfo): string {

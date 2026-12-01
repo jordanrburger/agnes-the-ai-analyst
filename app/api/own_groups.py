@@ -12,6 +12,7 @@ from app.auth.super_admin import is_reserved_group_name
 from app.auth.token_scopes import OWN_GROUPS_SCOPE, USER_LOOKUP_SCOPE, job_audit_context, require_token_scope
 from src import owned_groups
 from src.audit_helpers import log_safe
+from src.plain_text import has_visible_character
 from src.repositories import user_lookup_repo
 from src.service_accounts import SERVICE_ACCOUNTS_V2_SWITCH
 
@@ -96,7 +97,7 @@ def create_own_group(payload: OwnGroupCreate, user: dict = Depends(manage_own_gr
     """Create an owned group this service account owns; 409 when a group of that name exists."""
     _guard_switch()
     name = payload.name.strip()
-    if not name:
+    if not has_visible_character(name):
         raise HTTPException(status_code=422, detail={"code": "group_name_blank", "message": "The group name is blank."})
     if is_reserved_group_name(name):
         raise HTTPException(

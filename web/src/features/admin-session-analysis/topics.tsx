@@ -6,6 +6,7 @@ import {
   IndexBody,
   Note,
   SidePanel,
+  LoadFailed,
   StateView,
   Timestamp,
   type Column,
@@ -134,7 +135,7 @@ export function TopicsBody({
   onOpen: (topic: Topic) => void
 }) {
   if (query.isPending) return <StateView state="loading" message="Loading topics…" />
-  if (query.isError) return <StateView state="failed" message="Could not load topics." />
+  if (query.isError) return <LoadFailed what="the topics" query={query} />
   const data = query.data
   if (!data.available) {
     return (
@@ -204,7 +205,7 @@ function TopicMembers({
     queryFn: () => client.topic(topicId),
   })
   if (query.isPending) return <StateView state="loading" message="Loading this topic…" />
-  if (query.isError) return <StateView state="failed" message="Could not load this topic." />
+  if (query.isError) return <LoadFailed what="this topic" query={query} />
   if (query.data.reason) return <Note tone="neutral">{query.data.reason}</Note>
   const rows = query.data.conversations
   return (

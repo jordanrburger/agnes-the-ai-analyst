@@ -1,5 +1,5 @@
 import { Button } from '@keboola/design'
-import { IndexBody, StateView } from '../../patterns'
+import { IndexBody, LoadFailed, StateView } from '../../patterns'
 import {
   ContentSystemCard,
   contentSystemKey,
@@ -21,7 +21,12 @@ export type SystemRow =
 
 export type SystemSelection = SystemRow | undefined
 
-type LoadState = 'loading' | 'failed' | 'ready'
+interface SystemsQuery {
+  isPending: boolean
+  isError: boolean
+  error: unknown
+  refetch: () => unknown
+}
 
 export function systemSel(item: SystemRow): string {
   return item.kind === 'design' ? designSystemSel(item.row) : contentSystemSel(item.row)
@@ -57,8 +62,8 @@ export function findSystem(
 export function SystemsList({
   design,
   content,
-  designState,
-  contentState,
+  designQuery,
+  contentQuery,
   searching,
   canAddStarters,
   selected,
@@ -68,8 +73,8 @@ export function SystemsList({
 }: {
   design: DesignSystemRow[]
   content: ContentSystemRow[]
-  designState: LoadState
-  contentState: LoadState
+  designQuery: SystemsQuery
+  contentQuery: SystemsQuery
   searching: boolean
   canAddStarters: boolean
   selected: SystemSelection
@@ -78,11 +83,20 @@ export function SystemsList({
   onClearSearch: () => void
 }) {
   useDesignSystemFonts(design.flatMap((row) => row.font_links ?? []))
-  if (designState === 'loading' && contentState === 'loading')
+  if (designQuery.isPending && contentQuery.isPending)
     return <StateView state="loading" message="Loading systems…" />
-  if (designState === 'failed' && contentState === 'failed')
-    return <StateView state="failed" message="The systems could not be loaded." />
-  const bothReady = designState === 'ready' && contentState === 'ready'
+  if (designQuery.isError && contentQuery.isError)
+    return (
+      <LoadFailed
+        what="the systems"
+        query={{
+          error: designQuery.error,
+          refetch: () => Promise.all([designQuery.refetch(), contentQuery.refetch()]),
+        }}
+      />
+    )
+  const designReady = !designQuery.isPending && !designQuery.isError
+  const bothReady = designReady && !contentQuery.isPending && !contentQuery.isError
   if (bothReady && searching && design.length === 0 && content.length === 0)
     return (
       <StateView
@@ -108,9 +122,9 @@ export function SystemsList({
   const selectedKey = selected ? systemSel(selected) : null
   return (
     <>
-      {designState === 'failed' ? (
-        <StateView state="failed" message="The design systems could not be loaded." />
-      ) : designState === 'ready' && !searching && design.length === 0 ? (
+      {designQuery.isError ? (
+        <LoadFailed what="the design systems" query={designQuery} />
+      ) : designReady && !searching && design.length === 0 ? (
         <StateView
           state="empty"
           message={
@@ -125,9 +139,7 @@ export function SystemsList({
           }
         />
       ) : null}
-      {contentState === 'failed' ? (
-        <StateView state="failed" message="The content systems could not be loaded." />
-      ) : null}
+      {contentQuery.isError ? <LoadFailed what="the content systems" query={contentQuery} /> : null}
       {groups.length > 0 ? (
         <IndexBody<SystemRow>
           view="cards"

@@ -649,6 +649,43 @@ def test_a_grant_revoked_between_two_pages_of_one_input_stops_the_fetch(env, ana
     assert upstream.await_count == 1
 
 
+def test_inside_one_viewer_refresh_a_login_removed_between_pages_stops_the_fetch_and_every_page_is_audited(
+    env, analytics_subs
+):
+    from unittest.mock import AsyncMock
+
+    from src.refresh_auth_cache import refresh_scope
+    from src.repositories import certified_queries_repo, per_user_secrets_repo, users_repo
+    from src.semantic import certified_query as binder
+    from src.semantic import certified_query_inputs as query_inputs
+    from src.semantic.certified_query import CertifiedQueryError
+
+    client, admin_token, _ = env
+    per_user_secrets_repo().upsert("src_crm", "analyst1", "analyst-token")
+    paged = _keyed_input(paging={"cursor_arg": "after", "next_cursor_path": "next"}, max_pages=3)
+    created = _owned(client, admin_token, owner="analyst@test.com", sql=KEYED_SQL, inputs=[paged])
+    query = certified_queries_repo().get(created["id"])
+    specs = binder.normalize_parameters(query["parameters"])
+    values = binder.bind(query["sql"], specs, REFERENCE, query_inputs.bound_names(query["inputs"], specs)).values
+    reader = users_repo().get_by_id("analyst1")
+    calls: list[int] = []
+
+    async def second_page_drops_the_login(*_args, **_kwargs):
+        calls.append(1)
+        if len(calls) == 2:
+            per_user_secrets_repo().delete("src_crm", "analyst1")
+        month = f"2026-0{len(calls)}"
+        page = {"series": {"total": {month: {"movements": {"Net New": {"accounts": 1}}}}}}
+        return _result({**page, "next": f"page-{len(calls) + 1}"})
+
+    upstream = AsyncMock(side_effect=second_page_drops_the_login)
+    with _upstream(call=upstream), refresh_scope(reader), pytest.raises(CertifiedQueryError) as refused:
+        query_inputs.fetch(query, specs, values, reader, query_inputs.RUN_ARTIFACT)
+    assert (refused.value.code, len(calls)) == (query_inputs.INPUT_NEEDS_CONNECTION, 2)
+    via = f"certified_query:{query['id']}"
+    assert len([p for p in _audit_params("mcp.passthrough_call") if p.get("via") == via]) == 2
+
+
 def test_a_check_never_calls_a_tool_for_a_definition_changed_by_a_new_owner(env, analytics_subs, monkeypatch):
     client, admin_token, analyst_token = env
     query = _owned(client, admin_token, sql=KEYED_SQL, inputs=[_keyed_input()])

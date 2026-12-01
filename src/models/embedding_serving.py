@@ -25,6 +25,15 @@ class CorpusChunkVector(Base):
     embedding: Mapped[list[float]] = mapped_column(PG_ARRAY(REAL), nullable=False)
 
 
+class CorpusChunkReuse(Base):
+    __tablename__ = "corpus_chunk_reuse"
+
+    file_id: Mapped[str] = mapped_column(String, ForeignKey("corpus_files.id", ondelete="CASCADE"), primary_key=True)
+    text_sha256: Mapped[str] = mapped_column(String, primary_key=True)
+    model: Mapped[str] = mapped_column(String, primary_key=True)
+    embedding: Mapped[list[float]] = mapped_column(PG_ARRAY(REAL), nullable=False)
+
+
 class KnowledgeRepositoryChunkVector(Base):
     __tablename__ = "knowledge_repository_chunk_vectors"
 

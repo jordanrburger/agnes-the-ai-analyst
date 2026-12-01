@@ -138,9 +138,10 @@ class ActivityFrame(_Stamped):
     """What the engine is doing before any answer text exists."""
 
     type: Literal["activity"]
-    kind: Literal["starting", "thinking", "compacting", "tool_input"]
+    kind: Literal["starting", "thinking", "compacting", "tool_input", "reaction"]
     tool: str | None = None
     tool_use_id: str | None = None
+    emoji: str | None = None
 
 
 class AttachmentProgressFrame(_Stamped):
@@ -230,11 +231,20 @@ class CantHelp(_Frame):
     reason: str
 
 
+class BrainSource(_Frame):
+    page_id: str
+    title: str
+    url: str | None = None
+    taught_by: str | None = None
+    changed_at: str | None = None
+
+
 class AnswerSources(_Frame):
     declared: bool
     claims: list[SourceClaim]
     card: AnswerCard | None = None
     cant_help: CantHelp | None = None
+    brain: list[BrainSource] | None = None
 
 
 class ConversationArtifact(_Frame):

@@ -16,6 +16,7 @@ import { PageSkeleton } from './PageSkeleton'
 import { useScrollToHash } from './scrollToHash'
 import { useTableEdgeCue } from './tableEdgeCue'
 import type { QueryLike } from './IndexPage'
+import { pageLoadFailed } from './LoadFailed'
 import {
   CapabilityGrid,
   DiagramFigure,
@@ -423,8 +424,7 @@ export function ProseView<T>({
 }: ProseViewProps<T>) {
   if (query.isPending) return <PageSkeleton kind="prose" nav={nav !== undefined} label={loading} />
   if (query.isError) {
-    const state = isNotFound(query.error) ? notFound : failed
-    if (state === undefined) return null
+    const state = isNotFound(query.error) ? notFound : (failed ?? pageLoadFailed(query))
     if (!title) return <>{state}</>
     return (
       <div className="prose-view">

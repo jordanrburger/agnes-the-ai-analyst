@@ -466,16 +466,16 @@ def test_a_foreign_reconnect_to_a_computer_conversation_is_refused_without_a_tak
     takeover.assert_not_awaited()
 
 
-def test_a_session_no_gateway_holds_is_paused_so_the_computer_is_not_busy(wired):
+def test_a_runner_no_gateway_holds_is_ended_so_the_computer_is_not_busy(wired):
     mgr, _docker, computer, _ = wired
 
     async def go():
         s, task = await _start(mgr)
-        mgr._computer_provider.running_session_ids = AsyncMock(return_value=[s.id, "chat_left_behind"])
-        mgr._computer_provider.stop_session = AsyncMock()
-        first = await mgr.pause_unowned_on_computer(COMPUTER, sightings=2)
-        second = await mgr.pause_unowned_on_computer(COMPUTER, sightings=2)
-        stopped = [call.args for call in mgr._computer_provider.stop_session.await_args_list]
+        mgr._computer_provider.held_session_ids = AsyncMock(return_value=[s.id, "chat_left_behind"])
+        mgr._computer_provider.end_session = AsyncMock()
+        first = await mgr.end_unowned_on_computer(COMPUTER, sightings=2)
+        second = await mgr.end_unowned_on_computer(COMPUTER, sightings=2)
+        stopped = [call.args for call in mgr._computer_provider.end_session.await_args_list]
         lease = routing.owner_state("chat_left_behind")
         await _stop(mgr, s, task, computer)
         return first, second, stopped, lease
@@ -485,3 +485,52 @@ def test_a_session_no_gateway_holds_is_paused_so_the_computer_is_not_busy(wired)
     assert second == ["chat_left_behind"]
     assert stopped == [("agnes-c-1", "chat_left_behind")]
     assert lease.resolved and lease.owner is None
+
+
+def test_deleting_an_agent_ends_its_runners_live_left_behind_and_on_another_gateway(wired):
+    from app.chat.manager import end_agent_runners
+
+    mgr, _docker, computer, _ = wired
+    forwarded = []
+
+    async def forward_kill(chat_id):
+        forwarded.append(chat_id)
+        return False
+
+    async def go():
+        live = await mgr.create_session(user_email="u@x", surface=Surface.WEB, agent_id="ag1")
+        task = asyncio.create_task(mgr.attach(live.id, FakeWS()))
+        await _wait_until(lambda: live.id in mgr._live and mgr._live[live.id].handle is not None)
+        left = mgr._repo.create_session(user_email="u@x", surface=Surface.WEB, agent_id="ag1")
+        mgr._repo.set_sandbox_ref(left.id, sandbox_id="computer:c1:left", runner_pid=7)
+        remote = mgr._repo.create_session(user_email="u@x", surface=Surface.WEB, agent_id="ag1")
+        mgr._repo.set_sandbox_ref(remote.id, sandbox_id="computer:c1:remote", runner_pid=9)
+        routing.claim_session(remote.id, "other-gateway", ttl_s=60)
+        other = mgr._repo.create_session(user_email="u@x", surface=Surface.WEB, agent_id="ag2")
+        mgr._repo.set_sandbox_ref(other.id, sandbox_id="computer:c1:other", runner_pid=8)
+        unconfirmed = await end_agent_runners("ag1", repo=mgr._repo, forward_kill=forward_kill, manager=mgr)
+        computer.emit_eof()
+        await task
+        return live, left, remote, other, unconfirmed
+
+    live, left, remote, other, unconfirmed = asyncio.run(go())
+    destroyed = [call.kwargs["sandbox_id"] for call in mgr._computer_provider.destroy.await_args_list]
+    assert live.id not in mgr._live
+    assert "computer:c1:left" in destroyed and mgr._repo.get_session(left.id).sandbox_id is None
+    assert forwarded == [remote.id] and "computer:c1:remote" not in destroyed
+    assert unconfirmed == [remote.id], "a teardown the owning gateway did not confirm stops the delete"
+    assert "computer:c1:other" not in destroyed
+
+
+def test_a_forwarded_kill_for_a_deleted_agent_skips_the_output_harvest(wired, monkeypatch):
+    from app.chat.manager import AGENT_DELETED_KILL_REASON
+
+    mgr, _docker, _computer, _ = wired
+    harvest = AsyncMock()
+    monkeypatch.setattr(mgr, "harvest_session_now", harvest)
+    monkeypatch.setattr(mgr, "kill", AsyncMock())
+
+    asyncio.run(mgr._remote_kill("chat_x", reason=AGENT_DELETED_KILL_REASON))
+    assert harvest.await_count == 0
+    asyncio.run(mgr._remote_kill("chat_x", reason="remote_kill"))
+    assert harvest.await_count == 1

@@ -55,6 +55,8 @@ from pathlib import Path
 from statistics import median
 from typing import Any
 
+from src.pdfium_lock import PDFIUM_LOCK
+
 __all__ = [
     "PAGE_SEPARATOR",
     "StructuredPage",
@@ -763,6 +765,7 @@ def reconstruct_page(page: Any, *, body_height: float | None = None) -> Structur
         return StructuredPage(markdown=_plain_text(page), stats=stats, degraded=True)
 
 
+@PDFIUM_LOCK
 def reconstruct_pdf(pdf_path: Path | str | bytes, max_pages: int | None = None) -> DocumentMarkdown:
     """Reconstruct a whole PDF as markdown, pages joined by ``---``.
 

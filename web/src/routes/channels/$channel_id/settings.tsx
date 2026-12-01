@@ -12,7 +12,7 @@ import {
 } from '../../../features/channels/api'
 import { channelErrorText } from '../../../features/channels/errors'
 import { MembersSection } from '../../../features/channels/MembersSection'
-import { Note, StateView, type PageHeaderStatus } from '../../../patterns'
+import { LoadFailed, Note, StateView, type PageHeaderStatus } from '../../../patterns'
 import {
   FormPage,
   type DangerAction,
@@ -252,7 +252,7 @@ function ChannelSettingsRoute() {
             message="This channel does not exist, or you are not a member of it."
           />
         ) : (
-          <StateView state="failed" message="Failed to load the channel. Reload to try again." />
+          <LoadFailed what="the channel" query={query} />
         )
       }
     />

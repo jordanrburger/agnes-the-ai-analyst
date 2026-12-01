@@ -12,7 +12,8 @@ import {
   type HistorySearch,
 } from '../../features/admin-issue-triage/history'
 import { triageSections } from '../../features/admin-issue-triage/sections'
-import { DetailPage, Note, StateView, parseDay } from '../../patterns'
+import { DetailPage, LoadFailed, Note, parseDay, StateView } from '../../patterns'
+import { brandNames } from '../../brand'
 
 function day(raw: unknown): string | undefined {
   return typeof raw === 'string' && parseDay(raw) ? raw : undefined
@@ -56,7 +57,7 @@ function AdminIssueTriageRoute() {
     <DetailPage<TriageHealth>
       query={query}
       header={() => ({
-        eyebrow: `${bootstrap.instance.brand || 'Agnes'} Content`,
+        eyebrow: `${brandNames(bootstrap.instance).full} Content`,
         title: 'Issue triage',
         subtitle:
           'Who holds the open reports and for how long, how often triage was unsure or failed, what still waits for it, and which reports went to whom over a period.',
@@ -92,7 +93,7 @@ function AdminIssueTriageRoute() {
       ]}
       wide
       loading="Loading issue triage…"
-      failed={<StateView state="failed" message="Failed to load issue triage." />}
+      failed={<LoadFailed what="issue triage" query={query} />}
       notFound={<StateView state="not_found" message="Issue triage is not available." />}
     />
   )

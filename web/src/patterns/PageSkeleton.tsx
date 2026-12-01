@@ -304,6 +304,41 @@ export function SkeletonCards({ label }: { label: ReactNode }) {
   )
 }
 
+export type SkeletonTextWidth = 20 | 30 | 40 | 50 | 60 | 70 | 80 | 90 | 100
+
+export function SkeletonText({
+  width,
+  size = 'line',
+}: {
+  width: SkeletonTextWidth
+  size?: 'line' | 'title'
+}) {
+  return (
+    <span className="skeleton-text" data-width={width} aria-hidden="true">
+      <Skeleton height={size === 'title' ? 'xs' : 'xxs'} className="skeleton-text__fill" />
+    </span>
+  )
+}
+
+export function SkeletonShape({
+  size,
+  round = false,
+}: {
+  size: 'avatar' | 'icon' | 'button' | 'hero' | 'chip'
+  round?: boolean
+}) {
+  return (
+    <span
+      className="skeleton-shape"
+      data-size={size}
+      data-round={round ? '' : undefined}
+      aria-hidden="true"
+    >
+      <Skeleton height="2xl" className="skeleton-shape__fill" />
+    </span>
+  )
+}
+
 export function SkeletonBlock({ label, lines = 3 }: { label: ReactNode; lines?: number }) {
   return (
     <div className="state-skeleton" data-state-kind="loading" role="status">

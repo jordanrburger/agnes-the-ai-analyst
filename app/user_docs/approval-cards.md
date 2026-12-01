@@ -3,7 +3,6 @@ title: Approval cards
 summary: When an agent asks for your OK, the card says in one plain sentence what will happen.
 section: Getting started
 order: 31
-requires: plain_approval_cards
 ---
 
 When an action needs your OK, the agent shows an approval card in the chat. Not every action
@@ -20,14 +19,16 @@ it read-only and turned on **Read-only connected tools run without asking**. Tha
 nobody is watching, such as a scheduled run. A call that would share with everyone or publicly
 still asks.
 
-Every tool gets a sentence, including tools from services your organization connected. A tool
-without its own wording is described by what it does and to what, for example "Run the job
-“Nightly load” in Keboola", with its other main details in a note below. For a command, the
+Every tool gets a sentence, including tools from services your organization connected. Each of
+the agent's own tools has a sentence written for it, such as "Read your conversation with “Sales
+bot”": an agent is named by its name when you can use it, and an internal id is never shown in
+the sentence. A tool from a connected service is described by what it does and to what, for
+example "Run the job “Nightly load” in Keboola", with its other main details in a note below. For a command, the
 card shows the agent's description of it; without one, a plain summary of a simple command, or
 "Run a shell script in your workspace" for anything more complex. Long values are cut short on
 the card, and arguments named like passwords, tokens or keys are not quoted.
 
-The exact command or call the agent wants to make is folded under **Details** on the card. Credential headers are
+The exact command or call the agent wants to make is folded under **Details** on the card. A long or multi-line text in a call, such as a report body, shows under **Show details** as readable formatted text with its own label, and **Show the exact call** beside it shows the call exactly as sent. Credential headers are
 hidden there; other values are shown as the agent sent them, and a very long call is shortened.
 A command is shown on the card itself, without opening anything, when it deletes something, when
 it holds more than one command, or when the card's title is the agent's own description of it:
@@ -47,4 +48,4 @@ steps.
 
 ## When your chat wants to change something as an admin
 
-If you are an admin and your instance lets your chat make admin changes, a change that needs your OK shows a different card. It says what will happen, the category, and why it asks, and it has two buttons: **Run it** and **Don't run**. A card for an admin change expires after five minutes. Details are in [Admin guide: people, groups and access](/documentation/admin-access#what-your-chat-may-do-with-your-admin-rights).
+If you are an admin and your conversation has admin tools on, its admin tools that only read (lists, the access picture, settings) run without a card. If your instance lets your chat make admin changes, a change that needs your OK shows a different card. It says what will happen, the category, and why it asks, and it has two buttons: **Run it** and **Don't run**. A card for an admin change expires after five minutes. Details are in [Admin guide: people, groups and access](/documentation/admin-access#what-your-chat-may-do-with-your-admin-rights).

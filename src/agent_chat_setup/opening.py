@@ -90,9 +90,8 @@ def ready_greeting(agent: dict[str, Any]) -> str:
 
 
 def seed_opening(agent: dict[str, Any], conversation_id: str) -> None:
-    from app.chat.types import DuplicateClientMessage
     from src.agent_chat_setup.switch import opens_ready
-    from src.repositories import chat_message_repo
+    from src.repositories import agent_conversation_repo
 
     greeting = str(agent.get("greeting") or "").strip()
     if opens_ready():
@@ -111,15 +110,7 @@ def seed_opening(agent: dict[str, Any], conversation_id: str) -> None:
         client_msg_id = f"agent-greeting-{agent['id']}"
     if not text:
         return
-    try:
-        chat_message_repo().append_message(
-            session_id=conversation_id,
-            role="assistant",
-            content=text,
-            client_msg_id=client_msg_id,
-        )
-    except DuplicateClientMessage:
-        return
+    agent_conversation_repo().append_opening(session_id=conversation_id, content=text, client_msg_id=client_msg_id)
 
 
 SETUP_WITHDRAWN = (

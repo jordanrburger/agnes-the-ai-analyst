@@ -17,6 +17,7 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Context, Decimal
 from typing import Any, Awaitable, Callable, Iterable
 
+from src import mcp_call_timings, refresh_auth_cache
 from src.artifacts import run_dispatch
 from src.artifacts.queries import (
     MAX_DECIMAL_PRECISION,
@@ -259,6 +260,14 @@ def _walk_key(fetch: dict[str, Any], run_date: date, limits: FetchLimits) -> str
         return _canonical(_semantics(fetch, run_date, limits))
     except (FetchSpecError, TypeError, ValueError):
         return None
+
+
+def walk_keys(
+    fetches: Iterable[dict[str, Any]], run_date: date, limits: dict[str, Any] | FetchLimits | None = None
+) -> tuple[frozenset[str], bool]:
+    bounds = limits if isinstance(limits, FetchLimits) else fetch_limits(limits)
+    keys = [_walk_key(fetch, run_date, bounds) if isinstance(fetch, dict) else None for fetch in fetches]
+    return frozenset(key for key in keys if key is not None), bool(keys) and None not in keys
 
 
 def _set_digest(pairs: Iterable[tuple[str, str | None]]) -> str:
@@ -591,14 +600,14 @@ def passthrough_tool(source: dict[str, Any] | None, tool_name: str) -> dict[str,
 
     if source is None:
         return None
-    rows = tool_registry_repo().list_named(source["id"], tool_name)
+    rows = refresh_auth_cache.tools_named(tool_registry_repo(), source["id"], tool_name)
     return next((tool for tool in rows if tool.get("mode") == PASSTHROUGH), None)
 
 
 def resolve_tool_id(source_slug: str, tool_name: str) -> str | None:
     from src.repositories import mcp_sources_repo
 
-    tool = passthrough_tool(mcp_sources_repo().get_by_name(source_slug), tool_name)
+    tool = passthrough_tool(refresh_auth_cache.mcp_source_by_name(mcp_sources_repo(), source_slug), tool_name)
     return tool["tool_id"] if tool is not None else None
 
 
@@ -720,7 +729,9 @@ class _RunState:
 
 async def _sync(state: _RunState, fn: Callable[..., Any], *args: Any) -> Any:
     context = contextvars.copy_context()
-    return await asyncio.wrap_future(state.pool.submit(functools.partial(context.run, fn, *args)))
+    return await asyncio.wrap_future(
+        state.pool.submit(functools.partial(context.run, mcp_call_timings.offloaded(fn), *args))
+    )
 
 
 def _remaining_ms(state: _RunState) -> int:
@@ -763,6 +774,25 @@ def _default_context(principal: Any, attribution: Any) -> Any:
 def _check_deadline(state: _RunState) -> None:
     if state.expired():
         raise _Failure(DEADLINE, "deadline", "the run reached its time limit")
+
+
+class _WhileProceeding:
+    def __init__(self, admit: AdmitFn, proceed: Callable[[], bool]) -> None:
+        self.admit = admit
+        self.proceed = proceed
+
+    def __call__(self, fetch: dict[str, Any]) -> None:
+        if not self.proceed():
+            raise _refresh_stopped()
+        self.admit(fetch)
+
+
+def _refresh_stopped() -> AdmissionRefused:
+    return AdmissionRefused(UNAVAILABLE, "refresh_stopped", "this refresh stopped, so no further call was made")
+
+
+def while_proceeding(admit: AdmitFn, proceed: Callable[[], bool] | None) -> AdmitFn:
+    return admit if proceed is None else _WhileProceeding(admit, proceed)
 
 
 def _admission_failure(exc: BaseException) -> _Failure:
@@ -812,7 +842,9 @@ async def _page(
 
     slots = state.page_slots or asyncio.Semaphore(1)
     while True:
+        slot_wait_started = time.monotonic()
         async with slots:
+            slot_waited = time.monotonic() - slot_wait_started
             _check_deadline(state)
             page_cap = min(
                 state.limits.max_fetch_bytes,
@@ -821,6 +853,9 @@ async def _page(
             )
             page_ctx = replace(ctx, max_response_bytes=page_cap, executor=state.pool, sessions=state.sessions)
             await run_dispatch.admit_page(tool_id, arguments, page_ctx)
+            if isinstance(admit, _WhileProceeding) and not await _sync(state, admit.proceed):
+                raise _admission_failure(_refresh_stopped())
+            mcp_call_timings.carry("page_slot_ms", slot_waited)
             with run_dispatch.unshared() if "cursor_arg" in (spec.paging or {}) else contextlib.nullcontext():
                 outcome = await call(tool_id, arguments, page_ctx, before_dispatch=reserve)
         _check_deadline(state)
@@ -1191,6 +1226,7 @@ async def run_fetches(
     if len(names) != len(fetches) or len(set(names)) != len(names):
         raise FetchSpecError("fetch_names_invalid", "every fetch needs its own non-empty name")
     bounds = limits if isinstance(limits, FetchLimits) else fetch_limits(limits)
+    run_started = time.monotonic()
     pool = _RunPool(bounds.concurrency, worker_slots or _GLOBAL_SLOTS, slot_wait_s)
     state = _RunState(
         limits=bounds,
@@ -1235,10 +1271,20 @@ async def run_fetches(
             if unfinished:
                 await asyncio.gather(*unfinished, return_exceptions=True)
         finally:
+            closing = time.monotonic()
             try:
                 await state.sessions.aclose()
             finally:
                 pool.shutdown(wait=False, cancel_futures=True)
+                closed = time.monotonic()
+                logger.info(
+                    "mcp run sessions closed",
+                    extra={
+                        "sessions_opened": int(getattr(state.sessions, "opened", 0) or 0),
+                        "close_ms": int((closed - closing) * 1000),
+                        "run_ms": int((closed - run_started) * 1000),
+                    },
+                )
     results: dict[str, FetchResult] = {}
     for fetch, name, task in zip(fetches, names, tasks):
         if task.cancelled():

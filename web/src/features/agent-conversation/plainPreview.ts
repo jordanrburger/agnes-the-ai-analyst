@@ -1,15 +1,37 @@
-const BLOCK_MARKER = /^\s{0,3}(?:#{1,6}|>|[-*+]|\d+[.)])\s+/gm
-const IMAGE = /!\[([^\]]*)\]\([^)]*\)/g
-const LINK = /\[([^\]]*)\]\([^)]*\)/g
-const FENCED_EMPHASIS = /(^|[\s(])(__|[*_])(?=\S)(.+?)\2(?=$|[\s).,;:!?])/g
-const PAIRED_MARKS = /\*\*|~~|`/g
+import { Lexer, type Token } from 'marked'
+
+const BLOCKS: ReadonlySet<string> = new Set([
+  'paragraph',
+  'heading',
+  'blockquote',
+  'list_item',
+  'code',
+  'space',
+  'hr',
+  'br',
+])
+
+function textOf(tokens: readonly Token[]): string {
+  return tokens
+    .map((token) => {
+      const inner =
+        token.type === 'list'
+          ? (token.items as Token[]).map((item) => textOf([item])).join(' ')
+          : token.type === 'checkbox'
+            ? token.checked
+              ? '[x] '
+              : '[ ] '
+            : token.type === 'html'
+              ? token.raw
+              : 'tokens' in token && token.tokens
+                ? textOf(token.tokens)
+                : 'text' in token && typeof token.text === 'string'
+                  ? token.text
+                  : ''
+      return BLOCKS.has(token.type) ? ` ${inner} ` : inner
+    })
+    .join('')
+}
 
 export const plainPreview = (markdown: string): string =>
-  markdown
-    .replace(IMAGE, '$1')
-    .replace(LINK, '$1')
-    .replace(BLOCK_MARKER, '')
-    .replace(PAIRED_MARKS, '')
-    .replace(FENCED_EMPHASIS, '$1$3')
-    .replace(/\s+/g, ' ')
-    .trim()
+  textOf(new Lexer().lex(markdown)).replace(/\s+/g, ' ').trim()

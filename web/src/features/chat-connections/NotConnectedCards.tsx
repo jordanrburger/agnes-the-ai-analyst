@@ -6,6 +6,7 @@ import type { ToolPart } from '../chat/model'
 import { notConnectedTarget, type ConnectTarget } from '../chat/toolText'
 import { connectionCardKey, type ChatConnectionsClient } from './api'
 import { ConnectionOfferCard } from './ConnectionOfferCard'
+import { markSignInStarted } from './signInReturn'
 
 const signInHref = (sourceId: string, sessionId: string) =>
   `/api/mcp/sources/${encodeURIComponent(sourceId)}/oauth/authorize?origin=chat&session=${encodeURIComponent(sessionId)}`
@@ -25,9 +26,10 @@ const Fallback = ({ target, sessionId }: { target: ConnectTarget; sessionId?: st
         <Button
           variant="primary"
           size="small"
-          onClick={() =>
+          onClick={() => {
+            markSignInStarted(sessionId, target.sourceId)
             window.location.assign(sessionId ? signInHref(target.sourceId, sessionId) : target.href)
-          }
+          }}
         >
           Connect
         </Button>

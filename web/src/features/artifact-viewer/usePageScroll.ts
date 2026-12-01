@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useNarrow } from '../../patterns/useNarrow'
 import { frameMessage, postToFrame } from './bridge'
+import { wakePageScroll } from './pageWake'
 import {
   PAGE_SCROLL_QUERY,
   fitFrom,
@@ -24,7 +25,7 @@ export interface PageScroll {
   active: boolean
   height: number | null
   track: (inner: FrameRef) => FrameRef
-  restore: (y: number, target: HTMLIFrameElement | null) => void
+  restore: (y: number, target: HTMLIFrameElement | null, settle?: boolean) => void
   forgetResume: () => void
 }
 
@@ -76,7 +77,7 @@ export function usePageScroll({
   onOffsetRef.current = onOffset
   const lastY = useRef(0)
   const resume = useRef<number | null>(null)
-  const resumeAt = useRef<{ y: number; held: boolean } | null>(null)
+  const resumeAt = useRef<{ y: number; held: boolean; at: number } | null>(null)
   const resumedAt = useRef(0)
   const holdingRef = useRef(holding)
   holdingRef.current = holding
@@ -177,10 +178,11 @@ export function usePageScroll({
     const resumed = resume.current
     resume.current = null
     const y = resumed ?? (start > 0 ? start : (fresh ?? 0))
-    resumeAt.current = y > 0 ? { y, held: resumed !== null } : null
+    resumeAt.current = y > 0 ? { y, held: resumed !== null, at: Date.now() } : null
     const view = viewportOf(frame)
     const top = scrollTarget(view, { top: y, bottom: y, block: 'start', smooth: false }) ?? 0
     window.scrollTo({ top: y > 0 ? top : 0, behavior: 'instant' })
+    wakePageScroll()
     let pendingFrame = 0
     const tell = () => {
       pendingFrame = 0
@@ -204,9 +206,17 @@ export function usePageScroll({
   }, [active, frame])
 
   const height = active && report ? report.height : null
+  useEffect(() => {
+    if (height !== null) wakePageScroll()
+  }, [height])
   useLayoutEffect(() => {
     const waiting = resumeAt.current
-    if (waiting === null || height === null || !frame || height < waiting.y) return
+    if (waiting === null || height === null || !frame) return
+    if (!waiting.held && Date.now() - waiting.at > RESTORE_WINDOW_MS) {
+      resumeAt.current = null
+      return
+    }
+    if (height < waiting.y) return
     resumeAt.current = null
     const target = waiting.y
     let tries = RESUME_TRIES
@@ -233,17 +243,18 @@ export function usePageScroll({
   }, [height, frame])
 
   const restore = useCallback(
-    (y: number, target: HTMLIFrameElement | null) => {
+    (y: number, target: HTMLIFrameElement | null, settle = false) => {
+      const message = settle ? { type: 'pub-scroll-to', y, settle } : { type: 'pub-scroll-to', y }
       if (target !== frame) {
-        postToFrame(target, { type: 'pub-scroll-to', y })
+        postToFrame(target, message)
         return
       }
       if (activeRef.current) {
-        postToFrame(frame, { type: 'pub-scroll-to', y })
+        postToFrame(frame, message)
         return
       }
       if (touchRef.current && reportRef.current === null) pending.current = { y, at: Date.now() }
-      postToFrame(frame, { type: 'pub-scroll-to', y })
+      postToFrame(frame, message)
     },
     [frame],
   )

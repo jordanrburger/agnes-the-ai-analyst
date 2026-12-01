@@ -65,6 +65,15 @@ function Source({ item, now, onOpen }: { item: RunCardItem; now: number; onOpen:
   )
 }
 
+function SplitMeta({ word, children }: { word: ReactNode; children: ReactNode }) {
+  return (
+    <p className="run-card__meta run-card__meta--split">
+      <span>{word}</span>
+      <span className="run-card__meta-from">{children}</span>
+    </p>
+  )
+}
+
 function Runs({
   items,
   now,
@@ -190,10 +199,9 @@ function Question({ card, on, api }: { card: RunCardData; on: RunCardHandlers; a
   return (
     <Note tone="warn" actions={questionActions(item, on, card.live, oneClick)}>
       <div className="run-card__note">
-        <p className="run-card__meta">
-          {`${STATUS_WORDS['needs-you']} · `}
+        <SplitMeta word={STATUS_WORDS['needs-you']}>
           <Source item={item} now={card.now} onOpen={() => on.onDetails(item.run_id)} />
-        </p>
+        </SplitMeta>
         <h3 className="run-card__title">
           {plainPreview(item.headline || item.schedule_name || 'A run needs you')}
         </h3>
@@ -213,8 +221,8 @@ function failedActions(card: RunCardData, on: RunCardHandlers, oneClick: CardFix
     actions.push({ label: fix.label, href: fix.href, target: '_top' })
   if (last.schedule_id && last.schedule_name && card.live && !fix && !card.busy)
     actions.push({ label: 'Run again', onClick: () => on.onRunAgain(last) })
-  if (card.items.length > 1)
-    actions.push({ label: card.expanded ? 'Hide the runs' : 'Show the runs', onClick: on.onToggle })
+  const toggle = { label: card.expanded ? 'Hide the runs' : 'Show the runs', onClick: on.onToggle }
+  if (card.items.length > 1) actions.push(toggle)
   return actions
 }
 
@@ -232,10 +240,9 @@ function Failed({ card, on, api }: { card: RunCardData; on: RunCardHandlers; api
         {multiple ? (
           <Meta word={failedWord(card.items, card.now)} rest={name} />
         ) : (
-          <p className="run-card__meta">
-            {`${STATUS_WORDS.failed} · `}
+          <SplitMeta word={STATUS_WORDS.failed}>
             <Source item={last} now={card.now} onOpen={() => on.onDetails(last.run_id)} />
-          </p>
+          </SplitMeta>
         )}
         <h3 className="run-card__title">{reason || `${name} did not finish`}</h3>
         {fix && !fix.href ? <p className="run-card__text">{`To fix: ${fix.label}`}</p> : null}
@@ -246,6 +253,28 @@ function Failed({ card, on, api }: { card: RunCardData; on: RunCardHandlers; api
         ) : null}
       </div>
     </Note>
+  )
+}
+
+function LineToggle({
+  expanded,
+  onToggle,
+  children,
+}: {
+  expanded: boolean
+  onToggle: () => void
+  children: ReactNode
+}) {
+  return (
+    <ButtonInline
+      variant="link-reverse"
+      color="muted"
+      className="run-card__toggle"
+      aria-expanded={expanded}
+      onClick={onToggle}
+    >
+      <span>{children}</span>
+    </ButtonInline>
   )
 }
 
@@ -283,16 +312,10 @@ function Waiting({ card, on }: { card: RunCardData; on: RunCardHandlers }) {
   const name = item.schedule_name ? ` · ${item.schedule_name}` : ''
   return (
     <Line kind="waiting">
-      <Button
-        variant="invisible"
-        size="small"
-        className="run-card__toggle"
-        aria-expanded={card.expanded}
-        onClick={on.onToggle}
-      >
+      <LineToggle expanded={card.expanded} onToggle={on.onToggle}>
         <StatusMark tone="waiting" bare />
         {` ${STATUS_WORDS.waiting}${name} · ${whenText(item, card.now)}`}
-      </Button>
+      </LineToggle>
       {card.expanded ? (
         <Runs items={card.items} now={card.now} withSchedule onDetails={on.onDetails} />
       ) : null}
@@ -369,18 +392,45 @@ function Live({ card, on }: { card: RunCardData; on: RunCardHandlers }) {
 function Quiet({ card, on }: { card: RunCardData; on: RunCardHandlers }) {
   return (
     <Line kind="quiet">
-      <Button
-        variant="invisible"
-        size="small"
-        className="run-card__toggle"
-        aria-expanded={card.expanded}
-        onClick={on.onToggle}
-      >
+      <LineToggle expanded={card.expanded} onToggle={on.onToggle}>
         {quietText(card.items, card.now)}
-      </Button>
+      </LineToggle>
       {card.expanded ? (
         <Runs items={card.items} now={card.now} withSchedule onDetails={on.onDetails} />
       ) : null}
+    </Line>
+  )
+}
+
+function Covered({ card, on }: { card: RunCardData; on: RunCardHandlers }) {
+  const last = card.items[card.items.length - 1]!
+  const tone = card.type === 'question' ? 'needs-you' : card.type === 'live' ? 'stuck' : 'failed'
+  const fix = card.type === 'failed' ? last.error?.fix : undefined
+  if (card.type === 'failed' && card.items.length > 1)
+    return (
+      <Line kind="covered">
+        <LineToggle expanded={card.expanded} onToggle={on.onToggle}>
+          <StatusMark tone="failed" bare />
+          {` ${failedWord(card.items, card.now)} · ${last.schedule_name || 'Scheduled run'}`}
+        </LineToggle>
+        {fix && !fix.href ? <p className="run-card__text">{`To fix: ${fix.label}`}</p> : null}
+        {card.expanded ? (
+          <Runs items={card.items} now={card.now} withSchedule={false} onDetails={on.onDetails} />
+        ) : null}
+      </Line>
+    )
+  return (
+    <Line kind="covered">
+      <SplitMeta
+        word={
+          <>
+            <StatusMark tone={tone} bare /> {STATUS_WORDS[tone]}
+          </>
+        }
+      >
+        <Source item={last} now={card.now} onOpen={() => on.onDetails(last.run_id)} />
+      </SplitMeta>
+      {fix && !fix.href ? <p className="run-card__text">{`To fix: ${fix.label}`}</p> : null}
     </Line>
   )
 }
@@ -397,6 +447,14 @@ function RunCardBody({
   reveal?: boolean
 }) {
   if (card.items.length === 0) return null
+  if (
+    card.covered &&
+    (card.items.length > 1 || !card.expanded) &&
+    (card.type === 'question' ||
+      card.type === 'failed' ||
+      (card.type === 'live' && liveStuck(card.items[0]!, card.now)))
+  )
+    return <Covered card={card} on={on} />
   switch (card.type) {
     case 'findings':
       return <Findings card={card} on={on} reveal={reveal} />

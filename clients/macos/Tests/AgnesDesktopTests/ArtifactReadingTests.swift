@@ -157,4 +157,87 @@ final class ArtifactReadingTests: XCTestCase {
         first, ReaderCommentsTarget(account: other, artifactID: "a", pageID: nil, version: 1)))
     XCTAssertFalse(ReaderCommentsModel.sameDocument(first, nil))
   }
+
+  func testAPassageThreadKeepsItsWholeAnchor() throws {
+    let raw: JSONValue = .object([
+      "id": .string("t"), "kind": .string("passage"),
+      "selector": .object(["exact": .string("Costs fall"), "prefix": .string("In spring "), "suffix": .string(".")]),
+    ])
+    let thread = try XCTUnwrap(RemoteCommentThread.decode(raw))
+    XCTAssertEqual(thread.anchor, PassageAnchor(exact: "Costs fall", prefix: "In spring ", suffix: "."))
+    XCTAssertNil(try XCTUnwrap(RemoteCommentThread.decode(.object(["id": .string("d")]))).anchor)
+  }
+
+  func testAPassageCommentFitsOnlyTheDocumentAndPageItWasSelectedIn() throws {
+    let account = AgnesAccount(
+      profile: "default", origin: try InstanceOrigin.parse("https://agnes.example.com").get(), email: nil)
+    let selected = ReaderCommentsTarget(account: account, artifactID: "a", pageID: "p", version: 3)
+    let passage = ReaderPassageComment(anchor: PassageAnchor(exact: "Costs fall"), target: selected)
+    XCTAssertTrue(passage.fits(selected))
+    XCTAssertTrue(passage.fits(ReaderCommentsTarget(account: account, artifactID: "a", pageID: "p", version: 4)))
+    XCTAssertFalse(passage.fits(ReaderCommentsTarget(account: account, artifactID: "a", pageID: "p", version: nil)))
+    XCTAssertFalse(passage.fits(ReaderCommentsTarget(account: account, artifactID: "a", pageID: nil, version: 3)))
+    XCTAssertFalse(passage.fits(ReaderCommentsTarget(account: account, artifactID: "b", pageID: "p", version: 3)))
+    XCTAssertFalse(passage.fits(nil))
+  }
+
+  private final class CommentServer: URLProtocol {
+    nonisolated(unsafe) static var posted: [JSONValue] = []
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+      if request.httpMethod == "POST", let body = request.httpBody ?? Self.drain(request.httpBodyStream),
+        let value = try? JSONDecoder().decode(JSONValue.self, from: body)
+      {
+        Self.posted.append(value)
+      }
+      let head = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+      client?.urlProtocol(self, didReceive: head, cacheStoragePolicy: .notAllowed)
+      client?.urlProtocol(self, didLoad: Data("{}".utf8))
+      client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
+
+    private static func drain(_ stream: InputStream?) -> Data? {
+      guard let stream else { return nil }
+      stream.open()
+      defer { stream.close() }
+      var data = Data()
+      var buffer = [UInt8](repeating: 0, count: 4096)
+      while case let count = stream.read(&buffer, maxLength: buffer.count), count > 0 {
+        data.append(buffer, count: count)
+      }
+      return data
+    }
+  }
+
+  @MainActor
+  func testAPassageDraftStaysOnItsPassageAndVersionWhenANewerVersionOpens() async throws {
+    let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: base) }
+    try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+    try Data(#"{"access_token": "t1", "server": "https://agnes.example.com"}"#.utf8)
+      .write(to: base.appendingPathComponent("token.json"))
+    let account = AgnesAccount(
+      profile: "default", origin: try InstanceOrigin.parse("https://agnes.example.com").get(), email: nil)
+    let configuration = URLSessionConfiguration.ephemeral
+    configuration.protocolClasses = [CommentServer.self]
+    let client = AgnesRESTClient(
+      account: account, tokens: AgnesProfileTokenReader(configBase: base),
+      session: URLSession(configuration: configuration))
+    CommentServer.posted = []
+    let comments = ReaderCommentsModel()
+    comments.clientProvider = { client }
+    let anchor = PassageAnchor(exact: "Costs fall", prefix: "In spring ", suffix: ".")
+    await comments.show(artifactID: "a", pageID: "p", version: 3)
+    comments.startPassage(anchor, artifactID: "a", pageID: "p", version: 3)
+    comments.draft = "Why?"
+    await comments.show(artifactID: "a", pageID: "p", version: 4)
+    XCTAssertEqual(comments.shownPassage?.anchor, anchor)
+    await comments.postComment()
+    let body = try XCTUnwrap(CommentServer.posted.last)
+    XCTAssertEqual(body["version"], .number(3))
+    XCTAssertEqual(body["selector"]?["exact"]?.stringValue, "Costs fall")
+    XCTAssertEqual(body["body"]?.stringValue, "Why?")
+  }
 }

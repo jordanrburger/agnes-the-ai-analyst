@@ -1,20 +1,24 @@
 import { Button, Tooltip } from '@keboola/design'
 import { Copy, Eye, FileSearch } from '@keboola/design/icons'
-import { Fragment, memo, useState } from 'react'
+import { Fragment, memo, useState, type ReactNode } from 'react'
 import { AppLink } from '../../patterns/AppLink'
 import { ChatCaption, ChatThingList, type ChatThingTone } from '../../patterns/ChatBlocks'
 import { pluralize, pluralWord } from '../../patterns/pluralize'
 import { copyText, copyTitledLinks } from '../../patterns/useCopy'
 import { searchedInText, type DocumentSearch } from './documentSearch'
 import {
+  compactFolders,
   documentLinks,
   documentLinksPlain,
+  matchedParts,
   weaker,
   folderLabel,
   type FoundDocument,
 } from './foundDocuments'
 import { retriesSearch, searchOutcomeCopy } from './searchOutcome'
 import { previewId } from './documentPreview'
+import { changedWhen } from './documentChange'
+import { Timestamp } from '../../patterns/Timestamp'
 import { previewable } from './useDocumentPane'
 
 export const DOCUMENTS_SHOWN = 5
@@ -33,6 +37,8 @@ const KINDS: Readonly<Record<string, ChatThingTone>> = {
   CSV: 'sheet',
 }
 
+const SLIDES: ReadonlySet<string> = new Set(['PPT', 'PPTX', 'KEY', 'ODP'])
+
 const breakable = (name: string) =>
   name.split(/(?<=[_.-])/).map((part, index) => (
     <Fragment key={index}>
@@ -40,6 +46,76 @@ const breakable = (name: string) =>
       {part}
     </Fragment>
   ))
+
+const SEPARATOR = ' · '
+
+const joined = (parts: readonly ReactNode[]) =>
+  parts.map((part, index) => (
+    <Fragment key={index}>
+      {index > 0 && SEPARATOR}
+      {part}
+    </Fragment>
+  ))
+
+const pagePart = (document: FoundDocument): ReactNode => {
+  if (!document.snippet || !document.page) return null
+  const slide = SLIDES.has(extension(document.title))
+  return (
+    <span className="tw:whitespace-nowrap">
+      <span aria-hidden>{`${slide ? 'slide' : 'p.'} ${document.page}`}</span>
+      <span className="tw:sr-only">{`${slide ? 'slide' : 'page'} ${document.page}`}</span>
+    </span>
+  )
+}
+
+const changePart = (document: FoundDocument): ReactNode => {
+  const when = document.modifiedAt ? changedWhen(document.modifiedAt) : ''
+  const by = document.modifiedBy
+  if (!when && !by) return null
+  return (
+    <span>
+      Changed{' '}
+      {when && document.modifiedAt && (
+        <Timestamp value={document.modifiedAt} dateOnly label={when} focusable={false} />
+      )}
+      {by && (
+        <>
+          {when ? ' by ' : 'by '}
+          <span className="tw:whitespace-nowrap">{by}</span>
+        </>
+      )}
+    </span>
+  )
+}
+
+const folderPart = (shown: string, full: string): ReactNode => {
+  if (!shown) return null
+  if (shown === full) return shown
+  return (
+    <>
+      <span aria-hidden>{shown}</span>
+      <span className="tw:sr-only">{full}</span>
+    </>
+  )
+}
+
+const metaText = (document: FoundDocument, showCollection: boolean) => {
+  const page =
+    document.snippet && document.page
+      ? `${SLIDES.has(extension(document.title)) ? 'slide' : 'p.'} ${document.page}`
+      : ''
+  const when = document.modifiedAt ? changedWhen(document.modifiedAt) : ''
+  const changed =
+    when || document.modifiedBy
+      ? ['Changed', when, document.modifiedBy ? `by ${document.modifiedBy}` : '']
+          .filter(Boolean)
+          .join(' ')
+      : ''
+  const where = [showCollection ? document.collection : '', document.folder]
+    .filter(Boolean)
+    .join(' › ')
+  return [page, where, changed].filter(Boolean).join(' · ')
+}
 
 export const searchAgainMessage = (asked: string) => asked.trim() || 'Search my documents again.'
 
@@ -55,7 +131,7 @@ const copyLinks = (documents: readonly FoundDocument[]) => {
   const linked = documents.filter((document) => document.url).length
   return copyTitledLinks(
     documents.flatMap((document) =>
-      document.url ? [{ href: document.url, title: document.name }] : [],
+      document.url ? [{ href: document.url, title: document.title }] : [],
     ),
     documentLinksPlain(documents),
     { copied: `${pluralize(linked, 'link', 'links')} copied` },
@@ -89,6 +165,9 @@ const FoundList = ({
   const weak = documents.filter(weaker)
   const split = strong.length > 0 && weak.length > 0
   const main = split ? strong : documents
+  const folders = compactFolders(documents)
+  const collections = new Set(documents.map((document) => document.collectionId)).size
+  const withCollection = showCollection && collections > 1
   const shown = [
     ...(open || selecting ? main : main.slice(0, DOCUMENTS_SHOWN)),
     ...(split && (openWeak || selecting) ? weak : []),
@@ -199,25 +278,25 @@ const FoundList = ({
       }
       items={shown.map((document) => ({
         key: document.key,
-        kind: extension(document.name),
-        tone: KINDS[extension(document.name)],
+        kind: extension(document.title),
+        tone: KINDS[extension(document.title)],
         select:
           selecting && (document.url || onAskAbout)
             ? {
                 checked: picked.has(document.key),
                 onChange: (checked: boolean) => toggle(document.key, checked),
-                label: `Select ${document.name}`,
+                label: `Select ${document.title}`,
               }
             : undefined,
         name: (() => {
           const href = selecting ? null : (document.url ?? detailsHref?.(document) ?? null)
-          if (!href) return <span>{breakable(document.name)}</span>
+          if (!href) return <span>{breakable(document.title)}</span>
           return document.url ? (
             <AppLink href={href} external>
-              {breakable(document.name)}
+              {breakable(document.title)}
             </AppLink>
           ) : (
-            <AppLink href={href}>{breakable(document.name)}</AppLink>
+            <AppLink href={href}>{breakable(document.title)}</AppLink>
           )
         })(),
         hint:
@@ -228,22 +307,39 @@ const FoundList = ({
           ]
             .filter(Boolean)
             .join(' · ') || undefined,
-        meta:
-          showCollection && document.collection ? (
-            <>
-              {document.collectionSlug && !selecting ? (
-                <AppLink href={`/library/${encodeURIComponent(document.collectionSlug)}`}>
-                  {document.collection}
-                </AppLink>
+        meta: (() => {
+          const where =
+            withCollection && document.collection ? (
+              <span>
+                {document.collectionSlug && !selecting ? (
+                  <AppLink href={`/library/${encodeURIComponent(document.collectionSlug)}`}>
+                    {document.collection}
+                  </AppLink>
+                ) : (
+                  document.collection
+                )}
+                {folders.get(document.key) ? ' › ' : ''}
+                {folderPart(folders.get(document.key) ?? '', document.folder)}
+              </span>
+            ) : (
+              folderPart(folders.get(document.key) ?? '', document.folder)
+            )
+          const parts = [pagePart(document), where, changePart(document)].filter(Boolean)
+          return parts.length > 0 ? (
+            <span title={metaText(document, showCollection)}>{joined(parts)}</span>
+          ) : undefined
+        })(),
+        snippet: document.snippet
+          ? matchedParts(document.snippet, document.terms).map((part, index) =>
+              part.match ? (
+                <mark key={index} className="chat-things__match">
+                  {part.text}
+                </mark>
               ) : (
-                document.collection
-              )}
-              {document.folder ? ` › ${document.folder}` : ''}
-            </>
-          ) : (
-            document.folder || undefined
-          ),
-        snippet: document.snippet || undefined,
+                <Fragment key={index}>{part.text}</Fragment>
+              ),
+            )
+          : undefined,
         onOpen: canPreview(document) ? () => onPreview?.(document, anchor) : undefined,
         current: !selecting && isPreviewing(document),
         hoverActions:
@@ -254,7 +350,7 @@ const FoundList = ({
                   <Button
                     variant="invisible"
                     size="icon-xs"
-                    aria-label={`Preview ${document.name}`}
+                    aria-label={`Preview ${document.title}`}
                     aria-pressed={isPreviewing(document)}
                     onClick={() => onPreview?.(document, anchor)}
                   >
@@ -267,7 +363,7 @@ const FoundList = ({
                   <Button
                     variant="invisible"
                     size="icon-xs"
-                    aria-label={`Copy link to ${document.name}`}
+                    aria-label={`Copy link to ${document.title}`}
                     onClick={() => void copyText(document.url ?? '', { copied: 'Link copied' })}
                   >
                     <Copy aria-hidden />

@@ -10,9 +10,10 @@ import {
   IndexBody,
   KpiTiles,
   ListSearch,
+  LoadFailed,
   LoadMore,
   SidePanel,
-  StateView,
+  StatusMark,
   TimeRange,
   Timestamp,
   useFacetMenu,
@@ -38,6 +39,8 @@ import {
   type FilterKey,
 } from './api'
 import { formatPercent } from '../../patterns/numberFormat'
+import { personLabel } from '../../patterns/personLabel'
+import { loadFailureReason } from '../../api/errorMessages'
 
 const EVENTS = { one: 'event', other: 'events' }
 const LIVE_INTERVAL = 30_000
@@ -118,8 +121,19 @@ function resourceOf(row: ActivityRow): string {
   return (row.resource && row.group_labels?.[row.resource]) || row.resource || '—'
 }
 
+function nonAccountActor(id: string | null | undefined): string | undefined {
+  if (id === 'system:session-analysis') return 'Session analysis'
+  if (id === 'system' || id?.startsWith('system:')) return 'System'
+  if (id === 'anonymous') return 'Anonymous'
+  if (id?.startsWith('slack:') || id?.includes('@')) return id
+}
+
 function userOf(row: ActivityRow): string {
-  return row.user_name || row.user_email || row.user_id || '—'
+  return personLabel({
+    id: row.user_id,
+    name: row.user_name || nonAccountActor(row.user_id),
+    email: row.user_email,
+  })
 }
 
 function durationOf(row: ActivityRow): string {
@@ -166,28 +180,19 @@ function kpiTiles(kpis: ActivityKpis, filters: ActivityFilters, hrefFor: HrefFor
 
 function KpiOverview({
   kpis,
-  failed,
   filters,
   hrefFor,
 }: {
-  kpis: ActivityKpis | undefined
-  failed: boolean
+  kpis: ActivityKpis
   filters: ActivityFilters
   hrefFor: HrefFor
 }) {
-  if (kpis) {
-    return (
-      <KpiTiles
-        label="Activity in the selected window"
-        tiles={kpiTiles(kpis, filters, hrefFor)}
-        columns={4}
-      />
-    )
-  }
-  return failed ? (
-    <StateView state="failed" message="Failed to load activity metrics." />
-  ) : (
-    <StateView state="loading" message="Loading activity metrics…" />
+  return (
+    <KpiTiles
+      label="Activity in the selected window"
+      tiles={kpiTiles(kpis, filters, hrefFor)}
+      columns={4}
+    />
   )
 }
 
@@ -196,7 +201,17 @@ const COLUMNS: Column<ActivityRow>[] = [
   {
     id: 'user',
     header: 'User',
-    cell: (row) => (row.user_id ? `${userOf(row)} · ${row.user_id.slice(0, 8)}` : userOf(row)),
+    cell: (row) => {
+      const label = userOf(row)
+      const deleted =
+        row.user_id && !row.user_name && !row.user_email && !nonAccountActor(row.user_id)
+      return (
+        <span title={row.user_id ?? undefined}>
+          {deleted ? <StatusMark tone="unavailable" label={label} /> : label}
+          {row.user_id && (row.user_name || row.user_email) && ` · ${row.user_id.slice(0, 8)}`}
+        </span>
+      )
+    },
   },
   { id: 'source', header: 'Source', cell: (row) => row.source || '—' },
   { id: 'action', header: 'Action', cell: (row) => row.action || '—' },
@@ -257,7 +272,7 @@ function EventDetail({
           <FactList
             facts={[
               { label: 'When', value: <Timestamp value={row.timestamp ?? null} /> },
-              { label: 'User', value: userOf(row) },
+              { label: 'User', value: userOf(row), title: row.user_id ?? undefined },
               { label: 'Source', value: row.source || '—' },
               { label: 'Resource', value: resourceOf(row) },
               { label: 'Duration', value: durationOf(row) },
@@ -304,7 +319,7 @@ function EventsTable({
   const state =
     query.isPending || query.isPlaceholderData
       ? 'loading'
-      : query.isError
+      : query.isError && !query.isFetchNextPageError
         ? 'failed'
         : rows.length > 0
           ? 'ready'
@@ -324,10 +339,17 @@ function EventsTable({
           loading: 'Loading activity…',
           empty: 'No activity in this window.',
           nothingFound: 'No activity matches these filters.',
-          failed: 'Failed to load activity.',
+          failed: `Couldn't load the activity. ${loadFailureReason(query.error)}`,
         }}
+        onRetry={() => void query.refetch()}
       />
-      {rows.length > 0 && (
+      {query.isFetchNextPageError && (
+        <LoadFailed
+          what="more events"
+          query={{ error: query.error, refetch: () => query.fetchNextPage() }}
+        />
+      )}
+      {rows.length > 0 && !query.isFetchNextPageError && (
         <LoadMore
           hasMore={query.hasNextPage}
           busy={query.isFetchingNextPage}
@@ -349,7 +371,17 @@ function facetsFor(facets: ActivityFacets | undefined): Facet<never>[] {
       values: () => [],
       single: true,
       counts: facets?.counts[key] ?? {},
-      ...(key === 'user_id' ? { display: (value: string) => users[value] ?? value } : {}),
+      ...(key === 'user_id'
+        ? {
+            valueInTitle: true,
+            display: (id: string) => {
+              const label = Object.hasOwn(users, id) ? users[id] : undefined
+              return label === id
+                ? personLabel({ id, name: nonAccountActor(id) })
+                : (label ?? nonAccountActor(id) ?? 'Unknown user')
+            },
+          }
+        : {}),
       ...(key === 'result_class'
         ? { display: (value: string) => RESULT_CLASS_LABELS[value] ?? value }
         : {}),
@@ -432,7 +464,6 @@ export interface ActivityContext {
   api: ApiClient
   filters: ActivityFilters
   live: boolean
-  kpisFailed: boolean
   health: string | undefined
   setFilters: SetFilters
   hrefFor: HrefFor
@@ -440,11 +471,8 @@ export interface ActivityContext {
   setTerm: (term: string) => void
 }
 
-export function activitySections(
-  kpis: ActivityKpis | undefined,
-  context: ActivityContext,
-): DetailSection[] {
-  const { api, filters, live, kpisFailed, health, setFilters, hrefFor, term, setTerm } = context
+export function activitySections(kpis: ActivityKpis, context: ActivityContext): DetailSection[] {
+  const { api, filters, live, health, setFilters, hrefFor, term, setTerm } = context
   return [
     {
       id: 'overview',
@@ -458,7 +486,7 @@ export function activitySections(
           onChange={(window) => setFilters({ window })}
         />
       ),
-      body: <KpiOverview kpis={kpis} failed={kpisFailed} filters={filters} hrefFor={hrefFor} />,
+      body: <KpiOverview kpis={kpis} filters={filters} hrefFor={hrefFor} />,
     },
     {
       id: 'events',

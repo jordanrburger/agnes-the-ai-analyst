@@ -668,6 +668,43 @@ def test_a_participants_thanks_names_the_participant_as_the_resolver(env):
     assert status["data"]["by"] == {"name": "Pat", "kind": "participant", "reporter": False}
 
 
+def test_a_participants_escalate_is_recorded_as_theirs_and_routes_like_the_reporters(env):
+    from app.auth.jwt import create_access_token
+    from src.repositories import issue_triage_repo, users_repo
+
+    fake, client = env["fake"], env["client"]
+
+    def escalate(poster: dict) -> tuple:
+        thread = fake.file(ANA, "Export fails")
+        _solved(env, thread.report_id)
+        fake.poll()
+        body = {"thread_ref": thread.thread_ref, "message_id": f"R-{poster['user_id']}", "poster": poster, "body": "ok"}
+        r = fake._call("post", "/comments", json={**body, "verdict": "escalate"})
+        assert r.status_code == 201 and r.json()["verdict_applied"] == "routed", r.text
+        [routed] = [m for m in issue_triage_repo().list_moves(thread.report_id) if m["move"] == "answer_routed"]
+        hold = answer_hold(thread.report_id)
+        events = [(e["type"], e["data"].get("move"), e["data"].get("to")) for e in fake.poll()]
+        return hold["outcome"], (_report(thread.report_id)["status"], hold["state"], routed["to_responder_id"], events)
+
+    reporter, reporter_routing = escalate(ANA)
+    participant, participant_routing = escalate({"user_id": "U7", "name": "Lee"})
+    assert (reporter, participant) == ("reporter_asked", "participant_asked")
+    assert participant_routing == reporter_routing
+
+    users_repo().create(id="part1", email="part@test.com", name="Pat")
+    issue_id = file_report(client, env["analyst_token"])["id"]
+    _solved(env, issue_id)
+    path = f"/api/issues/{issue_id}"
+    assert client.post(f"{path}/participants", json={"email": "part@test.com"}, headers=env["admin"]).is_success
+    participant_auth = auth(create_access_token("part1", "part@test.com"))
+    asked = client.post(f"{path}/escalate", headers=participant_auth)
+    assert asked.status_code == 200 and asked.json()["report"]["status"] == "open", asked.text
+    again = client.post(f"{path}/escalate", headers=participant_auth)
+    assert again.status_code == 409 and again.json()["detail"]["outcome"] == "participant_asked", again.text
+    staff = client.get(path, headers=env["admin"]).json()["answer_hold"]
+    assert (staff["state"], staff["outcome"]) == ("routed", "participant_asked")
+
+
 def test_a_verdict_is_refused_from_a_responder_and_without_a_waiting_hold(env):
     client, admin, fake = env["client"], env["admin"], env["fake"]
     path = f"/api/admin/issue-connectors/{env['connector']['id']}"

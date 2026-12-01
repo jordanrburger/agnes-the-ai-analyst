@@ -195,6 +195,8 @@ code is not precedent
 | A card's corner, or a hover, selected, focus or disabled state (decision D21) | `--ds-radius-card` on every card (`--ds-radius-2xl` on a modal card); `--ds-state-hover` / `--ds-state-pressed`; `--ds-state-selected-*`; `--ds-focus-outline`; `--ds-disabled-opacity` | a literal or other radius step on a card; a hover painted with a fixed grey (`--ds-surface-dim`, `--ds-surface-sunken`, `--border-light`) or a hand-mixed wash; a neutral control that turns blue (`--ds-primary-light`, a `--ds-primary` mix) on hover |
 | A button's style (decision D23) | `primary` for the one main action, `secondary` for every other visible action, `invisible` for quiet controls and for Cancel in a dialog or panel, `danger` for a button that deletes or revokes; on Jinja the same through `ds.button`, with `ghost` for Cancel | `variant="outline"`; a Cancel styled as `secondary` or `primary`; a second `primary` beside the main action; page CSS restyling `.btn-*` or a `Button` |
 | A list, picker or other web UI surface a UX principle covers | the shared pattern, honouring every accepted principle in `.claude/rules/ux-principles.md` (entries in `docs/ux-principles/`) | an added list or picker that violates an accepted principle: a bug when its entry enforces it on that surface, advisory when the entry says `review only`. A diff that fixes a UX problem on one page that would plausibly recur elsewhere gets an advisory suggestion to register a principle, never a requirement |
+| The product name in copy a user, admin or agent reads | `brandNames(bootstrap.instance)` on the web, `get_instance_brand()` / `get_instance_brand_short()` on the server, neutral wording ("the server", "this instance") in CLI help and MCP tool descriptions; Agnes CLI, Agnes Cowork, Agnes Desktop and Agnes.app stay | a literal "Agnes" as the product name; a local `|| 'Agnes'` fallback (`tests/test_brand_prose_sweep.py` ratchets the count) |
+| A change on the Agents page, in the agent conversation or the chat feature (the `paths` of `.claude/rules/agents-ui.md`) | the rules in `.claude/rules/agents-ui.md`: one skeleton in the final layout, a region revealed once when complete, shared lines and edges, each fact said once, wrapping text, 44px hit areas that add no layout, open at the latest message, a keyboard-only focus ring | a change that breaks one of those rules, citing its number |
 | A CHANGELOG entry | a `changelog.d/<slug>.md` fragment | editing `CHANGELOG.md` |
 
 ## 5. The C4 model names every process, datastore and outside system
@@ -229,7 +231,8 @@ rollout switch for staged enablement, a default-on kill switch for a rapid
 shutdown independent of a deployment. A new outbound destination, a data
 export, a paid external call and a surface reachable without sign-in always
 have an operator off control. One task is one PR, review fixes included; a
-second PR needs the first one deployed and verified. Full text:
+second PR needs the first one deployed and verified, or the single diff too
+large for Devin to review. Full text:
 [`CONTRIBUTING.md` → Dev workflow](CONTRIBUTING.md#dev-workflow) and
 [When a feature needs a rollout switch](CONTRIBUTING.md#when-a-feature-needs-a-rollout-switch).
 

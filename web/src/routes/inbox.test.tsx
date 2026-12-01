@@ -1074,10 +1074,14 @@ describe('Inbox', () => {
     go.mockRestore()
   })
 
-  it('shows six skeleton rows while the list loads, with the toolbar in place', async () => {
+  it('shows the loading placeholder while the list loads, with the toolbar in place', async () => {
     handlers.set(`GET ${LIST}`, () => new Promise<Response>(() => undefined))
     mount([], [])
-    await waitFor(() => expect(document.querySelectorAll('[data-skeleton-row]')).toHaveLength(6))
+    await waitFor(() =>
+      expect(
+        document.querySelector('[data-list-skeleton] [data-state-kind="loading"]'),
+      ).not.toBeNull(),
+    )
     expect(screen.getByRole('button', { name: 'Filter' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Display' })).toBeInTheDocument()
     expect(screen.queryByText(/Loading what needs you/)).not.toBeInTheDocument()

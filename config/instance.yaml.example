@@ -2273,13 +2273,7 @@ extraction:
   # comes back with engine "ocr". Only a genuinely empty text layer takes
   # this route — a normal PDF never pays for it.
   #
-  # OFF by default as a COST decision: transcription is per PAGE, roughly
-  # $0.2-0.5 per document at the default Haiku-class model (~50 pages), so a
-  # crawl of a thousand scans is a bill to opt into deliberately. With it
-  # off nothing is rendered and no model is contacted — behaviour is exactly
-  # as it was before the feature existed.
   scan_ocr:
-    enabled: false
     # Model for the transcription. Falls back to `extraction.model`, then to
     # the AGNES_VISION_MODEL env var, then to a Haiku-class default. Accepts
     # a tier name (`haiku`/`sonnet`/`opus`) or a concrete claude-* id. It

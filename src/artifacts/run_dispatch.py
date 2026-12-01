@@ -7,9 +7,12 @@ import copy
 import functools
 import json
 import threading
+import time
 from concurrent.futures import Future
 from datetime import UTC, datetime
 from typing import Any, Awaitable, Callable, Iterator, NamedTuple, TypeVar
+
+from src import mcp_call_timings
 
 Forward = Callable[..., Awaitable[Any]]
 R = TypeVar("R")
@@ -58,10 +61,11 @@ def _credential_identity(source: dict[str, Any], user_id: str) -> str | None:
 
 
 def _tool_source(tool_id: str) -> dict[str, Any] | None:
+    from src import refresh_auth_cache
     from src.repositories import mcp_sources_repo, tool_registry_repo
 
-    tool = tool_registry_repo().get(tool_id)
-    return mcp_sources_repo().get(tool["source_id"]) if tool is not None else None
+    tool = refresh_auth_cache.tool(tool_registry_repo(), tool_id)
+    return refresh_auth_cache.mcp_source(mcp_sources_repo(), tool["source_id"]) if tool is not None else None
 
 
 def _utf8(text: str) -> int:
@@ -102,9 +106,10 @@ class SharedDispatch:
             finally:
                 _WALK.reset(token)
                 recording.finish(published)
+        waiting = time.monotonic()
         pages = await asyncio.wrap_future(pending)
         if pages is not None:
-            token = _WALK.set(_Replay(self, pages))
+            token = _WALK.set(_Replay(self, pages, time.monotonic() - waiting))
             try:
                 return await run()
             except WalkRestart:
@@ -137,7 +142,8 @@ class SharedDispatch:
                 return await forward(source, tool_name, arguments, **kwargs)
             if leads:
                 return await self._lead(key, pending, forward, source, tool_name, arguments, kwargs)
-            stored = await asyncio.wrap_future(pending)
+            with mcp_call_timings.step("follower_wait_ms"):
+                stored = await asyncio.wrap_future(pending)
             if stored is _NOT_SHARED:
                 return await forward(source, tool_name, arguments, **kwargs)
             answer, fetched_at = stored
@@ -338,10 +344,11 @@ class _Recording:
 
 
 class _Replay:
-    def __init__(self, dispatch: SharedDispatch, pages: tuple[_Page, ...]) -> None:
+    def __init__(self, dispatch: SharedDispatch, pages: tuple[_Page, ...], waited_s: float = 0.0) -> None:
         self.dispatch = dispatch
         self._pages = pages
         self._next = 0
+        self._waited_s = waited_s
 
     def admit(self, page_key: str | None) -> None:
         if page_key is None or self._next >= len(self._pages) or self._pages[self._next].page_key != page_key:
@@ -355,6 +362,10 @@ class _Replay:
             raise WalkRestart("the shared walk does not match this fetch")
         page = self._pages[self._next]
         self._next += 1
+        timings = mcp_call_timings.current()
+        if timings is not None and self._waited_s:
+            timings.add("follower_wait_ms", self._waited_s)
+            self._waited_s = 0.0
         reused = _REUSED.get()
         if reused is not None:
             reused.append(page.fetched_at)

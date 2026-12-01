@@ -84,6 +84,16 @@ class HandBackBody(BaseModel):
     note: str = Field(default="", max_length=500)
 
 
+class TakeControlBody(BaseModel):
+    display: str | None = Field(
+        default=None,
+        max_length=32,
+        description="The screen to take, by its `display`: an agent's screen from `screens`, or any other value "
+        "(the owner's own screen is `:99`) for the owner's own screen. It wins over a pending hand request. Without "
+        "it the hold goes to the screen of the agent that asked for a hand, else to the owner's own screen.",
+    )
+
+
 class ComputerOut(BaseModel):
     id: str
     name: str
@@ -132,8 +142,9 @@ class ComputerOut(BaseModel):
     )
     held_screen: ScreenOut | None = Field(
         default=None,
-        description="While the owner holds the computer for an agent's hand request, the screen of the agent that "
-        "asked, which is the one the owner works on; null when the hold is on the owner's own screen. Present only "
+        description="While the owner holds an agent's screen (the one they took, or the one of the agent that asked "
+        "for a hand), that screen, which is the one the owner works on; null when the hold is on the owner's own "
+        "screen. Present only "
         "with the `computer_browser` switch on and only on the single-computer read and the take-control answer.",
     )
     screens: list[ScreenOut] | None = Field(
@@ -478,12 +489,12 @@ async def remove_computer(computer_id: str, request: Request, user: dict = Depen
     return Response(status_code=204)
 
 
-async def release_idle_conversations(computer_id: str, agent_id: str | None = None) -> None:
+async def release_idle_conversations(computer_id: str) -> None:
     from app.chat.manager import get_current_chat_manager
 
     manager = get_current_chat_manager()
     if manager is not None:
-        await manager.release_idle_on_computer(computer_id, agent_id)
+        await manager.release_idle_on_computer(computer_id)
 
 
 @router.put(
@@ -516,13 +527,15 @@ def set_computer_agents(
     response_model=ComputerOut,
     dependencies=[Depends(require_computers_enabled), Depends(require_computer_browser_enabled)],
 )
-def take_control(computer_id: str, request: Request, user: dict = Depends(_caller)) -> ComputerOut:
-    """Take control of a computer's screen: the agent's browser tools wait (each call is refused with a message to wait) until the owner hands back, so the owner can sign in or finish a step by hand. Taking control twice is the same as once. `409 computer_not_running` while the computer is asleep, starting or failed. Only the owner, signed in as a person. Audited as `computer.hold`."""
+def take_control(
+    computer_id: str, request: Request, body: TakeControlBody | None = None, user: dict = Depends(_caller)
+) -> ComputerOut:
+    """Take control of a computer's screen: the agent's browser tools wait (each call is refused with a message to wait) until the owner hands back, so the owner can sign in or finish a step by hand. `display` names the screen to take (the one the owner is looking at): an agent's screen, or the owner's own for any display no live agent screen has; without it the hold goes to the screen of the agent that asked for a hand, else to the owner's own screen. Taking control twice is the same as once. `409 computer_not_running` while the computer is asleep, starting or failed. Only the owner, signed in as a person. Audited as `computer.hold`."""
     deny_non_human(user, request, what="Taking control of a computer")
     row = owned_computer(computer_id, user)
     if row["status"] != "running" and not row.get("held_by_user_id"):
         raise HTTPException(status_code=409, detail="computer_not_running")
-    updated = hand.hold(row, user)
+    updated = hand.hold(row, user, body.display if body is not None else None)
     return _with_held_screen(_out(updated), updated)
 
 
@@ -534,11 +547,11 @@ def take_control(computer_id: str, request: Request, user: dict = Depends(_calle
 async def hand_back(
     computer_id: str, request: Request, body: HandBackBody | None = None, user: dict = Depends(_caller)
 ) -> ComputerOut:
-    """Hand a computer back to its agents: the hold and any open hand request are cleared and the *Needs you* item resolved. When an agent asked for the hand from a conversation, that conversation gets a message from the owner that the computer is back (with the optional `note`), so the agent carries on. Only the owner, signed in as a person. Audited as `computer.hand_back`."""
+    """Hand a computer back to its agents: the hold is cleared, and so are the open hand request and its *Needs you* item unless the owner held another agent's screen than the one that asked. The conversation the owner helped gets a message from the owner that the computer is back (with the optional `note`), so the agent carries on: the one that asked for the hand, or the one whose screen the owner took. Only the owner, signed in as a person. Audited as `computer.hand_back`."""
     deny_non_human(user, request, what="Handing a computer back")
-    row = owned_computer(computer_id, user)
-    updated, session_id = hand.hand_back(row, user)
-    if session_id and _session_of(session_id, user):
+    row = await asyncio.to_thread(owned_computer, computer_id, user)
+    updated, session_id = await asyncio.to_thread(hand.hand_back, row, user)
+    if session_id and await asyncio.to_thread(_session_of, session_id, user):
         await _resume(request, session_id, hand.resume_text(body.note if body is not None else ""), user)
     return _out(updated)
 

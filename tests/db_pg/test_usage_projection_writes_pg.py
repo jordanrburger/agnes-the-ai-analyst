@@ -52,6 +52,22 @@ def test_a_summary_keeps_its_origin_when_a_later_write_sends_none(usage, pg_engi
     assert _one(pg_engine_with_schema, "select input_tokens from usage_session_summary") == 9
 
 
+def test_sessions_are_counted_per_claude_account_for_one_person(usage):
+    usage.upsert_summary(
+        _summary(session_file="telemetry/a.jsonl", claude_account="enterprise_org"), processor_version=13
+    )
+    usage.upsert_summary(
+        _summary(session_file="telemetry/b.jsonl", claude_account="enterprise_org"), processor_version=13
+    )
+    usage.upsert_summary(_summary(session_file="telemetry/c.jsonl", claude_account="no_account"), processor_version=13)
+    usage.upsert_summary(_summary(session_file="u1/d.jsonl"), processor_version=13)
+    usage.upsert_summary(
+        _summary(session_file="telemetry/e.jsonl", user_id="u2", claude_account="no_account"), processor_version=13
+    )
+    since = datetime(2026, 10, 1, tzinfo=UTC)
+    assert usage.sessions_by_claude_account("u1", since) == {"enterprise_org": 2, "no_account": 1, "unknown": 1}
+
+
 def test_a_file_summary_has_no_origin(usage, pg_engine_with_schema):
     usage.upsert_summary(_summary(session_file="u1/f.jsonl"), processor_version=13)
     assert _one(pg_engine_with_schema, "select origin from usage_session_summary") is None

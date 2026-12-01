@@ -5,6 +5,7 @@ import { toast } from '../../patterns/toast'
 import {
   ConfirmAction,
   DetailPage,
+  LoadFailed,
   type EditableRowEntry,
   type OverflowMenuItem,
 } from '../../patterns'
@@ -494,7 +495,7 @@ function McpSourceDetailRoute() {
       }
       aside={asideSections}
       loading="Loading MCP source…"
-      failed={<StateView state="failed" message="Failed to load this MCP source." />}
+      failed={<LoadFailed what="this MCP source" query={query} />}
       notFound={<StateView state="not_found" message="This MCP source no longer exists." />}
     >
       {form.guard}

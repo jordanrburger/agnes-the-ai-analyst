@@ -716,8 +716,8 @@ export function isLive(consent: WorkflowConsent): boolean {
 }
 
 export function consentStatus(consent: WorkflowConsent): { tone: StatusTone; label: string } {
-  if (consent.revoked_at) return { tone: 'stopped', label: 'Withdrawn' }
-  if (consent.live === false) return { tone: 'stopped', label: 'Expired' }
+  if (consent.revoked_at) return { tone: 'unavailable', label: 'Withdrawn' }
+  if (consent.live === false) return { tone: 'unavailable', label: 'Expired' }
   if (consent.reactivation_required) return { tone: 'needs-you', label: 'Needs activation again' }
   return { tone: 'ready', label: 'Given' }
 }

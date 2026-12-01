@@ -2,7 +2,7 @@ import { createFileRoute } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
 import { toast } from '../../../../patterns/toast'
-import { ConfirmAction, DetailPage, StateView } from '../../../../patterns'
+import { ConfirmAction, DetailPage, LoadFailed, StateView } from '../../../../patterns'
 import { autopilotOn } from '../../../../features/improvement/autopilot'
 import { improvementApi } from '../../../../features/improvement/api'
 import {
@@ -64,7 +64,7 @@ function ItemRoute() {
         itemAside(i, domains.data ?? [], { proposal: origin.data, failed: origin.isError })
       }
       loading="Loading memory item"
-      failed={<StateView state="failed" message="Failed to load this memory item." />}
+      failed={<LoadFailed what="this memory item" query={item} />}
       notFound={<StateView state="not_found" message="This memory item does not exist." />}
     >
       <ConfirmAction

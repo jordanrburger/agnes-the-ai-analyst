@@ -1,7 +1,7 @@
 import { Button } from '@keboola/design'
-import { useQuery } from '@tanstack/react-query'
-import { useState } from 'react'
-import { SidePanel, StateView } from '../../patterns'
+import { useQuery, useQueryClient, type Query } from '@tanstack/react-query'
+import { useCallback, useEffect, useLayoutEffect, useState } from 'react'
+import { ConfirmAction, SidePanel, StateView } from '../../patterns'
 import type { AgentSchedulesApi } from '../agent-schedules/api'
 import type { ScheduleRow } from '../agent-schedules/types'
 import type { AgentsListApi } from '../agents-list/api'
@@ -12,20 +12,105 @@ import {
   type AgentIndexRow,
 } from '../agents-list/model'
 import type { PanelConversation, PanelFileAction } from '../agent-conversation/model'
+import { PanelSkeleton } from '../agents-list/skeletons'
 import { RunDetail } from '../agent-conversation/RunDetail'
+import { PlaceAbout, peopleAvailable } from '../agent-panel/PlaceAbout'
+import { useRunStopping, useStopRun } from '../agents-list/runStop'
+import { PanelCard } from './PanelCard'
+import { unitsKey } from '../people/api'
 import { AboutCard } from './AboutCard'
 import { ActivityCard } from './ActivityCard'
 import type { CompactPanelApi } from './api'
+import { AdminToolsCard } from './AdminToolsCard'
 import { BudgetCard } from './BudgetCard'
 import { OutputsCard } from './OutputsCard'
 import { ScheduleCard } from './ScheduleCard'
 import { WorksWithCard } from './WorksWithCard'
+
+const FIRST_PAINT_HOLD_MS = 10_000
+const UNITS_QUERY = JSON.stringify(unitsKey)
+const PANEL_KEYS = new Set([
+  'agent-panel-settings',
+  'agent-reach',
+  'agent-panel-activity',
+  'agent-panel-budgets',
+  'agent-panel-admin-tools',
+  'agent-panel-live-session',
+  'agent-panel-run-files',
+])
+
+function SettleProbe({
+  quick,
+  onMount,
+}: {
+  quick: () => void
+  onMount: () => (() => void) | undefined
+}) {
+  useLayoutEffect(quick, [quick])
+  useEffect(onMount, [onMount])
+  return null
+}
+
+function usePanelSettled(
+  agentId: string,
+  slug: string,
+  sessionId: string | null,
+  schedulesReady: boolean,
+) {
+  const queryClient = useQueryClient()
+  const [settled, setSettled] = useState(false)
+  const [overdue, setOverdue] = useState(false)
+  useEffect(() => {
+    if (schedulesReady) return
+    const timer = window.setTimeout(() => setOverdue(true), FIRST_PAINT_HOLD_MS)
+    return () => window.clearTimeout(timer)
+  }, [schedulesReady])
+  const pending = useCallback(
+    (enabledOnly: boolean) =>
+      queryClient.getQueryCache().findAll({
+        predicate: (query: Query) =>
+          query.state.status === 'pending' &&
+          (!enabledOnly || !query.isDisabled()) &&
+          ((PANEL_KEYS.has(String(query.queryKey[0])) &&
+            (query.queryKey[1] === agentId || query.queryKey[1] === slug)) ||
+            (query.queryKey[0] === 'agent-panel' &&
+              query.queryKey[1] === 'place' &&
+              query.queryKey[2] === agentId) ||
+            JSON.stringify(query.queryKey) === UNITS_QUERY ||
+            (query.queryKey[0] === 'agent-panel-files' &&
+              (sessionId === null || query.queryKey[1] === sessionId))),
+      }).length > 0,
+    [queryClient, agentId, slug, sessionId],
+  )
+  const quick = useCallback(() => {
+    if (!pending(false)) setSettled(true)
+  }, [pending])
+  const begin = useCallback(() => {
+    if (!pending(true)) {
+      setSettled(true)
+      return undefined
+    }
+    const stop = queryClient.getQueryCache().subscribe(() => {
+      if (!pending(true)) setSettled(true)
+    })
+    const timer = window.setTimeout(() => setSettled(true), FIRST_PAINT_HOLD_MS)
+    return () => {
+      stop()
+      window.clearTimeout(timer)
+    }
+  }, [queryClient, pending])
+  return {
+    settled: settled && (schedulesReady || overdue),
+    probe: settled ? null : <SettleProbe quick={quick} onMount={begin} />,
+  }
+}
 
 export function CompactAgentPanel({
   agent,
   brand,
   schedules,
   schedulesRunsAvailable,
+  schedulesReady = true,
   scheduleClient,
   onSchedulesChanged,
   client,
@@ -44,6 +129,7 @@ export function CompactAgentPanel({
   brand: string
   schedules: ScheduleRow[]
   schedulesRunsAvailable: boolean
+  schedulesReady?: boolean
   scheduleClient: AgentSchedulesApi
   onSchedulesChanged: () => void
   client: AgentsListApi
@@ -69,6 +155,14 @@ export function CompactAgentPanel({
   })
   const canManage = !recipient && agent.editable && !agent.is_default
   const [editing, setEditing] = useState(false)
+  const queryClient = useQueryClient()
+  const runStop = useRunStopping(client)
+  const [stopping, setStopping] = useState<string | null>(null)
+  const stop = useStopRun(client, () => {
+    onSchedulesChanged()
+    void queryClient.invalidateQueries({ queryKey: ['conversation-run', slug] })
+  })
+  const { settled, probe } = usePanelSettled(agent.id, slug, sessionId, schedulesReady)
   return (
     <SidePanel
       open={open}
@@ -78,8 +172,9 @@ export function CompactAgentPanel({
       docked={placement === 'docked'}
       title={agentDisplayName(agent, brand)}
       closeLabel="Hide panel"
+      size="narrow"
       headless
-      lockEscape={editing}
+      lockEscape={editing || stopping !== null}
     >
       {detailRunId ? (
         detail.data ? (
@@ -91,6 +186,7 @@ export function CompactAgentPanel({
             client={client}
             onBack={() => onDetailRun(null)}
             onRunAgain={null}
+            onStop={recipient || !runStop.enabled ? null : setStopping}
           />
         ) : (
           <StateView
@@ -121,35 +217,63 @@ export function CompactAgentPanel({
           />
         )
       ) : (
-        <div className="agent-panel-compact">
-          <AboutCard agent={agent} api={panelApi} onEditingChange={setEditing} />
-          <WorksWithCard
-            agent={agent}
-            client={client}
-            onAdd={onAddConnection}
-            connectionMarks={connectionMarks}
-          />
-          <ActivityCard
-            agent={agent}
-            client={client}
-            schedules={schedules}
-            onDetail={onDetailRun}
-          />
-          <OutputsCard agent={agent} sessionId={sessionId} conversation={conversation} />
-          {recipient ? null : (
-            <ScheduleCard
-              slug={slug}
-              schedules={schedules}
-              client={scheduleClient}
-              onChanged={onSchedulesChanged}
-              manage={agent.editable}
-              runsAvailable={schedulesRunsAvailable}
-              editHref={canManage ? `${builderHref(agent)}&section=schedules` : undefined}
+        <>
+          {settled ? null : <PanelSkeleton />}
+          <div className="agent-panel-compact" hidden={!settled}>
+            <AboutCard agent={agent} api={panelApi} onEditingChange={setEditing} />
+            <WorksWithCard
+              agent={agent}
+              client={client}
+              onAdd={onAddConnection}
+              connectionMarks={connectionMarks}
             />
-          )}
-          <BudgetCard api={panelApi} agentId={agent.id} />
-        </div>
+            <ActivityCard
+              agent={agent}
+              client={client}
+              schedules={schedules}
+              onDetail={onDetailRun}
+            />
+            <OutputsCard agent={agent} sessionId={sessionId} conversation={conversation} />
+            {recipient ? null : (
+              <ScheduleCard
+                slug={slug}
+                schedules={schedules}
+                client={scheduleClient}
+                onChanged={onSchedulesChanged}
+                manage={agent.editable}
+                runsAvailable={schedulesRunsAvailable}
+                editHref={canManage ? `${builderHref(agent)}&section=schedules` : undefined}
+              />
+            )}
+            <BudgetCard api={panelApi} agentId={agent.id} />
+            {recipient ? null : <AdminToolsCard api={panelApi} agentId={agent.id} />}
+            {peopleAvailable() && !agent.is_default ? (
+              <PlaceAbout
+                agentId={agent.id}
+                canEdit={!recipient && agent.mine && agent.ownership.kind === 'mine'}
+                frame={(part, title, body) => (
+                  <PanelCard card={part} title={title}>
+                    {body}
+                  </PanelCard>
+                )}
+              />
+            ) : null}
+            {probe}
+          </div>
+        </>
       )}
+      <ConfirmAction
+        open={stopping !== null}
+        title="Stop this run?"
+        body="It ends at its next safe point."
+        confirmLabel="Stop run"
+        busy={stop.isPending}
+        onCancel={() => setStopping(null)}
+        onConfirm={() => {
+          if (stopping) stop.mutate(stopping)
+          setStopping(null)
+        }}
+      />
     </SidePanel>
   )
 }

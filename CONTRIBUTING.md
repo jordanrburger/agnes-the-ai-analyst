@@ -11,7 +11,8 @@ too. Full design: `docs/superpowers/specs/2026-06-05-agnes-dev-agent-kit-design.
    and commits to build independent parts. Integrate them on the task branch.
    Split delivery only when the next step depends on deploying and verifying
    the preceding step. Name the deployed behavior and the observation that
-   must succeed before the next step can proceed.
+   must succeed before the next step can proceed. The other reason is size:
+   [a diff Devin cannot review](#keep-a-pr-small-enough-for-devin).
 2. For a behavior change, verify the requested scenario through its real entry
    point on the integrated candidate. Run it locally if the environment
    faithfully exercises the behavior. Behavior that depends on the deployment
@@ -603,6 +604,35 @@ head saying the analysis completed (a status saying the review was skipped appro
   client-side issue links back to what shipped; the rules are in
   `.claude/skills/agnes-feedback-triage/SKILL.md`.
 
+### Keep a PR small enough for Devin
+
+Devin skips a diff over its size limit (`Review skipped: diff exceeds the size
+limit`), and then nothing can approve the PR. The limit is not documented: a diff
+of about 7,000 changed lines was analysed and one of about 40,000 was not. Check
+`git diff --shortstat origin/main...HEAD` before opening a PR from a large branch.
+
+- A long-lived branch, such as one a separate test instance follows, lands on
+  `main` in parts while it grows, not in one merge at the end. PRs into such a
+  branch do not run the full CI (`ci.yml` runs on PRs into `main`, `integration`
+  and `release/**`), so its failures appear only on the way to `main`.
+- Cut along the branch's own first-parent history: each part is `main` plus the
+  branch up to a point where it built. Cutting by directory tends to fail,
+  because imports cross the layers.
+- Stack the parts. Only the bottom one targets `main`; retarget the next one
+  after it merges. When one merged change is too big alone, cut inside its own
+  commits.
+- After retargeting, push a commit, such as a merge of `main`. Changing the base
+  starts no CI, and the old `Devin Review` status stays on the unchanged commit,
+  also when a smaller base has made the diff reviewable.
+- Each part passes CI by itself, carries its own migrations in order and ends
+  with a finished `Devin Review` status. Check that status on every part.
+- Closing and reopening the same diff does not help.
+- Files marked `linguist-generated` in the root `.gitattributes` do not count
+  toward the limit. Mark only files a tool generates.
+
+`pr-next-step` reports this as `devin-diff-too-large`. A manual approval of an
+oversized PR is the decision of the person you work for, never the default.
+
 ### Commits and attribution
 
 Keep commit messages clean and concise. The `Co-Authored-By: Claude …` commit
@@ -1029,6 +1059,7 @@ mirror is missing.
 | New AG-UI event type in `app/api/agent_sse.py`, new `nav_style` option, or new `data-theme` palette | `config/schemas/ui-vocabulary.json` enum + the design spec that owns the vocabulary | BLOCKING | `tests/test_ui_vocabulary_contract.py` |
 | A `route` record in `web/pages/<page>.json` is added, or its `spa` flag flips | the file route under `web/src/routes/`; a `src/audit_posture.py` GET entry for `<path>`; a shell test. A flip turns the a11y and layout gates on for that path, so it lands only with `frontend-gates` green | BLOCKING | partial — `tests/test_spa_shell.py` + `tests/test_audit_read_posture.py` |
 | A `response_model` is added or changed on a route the SPA consumes | `tests/snapshots/openapi.json` via `make update-openapi-snapshot`; `web/src/api/schema.d.ts` via `pnpm --dir web gen:api`; both committed | BLOCKING | `tests/test_openapi_snapshot.py` + the `web` CI job's `git diff --exit-code` drift guard |
+| A change on the Agents page, in the agent conversation or the chat feature (the `paths` of `.claude/rules/agents-ui.md`) | the rules in `.claude/rules/agents-ui.md`, checked in Chromium and WebKit at its viewports; a new kind of fault found there gets its rule in the same PR (`.claude/skills/agents-ui-audit/SKILL.md`) | BLOCKING | none — review only (`agnes-reviewer-ui`) |
 | A UX principle is added, changed or retired (`docs/ux-principles/<slug>.md`) | its line in `.claude/rules/ux-principles.md` (Rule sentence verbatim), its guard and the tests its Enforcement names, and its `web/ux-exemptions.json` entries — all in one PR; a new or changed Rule is confirmed by the product owner and stays `proposed` until then (`.claude/skills/agnes-ux-principles/SKILL.md`) | BLOCKING | yes — `tests/test_ux_principles.py` + the principle's own tests (`web/src/patterns/ux-list-quick-filter.test.ts` for `list-quick-filter`) |
 | Agent, skill, slash command or path rule added, renamed, removed or re-described under `.claude/` | the generated Codex layer: run `scripts/dev/sync_codex_kit.py` and commit what it writes (`.agents/skills/`, `.codex/agents/`, and each explicit-only skill's `agents/openai.yaml`) | BLOCKING | `tests/test_codex_kit.py` |
 | New or changed hook in `.claude/settings.json` | port it to `.codex/hooks.json` as a dispatch through `scripts/codex_hook.py` (Codex reads that file from the main checkout even in a worktree), or exempt the event in `tests/test_codex_kit.py` with a reason | BLOCKING | `tests/test_codex_kit.py` |

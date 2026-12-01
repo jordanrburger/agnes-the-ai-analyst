@@ -730,6 +730,12 @@ A setting you have never changed follows the instance default; to go back
 to it through the API, send `null` for the key; that removes your saved value
 instead of storing an empty one.
 
+`agnes admin config export` reports settings it leaves out because their
+values are invalid (`hidden_invalid_keys`) or their keys are unknown
+(`hidden_unknown_keys`). Look for these lists on stderr and in the YAML
+comments, including when you save the export with `--out`. With `--json`,
+the lists are on stderr only.
+
 The settings history lists changes that were saved. A request that was refused,
 for example one from a signed-in person who is not an admin, changed nothing and is not
 listed there; it stays in the [Audit log](/admin/activity) with its status.
@@ -848,6 +854,10 @@ query timeout), and beyond **Built-in table queries waiting**
 (`query.internal_max_queued`, default 8) it is refused at once. A refused query
 answers `429` with `Retry-After`, and its audit record says `internal_busy`.
 Raise the number of copies only together with the server's memory limit.
+
+When statement preparation refuses a query over a built-in table, its audit
+record includes a hash of the statement and the built-in table IDs. Execution
+requests use `query.internal` and dry runs use `query.dry_run`.
 
 **Refreshes per report per day** (`artifacts.limits.max_refreshes_per_day`,
 default 500), in the same place, caps how often one report's data may be
@@ -1066,7 +1076,8 @@ budget of a protected account. Every change is in the [Audit log](/admin/activit
 
 From the command line (technical): `agnes admin user daily-budget show <email>`,
 `agnes admin user daily-budget set <email> 30 --reason "Month-end close"` and
-`agnes admin user daily-budget clear <email>`.
+`agnes admin user daily-budget clear <email>`. For `set`, enter a finite dollar
+amount greater than zero. To remove the extra budget, use `clear` instead.
 
 ### AI providers in one list
 
@@ -1660,6 +1671,10 @@ is off nothing is measured. It needs a Postgres-backed instance.
 
 - [Audit log](/admin/activity): every admin action and every action that
   changes a user's setup. It is also where to look for what failed today.
+  In the [REST API](/documentation/api), `GET /api/admin/activity` treats `%`
+  and `_` literally in its `action_prefix` and `resource_prefix` parameters.
+  When an event refers to an account that has been removed, its user is
+  shown as **Deleted user**.
   With super admin mode on, reading the audit log of everyone needs Audit log
   access, which only a super admin grants (see [Admin guide: people, groups and
   access](/documentation/admin-access#super-admins-content-admins-and-the-three-rights)).
@@ -1719,6 +1734,7 @@ is off nothing is measured. It needs a Postgres-backed instance.
   through Claude connectors, from a public address or a Claude web or desktop
   client. People who only use a connector appear in the user table with no
   sessions and count as active users.
+  Activity linked to a removed account appears under **Deleted user**.
   With the telemetry off notice switch on, a person who holds no telemetry
   token is marked **Uploads only** in Users by activity and on their own
   Adoption page: their numbers count only sessions uploaded from their
@@ -2015,9 +2031,9 @@ is off nothing is measured. It needs a Postgres-backed instance.
   each Topic and why. `agnes admin memory proposals list --target skill`
   lists the drafts.
 
-### Hide weak search results
+### Weak search results
 
-By default, search returns the best few results even when none of them match: the weakest result of each source shows a score of 0.0, the strongest shows 1.0, and a question with no match in your documents still returns a full page. Turn on **Hide weak search results** under [Instance settings](/admin/server-config) (Knowledge & memory) to return only results that match. A document passage is kept when its match score on the query's content words reaches `knowledge.retrieval.min_lexical` (default 0.3; a passage with every query word once scores 0.5, so keep it below 0.5) or when its meaning is close enough (`knowledge.retrieval.min_cosine`, default 0.5 with the bge-m3 model and 0.58 with bge-small). Question words such as "what" or "the" no longer count as a match, and each result shows its own score. A query that matches nothing now returns an empty result with the usual hint. Offline search on a laptop (`agnes search --local`) does not know this setting and keeps returning every candidate. Lower the two values if people miss documents they expect; raise them if unrelated results still show up. Changes apply on the next search.
+Search returns only results that match the question; a question with no match in your documents returns an empty result with the usual hint. A document passage is kept when its match score on the query's content words reaches `knowledge.retrieval.min_lexical` (default 0.3; a passage with every query word once scores 0.5, so keep it below 0.5) or when its meaning is close enough (`knowledge.retrieval.min_cosine`, default 0.5 with the bge-m3 model and 0.58 with bge-small). A passage that has no stored vector yet (ingested before semantic search was on, or still waiting for the re-embedding after a model change) is kept when it contains any of the query's content words, the same rule as on an instance without semantic search. Question words such as "what" or "the" do not count as a match, and each result shows its own score. Offline search on a laptop (`agnes search --local`) does not apply this floor and keeps returning every candidate. Both values are under [Instance settings](/admin/server-config) (Knowledge & memory). Lower them if people miss documents they expect; raise them if unrelated results still show up. Raising them does not affect passages without a stored vector; once re-embedded, those follow both values like every other passage. Changes apply on the next search.
 
 ### Memory search without embeddings
 

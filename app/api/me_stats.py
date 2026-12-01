@@ -37,7 +37,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 import duckdb
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
 from app.api.session_sensitivity_models import CategoryScore, rating_out
@@ -45,6 +45,8 @@ from app.auth.dependencies import _get_db, get_current_user
 from app.cursor import MAX_OFFSET
 from app.services import usage_stats
 from app.switches import switch_value
+from src.access_policy import PolicyError
+from src.audit_helpers import log_safe
 from src.repositories import (
     audit_repo,
     users_repo,
@@ -198,12 +200,20 @@ class ActivityPrompts(BaseModel):
     per_session: float | None = None
 
 
+class ActivityClaudeAccounts(BaseModel):
+    enterprise_org: int
+    other_account: int
+    no_account: int
+    unknown: int
+
+
 class ActivityStrip(BaseModel):
     days: int
     range_label: str
     active_days: int
     sessions: int
     pending_sessions: int
+    claude_accounts: ActivityClaudeAccounts | None = None
     daily: list[ActivityDay]
     daily_available: bool
     tools_explored: int
@@ -224,6 +234,8 @@ class LeaderboardRow(BaseModel):
     prompts: int
     active_days: int
     is_me: bool
+    enterprise: bool = False
+    seat_tokens: int | None = None
 
 
 class LeaderboardTeam(BaseModel):
@@ -241,6 +253,7 @@ class ActivityLeaderboard(BaseModel):
     rows: list[LeaderboardRow]
     top_count: int | None = None
     teams: list[LeaderboardTeam]
+    with_seat: bool = False
 
 
 class SkillUsageRow(BaseModel):
@@ -329,7 +342,9 @@ def _on_or_after(value, since: datetime | None) -> bool:
 def list_self_sessions(
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0, le=MAX_OFFSET),
-    days: int | None = Query(None, ge=1, le=365, description="Only sessions started or ended in the last N calendar days (UTC)"),
+    days: int | None = Query(
+        None, ge=1, le=365, description="Only sessions started or ended in the last N calendar days (UTC)"
+    ),
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> dict:
@@ -481,6 +496,7 @@ def _attach_sensitivity(rows: list[dict], user_id: str, *, show_scores: bool) ->
 def get_activity_summary(
     days: str | None = Query(None, description="Period in days; one of 7, 30 or 90, anything else falls back to 30"),
     user: dict = Depends(get_current_user),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> dict:
     """The Activity center's header for the caller: the "Your activity" strip
     (active days, sessions, daily rhythm, tools, data, milestones, prompts),
@@ -490,7 +506,12 @@ def get_activity_summary(
     of their sessions received telemetry in the period, so only
     sessions uploaded from their Agnes workspace are counted (``null`` while
     the telemetry off notice switch is off). A leaderboard that names other
-    people is audited as ``usage.leaderboard_view``."""
+    people is audited as ``usage.leaderboard_view``. When the caller may read
+    other people's Claude Enterprise seat rows (the same package grant and row
+    policy as ``/claude-enterprise``), each person's tokens outside Claude Code
+    from the seat data are added to their ranking tokens, a seat user with no
+    Claude Code telemetry ranks too, and a row says ``enterprise`` and its
+    ``seat_tokens``."""
     from app.services.activity_summary import (
         PERIOD_DAYS_CHOICES,
         build_activity_leaderboard,
@@ -501,12 +522,15 @@ def get_activity_summary(
         record_leaderboard_view,
         resolve_period_days,
     )
+    from app.services.claude_enterprise_activity import read_seat_tokens_by_email
     from src.session_telemetry.upload_only import upload_only
 
     period_days = resolve_period_days(days)
     user_id: str = user["id"]
     strip = build_activity_strip(user_id, period_days, username=(user.get("email") or "").split("@")[0] or None)
-    leaderboard = build_activity_leaderboard(user_id, period_days)
+    leaderboard = build_activity_leaderboard(
+        user_id, period_days, lambda: read_seat_tokens_by_email(user, period_days, conn)
+    )
     skills = build_activity_skills(period_days)
     record_leaderboard_view(user_id, period_days, leaderboard, skills)
     stamp = last_session_upload_at(user_id)
@@ -519,6 +543,106 @@ def get_activity_summary(
         "leaderboard": leaderboard,
         "skills": skills,
     }
+
+
+class EnterpriseScope(BaseModel):
+    people: int
+    only_you: bool
+    first_day: str | None = None
+    last_day: str | None = None
+    synced_at: str | None = None
+
+
+class EnterpriseProduct(BaseModel):
+    product: str | None = None
+    tokens: int | None
+    requests: int | None
+    counted_by_otel: bool
+
+
+class EnterpriseLeader(BaseModel):
+    rank: int
+    display_name: str
+    team_label: str
+    tokens: int
+    requests: int
+    claude_code_tokens: int
+    active_days: int
+    is_me: bool
+
+
+class EnterpriseTeam(BaseModel):
+    name: str
+    display_name: str
+    initials: str
+    seat_users: int
+    tokens: int
+    requests: int
+
+
+class EnterpriseLeaderboard(BaseModel):
+    rows: list[EnterpriseLeader]
+    top_count: int
+    teams: list[EnterpriseTeam]
+
+
+class EnterpriseUsage(EnterpriseScope):
+    tokens_outside_claude_code: int | None
+    products: list[EnterpriseProduct]
+    leaderboard: EnterpriseLeaderboard | None = None
+
+
+class EnterpriseCount(BaseModel):
+    metric: str
+    value: int | None
+
+
+class EnterpriseEngagement(EnterpriseScope):
+    counts: list[EnterpriseCount]
+
+
+class ClaudeEnterpriseActivityResponse(BaseModel):
+    days: int
+    usage: EnterpriseUsage | None = None
+    engagement: EnterpriseEngagement | None = None
+
+
+@router.get("/claude-enterprise", response_model=ClaudeEnterpriseActivityResponse)
+def get_claude_enterprise_activity(
+    days: str | None = Query(None, description="Period in days; one of 7, 30 or 90, anything else falls back to 30"),
+    user: dict = Depends(get_current_user),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+) -> dict:
+    """Claude Enterprise seat usage and engagement for the Activity center:
+    totals by product over the rows the caller's package grant and row policy
+    allow. ``usage.leaderboard`` ranks the seat users those rows hold by tokens
+    outside Claude Code, with team totals, when the leaderboard is on and the
+    rows are not only the caller's own; it is ``null`` otherwise, when no seat
+    has usage outside Claude Code in the period, or when a row policy masks a
+    column the ranking uses. ``usage`` and ``engagement`` are ``null`` when the
+    caller cannot read that table or it has not synced yet. A read that returns
+    either is audited as ``usage.claude_enterprise_view``."""
+    from app.services.activity_summary import resolve_period_days
+    from app.services.claude_enterprise_activity import read_claude_enterprise_activity
+
+    period_days = resolve_period_days(days)
+    try:
+        found = read_claude_enterprise_activity(user, period_days, conn)
+    except PolicyError as exc:
+        raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id}) from exc
+    if found["table_ids"]:
+        log_safe(
+            user_id=str(user["id"]),
+            action="usage.claude_enterprise_view",
+            resource="claude_enterprise_usage",
+            params={
+                "days": period_days,
+                "tables": found["table_ids"],
+                "leaderboard_rows": len(((found["usage"] or {}).get("leaderboard") or {}).get("rows") or []),
+            },
+            result="success",
+        )
+    return {"days": period_days, "usage": found["usage"], "engagement": found["engagement"]}
 
 
 # ---------------------------------------------------------------------------

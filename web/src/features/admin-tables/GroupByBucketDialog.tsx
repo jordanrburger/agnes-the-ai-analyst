@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import { DialogShell } from '../../patterns/DialogShell'
+import { LoadFailed } from '../../patterns/LoadFailed'
 import { ListRow } from '../../patterns/ListRow'
 import { ListSearch } from '../../patterns/LongList'
 import { matchesAllTerms } from '../../patterns/quickFilter'
@@ -92,14 +93,8 @@ export function GroupByBucketDialog({
   }
 
   let content
-  if (slugs.isPending) content = <StateView state="loading" message="Loading buckets" />
-  else if (slugs.isError)
-    content = (
-      <StateView
-        state="failed"
-        message="Could not load the data packages. Close this and try again."
-      />
-    )
+  if (slugs.isPending) content = <StateView state="loading" message="Loading buckets…" />
+  else if (slugs.isError) content = <LoadFailed what="the data packages" query={slugs} />
   else if (plan.length === 0)
     content = <StateView state="empty" message="No buckets to group. Register some tables first." />
   else

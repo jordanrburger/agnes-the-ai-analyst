@@ -1015,7 +1015,9 @@ from app.api.home_day import router as home_day_router
 from app.api.home_layout import router as home_layout_router
 from app.api.home_pins import router as home_pins_router
 from app.api.nav_pins import router as nav_pins_router
+from app.api.app_menu import router as app_menu_router
 from app.api.data_apps_signals import router as data_apps_signals_router
+from app.api.agent_flags import router as agent_flags_router
 from app.api.monitoring import router as monitoring_router
 from app.api.initial_workspace import router as initial_workspace_router
 from app.api.issues import router as issues_router
@@ -2270,17 +2272,6 @@ async def lifespan(app):
 
         ensure_pg_at_head()
 
-    try:
-        from connectors.internal.registry import (
-            ensure_internal_package_seeded,
-            ensure_internal_tables_registered,
-        )
-
-        newly_registered_internal = ensure_internal_tables_registered()
-        ensure_internal_package_seeded(newly_registered=newly_registered_internal)
-    except Exception:
-        logger.exception("internal data-source seed failed; continuing")
-
     from src.db_pg import seed_lease
 
     with seed_lease():
@@ -2315,6 +2306,18 @@ async def lifespan(app):
             _ug_repo.ensure_system_strict(SYSTEM_SUPER_ADMIN_GROUP, "System: super admins")
         except Exception as e:
             logger.warning("Could not seed system groups: %s", e)
+
+        try:
+            from connectors.internal.registry import (
+                ensure_internal_package_seeded,
+                ensure_internal_tables_registered,
+            )
+
+            await asyncio.to_thread(
+                lambda: ensure_internal_package_seeded(newly_registered=ensure_internal_tables_registered())
+            )
+        except Exception:
+            logger.exception("internal data-source seed failed; continuing")
 
         # Seed the chat resource grant for Everyone on first boot. Chat
         # visibility is gated on an EXPLICIT grant (app.web.router::
@@ -4492,7 +4495,9 @@ def create_app() -> FastAPI:
     app.include_router(computers_view_router)
     app.include_router(home_pins_router)
     app.include_router(nav_pins_router)
+    app.include_router(app_menu_router)
     app.include_router(data_apps_signals_router)
+    app.include_router(agent_flags_router)
     app.include_router(monitoring_router)
     app.include_router(home_layout_router)
     app.include_router(home_day_router)

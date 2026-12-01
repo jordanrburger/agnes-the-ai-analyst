@@ -1263,3 +1263,17 @@ def test_passthrough_result_appends_images_and_an_error_beside_an_image_stays_an
 
     error = passthrough_tool_result('{"error": "view not found"}', None, [{"mime_type": "image/png", "data": "QUFB"}])
     assert tool_result_is_error(error) is True
+
+
+def test_a_search_hit_fences_who_changed_the_file_but_not_when():
+    """The author's display name comes from a source system's user profile,
+    text anyone with a profile controls, so it is fenced like a file name; the
+    timestamp and page are values the server produced."""
+    from src.mcp_tooling import protect_knowledge_content
+
+    hit = {"filename": "a.md", "modified_by": "Anna Fields", "modified_at": "2026-10-06T14:32:00+00:00", "page": 2}
+    out = protect_knowledge_content({"results": [hit, {**hit, "modified_by": None}]}, search=True)
+    first, second = out["results"]
+    assert first["modified_by"] != "Anna Fields" and "Anna Fields" in first["modified_by"]
+    assert first["modified_at"] == hit["modified_at"] and first["page"] == 2
+    assert second["modified_by"] is None

@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { toast } from '../../../patterns/toast'
-import type { PageHeaderProps, QueryLike } from '../../../patterns'
+import type { FailedQuery, PageHeaderProps, QueryLike } from '../../../patterns'
 import type { WalletOverview } from '../api/overview'
 import { walletHeader } from './header'
 import type { WalletSection } from './nav'
@@ -11,7 +11,7 @@ import { WalletHeaderActions } from './WalletHeaderActions'
 import { WalletNav } from './WalletNav'
 
 export interface WalletShell {
-  overview: QueryLike<WalletOverview>
+  overview: QueryLike<WalletOverview> & FailedQuery
   header: PageHeaderProps
   tabs: ReactNode
   notice: ReactNode
