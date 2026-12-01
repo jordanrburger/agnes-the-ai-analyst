@@ -96,6 +96,7 @@ function HomeView({
                   client={client}
                   brand={brand}
                   agents={data.agents}
+                  connectorUi={data.mcp_connector_ui}
                   workspaceDir={data.workspace_dir}
                   onboarded
                   examplePrompts={data.example_prompts}
@@ -110,6 +111,7 @@ function HomeView({
               client={client}
               brand={brand}
               agents={data.agents}
+              connectorUi={data.mcp_connector_ui}
               workspaceDir={data.workspace_dir}
               onboarded={false}
               examplePrompts={data.example_prompts}

@@ -21,9 +21,8 @@ export function selectionFor(
 ): ToolSelection {
   const others = otherTools(agents)
   const fallback = others[0]?.id ?? null
-  if (!connectorUi) return { choice: 'terminal', other: fallback }
   if (tool === 'cli') return { choice: 'terminal', other: fallback }
   if (tool === 'claude-code') return { choice: 'claude-code', other: fallback }
   if (tool && others.some((agent) => agent.id === tool)) return { choice: 'other', other: tool }
-  return { choice: 'claude', other: fallback }
+  return { choice: connectorUi ? 'claude' : 'claude-code', other: fallback }
 }

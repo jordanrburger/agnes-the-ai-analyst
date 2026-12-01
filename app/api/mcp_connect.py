@@ -21,12 +21,12 @@ from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from typing import Literal, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel
 
 from app.auth.dependencies import get_current_user, require_session_token
 from app.auth.jwt import create_access_token
-from app.instance_config import get_mcp_connector_ui_enabled, get_public_url
+from app.instance_config import get_public_url
 from app.web.agent_registry import token_snippet_agents
 from src.repositories import access_token_repo, audit_repo
 
@@ -102,8 +102,6 @@ async def get_mcp_connect_config(
     ready-to-paste config per editor, each holding ``token_placeholder`` where
     the token from ``POST /api/mcp-connect/token`` goes. Never carries a token.
     """
-    if not get_mcp_connector_ui_enabled():
-        raise HTTPException(status_code=404, detail="mcp_connector_ui_disabled")
     from app.web.static_assets import static_url
 
     endpoint_url = (get_public_url() or str(request.base_url).rstrip("/")) + _SSE_PATH

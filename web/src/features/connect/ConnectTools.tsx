@@ -69,10 +69,12 @@ function Mark({ src, fallback }: { src: string | null; fallback: ReactNode }) {
 
 export function ConnectChoice({
   agents,
+  connectorUi,
   choice,
   onPick,
 }: {
   agents: HomeAgent[]
+  connectorUi: boolean
   choice: ToolChoice
   onPick: (choice: ToolChoice) => void
 }) {
@@ -85,13 +87,15 @@ export function ConnectChoice({
         value={choice}
         onValueChange={(next: string) => next && onPick(next as ToolChoice)}
       >
-        <Segmented.Item value="claude">
-          <Mark
-            src={logo(agents, ['claude-desktop', 'claude-ai', 'claude-code'])}
-            fallback={<SparklesIcon size={18} />}
-          />
-          Claude
-        </Segmented.Item>
+        {connectorUi ? (
+          <Segmented.Item value="claude">
+            <Mark
+              src={logo(agents, ['claude-desktop', 'claude-ai', 'claude-code'])}
+              fallback={<SparklesIcon size={18} />}
+            />
+            Claude
+          </Segmented.Item>
+        ) : null}
         <Segmented.Item value="claude-code">
           <Mark src={logo(agents, ['claude-code'])} fallback={<TerminalIcon size={18} />} />
           Claude Code

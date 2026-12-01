@@ -45,6 +45,7 @@ export interface AgentSetupProps {
   client: HomeApi
   brand: string
   agents: HomeAgent[]
+  connectorUi: boolean
   workspaceDir: string
   onboarded: boolean
   examplePrompts: string[]
@@ -54,6 +55,7 @@ export function AgentSetup({
   client,
   brand,
   agents,
+  connectorUi,
   workspaceDir,
   onboarded,
   examplePrompts,
@@ -175,16 +177,20 @@ export function AgentSetup({
                 </p>
                 <ClaudeCodeInstall />
               </div>
-              <p className="tw:m-0 tw:text-sm">
-                <strong>Nothing to install</strong> — use{' '}
-                <ButtonInline onClick={() => pickFromPrestep('claude-desktop')}>
-                  Claude Desktop
-                </ButtonInline>
-                ,{' '}
-                <ButtonInline onClick={() => pickFromPrestep('claude-ai')}>Claude.ai</ButtonInline>{' '}
-                or <ButtonInline onClick={() => pickFromPrestep('chatgpt')}>ChatGPT</ButtonInline>{' '}
-                with the connector URL. Picking one selects it below.
-              </p>
+              {connectorUi ? (
+                <p className="tw:m-0 tw:text-sm">
+                  <strong>Nothing to install</strong> — use{' '}
+                  <ButtonInline onClick={() => pickFromPrestep('claude-desktop')}>
+                    Claude Desktop
+                  </ButtonInline>
+                  ,{' '}
+                  <ButtonInline onClick={() => pickFromPrestep('claude-ai')}>
+                    Claude.ai
+                  </ButtonInline>{' '}
+                  or <ButtonInline onClick={() => pickFromPrestep('chatgpt')}>ChatGPT</ButtonInline>{' '}
+                  with the connector URL. Picking one selects it below.
+                </p>
+              ) : null}
             </div>
           </Collapsible.Content>
         </Collapsible>

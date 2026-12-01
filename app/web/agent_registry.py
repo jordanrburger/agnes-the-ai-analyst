@@ -46,6 +46,7 @@ class Agent:
     # /mcp-connect: the page can write a token-bearing config snippet for it.
     token_snippet: bool = False
     switch: str | None = None
+    cloud: bool = False
 
 
 _CLIENT_TILE_FIELDS: dict[str, dict] = {
@@ -119,6 +120,7 @@ AGENTS: tuple[Agent, ...] = (
         "Claude Desktop can't run a terminal — connect it with the connector URL instead.",
         _icon_if_exists("claude-desktop.ico"),
         connect_guide=True,
+        cloud=True,
     ),
     Agent(
         "claude-ai",
@@ -127,6 +129,7 @@ AGENTS: tuple[Agent, ...] = (
         "Claude.ai can't run a terminal — connect it with the connector URL instead.",
         None,
         connect_guide=True,
+        cloud=True,
     ),
     Agent(
         "chatgpt",
@@ -135,6 +138,7 @@ AGENTS: tuple[Agent, ...] = (
         "ChatGPT can't run a terminal — connect it with the connector URL instead.",
         _icon_if_exists("chatgpt.ico"),
         connect_guide=True,
+        cloud=True,
     ),
     Agent(
         "other",
@@ -149,9 +153,13 @@ AGENTS_BY_ID: dict[str, Agent] = {agent.id: agent for agent in AGENTS}
 
 
 def visible_agents() -> tuple[Agent, ...]:
+    from app.instance_config import get_mcp_connector_ui_enabled
     from app.switches import switch_value
 
-    return tuple(agent for agent in AGENTS if not agent.switch or switch_value(agent.switch))
+    cloud_ok = get_mcp_connector_ui_enabled()
+    return tuple(
+        agent for agent in AGENTS if (not agent.switch or switch_value(agent.switch)) and (cloud_ok or not agent.cloud)
+    )
 
 
 def get_agent(agent_id: str) -> Agent | None:

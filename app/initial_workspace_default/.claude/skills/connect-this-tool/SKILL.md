@@ -71,17 +71,16 @@ add it as a custom connector in the client and sign in to Agnes when the
 client asks. No token is involved, so there is nothing to generate and
 nothing to paste. On a Claude Team or Enterprise plan only a workspace admin
 can add a custom connector; if the button is greyed out, that is why, and
-the admin may already have added Agnes for everyone. Then go to Step 4.
+the admin may already have added Agnes for everyone. These three clients
+reach this instance from their vendor's cloud: if **/home#connect** does not list
+their tool, this instance is not reachable from there, so offer Claude Code,
+Cursor or VS Code instead. Then go to Step 4.
 
 ## Step 2 — send them for a token
 
 Point them at **/mcp-connect** in the browser and tell them to click
 **Generate connector token**, then come back and say "got it". Do not ask
 them to show it to you.
-
-If /mcp-connect is not reachable for them, stop — this instance has the
-connector UI switched off and there is nothing you can do from here. Tell
-them to ask an admin about `mcp.connector_ui_enabled`.
 
 ## Step 3 — give them the config for their tool
 
@@ -147,7 +146,7 @@ and do not invent a setting or a config path.
   Whoever manages Gemini Enterprise for their company registers it with Agnes
   once and enters the two values in that form; after that each person signs
   in with their own Agnes account. Send them to
-  **/documentation/connect-your-tools#gemini-enterprise**, which has the one-off
+  **/documentation/connect-cloud-assistants#gemini-enterprise**, which has the one-off
   command and every field of the form. Do not retype the command from
   memory.
 - **Another client that asks for a Client ID and Client Secret**: the same

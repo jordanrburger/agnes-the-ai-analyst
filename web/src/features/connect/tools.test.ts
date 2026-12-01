@@ -57,8 +57,22 @@ describe('selectionFor', () => {
   it('ignores an unknown tool', () => {
     expect(selectionFor('nope', AGENTS, true).choice).toBe('claude')
   })
+})
 
-  it('shows only the terminal when the connector UI is off', () => {
-    expect(selectionFor('cursor', AGENTS, false).choice).toBe('terminal')
+describe('selectionFor with the connector UI off', () => {
+  const IN_NETWORK = AGENTS.filter(
+    (a) => !['claude-desktop', 'claude-ai', 'chatgpt'].includes(a.id),
+  )
+
+  it('opens on Claude Code for no tool and for every cloud-side connector', () => {
+    for (const tool of [null, 'claude', 'claude-ai', 'claude-desktop', 'chatgpt']) {
+      expect(selectionFor(tool, IN_NETWORK, false).choice).toBe('claude-code')
+    }
+  })
+
+  it('keeps the in-network choices', () => {
+    expect(selectionFor('cursor', IN_NETWORK, false)).toEqual({ choice: 'other', other: 'cursor' })
+    expect(selectionFor('cli', IN_NETWORK, false).choice).toBe('terminal')
+    expect(selectionFor('claude-code', IN_NETWORK, false).choice).toBe('claude-code')
   })
 })

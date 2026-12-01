@@ -31,8 +31,11 @@ SQL a command away.
 
 **Connect your AI assistant with one address** · Available — Copy the
 connector address from **Home** → **Set up your tools**, add it to
-Claude Desktop, Claude.ai, Claude Code, Cursor, VS Code, ChatGPT or Codex, and
-sign in once in your browser.
+Claude Code, Cursor, VS Code or Codex, and sign in once in your browser.
+
+**Connect Claude Desktop, Claude.ai or ChatGPT** · Available [mcp_connector_ui] — These
+assistants connect from their vendor's cloud: add the same address as a
+custom connector and sign in once in your browser.
 
 **Use your data and definitions there** · Available — Your assistant can list
 the tables you can access, look at columns and sample rows, run queries, look
@@ -66,7 +69,7 @@ channels, not AI tools you connect. See
 
 ```screenshot
 path: /home#connect
-state: Set up your tools section, "Connect your AI tool" tab active, connector URL with copy button, tool picker with Claude Desktop selected
+state: Set up your tools section, "Connect your AI tool" tab active, connector URL with copy button, tool picker with Claude Code selected
 crop: the Set up your tools section only
 caption: One connector address and a short guide per tool.
 ```
@@ -85,13 +88,11 @@ crop: the conversation only; no personal account details visible
 caption: Once connected, your own assistant answers from Agnes with your permissions.
 ```
 
-**Walkthrough: connect Claude Desktop.** In Agnes, open **Home** →
-**Set up your tools** and copy the connector address. In Claude Desktop open
-Settings → Connectors → **Add custom connector** and paste it. Sign in to
-Agnes in the browser window that opens and click **Allow**. Ask "What tables
-are available in Agnes?"; a list means it works. On Claude Team or Enterprise
-only the workspace admin can add a connector; **Copy request for your admin**
-writes the message for you.
+**Walkthrough: connect Claude Code.** In Agnes, open **Home** →
+**Set up your tools**, pick Claude Code and copy its `claude mcp add` command.
+Run it in a terminal, start a new Claude Code session, run `/mcp`, choose
+Agnes and **Authenticate**. Ask "What tables are available in Agnes?"; a list
+means it works.
 
 ## Who controls it {#controls}
 
@@ -116,8 +117,9 @@ writes the message for you.
   `/agnes-private` (Codex: `agnes mark-private`) to keep one off the record.
 - **Sign-ins.** The command-line sign-in lasts 90 days; an editor token one
   year. Your profile lists all your tokens and lets you revoke any of them.
-- **Admins** can hide the connector setup pages and decide which outside
-  tools reach your assistant. Expensive warehouse queries hit a cost guard;
+- **Admins** can hide the setup for assistants that connect from their
+  vendor's cloud and decide which outside tools reach your assistant.
+  Expensive warehouse queries hit a cost guard;
   the message suggests a smaller snapshot instead.
 
 ---
