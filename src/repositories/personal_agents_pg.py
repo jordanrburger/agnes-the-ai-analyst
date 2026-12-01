@@ -24,7 +24,6 @@ _PLAIN_TABLES = (
 _KEYED_TABLES: dict[str, tuple[str, ...]] = {
     "agent_tool_approvals": ("grant_key",),
     "agent_contacts": ("user_id",),
-    "agent_credentials": ("binding_kind", "binding_ref"),
     "user_agent_admin_tools": ("user_id",),
     "artifact_agent_content_grants": ("artifact_id",),
     "user_agent_approval_levels": ("user_id",),

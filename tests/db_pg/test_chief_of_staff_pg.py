@@ -508,3 +508,32 @@ def test_the_chief_of_staff_carries_the_craft_only_while_agent_chat_setup_is_on(
     monkeypatch.setattr(switches, "switch_value", lambda name: name != "agent_chat_setup" and real(name))
     off = default_craft(agent)
     assert off and SECTION_TITLE not in off and craft_text() not in off
+
+
+def _retired_chief_of_staff() -> str:
+    from src.db_pg import get_engine
+    from src.repositories import agents_repo, personal_agents_repo
+
+    agents_repo().create(id="ag-old-cos", owner_user_id="owner1", name="Chief of Staff", slug="chief-of-staff")
+    with get_engine().begin() as conn:
+        personal_agents_repo().insert(conn, "owner1", "ag-old-cos")
+    return str(agents_repo().get_or_create_default("owner1")["id"])
+
+
+def test_a_credential_of_the_former_chief_of_staff_still_opens_on_the_default(tmp_path, monkeypatch, pg_engine):
+    from cryptography.fernet import Fernet
+
+    monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+    _switches(monkeypatch, "chief_of_staff")
+    _pg_client(tmp_path, monkeypatch, pg_engine)
+    _make_owner_and_group()
+    from src.chief_of_staff.provisioning import ensure_chief_of_staff
+    from src.repositories import agent_credentials_repo
+
+    default_id = _retired_chief_of_staff()
+    agent_credentials_repo().upsert("ag-old-cos", "git", "github.com", "ghp-secret", actor_id="owner1")
+
+    assert ensure_chief_of_staff("owner1")["id"] == default_id
+
+    assert agent_credentials_repo().get_secret(default_id, "git", "github.com") == "ghp-secret"
+    assert agent_credentials_repo().get_secret("ag-old-cos", "git", "github.com") is None

@@ -107,7 +107,12 @@ def _edited_instructions(agent: dict[str, Any]) -> str | None:
 
 
 def _merge(conn: Any, owner: dict[str, Any], retired: dict[str, Any], default: dict[str, Any]) -> dict[str, int]:
-    from src.repositories import memory_notes_repo, personal_agents_repo, standing_instructions_repo
+    from src.repositories import (
+        agent_credentials_repo,
+        memory_notes_repo,
+        personal_agents_repo,
+        standing_instructions_repo,
+    )
 
     user_id = str(owner["id"])
     counts = personal_agents_repo().merge_agent_on(
@@ -117,6 +122,11 @@ def _merge(conn: Any, owner: dict[str, Any], retired: dict[str, Any], default: d
         from_agent_id=str(retired["id"]),
         into_agent=default,
     )
+    credentials = agent_credentials_repo().move_agent_on(
+        conn, from_agent_id=str(retired["id"]), into_agent_id=str(default["id"])
+    )
+    if credentials:
+        counts["agent_credentials"] = credentials
     notes = memory_notes_repo().move_agent_notes_on(conn, agent_id=str(retired["id"]), user_id=user_id)
     counts.update({f"notes_{key}": value for key, value in notes.items() if value})
     edited = _edited_instructions(retired)
