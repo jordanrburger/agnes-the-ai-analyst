@@ -113,14 +113,19 @@ def _granted(rows: list[dict], source_table: str, user: dict, conn: duckdb.DuckD
     )
 
 
+def _view_exists(analytics: duckdb.DuckDBPyConnection, name: str) -> bool:
+    try:
+        analytics.execute(f"SELECT 1 FROM {quote_ident(name)} LIMIT 0").fetchall()
+    except duckdb.CatalogException:
+        return False
+    return True
+
+
 def _governed_source(
     analytics: duckdb.DuckDBPyConnection, row: dict, user: dict, columns: tuple[str, ...]
 ) -> tuple[str, dict, frozenset[str], frozenset[str]] | None:
     relation = policied_relation(row["id"], user)
-    synced = analytics.execute(
-        "SELECT 1 FROM information_schema.tables WHERE table_name = ?", [relation.view_name]
-    ).fetchall()
-    if not synced:
+    if not _view_exists(analytics, relation.view_name):
         return None
     if relation.policied:
         assert_no_empty_policy_mapping(table_id=relation.table_id, row=row)
