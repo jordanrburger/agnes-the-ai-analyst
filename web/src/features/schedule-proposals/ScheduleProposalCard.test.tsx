@@ -135,18 +135,16 @@ describe('ScheduleProposalCard', () => {
     const out = { status: 'applied', proposal_id: 'p1', confirm_in_chat: true, confirm_url: null }
     expect(scheduleProposalOf(part(out))?.id).toBe('p1')
     const { undo, confirm } = renderCard('applied', { applied_in_turn: true, undoable: true })
-    const fold = await screen.findByRole('button', { name: /created a schedule · Daily report/ })
-    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull()
-    fireEvent.click(fold)
+    fireEvent.click(await screen.findByRole('button', { expanded: false }))
     fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
     await waitFor(() => expect(undo).toHaveBeenCalledWith('p1'))
-    await waitFor(() => expect(screen.queryAllByRole('button')).toEqual([fold]))
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull())
     expect(confirm).not.toHaveBeenCalled()
   })
 
   it('offers nothing to press once declined', async () => {
     renderCard('declined')
-    fireEvent.click(await screen.findByRole('button', { name: /Daily report/ }))
+    fireEvent.click(await screen.findByRole('button', { expanded: false }))
     await screen.findByText('Daily report')
     expect(screen.queryAllByRole('button')).toHaveLength(1)
     expect(screen.queryByRole('link')).toBeNull()

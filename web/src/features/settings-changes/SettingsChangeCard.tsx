@@ -117,7 +117,11 @@ export function SettingsChangeCard({
     </ChatCard>
   )
   const open =
-    asked || pending || row.status === 'applying' || row.status === 'failed' || revealed.length > 0
+    pending ||
+    row.status === 'applying' ||
+    row.status === 'failed' ||
+    revealed.length > 0 ||
+    (asked && row.status === 'applied')
   if (open) return card
   return (
     <ChatFold

@@ -159,7 +159,7 @@ export function ScheduleProposalCard({
       </ChatCardActions>
     </ChatCard>
   )
-  if (asked || row.status === 'pending') return card
+  if (row.status === 'pending' || (asked && row.status === 'applied')) return card
   return (
     <ChatFold
       summary={
