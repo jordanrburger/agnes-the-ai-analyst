@@ -1,7 +1,6 @@
 import { ButtonInline } from '@keboola/design'
-import { ChevronDown, ChevronRight } from '@keboola/design/icons'
 import { useState } from 'react'
-import { MarginNote } from '../../patterns'
+import { ChatFold, MarginNote } from '../../patterns'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
 import { pluralize } from '../../patterns/pluralize'
 import type { Exchange, ExchangeEntry } from './agentExchange'
@@ -82,39 +81,26 @@ export const AgentExchangeLine = ({
 }: {
   exchange: Exchange
   identity: AssistantIdentity
-}) => {
-  const [open, setOpen] = useState(false)
-  const Chevron = open ? ChevronDown : ChevronRight
-  return (
-    <div className="tw:flex tw:flex-col tw:gap-2" data-agent-exchange>
-      <div className="tw:flex tw:justify-center">
-        <ButtonInline
-          color="muted"
-          variant="link-reverse"
-          aria-expanded={open}
-          onClick={() => setOpen(!open)}
-        >
-          <span className="tw:inline-flex tw:flex-wrap tw:items-center tw:justify-center tw:gap-1.5">
-            <span>{lead(exchange)}</span>
-            <AgentAvatar seed={exchange.agent.id ?? exchange.agent.name} size={18} />
-            <span>{exchange.agent.name}</span>
-            <Chevron aria-hidden className="tw:size-4" />
-          </span>
-        </ButtonInline>
-      </div>
-      {open && (
-        <div
-          className="tw:flex tw:flex-col tw:gap-1"
-          role="list"
-          aria-label={`Messages with ${exchange.agent.name}`}
-        >
-          {exchange.entries.map((entry) => (
-            <div key={entry.key} role="listitem">
-              <EntryNote entry={entry} exchange={exchange} identity={identity} />
-            </div>
-          ))}
+}) => (
+  <ChatFold
+    summary={
+      <>
+        <span>{lead(exchange)}</span>
+        <AgentAvatar seed={exchange.agent.id ?? exchange.agent.name} size={18} />
+        <span>{exchange.agent.name}</span>
+      </>
+    }
+  >
+    <div
+      className="tw:flex tw:flex-col tw:gap-1"
+      role="list"
+      aria-label={`Messages with ${exchange.agent.name}`}
+    >
+      {exchange.entries.map((entry) => (
+        <div key={entry.key} role="listitem">
+          <EntryNote entry={entry} exchange={exchange} identity={identity} />
         </div>
-      )}
+      ))}
     </div>
-  )
-}
+  </ChatFold>
+)
