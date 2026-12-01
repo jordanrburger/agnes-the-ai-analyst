@@ -764,21 +764,23 @@ class TestDeploy:
 
         real_resolve = git_repos.resolve_ref
         live_before = real_resolve("sapp", git_repos.LIVE_REF)
+        short = real_resolve("sapp", "main")[:8]
         calls: list[str] = []
 
         def resolve_appearing_later(slug, ref):
             calls.append(ref)
-            if ref == "release" and calls.count("release") == 1:
+            if ref == short and calls.count(short) == 1:
                 return None
-            return real_resolve(slug, "main" if ref == "release" else ref)
+            return real_resolve(slug, ref)
 
         monkeypatch.setattr(data_apps_api, "resolve_ref", resolve_appearing_later)
         monkeypatch.setattr(git_repos, "resolve_ref", resolve_appearing_later)
 
-        r = client_as_user.post("/api/data-apps/sapp/deploy", json={"sha": "release"})
+        r = client_as_user.post("/api/data-apps/sapp/deploy", json={"sha": short})
 
         assert r.status_code == 400
         assert real_resolve("sapp", git_repos.LIVE_REF) == live_before
+        assert calls.count(short) == 1
 
     def test_runner_down_sets_error(self, client_as_user, dead_runner, seeded_repo_with_commit):
         r = client_as_user.post("/api/data-apps/sapp/deploy", json={})
