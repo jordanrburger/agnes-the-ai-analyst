@@ -1,0 +1,6 @@
+{
+  "apply": [
+    "0703_corpus_chunk_embed_model"
+  ],
+  "stamp": "0704_drop_data_app_signals"
+}
