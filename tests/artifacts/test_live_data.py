@@ -1582,6 +1582,12 @@ def test_a_shared_artifact_accepts_ctes_table_functions_and_values_over_register
             },
             [],
         ),
+        (
+            {"sql": "SELECT * FROM `project.sales.orders` o JOIN sales.order_lines l USING (id)"},
+            ["sales.order_lines (not in the table catalog)"],
+        ),
+        ({"sql": "SELECT * FROM `project.sales.orders` o JOIN sales.orders l USING (id)"}, []),
+        ({"sql": "SELECT * FROM `project.sales.orders` o, o.items AS it"}, []),
         ({"sql": "SELECT count(*) AS n FROM agnes_sessions"}, ["agnes_sessions (not in the table catalog)"]),
         (
             {"sql": "", "metric": {"id": "m1"}, "pin": {"table": "dropped_table"}},

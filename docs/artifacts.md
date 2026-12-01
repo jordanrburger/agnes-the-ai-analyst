@@ -2445,8 +2445,12 @@ fix is an admin's: grant the account a data package carrying those tables
 through one of its groups. A query naming a table that matches no row of the
 table registry is refused the same way, the table marked `(not in the table
 catalog)`, whoever the account is, admins included: an unregistered table has
-no grant anyone can check. CTE names, table functions (`range`, `unnest`),
-`VALUES` lists and `information_schema` / `pg_catalog` are not tables and pass.
+no grant anyone can check. CTE names, table functions (`range`, `unnest`) and
+`VALUES` lists are not tables and pass. `information_schema` and `pg_catalog`
+names are skipped by this registry check only; the SQL gate still refuses
+system relations, so an artifact query cannot read them. A BigQuery
+`dataset.table` path must match a registry row by its BigQuery path, like a
+full backtick path.
 The check runs on create, publish, head moves and data-settings changes, before
 the publish row check; it does not touch artifacts already published, whose
 readers get a per-query error from the refresh instead.

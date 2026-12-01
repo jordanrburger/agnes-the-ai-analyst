@@ -5080,7 +5080,7 @@ def resolve_table_dependencies(
         if require_resolved:
             _require_bigquery_relations_resolved(text, ids, repo)
         elif require_registered:
-            _require_bare_names_registered(text, _registered_names(ids, rows) | skipped)
+            _require_bare_names_registered(text, _registered_names(ids, rows) | skipped, ids, repo)
     return ids
 
 
@@ -5089,7 +5089,7 @@ def _registered_names(ids: list[str], rows: list[dict]) -> set[str]:
     return {str(r.get("id") or "").lower() for r in matched} | {str(r.get("name") or "").lower() for r in matched}
 
 
-def _require_bare_names_registered(text: str, known: set[str]) -> None:
+def _require_bare_names_registered(text: str, known: set[str], ids: list[str], repo) -> None:
     import sqlglot
     from sqlglot import exp
     from sqlglot.optimizer.scope import traverse_scope
@@ -5102,11 +5102,25 @@ def _require_bare_names_registered(text: str, known: set[str]) -> None:
     for scope in scopes:
         visible = {name.lower() for name in scope.cte_sources}
         for table in scope.tables:
-            if not isinstance(table.this, exp.Identifier) or not table.name or table.db or table.catalog:
+            if not isinstance(table.this, exp.Identifier) or not table.name or table.catalog:
+                continue
+            if table.db:
+                _require_dataset_path_registered(table, scope, visible, ids, repo)
                 continue
             name = table.name.lower()
             if name not in visible and name not in known and name not in _recursive_cte_names(table):
                 raise UnresolvedTableDependency(table.name)
+
+
+def _require_dataset_path_registered(table, scope, visible: set[str], ids: list[str], repo) -> None:
+    others = {str(name).lower() for name in scope.sources if str(name).lower() != table.alias_or_name.lower()}
+    if table.db.lower() in others | visible:
+        return
+    row = repo.find_by_bq_path(table.db, table.name)
+    if row is None:
+        raise UnresolvedTableDependency(f"{table.db}.{table.name}")
+    if str(row.get("id")) not in ids:
+        ids.append(str(row.get("id")))
 
 
 def _recursive_cte_names(node) -> set[str]:
