@@ -622,6 +622,7 @@ SWEEP: dict[str, SweptFlag] = {
     "graph_write_time_resolution": SweptFlag(("features", "graph_write_time_resolution")),
     "graph_auto_reconcile": SweptFlag(("features", "graph_auto_reconcile")),
     "graph_word_order_key": SweptFlag(("features", "graph_word_order_key")),
+    "ontology_query_map": SweptFlag(("features", "ontology_query_map")),
     "mcp_source_instructions": SweptFlag(
         ("features", "mcp_source_instructions"),
         (StatusProbe("analyst_a", "/api/mcp/passthrough/instructions", (404,), (200,)),),

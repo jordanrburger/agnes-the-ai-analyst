@@ -499,10 +499,17 @@ def _erase_started(chat_id: str) -> bool:
         return True
 
 
+def _managed_document_session(chat_id: str) -> bool:
+    from src.sharepoint_access.dependencies import managed_session_files
+
+    return bool(managed_session_files([chat_id]))
+
+
 def _withheld_from_admins(session: Any) -> bool:
     return (
         getattr(session, "knowledge_repository_touched_at", None) is not None
         or getattr(session, "private_since", None) is not None
+        or _managed_document_session(session.id)
     )
 
 
@@ -647,7 +654,7 @@ def export_chat_session_jsonl(chat_id: str) -> Path | None:
         return None
     from src.source_access.session_audience import withheld_from_admins
 
-    if withheld_from_admins(chat_id) or _erase_started(chat_id):
+    if withheld_from_admins(chat_id) or _managed_document_session(chat_id) or _erase_started(chat_id):
         _drop_withheld_export(target_dir, chat_id)
         return None
 
@@ -914,6 +921,10 @@ def ensure_chat_transcript_current(chat_id: str) -> ChatTranscriptFreshness:
     # Respect the flag even though the session itself resolved fine — an
     # instance with chat export disabled must never write to disk just
     # because an admin opened the viewer.
+    if _managed_document_session(chat_id):
+        if owner:
+            _drop_withheld_export(_session_data_dir() / owner["id"], chat_id)
+        return freshness
     if export_disabled:
         return freshness
     if not owner:

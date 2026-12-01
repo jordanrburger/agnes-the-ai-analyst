@@ -143,7 +143,13 @@
     "0706_data_app_screenshots",
     "0707_chat_message_copied_from",
     "0708_drop_data_app_signals",
-    "0709_artifact_prepared_numbers"
+    "0709_artifact_prepared_numbers",
+    "0710_document_reader_access",
+    "0711_document_reader_workbooks",
+    "0712_sharepoint_reader_binding",
+    "0713_search_fp_no_endpoint",
+    "0714_ontology_draft_questions",
+    "0715_ontology_type_undo"
   ],
-  "stamp": "0710_account_merges"
+  "stamp": "0716_account_merges"
 }

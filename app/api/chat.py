@@ -2206,6 +2206,10 @@ async def open_in_full_chat(
     source = repo.get_session(chat_id)
     if source is None or source.user_email != user["email"]:
         raise HTTPException(404)
+    from src.sharepoint_access.dependencies import managed_session_files
+
+    if await asyncio.to_thread(managed_session_files, [chat_id]):
+        raise HTTPException(status_code=409, detail="managed_document_conversation_cannot_be_copied")
     if not repo.profile_context_supported:
         raise RequiresPostgresBackend("artifact companion chat (chat_sessions.profile_context)")
     if not is_companion_session(source):
@@ -2463,6 +2467,8 @@ def get_follow_up_suggestion(
     repo = _get_repo(request)
     s = repo.get_session(chat_id)
     if s is None or s.user_email != user["email"]:
+        raise HTTPException(404)
+    if session_audience.hidden_under_view_as(s, user):
         raise HTTPException(404)
     from app.instance_config import get_agent_data_app_access_enabled
 
@@ -3435,6 +3441,8 @@ def _ticket_role(request: Request, chat_id: str, user: dict) -> Literal["owner",
     repo = _get_repo(request)
     s = repo.get_session(chat_id)
     if s is None or s.user_email != user["email"]:
+        raise HTTPException(404)
+    if session_audience.hidden_under_view_as(s, user):
         raise HTTPException(404)
     if is_agent_thread(s) and not main_conversation_runnable(s):
         return "revoked"
@@ -5446,7 +5454,15 @@ async def _read_during_attach(
         for task in (reading, attaching):
             if not task.done():
                 task.cancel()
-        await asyncio.gather(reading, attaching, return_exceptions=True)
+        with anyio.CancelScope(shield=True):
+            try:
+                await asyncio.wait({reading, attaching})
+            except asyncio.CancelledError:
+                await asyncio.wait({reading, attaching})
+                raise
+        for task in (reading, attaching):
+            if not task.cancelled():
+                task.exception()
 
 
 def _release_selection_after_admission(staging: SelectionImageStaging, completion: Future[Admission]) -> None:
@@ -5706,6 +5722,12 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
         await ws.close(code=4401, reason="invalid_or_expired_ticket")
         return
     chat_id_v, user_email, by_person, by_agent, answered_from = consumed
+
+    from src.sharepoint_access.dependencies import managed_session_files
+
+    if await asyncio.to_thread(managed_session_files, [chat_id_v]):
+        await ws.close(code=4403, reason="managed_documents_require_direct_read")
+        return
 
     await ws.accept()
     mgr: ChatManager = ws.app.state.chat_manager

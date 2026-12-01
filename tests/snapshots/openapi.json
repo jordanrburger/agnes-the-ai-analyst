@@ -14220,6 +14220,45 @@
         "title": "ApproveInstructionsRequest",
         "type": "object"
       },
+      "ApprovedCalculationSelection": {
+        "additionalProperties": false,
+        "properties": {
+          "calculation_id": {
+            "pattern": "^[a-z][a-z0-9_]{0,63}$",
+            "title": "Calculation Id",
+            "type": "string"
+          },
+          "calculation_revision": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Calculation Revision",
+            "type": "string"
+          },
+          "where_values": {
+            "anyOf": [
+              {
+                "items": {
+                  "maxLength": 128,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "maxItems": 32,
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Where Values"
+          }
+        },
+        "required": [
+          "calculation_id",
+          "calculation_revision"
+        ],
+        "title": "ApprovedCalculationSelection",
+        "type": "object"
+      },
       "ApproverUnavailableOut": {
         "properties": {
           "agent_name": {
@@ -31328,7 +31367,7 @@
         "type": "object"
       },
       "AudienceClassIn": {
-        "description": "One per-scope audience-class row (2026-08-30 plan, Task 8; spec\n\u00a74.1-4.3) \u2014 ``name`` is the tag Slice 4b's ``claims.audience`` column\nwill carry (same identifier pattern that column's ingest validation\nuses), ``group_ids`` is the set of Agnes groups whose membership defines\n\"holds this class\". Order carries no ordinal field of its own \u2014 position\nin ``ConfirmScopeBody.audience_classes``'s list IS the privilege rank.",
+        "description": "One per-scope audience-class row (2026-08-30 plan, Task 8; spec\n\u00a74.1-4.3) \u2014 ``name`` is the tag Slice 4b's ``claims.audience`` column\nwill carry (same identifier pattern that column's ingest validation\nuses), ``group_ids`` is the set of groups whose membership defines\n\"holds this class\". Order carries no ordinal field of its own \u2014 position\nin ``ConfirmScopeBody.audience_classes``'s list IS the privilege rank.",
         "properties": {
           "group_ids": {
             "items": {
@@ -44734,6 +44773,50 @@
         "title": "ColleagueOut",
         "type": "object"
       },
+      "CollectionExtractJob": {
+        "properties": {
+          "job_id": {
+            "title": "Job Id",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id",
+          "status"
+        ],
+        "title": "CollectionExtractJob",
+        "type": "object"
+      },
+      "CollectionExtractResult": {
+        "properties": {
+          "job_id": {
+            "title": "Job Id",
+            "type": "string"
+          },
+          "jobs": {
+            "items": {
+              "$ref": "#/components/schemas/CollectionExtractJob"
+            },
+            "title": "Jobs",
+            "type": "array"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id",
+          "status",
+          "jobs"
+        ],
+        "title": "CollectionExtractResult",
+        "type": "object"
+      },
       "CollectionFact": {
         "properties": {
           "claim_count": {
@@ -45334,6 +45417,17 @@
       },
       "CollectionListOut": {
         "properties": {
+          "document_calculations_next_after": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Calculations Next After"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/CollectionOut"
@@ -45382,6 +45476,20 @@
               }
             ],
             "title": "Description"
+          },
+          "document_calculations": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/DocumentCalculationOut"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Calculations"
           },
           "id": {
             "title": "Id",
@@ -47611,6 +47719,65 @@
         "title": "ConfigureResponse",
         "type": "object"
       },
+      "ConfiguredDocumentReader": {
+        "properties": {
+          "active": {
+            "title": "Active",
+            "type": "boolean"
+          },
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "status": {
+            "enum": [
+              "unconfigured",
+              "awaiting_refresh",
+              "refreshing",
+              "ready",
+              "expired"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "verified_until": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verified Until"
+          }
+        },
+        "required": [
+          "status",
+          "id",
+          "name",
+          "email",
+          "active"
+        ],
+        "title": "ConfiguredDocumentReader",
+        "type": "object"
+      },
       "ConfirmScheduleProposalOut": {
         "properties": {
           "applied": {
@@ -47713,6 +47880,22 @@
               }
             ],
             "title": "Min Modified"
+          },
+          "preparation_profile": {
+            "anyOf": [
+              {
+                "enum": [
+                  "default",
+                  "docling-cpu",
+                  "docling-cuda"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preparation Profile"
           },
           "source_scope_id": {
             "minLength": 1,
@@ -61243,6 +61426,16 @@
       "DataSourceCard": {
         "description": "One card on /admin/data-sources: a connection row or a derived source.",
         "properties": {
+          "confluence_sync": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SourceConfluenceCell"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "cost": {
             "anyOf": [
               {
@@ -61256,6 +61449,16 @@
           "derived": {
             "title": "Derived",
             "type": "boolean"
+          },
+          "drive_sync": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SourceDriveCell"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "feeds": {
             "anyOf": [
@@ -61380,8 +61583,30 @@
       "DataSourcesOverview": {
         "description": "Every source on this instance, connection rows first, derived ones last.",
         "properties": {
+          "available_document_source_types": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Available Document Source Types",
+            "type": "array"
+          },
           "can_store_secrets": {
             "title": "Can Store Secrets",
+            "type": "boolean"
+          },
+          "confluence_service_available": {
+            "default": false,
+            "title": "Confluence Service Available",
+            "type": "boolean"
+          },
+          "google_drive_available": {
+            "default": false,
+            "title": "Google Drive Available",
+            "type": "boolean"
+          },
+          "sharepoint_available": {
+            "default": false,
+            "title": "Sharepoint Available",
             "type": "boolean"
           },
           "sources": {
@@ -69107,6 +69332,423 @@
         "title": "DocEntry",
         "type": "object"
       },
+      "DocumentCalculationOut": {
+        "properties": {
+          "operation": {
+            "enum": [
+              "list",
+              "sum",
+              "join"
+            ],
+            "title": "Operation",
+            "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "string"
+          },
+          "selection": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Selection"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "selection",
+          "revision",
+          "operation"
+        ],
+        "title": "DocumentCalculationOut",
+        "type": "object"
+      },
+      "DocumentCountFile": {
+        "properties": {
+          "file_id": {
+            "title": "File Id",
+            "type": "string"
+          },
+          "filename": {
+            "title": "Filename",
+            "type": "string"
+          },
+          "filename_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filename Date"
+          },
+          "occurrences": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Occurrences"
+          },
+          "sha256": {
+            "title": "Sha256",
+            "type": "string"
+          },
+          "source_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Url"
+          }
+        },
+        "required": [
+          "file_id",
+          "filename",
+          "filename_date",
+          "source_url",
+          "sha256",
+          "occurrences"
+        ],
+        "title": "DocumentCountFile",
+        "type": "object"
+      },
+      "DocumentCountsQuery": {
+        "additionalProperties": false,
+        "properties": {
+          "date_from": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date From"
+          },
+          "date_to": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date To"
+          },
+          "match": {
+            "default": "exact",
+            "enum": [
+              "prefix",
+              "exact"
+            ],
+            "title": "Match",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "word": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Word"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "DocumentCountsQuery",
+        "type": "object"
+      },
+      "DocumentCountsResult": {
+        "properties": {
+          "by_month": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "By Month"
+          },
+          "distinct_contents": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Distinct Contents"
+          },
+          "files": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/DocumentCountFile"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "files_with_word": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Files With Word"
+          },
+          "inventory_files": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Inventory Files"
+          },
+          "matched_files": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Matched Files"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "status": {
+            "enum": [
+              "complete",
+              "incomplete"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "total_occurrences": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Occurrences"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "DocumentCountsResult",
+        "type": "object"
+      },
+      "DocumentQueryRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "additional_collection_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 7,
+            "title": "Additional Collection Ids",
+            "type": "array"
+          },
+          "query": {
+            "$ref": "#/components/schemas/ExhaustiveQuery"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "title": "DocumentQueryRequest",
+        "type": "object"
+      },
+      "DocumentReaderCredential": {
+        "additionalProperties": false,
+        "properties": {
+          "credential": {
+            "additionalProperties": {
+              "format": "password",
+              "type": "string",
+              "writeOnly": true
+            },
+            "maxProperties": 2,
+            "minProperties": 1,
+            "title": "Credential",
+            "type": "object"
+          },
+          "subject": {
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Subject",
+            "type": "string"
+          }
+        },
+        "required": [
+          "subject",
+          "credential"
+        ],
+        "title": "DocumentReaderCredential",
+        "type": "object"
+      },
+      "DocumentReaderFolder": {
+        "properties": {
+          "collection_id": {
+            "title": "Collection Id",
+            "type": "string"
+          },
+          "display_path": {
+            "title": "Display Path",
+            "type": "string"
+          },
+          "source_scope_id": {
+            "title": "Source Scope Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source_scope_id",
+          "display_path",
+          "collection_id"
+        ],
+        "title": "DocumentReaderFolder",
+        "type": "object"
+      },
+      "DocumentReaderRefreshJob": {
+        "properties": {
+          "job_id": {
+            "title": "Job Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id"
+        ],
+        "title": "DocumentReaderRefreshJob",
+        "type": "object"
+      },
+      "DocumentReaderRoster": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ConfiguredDocumentReader"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "title": "DocumentReaderRoster",
+        "type": "object"
+      },
+      "DocumentReaderStatus": {
+        "properties": {
+          "has_credential": {
+            "title": "Has Credential",
+            "type": "boolean"
+          },
+          "status": {
+            "enum": [
+              "unconfigured",
+              "awaiting_refresh",
+              "refreshing",
+              "ready",
+              "expired"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "verified_until": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verified Until"
+          }
+        },
+        "required": [
+          "status",
+          "has_credential"
+        ],
+        "title": "DocumentReaderStatus",
+        "type": "object"
+      },
       "DocumentSnapshot": {
         "properties": {
           "excluded": {
@@ -72400,6 +73042,124 @@
         "title": "EventWebhookSecretOut",
         "type": "object"
       },
+      "EvidenceCitation": {
+        "properties": {
+          "cells": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Cells",
+            "type": "array"
+          },
+          "file_id": {
+            "title": "File Id",
+            "type": "string"
+          },
+          "filename": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filename"
+          },
+          "line": {
+            "title": "Line",
+            "type": "integer"
+          },
+          "quote": {
+            "title": "Quote",
+            "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "string"
+          },
+          "sheet": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sheet"
+          },
+          "source_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Sha256"
+          },
+          "source_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Url"
+          }
+        },
+        "required": [
+          "file_id",
+          "revision",
+          "line",
+          "quote"
+        ],
+        "title": "EvidenceCitation",
+        "type": "object"
+      },
+      "EvidenceItem": {
+        "properties": {
+          "citations": {
+            "items": {
+              "$ref": "#/components/schemas/EvidenceCitation"
+            },
+            "title": "Citations",
+            "type": "array"
+          },
+          "record_key_parts": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Record Key Parts"
+          },
+          "values": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Values",
+            "type": "array"
+          }
+        },
+        "required": [
+          "values",
+          "citations"
+        ],
+        "title": "EvidenceItem",
+        "type": "object"
+      },
       "ExchangePolicyBody": {
         "properties": {
           "accept_from": {
@@ -72755,6 +73515,192 @@
           "policy"
         ],
         "title": "ExecutionProfileResponse",
+        "type": "object"
+      },
+      "ExhaustiveQuery": {
+        "properties": {
+          "field": {
+            "title": "Field",
+            "type": "string"
+          },
+          "join_field": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Join Field"
+          },
+          "join_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Join Key"
+          },
+          "join_table": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Join Table"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "operation": {
+            "enum": [
+              "list",
+              "sum",
+              "join"
+            ],
+            "title": "Operation",
+            "type": "string"
+          },
+          "table": {
+            "title": "Table",
+            "type": "string"
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit"
+          },
+          "unit_field": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit Field"
+          },
+          "version_field": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version Field"
+          },
+          "where_field": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Where Field"
+          },
+          "where_values": {
+            "anyOf": [
+              {
+                "items": {
+                  "maxLength": 128,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "maxItems": 32,
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Where Values"
+          }
+        },
+        "required": [
+          "operation",
+          "table",
+          "key",
+          "field"
+        ],
+        "title": "ExhaustiveQuery",
+        "type": "object"
+      },
+      "ExhaustiveResult": {
+        "properties": {
+          "items": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/EvidenceItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "status": {
+            "enum": [
+              "complete",
+              "incomplete"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "total": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total"
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "ExhaustiveResult",
         "type": "object"
       },
       "ExposureSection": {
@@ -114594,12 +115540,51 @@
         "title": "OnlyWhen",
         "type": "object"
       },
+      "OntologyCostOut": {
+        "properties": {
+          "cost_basis": {
+            "title": "Cost Basis",
+            "type": "string"
+          },
+          "documents": {
+            "title": "Documents",
+            "type": "integer"
+          },
+          "estimated_cost_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimated Cost Usd"
+          }
+        },
+        "required": [
+          "documents",
+          "cost_basis"
+        ],
+        "title": "OntologyCostOut",
+        "type": "object"
+      },
       "OntologyDraftCreate": {
         "properties": {
           "name": {
             "default": "Untitled ontology",
             "title": "Name",
             "type": "string"
+          },
+          "questions": {
+            "items": {
+              "maxLength": 300,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 20,
+            "title": "Questions",
+            "type": "array"
           }
         },
         "title": "OntologyDraftCreate",
@@ -114635,6 +115620,17 @@
             "title": "Document Sample",
             "type": "array"
           },
+          "dropped_relationships": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dropped Relationships"
+          },
           "dry_run_results": {
             "anyOf": [
               {},
@@ -114652,6 +115648,16 @@
           "id": {
             "title": "Id",
             "type": "string"
+          },
+          "impact": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OntologyImpactOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "leftover_report": {
             "anyOf": [
@@ -114673,6 +115679,13 @@
             "title": "Node Types",
             "type": "object"
           },
+          "questions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Questions",
+            "type": "array"
+          },
           "saved_model_slug": {
             "anyOf": [
               {
@@ -114683,6 +115696,23 @@
               }
             ],
             "title": "Saved Model Slug"
+          },
+          "skipped_relationships": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Skipped Relationships"
           },
           "updated_at": {
             "anyOf": [
@@ -114718,6 +115748,37 @@
             ],
             "title": "Document Sample"
           },
+          "drop_type": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OntologyTypeDrop"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "dry_run_results": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The last dry run on a sample document and the questions ticked as answered; {} clears it.",
+            "title": "Dry Run Results"
+          },
+          "edge_type_renames": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Relationship types renamed by this save, as new name to previous name.",
+            "title": "Edge Type Renames",
+            "type": "object"
+          },
           "edge_types": {
             "anyOf": [
               {
@@ -114730,6 +115791,18 @@
             ],
             "title": "Edge Types"
           },
+          "expected_updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Updated At"
+          },
           "name": {
             "anyOf": [
               {
@@ -114740,6 +115813,14 @@
               }
             ],
             "title": "Name"
+          },
+          "node_type_renames": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Entity types renamed by this save, as new name to previous name.",
+            "title": "Node Type Renames",
+            "type": "object"
           },
           "node_types": {
             "anyOf": [
@@ -114752,6 +115833,47 @@
               }
             ],
             "title": "Node Types"
+          },
+          "questions": {
+            "anyOf": [
+              {
+                "items": {
+                  "maxLength": 300,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "maxItems": 20,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The saved test questions; replaces the whole list.",
+            "title": "Questions"
+          },
+          "suggest_sample": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OntologySampleSuggestion"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Replace this collection's documents in the sample with a spread of its indexed documents."
+          },
+          "undo_drop": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Undo Drop"
           }
         },
         "title": "OntologyDraftUpdate",
@@ -114923,6 +116045,38 @@
         "title": "OntologyDryRunRequest",
         "type": "object"
       },
+      "OntologyImpactOut": {
+        "properties": {
+          "already_read": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OntologyCostOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "extraction_enabled": {
+            "title": "Extraction Enabled",
+            "type": "boolean"
+          },
+          "in_scope": {
+            "$ref": "#/components/schemas/OntologyCostOut"
+          },
+          "query_map_enabled": {
+            "title": "Query Map Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "in_scope",
+          "extraction_enabled",
+          "query_map_enabled"
+        ],
+        "title": "OntologyImpactOut",
+        "type": "object"
+      },
       "OntologyImportOut": {
         "properties": {
           "draft": {
@@ -114951,6 +116105,61 @@
           "text"
         ],
         "title": "OntologyImportRequest",
+        "type": "object"
+      },
+      "OntologyProposeRequest": {
+        "properties": {
+          "collection_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collection Id"
+          },
+          "replace": {
+            "default": false,
+            "title": "Replace",
+            "type": "boolean"
+          },
+          "sample_size": {
+            "default": 8,
+            "maximum": 12.0,
+            "minimum": 1.0,
+            "title": "Sample Size",
+            "type": "integer"
+          },
+          "use_draft_sample": {
+            "default": false,
+            "description": "Read the draft's own document sample (its first 12 documents) instead of picking one.",
+            "title": "Use Draft Sample",
+            "type": "boolean"
+          }
+        },
+        "title": "OntologyProposeRequest",
+        "type": "object"
+      },
+      "OntologySampleSuggestion": {
+        "properties": {
+          "collection_id": {
+            "title": "Collection Id",
+            "type": "string"
+          },
+          "size": {
+            "default": 8,
+            "maximum": 12.0,
+            "minimum": 1.0,
+            "title": "Size",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "collection_id"
+        ],
+        "title": "OntologySampleSuggestion",
         "type": "object"
       },
       "OntologySaveOut": {
@@ -114982,6 +116191,35 @@
           "report"
         ],
         "title": "OntologySaveOut",
+        "type": "object"
+      },
+      "OntologyTypeDrop": {
+        "properties": {
+          "kind": {
+            "enum": [
+              "entity",
+              "relationship"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "operation_id": {
+            "format": "uuid",
+            "title": "Operation Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "operation_id",
+          "kind",
+          "name"
+        ],
+        "title": "OntologyTypeDrop",
         "type": "object"
       },
       "OpenInFullChatResponse": {
@@ -155620,6 +156858,16 @@
             "title": "No Group Warning",
             "type": "boolean"
           },
+          "preparation_profile": {
+            "default": "default",
+            "enum": [
+              "default",
+              "docling-cpu",
+              "docling-cuda"
+            ],
+            "title": "Preparation Profile",
+            "type": "string"
+          },
           "source_scope_id": {
             "anyOf": [
               {
@@ -159385,6 +160633,104 @@
         "title": "SourceClaim",
         "type": "object"
       },
+      "SourceConfluenceCell": {
+        "properties": {
+          "collection_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collection Id"
+          },
+          "collection_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collection Name"
+          },
+          "collection_slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collection Slug"
+          },
+          "deletion_refused": {
+            "default": false,
+            "title": "Deletion Refused",
+            "type": "boolean"
+          },
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error"
+          },
+          "last_result": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SourceDriveResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "last_run_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Run At"
+          },
+          "schedule": {
+            "title": "Schedule",
+            "type": "string"
+          },
+          "service_account_email": {
+            "title": "Service Account Email",
+            "type": "string"
+          },
+          "site_url": {
+            "title": "Site Url",
+            "type": "string"
+          },
+          "space_id": {
+            "title": "Space Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "schedule",
+          "site_url",
+          "space_id",
+          "service_account_email"
+        ],
+        "title": "SourceConfluenceCell",
+        "type": "object"
+      },
       "SourceConnection": {
         "additionalProperties": true,
         "properties": {
@@ -159433,6 +160779,20 @@
               }
             ],
             "title": "Created By"
+          },
+          "document_reader_folders": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/DocumentReaderFolder"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Reader Folders"
           },
           "enforcement_mode": {
             "anyOf": [
@@ -159768,6 +161128,142 @@
           "tools"
         ],
         "title": "SourceDetailDTO",
+        "type": "object"
+      },
+      "SourceDriveCell": {
+        "description": "A Google Drive connection: its folder, Collection, schedule and last sync.",
+        "properties": {
+          "collection_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collection Id"
+          },
+          "collection_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collection Name"
+          },
+          "collection_slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collection Slug"
+          },
+          "deletion_refused": {
+            "default": false,
+            "title": "Deletion Refused",
+            "type": "boolean"
+          },
+          "folder_id": {
+            "title": "Folder Id",
+            "type": "string"
+          },
+          "folder_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Folder Name"
+          },
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error"
+          },
+          "last_result": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SourceDriveResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "last_run_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Run At"
+          },
+          "recursive": {
+            "default": false,
+            "title": "Recursive",
+            "type": "boolean"
+          },
+          "schedule": {
+            "title": "Schedule",
+            "type": "string"
+          }
+        },
+        "required": [
+          "schedule",
+          "folder_id"
+        ],
+        "title": "SourceDriveCell",
+        "type": "object"
+      },
+      "SourceDriveResult": {
+        "properties": {
+          "added": {
+            "default": 0,
+            "title": "Added",
+            "type": "integer"
+          },
+          "deleted": {
+            "default": 0,
+            "title": "Deleted",
+            "type": "integer"
+          },
+          "failed_count": {
+            "default": 0,
+            "title": "Failed Count",
+            "type": "integer"
+          },
+          "unchanged": {
+            "default": 0,
+            "title": "Unchanged",
+            "type": "integer"
+          },
+          "updated": {
+            "default": 0,
+            "title": "Updated",
+            "type": "integer"
+          }
+        },
+        "title": "SourceDriveResult",
         "type": "object"
       },
       "SourceFeedsCell": {
@@ -204551,6 +206047,65 @@
         ]
       }
     },
+    "/api/admin/document-reader-schedules/run-due": {
+      "post": {
+        "operationId": "dispatch_due_document_readers_api_admin_document_reader_schedules_run_due_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "integer"
+                  },
+                  "title": "Response Dispatch Due Document Readers Api Admin Document Reader Schedules Run Due Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Dispatch Due Document Readers",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
     "/api/admin/google-chat": {
       "get": {
         "description": "Whether a service account key is stored and usable, and the service account's email. Never the key.",
@@ -205333,6 +206888,70 @@
           }
         },
         "summary": "Alias Provenance Rebuild",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/graph/collections/{collection_id}/extract": {
+      "post": {
+        "operationId": "graph_collection_extract_api_admin_graph_collections__collection_id__extract_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "collection_id",
+            "required": true,
+            "schema": {
+              "title": "Collection Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollectionExtractResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Graph Collection Extract",
         "tags": [
           "admin"
         ]
@@ -215066,6 +216685,18 @@
             }
           },
           {
+            "description": "Also count the documents in the sampled collections and the documents already read, each with an estimated cost.",
+            "in": "query",
+            "name": "include_impact",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Also count the documents in the sampled collections and the documents already read, each with an estimated cost.",
+              "title": "Include Impact",
+              "type": "boolean"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -215259,6 +216890,81 @@
           }
         },
         "summary": "Import Ontology Text",
+        "tags": [
+          "ontology"
+        ]
+      }
+    },
+    "/api/admin/ontology/drafts/{draft_id}/propose": {
+      "post": {
+        "description": "One model call over a diverse sample of a collection, or over the draft's\nown document sample, fills an EMPTY draft with a wide ontology (a few broad\nentity and relationship types, with the other names the documents use). Each\ntype keeps one example quote only when it occurs in the sampled text. Nothing\nis saved and nothing is read again: the admin reviews the draft in the\nbuilder, tests it with the dry run and saves it like any imported one.",
+        "operationId": "propose_ontology_api_admin_ontology_drafts__draft_id__propose_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "draft_id",
+            "required": true,
+            "schema": {
+              "title": "Draft Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OntologyProposeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OntologyDraftOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Propose Ontology",
         "tags": [
           "ontology"
         ]
@@ -229561,7 +231267,7 @@
     },
     "/api/admin/sharepoint/connections/{connection_id}/collections/consolidate": {
       "post": {
-        "description": "Fold this connection's own per-scope collections into ONE target.\n\nA site split across many bulk-added scopes (:func:`bulk_add_scopes`,\nbefore it grew the shared-collection option) ends up with one\n``file_corpora`` collection PER scope \u2014 impossible to share, select in\nchat, or reason about as a whole. This is the after-the-fact fix: pick\n(or mint) a target, and every OTHER collection this connection's scopes\ncurrently route to is folded into it.\n\n``target_collection_id`` XOR ``target`` is required (``400\nboth_target_collection_id_and_target`` / ``400\ntarget_required``); an unknown/soft-deleted ``target_collection_id`` is\n``404 collection_not_found``. ``target_collection_id`` may name ANY\nlive collection \u2014 not necessarily one of this connection's own (the\nsame cross-connection sharing bulk-add's ``collection_id`` option\nallows).\n\n``dry_run`` (default ``True``) only lists the collections that WOULD be\nfolded and their file counts \u2014 nothing is touched, and a NAMED\n``target`` is not even minted yet (the response's ``target.id`` is\n``null`` in that case \u2014 a preview must never create data). Set\n``dry_run: false`` to actually perform the merge:\n\n* every row carrying a ``corpus_id`` for a source collection\n  (``corpus_files``, ``corpus_chunks``, ``corpus_file_sources``,\n  ``corpus_file_events``, ``claims``, ``node_alias_sources``) is\n  re-pointed to the target, in ONE transaction\n  (:class:`src.repositories.sharepoint_collection_consolidation_pg.\n  SharePointCollectionConsolidationPgRepository`);\n* every one of THIS connection's scopes that routed to a source now\n  routes to the target;\n* the source collections' ``resource_grants`` are unioned onto the\n  target (a group already granted there keeps its existing grant);\n* the emptied source collections are soft-deleted.\n\nRefused with ``409 collection_referenced_by_other_connection`` (nothing\ntouched) when a source collection is still routed to by a DIFFERENT\nconnection's own scope \u2014 the same collection may be intentionally\nshared cross-connection (bulk-add's ``collection_id`` option), and this\nendpoint only ever folds away collections that belong to THIS\nconnection alone. ``409 consolidation_conflict`` (nothing touched, see\n:class:`~src.repositories.sharepoint_collection_consolidation_pg.\nConsolidationConflict`) when the merge would collide on\n``corpus_files.path`` or ``corpus_file_sources.source_stable_id``.\n\nNot included: ACL-mirroring permission ZONES (``config.acl_zones``) can\ncarry their own, separate per-zone collection id\n(``connectors.sharepoint.acl_sync``) \u2014 this endpoint never touches\nthose, only scope-level collections. A zone routed to a now-consolidated\ncollection needs the ``sharepoint-acl-sync``/``sharepoint-subtree-sweep``\njobs' own reconciliation to catch up.\n\n``include_split_siblings: true`` widens every step above from THIS\nconnection alone to its whole site-split family (see\n:func:`_split_family_connection_ids`) \u2014 one call folds the collections\nof a site split into N parts instead of N repeats with the same\ntarget. A sibling's OWN scope routing to a source is never treated as\n\"foreign\" (that would otherwise 409 on every family member's\ncollection). Refused with ``409 sibling_crawl_running`` (nothing\ntouched, checked BEFORE the real merge, never during a dry run \u2014\n``running`` is still REPORTED in the preview) when a family member\ncurrently has a ``corpus-extraction`` job queued/running \u2014 folding a\ncollection a live crawl might still be writing into out from under it\nis refused the same way an in-flight crawl already blocks other\nconnection-level mutations elsewhere in this module.\n``409 mirrored_scope_in_sources`` (nothing touched) when any SOURCE\ncollection is routed to by an ``access_mode='mirrored'`` scope\n(2026-09 fix): consolidation unions every source collection's grants\nonto the target (see above), which would turn a secure-folder's\nsentinel-owned ``entra:<oid>`` grant into a whole-site grant the moment\nit lands on a collection shared with other, differently-scoped folders\n\u2014 until there is an audience-zone design that can express \"this\nprincipal only for this sub-scope\" on a SHARED collection, folding a\nmirrored scope's collection away is refused outright rather than\nsilently widening its access. Surfaced in the dry-run response too\n(``mirrored_sources``) so an admin sees the blocker before attempting\nthe real merge, same posture as the ``blocking`` (foreign-connection)\nlist above.",
+        "description": "Fold this connection's own per-scope collections into ONE target.\n\nA site split across many bulk-added scopes (:func:`bulk_add_scopes`,\nbefore it grew the shared-collection option) ends up with one\n``file_corpora`` collection PER scope \u2014 impossible to share, select in\nchat, or reason about as a whole. This is the after-the-fact fix: pick\n(or mint) a target, and every OTHER collection this connection's scopes\ncurrently route to is folded into it.\n\n``target_collection_id`` XOR ``target`` is required (``400\nboth_target_collection_id_and_target`` / ``400\ntarget_required``); an unknown/soft-deleted ``target_collection_id`` is\n``404 collection_not_found``. ``target_collection_id`` may name ANY\nlive collection without a reader-managed reservation \u2014 not necessarily one of this connection's own (the\nsame cross-connection sharing bulk-add's ``collection_id`` option\nallows).\n\n``dry_run`` (default ``True``) only lists the collections that WOULD be\nfolded and their file counts \u2014 nothing is touched, and a NAMED\n``target`` is not even minted yet (the response's ``target.id`` is\n``null`` in that case \u2014 a preview must never create data). Set\n``dry_run: false`` to actually perform the merge:\n\n* every row carrying a ``corpus_id`` for a source collection\n  (``corpus_files``, ``corpus_chunks``, ``corpus_file_sources``,\n  ``corpus_file_events``, ``claims``, ``node_alias_sources``) is\n  re-pointed to the target, in ONE transaction\n  (:class:`src.repositories.sharepoint_collection_consolidation_pg.\n  SharePointCollectionConsolidationPgRepository`);\n* every one of THIS connection's scopes that routed to a source now\n  routes to the target;\n* the source collections' ``resource_grants`` are unioned onto the\n  target (a group already granted there keeps its existing grant);\n* the emptied source collections are soft-deleted.\n\nRefused with ``409 collection_referenced_by_other_connection`` (nothing\ntouched) when a source collection is still routed to by a DIFFERENT\nconnection's own scope \u2014 the same collection may be intentionally\nshared cross-connection (bulk-add's ``collection_id`` option), and this\nendpoint only ever folds away collections that belong to THIS\nconnection alone. A reader-managed reservation on the destination is\nreported in the same ``blocking`` list. ``409 consolidation_conflict`` (nothing touched, see\n:class:`~src.repositories.sharepoint_collection_consolidation_pg.\nConsolidationConflict`) when the merge would collide on\n``corpus_files.path`` or ``corpus_file_sources.source_stable_id``.\n``409 sharepoint_merge_in_progress`` means a SharePoint merge is running,\na selected connection belongs to an unfinished split merge, or a source\ncollection is needed as the destination of an unfinished split merge.\n\nNot included: ACL-mirroring permission ZONES (``config.acl_zones``) can\ncarry their own, separate per-zone collection id\n(``connectors.sharepoint.acl_sync``) \u2014 this endpoint never touches\nthose, only scope-level collections. A zone routed to a now-consolidated\ncollection needs the ``sharepoint-acl-sync``/``sharepoint-subtree-sweep``\njobs' own reconciliation to catch up.\n\n``include_split_siblings: true`` widens every step above from THIS\nconnection alone to its whole site-split family (see\n:func:`_split_family_connection_ids`) \u2014 one call folds the collections\nof a site split into N parts instead of N repeats with the same\ntarget. A sibling's OWN scope routing to a source is never treated as\n\"foreign\" (that would otherwise 409 on every family member's\ncollection). Refused with ``409 sibling_crawl_running`` (nothing\ntouched, checked BEFORE the real merge, never during a dry run \u2014\n``running`` is still REPORTED in the preview) when a family member\ncurrently has a ``corpus-extraction`` job queued/running \u2014 folding a\ncollection a live crawl might still be writing into out from under it\nis refused the same way an in-flight crawl already blocks other\nconnection-level mutations elsewhere in this module.\n``409 mirrored_scope_in_sources`` (nothing touched) when any SOURCE\ncollection is routed to by an ``access_mode='mirrored'`` scope\n(2026-09 fix): consolidation unions every source collection's grants\nonto the target (see above), which would turn a secure-folder's\nsentinel-owned ``entra:<oid>`` grant into a whole-site grant the moment\nit lands on a collection shared with other, differently-scoped folders\n\u2014 until there is an audience-zone design that can express \"this\nprincipal only for this sub-scope\" on a SHARED collection, folding a\nmirrored scope's collection away is refused outright rather than\nsilently widening its access. Surfaced in the dry-run response too\n(``mirrored_sources``) so an admin sees the blocker before attempting\nthe real merge, same posture as the ``blocking`` (foreign-connection)\nlist above.",
         "operationId": "consolidate_collections_api_admin_sharepoint_connections__connection_id__collections_consolidate_post",
         "parameters": [
           {
@@ -232109,7 +233815,7 @@
     },
     "/api/admin/sharepoint/connections/{connection_id}/splits/merge": {
       "post": {
-        "description": "Fold several sibling SharePoint connections \u2014 a large site manually\nsplit across them (clones of one source, each with its own folder\nscopes; see the module docstring's \"split a large site\" entry and\n:func:`apply_split`) \u2014 back into THIS connection, carrying over every\nsibling's crawl/facts progress so the merged connection resumes\nINCREMENTALLY instead of re-downloading the site.\n\n``sibling_ids`` (explicit connection ids) or ``all_split_siblings``\n(every OTHER connection named like this one's own split family \u2014 see\n:func:`_all_split_siblings`) picks the siblings; ``400\nboth_sibling_ids_and_all_split_siblings`` / ``400\nsibling_ids_or_all_split_siblings_required`` when neither/both are\ngiven, ``400 no_siblings_found`` when ``all_split_siblings`` resolves to\nnothing. ``target`` (exactly one of ``collection_id``/``name`` \u2014 ``400\nboth_target_fields`` / ``400 target_field_required``) is the collection\nevery involved scope collection folds into, via\n:class:`~src.repositories.sharepoint_collection_consolidation_pg.\nSharePointCollectionConsolidationPgRepository` \u2014 the SAME repository\n:func:`consolidate_collections` uses, never reimplemented here.\n\nRefused BEFORE anything is touched:\n\n* ``404 connection_not_found`` \u2014 an unknown/non-sharepoint id (target or\n  an explicit sibling).\n* ``400 sibling_ids_includes_target`` / ``400 duplicate_sibling_ids`` \u2014\n  ``sibling_ids`` names ``connection_id`` itself, or the same id twice.\n* ``409 target_already_merged`` / ``409 sibling_already_merged`` \u2014 the\n  target (or a sibling) already carries a ``config.merged_into`` marker\n  from an EARLIER split-merge.\n* ``409 crawl_or_facts_running`` \u2014 any involved connection has a\n  queued/running ``corpus-extraction``/``sharepoint-facts-extraction``\n  job (:func:`_connections_with_running_jobs`) \u2014 moving state out from\n  under an active crawl would race its own in-memory bookkeeping.\n* ``409 acl_zones_present`` \u2014 a sibling (or the target) carries\n  ``config.acl_zones`` rows: permission-zone reconciliation is its own\n  surface (see :func:`consolidate_collections`'s own \"Not included\"\n  note) and this endpoint does not attempt to fold it.\n* ``409 audience_class_conflict`` \u2014 a sibling has ``access_mode\n  ='mirrored'`` scopes whose audience-class vocabulary\n  (:func:`_mirrored_audience_signature`) differs from the target's own\n  \u2014 fail closed rather than silently mis-mirror a merged scope.\n* ``409 collection_referenced_by_other_connection`` \u2014 a scope\n  collection being folded is still routed to by a connection OUTSIDE\n  this merge group (:func:`_foreign_connection_referencing_any`), same\n  posture as :func:`consolidate_collections`.\n* ``409 consolidation_conflict`` \u2014 the collection fold itself would\n  collide (duplicate ``corpus_files.path`` / ``corpus_file_sources\n  .source_stable_id``), surfaced by the SAME repository consolidate\n  uses.\n\n``dry_run`` (default ``True``) computes and returns everything the real\nmerge WOULD do \u2014 scopes that would move (deduped by ``(source_scope_id,\ndrive_id)``; a duplicate keeps whichever connection's scope was seen\nfirst, target's own winning ties), crawl/facts state that would be\ncarried and any key collisions and how they would resolve\n(:class:`~src.repositories.sharepoint_connection_merge_pg.\nSharePointConnectionMergePgRepository`), collections that would fold,\nand the same blocking conditions above \u2014 WITHOUT writing anything (a\nnamed ``target.name`` is not minted during a dry run, same rule as\n:func:`consolidate_collections`).\n\n``dry_run: false`` performs the real merge, in this order (each step\nindividually idempotent, so a retried call after a partial failure\nconverges rather than double-applying \u2014 see the module's own state-\nmerge repository docstring): mark the target's ``config.split_merge``\n``in_progress``; fold every involved scope collection into the target\ncollection; union every sibling's crawl/facts state onto the target's\nown; re-point every sibling's ``extraction_runs`` history onto the\ntarget (marking each moved run's ``progress.merged_from``); write the\nmerged, deduped scope list onto the target; mark every sibling\n``config.merged_into`` (its scopes cleared) and the target's\n``config.split_merge`` ``done``.\n\nSiblings are never deleted \u2014 only marked merged-away, scopes cleared.\nTheir ``connection_secrets`` vault rows (if any) are left completely\nuntouched: an admin who wants to fully remove a merged-away sibling can\nstill do so with the generic ``DELETE /api/admin/source-connections\n/{id}``, which already knows how to clean those up \u2014 this endpoint does\nnot reimplement that.",
+        "description": "Fold several sibling SharePoint connections \u2014 a large site manually\nsplit across them (clones of one source, each with its own folder\nscopes; see the module docstring's \"split a large site\" entry and\n:func:`apply_split`) \u2014 back into THIS connection, carrying over every\nsibling's crawl/facts progress so the merged connection resumes\nINCREMENTALLY instead of re-downloading the site.\n\n``sibling_ids`` (explicit connection ids) or ``all_split_siblings``\n(every OTHER connection named like this one's own split family \u2014 see\n:func:`_all_split_siblings`) picks the siblings; ``400\nboth_sibling_ids_and_all_split_siblings`` / ``400\nsibling_ids_or_all_split_siblings_required`` when neither/both are\ngiven, ``400 no_siblings_found`` when ``all_split_siblings`` resolves to\nnothing. ``target`` (exactly one of ``collection_id``/``name`` \u2014 ``400\nboth_target_fields`` / ``400 target_field_required``) is the collection\nevery involved scope collection folds into, via\n:class:`~src.repositories.sharepoint_collection_consolidation_pg.\nSharePointCollectionConsolidationPgRepository` \u2014 the SAME repository\n:func:`consolidate_collections` uses, never reimplemented here.\n\nRefused BEFORE anything is touched:\n\n* ``404 connection_not_found`` \u2014 an unknown/non-sharepoint id (target or\n  an explicit sibling).\n* ``400 sibling_ids_includes_target`` / ``400 duplicate_sibling_ids`` \u2014\n  ``sibling_ids`` names ``connection_id`` itself, or the same id twice.\n* ``409 target_already_merged`` / ``409 sibling_already_merged`` \u2014 the\n  target (or a sibling) already carries a ``config.merged_into`` marker\n  from an EARLIER split-merge.\n* ``409 sharepoint_merge_in_progress`` \u2014 another fold is running, or\n  an unfinished split merge owns a selected connection or needs a\n  selected source collection as its destination.\n* ``409 sharepoint_merge_target_changed`` \u2014 retry the unfinished\n  split merge with its original destination.\n* ``409 sharepoint_merge_destination_unknown`` \u2014 a legacy unfinished\n  merge has folded collections without recording the destination.\n* ``409 crawl_or_facts_running`` \u2014 any involved connection has a\n  queued/running ``corpus-extraction``/``sharepoint-facts-extraction``\n  job (:func:`_connections_with_running_jobs`) \u2014 moving state out from\n  under an active crawl would race its own in-memory bookkeeping.\n* ``409 acl_zones_present`` \u2014 a sibling (or the target) carries\n  ``config.acl_zones`` rows: permission-zone reconciliation is its own\n  surface (see :func:`consolidate_collections`'s own \"Not included\"\n  note) and this endpoint does not attempt to fold it.\n* ``409 audience_class_conflict`` \u2014 a sibling has ``access_mode\n  ='mirrored'`` scopes whose audience-class vocabulary\n  (:func:`_mirrored_audience_signature`) differs from the target's own\n  \u2014 fail closed rather than silently mis-mirror a merged scope.\n* ``409 collection_referenced_by_other_connection`` \u2014 a scope\n  collection being folded is still routed to by a connection OUTSIDE\n  this merge group (:func:`_foreign_connection_referencing`), same\n  posture as :func:`consolidate_collections`. A reader-managed reservation\n  on the destination is reported in the same ``blocking`` list.\n* ``409 consolidation_conflict`` \u2014 the collection fold itself would\n  collide (duplicate ``corpus_files.path`` / ``corpus_file_sources\n  .source_stable_id``), surfaced by the SAME repository consolidate\n  uses.\n\n``dry_run`` (default ``True``) computes and returns everything the real\nmerge WOULD do \u2014 scopes that would move (deduped by ``(source_scope_id,\ndrive_id)``; a duplicate keeps whichever connection's scope was seen\nfirst, target's own winning ties), crawl/facts state that would be\ncarried and any key collisions and how they would resolve\n(:class:`~src.repositories.sharepoint_connection_merge_pg.\nSharePointConnectionMergePgRepository`), collections that would fold,\nand the same blocking conditions above \u2014 WITHOUT writing anything (a\nnamed ``target.name`` is not minted during a dry run, same rule as\n:func:`consolidate_collections`).\n\n``dry_run: false`` performs the real merge, in this order (each step\nindividually idempotent, so a retried call after a partial failure\nconverges rather than double-applying \u2014 see the module's own state-\nmerge repository docstring): resolve or create the destination collection,\nmark the target's ``config.split_merge``\n``in_progress``; fold every involved scope collection into the target\ncollection; union every sibling's crawl/facts state onto the target's\nown; re-point every sibling's ``extraction_runs`` history onto the\ntarget (marking each moved run's ``progress.merged_from``); write the\nmerged, deduped scope list onto the target; mark every sibling\n``config.merged_into`` (its scopes cleared) and the target's\n``config.split_merge`` ``done``.\n\nSiblings are never deleted \u2014 only marked merged-away, scopes cleared.\nTheir ``connection_secrets`` vault rows (if any) are left completely\nuntouched: an admin who wants to fully remove a merged-away sibling can\nstill do so with the generic ``DELETE /api/admin/source-connections\n/{id}``, which already knows how to clean those up \u2014 this endpoint does\nnot reimplement that.",
         "operationId": "merge_split_connections_api_admin_sharepoint_connections__connection_id__splits_merge_post",
         "parameters": [
           {
@@ -233530,7 +235236,7 @@
     },
     "/api/admin/source-connections/{connection_id}": {
       "delete": {
-        "description": "Delete a source connection. 404 if not found; 409 if tables still\nreference it (``connection_in_use``, pinned tables) or if it is the\n``source_type``'s current default and that source has registrations\n(``connection_change_affects_registrations`` \u2014 second RBAC review round,\n2026-08-26; ``?confirm_connection_change=true`` to apply). See\n:func:`_guard_default_repoint`.\n\nSuccess carries an ``X-Agnes-Semantic-References`` header \u2014 the number\nof semantic sources/models tied to this connection (Block 5 of #1707).\nA header, not a body field: the response is ``204 No Content`` (pinned\nby ``test_delete_returns_204``), and this is informational only \u2014 it\nnever blocks the delete, unlike the pinned-tables 409 above.",
+        "description": "Delete a source connection. 404 if not found; 409 if tables still\nreference it (``connection_in_use``, pinned tables) or if it is the\n``source_type``'s current default and that source has registrations\n(``connection_change_affects_registrations`` \u2014 second RBAC review round,\n2026-08-26; ``?confirm_connection_change=true`` to apply). See\n:func:`_guard_default_repoint`.\nA SharePoint fold that is running or still needs this connection returns\n``409 sharepoint_merge_in_progress``.\n\nSuccess carries an ``X-Agnes-Semantic-References`` header \u2014 the number\nof semantic sources/models tied to this connection (Block 5 of #1707).\nA header, not a body field: the response is ``204 No Content`` (pinned\nby ``test_delete_returns_204``), and this is informational only \u2014 it\nnever blocks the delete, unlike the pinned-tables 409 above.",
         "operationId": "delete_connection_api_admin_source_connections__connection_id__delete",
         "parameters": [
           {
@@ -233616,6 +235322,16 @@
             "schema": {
               "title": "Connection Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include_document_reader_folders",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Document Reader Folders",
+              "type": "boolean"
             }
           },
           {
@@ -233856,6 +235572,377 @@
           }
         },
         "summary": "Enable Chat Tools",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/source-connections/{connection_id}/document-readers": {
+      "get": {
+        "operationId": "list_document_readers_api_admin_source_connections__connection_id__document_readers_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "title": "Connection Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 256,
+              "title": "Cursor",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 10,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentReaderRoster"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Document Readers",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/source-connections/{connection_id}/document-readers/{user_id}": {
+      "delete": {
+        "operationId": "delete_document_reader_api_admin_source_connections__connection_id__document_readers__user_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "title": "Connection Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "title": "User Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Document Reader",
+        "tags": [
+          "admin"
+        ]
+      },
+      "get": {
+        "operationId": "get_document_reader_api_admin_source_connections__connection_id__document_readers__user_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "title": "Connection Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "title": "User Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentReaderStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Document Reader",
+        "tags": [
+          "admin"
+        ]
+      },
+      "put": {
+        "operationId": "set_document_reader_api_admin_source_connections__connection_id__document_readers__user_id__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "title": "Connection Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "title": "User Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DocumentReaderCredential"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Document Reader",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/source-connections/{connection_id}/document-readers/{user_id}/verification-jobs": {
+      "post": {
+        "operationId": "refresh_document_reader_api_admin_source_connections__connection_id__document_readers__user_id__verification_jobs_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "title": "Connection Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "title": "User Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentReaderRefreshJob"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Refresh Document Reader",
         "tags": [
           "admin"
         ]
@@ -263097,9 +265184,51 @@
     },
     "/api/collections": {
       "get": {
-        "description": "List collections accessible to the caller (fail-closed).",
+        "description": "List accessible Collections and optionally discover their approved calculations.",
         "operationId": "list_collections_api_collections_get",
         "parameters": [
+          {
+            "description": "Discover approved calculations. Send an empty string for the first page, or the returned cursor.",
+            "in": "query",
+            "name": "document_calculations_after",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 255,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Discover approved calculations. Send an empty string for the first page, or the returned cursor.",
+              "title": "Document Calculations After"
+            }
+          },
+          {
+            "description": "Discover only approved calculations with this operation. Keep it when following the cursor.",
+            "in": "query",
+            "name": "document_calculations_operation",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "list",
+                    "sum",
+                    "join"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Discover only approved calculations with this operation. Keep it when following the cursor.",
+              "title": "Document Calculations Operation"
+            }
+          },
           {
             "in": "header",
             "name": "authorization",
@@ -263542,6 +265671,180 @@
         ]
       }
     },
+    "/api/collections/{collection_id}/document-counts": {
+      "post": {
+        "operationId": "document_counts_api_collections__collection_id__document_counts_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "collection_id",
+            "required": true,
+            "schema": {
+              "title": "Collection Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DocumentCountsQuery"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentCountsResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Document Counts",
+        "tags": [
+          "collections"
+        ]
+      }
+    },
+    "/api/collections/{collection_id}/exhaustive-query": {
+      "post": {
+        "operationId": "exhaustive_query_api_collections__collection_id__exhaustive_query_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "collection_id",
+            "required": true,
+            "schema": {
+              "title": "Collection Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Agnes-Private-Chat",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 255,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Agnes-Private-Chat"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/DocumentQueryRequest"
+                  },
+                  {
+                    "$ref": "#/components/schemas/ApprovedCalculationSelection"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExhaustiveResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Exhaustive Query",
+        "tags": [
+          "collections"
+        ]
+      }
+    },
     "/api/collections/{collection_id}/files": {
       "get": {
         "description": "List files in a collection (all processing statuses) \u2014 paginated,\noptionally filtered by filename/path substring (``q``) and/or exact\n``processing_status`` (``status``), in ``order`` (``newest`` here by\ndefault \u2014 the dashboard's most useful default; see\n``corpus_files_repo().list_for_corpus`` for the full set and its\n``, id ASC`` tie-break).\n\n``limit``/``offset`` are clamped, never rejected \u2014 see\n``_clamp_file_list_limit``/``_clamp_file_list_offset``. A blank ``q`` or\n``status`` (``?q=``, what every HTML form sends for an unset optional)\nmeans \"no filter\", exactly like the ``corpus_id`` handling in\n``search_collections`` above.\n\n``total`` is the row count AFTER the ``q``/``status`` filters and BEFORE\n``limit``/``offset`` \u2014 the number of matches a caller paging through\n``q`` can trust, not the collection's whole file count.",
@@ -263902,7 +266205,7 @@
     },
     "/api/collections/{collection_id}/files/{file_id}/preview": {
       "get": {
-        "description": "What to show for this file, and how \u2014 the modal's single fetch.\n\nReturns a `kind` the client renders directly:\n\n* ``image`` / ``pdf`` \u2014 fetch ``raw_url`` and let the browser draw it.\n* ``text`` \u2014 ``text`` holds the preview (source for textual uploads, the\n  ingested text for formats whose bytes aren't readable), ``truncated``\n  says this response is not the end of the text.\n* ``none`` \u2014 nothing to show yet; ``reason`` says why, in the words the\n  modal shows the caller.\n\nThe text is paged. ``offset`` (characters, default ``0``) and ``limit``\n(default and maximum ``_PREVIEW_MAX_CHARS``; both clamped, never a 422)\nselect one page; the response echoes the ``offset`` it used and adds\n``next_offset`` (``null`` when the page reaches the end) and\n``total_chars``. A caller wanting the whole file chains\n``offset=next_offset`` until it is ``null``. The modal sends no\nparameters and gets the first page, exactly as before. For a textual\nupload the text is what fits in ``_PREVIEW_READ_MAX_BYTES`` of the\nfile: ``total_chars`` counts that window and, when the file continues\npast it, the last page is still ``truncated: true`` with no\n``next_offset`` \u2014 the byte cap is reported, never hidden by paging.\n\n``find`` (optional, a search hit's passage) moves the page to where that\npassage first appears, matching case- and whitespace-insensitively, and\nadds ``match`` (``start``/``end`` within this page's ``text``). A passage\nthat is not in the text leaves the page exactly as without it.\n\nDeliberately one endpoint for every format: the client should not have to\nknow which extensions are streamable, which are text and which are only\npreviewable once ingestion has run.",
+        "description": "What to show for this file, and how \u2014 the modal's single fetch.\n\nReturns a `kind` the client renders directly:\n\n* ``image`` / ``pdf`` \u2014 fetch ``raw_url`` and let the browser draw it.\n* ``text`` \u2014 ``text`` holds the preview (source for textual uploads, the\n  ingested text for formats whose bytes aren't readable), ``truncated``\n  says this response is not the end of the text.\n* ``none`` \u2014 nothing to show yet; ``reason`` says why, in the words the\n  modal shows the caller.\n\nPass ``chunk_id`` from a search result to read the matching chunk with its\nprevious and next chunks in this file. The ``chunks`` field identifies\nthem in order. In this mode pagination describes only that window.\n\nThe text is paged. ``offset`` (characters, default ``0``) and ``limit``\n(default and maximum ``_PREVIEW_MAX_CHARS``; both clamped, never a 422)\nselect one page; the response echoes the ``offset`` it used and adds\n``next_offset`` (``null`` when the page reaches the end) and\n``total_chars``. A caller wanting the whole file chains\n``offset=next_offset`` until it is ``null``. The modal sends no\nparameters and gets the first page, exactly as before. For a textual\nupload the text is what fits in ``_PREVIEW_READ_MAX_BYTES`` of the\nfile: ``total_chars`` counts that window and, when the file continues\npast it, the last page is still ``truncated: true`` with no\n``next_offset`` \u2014 the byte cap is reported, never hidden by paging.\n\n``find`` (optional, a search hit's passage) moves the page to where that\npassage first appears, matching case- and whitespace-insensitively, and\nadds ``match`` (``start``/``end`` within this page's ``text``). A passage\nthat is not in the text leaves the page exactly as without it.\n\nDeliberately one endpoint for every format: the client should not have to\nknow which extensions are streamable, which are text and which are only\npreviewable once ingestion has run.",
         "operationId": "preview_file_api_collections__collection_id__files__file_id__preview_get",
         "parameters": [
           {
@@ -263959,6 +266262,24 @@
                 }
               ],
               "title": "Find"
+            }
+          },
+          {
+            "in": "query",
+            "name": "chunk_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Chunk Id"
             }
           },
           {
@@ -276191,7 +278512,7 @@
     },
     "/api/glossary/search": {
       "get": {
-        "description": "Relevance-ranked search across term + definition (BM25, ILIKE fallback).",
+        "description": "Relevance-ranked search across term, definition and see-also names (BM25, ILIKE fallback).",
         "operationId": "search_glossary_terms_api_glossary_search_get",
         "parameters": [
           {

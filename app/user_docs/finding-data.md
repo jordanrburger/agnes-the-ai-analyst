@@ -165,6 +165,17 @@ What to know:
 
 From a terminal, `agnes collections reindex-folder <collection> <folder or link> --wait` does the same and prints how many files were indexed, unchanged or removed; for a folder of more than about 5,000 files it stops and tells you how many there are, and `--yes` starts it anyway. The chat agent can start it for you too: paste the folder's SharePoint link into the chat and ask it to bring the folder up to date. It asks you first when the folder is that big.
 
+## Reading the context of a search result
+
+Ask your agent to check the paragraphs around a document match when a condition or
+exception could change the answer. From a terminal, run
+`agnes collections search "search terms" --json`, then use the result's IDs
+in `agnes collections cat <corpus_id> <file_id> --chunk-id <chunk_id>`.
+This reads the matching chunk and its immediate neighbors. If the result has
+`matched_on: "filename"`, only the name matched. Run
+`agnes collections cat <corpus_id> <file_id>` without `--chunk-id` to read
+the file from the beginning. You can also omit `--chunk-id` for a content
+match when you want to read the whole file.
 ## Organizing uploaded files
 
 In **Library → Files**, choose **New folder** to create an empty folder. Drag a file into the folder or choose **Move to folder…** in the file’s menu. A folder you create this way keeps its name and opens as a folder even if it contains only one file or you move its last file elsewhere.

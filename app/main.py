@@ -958,6 +958,8 @@ from app.api.collaborative_seat import router as collaborative_seat_router
 from app.api.collaborative_sessions import router as collaborative_sessions_router
 from app.api.collection_folder_reindex import router as collection_folder_reindex_router
 from app.api.collections import router as collections_router
+from app.api.document_queries import router as document_queries_router
+from app.api.document_reader_schedules import router as document_reader_schedules_router
 from app.api.company_decisions import router as company_decisions_router
 from app.api.computer_logins import router as computer_logins_router
 from app.api.computer_screens import router as computer_screens_router
@@ -4275,6 +4277,8 @@ def create_app() -> FastAPI:
     app.include_router(authoring_suggestions_public_router)
     app.include_router(authoring_suggestions_admin_router)
     app.include_router(admin_uploads_router)
+    app.include_router(document_reader_schedules_router)
+    app.include_router(document_queries_router)
     app.include_router(collections_router)
     app.include_router(collection_folder_reindex_router)
     app.include_router(agent_builder_router)

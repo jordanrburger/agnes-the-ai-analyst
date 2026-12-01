@@ -609,6 +609,11 @@ CATALOG: dict[str, AuditEvent] = {
     "graph.stats.rebuild": AuditEvent(
         "graph.stats.rebuild", "mutation", "The node-graph collection-stats summary was rebuilt."
     ),
+    "graph.collection.extract": AuditEvent(
+        "graph.collection.extract",
+        "mutation",
+        "Fact extraction over the documents of one Collection was queued by hand.",
+    ),
     "graph.alias_provenance.rebuild": AuditEvent(
         "graph.alias_provenance.rebuild",
         "mutation",
@@ -786,6 +791,21 @@ CATALOG: dict[str, AuditEvent] = {
         "request whose handler wrote no audit row of its own.",
     ),
     # Task 7 (F2e — secrets, admin config, distribution channels, ingress)
+    "source_connection.document_reader.sweep": AuditEvent(
+        "source_connection.document_reader.sweep", "mutation", "The due delegated document reader schedules were checked."
+    ),
+    "source_connection.document_reader.set": AuditEvent(
+        "source_connection.document_reader.set", "mutation", "A delegated document reader credential was set."
+    ),
+    "source_connection.document_reader.remove": AuditEvent(
+        "source_connection.document_reader.remove", "mutation", "A delegated document reader credential and access were removed."
+    ),
+    "source_connection.document_reader.refresh": AuditEvent(
+        "source_connection.document_reader.refresh", "mutation", "A document reader refresh was queued."
+    ),
+    "source_connection.document_reader.status": AuditEvent(
+        "source_connection.document_reader.status", "read", "A document reader credential status was inspected."
+    ),
     "source_connection.create": AuditEvent(
         "source_connection.create", "mutation", "A named data-source connection was created."
     ),
@@ -3024,6 +3044,11 @@ CATALOG: dict[str, AuditEvent] = {
         "ontology_draft.dry_run", "read", "An admin dry-ran ontology extraction without persisting a draft."
     ),
     "ontology_draft.update": AuditEvent("ontology_draft.update", "mutation", "An ontology draft was updated."),
+    "ontology_draft.propose": AuditEvent(
+        "ontology_draft.propose",
+        "mutation",
+        "An ontology draft was filled with a proposal drafted from a sample of documents.",
+    ),
     "data_package.builder_turn": AuditEvent(
         "data_package.builder_turn", "mutation", "An admin exchanged one turn with the data-package builder assistant."
     ),

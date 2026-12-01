@@ -1,3 +1,4 @@
+import { PrivateDocumentAnswers, type ReadPrivateDocumentQuery } from './PrivateDocumentAnswers'
 import { Fragment, type ReactNode, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { formatNumber } from '../../patterns/numberFormat'
 import { MessageBubble } from '@keboola/design'
@@ -142,6 +143,7 @@ export const AssistantMessage = ({
   conversationalAgents,
   chatConnections,
   workflowRunCards,
+  readPrivateDocumentQuery,
   packageAccess,
   chatId,
   fileChips,
@@ -176,6 +178,7 @@ export const AssistantMessage = ({
   conversationalAgents?: ConversationalAgentsClient
   chatConnections?: ChatConnectionsClient
   workflowRunCards?: WorkflowRunCardClient
+  readPrivateDocumentQuery?: ReadPrivateDocumentQuery
   packageAccess?: PackageAccessClient
   chatId?: string
   fileChips: FileChipsContext | undefined
@@ -752,6 +755,14 @@ export const AssistantMessage = ({
                     ]
                   : []
               })}
+            {chatId && readPrivateDocumentQuery && (
+              <PrivateDocumentAnswers
+                chatId={chatId}
+                parts={steps}
+                read={readPrivateDocumentQuery}
+                question={question}
+              />
+            )}
             {packageAccess &&
               allQueryAccessOffers(steps).map(({ key, offer }) => (
                 <QueryAccessOfferCard key={key} offer={offer} client={packageAccess} />

@@ -70,6 +70,7 @@ from src.repositories.graph_pg import (
     IngestReservedStableId,
     IngestUnresolvedDocIds,
 )
+from src.sharepoint_access.graph_ingest import IngestManagedDocumentScope
 from src.sharepoint_access import graph_aggregate, turn_marks
 from src.sharepoint_access.admin_surface import (
     filter_corrections,
@@ -1100,6 +1101,8 @@ def _facts_ingest_core(body: GraphIngestRequest, user, *, run_orphan_sweep: bool
         ) from exc
     except IngestUnresolvedDocIds as exc:
         raise HTTPException(status_code=400, detail={"reason": "unresolved_doc_ids", "doc_ids": exc.unresolved}) from exc
+    except IngestManagedDocumentScope:
+        raise HTTPException(status_code=409, detail="managed_document_graph_ingest_unavailable") from None
     except IngestReservedStableId as exc:
         raise HTTPException(
             status_code=400,

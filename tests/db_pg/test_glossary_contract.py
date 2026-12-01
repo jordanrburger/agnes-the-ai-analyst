@@ -166,3 +166,10 @@ def test_search_ranks_by_ts_rank_on_pg(pg_engine_at_head, monkeypatch):
     assert ids[0] == "b"  # term match ranks first under ts_rank, despite "Aardvark" < "Churn" alphabetically
     assert "bm25_score" in results[0]
     assert results[0]["bm25_score"] is not None
+
+
+def test_search_matches_see_also_names(repo):
+    repo.create(id="a", term="service", definition="A running system.", see_also=["application", "component"])
+    repo.create(id="b", term="Unrelated", definition="Nothing to do with the query.")
+
+    assert [r["id"] for r in repo.search("application")] == ["a"]

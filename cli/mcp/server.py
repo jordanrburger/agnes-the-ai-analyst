@@ -89,6 +89,7 @@ from src.mcp_tooling import (
     ensure_query_output_size,
     progressive_tool,
     protect_knowledge_content,
+    require_chunk_preview,
     require_path_segment,
     resolve_share_group_ids,
     surface_tool_failure_reasons,
@@ -269,15 +270,32 @@ def catalog() -> dict:
 
 
 @tool(read_only=True)
-def collections_list() -> dict:
-    """List the file Collections you can access (RBAC-filtered).
+def collections_list(
+    document_calculations_after: str | None = "",
+    document_calculations_operation: Literal["list", "sum", "join"] | None = None,
+) -> dict:
+    """List the file Collections you can access (RBAC-filtered). Discover Approved Calculations for complete lists, totals and relationships.
 
-    A Collection is a user-uploaded set of files Agnes has indexed. Returns a
-    dict with an ``items`` list (``id``, ``name``, ``slug``, counts). Use
-    ``collection_get`` for the files inside one collection.
+    For a total, use ``document_calculations_operation="sum"``.
+    Use ``"list"`` for a complete list and ``"join"`` for a relationship.
+    With an operation this returns only matching approved calculations.
+    Follow ``document_calculations_next_after`` with the same operation, even
+    on an empty page. Stop at a null cursor. Omit the cursor to start a new search.
+    When a calculation matches, call ``collections_prepare_calculation`` with its
+    Collection ID, key and revision from this page. For a selection, pass the
+    question's full subject strings as ``where_values``. With no match, keep the
+    requested operation and use a typed calculation only if its approved table
+    and columns are known. To list Collections without calculations, pass a null
+    cursor and omit the operation.
+    Use ``collection_get`` for the files in one Collection.
     """
+    from cli.lib.document_query import collection_listing_params, compact_collection_listing
+
+    params = collection_listing_params(document_calculations_after, document_calculations_operation)
     try:
-        return api_get_json("/api/collections")
+        return compact_collection_listing(
+            api_get_json("/api/collections", **params), compact_base=False, operation=document_calculations_operation
+        )
     except V2ClientError as exc:
         raise ValueError(_mcp_error("collections_list", exc)) from exc
 
@@ -301,6 +319,13 @@ def collection_get(collection_id: str, limit: int = 25, offset: int = 0, q: str 
     filename OR path — this is NOT the whole-word content search
     ``collections_search`` performs inside file text. Use ``q`` to find a
     file by name, use ``collections_search`` to find a passage inside one.
+
+    When present, ``document_query_schema`` describes the approved table names,
+    keys and columns for ``collections_exhaustive_query``. It contains planning
+    metadata and gives no assurance of file access or answer completeness.
+    Prefer a matching ``document_calculations`` entry for a private web result.
+    Pass its map key as ``calculation_id`` and its ``revision`` as
+    ``calculation_revision`` to ``collections_prepare_calculation``.
 
     Args:
         collection_id: Collection id from ``collections_list`` (``col_...``).
@@ -337,14 +362,139 @@ def collection_get(collection_id: str, limit: int = 25, offset: int = 0, q: str 
     detail["files_truncated"] = total > (effective_offset + len(files))
     detail["files_limit"] = page.get("limit", limit)
     detail["files_offset"] = effective_offset
-    return detail
+    from cli.lib.document_query import protect_document_query_metadata
+
+    return protect_document_query_metadata(detail)
+
+
+@tool(read_only=True)
+def collections_prepare_calculation(
+    collection_id: str, calculation_id: str, calculation_revision: str, where_values: list[str] | None = None
+) -> dict:
+    """Prepare a private web result from an Approved Calculation found in collections_list or collection_get.
+
+    Pass the Collection ID, the key in document_calculations and its exact revision.
+    If the entry describes a selection, copy the person's complete subject strings into where_values.
+    Otherwise omit where_values. Pass only these arguments. This tool already creates a private card.
+    The approved calculation supplies scope and units.
+    If status is unavailable, follow the hint before retrying.
+    The card has no answer. Ask the person to open it to check access and completeness.
+    """
+    from cli.lib.document_query import approved_calculation_selection, private_approved_calculation_card
+
+    selection = approved_calculation_selection(collection_id, calculation_id, calculation_revision, where_values)
+    try:
+        detail = api_get_json(f"/api/collections/{encode_segment(collection_id)}")
+    except V2ClientError as exc:
+        if exc.status_code not in (403, 404):
+            raise ValueError(_mcp_error("collections_prepare_calculation", exc)) from exc
+        detail = {}
+    return private_approved_calculation_card(collection_id, selection, detail)
+
+
+@tool(read_only=True)
+def collections_document_counts(
+    collection_id: str,
+    name: str,
+    match: Literal["exact", "prefix"] = "exact",
+    date_from: str | None = None,
+    date_to: str | None = None,
+    word: str | None = None,
+) -> dict:
+    """Count matching files, distinct prepared contents and optional whole-word occurrences in a Collection.
+
+    Use this for exact file or word totals, lists by date, and duplicate-content questions. Get the
+    Collection ID from collections_list. Pass name without its final extension, match="prefix"
+    for a title series or "exact" for a whole title. date_from and date_to are inclusive ISO
+    dates in filenames. word counts case-insensitive whole words in the complete prepared text.
+    On status="complete" report Collection totals, by_month and each source_url or file_id. On "incomplete"
+    report the reason and withhold totals.
+    If truncated, the totals are complete. For missing links page collection_get with q=name, advancing offset
+    by the number of files returned until files_total. Reapply the title and date filters. If a
+    spelling variant is missing, omit q.
+    """
+    from cli.lib.document_query import document_counts_for_tool, document_counts_payload
+
+    payload = document_counts_payload(name, match, date_from, date_to, word)
+    try:
+        result = api_post_json(f"/api/collections/{encode_segment(collection_id)}/document-counts", payload)
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error("collections_document_counts", exc)) from exc
+    return document_counts_for_tool(result)
+
+
+@tool(read_only=True)
+def collections_exhaustive_query(
+    collection_id: str,
+    operation: Literal["list", "sum", "join"],
+    table: str,
+    key: str,
+    field: str,
+    unit: str | None = None,
+    join_table: str | None = None,
+    join_key: str | None = None,
+    join_field: str | None = None,
+    version_field: str | None = None,
+    additional_collection_ids: list[str] | None = None,
+    private_card: bool = False,
+    unit_field: str | None = None,
+    where_field: str | None = None,
+    where_values: list[str] | None = None,
+) -> dict:
+    """List, sum or join records from complete named evidence tables in pilot Collections.
+
+    For a matching entry under ``document_calculations``, call
+    ``collections_prepare_calculation`` instead. Pass published calculation IDs only to that tool.
+    This tool takes verified evidence table and column names.
+
+    ``key`` identifies records. ``field`` is the value or foreign key.
+    ``join_key`` and ``join_field`` name the target table's key and output.
+    A sum requires an explicit ``unit``. Set ``unit_field`` when records have a unit column.
+    For evidence from several Collections, include the remaining IDs in ``additional_collection_ids``.
+    Revisions use the highest integer ``version_field``. To select named subjects after resolving
+    revisions, pass ``where_field`` and 1 to 32 exact ``where_values``. Each needs evidence.
+    Complete results cite source lines or workbook cells. Original prose requires a Reviewed Evidence Manifest.
+    In web conversations set ``private_card=true`` and ask the reader to open the result.
+    The card contains no calculated values.
+    """
+    from cli.lib.document_query import (
+        document_query_payload,
+        private_document_query_card,
+        protect_document_query_result,
+    )
+
+    payload = document_query_payload(
+        operation,
+        table,
+        key,
+        field,
+        unit,
+        join_table,
+        join_key,
+        join_field,
+        version_field,
+        additional_collection_ids,
+        unit_field=unit_field,
+        where_field=where_field,
+        where_values=where_values,
+    )
+    if private_card:
+        return private_document_query_card(collection_id, payload)
+    from cli.v2_client import V2ClientError, api_post_json
+
+    try:
+        return protect_document_query_result(
+            api_post_json(f"/api/collections/{encode_segment(collection_id)}/exhaustive-query", payload)
+        )
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error("collections_exhaustive_query", exc)) from exc
 
 
 @tool(read_only=True)
 def collections_search(
     query: str, k: int = 10, collection_id: str = "", path_prefix: str = "", formats: list[str] | None = None
 ) -> dict:
-    """Hybrid search across your accessible file Collections (RBAC-filtered). Matching is whole word, there is no wildcard, and file names are a fallback, consulted only when no passage explains the question better — so an empty result is a wording miss far more often than an access problem; read the response's ``hint`` before concluding anything from it.
+    """Hybrid search across your accessible file Collections (RBAC-filtered). Open a relevant document hit with collection_file_read using all of its read.arguments. Use collections_document_counts for Collection-wide title counts and duplicate content. Verify folder membership for folder totals. Matching is whole word, there is no wildcard, and file names are a fallback, consulted only when no passage explains the question better — so an empty result is a wording miss far more often than an access problem; read the response's ``hint`` before concluding anything from it.
 
     Returns ranked chunks with citations (``filename``, ``ordinal``, ``text``,
     ``score``). Optionally restrict to one collection via ``collection_id``.
@@ -376,15 +526,11 @@ def collections_search(
     case you are in; read them before concluding anything about
     permissions.
 
-    Long passages are shortened to fit the tool output budget rather than
-    failing the call. When the response carries ``truncated: true``, each hit
-    whose ``truncated_fields`` names a field holds a PREFIX of it (ending in
-    ``…``) — never summarize a prefix as the whole passage. Read the document
-    with ``collection_file_read(collection_id=<corpus_id>,
-    file_id=<file_id>)`` (a chunk hit carries both) — that returns the
-    document's FIRST page; follow its ``next_offset`` with ``offset=``
-    until it is null, as its own docstring says — or narrow the query /
-    lower ``k``; ``truncated_note`` says exactly what was cut.
+    Document hits from the server carry a ``read`` action. Pass its ``arguments`` to
+    ``collection_file_read`` for the chunk and its neighbors. Omit ``chunk_id``
+    to read from the beginning of the file. A shortened hit (``truncated_fields``)
+    contains only a prefix of the marked fields. Follow the action before
+    drawing conclusions about the missing text. Follow ``next_offset`` to continue the selected read.
 
     A large collection set (#2151) can ALSO set ``truncated: true`` for a
     different reason: the server ranked over a bounded, query-matched subset
@@ -452,7 +598,7 @@ def collections_search(
 
 @tool(read_only=True)
 def knowledge_search(query: str, k: int = 10) -> dict:
-    """One query across documents, the knowledge base, and the data catalog. Matching is whole word, there is no wildcard, and file names are a fallback, consulted only when no passage explains the question better — so an empty result is a wording miss far more often than an access problem; read the response's ``hint`` before concluding anything from it.
+    """One query across documents, the knowledge base, and the data catalog. Open a relevant document hit with collection_file_read using all of its read.arguments. Use collections_document_counts for Collection-wide title counts and duplicate content. Verify folder membership for folder totals. Matching is whole word, there is no wildcard, and file names are a fallback, consulted only when no passage explains the question better — so an empty result is a wording miss far more often than an access problem; read the response's ``hint`` before concluding anything from it.
 
     Fans out server-side over Collections chunks (hybrid lexical+vector),
     corporate-memory knowledge items (fulltext), and table catalog cards —
@@ -480,15 +626,11 @@ def knowledge_search(query: str, k: int = 10) -> dict:
     An HTTP error from a reachable server (``V2ClientError``) is NOT a
     fallback trigger — the server answered, its error is the truth.
 
-    Long passages are shortened to fit the tool output budget rather than
-    failing the call. When the response carries ``truncated: true``, each hit
-    whose ``truncated_fields`` names a field holds a PREFIX of it (ending in
-    ``…``) — never summarize a prefix as the whole passage. Read the document
-    with ``collection_file_read(collection_id=<corpus_id>,
-    file_id=<file_id>)`` (a chunk hit carries both) — that returns the
-    document's FIRST page; follow its ``next_offset`` with ``offset=``
-    until it is null, as its own docstring says — or narrow the query /
-    lower ``k``; ``truncated_note`` says exactly what was cut.
+    Document hits from the server carry a ``read`` action. Pass its ``arguments`` to
+    ``collection_file_read`` for the chunk and its neighbors. Omit ``chunk_id``
+    to read from the beginning of the file. A shortened hit (``truncated_fields``)
+    contains only a prefix of the marked fields. Follow the action before
+    drawing conclusions about the missing text. Follow ``next_offset`` to continue the selected read.
     """
     try:
         return compact_search_results(
@@ -529,13 +671,16 @@ def knowledge_search(query: str, k: int = 10) -> dict:
 
 
 @tool(read_only=True)
-def collection_file_read(collection_id: str, file_id: str, offset: int = 0) -> dict:
-    """Read one file's text straight, without guessing search terms.
+def collection_file_read(collection_id: str, file_id: str, offset: int = 0, chunk_id: str | None = None) -> dict:
+    """Read the text supporting a document hit. Copy its read.arguments, including chunk_id, to see the chunk and its neighbors. Omit chunk_id for a whole-file read.
 
     Use this when you know WHICH file you want — "what is in this
     document?", "summarize this upload". `collections_search` is for
     when you do not: it needs words that appear in the body, and it
     cannot enumerate a collection (see its own note).
+
+    Use the arguments in a document hit's ``read`` action to open its chunk context.
+    Omit ``chunk_id`` for the whole file. Keep it when paging through the chunk context.
 
     Returns ``kind`` plus, for readable files, ``text``, ``truncated``,
     ``offset``, ``next_offset`` and ``total_chars``. One call returns
@@ -565,11 +710,14 @@ def collection_file_read(collection_id: str, file_id: str, offset: int = 0) -> d
         file_id: File id from ``collection_get`` (``cf_...``).
         offset: Character offset to read from — ``0`` (the default) for
             the start, the previous response's ``next_offset`` to continue.
+        chunk_id: Optional search hit id for reading the matching chunk and its neighbors.
     """
+    params: dict[str, str | int] = {"offset": offset}
+    if chunk_id is not None:
+        params["chunk_id"] = chunk_id
     try:
-        return protect_knowledge_content(
-            api_get_json(f"/api/collections/{collection_id}/files/{file_id}/preview", offset=offset)
-        )
+        page = api_get_json(f"/api/collections/{collection_id}/files/{file_id}/preview", **params)
+        return protect_knowledge_content(require_chunk_preview(page, chunk_id))
     except V2ClientError as exc:
         raise ValueError(_mcp_error("collection_file_read", exc)) from exc
 
