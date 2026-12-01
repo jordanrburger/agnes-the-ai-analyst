@@ -12753,7 +12753,6 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
   pointer-events: none;
 }
 
-/* Unpublished changes: a row per working copy, text beside its buttons. */
 .copies-list {
   display: grid;
 }
@@ -12792,6 +12791,7 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
   color: var(--ds-text-muted);
   font-size: var(--fs-12, 12px);
   line-height: var(--lh-12, 16px);
+  overflow-wrap: anywhere;
 }
 
 .copies-row__actions {

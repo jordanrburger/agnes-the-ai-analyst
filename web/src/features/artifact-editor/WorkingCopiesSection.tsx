@@ -161,35 +161,43 @@ export function WorkingCopiesSection({
         </p>
       )}
       <div className="copies-list" data-divided={compact || undefined}>
-        {shown.map((row) => (
-          <div className="copies-row" key={row.id}>
-            <div className="copies-row__text">
-              <span className="copies-row__title">
-                {row.access_lost
-                  ? 'Working copy of an artifact you can no longer open'
-                  : row.title || 'Untitled document'}
-              </span>
-              <span className="copies-row__sub">
-                {row.access_lost ? 'Only deleting is possible' : copyDetail(row)}
-              </span>
-            </div>
-            <div className="copies-row__actions">
-              {!row.access_lost && (
+        {shown.map((row) => {
+          const rowTitle = row.access_lost
+            ? 'Working copy of an artifact you can no longer open'
+            : row.title || 'Untitled document'
+          return (
+            <div className="copies-row" key={row.id}>
+              <div className="copies-row__text">
+                <span className="copies-row__title" title={rowTitle}>
+                  {rowTitle}
+                </span>
+                <span className="copies-row__sub">
+                  {row.access_lost ? 'Only deleting is possible' : copyDetail(row)}
+                </span>
+              </div>
+              <div className="copies-row__actions">
+                {!row.access_lost && (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="small"
+                    onClick={() => window.location.assign(copyHref(row))}
+                  >
+                    Open
+                  </Button>
+                )}
                 <Button
                   type="button"
-                  variant="secondary"
+                  variant="invisible"
                   size="small"
-                  onClick={() => window.location.assign(copyHref(row))}
+                  onClick={() => setAsking(row)}
                 >
-                  Open
+                  Discard
                 </Button>
-              )}
-              <Button type="button" variant="invisible" size="small" onClick={() => setAsking(row)}>
-                Discard
-              </Button>
+              </div>
             </div>
-          </div>
-        ))}
+          )
+        })}
       </div>
       {list.hasNextPage && (
         <Button
