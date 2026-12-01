@@ -45257,6 +45257,7 @@ export interface components {
             created_at?: string | null;
             created_by?: string | null;
             document_sample?: unknown[];
+            dropped_relationships?: number | null;
             dry_run_results?: unknown | null;
             edge_types?: {
                 [key: string]: unknown;
@@ -45270,10 +45271,14 @@ export interface components {
             };
             questions?: string[];
             saved_model_slug?: string | null;
+            skipped_relationships?: {
+                [key: string]: string[];
+            } | null;
             updated_at?: string | null;
         };
         OntologyDraftUpdate: {
             document_sample?: unknown[] | null;
+            drop_type?: components["schemas"]["OntologyTypeDrop"] | null;
             dry_run_results?: {
                 [key: string]: unknown;
             } | null;
@@ -45292,6 +45297,7 @@ export interface components {
             } | null;
             questions?: string[] | null;
             suggest_sample?: components["schemas"]["OntologySampleSuggestion"] | null;
+            undo_drop?: string | null;
         };
         OntologyDryRunEdge: {
             dst_type?: string | null;
@@ -45356,6 +45362,11 @@ export interface components {
             reread_notice?: {
                 [key: string]: unknown;
             } | null;
+        };
+        OntologyTypeDrop: {
+            kind: "entity" | "relationship";
+            name: string;
+            operation_id: string;
         };
         OpenInFullChatResponse: {
             id: string;

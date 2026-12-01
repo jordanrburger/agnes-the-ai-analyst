@@ -372,6 +372,37 @@ def test_ontology_builder_cannot_sample_a_managed_document(tmp_path, monkeypatch
     assert shown["node_types"]["platform"] == {}
     kept = repos.ontology_drafts_repo().get(draft)
     assert kept["node_types"] == {"platform": quoted["service"], "team": edited["team"]}
+    endpoint = f"{base}/drafts/{draft}"
+    edge = {"src": "platform", "dst": "team", **quoted["service"]}
+    wildcard = {"src": "*", "dst": "platform"}
+    client.put(endpoint, json={"edge_types": {"owned_by": edge, "any": wildcard}}, headers=headers).raise_for_status()
+    operation = "31811de5-e9cf-4e8d-b8bd-c244cfd81936"
+    drop = {"drop_type": {"operation_id": operation, "kind": "entity", "name": "platform"}}
+    for _ in range(2):
+        result = client.put(endpoint, json=drop, headers=headers)
+        result.raise_for_status()
+        assert result.json()["dropped_relationships"] == 2
+        assert result.json()["edge_types"] == {}
+        assert "protected text" not in result.text
+    client.put(endpoint, json={"node_types": {"team": {"description": "Edited meanwhile"}}}, headers=headers)
+    undo = {"undo_drop": operation}
+    for _ in range(2):
+        result = client.put(endpoint, json=undo, headers=headers)
+        result.raise_for_status()
+        assert result.json()["node_types"]["team"] == {"description": "Edited meanwhile"}
+        assert result.json()["skipped_relationships"] == {}
+        assert "protected text" not in result.text
+    kept = repos.ontology_drafts_repo().get(draft)
+    assert kept["node_types"]["platform"] == quoted["service"]
+    assert kept["edge_types"] == {"owned_by": edge, "any": wildcard}
+    drop["drop_type"]["operation_id"] = "56325937-2fc8-4124-97a3-4f4b972ff197"
+    client.put(endpoint, json=drop, headers=headers).raise_for_status()
+    client.put(endpoint, json={"node_types": {}}, headers=headers).raise_for_status()
+    restored = client.put(endpoint, json={"undo_drop": drop["drop_type"]["operation_id"]}, headers=headers)
+    restored.raise_for_status()
+    assert restored.json()["skipped_relationships"] == {"owned_by": ["team"]}
+    assert restored.json()["edge_types"] == {"any": wildcard}
+    assert client.put(endpoint, json=undo, headers=headers).status_code == 409
     from_sample = client.post(
         f"{base}/drafts/{draft}/propose", json={"use_draft_sample": True, "replace": True}, headers=headers
     )

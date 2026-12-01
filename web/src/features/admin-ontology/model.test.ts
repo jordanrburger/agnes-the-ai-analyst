@@ -1,14 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import {
-  attributeConflicts,
-  dropType,
-  formOf,
-  mergeTypes,
-  restoreTypes,
-  saveType,
-  specOf,
-  type Types,
-} from './model'
+import { attributeConflicts, formOf, mergeTypes, saveType, specOf, type Types } from './model'
 
 const types: Types = {
   nodes: {
@@ -39,27 +30,6 @@ describe('ontology type edits', () => {
     })
     expect(next.edges.owned_by?.src).toBe('service')
     expect(next.edges.depends_on?.dst).toBe('service')
-  })
-
-  it('drops an entity type with the relationships that used it, and restores both', () => {
-    const { types: left, removed } = dropType(types, 'entity', 'team')
-    expect(Object.keys(left.edges)).toEqual(['depends_on'])
-    const { types: back, skipped } = restoreTypes(left, removed)
-    expect(back.nodes.team).toEqual({})
-    expect(back.edges.owned_by).toEqual(types.edges.owned_by)
-    expect(skipped).toEqual([])
-  })
-
-  it('leaves out a restored relationship whose other end was dropped meanwhile', () => {
-    const first = dropType(types, 'entity', 'service')
-    const second = dropType(first.types, 'entity', 'system')
-    const { types: back, skipped } = restoreTypes(second.types, first.removed)
-    expect(Object.keys(back.edges)).toEqual([])
-    expect(skipped).toEqual([{ name: 'depends_on', missing: ['system'] }])
-
-    const wild = { nodes: { a: {} }, edges: { any: { src: '*', dst: 'a' } } }
-    const dropped = dropType(wild, 'entity', 'a')
-    expect(restoreTypes(dropped.types, dropped.removed).types.edges).toEqual(wild.edges)
   })
 
   it('keeps lists that hold commas when their field was not edited', () => {

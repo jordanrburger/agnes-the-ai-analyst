@@ -34,7 +34,8 @@ from __future__ import annotations
 import logging
 import secrets
 from datetime import datetime
-from typing import Annotated, Any, Dict, List, Optional, Tuple
+from typing import Annotated, Any, Dict, List, Literal, Optional, Tuple
+from uuid import UUID
 
 import yaml
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
@@ -101,7 +102,15 @@ class OntologySampleSuggestion(BaseModel):
     size: int = Field(default=SAMPLE_DEFAULT, ge=1, le=SAMPLE_MAX)
 
 
+class OntologyTypeDrop(BaseModel):
+    operation_id: UUID
+    kind: Literal["entity", "relationship"]
+    name: str = Field(min_length=1)
+
+
 class OntologyDraftUpdate(BaseModel):
+    drop_type: Optional[OntologyTypeDrop] = None
+    undo_drop: Optional[UUID] = None
     name: Optional[str] = None
     node_types: Optional[Dict[str, Any]] = None
     edge_types: Optional[Dict[str, Any]] = None
@@ -123,6 +132,12 @@ class OntologyDraftUpdate(BaseModel):
         default=None,
         description="Replace this collection's documents in the sample with a spread of its indexed documents.",
     )
+
+    @model_validator(mode="after")
+    def separate_type_operation(self):
+        if (self.drop_type is not None or self.undo_drop is not None) and len(self.model_fields_set) != 1:
+            raise ValueError("Send a drop or undo operation on its own.")
+        return self
 
 
 class OntologyImportRequest(BaseModel):
@@ -166,6 +181,8 @@ class OntologyImpactOut(BaseModel):
 
 
 class OntologyDraftOut(BaseModel):
+    dropped_relationships: Optional[int] = None
+    skipped_relationships: Optional[Dict[str, List[str]]] = None
     id: str
     name: str
     node_types: Dict[str, Any] = Field(default_factory=dict)
@@ -377,6 +394,23 @@ def update_draft(
     a conversation proposal, a manual attribute tweak — this is the ONLY
     thing that happens: the draft row changes. Nothing here ever reaches
     ``semantic_models``."""
+    if body.drop_type is not None or body.undo_drop is not None:
+        from src.repositories.ontology_drafts_pg import DraftTypeConflict
+
+        drop = body.drop_type
+        try:
+            edited = ontology_drafts_repo().edit_dropped_type(
+                draft_id,
+                user["id"],
+                str(drop.operation_id if drop else body.undo_drop),
+                drop.kind if drop else None,
+                drop.name if drop else None,
+            )
+        except DraftTypeConflict as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        if edited is None:
+            raise HTTPException(status_code=404, detail="draft_not_found")
+        return _visible_draft(edited, scope)
     current = ontology_drafts_repo().get(draft_id)
     if current is None:
         raise HTTPException(status_code=404, detail="draft_not_found")

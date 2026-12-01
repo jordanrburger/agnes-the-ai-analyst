@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import secrets
+import time
 from typing import Any, Dict, List, Optional, Tuple
 
 import sqlalchemy as sa
@@ -30,6 +31,7 @@ from sqlalchemy.engine import Engine
 def _decode_row(row: Dict[str, Any]) -> Dict[str, Any]:
     """JSONB columns already decode to Python objects via psycopg — this
     only guards the (rare) case a driver returns them as text."""
+    row.pop("type_undo", None)
     for key in ("node_types", "edge_types", "document_sample", "dry_run_results", "questions"):
         v = row.get(key)
         if isinstance(v, str):
@@ -38,6 +40,56 @@ def _decode_row(row: Dict[str, Any]) -> Dict[str, Any]:
             except (ValueError, TypeError):
                 pass
     return row
+
+
+_UNDO_TTL_SECONDS = 600
+_MAX_UNDO_RECORDS = 64
+
+
+class DraftTypeConflict(ValueError):
+    pass
+
+
+def _drop_type(nodes: dict, edges: dict, kind: str, name: str) -> dict:
+    target = nodes if kind == "entity" else edges
+    if name not in target:
+        raise DraftTypeConflict("This type has already been removed.")
+    if kind == "entity":
+        related = [
+            key for key, spec in edges.items() if isinstance(spec, dict) and name in (spec.get("src"), spec.get("dst"))
+        ]
+    else:
+        related = [name]
+    removed_edges = {key: edges.pop(key) for key in related}
+    endpoints = {
+        end
+        for spec in removed_edges.values()
+        if isinstance(spec, dict)
+        for end in (spec.get("src"), spec.get("dst"))
+        if isinstance(end, str) and end in nodes
+    }
+    return {
+        "nodes": {name: nodes.pop(name)} if kind == "entity" else {},
+        "edges": removed_edges,
+        "endpoints": sorted(endpoints),
+    }
+
+
+def _restore_type(nodes: dict, edges: dict, removed: dict) -> dict[str, list[str]]:
+    for name in removed["nodes"]:
+        if name in nodes:
+            raise DraftTypeConflict("This name is in use again. The existing type was kept.")
+    nodes.update(removed["nodes"])
+    missing = set(removed["endpoints"]) - nodes.keys()
+    skipped = {}
+    for name, spec in removed["edges"].items():
+        endpoints = (spec.get("src"), spec.get("dst")) if isinstance(spec, dict) else ()
+        absent = sorted({end for end in endpoints if isinstance(end, str) and end in missing})
+        if name in edges or absent:
+            skipped[name] = absent
+        else:
+            edges[name] = spec
+    return skipped
 
 
 class OntologyDraftsPgRepository:
@@ -80,10 +132,10 @@ class OntologyDraftsPgRepository:
         name: Optional[str] = None,
         node_types: Optional[dict] = None,
         edge_types: Optional[dict] = None,
-        document_sample: Optional[list] = None,
+        document_sample: Optional[List[Any]] = None,
         leftover_report: Optional[str] = None,
         dry_run_results: Optional[dict] = None,
-        questions: Optional[list] = None,
+        questions: Optional[List[str]] = None,
         expected_types: Optional[Tuple[dict, dict]] = None,
     ) -> Optional[Dict[str, Any]]:
         """Patch the provided (non-``None``) fields. A pure draft mutation —
@@ -129,6 +181,69 @@ class OntologyDraftsPgRepository:
             if result.rowcount == 0:
                 return None
         return self.get(draft_id)
+
+    def edit_dropped_type(
+        self, draft_id: str, user_id: str, operation_id: str, kind: str | None = None, name: str | None = None
+    ) -> dict | None:
+        with self._engine.begin() as conn:
+            row = (
+                conn.execute(sa.text("SELECT * FROM ontology_drafts WHERE id = :id FOR UPDATE"), {"id": draft_id})
+                .mappings()
+                .first()
+            )
+            if row is None:
+                return None
+            now = time.time()
+            nodes, edges = row["node_types"], row["edge_types"]
+            history = {key: value for key, value in row["type_undo"].items() if value["expires_at"] > now}
+            previous = history.get(operation_id)
+            if previous is not None and previous["user_id"] != user_id:
+                raise DraftTypeConflict("This undo action is unavailable.")
+            if kind is not None and name is not None:
+                if previous is not None:
+                    if (previous["kind"], previous["name"]) != (kind, name) or "removed" not in previous:
+                        raise DraftTypeConflict("This drop action has already been used.")
+                    return {**_decode_row(dict(row)), "dropped_relationships": len(previous["removed"]["edges"])}
+                removed = _drop_type(nodes, edges, kind, name)
+                history = {
+                    key: value for key, value in history.items() if (value["kind"], value["name"]) != (kind, name)
+                }
+                if len(history) >= _MAX_UNDO_RECORDS:
+                    del history[min(history, key=lambda key: history[key]["expires_at"])]
+                history[operation_id] = {
+                    "kind": kind,
+                    "name": name,
+                    "user_id": user_id,
+                    "expires_at": now + _UNDO_TTL_SECONDS,
+                    "removed": removed,
+                }
+                result: dict[str, Any] = {"dropped_relationships": len(removed["edges"])}
+            else:
+                if previous is None:
+                    raise DraftTypeConflict("This undo action is unavailable.")
+                if "removed" not in previous:
+                    return {**_decode_row(dict(row)), "skipped_relationships": previous["skipped"]}
+                skipped = _restore_type(nodes, edges, previous.pop("removed"))
+                previous["skipped"] = skipped
+                result = {"skipped_relationships": skipped}
+            updated = (
+                conn.execute(
+                    sa.text(
+                        "UPDATE ontology_drafts SET node_types = CAST(:nodes AS jsonb), edge_types = CAST(:edges AS jsonb), "
+                        "type_undo = CAST(:history AS jsonb), dry_run_results = '{}'::jsonb, saved_model_slug = NULL, "
+                        "updated_at = now() WHERE id = :id RETURNING *"
+                    ),
+                    {
+                        "id": draft_id,
+                        "nodes": json.dumps(nodes),
+                        "edges": json.dumps(edges),
+                        "history": json.dumps(history),
+                    },
+                )
+                .mappings()
+                .one()
+            )
+            return {**_decode_row(dict(updated)), **result}
 
     def mark_saved(self, draft_id: str, *, saved_model_slug: str) -> None:
         """Record the semantic-model slug Save just created — a bookkeeping

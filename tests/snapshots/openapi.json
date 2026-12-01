@@ -113966,6 +113966,17 @@
             "title": "Document Sample",
             "type": "array"
           },
+          "dropped_relationships": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dropped Relationships"
+          },
           "dry_run_results": {
             "anyOf": [
               {},
@@ -114032,6 +114043,23 @@
             ],
             "title": "Saved Model Slug"
           },
+          "skipped_relationships": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Skipped Relationships"
+          },
           "updated_at": {
             "anyOf": [
               {
@@ -114065,6 +114093,16 @@
               }
             ],
             "title": "Document Sample"
+          },
+          "drop_type": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OntologyTypeDrop"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "dry_run_results": {
             "anyOf": [
@@ -114158,6 +114196,18 @@
               }
             ],
             "description": "Replace this collection's documents in the sample with a spread of its indexed documents."
+          },
+          "undo_drop": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Undo Drop"
           }
         },
         "title": "OntologyDraftUpdate",
@@ -114475,6 +114525,35 @@
           "report"
         ],
         "title": "OntologySaveOut",
+        "type": "object"
+      },
+      "OntologyTypeDrop": {
+        "properties": {
+          "kind": {
+            "enum": [
+              "entity",
+              "relationship"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "operation_id": {
+            "format": "uuid",
+            "title": "Operation Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "operation_id",
+          "kind",
+          "name"
+        ],
+        "title": "OntologyTypeDrop",
         "type": "object"
       },
       "OpenInFullChatResponse": {

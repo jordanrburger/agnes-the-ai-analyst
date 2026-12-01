@@ -21,18 +21,14 @@ import {
   allowedValues,
   attributeConflicts,
   attributeSummary,
-  dropType,
   exampleOf,
   formOf,
   isAccepted,
   mergeTypes,
-  restoreTypes,
   saveType,
   specOf,
   synonymsOf,
   typeDescription,
-  type Removed,
-  type Skipped,
   type TypeForm,
   type TypeKind,
   type Types,
@@ -275,18 +271,18 @@ function typeRows(kind: TypeKind, spec: Record<string, unknown>) {
   ]
 }
 
-async function undo(deps: StepDeps, removed: Removed) {
-  let skipped: Skipped[] = []
-  const done = await applyChange(deps, (types) => {
-    const restored = restoreTypes(types, removed)
-    skipped = restored.skipped
-    return restored.types
-  })
-  if (!done || skipped.length === 0) return
-  const reasons = skipped.map(
-    ({ name, missing }) => `${name}, because ${missing.join(' and ')} no longer exists`,
-  )
-  toast(`Not restored: ${reasons.join('; ')}.`, 'warning')
+async function undo(deps: StepDeps, operationId: string) {
+  try {
+    const draft = await deps.write(() => ({ undo_drop: operationId }))
+    const reasons = Object.entries(draft.skipped_relationships ?? {}).map(([name, missing]) =>
+      missing.length
+        ? `${name}, because ${missing.join(' and ')} no longer exists`
+        : `${name}, because its name is in use`,
+    )
+    if (reasons.length) toast(`Not restored: ${reasons.join('; ')}.`, 'warning')
+  } catch (failure) {
+    toast(humanError(failure), 'error')
+  }
 }
 
 function TypeCard({ deps, kind, name }: { deps: StepDeps; kind: TypeKind; name: string }) {
@@ -307,14 +303,17 @@ function TypeCard({ deps, kind, name }: { deps: StepDeps; kind: TypeKind; name: 
     )
 
   const drop = async () => {
-    let removed: Removed = { nodes: {}, edges: {}, entitiesBefore: [] }
-    const done = await applyChange(deps, (types) => {
-      const dropped = dropType(types, kind, name)
-      removed = dropped.removed
-      return dropped.types
-    })
-    if (!done) return
-    const dependants = kind === 'entity' ? Object.keys(removed.edges).length : 0
+    const operationId = crypto.randomUUID()
+    let dependants = 0
+    try {
+      const draft = await deps.write(() => ({
+        drop_type: { operation_id: operationId, kind, name },
+      }))
+      if (kind === 'entity') dependants = draft.dropped_relationships ?? 0
+    } catch (failure) {
+      toast(humanError(failure), 'error')
+      return
+    }
     toast(
       dependants
         ? `Dropped ${name} and ${pluralize(dependants, 'relationship type')} that used it`
@@ -323,7 +322,7 @@ function TypeCard({ deps, kind, name }: { deps: StepDeps; kind: TypeKind; name: 
       {
         action: {
           label: 'Undo',
-          onClick: () => void undo(deps, removed),
+          onClick: () => void undo(deps, operationId),
         },
       },
     )
