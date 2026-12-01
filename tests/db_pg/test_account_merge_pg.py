@@ -563,6 +563,28 @@ def test_merge_keeps_the_duplicates_knowledge_repository_when_the_survivor_has_o
     assert report.kept_by_policy["knowledge_repositories.user_id"].startswith("the merged account's own")
 
 
+def test_merge_keeps_a_prepared_numbers_consent_with_the_duplicate(env):
+    from datetime import UTC, datetime
+
+    from src.repositories import artifact_prepared_numbers_repo
+
+    _seed_artifact(env, "dup1")
+    artifact_prepared_numbers_repo().give_consent(
+        artifact_id="a1",
+        user_id="dup1",
+        computation_digest="d",
+        data_mode="viewer",
+        credential_identity=None,
+        source_ids=[],
+        now=datetime.now(UTC),
+    )
+
+    report = _merge()
+
+    assert _scalar(env, "SELECT user_id FROM artifact_prepared_consents") == "dup1"
+    assert "artifact_prepared_consents.user_id" in report.kept_by_policy
+
+
 def _agent(user_id: str, **modes) -> None:
     from src.repositories import agents_repo
 
