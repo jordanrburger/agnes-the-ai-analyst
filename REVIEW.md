@@ -466,10 +466,10 @@ passed. Full text in each linked playbook.
   scan, a filter that inspects a wide value per row, a backlog walk past
   finished rows — when the PR shows no analyzed plan from a production-size
   local or staging copy (`EXPLAIN (ANALYZE, BUFFERS)` on Postgres, `EXPLAIN
-  ANALYZE` on DuckDB), or shows one whose work grows with rows the result does
-  not need (an index recheck that drops a few candidates is fine), or reads the
-  rows it does need beyond the statement's time budget; a point lookup on a
-  unique key needs none
+  ANALYZE` on DuckDB), or shows avoidable work that grows with the table, or
+  candidate rows (an index recheck, rows the result needs) beyond a bounded
+  volume or the statement's time budget; a point lookup on a unique key, or an
+  indexed `EXISTS` or `LIMIT` with no residual filter or sort, needs none
   ([`repo-parity.md`](.claude/skills/agnes-conventions/references/repo-parity.md#query-cost-at-the-largest-instances-size));
 - a cancel, stop, retry, revoke or similar action that, when there is nothing
   to act on (no running turn, an already revoked token), changes state or
