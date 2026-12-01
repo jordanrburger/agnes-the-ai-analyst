@@ -15,6 +15,15 @@ settings_world = _settings_world
 pytestmark = pytest.mark.pg_only
 
 
+def _created_on(agent_id: str, when: datetime) -> None:
+    import sqlalchemy as sa
+
+    from src.db_pg import get_engine
+
+    with get_engine().begin() as conn:
+        conn.execute(sa.text("UPDATE agents SET created_at = :t WHERE id = :id"), {"t": when, "id": agent_id})
+
+
 def test_untouched_new_agents_go_after_a_day_and_the_rest_stay(settings_world):
     from app.services.new_agent_cleanup import remove_untouched_new_agents
     from src.repositories import agent_conversation_repo, agent_schedules_repo, agents_repo, chat_message_repo
@@ -24,6 +33,7 @@ def test_untouched_new_agents_go_after_a_day_and_the_rest_stay(settings_world):
     described = _plus(world)
     world.client.put(f"/api/v1/agents/{described['id']}", headers=_auth(world.owner), json={"role": "Tracks refunds"})
     typed = world.client.post("/api/v1/agents", headers=_auth(world.owner), json={"name": "New agent"}).json()
+    _created_on(typed["id"], datetime(2026, 11, 1, tzinfo=UTC))
     agent_schedules_repo().create(
         id="sched-kept",
         agent_id=scheduled["id"],

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import logging
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -10,7 +9,7 @@ from fastapi import HTTPException
 logger = logging.getLogger(__name__)
 
 UNTOUCHED_FOR = timedelta(hours=24)
-PLUS_ORIGIN = "agents_plus"
+PLACEHOLDERS_SINCE = datetime(2026, 11, 30, tzinfo=UTC)
 
 
 def remove_untouched_new_agents(now: datetime | None = None) -> list[str]:
@@ -25,7 +24,7 @@ def remove_untouched_new_agents(now: datetime | None = None) -> list[str]:
     for agent in agents_repo().list():
         if not _created_before(agent.get("created_at"), cutoff) or not untouched_placeholder(agent):
             continue
-        if not _made_by_plus(str(agent["id"])):
+        if _created_before(agent.get("created_at"), PLACEHOLDERS_SINCE):
             continue
         owner = users_repo().get_by_id(str(agent.get("owner_user_id") or ""))
         if owner is None:
@@ -47,21 +46,6 @@ def untouched_placeholder(agent: dict[str, Any]) -> bool:
     from src.agent_chat_setup.names import is_placeholder_name
 
     return not agent.get("is_default") and is_placeholder_name(agent.get("name")) and not _set_up(agent)
-
-
-def _made_by_plus(agent_id: str) -> bool:
-    from src.repositories import audit_repo
-
-    rows = audit_repo().query_for_resources([f"agent:{agent_id}"], limit=1, actions=["agent.create"])
-    if not rows:
-        return False
-    params = rows[0].get("params")
-    if isinstance(params, str):
-        try:
-            params = json.loads(params)
-        except ValueError:
-            return False
-    return isinstance(params, dict) and params.get("created_via") == PLUS_ORIGIN
 
 
 def _set_up(agent: dict[str, Any]) -> bool:

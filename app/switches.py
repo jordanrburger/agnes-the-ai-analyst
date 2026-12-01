@@ -425,7 +425,7 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "On, together with agent_chat_setup: + on the Agents page creates an agent at once, which asks for its "
+            "On, together with agent_chat_setup, agent conversations and agent profiles: + on the Agents page creates an agent at once, which asks for its "
             "job and names itself after it; the agent panel sets the agent up (about, what it works with, when "
             "it runs, where you reach it), the rest is changed by asking the agent, there are no agent templates, "
             "and /agents/build links open the agent's chat. It has no effect while agent_chat_setup is off, "
