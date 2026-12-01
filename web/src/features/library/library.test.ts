@@ -110,20 +110,7 @@ describe('library list state', () => {
 })
 
 describe('library display names and owners', () => {
-  it('searches stored files by their raw name and server match terms', () => {
-    const name = '0123456789abcdef0123456789abcdef.png'
-    const file = entry(
-      'stored',
-      { type_label: 'Image', added_iso: '2001-02-13T12:00:00', match_terms: 'Image uploaded' },
-      { name },
-    )
-    expect(displayName(file)).toMatch(/^Image uploaded .+/)
-    expect(matchesTerm(file, 'image uploaded')).toBe(true)
-    expect(matchesTerm(file, name)).toBe(true)
-    expect(matchesTerm(file, displayName(file))).toBe(false)
-  })
-
-  it('shows readable names for skill slugs and one wording for the organization', () => {
+  it('shows readable names for stored files and slugs and one wording for the organization', () => {
     expect(humanize('sql-reviewer')).toBe('SQL reviewer')
     expect(humanize('renewal-prep')).toBe('Renewal prep')
     expect(
@@ -137,15 +124,12 @@ describe('library display names and owners', () => {
       ),
     ).toBe('ARR bridge explainer')
     expect(displayName(entry('b', {}, { name: 'q3-board-pack' }))).toBe('q3-board-pack')
-    expect(
-      displayName(
-        entry(
-          'c',
-          { type_label: 'Image', added_iso: '' },
-          { name: '8bc844fd-679b-4259-8a60-e783c216b3d4-20261022-005932-1.png' },
-        ),
-      ),
-    ).toMatch(/^Image uploaded /)
+    const name = '8bc844fd-679b-4259-8a60-e783c216b3d4-20261022-005932-1.png'
+    const file = entry('stored', { type_label: 'Image', match_terms: 'Image uploaded' }, { name })
+    expect(displayName(file)).toMatch(/^Image uploaded .+/)
+    expect(matchesTerm(file, 'image uploaded')).toBe(true)
+    expect(matchesTerm(file, name)).toBe(true)
+    expect(matchesTerm(file, displayName(file))).toBe(false)
     expect(ownerLine(entry('a', { ownership: 'shared_with_me' }), 'Your workspace')).toBe(
       'Your organization',
     )

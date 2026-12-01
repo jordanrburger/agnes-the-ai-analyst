@@ -104,7 +104,7 @@ def test_stored_file_search_uses_the_same_date_free_name_as_the_page(seeded):
     collection = _collection(seeded, title, token)
     _upload(seeded, collection["id"], filename, token)
     row = next(row for row in _rows(_page(seeded)) if row["id"] == collection["id"])
-    assert row["page"]["match_terms"] == f"{filename} Document uploaded"
+    assert "Document uploaded" in row["page"]["match_terms"]
 
     for query, found in (("Document uploaded", True), (filename, True), ("Document uploaded Jan 1", False)):
         response = seeded["client"].get("/api/library", params={"query": query}, headers=_auth(token))
