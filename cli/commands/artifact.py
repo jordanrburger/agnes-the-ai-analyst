@@ -17,7 +17,6 @@ TOP level and ``detail`` is a plain string (``app/main.py``'s
 
 from __future__ import annotations
 
-import math
 import base64
 import html
 import json
@@ -34,6 +33,7 @@ from cli.client import api_delete, api_get, api_get_stream, api_patch, api_post,
 from cli.fixed_width import column_width, fixed_width_row
 from cli.lib import access_end
 from cli.lib import auth_header as auth_header_lib
+from cli.lib.numbers import require_finite
 from cli.lib.properties_file import read_properties_file
 from cli.lib.terminal_text import terminal_plain
 from cli.lib.user_input import read_user_text
@@ -2096,7 +2096,7 @@ _FILTER_TYPES = ("int", "float", "bool", "date", "str")
 _FILTER_WAIT_S = 300.0
 
 
-def _filter_value(raw: str) -> Any:
+def _filter_value(raw: str, hint: str) -> Any:
     kind, sep, rest = raw.partition(":")
     if not sep or kind not in _FILTER_TYPES:
         return raw
@@ -2108,10 +2108,7 @@ def _filter_value(raw: str) -> Any:
         if kind == "int":
             return int(rest)
         if kind == "float":
-            number = float(rest)
-            if not math.isfinite(number):
-                raise typer.BadParameter(f"{raw!r} is not a finite float")
-            return number
+            return require_finite(float(rest), raw, hint)
     except ValueError:
         raise typer.BadParameter(f"{raw!r} is not a valid {kind}") from None
     if rest.lower() not in ("true", "false"):
@@ -2122,8 +2119,8 @@ def _filter_value(raw: str) -> Any:
 _RELATIVE_PARAM = re.compile(r"(days_ago|months_ago|month_end_ago|year_start):(-?\d+)")
 
 
-def _param_value(raw: str) -> Any:
-    value = _filter_value(raw)
+def _param_value(raw: str, hint: str) -> Any:
+    value = _filter_value(raw, hint)
     relative = _RELATIVE_PARAM.fullmatch(value["date"]) if isinstance(value, dict) else None
     if relative:
         return {relative.group(1): int(relative.group(2))}
@@ -2141,7 +2138,7 @@ def _params_body(params: list[str]) -> dict[str, Any]:
             emptied.add(key)
             grouped.setdefault(key, [])
             continue
-        grouped.setdefault(key, []).append(_param_value(raw))
+        grouped.setdefault(key, []).append(_param_value(raw, f"--param {key}"))
     values: dict[str, Any] = {}
     for key, members in grouped.items():
         if key in emptied and members:
@@ -2162,7 +2159,7 @@ def _filters_body(
             key, sep, raw = item.partition("=")
             if not sep or not key:
                 raise typer.BadParameter(f"--filter takes NAME=VALUE, got {item!r}")
-            grouped.setdefault(key, []).append(_filter_value(raw))
+            grouped.setdefault(key, []).append(_filter_value(raw, f"--filter {key}"))
         body["filters"] = grouped
     if date_from or date_to:
         if not (date_from and date_to):

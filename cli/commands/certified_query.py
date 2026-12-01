@@ -15,6 +15,7 @@ from cli.client import (
     error_detail,
     error_detail_object,
 )
+from cli.lib.numbers import require_finite
 from cli.lib.user_input import decode_user_text, read_user_text
 from cli.query_hints import row_scope_note
 
@@ -289,12 +290,12 @@ def check_query(query_id: str = typer.Argument(..., help="Query id or slug")):
     typer.echo(f"Queued a check of {query_id}. Read the result with `agnes certified-query show {query_id}`.")
 
 
-def _typed_value(param_type: str | None, raw: str) -> Any:
+def _typed_value(param_type: str | None, raw: str, hint: str) -> Any:
     try:
         if param_type == "int":
             return int(raw)
         if param_type == "float":
-            return float(raw)
+            return require_finite(float(raw), raw, hint)
     except ValueError:
         return raw
     if param_type == "bool" and raw.lower() in ("true", "false"):
@@ -316,7 +317,7 @@ def _run_params(query_id: str, pairs: list[str]) -> dict[str, Any]:
     if resp.status_code != 200:
         _fail(resp)
     types = {spec.get("name"): spec.get("type") for spec in resp.json().get("parameters") or []}
-    return {name: _typed_value(types.get(name), value) for name, value in raw.items()}
+    return {name: _typed_value(types.get(name), value, f"--param {name}") for name, value in raw.items()}
 
 
 @certified_query_app.command("run")

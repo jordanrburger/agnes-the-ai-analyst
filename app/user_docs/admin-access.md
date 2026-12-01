@@ -518,7 +518,7 @@ A change that asks shows a card in the chat. It says in one sentence what will h
 
 Only you can answer a card, in your own browser. The chat cannot answer it for you. If the request changes before you answer, you are asked to look again.
 
-While a card waits, the chat is told at once that the change waits for you, and it keeps checking for your answer. If it stops checking before you answer, it says the change is still waiting, and its next reply learns whether you ran it; it never reports a change as done before you chose **Run it**, and it does not send the change again. From the command line, a command that needs your answer stops at once and names the change, and `agnes chat admin-change wait <id>` waits up to 50 seconds for your answer (run it again while it still waits; `--timeout` sets how long it keeps checking, at least 1 second).
+While a card waits, the chat is told at once that the change waits for you, and it keeps checking for your answer. If it stops checking before you answer, it says the change is still waiting, and its next reply learns whether you ran it; it never reports a change as done before you chose **Run it**, and it does not send the change again. From the command line, a command that needs your answer stops at once and names the change, and `agnes chat admin-change wait <id>` keeps checking for your answer for about 50 seconds by default (`--timeout` sets another number of seconds, at least 1; a check already under way can finish a little later; run it again while it still waits).
 
 ### What you see when the chat acts alone
 

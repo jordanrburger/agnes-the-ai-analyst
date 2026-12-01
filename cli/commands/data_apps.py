@@ -126,7 +126,7 @@ from typer.core import TyperGroup
 from cli.client import AgnesTransportError, api_delete, api_get, api_patch, api_post, api_put
 from cli.config import get_token
 from cli.error_render import plain_sentence
-from cli.lib.numbers import FiniteFloat
+from cli.lib.numbers import FiniteFloat, require_finite
 from cli.lib.user_input import not_utf8, read_user_text
 from cli.query_hints import data_app_error_hint, data_app_not_found_hint, data_app_parent_hint
 from src.data_apps import sizes, tables
@@ -3234,7 +3234,7 @@ def _params_words(schema: dict | None) -> str:
     )
 
 
-def _param_value(field: dict | None, raw: str) -> object:
+def _param_value(field: dict | None, raw: str, hint: str) -> object:
     kind = (field or {}).get("type")
     if kind == "boolean":
         word = raw.strip().lower()
@@ -3243,7 +3243,7 @@ def _param_value(field: dict | None, raw: str) -> object:
         if kind == "integer":
             return int(raw)
         if kind == "number":
-            return float(raw) if any(c in raw for c in ".eE") else int(raw)
+            return require_finite(float(raw), raw, hint) if any(c in raw for c in ".eE") else int(raw)
         if kind in ("array", "object"):
             return json_lib.loads(raw)
     except ValueError:
@@ -3289,7 +3289,7 @@ def _run_params(slug: str, job: str, pairs: list[str], params_text: str | None) 
             if not sep or not name.strip():
                 typer.echo(f"Error: --param takes NAME=VALUE, got {pair!r}.", err=True)
                 raise typer.Exit(2)
-            values[name.strip()] = _param_value(fields.get(name.strip()), value)
+            values[name.strip()] = _param_value(fields.get(name.strip()), value, f"--param {name.strip()}")
     return values
 
 

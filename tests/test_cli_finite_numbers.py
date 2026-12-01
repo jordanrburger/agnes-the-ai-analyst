@@ -40,6 +40,18 @@ def _float_kind(annotation) -> str | None:
     return None
 
 
+def _is_float_type(param_type) -> bool:
+    if getattr(param_type, "func", None) is float:
+        return True
+    return any(cls.__name__ == "FloatParamType" for cls in type(param_type).__mro__)
+
+
+def _resolved_kind(param) -> str | None:
+    if any(_is_float_type(member) for member in getattr(param.type, "types", ())):
+        return "tuple"
+    return "scalar" if _is_float_type(param.type) else None
+
+
 def _accepts(param, command, value: str) -> bool:
     try:
         param.type.convert(value, param, command.context_class(command, info_name="agnes"))
@@ -54,7 +66,7 @@ def test_every_float_parameter_of_the_cli_refuses_nan_and_infinity_as_a_usage_er
         callback = getattr(command, "callback", None)
         hints = typing.get_type_hints(callback) if callback is not None else {}
         for param in command.params:
-            kind = _float_kind(hints.get(param.name))
+            kind = _float_kind(hints.get(param.name)) or _resolved_kind(param)
             if kind is None:
                 continue
             name = f"agnes {' '.join(path)} {param.name}"

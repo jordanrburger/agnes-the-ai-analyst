@@ -23,3 +23,9 @@ class FiniteFloat:
         if self.maximum is not None and number > self.maximum:
             raise typer.BadParameter(f"{value} is more than the maximum {self.maximum:g}.")
         return number
+
+
+def require_finite(number: float, text: str, hint: str) -> float:
+    if not math.isfinite(number):
+        raise typer.BadParameter(f"{text!r} is not a finite number.", param_hint=hint)
+    return number

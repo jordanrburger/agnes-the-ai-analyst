@@ -235,9 +235,10 @@ code. `Error: internal CLI error` is reserved for bugs.
   `tests/test_cli_finite_numbers.py` walks the whole command tree and fails on
   a float parameter that accepts `nan`, `inf` or `-inf`, and on a tuple with a
   float slot.
-- A number parsed from text inside a command (a `float:` filter value) is
-  checked with `math.isfinite` and refused with `typer.BadParameter` naming the
-  input; the tree guard cannot see it.
+- A number parsed from text inside a command (a `float:` filter value, a
+  `--param` typed by a query or job schema) goes through `require_finite`
+  from `cli/lib/numbers.py`, which raises `typer.BadParameter` naming the
+  option and key; the tree guard cannot see it.
 - A file is read through `cli/lib/user_input.py` (`read_user_text`), which
   accepts UTF-8 and BOM-marked UTF-16 and, for other bytes, names the file and
   the byte and exits 1 (`not_utf8`); `-` for stdin goes through
@@ -318,6 +319,7 @@ running the command against a response that has the field set.
       parameters use `FiniteFloat`, state their bounds in the help text and
       never sit in a tuple.
 - [ ] Every "left out" field of the server response (hidden, omitted,
-      skipped, truncated) reaches the human output and `--json`.
+      skipped, truncated) reaches the human output and `--json` (on stderr
+      when `--json` is a bare array), or the MCP tool's structured result.
 - [ ] MCP: foundation tool added via `foundation_tools.py` +
       `FOUNDATION_TOOL_NAMES`; parity test green; docstring documents scope.
