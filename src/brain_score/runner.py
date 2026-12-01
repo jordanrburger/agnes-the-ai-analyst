@@ -27,7 +27,7 @@ from src.brain_score.run_trace import asked_back, current_definition_hashes, def
 from src.brain_score.score import attempt_points
 from src.brain_score.types import Checks, PathGrade, ToolResult
 from src.observability import llm_context
-from src.repositories import brain_score_repo, llm_calls_repo
+from src.repositories import brain_score_repo
 
 logger = logging.getLogger(__name__)
 
@@ -35,6 +35,7 @@ ACTIVE = ("queued", "running")
 SWITCH = "brain_score"
 CANCELLED_ERROR = "cancelled"
 ATTEMPT_FAILED = "attempt_failed"
+RUN_ENDED = "run_ended"
 _DIAGNOSED = frozenset({"wrong", "leak", "asked_back"})
 _UNSUPPORTED_RIGHT = frozenset({"improvised", "none"})
 _UNGRADED = frozenset({"error", "skipped_budget"})
@@ -75,8 +76,10 @@ class AttemptExecutor(Protocol):
 def session_cost_usd(chat_id: str | None) -> Decimal:
     if not chat_id:
         return Decimal(0)
+    from app.chat.copilot_background_runs import session_spend
+
     try:
-        return Decimal(str(llm_calls_repo().session_cost_usd(chat_id)))
+        return Decimal(str(session_spend(chat_id)))
     except Exception:
         logger.exception("brain score: reading the cost of session %s failed", chat_id)
         return Decimal(0)
@@ -125,6 +128,11 @@ class _Run:
 
     def lease_lost(self) -> bool:
         return self.lost is not None and self.lost.is_set()
+
+
+@dataclass
+class _Hold:
+    usd: Decimal = Decimal(0)
 
 
 @dataclass(frozen=True)
@@ -184,29 +192,43 @@ def _expectation(ctx: _Run, question_id: str, persona_id: str) -> dict:
     return found
 
 
-def _blocked(ctx: _Run, binding: ScoringBinding) -> tuple[str, str] | None:
+def _run_ended(ctx: _Run) -> tuple[str, str] | None:
+    status = _status(ctx.run_id)
+    if status == "cancelled":
+        return "cancelled", "cancelled"
+    if status != "running":
+        return str(status), RUN_ENDED
+    return None
+
+
+def _blocked(ctx: _Run, binding: ScoringBinding, hold: _Hold) -> tuple[str, str] | None:
     if not switch_value(SWITCH):
         return "incomplete", "switched_off"
-    if _status(ctx.run_id) == "cancelled":
-        return "cancelled", "cancelled"
+    ended = _run_ended(ctx)
+    if ended is not None:
+        return ended
     try:
         scoring_identity.revalidate(binding)
     except ScoringAuthorityLost as lost:
         return "stopped_authority", lost.reason
     if not brain_score_repo().reserve(ctx.run_id, ctx.plan.per_attempt_usd):
         return "stopped_budget", "budget"
+    hold.usd = ctx.plan.per_attempt_usd
     return None
 
 
-def _over_budget(ctx: _Run, chat_id: str) -> bool:
-    run = brain_score_repo().get_run(ctx.run_id)
-    if run is None:
+def _covered(ctx: _Run, chat_id: str, hold: _Hold) -> bool:
+    spent = session_cost_usd(chat_id)
+    if spent <= hold.usd:
+        return True
+    extra = spent - hold.usd
+    if not brain_score_repo().reserve(ctx.run_id, extra):
         return False
-    headroom = Decimal(str(run["budget_usd"])) - Decimal(str(run["cost_usd"])) - Decimal(str(run["reserved_usd"]))
-    return session_cost_usd(chat_id) > ctx.plan.per_attempt_usd + max(headroom, Decimal(0))
+    hold.usd += extra
+    return True
 
 
-def _answered(ctx: _Run, slot: dict, binding: ScoringBinding, question: str) -> AttemptOutcome:
+def _answered(ctx: _Run, slot: dict, binding: ScoringBinding, question: str, hold: _Hold) -> AttemptOutcome:
     repo = brain_score_repo()
     created: list[str] = []
 
@@ -217,10 +239,11 @@ def _answered(ctx: _Run, slot: dict, binding: ScoringBinding, question: str) -> 
     def should_stop() -> bool:
         if ctx.lease_lost() or ctx.stop.halts_in_flight():
             return True
-        if _status(ctx.run_id) == "cancelled":
-            ctx.stop.set("cancelled", "cancelled")
+        ended = _run_ended(ctx)
+        if ended is not None:
+            ctx.stop.set(*ended)
             return True
-        if created and _over_budget(ctx, created[0]):
+        if created and not _covered(ctx, created[0], hold):
             ctx.stop.set("stopped_budget", "budget")
             return True
         return False
@@ -310,7 +333,7 @@ def _write_coverage(ctx: _Run) -> None:
         logger.exception("brain score: writing the coverage of run %s failed", ctx.run_id)
 
 
-def _record(ctx: _Run, slot: dict, persona: dict, outcome: AttemptOutcome) -> None:
+def _record(ctx: _Run, slot: dict, persona: dict, outcome: AttemptOutcome, hold: _Hold) -> None:
     key = planning.pair_key(slot["question_id"], slot["persona_id"])
     question = ctx.questions[slot["question_id"]]
     try:
@@ -328,7 +351,8 @@ def _record(ctx: _Run, slot: dict, persona: dict, outcome: AttemptOutcome) -> No
     brain_score_repo().finish_attempt(
         ctx.run_id,
         slot["id"],
-        reserved=ctx.plan.per_attempt_usd,
+        claimed_at=slot["started_at"],
+        reserved=hold.usd,
         actual=max(outcome.cost_usd, session_cost_usd(outcome.chat_id)),
         status=graded.status,
         answer=graded.answer,
@@ -349,7 +373,7 @@ def _record(ctx: _Run, slot: dict, persona: dict, outcome: AttemptOutcome) -> No
     _write_coverage(ctx)
 
 
-def _fail_attempt(ctx: _Run, slot: dict, reserved: bool) -> None:
+def _fail_attempt(ctx: _Run, slot: dict, hold: _Hold) -> None:
     repo = brain_score_repo()
     try:
         chat_id = (repo.get_attempt(slot["id"]) or {}).get("chat_id")
@@ -358,7 +382,8 @@ def _fail_attempt(ctx: _Run, slot: dict, reserved: bool) -> None:
         repo.finish_attempt(
             ctx.run_id,
             slot["id"],
-            reserved=ctx.plan.per_attempt_usd if reserved else Decimal(0),
+            claimed_at=slot["started_at"],
+            reserved=hold.usd,
             actual=session_cost_usd(chat_id),
             status="error",
             answer_grade="error",
@@ -377,23 +402,22 @@ def _attempt(ctx: _Run, persona: dict, slot: dict) -> None:
         initiator_user_id=str(ctx.run["started_by"]),
         acting_user_id=str(persona["user_id"]),
     )
-    reserved = False
+    hold = _Hold()
     try:
-        blocked = _blocked(ctx, binding)
+        blocked = _blocked(ctx, binding, hold)
         if blocked is not None:
             ctx.stop.set(*blocked)
             brain_score_repo().release_slot(slot["id"])
             return
-        reserved = True
-        outcome = _answered(ctx, slot, binding, ctx.questions[slot["question_id"]]["question"])
+        outcome = _answered(ctx, slot, binding, ctx.questions[slot["question_id"]]["question"], hold)
         if ctx.lease_lost():
             return
-        _record(ctx, slot, persona, outcome)
+        _record(ctx, slot, persona, outcome, hold)
     except Exception:
         logger.exception("brain score: attempt %s failed", slot["id"])
         ctx.stop.set("incomplete", ATTEMPT_FAILED)
         if not ctx.lease_lost():
-            _fail_attempt(ctx, slot, reserved)
+            _fail_attempt(ctx, slot, hold)
 
 
 def _persona_loop(ctx: _Run, persona_id: str) -> None:

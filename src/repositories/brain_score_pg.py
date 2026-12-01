@@ -765,17 +765,31 @@ class BrainScoreRepository:
             )
 
     def finish_attempt(
-        self, run_id: str, attempt_id: str, *, reserved: Decimal, actual: Decimal, **fields: Any
-    ) -> None:
+        self,
+        run_id: str,
+        attempt_id: str,
+        *,
+        claimed_at: Any,
+        reserved: Decimal,
+        actual: Decimal,
+        **fields: Any,
+    ) -> bool:
         values = _checked(fields, _ATTEMPT_FIELDS)
         with self._engine.begin() as conn:
-            conn.execute(
-                _SETTLE_SQL,
-                {"id": run_id, "reserved": reserved, "actual": actual},
-            )
-            conn.execute(
-                sa.update(self._attempts).where(self._attempts.c.id == attempt_id).values(cost_usd=actual, **values)
-            )
+            row = conn.execute(
+                sa.update(self._attempts)
+                .where(
+                    self._attempts.c.id == attempt_id,
+                    self._attempts.c.status == "running",
+                    self._attempts.c.started_at == claimed_at,
+                )
+                .values(cost_usd=actual, **values)
+                .returning(self._attempts.c.id)
+            ).first()
+            if row is None:
+                return False
+            conn.execute(_SETTLE_SQL, {"id": run_id, "reserved": reserved, "actual": actual})
+        return True
 
     def release_slot(self, attempt_id: str) -> None:
         with self._engine.begin() as conn:

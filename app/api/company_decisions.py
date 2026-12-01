@@ -353,9 +353,12 @@ def get_decision_bundle(user: Any = Depends(get_current_user)) -> CompanyDecisio
 
     What `agnes pull` writes to `.claude/rules/km_decisions.md`. Empty while the Postgres app-state backend is not in use.
     """
+    from app.auth.scoring_identity import is_scoring_caller
+
     bundle = bundle_for(user, writer=WRITER_PULL)
     user_id, _email = identity_for_audit(user)
-    record_delivered(bundle.ids(), user_id=user_id, source=SOURCE_ANALYST)
+    if not is_scoring_caller(user):
+        record_delivered(bundle.ids(), user_id=user_id, source=SOURCE_ANALYST)
     log_safe(
         user_id=user_id,
         action="decision.bundle_download",
