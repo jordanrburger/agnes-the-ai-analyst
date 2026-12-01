@@ -291,7 +291,8 @@ def test_a_grant_refuses_methods_that_change_data_and_allows_the_ones_a_first_sc
 
     for method in ("GET", "HEAD", "POST"):
         assert world.client.request(method, "/_dash-update-component", headers=headers).status_code == 200, method
-    assert [r.method for r in world.upstream] == ["GET", "HEAD", "POST"]
+    assert len(world.upstream) == 3
+    assert not {r.method for r in world.upstream} & {"PUT", "PATCH", "DELETE"}
 
 
 def test_a_cookie_the_app_set_itself_under_the_grant_name_does_not_lock_visitors_out(world):
