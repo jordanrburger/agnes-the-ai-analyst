@@ -26,7 +26,6 @@ _KEYED_TABLES: dict[str, tuple[str, ...]] = {
     "agent_contacts": ("user_id",),
     "user_agent_admin_tools": ("user_id",),
     "artifact_agent_content_grants": ("artifact_id",),
-    "user_agent_approval_levels": ("user_id",),
 }
 _ARTIFACT_AGENT_COLUMNS = ("chat_agent_id", "expiry_reminder_agent_id")
 _OPEN_TASK_STATES = "('queued', 'running', 'waiting_for_answer')"

@@ -160,7 +160,7 @@ def test_the_default_agent_becomes_the_chief_of_staff_and_absorbs_the_old_one(tm
         "channels": 1,
         "artifact": 1,
         "content_grants": 1,
-        "approval": "everything",
+        "approval": None,
         "exchange": 1,
         "mandates": 1,
     }
