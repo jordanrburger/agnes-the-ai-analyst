@@ -8,6 +8,7 @@
     "scripts/eval/coverage_check.py",
     "scripts/migrate_duckdb_to_pg/__init__.py",
     "scripts/migrate_duckdb_to_pg/tasks.py",
+    "src/accounts/references.py",
     "src/artifacts/search_mirror.py",
     "src/ingest/__init__.py",
     "src/ingest/chunking.py",

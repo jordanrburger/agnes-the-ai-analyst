@@ -1,2 +1,0 @@
-### Changed
-- **Per-reader reports refresh their SQL entries faster.** Within one refresh of one reader, Agnes works out which tables that reader may query once and reuses it for the rest of that refresh (at most 10 minutes), instead of recomputing it for every SQL entry and certified-input entry. Admin, paused-elevation, view-as, super-admin and token-surface checks still run on every query, and the final checks before results are kept read fresh.

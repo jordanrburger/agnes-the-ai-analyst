@@ -26,6 +26,8 @@ ACCOUNT_ROUTES: list[tuple[str, str]] = [
 
 SUPER_ADMIN_ACCOUNT_ROUTES: list[tuple[str, str]] = [
     ("POST", "/api/users/{user_id}/identity-relink"),
+    ("POST", "/api/users/{user_id}/email"),
+    ("POST", "/api/users/{user_id}/merge"),
     ("DELETE", "/api/admin/sso/identities/{user_id}"),
     ("DELETE", "/api/admin/group-sources/okta/bindings/{user_id}"),
     ("DELETE", "/api/admin/group-sources/entra/bindings/{user_id}"),

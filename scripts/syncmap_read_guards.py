@@ -228,6 +228,7 @@ READ_GUARD_ALLOW: dict[str, dict[str, tuple]] = {
     "sp_tables": {
         "prefixes": (
             "src/repositories/__init__.py",
+            "src/accounts/references.py",
             "src/sharepoint_access/predicate.py",
             "src/sharepoint_access/dependencies.py",
             "src/repositories/sharepoint_acl_pg.py",

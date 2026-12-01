@@ -88,8 +88,6 @@ _DEFAULT_SESSION_DATA_DIR = "/data/user_sessions"
 # size ``_list_all_chat_messages`` pages through with, not a cap.
 _EXPORT_PAGE_SIZE = 500
 
-PERMANENT_DELETE_KILL_REASON = "user_delete"
-
 
 def _session_data_dir() -> Path:
     return Path(os.environ.get("SESSION_DATA_DIR", _DEFAULT_SESSION_DATA_DIR))
