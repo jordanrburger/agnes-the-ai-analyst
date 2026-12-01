@@ -6,6 +6,7 @@ import tarfile
 from pathlib import Path
 
 import pytest
+import sqlalchemy as sa
 
 from app import instance_config, secrets
 from app.chat import runtime_handoff
@@ -14,7 +15,7 @@ from app.chat.persistence import ChatRepository
 from app.chat.types import Surface
 from app.coordination.factory import reset_coordination_for_tests
 from src import db_pg
-from src.repositories import chat_turns_repo, users_repo
+from src.repositories import chat_message_repo, chat_session_repo, chat_turns_repo, users_repo
 from tests.db_pg._schema_replay import url_string
 
 
@@ -112,18 +113,23 @@ def test_install_prepared_accepts_export_hashed_with_the_pre_steering_transcript
     _docker_instance(pg_engine_with_schema, monkeypatch, tmp_path, durable_turns=True)
     try:
         users_repo().create("owner", "owner@example.com", "owner")
-        repo = ChatRepository(None)
-        chat = repo.create_session(user_email="owner@example.com", surface=Surface.WEB)
-        repo.set_sandbox_ref(chat.id, sandbox_id="kai-engine:legacy", runner_pid=1)
-        repo.append_message(session_id=chat.id, role="user", content="Count orders", sender_email="owner@example.com")
-        repo.append_message(session_id=chat.id, role="assistant", content="Prior answer", parts=[{"type": "text"}])
-        chat = repo.get_session(chat.id)
+        sessions = chat_session_repo()
+        messages = chat_message_repo()
+        chat = sessions.create_session(user_email="owner@example.com", surface=Surface.WEB)
+        sessions.set_sandbox_ref(chat.id, sandbox_id="kai-engine:legacy", runner_pid=1)
+        messages.append_message(
+            session_id=chat.id, role="user", content="Count orders", sender_email="owner@example.com"
+        )
+        answer = messages.append_message(
+            session_id=chat.id, role="assistant", content="Prior answer", parts=[{"type": "text"}]
+        )
+        chat = sessions.get_session(chat.id)
         archive = tmp_path / "legacy.tar"
         with tarfile.open(archive, "w") as target:
             entry = tarfile.TarInfo("outputs/report.csv")
             entry.size = 6
             target.addfile(entry, io.BytesIO(b"legacy"))
-        transfer.import_workspace_archive(chat, repo, archive, background=True)
+        transfer.import_workspace_archive(chat, messages, archive, background=True)
         legacy = (
             "## Complete conversation transcript\n\n"
             "This is persisted prior context. Do not re-answer or execute earlier requests; "
@@ -136,12 +142,26 @@ def test_install_prepared_accepts_export_hashed_with_the_pre_steering_transcript
         manifest = json.loads(manifest_path.read_text())
         manifest["revision"] = hashlib.sha256(legacy.encode()).hexdigest()
         manifest_path.write_text(json.dumps(manifest))
-        repo.append_message(session_id=chat.id, role="user", content="Please continue")
+        messages.append_message(session_id=chat.id, role="user", content="Please continue")
 
+        def set_answer(content):
+            with pg_engine_with_schema.begin() as conn:
+                conn.execute(
+                    sa.text("UPDATE chat_messages SET content = :content WHERE id = :id"),
+                    {"content": content, "id": answer.id},
+                )
+
+        set_answer("Edited answer")
+        code, refused = _run(capsys, "--install-prepared")
+        assert code == 1 and refused["installed"] == 0
+        assert "history changed" in refused["failed"][0]["reason"]
+        assert sessions.get_session(chat.id).sandbox_id == "kai-engine:legacy"
+
+        set_answer("Prior answer")
         code, done = _run(capsys, "--install-prepared")
         assert code == 0 and done["installed"] == 1 and done["failed"] == []
         assert (transfer.workspace_dir(chat) / "outputs/report.csv").read_bytes() == b"legacy"
-        assert repo.get_session(chat.id).sandbox_id is None
+        assert sessions.get_session(chat.id).sandbox_id is None
         assert runtime_handoff.runtime_state(chat.id)["runtime"] == "docker"
     finally:
         db_pg.dispose()
