@@ -2487,7 +2487,10 @@ def data_app_table_append(slug: str, table: str, rows: list[dict], idempotency_k
 
     Every value must be a scalar (string, number, boolean, or null) — never a
     nested object/array. Owner/Admin, or the app's own ``data-app:<slug>``
-    service token.
+    service token. An agent running with its own scope may append when agent
+    access to data apps is on, the app turned agent access on and names it on
+    its agent list, and both the agent's owner and the person it runs for can
+    edit the app; otherwise it gets ``403 forbidden``.
 
     Args:
         slug:  The app's slug.

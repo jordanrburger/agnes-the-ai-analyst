@@ -3992,7 +3992,9 @@ CATALOG: dict[str, AuditEvent] = {
     "data_app.table_rows_append": AuditEvent(
         "data_app.table_rows_append",
         "mutation",
-        "Rows were appended to a hosted data app's own table. Params carry row/byte counts only, never row content.",
+        "Rows were appended to a hosted data app's own table. Params carry the table, row/byte counts, how the "
+        "caller wrote (`via`), where the submitter came from, whether a keyed retry replayed, and the agent id when "
+        "an agent appended; never row content.",
     ),
     "data_app.agent_view_read": AuditEvent(
         "data_app.agent_view_read",

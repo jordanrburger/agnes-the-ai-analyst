@@ -127,10 +127,10 @@ def _is_bound_app_token(request: Request, user: Any, row: dict) -> bool:
     return _via_for(request) == "service_token" and service_account_of(row) == user.get("id")
 
 
-def _authorize(request: Request, user: Any, row: dict, slug: str, *, append: bool) -> tuple[str, str | None, str]:
+def _authorize(request: Request, user: Any, row: dict, slug: str, *, allow_viewer: bool) -> tuple[str, str | None, str]:
     """Resolve the caller against ``row`` and return ``(via, submitted_by, actor_id)``.
 
-    ``append=True`` (ONLY the ``POST .../rows`` append route) additionally
+    ``allow_viewer=True`` (ONLY the ``POST .../rows`` append route) additionally
     accepts two restricted principals. A ``DataAppViewerPrincipal`` (a
     viewer-mode app writing with the viewer data token,
     `app/auth/data_app_viewer.py`) pinned to THIS exact app: both ``slug`` and
@@ -146,12 +146,12 @@ def _authorize(request: Request, user: Any, row: dict, slug: str, *, append: boo
     crash on the frozen dataclass.
     """
     if isinstance(user, AgentPrincipal):
-        if not (append and views_service.agent_may_append_tables(row, user)):
+        if not (allow_viewer and views_service.agent_may_append_tables(row, user)):
             raise HTTPException(status_code=403, detail="forbidden")
         return "agent", f"agent:{user.agent_id}", user.owner_user_id
 
     if isinstance(user, PRINCIPAL_TYPES):
-        if not append:
+        if not allow_viewer:
             raise HTTPException(status_code=403, detail="forbidden")
         if not (getattr(user, "slug", None) == slug and getattr(user, "app_id", None) == row["id"]):
             raise HTTPException(status_code=403, detail="forbidden")
@@ -182,7 +182,7 @@ def _rows_error_status(code: str) -> int:
 async def list_data_app_tables(slug: str, request: Request, user: Any = Depends(get_current_user)):
     _feature_gate()
     row = _get_row_or_404(slug, user=user, allow_trashed=True)
-    _authorize(request, user, row, slug, append=False)
+    _authorize(request, user, row, slug, allow_viewer=False)
     tables_out = await run_in_threadpool(tables_service.list_tables, row["id"])
     return {"tables": tables_out}
 
@@ -191,7 +191,7 @@ async def list_data_app_tables(slug: str, request: Request, user: Any = Depends(
 async def get_data_app_table(slug: str, table: str, request: Request, user: Any = Depends(get_current_user)):
     _feature_gate()
     row = _get_row_or_404(slug, user=user, allow_trashed=True)
-    _authorize(request, user, row, slug, append=False)
+    _authorize(request, user, row, slug, allow_viewer=False)
     decl = await run_in_threadpool(tables_service.get_table, row["id"], table)
     if decl is None:
         raise HTTPException(status_code=404, detail="table_not_declared")
@@ -208,7 +208,7 @@ async def declare_data_app_table(
 ):
     _feature_gate()
     row = _get_row_or_404(slug, user=user)
-    _via, _submitted_by, actor_id = _authorize(request, user, row, slug, append=False)
+    _via, _submitted_by, actor_id = _authorize(request, user, row, slug, allow_viewer=False)
     limits = tables_service.TableLimits.from_config(_effective_config())
     declaration = {
         "columns": payload.columns,
@@ -253,7 +253,7 @@ async def append_data_app_table_rows(
 ):
     _feature_gate()
     row = _get_row_or_404(slug, user=user)
-    via, submitted_by, actor_id = await run_in_threadpool(_authorize, request, user, row, slug, append=True)
+    via, submitted_by, actor_id = await run_in_threadpool(_authorize, request, user, row, slug, allow_viewer=True)
 
     limits = tables_service.TableLimits.from_config(_effective_config())
 

@@ -306,9 +306,11 @@ def set_agent_access(
         if missing:
             raise ViewAccessError("agent_not_found", 422, {"agents": missing})
         agents = list(dict.fromkeys(resolved))
+    if enabled is False:
+        _repo().set_enabled(str(row["id"]), enabled, user_id)
     if agents is not UNSET:
         _repo().set_allowed_agents(str(row["id"]), agents, user_id)
-    if enabled is not None:
+    if enabled is True:
         _repo().set_enabled(str(row["id"]), enabled, user_id)
     return public_state(agent_access_state(row))
 

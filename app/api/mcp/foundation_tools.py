@@ -16805,10 +16805,11 @@ def register_foundation_tools(
 
         Every value must be a scalar (string, number, boolean, or null) —
         never a nested object/array. Owner/Admin, or the app's own
-        ``data-app:<slug>`` service token. An agent may append when the app
-        turned agent access on and names it on its agent list, and both the
-        agent's owner and the person it runs for can edit the app; otherwise
-        it gets ``403 forbidden``. An agent cannot declare or delete tables.
+        ``data-app:<slug>`` service token. An agent running with its own scope
+        may append when agent access to data apps is on, the app turned agent
+        access on and names it on its agent list, and both the agent's owner
+        and the person it runs for can edit the app; otherwise it gets
+        ``403 forbidden``. Such an agent cannot declare or delete tables.
 
         Args:
             slug:  The app's slug.

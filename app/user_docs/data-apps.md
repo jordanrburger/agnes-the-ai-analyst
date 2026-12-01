@@ -631,10 +631,13 @@ allowed by the "every agent" setting), and edit rights to the app (owner,
 collaborator or admin) for both the agent's owner and the person the agent runs
 for. The agent then adds rows with `agnes app tables append` or the
 `data_app_table_append` tool; anything else answers `403 forbidden`. It can only
-add rows: declaring, changing or deleting a table stays with you, through
-`agnes-config/tables.json` or `agnes app tables declare`. Each row the agent
-adds is stamped `agent:<agent id>` as its submitter, and the audit log records the
-append under the agent's owner with the agent's id.
+add rows: you declare and extend tables in `agnes-config/tables.json` or with
+`agnes app tables declare`, and delete them with `agnes app tables delete`. Each
+row the agent adds is stamped `agent:<agent id>` as its submitter, and the audit
+log records the append under the agent's owner with the agent's id. This applies
+to agents that run with their own scope. An agent whose every mode is `all` runs
+with its owner's own sign-in, so it writes, declares and deletes as its owner
+would, and its rows carry the owner as submitter.
 
 A table cannot be deleted while it is a member of a data package: the delete
 is refused and names the packages you can see. Ask a package manager to remove
