@@ -3,6 +3,8 @@ from __future__ import annotations
 import hashlib
 import json
 import secrets
+from collections.abc import Iterator
+from contextlib import contextmanager
 from decimal import Decimal
 from typing import Any, cast
 
@@ -793,6 +795,51 @@ class BrainScoreRepository:
                 {"id": attempt_id, "state": state, "by": decided_by, "grade": answer_grade, "points": points},
             ).first()
         return row is not None
+
+    def confirm_drift(
+        self,
+        attempt_id: str,
+        *,
+        decided_by: str,
+        points: float | None,
+        question_id: str,
+        persona_id: str,
+        text: str,
+        checks: dict,
+        summary: str,
+        expected_version: int,
+        evidence_attempt_id: str,
+    ) -> bool:
+        with self._engine.begin() as conn:
+            row = conn.execute(
+                sa.text(
+                    "UPDATE brain_score_attempts SET drift_state = 'confirmed', drift_decided_by = :by, "
+                    "drift_decided_at = now(), answer_grade = 'right', points = :points "
+                    "WHERE id = :id AND drift_state = 'open' RETURNING id"
+                ),
+                {"id": attempt_id, "by": decided_by, "points": points},
+            ).first()
+            if row is None:
+                return False
+            self._upsert_expectation(
+                conn,
+                question_id,
+                persona_id,
+                text,
+                checks,
+                summary,
+                decided_by,
+                "confirmed_drift",
+                expected_version,
+                evidence_attempt_id,
+            )
+        return True
+
+    @contextmanager
+    def run_lock(self, run_id: str) -> Iterator[None]:
+        with self._engine.begin() as conn:
+            conn.execute(sa.text("SELECT pg_advisory_xact_lock(:k)"), {"k": _advisory_key(f"brain_score_run:{run_id}")})
+            yield
 
     def reopen_drift(self, attempt_id: str) -> None:
         with self._engine.begin() as conn:

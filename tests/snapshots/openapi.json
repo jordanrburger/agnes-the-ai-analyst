@@ -33606,17 +33606,6 @@
             ],
             "title": "Answer Grade"
           },
-          "chat_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Chat Id"
-          },
           "content_hidden": {
             "anyOf": [
               {
@@ -33892,7 +33881,6 @@
           "persona_id",
           "repeat_index",
           "status",
-          "chat_id",
           "answer_grade",
           "original_answer_grade",
           "path_grade",
@@ -198111,7 +198099,7 @@
     },
     "/api/admin/brain-score/attempts/{attempt_id}/drift": {
       "post": {
-        "description": "Confirm or reject a changed figure.\n\nReject grades the answer wrong. Confirm grades it right and writes the new figure into that persona's expected\nanswer, checked against `expectation_version`. `404 no_drift`, `409 drift_already_decided`, `403 content_hidden`\nwithout the view-as right, `409 stale_expectation` when the expected answer changed since, and\n`409 cannot_rewrite_expected` when the old figure is not in it exactly once; the last two leave the drift open.",
+        "description": "Confirm or reject a changed figure.\n\nReject grades the answer wrong. Confirm grades it right and writes the new figure into that persona's expected\nanswer, checked against `expectation_version`. `404 no_drift`, `409 drift_already_decided`, `403 content_hidden`\nwithout the view-as right, `409 stale_expectation` when the expected answer changed since, and\n`409 cannot_rewrite_expected` when the old figure is not in it exactly once; the last two leave the drift open.\nNeeds a person's own credential.",
         "operationId": "decide_drift_api_admin_brain_score_attempts__attempt_id__drift_post",
         "parameters": [
           {

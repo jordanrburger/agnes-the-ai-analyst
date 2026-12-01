@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 import unicodedata
 from dataclasses import replace
@@ -21,6 +22,8 @@ from src.brain_score.service import BrainScoreRefusal, run_row, run_rows
 from src.brain_score.types import Breakdown, Checks, PairResult
 from src.repositories import brain_score_repo, chat_message_repo, jobs_repo
 from src.repositories.brain_score_pg import StaleExpectation
+
+logger = logging.getLogger(__name__)
 
 ACTIVE_STATUSES = ("queued", "running")
 RUNS_LIMIT_MAX = 100
@@ -321,8 +324,7 @@ def _previous_finished(run: dict) -> dict | None:
     return None
 
 
-def rescore(run_id: str) -> Breakdown:
-    repo = brain_score_repo()
+def _rescored(run_id: str) -> Breakdown:
     run = _run_or_404(run_id)
     plan = _plan(run)
     previous = _previous_finished(run)
@@ -341,8 +343,13 @@ def rescore(run_id: str) -> Breakdown:
     fields: dict[str, Any] = {"breakdown": breakdown_to_json(breakdown)}
     if run["status"] == "finished":
         fields["score"] = breakdown.score
-    repo.transition_run(run_id, (run["status"],), run["status"], **fields)
+    brain_score_repo().transition_run(run_id, (run["status"],), run["status"], **fields)
     return breakdown
+
+
+def rescore(run_id: str) -> Breakdown:
+    with brain_score_repo().run_lock(run_id):
+        return _rescored(run_id)
 
 
 def _cell_status(statuses: list[str]) -> str:
@@ -504,7 +511,6 @@ def attempt_view(attempt_id: str, *, user: dict) -> dict:
         "persona_id": attempt["persona_id"],
         "repeat_index": attempt["repeat_index"],
         "status": attempt["status"],
-        "chat_id": attempt["chat_id"],
         "answer_grade": attempt["answer_grade"],
         "original_answer_grade": attempt["original_answer_grade"],
         "path_grade": attempt["path_grade"],
@@ -592,7 +598,9 @@ def _rewrite(text: str, old_value: Decimal, new_value: Decimal, *, exactly_once:
     for amount in sorted(spans, key=lambda a: a.start, reverse=True):
         replaced = _rewritten_span(amount, new_value)
         if replaced is None:
-            return None
+            if exactly_once:
+                return None
+            continue
         norm = norm[: amount.start] + replaced + norm[amount.end :]
     return norm
 
@@ -602,6 +610,14 @@ def _cannot_rewrite() -> BrainScoreRefusal:
         409,
         "cannot_rewrite_expected",
         "Edit the expected answer by hand: the old figure is not in it exactly once.",
+    )
+
+
+def _cannot_write_figure() -> BrainScoreRefusal:
+    return BrainScoreRefusal(
+        409,
+        "cannot_rewrite_expected",
+        "Edit the expected answer by hand: the new figure can't be written in place of the old one.",
     )
 
 
@@ -617,7 +633,7 @@ def _already_decided() -> BrainScoreRefusal:
     return BrainScoreRefusal(409, "drift_already_decided", "Someone already decided on this changed answer.")
 
 
-def _confirmed_expectation(attempt: dict, *, user: dict, expectation_version: int) -> None:
+def _confirmation(attempt: dict, expectation_version: int) -> dict:
     drift = attempt["drift"]
     current = brain_score_repo().get_expectation(attempt["question_id"], attempt["persona_id"])
     if current is None or int(current["version"]) != expectation_version:
@@ -630,27 +646,32 @@ def _confirmed_expectation(attempt: dict, *, user: dict, expectation_version: in
     checks = Checks.from_json(current["checks"])
     if sum(1 for v in checks.values if v.label == drift.get("label")) != 1:
         raise _cannot_rewrite()
-    text = _rewrite(current["expected_text"], old_value, new_value, exactly_once=True)
-    summary = _rewrite(current["checks_summary"], old_value, new_value, exactly_once=False)
-    if text is None or summary is None:
+    norm = unicodedata.normalize("NFC", current["expected_text"])
+    if sum(1 for a in find_amounts(norm) if a.value == old_value) != 1:
         raise _cannot_rewrite()
+    text = _rewrite(norm, old_value, new_value, exactly_once=True)
+    if text is None:
+        raise _cannot_write_figure()
     new_checks = replace(
         checks, values=[replace(v, value=new_value) if v.label == drift["label"] else v for v in checks.values]
     )
+    return {
+        "question_id": attempt["question_id"],
+        "persona_id": attempt["persona_id"],
+        "text": text,
+        "checks": new_checks.to_json(),
+        "summary": _rewrite(current["checks_summary"], old_value, new_value, exactly_once=False)
+        or current["checks_summary"],
+        "expected_version": expectation_version,
+        "evidence_attempt_id": attempt["id"],
+    }
+
+
+def _rescore_after_decision(run_id: str) -> None:
     try:
-        brain_score_repo().upsert_expectation(
-            attempt["question_id"],
-            attempt["persona_id"],
-            text,
-            new_checks.to_json(),
-            summary,
-            user["id"],
-            "confirmed_drift",
-            expected_version=expectation_version,
-            evidence_attempt_id=attempt["id"],
-        )
-    except StaleExpectation:
-        raise _stale() from None
+        rescore(run_id)
+    except Exception:
+        logger.exception("brain_score: rescore after a drift decision failed for run %s", run_id)
 
 
 def decide_drift(
@@ -671,22 +692,23 @@ def decide_drift(
     run = _run_or_404(attempt["run_id"])
     weights = _plan(run).weights
     if action == "reject":
-        if not repo.decide_drift(
+        decided = repo.decide_drift(
             attempt_id, state="rejected", decided_by=user["id"], answer_grade="wrong", points=weights.wrong
-        ):
-            raise _already_decided()
+        )
     else:
-        points = attempt_points("answer", "right", attempt["path_grade"] or "none", weights)
-        if not repo.decide_drift(
-            attempt_id, state="confirmed", decided_by=user["id"], answer_grade="right", points=points
-        ):
-            raise _already_decided()
+        write = _confirmation(attempt, expectation_version)
         try:
-            _confirmed_expectation(attempt, user=user, expectation_version=expectation_version)
-        except Exception:
-            repo.reopen_drift(attempt_id)
-            raise
-    rescore(run["id"])
+            decided = repo.confirm_drift(
+                attempt_id,
+                decided_by=user["id"],
+                points=attempt_points("answer", "right", attempt["path_grade"] or "none", weights),
+                **write,
+            )
+        except StaleExpectation:
+            raise _stale() from None
+    if not decided:
+        raise _already_decided()
+    _rescore_after_decision(run["id"])
     log_safe(
         user_id=user["id"],
         action="brain_score.drift.decide",
@@ -694,8 +716,8 @@ def decide_drift(
         params={"attempt_id": attempt_id, "action": action, "expectation_version": expectation_version},
         result="success",
     )
-    decided = _attempt_or_404(attempt_id)
-    return {"attempt_id": attempt_id, "drift_state": decided["drift_state"], "answer_grade": decided["answer_grade"]}
+    final = _attempt_or_404(attempt_id)
+    return {"attempt_id": attempt_id, "drift_state": final["drift_state"], "answer_grade": final["answer_grade"]}
 
 
 def _comparable(run: dict, against: dict | None) -> bool:

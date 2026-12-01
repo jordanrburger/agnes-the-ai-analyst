@@ -1829,9 +1829,10 @@ a person's own credential.
   `content_hidden` is true.
 - `POST /attempts/{attempt_id}/drift` `{action: "confirm" | "reject",
   expectation_version}` answers `{attempt_id, drift_state, answer_grade}`.
-  Reject grades the answer wrong. Confirm grades it right and writes the new
-  figure into that persona's expected answer (history reason
-  `confirmed_drift`, with the answer as evidence). 404 `no_drift`, 409
+  It needs a person's own credential. Reject grades the answer wrong. Confirm
+  grades it right and writes the new figure into that persona's expected
+  answer (history reason `confirmed_drift`, with the answer as evidence) in
+  one transaction with the decision. 404 `no_drift`, 409
   `drift_already_decided`, 403 `content_hidden` without the view-as right,
   409 `stale_expectation` when the expected answer changed since the version
   sent, 409 `cannot_rewrite_expected` when the old figure is not in it

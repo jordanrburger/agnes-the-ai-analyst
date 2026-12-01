@@ -33506,7 +33506,6 @@ export interface components {
         BrainScoreAttemptOut: {
             answer?: string | null;
             answer_grade: string | null;
-            chat_id: string | null;
             content_hidden?: boolean | null;
             cost_usd: number | null;
             diagnosis?: components["schemas"]["BrainScoreDiagnosisOut"] | null;

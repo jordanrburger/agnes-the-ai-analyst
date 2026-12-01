@@ -119,7 +119,6 @@ class BrainScoreAttemptOut(BaseModel):
     persona_id: str
     repeat_index: int
     status: str
-    chat_id: str | None
     answer_grade: str | None
     original_answer_grade: str | None
     path_grade: str | None
@@ -262,13 +261,19 @@ def get_attempt(attempt_id: str, admin: dict = Depends(require_admin)):
 
 
 @router.post("/attempts/{attempt_id}/drift", response_model=BrainScoreDriftDecisionOut)
-def decide_drift(attempt_id: str, body: BrainScoreDriftDecisionIn, admin: dict = Depends(require_admin)):
+def decide_drift(
+    attempt_id: str,
+    body: BrainScoreDriftDecisionIn,
+    admin: dict = Depends(require_admin),
+    _human: dict = Depends(require_human_credential),
+):
     """Confirm or reject a changed figure.
 
     Reject grades the answer wrong. Confirm grades it right and writes the new figure into that persona's expected
     answer, checked against `expectation_version`. `404 no_drift`, `409 drift_already_decided`, `403 content_hidden`
     without the view-as right, `409 stale_expectation` when the expected answer changed since, and
     `409 cannot_rewrite_expected` when the old figure is not in it exactly once; the last two leave the drift open.
+    Needs a person's own credential.
     """
     return _served(
         lambda: run_service.decide_drift(
