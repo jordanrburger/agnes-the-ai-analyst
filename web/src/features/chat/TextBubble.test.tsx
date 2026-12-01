@@ -8,12 +8,15 @@ import { AnswerBubblesContext, TextBubble } from './TextBubble'
 const ANSWER =
   'Revenue is up 6% on last week.\n\nWeek | Revenue\n---|---\n48 | 412\n\nTwo renewals drove it, see [the report][r].\n\n[r]: https://example.com/report'
 
-const answer = (bubbles: boolean, sealing = true) => (
+const CODE_LAST =
+  'Run the [report script][r].\n\n[r]: <https://example.com/a(b)> "Q4 \\\\"\n\n```py\nprint(1)'
+
+const answer = (bubbles: boolean, sealing = true, text = ANSWER) => (
   <TooltipProvider>
     <StreamSealingContext.Provider value={sealing}>
       <AnswerBubblesContext.Provider value={bubbles}>
         <TextBubble>
-          <AnswerMarkdown text={ANSWER} streaming={false} />
+          <AnswerMarkdown text={text} streaming={false} />
         </TextBubble>
       </AnswerBubblesContext.Provider>
     </StreamSealingContext.Provider>
@@ -33,6 +36,13 @@ describe('TextBubble', () => {
       expect(inBubble(screen.getByRole('table'))).toBe(false)
     },
   )
+
+  it('keeps link definitions hidden and out of a code block the answer ends in', async () => {
+    render(answer(true, false, CODE_LAST))
+    expect(await screen.findByRole('link', { name: /^report script\b/ })).toBeTruthy()
+    expect(screen.queryByText(/\[r\]:/)).toBeNull()
+    expect(document.querySelector('code')?.textContent?.trim()).toBe('print(1)')
+  })
 
   it('keeps a chat answer as plain text', () => {
     render(answer(false))

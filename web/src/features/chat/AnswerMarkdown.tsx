@@ -1,5 +1,5 @@
 import { splitSealedBlocks, withholdOpenTail } from '@keboola/design'
-import { Lexer, type TokensList } from 'marked'
+import { Lexer } from 'marked'
 import { Markdown } from '../../patterns/markdown'
 import { useLookNext } from '../../patterns'
 import { DIAGRAM_LANGUAGES } from '../../patterns/diagramLanguages'
@@ -17,7 +17,13 @@ import { diagramFullScreenOn } from '../../patterns/diagramFullScreen'
 import { ChatViewBlock, ChatViewPending } from './genui/ChatViewBlock'
 import { fencedViewOf, hasOpenView, splitViews, viewKeyOf, type ViewSplit } from './genui/fence'
 import { VIEW_LANGUAGE } from './genui/schema'
-import { inBubbles, isBubbleProse, useInBubble, type BubbleEntry } from './TextBubble'
+import {
+  inBubbles,
+  isBubbleProse,
+  isWidgetToken,
+  useInBubble,
+  type BubbleEntry,
+} from './TextBubble'
 
 const HELD_FENCES = [
   ...DIAGRAM_LANGUAGES,
@@ -29,25 +35,33 @@ const HELD_FENCES = [
   VIEW_LANGUAGE,
 ]
 
-const definitionLines = (links: TokensList['links']) =>
-  Object.entries(links)
-    .map(([label, { href, title }]) =>
-      !href ? '' : `[${label}]: <${href}>${title ? ` "${title.replace(/"/g, '\\"')}"` : ''}`,
-    )
-    .filter(Boolean)
-    .join('\n')
+interface TailBlock {
+  source: string
+  prose: boolean
+  code: boolean
+}
 
-const tailBlocks = (text: string): string[] => {
+const tailBlocks = (text: string): TailBlock[] => {
   const tokens = new Lexer().lex(text)
-  const blocks: string[] = []
+  const blocks: TailBlock[] = []
+  const definitions: string[] = []
   for (const token of tokens) {
-    if (token.type === 'def') continue
-    if (token.type === 'space' && blocks.length > 0) blocks[blocks.length - 1] += token.raw
-    else blocks.push(token.raw)
+    const last = blocks.at(-1)
+    if (token.type === 'def') definitions.push(token.raw.trim())
+    else if (token.type === 'space' && last) last.source += token.raw
+    else
+      blocks.push({
+        source: token.raw,
+        prose: !isWidgetToken(token),
+        code: token.type === 'code' || token.type === 'html',
+      })
   }
-  if (blocks.length < 2) return [text]
-  const definitions = definitionLines(tokens.links)
-  return definitions ? blocks.map((block) => `${block.trimEnd()}\n\n${definitions}\n`) : blocks
+  if (blocks.length < 2) return [{ source: text, prose: isBubbleProse(text), code: false }]
+  if (definitions.length === 0) return blocks
+  const links = definitions.join('\n')
+  return blocks.map((block) =>
+    block.code ? block : { ...block, source: `${block.source.trimEnd()}\n\n${links}\n` },
+  )
 }
 
 export const AnswerMarkdown = ({
@@ -154,7 +168,9 @@ export const AnswerMarkdown = ({
       push(<AnswerChart key={`tail-${index}`} spec={piece.spec} />, false)
       return
     }
-    const parts = inBubble ? tailBlocks(piece.text) : [piece.text]
+    const parts = inBubble
+      ? tailBlocks(piece.text)
+      : [{ source: piece.text, prose: false, code: false }]
     parts.forEach((part, at) =>
       push(
         <Markdown.Block
@@ -169,9 +185,9 @@ export const AnswerMarkdown = ({
           }
           components={blocks}
         >
-          {part}
+          {part.source}
         </Markdown.Block>,
-        inBubble && isBubbleProse(part),
+        part.prose,
       ),
     )
   })

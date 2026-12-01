@@ -1,4 +1,4 @@
-import { Lexer } from 'marked'
+import { Lexer, type Token } from 'marked'
 import { createContext, useContext, type ReactNode } from 'react'
 
 export const AnswerBubblesContext = createContext(false)
@@ -17,8 +17,20 @@ export const TextBubble = ({ children }: { children: ReactNode }) => (
 
 const WIDGETS = new Set(['table', 'code', 'html'])
 
-export const isBubbleProse = (source: string) =>
-  !new Lexer().lex(source).some((token) => WIDGETS.has(token.type))
+const PROSE_CACHE_LIMIT = 500
+
+const proseCache = new Map<string, boolean>()
+
+export const isWidgetToken = (token: Token) => WIDGETS.has(token.type)
+
+export const isBubbleProse = (source: string) => {
+  const cached = proseCache.get(source)
+  if (cached !== undefined) return cached
+  const prose = !new Lexer().lex(source).some(isWidgetToken)
+  if (proseCache.size >= PROSE_CACHE_LIMIT) proseCache.clear()
+  proseCache.set(source, prose)
+  return prose
+}
 
 export interface BubbleEntry {
   node: ReactNode
