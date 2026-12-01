@@ -1,22 +1,21 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { fireEvent, render, screen } from '@testing-library/react'
+import { describe, expect, it, vi } from 'vitest'
 import type { ApiClient } from '../../api/client'
 import type { AdoptionHome } from './api'
 import { HOME_KINDS } from '../dashboard/homeEvents'
 import { HomeUsage, KIND_WORDS, homeItemLabel, homeTiles } from './HomeUsage'
 
-function renderWith(data: AdoptionHome) {
+function renderWith(
+  data: AdoptionHome,
+  search = { term: '', setTerm: (_: string) => undefined as void, committed: '' },
+) {
   const api = { GET: async () => ({ data, response: new Response(null, { status: 200 }) }) }
   render(
     <QueryClientProvider
       client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
     >
-      <HomeUsage
-        api={api as unknown as ApiClient}
-        window="7d"
-        search={{ term: '', setTerm: () => undefined, committed: '' }}
-      />
+      <HomeUsage api={api as unknown as ApiClient} window="7d" search={search} />
     </QueryClientProvider>,
   )
 }
@@ -119,6 +118,15 @@ describe('Home usage on the adoption page', () => {
     expect(person.getAttribute('href')).toBe('/admin/adoption/users/u1')
     expect(screen.getByText('Deleted user')).toBeTruthy()
     expect(screen.getByRole('columnheader', { name: 'Days on Home' })).toBeTruthy()
+  })
+
+  it('keeps the search box and a way back when a search finds nobody', async () => {
+    const setTerm = vi.fn()
+    renderWith({ ...home, persons: [] }, { term: 'zed', setTerm, committed: 'zed' })
+    expect(await screen.findByText('Nobody matches “zed”')).toBeTruthy()
+    expect(screen.getByRole('searchbox')).toBeTruthy()
+    for (const clear of screen.getAllByRole('button', { name: /clear/i })) fireEvent.click(clear)
+    expect(setTerm).toHaveBeenCalledWith('')
   })
 
   it('says Postgres is needed instead of pointing to a switch that cannot help', async () => {
