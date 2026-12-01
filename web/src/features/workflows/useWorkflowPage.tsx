@@ -8,6 +8,7 @@ import { workflowError } from './errors'
 import { STOP_RUN_BODY } from './RunDetail'
 import { openRun, rememberRun, runToShow } from './runPick'
 import { canCancel, isOpen } from './runs'
+import { WaitingLine } from './RunStrip'
 import {
   askAbout,
   askedStep,
@@ -53,7 +54,6 @@ import {
   moreChecksTitle,
   noteRow,
   SHOWN_CHECKS,
-  waitingTitle,
 } from './pageNotes'
 import { useWorkingCopyChanged } from './workingCopy'
 import { useWaiting } from './useWaiting'
@@ -319,6 +319,21 @@ export function useWorkflowPage(id: string, underAdmin: boolean): WorkflowPage {
     rest.set('tab', 'definition')
     void router.navigate({ href: `${pathname}?${rest.toString()}`, replace: true })
   }, [readinessTabRedirect, router])
+  const waitingLine =
+    waiting.count > 0 &&
+    !deputyView &&
+    !(shownRunId !== null && waiting.runIds.includes(shownRunId)) ? (
+      <WaitingLine
+        count={waiting.count}
+        runs={runs}
+        runIds={waiting.runIds}
+        href={
+          show?.can_manage && waiting.runIds[0]
+            ? workflowRunHref(id, waiting.runIds[0], show.instance)
+            : '/inbox'
+        }
+      />
+    ) : null
   const approvalsTab = tabParam === 'approvals' && show !== undefined && !deputyView
   const firstWaiting = waiting.runIds[0]
   useEffect(() => {
@@ -607,22 +622,6 @@ export function useWorkflowPage(id: string, underAdmin: boolean): WorkflowPage {
                 }),
               ]
             : []),
-          ...(waiting.count > 0 && !(shownRunId !== null && waiting.runIds.includes(shownRunId))
-            ? [
-                {
-                  id: 'waiting-for-you',
-                  tone: 'warn' as const,
-                  title: waitingTitle(waiting.count),
-                  action: {
-                    label: 'Open',
-                    href:
-                      workflow.can_manage && waiting.runIds[0]
-                        ? workflowRunHref(id, waiting.runIds[0], workflow.instance)
-                        : '/inbox',
-                  },
-                },
-              ]
-            : []),
         ]
         const all = [...items, ...extra]
         return all.length > 0 ? <Note items={byUrgency(all)} /> : null
@@ -675,6 +674,7 @@ export function useWorkflowPage(id: string, underAdmin: boolean): WorkflowPage {
                       Back to Design
                     </Button>
                   </div>
+                  {waitingLine}
                   <DefinitionTab
                     api={api}
                     show={show}
@@ -713,29 +713,9 @@ export function useWorkflowPage(id: string, underAdmin: boolean): WorkflowPage {
                             id: 'diagram',
                             title: 'Design',
                             content: (
-                              <DiagramTab
-                                show={show}
-                                api={api}
-                                viewerId={bootstrap.user.id ?? undefined}
-                                canEdit={
-                                  show.can_manage && (show.instance !== true || viewer.isAdmin)
-                                }
-                                designable={designable}
-                                onActivate={
-                                  mayOperate(show, role, 'activate') ? controls.activate : undefined
-                                }
-                                blockedReason={controls.versionBlockedReason}
-                                canStartRuns={mayOperate(show, role, 'test_run')}
-                              />
-                            ),
-                          },
-                          {
-                            id: 'runs',
-                            title: 'Runs',
-                            content:
-                              shownRunId !== null ? (
+                              <>
+                                {waitingLine}
                                 <DiagramTab
-                                  key={`run:${shownRunId}`}
                                   show={show}
                                   api={api}
                                   viewerId={bootstrap.user.id ?? undefined}
@@ -750,38 +730,70 @@ export function useWorkflowPage(id: string, underAdmin: boolean): WorkflowPage {
                                   }
                                   blockedReason={controls.versionBlockedReason}
                                   canStartRuns={mayOperate(show, role, 'test_run')}
-                                  runId={shownRunId}
-                                  runPicker={{
-                                    runs: runs ?? [],
-                                    runHref: (runId) => workflowRunHref(id, runId, show.instance),
-                                    allRunsHref: workflowRunsHref(id, show.instance),
-                                    waiting: new Set(waiting.runIds),
-                                  }}
                                 />
-                              ) : !allRuns && show.can_manage && !runsSettled ? (
-                                <StateView state="loading" message="Loading runs…" />
-                              ) : (
-                                <RunsTab
-                                  api={api}
-                                  show={show}
-                                  isOwner={role === 'owner'}
-                                  canStartRuns={mayOperate(show, role, 'test_run')}
-                                />
-                              ),
+                              </>
+                            ),
+                          },
+                          {
+                            id: 'runs',
+                            title: 'Runs',
+                            content: (
+                              <>
+                                {waitingLine}
+                                {shownRunId !== null ? (
+                                  <DiagramTab
+                                    key={`run:${shownRunId}`}
+                                    show={show}
+                                    api={api}
+                                    viewerId={bootstrap.user.id ?? undefined}
+                                    canEdit={
+                                      show.can_manage && (show.instance !== true || viewer.isAdmin)
+                                    }
+                                    designable={designable}
+                                    onActivate={
+                                      mayOperate(show, role, 'activate')
+                                        ? controls.activate
+                                        : undefined
+                                    }
+                                    blockedReason={controls.versionBlockedReason}
+                                    canStartRuns={mayOperate(show, role, 'test_run')}
+                                    runId={shownRunId}
+                                    runPicker={{
+                                      runs: runs ?? [],
+                                      runHref: (runId) => workflowRunHref(id, runId, show.instance),
+                                      allRunsHref: workflowRunsHref(id, show.instance),
+                                      waiting: new Set(waiting.runIds),
+                                    }}
+                                  />
+                                ) : !allRuns && show.can_manage && !runsSettled ? (
+                                  <StateView state="loading" message="Loading runs…" />
+                                ) : (
+                                  <RunsTab
+                                    api={api}
+                                    show={show}
+                                    isOwner={role === 'owner'}
+                                    canStartRuns={mayOperate(show, role, 'test_run')}
+                                  />
+                                )}
+                              </>
+                            ),
                           },
                           {
                             id: 'settings',
                             title: 'Settings',
                             content: (
-                              <SettingsTab
-                                api={api}
-                                show={show}
-                                role={role}
-                                viewer={viewer}
-                                canEdit={
-                                  show.can_manage && (show.instance !== true || viewer.isAdmin)
-                                }
-                              />
+                              <>
+                                {waitingLine}
+                                <SettingsTab
+                                  api={api}
+                                  show={show}
+                                  role={role}
+                                  viewer={viewer}
+                                  canEdit={
+                                    show.can_manage && (show.instance !== true || viewer.isAdmin)
+                                  }
+                                />
+                              </>
                             ),
                           },
                         ]

@@ -2,6 +2,7 @@ import { Button, ButtonInline } from '@keboola/design'
 import { ChevronDownIcon } from '@keboola/design/icons'
 import { AppLink, OverflowMenu, StatusMark } from '../../patterns'
 import { momentText } from '../../patterns/moment'
+import { pluralize } from '../../patterns/pluralize'
 import type { OverflowMenuItem } from '../../patterns/OverflowMenu'
 import { isOpen, modeLabel, runElapsed, runMark, runNote } from './runs'
 import type { RunStep, WorkflowRun } from './types'
@@ -120,6 +121,35 @@ export function RunStatus({
           )}
         </span>
       )}
+    </div>
+  )
+}
+
+export function WaitingLine({
+  count,
+  runs,
+  runIds,
+  href,
+}: {
+  count: number
+  runs?: readonly WorkflowRun[]
+  runIds: readonly string[]
+  href: string
+}) {
+  const now = useNow()
+  const first = runIds.length === 1 ? runs?.find((run) => run.id === runIds[0]) : undefined
+  const where = first ? runName(first, now) : runIds.length > 1 ? `${runIds.length} runs` : null
+  return (
+    <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-x-3 tw:gap-y-1 tw:text-sm">
+      <StatusMark size="md" tone="needs-you" label="Waiting for you" />
+      <span className="tw:text-muted-foreground">
+        {[where, count > 1 ? pluralize(count, 'approval or task', 'approvals or tasks') : null]
+          .filter(Boolean)
+          .join(' · ')}
+      </span>
+      <span className="tw:ml-auto">
+        <AppLink href={href}>Open</AppLink>
+      </span>
     </div>
   )
 }

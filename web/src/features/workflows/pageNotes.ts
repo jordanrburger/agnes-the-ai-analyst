@@ -68,10 +68,6 @@ export function failedRunAsk(streak: FailedStreak, failure: RunFailure | null): 
   ].join(' ')
 }
 
-export function waitingTitle(count: number): string {
-  return `${pluralize(count, 'approval or task', 'approvals or tasks')} ${pluralWord(count, 'waits', 'wait')} for you`
-}
-
 export const SHOWN_CHECKS = 2
 
 export function moreChecksTitle(count: number): string {

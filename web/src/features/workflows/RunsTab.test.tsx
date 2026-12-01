@@ -361,17 +361,17 @@ describe('Workflow runs', () => {
     expect(screen.queryByRole('button', { name: 'Carry on, it was sent' })).toBeNull()
   })
 
-  it('opens the run that waits for you from the note, and drops the note on that run', async () => {
+  it('says under the tabs that a run waits for you, and leaves it to that run once it is shown', async () => {
     const { unmount } = renderAt(`/workflows/${WF_ID}?tab=diagram`)
-    await screen.findByText('1 approval or task waits for you')
-    expect(screen.getByRole('link', { name: 'Open' })).toHaveAttribute(
+    expect(await screen.findByRole('link', { name: 'Open' })).toHaveAttribute(
       'href',
       RUN_LINK(RUN_LIVE.id),
     )
+    expect(screen.getByText('Waiting for you')).toBeInTheDocument()
     unmount()
     renderAt(RUN_LINK(RUN_LIVE.id))
     await screen.findByText('Read the run as text')
-    expect(screen.queryByText('1 approval or task waits for you')).toBeNull()
+    expect(screen.queryByRole('link', { name: 'Open' })).toBeNull()
   })
 
   it('opens a run from its link, and All runs lists the runs', async () => {
