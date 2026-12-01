@@ -52,6 +52,28 @@ def _repos():
     return corpus_chunks_repo(), embedding_serving_repo()
 
 
+def test_the_fill_position_survives_and_a_new_target_drops_the_others(world):
+    _, state = _repos()
+    key = "BAAI/bge-m3#1024"
+    assert state.search() is None
+    state.set_search(key)
+    assert state.search() == key
+
+    assert (state.fill(key)["after_id"], state.fill(key)["found"], state.fill(key)["done"]) == (None, 0, False)
+    state.advance_fill(key, "ck_5", 3)
+    state.advance_fill(key, "ck_9", 2)
+    assert (state.fill(key)["after_id"], state.fill(key)["found"]) == ("ck_9", 5)
+    state.finish_fill(key)
+    assert state.fill(key)["done"] is True
+    state.restart_fill(key)
+    assert (state.fill(key)["after_id"], state.fill(key)["found"], state.fill(key)["done"]) == (None, 0, False)
+
+    state.fill("old#384")
+    state.drop_fills(keep=key)
+    with world.connect() as conn:
+        assert conn.execute(sa.text("SELECT model FROM embedding_fill")).scalars().all() == [key]
+
+
 def test_stored_vectors_keep_serving_their_model_when_the_target_changes(world):
     _chunk(world, "ck1", SMALL)
     chunks, state = _repos()
