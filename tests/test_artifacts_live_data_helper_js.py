@@ -1190,7 +1190,19 @@ const scenarios = {
     await pick(period, 'Last 7 days');
     ids.forEach(id => tick(filter, id));
     const apply = button(filter, 'Apply');
-    return {disabled: apply.disabled, why: apply.title};
+    const state = {disabled: apply.disabled, why: apply.title};
+    const before = runs.length;
+    await click(filter, 'Apply');
+    const sent = runs.slice(before).map(r => ({name: r.name, params: r.options.params}));
+    return Object.assign(state, {sent});
+  },
+
+  async explicit_picker_follows_the_value_query() {
+    entries = {v: {parameters: [LIST]}, t: {parameters: DATES}};
+    make('agnes-kpi', {query: 'v', value: 'value', 'target-query': 't'}, 'k1');
+    const period = make('agnes-time-filter', {for: 'k1', presets: '7'});
+    await settle();
+    return {pickerHidden: !!period.hidden};
   },
 
   async reattached_panel_follows_the_report() {
@@ -1460,7 +1472,16 @@ def test_the_size_check_measures_each_request_a_query_would_really_get():
     value = len(json.dumps({"accounts": ids}, separators=(",", ":")))
     combined = len(json.dumps({"accounts": ids, "from": {"days_ago": 7}, "to": {"days_ago": 1}}, separators=(",", ":")))
     assert value <= 4096 < combined
-    assert _filter("size_check_counts_each_real_request") == {"disabled": False, "why": ""}
+    result = _filter("size_check_counts_each_real_request")
+    assert (result["disabled"], result["why"]) == (False, "")
+    sent = {request["name"]: request["params"] for request in result["sent"]}
+    assert sent == {"v": {"accounts": sorted(ids)}, "t": {"from": {"days_ago": 7}, "to": {"days_ago": 1}}}
+    for params in sent.values():
+        assert len(json.dumps(params, sort_keys=True, separators=(",", ":"))) <= 4096
+
+
+def test_an_explicit_period_picker_follows_the_kpi_value_query_only():
+    assert _filter("explicit_picker_follows_the_value_query") == {"pickerHidden": True}
 
 
 def test_a_reattached_panel_follows_the_current_report_choice():

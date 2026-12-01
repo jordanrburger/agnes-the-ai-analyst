@@ -1647,18 +1647,18 @@
     if (typeof window.Agnes.query !== "function") { return true; }
     var report = reportScope(el);
     return rangeTargets(el).some(function (target) {
-      return readsOf(target).some(function (query) {
-        var info = entryInfo(query);
-        return report ? takesRange(info) : allowsRange(info);
-      });
+      if (!report) { return allowsRange(entryInfo(target.getAttribute("query"))); }
+      return readsOf(target).some(function (query) { return takesRange(entryInfo(query)); });
     });
   }
 
   function rangeBounds(el) {
     var bounds = { min: "", max: "", from: "", to: "" };
     var ranges = [];
+    var report = reportScope(el);
     rangeTargets(el).forEach(function (target) {
-      readsOf(target).forEach(function (query) { ranges.push(rangeOf(entryInfo(query))); });
+      var queries = report ? readsOf(target) : [target.getAttribute("query")];
+      queries.forEach(function (query) { ranges.push(rangeOf(entryInfo(query))); });
     });
     ranges.forEach(function (range) {
       if (!range) { return; }
