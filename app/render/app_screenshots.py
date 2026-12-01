@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import heapq
 import logging
+import re
 import threading
 import time
 from collections.abc import Iterable, Mapping
@@ -16,6 +17,8 @@ from app.render.settings import DEFAULT_WAIT_MS, GRANT_SLACK_S, preview_settings
 from src.repositories.data_app_screenshots_pg import CAPTURE_BUDGET, WAKE_TRIGGER
 
 logger = logging.getLogger(__name__)
+
+_COMMIT_ID = re.compile(r"[0-9a-f]{40}")
 
 DEPLOYED = "deployed"
 BACKFILL = "backfill"
@@ -199,6 +202,10 @@ def drain() -> int:
     return processed
 
 
+def is_commit_id(sha: str | None) -> bool:
+    return bool(sha) and _COMMIT_ID.fullmatch(str(sha)) is not None
+
+
 def _picture_code(app_id: str, deployment_id: str, *, wake: bool = False) -> str | None:
     from src.repositories import data_app_deployments_repo
 
@@ -210,7 +217,8 @@ def _picture_code(app_id: str, deployment_id: str, *, wake: bool = False) -> str
         or (not wake and deployment.get("trigger") == WAKE_TRIGGER)
     ):
         return None
-    return str(deployment.get("sha") or "")
+    sha = str(deployment.get("sha") or "")
+    return sha if is_commit_id(sha) else f"deployment:{deployment_id}"
 
 
 def _enqueue(app_id: str, deployment_id: str, reason: str) -> bool:
@@ -652,7 +660,10 @@ def servable(app: Mapping[str, Any], picture: Mapping[str, Any] | None, *, autho
     if grants.ineligible_reason(app, author_cover=author_cover) is not None:
         return False
     authority = picture.get("authority")
-    if not isinstance(authority, Mapping) or authority.get("deployed_sha") != str(app.get("deployed_sha") or ""):
+    deployed_sha = str(app.get("deployed_sha") or "")
+    if not isinstance(authority, Mapping) or authority.get("deployed_sha") != deployed_sha:
+        return False
+    if not is_commit_id(deployed_sha) and picture.get("deployment_id") != _repo().current_deployment(str(app["id"])):
         return False
     return grants.identity_matches(authority, app)
 

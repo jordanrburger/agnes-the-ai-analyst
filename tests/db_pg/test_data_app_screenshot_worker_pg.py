@@ -12,6 +12,8 @@ import yaml
 
 SLUG = "sales"
 BASE = "apps.example.com"
+CODE = "ab" * 20
+NEW_CODE = "de" * 20
 
 
 def _png(*, blank: bool = False) -> bytes:
@@ -83,16 +85,16 @@ def _app(slug: str = SLUG, owner: str = "analyst1") -> str:
     repo = data_apps_repo()
     app_id = repo.create(slug=slug, name=slug.title(), owner_user_id=owner)
     repo.set_state(app_id, "running")
-    repo.record_deploy(app_id, "abc123")
+    repo.record_deploy(app_id, CODE)
     return app_id
 
 
-def _begin(app_id: str, trigger: str = "manual") -> str:
+def _begin(app_id: str, trigger: str = "manual", sha: str = CODE) -> str:
     from src.repositories import data_app_deployments_repo
 
     started = data_app_deployments_repo().begin(
         app_id=app_id,
-        sha="abc123",
+        sha=sha,
         mode="prod",
         ref="main",
         trigger=trigger,
@@ -103,11 +105,11 @@ def _begin(app_id: str, trigger: str = "manual") -> str:
     return str(started["id"])
 
 
-def _deploy(app_id: str, trigger: str = "manual") -> str:
+def _deploy(app_id: str, trigger: str = "manual", sha: str = CODE) -> str:
     from app.api import data_apps
     from src.repositories import data_apps_repo
 
-    deployment_id = _begin(app_id, trigger)
+    deployment_id = _begin(app_id, trigger, sha)
     assert data_apps._finish_deployment(deployment_id, data_apps_repo().get(app_id), state="succeeded")
     return deployment_id
 
@@ -381,7 +383,7 @@ def test_turning_the_switch_off_discards_a_running_capture_hides_pictures_and_on
     assert _run() == "rendered"
     url = f"/api/data-apps/{SLUG}/screenshot"
 
-    data_apps_repo().record_deploy(pg.app_id, "def456")
+    data_apps_repo().record_deploy(pg.app_id, NEW_CODE)
     newer = _deploy(pg.app_id)
 
     def switch_off_during_capture(spec: dict) -> dict:
@@ -531,7 +533,7 @@ def test_cancelling_and_queueing_a_deployment_again_never_opens_the_app_more_tha
     _due(pg.app_id)
     assert _run() == "failed"
     assert app_screenshots.sweep()["queued_backfill"] == 0
-    assert not repo.enqueue(pg.app_id, deployment_id, "backfill", deployed_sha="abc123", deadline_s=900)
+    assert not repo.enqueue(pg.app_id, deployment_id, "backfill", deployed_sha=CODE, deadline_s=900)
     assert len(pg.specs) == 3
 
 
@@ -907,9 +909,9 @@ def test_the_sweep_stops_queueing_code_whose_three_openings_are_spent(pg):
             sa.text(
                 "INSERT INTO data_app_screenshots "
                 "(app_id, deployment_id, status, reason, deployed_sha, attempts, deadline_at) "
-                "VALUES (:a, :d, 'failed', 'backfill', 'abc123', 3, now())"
+                "VALUES (:a, :d, 'failed', 'backfill', :sha, 3, now())"
             ),
-            {"a": pg.app_id, "d": woken},
+            {"a": pg.app_id, "d": woken, "sha": CODE},
         )
     _deploy(pg.app_id, "wake-redeploy")
 
@@ -927,7 +929,7 @@ def test_a_picture_of_older_code_stops_showing_once_new_code_is_deployed_but_sur
     assert pg.client.get(url, headers=_auth(pg.owner)).status_code == 200
     assert _listed(pg, pg.owner)["cover_source"] == "rendered"
 
-    data_apps_repo().record_deploy(pg.app_id, "def456")
+    data_apps_repo().record_deploy(pg.app_id, NEW_CODE)
 
     assert pg.client.get(url, headers=_auth(pg.owner)).status_code == 404
     card = _listed(pg, pg.owner)
@@ -966,3 +968,27 @@ def test_a_server_error_past_the_kept_diagnostics_still_fails_the_capture(pg):
 
     assert _run() == "retry"
     assert data_app_screenshots_repo().get(pg.app_id, deployment_id)["outcome"] == "app_request_failed"
+
+
+def test_a_deployment_recorded_under_a_branch_name_shows_only_its_own_picture_and_has_its_own_budget(pg):
+    from src.repositories import data_app_screenshots_repo, data_apps_repo
+
+    repo = data_app_screenshots_repo()
+    data_apps_repo().record_deploy(pg.app_id, "main")
+    first = _deploy(pg.app_id, sha="main")
+    assert repo.get(pg.app_id, first)["deployed_sha"] == f"deployment:{first}"
+    assert _run() == "rendered"
+    url = f"/api/data-apps/{SLUG}/screenshot"
+    assert pg.client.get(url, headers=_auth(pg.owner)).status_code == 200
+
+    second = _deploy(pg.app_id, sha="main")
+
+    assert pg.client.get(url, headers=_auth(pg.owner)).status_code == 404
+    assert _listed(pg, pg.owner)["cover_source"] is None
+    assert repo.get(pg.app_id, second)["deployed_sha"] == f"deployment:{second}"
+    pg.respond = lambda spec: _result(blank=True)
+    for _ in range(3):
+        _due(pg.app_id)
+        _run()
+    assert repo.get(pg.app_id, second)["status"] == "failed"
+    assert repo.get(pg.app_id, second)["attempts"] == 3

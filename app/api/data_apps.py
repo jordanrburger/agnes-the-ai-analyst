@@ -4009,7 +4009,7 @@ async def _deploy_locked(
                         detail={"error": "deploy_check_failed", "deploy_check": deploy_check_result},
                     )
             try:
-                sha = fast_forward_live(slug, payload.sha)
+                sha = fast_forward_live(slug, target_sha or payload.sha)
             except ValueError as exc:
                 if "no commits to deploy" in str(exc):
                     raise HTTPException(status_code=409, detail="deploy_empty_repo") from exc

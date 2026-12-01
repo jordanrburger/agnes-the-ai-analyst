@@ -13,3 +13,9 @@
   `GET /api/data-apps/{slug}/screenshot`. An app can mark its first screen as
   ready with `window.__agnesReady = true` or `<meta name="agnes-ready">`. Kill switch `data_app_screenshots`
   (on). See [Data apps](/documentation/data-apps).
+
+### Fixed
+- **Deploying a hosted data app by branch name records the commit it deployed.**
+  `POST /api/data-apps/{slug}/deploy` with a branch name such as `main` as
+  `sha` now records and serves the full commit id that name pointed at, so a
+  later deploy of the same branch after new commits counts as new code.
