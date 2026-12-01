@@ -160,7 +160,7 @@ class _Unanswered(Exception):
 
 
 async def _evaluate(page, script: str, deadline: float, page_errors: list) -> object:
-    limit = min(EVALUATE_LIMIT_S, deadline - SAFETY_S - _now())
+    limit = min(EVALUATE_LIMIT_S, deadline - SAFETY_S - CAPTURE_RESERVE_S - _now())
     if limit <= 0:
         raise _Unanswered
     try:
@@ -204,10 +204,7 @@ async def wait_for_data(page, until: float, deadline: float, page_errors: list) 
 
 
 async def _shoot(page, shot_args: dict, deadline: float, page_errors: list) -> bytes:
-    timeout = min(SCREENSHOT_MS, _left_ms(deadline, SAFETY_S))
-    if timeout < MIN_SCREENSHOT_MS:
-        _push(page_errors, "screenshot skipped: render deadline")
-        return b""
+    timeout = max(MIN_SCREENSHOT_MS, min(SCREENSHOT_MS, _left_ms(deadline, SAFETY_S)))
     try:
         return await asyncio.wait_for(
             page.screenshot(**{**shot_args, "timeout": timeout}), timeout=timeout / 1000 + 0.5

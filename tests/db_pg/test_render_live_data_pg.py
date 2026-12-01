@@ -183,7 +183,7 @@ def test_render_of_a_shared_mode_kpi_reads_the_shared_snapshot(client, stack, re
     assert served.json()["rows"] == [[1]]
 
 
-def test_r1_a_render_credential_is_read_only_and_ends_with_its_job(client, stack, render_jobs):
+def test_a_render_credential_is_read_only_and_ends_with_its_job(client, stack, render_jobs):
     share = stack["artifact"]["share_id"]
     stack["live"].refresh_shared(stack["artifact"], actor_user_id=READER)
     job, page = _render_page(client, stack, render_jobs)
@@ -198,7 +198,7 @@ def test_r1_a_render_credential_is_read_only_and_ends_with_its_job(client, stack
     assert ended.status_code == 403 and ended.json()["error"] == "invalid_data_token"
 
 
-def test_r1_a_render_cannot_read_data_once_the_callers_access_is_revoked(client, stack, render_jobs, monkeypatch):
+def test_a_render_cannot_read_data_once_the_callers_access_is_revoked(client, stack, render_jobs, monkeypatch):
     share = stack["artifact"]["share_id"]
     stack["live"].refresh_shared(stack["artifact"], actor_user_id=READER)
     _job, page = _render_page(client, stack, render_jobs)
@@ -211,7 +211,7 @@ def test_r1_a_render_cannot_read_data_once_the_callers_access_is_revoked(client,
     assert "rows" not in response.json()
 
 
-def test_r1_an_agent_render_carries_the_agents_authority_not_the_persons(
+def test_an_agent_render_carries_the_agents_authority_not_the_persons(
     client, stack, render_jobs, agent_session, monkeypatch
 ):
     share = stack["artifact"]["share_id"]
@@ -230,7 +230,7 @@ def test_r1_an_agent_render_carries_the_agents_authority_not_the_persons(
     assert "rows" not in narrowed.json()
 
 
-def test_r1_an_agent_render_never_reads_viewer_mode_rows_as_its_person(
+def test_an_agent_render_never_reads_viewer_mode_rows_as_its_person(
     client, stack, render_jobs, agent_session, monkeypatch
 ):
     share = stack["artifact"]["share_id"]
@@ -246,7 +246,7 @@ def test_r1_an_agent_render_never_reads_viewer_mode_rows_as_its_person(
     assert stack["runner"].calls == []
 
 
-def test_r1_a_stack_surface_caller_renders_with_the_stack_surface(client, stack, render_jobs, monkeypatch):
+def test_a_stack_surface_caller_renders_with_the_stack_surface(client, stack, render_jobs, monkeypatch):
     share = stack["artifact"]["share_id"]
     _viewer_with_approved_v1(stack, monkeypatch)
     seen: list = []
@@ -288,7 +288,7 @@ class _Pats:
         }
 
 
-def test_item1_revoking_the_pat_that_asked_for_the_render_ends_its_data(client, stack, render_jobs, monkeypatch):
+def test_revoking_the_pat_that_asked_for_the_render_ends_its_data(client, stack, render_jobs, monkeypatch):
     from app.auth.jwt import create_access_token
 
     share = stack["artifact"]["share_id"]
@@ -307,7 +307,7 @@ def test_item1_revoking_the_pat_that_asked_for_the_render_ends_its_data(client, 
     assert "rows" not in revoked.json()
 
 
-def test_item1_a_storage_api_token_render_cannot_be_followed_and_gets_no_data_token(client, stack, render_jobs):
+def test_a_storage_api_token_render_cannot_be_followed_and_gets_no_data_token(client, stack, render_jobs):
     stack["live"].refresh_shared(stack["artifact"], actor_user_id=READER)
 
     _job, page = _render_page(client, stack, render_jobs, origin={})
@@ -315,9 +315,7 @@ def test_item1_a_storage_api_token_render_cannot_be_followed_and_gets_no_data_to
     assert "data-token=" not in page.text
 
 
-def test_item2_a_render_asked_from_a_conversation_keeps_the_conversation_audience(
-    client, stack, render_jobs, monkeypatch
-):
+def test_a_render_asked_from_a_conversation_keeps_the_conversation_audience(client, stack, render_jobs, monkeypatch):
     share = stack["artifact"]["share_id"]
     stack["live"].refresh_shared(stack["artifact"], actor_user_id=READER)
     monkeypatch.setattr("src.artifacts.audience.data_approvals_enabled", lambda: True)
@@ -332,7 +330,7 @@ def test_item2_a_render_asked_from_a_conversation_keeps_the_conversation_audienc
     assert "rows" not in response.json()
 
 
-def test_item3_a_render_of_an_older_version_does_not_read_newer_queries(client, stack, render_jobs, monkeypatch):
+def test_a_render_of_an_older_version_does_not_read_newer_queries(client, stack, render_jobs, monkeypatch):
     share = stack["artifact"]["share_id"]
     monkeypatch.setattr("src.artifacts.live_data.live_data_service", lambda: stack["live"])
     _publish(stack, NEW_QUERIES)
@@ -345,7 +343,7 @@ def test_item3_a_render_of_an_older_version_does_not_read_newer_queries(client, 
     assert response.json()["error"] == "version_not_current"
 
 
-def test_item4_a_render_may_run_a_shared_filtered_read_but_not_a_refresh(client, stack, render_jobs):
+def test_a_render_may_run_a_shared_filtered_read_but_not_a_refresh(client, stack, render_jobs):
     share = stack["artifact"]["share_id"]
     stack["live"].refresh_shared(stack["artifact"], actor_user_id=READER)
     _job, page = _render_page(client, stack, render_jobs)
@@ -380,7 +378,7 @@ def _revoke_sessions(stack) -> None:
 
 
 @pytest.mark.parametrize("end", ["archived", "deleted", "token_expired", "signed_out"])
-def test_item1_a_chat_session_render_reads_while_the_session_lives_and_stops_when_it_ends(
+def test_a_chat_session_render_reads_while_the_session_lives_and_stops_when_it_ends(
     client, stack, render_jobs, chat_sessions, end
 ):
     from app.auth.access import mint_session_jwt
@@ -408,7 +406,7 @@ def test_item1_a_chat_session_render_reads_while_the_session_lives_and_stops_whe
 
 
 @pytest.mark.parametrize("end", ["paused", "yielded", "archived"])
-def test_item_b_an_agent_session_render_stops_when_the_agent_is_paused_or_yields_or_the_chat_ends(
+def test_an_agent_session_render_stops_when_the_agent_is_paused_or_yields_or_the_chat_ends(
     client, stack, render_jobs, agent_session, chat_sessions, end
 ):
     share = stack["artifact"]["share_id"]
@@ -429,7 +427,7 @@ def test_item_b_an_agent_session_render_stops_when_the_agent_is_paused_or_yields
 
 
 @pytest.mark.parametrize("end", ["oauth_revoked", "signed_out"])
-def test_item_a_an_mcp_connector_render_stops_when_its_token_or_the_persons_sessions_are_revoked(
+def test_an_mcp_connector_render_stops_when_its_token_or_the_persons_sessions_are_revoked(
     client, stack, render_jobs, monkeypatch, end
 ):
     from app.auth.jwt import create_access_token
@@ -457,7 +455,7 @@ def test_item_a_an_mcp_connector_render_stops_when_its_token_or_the_persons_sess
     assert "rows" not in ended.json()
 
 
-def test_item_c_a_credential_record_of_another_person_does_not_hold_for_this_job(stack, render_jobs, agent_session):
+def test_a_credential_record_of_another_person_does_not_hold_for_this_job(stack, render_jobs, agent_session):
     from app.render import grants
     from app.render import principal as render_principal
 
@@ -471,7 +469,7 @@ def test_item_c_a_credential_record_of_another_person_does_not_hold_for_this_job
     assert not grants.credential_live(_session_origin(), agent_job)
 
 
-def test_round3_a_credential_record_from_a_rotated_out_signing_key_no_longer_holds(stack, monkeypatch):
+def test_a_credential_record_from_a_rotated_out_signing_key_no_longer_holds(stack, monkeypatch):
     from app.render import grants
 
     job = {"caller_key": f"user:{READER}"}

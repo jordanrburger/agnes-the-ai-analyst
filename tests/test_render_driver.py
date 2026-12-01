@@ -29,6 +29,7 @@ class _Page:
         self.observe = observe
         self.hang = hang
         self.frozen = False
+        self.evaluate_cost = 0.0
         self.shots = 0
         self.url = "https://hub.agnes.example.com/p/s/v/1/embed"
         self.started = clock.now
@@ -48,7 +49,12 @@ class _Page:
     async def wait_for_timeout(self, ms) -> None:
         self.clock.now += ms / 1000
 
+    async def wait_for_function(self, script, timeout, polling):
+        self.clock.now += timeout / 1000
+        raise TimeoutError("waiting for function")
+
     async def evaluate(self, script):
+        self.clock.now += self.evaluate_cost
         if self.frozen:
             await asyncio.Event().wait()
         if script == driver.SETTLED_JS:
@@ -72,10 +78,12 @@ class _Browser:
         self.pages: list[_Page] = []
         self.init_scripts: list[str] = []
         self.frozen = False
+        self.evaluate_cost = 0.0
 
     async def new_context(self, **_kwargs):
         page = _Page(self.clock, self.observers.pop(0), hang=self.hang)
         page.frozen = self.frozen
+        page.evaluate_cost = self.evaluate_cost
         self.pages.append(page)
 
         async def add_init_script(script):
@@ -115,7 +123,7 @@ def _spec(count: int) -> dict:
     return {"targets": targets, "capture_reserve_s": 10, "wait_ms": 15000}
 
 
-def test_r7_a_query_slower_than_the_budget_times_out_and_the_other_viewport_is_still_captured(clock):
+def test_a_query_slower_than_the_budget_times_out_and_the_other_viewport_is_still_captured(clock):
     slow = [{"name": "fast", "state": "ready", "rows": 3, "generation": 1}]
     slow.append({"name": "slow", "state": "pending", "rows": None, "generation": 2})
     browser = _Browser(
@@ -147,7 +155,7 @@ def test_r7_a_query_slower_than_the_budget_times_out_and_the_other_viewport_is_s
     assert live_data.summary_sentence(summary) == "live data did not load for 1 of 2 queries; 1 still running"
 
 
-def test_r12_a_page_without_the_runtime_is_unobservable_and_never_waits(clock):
+def test_a_page_without_the_runtime_is_unobservable_and_never_waits(clock):
     browser = _Browser(clock, [lambda elapsed: None])
     deadline = clock.now + 60
 
@@ -159,7 +167,7 @@ def test_r12_a_page_without_the_runtime_is_unobservable_and_never_waits(clock):
     assert live_data.summarize(result["live_data"], applicable=False)["state"] == "not_applicable"
 
 
-def test_r6_a_generation_that_keeps_changing_is_not_taken_as_settled(clock):
+def test_a_generation_that_keeps_changing_is_not_taken_as_settled(clock):
     query = [{"name": "a", "state": "ready", "rows": 1, "generation": 1}]
     generations = [1, 2, 3, 4, 5, 5]
     polls: list[int] = []
@@ -197,7 +205,7 @@ def test_a_settled_page_reports_its_worst_displayed_query(states, expected):
     assert live_data.is_finding({"live_data": summary}) is (expected != "ready")
 
 
-def test_item8_generations_that_never_hold_still_are_unstable_not_settled(clock):
+def test_generations_that_never_hold_still_are_unstable_not_settled(clock):
     calls: list[int] = []
     query = [{"name": "a", "state": "ready", "rows": 1, "generation": 1}]
 
@@ -214,7 +222,7 @@ def test_item8_generations_that_never_hold_still_are_unstable_not_settled(clock)
     assert live_data.summarize(result["live_data"], applicable=True)["state"] == "unstable"
 
 
-def test_item8_a_change_between_the_last_check_and_the_screenshot_is_captured_again(clock):
+def test_a_change_between_the_last_check_and_the_screenshot_is_captured_again(clock):
     calls: list[int] = []
     query = [{"name": "a", "state": "ready", "rows": 1, "generation": 1}]
 
@@ -231,7 +239,7 @@ def test_item8_a_change_between_the_last_check_and_the_screenshot_is_captured_ag
     assert "unstable" not in result["live_data"]
 
 
-def test_item9_a_hanging_page_still_returns_its_evidence_inside_the_job_deadline(clock):
+def test_a_hanging_page_still_returns_its_evidence_inside_the_job_deadline(clock):
     never = [{"name": "a", "state": "pending", "rows": None, "generation": 1}]
     browser = _Browser(
         clock,
@@ -247,14 +255,14 @@ def test_item9_a_hanging_page_still_returns_its_evidence_inside_the_job_deadline
     assert all(r["live_data"]["timed_out"] for r in results)
 
 
-def test_item9_the_driver_deadline_follows_the_jobs_absolute_deadline(clock, monkeypatch):
+def test_the_driver_deadline_follows_the_jobs_absolute_deadline(clock, monkeypatch):
     monkeypatch.setattr(driver.time, "time", lambda: 5000.0)
 
     assert driver.job_deadline({"deadline_s": 55}) == clock.now + 55
     assert driver.job_deadline({"deadline_s": 55, "deadline_at": 5030.0}) == clock.now + 30 - driver.SAFETY_S
 
 
-def test_item15_tokens_are_redacted_from_console_text_and_request_urls():
+def test_tokens_are_redacted_from_console_text_and_request_urls():
     jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJyZWFkZXIifQ.c2lnbmF0dXJlLXZhbHVl"
 
     assert jwt not in driver._clip(f"author printed {jwt}")
@@ -263,7 +271,7 @@ def test_item15_tokens_are_redacted_from_console_text_and_request_urls():
     assert jwt not in driver.redact(f"https://hub.agnes.example.com/x?token={jwt}&q=1")
 
 
-def test_item9_a_page_whose_scripts_never_answer_still_returns_its_screenshot(clock, monkeypatch):
+def test_a_page_whose_scripts_never_answer_still_returns_its_screenshot(clock, monkeypatch):
     monkeypatch.setattr(driver, "EVALUATE_LIMIT_S", 0.05)
     browser = _Browser(clock, [lambda elapsed: None])
     browser.frozen = True
@@ -277,7 +285,7 @@ def test_item9_a_page_whose_scripts_never_answer_still_returns_its_screenshot(cl
     assert clock.now <= deadline
 
 
-def test_item12_a_failed_manifest_stays_a_finding_even_when_a_query_answered():
+def test_a_failed_manifest_stays_a_finding_even_when_a_query_answered():
     observed = {
         "has_data": True,
         "settled": True,
@@ -290,3 +298,15 @@ def test_item12_a_failed_manifest_stays_a_finding_even_when_a_query_answered():
 
     assert (summary["state"], summary["reason"]) == ("failed", "http_500")
     assert live_data.is_finding({"live_data": summary})
+
+
+def test_a_ready_marker_that_never_appears_still_leaves_time_for_the_screenshot(clock):
+    pending = [{"name": "a", "state": "pending", "rows": None, "generation": 1}]
+    browser = _Browser(clock, [lambda elapsed: _state(settled=False, generation=1, queries=pending)])
+    browser.evaluate_cost = 0.6
+    spec = {**_spec(1), "ready_marker": True, "wait_ms": 15000}
+
+    (result,) = asyncio.run(driver.render_all(browser, spec, clock.now + 5, []))
+
+    assert result["ready_marker"] == "absent"
+    assert result["png_b64"]

@@ -208,7 +208,7 @@ def test_a_render_whose_live_data_did_not_load_is_a_finding_not_a_clean_render(j
     assert blind["outcome"] == "errors_found" and blind["report"][0]["live_data"]["state"] == "unobservable"
 
 
-def test_r13_a_job_claimed_before_the_switch_went_off_is_cancelled_without_running_or_evidence(jobs, monkeypatch):
+def test_a_job_claimed_before_the_switch_went_off_is_cancelled_without_running_or_evidence(jobs, monkeypatch):
     calls: list[dict] = []
     monkeypatch.setattr(service, "enabled", lambda: False)
     monkeypatch.setattr("app.render.runner_client.run", lambda spec, timeout: calls.append(spec) or {"ok": True})
@@ -227,7 +227,7 @@ def _shot() -> str:
     return base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"\x00" * 16).decode()
 
 
-def test_item14_a_runner_older_than_the_app_reports_unobservable_without_failing_the_render(jobs):
+def test_a_runner_older_than_the_app_reports_unobservable_without_failing_the_render(jobs):
     base = {"label": "desktop", "width": 1280, "height": 800, "ready": True, "http_status": 200, "png_b64": _shot()}
 
     service._finish("j1", status="done", results=[{**base}], data_applicable=True)
@@ -241,7 +241,7 @@ def test_item14_a_runner_older_than_the_app_reports_unobservable_without_failing
     }
 
 
-def test_item1_a_render_whose_credential_cannot_be_followed_reports_its_data_as_refused(jobs):
+def test_a_render_whose_credential_cannot_be_followed_reports_its_data_as_refused(jobs):
     base = {"label": "desktop", "width": 1280, "height": 800, "ready": True, "http_status": 200, "png_b64": _shot()}
 
     service._finish(
@@ -257,7 +257,7 @@ def test_item1_a_render_whose_credential_cannot_be_followed_reports_its_data_as_
     assert finished["report"][0]["live_data"]["reason"] == "credential_not_bindable"
 
 
-def test_item9_the_runner_gets_the_jobs_absolute_deadline_and_the_capture_reserve(jobs, monkeypatch):
+def test_the_runner_gets_the_jobs_absolute_deadline_and_the_capture_reserve(jobs, monkeypatch):
     sent: list[dict] = []
     monkeypatch.setattr(service, "_targets", lambda job, cfg: ([], service.plan_for_reader("https://hub.example.com")))
     monkeypatch.setattr(

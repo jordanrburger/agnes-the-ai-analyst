@@ -182,7 +182,7 @@ def test_out_of_range_specs_are_refused(monkeypatch, bad):
     assert refused.value.status_code == 400
 
 
-def test_item10_the_runner_forwards_the_capture_reserve_and_the_job_deadline():
+def test_the_runner_forwards_the_capture_reserve_and_the_job_deadline():
     import time
 
     deadline = time.time() + 50
@@ -195,7 +195,7 @@ def test_item10_the_runner_forwards_the_capture_reserve_and_the_job_deadline():
 
 
 @pytest.mark.parametrize("bad", [{"capture_reserve_s": 99}, {"deadline_at": "soon"}, {"deadline_at": 1.0}])
-def test_item10_an_out_of_range_reserve_or_deadline_is_refused(bad):
+def test_an_out_of_range_reserve_or_deadline_is_refused(bad):
     with pytest.raises(HTTPException) as refused:
         render_api._validate(_payload(**bad))
     assert refused.value.status_code == 400

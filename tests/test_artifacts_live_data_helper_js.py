@@ -3133,7 +3133,7 @@ def test_controls_turn_off_when_the_page_disconnects():
     assert result["reasons"] == ["disconnected"] * 4 and result["runs"] == 0
 
 
-def test_r6_a_render_is_not_settled_while_a_displayed_filtered_run_is_still_running():
+def test_a_render_is_not_settled_while_a_displayed_filtered_run_is_still_running():
     result = _run("settled_waits_for_a_slow_filtered_card")
     assert result["snapshot"]["settled"] is True
     assert result["snapshot"]["queries"] == [["a", "ready", 1], ["b", "not_requested", None]]
@@ -3145,43 +3145,43 @@ def test_r6_a_render_is_not_settled_while_a_displayed_filtered_run_is_still_runn
     assert ["a", "ready", 1] in result["after"]["queries"]
 
 
-def test_r6_a_refused_credential_settles_as_refused_not_as_ready():
+def test_a_refused_credential_settles_as_refused_not_as_ready():
     result = _run("settled_reports_a_refused_credential")
     assert result["settled"] is True
     assert result["manifest"] == {"state": "refused", "reason": "principal_not_supported"}
     assert result["queries"] == [["a", "refused", "principal_not_supported"]]
 
 
-def test_item5_a_withheld_snapshot_is_failed_not_ready():
+def test_a_withheld_snapshot_is_failed_not_ready():
     result = _run("withheld_snapshot_is_not_ready")
     assert result["queries"] == [["a", "failed", "snapshot_unavailable"], ["b", "failed", "snapshot_unavailable"]]
 
 
-def test_item6_a_filter_the_query_refuses_locally_is_painted_as_refused():
+def test_a_filter_the_query_refuses_locally_is_painted_as_refused():
     result = _run("local_refusal_is_painted_as_refused")
     assert result["before"] == [["a", "ready", None]]
     assert result["settled"] is True
     assert result["after"] == [["a", "refused", "filter_not_allowed"]]
 
 
-def test_item7_a_superseded_slow_filter_neither_blocks_nor_fails_the_shown_one():
+def test_a_superseded_slow_filter_neither_blocks_nor_fails_the_shown_one():
     result = _run("superseded_filter_does_not_poison_the_shown_one")
     assert result["shown"] == {"settled": True, "unpainted": 0, "a": [["a", "ready", 1]]}
     assert result["polls"] > 0
     assert result["later"] == {"settled": True, "unpainted": 0, "a": [["a", "ready", 1]]}
 
 
-def test_item11_a_binding_that_has_not_painted_keeps_its_query_not_ready():
+def test_a_binding_that_has_not_painted_keeps_its_query_not_ready():
     result = _run("unpainted_binding_keeps_its_query_pending")
     assert result == {"settled": False, "a": ["pending", "not_painted"]}
 
 
-def test_item7_a_later_direct_run_of_a_query_supersedes_a_slow_earlier_one():
+def test_a_later_direct_run_of_a_query_supersedes_a_slow_earlier_one():
     result = _run("a_later_direct_run_supersedes_an_earlier_one")
     assert result["shown"] == {"settled": True, "pending": 0, "a": [["a", "ready", 1]]}
     assert result["slow"] == "failed"
     assert result["later"] == {"settled": True, "pending": 0, "a": [["a", "ready", 1]]}
 
 
-def test_item8_a_local_change_of_what_a_card_shows_moves_the_generation():
+def test_a_local_change_of_what_a_card_shows_moves_the_generation():
     assert _run("a_local_change_of_what_a_card_shows_moves_the_generation") == {"steady": True, "moved": True}

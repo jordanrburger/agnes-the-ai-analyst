@@ -24,7 +24,7 @@ def _viewport(label: str, failing: str) -> dict:
     }
 
 
-def test_item13_text_output_lists_each_viewports_query_findings_and_unrequested_queries(monkeypatch, tmp_path, capsys):
+def test_text_output_lists_each_viewports_query_findings_and_unrequested_queries(monkeypatch, tmp_path, capsys):
     job = {
         "id": "j" * 32,
         "status": "done",

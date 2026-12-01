@@ -676,7 +676,7 @@ def resolve_token_to_user(
         return None, "invalid_token"
     return resolve_verified_claims(
         payload,
-        token_digest=hashlib.sha256(token.encode()).hexdigest(),
+        token_digest=hashlib.sha256(token.encode() if isinstance(token, str) else token).hexdigest(),
         token=token,
         expired=expired,
         request=request,
@@ -707,10 +707,11 @@ def resolve_verified_claims(
         if exp is None:
             if payload.get("typ") not in _PAT_LIKE_TYPES:
                 return None, "invalid_token"
-        elif not isinstance(exp, (int, float)) or isinstance(exp, bool):
-            return None, "invalid_token"
         else:
-            expired = exp <= _time.time()
+            try:
+                expired = int(exp) <= _time.time()
+            except (TypeError, ValueError):
+                return None, "invalid_token"
     typ = payload.get("typ")
     if typ is not None and not isinstance(typ, str):
         return None, "invalid_token"
