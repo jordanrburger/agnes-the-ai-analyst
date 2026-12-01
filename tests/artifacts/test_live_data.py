@@ -2765,7 +2765,33 @@ def test_a_query_over_fetches_never_reaches_the_catalog_runner(monkeypatch, swit
     assert runner.calls == []
 
 
-def _publish(svc, pub, queries=None, content="<p>b</p>") -> dict:
+class ReaderGate:
+    def __init__(self) -> None:
+        self.asked: list[Any] = []
+        self.refuse: Any = lambda reader: False
+
+    def __call__(self, artifact: dict, *, reader: Any, status_code: int = 409) -> None:
+        self.asked.append(reader)
+        if self.refuse(reader):
+            raise ArtifactError(
+                "audience_exceeded",
+                status_code,
+                "the live data of this artifact is not open to you",
+                extra={"reason": "reader"},
+            )
+
+
+@pytest.fixture(autouse=True)
+def reader_gate(monkeypatch) -> ReaderGate:
+    gate = ReaderGate()
+    monkeypatch.setattr("src.artifacts.audience.require_audience", gate)
+    return gate
+
+
+_PUBLISHER = {"id": "u1"}
+
+
+def _publish(svc, pub, queries=None, content="<p>b</p>", data_reader: Any = _PUBLISHER) -> dict:
     return svc.submit_version(
         actor={"id": "u1"},
         artifact_id=pub["id"],
@@ -2775,6 +2801,7 @@ def _publish(svc, pub, queries=None, content="<p>b</p>") -> dict:
         title=None,
         design_system_ref=None,
         queries=queries,
+        data_reader=data_reader,
     )
 
 
@@ -2797,6 +2824,7 @@ def test_a_shared_create_whose_query_is_over_its_cap_is_refused_and_leaves_no_ar
             design_system_ref=None,
             queries=QUERIES,
             data_settings={"data_mode": "shared", "data_identity_user_id": "svc"},
+            data_reader={"id": "u1"},
         )
 
     assert (exc.value.code, exc.value.status) == ("row_cap_exceeded", 422)
@@ -2950,6 +2978,7 @@ def test_a_publish_that_inherits_an_older_over_cap_bundle_is_refused(svc, repos,
             title=None,
             design_system_ref=None,
             require_head=False,
+            data_reader={"id": "u1"},
         )
 
     assert exc.value.code == "row_cap_exceeded" and "'regions'" in exc.value.message
@@ -3143,24 +3172,19 @@ def test_a_report_outside_its_accounts_audience_is_not_checked(svc, repos, runne
     )
 
 
-def test_an_editor_who_may_not_read_the_live_data_gets_no_row_check(svc, repos, live, runner, limits, monkeypatch):
+def test_an_admin_capped_editor_gets_no_row_check_where_the_data_route_refuses(
+    svc, repos, runner, limits, audience, reader_gate
+):
     pub = _artifact(svc, repos, mode="shared")
     limits["max_rows_per_query"] = 1
     runner.results["SELECT 3 AS n FROM orders"] = FakeResult(truncated=True)
-    asked: list = []
-    original = live._require_audience
-
-    def gate(artifact, *, reader):
-        asked.append(reader)
-        if isinstance(reader, dict):
-            raise ArtifactError("audience_exceeded", 409, "the live data of this artifact is not open to you")
-        return original(artifact, reader=reader)
-
-    monkeypatch.setattr(live, "_require_audience", gate)
+    reader_gate.refuse = lambda reader: True
     runner.calls.clear()
+
     written = _publish(svc, pub, [{"name": "revenue", "sql": "SELECT 3 AS n FROM orders"}])
 
-    assert {"id": "u1"} in asked
+    assert audience.ok is True
+    assert reader_gate.asked == [_PUBLISHER]
     assert runner.calls == []
     assert repos["pub"].get(pub["id"])["head_version"] == written["number"]
     [warning] = written["warnings"]
@@ -3171,7 +3195,78 @@ def test_an_editor_who_may_not_read_the_live_data_gets_no_row_check(svc, repos, 
     )
 
 
-def test_an_agent_publishing_shared_data_gets_no_row_check(svc, runner, limits):
+def test_a_chat_session_publisher_is_judged_by_its_session_readers(svc, repos, runner, limits, reader_gate):
+    from src.artifacts.audience import READER_SESSION_KEY
+
+    pub = _artifact(svc, repos, mode="shared")
+    limits["max_rows_per_query"] = 1
+    runner.results["SELECT 3 AS n FROM orders"] = FakeResult(truncated=True)
+    chat = {"id": "u1", READER_SESSION_KEY: "chat-1"}
+    reader_gate.refuse = lambda reader: isinstance(reader, dict) and reader.get(READER_SESSION_KEY) is not None
+    runner.calls.clear()
+
+    written = _publish(svc, pub, [{"name": "revenue", "sql": "SELECT 3 AS n FROM orders"}], data_reader=chat)
+
+    assert reader_gate.asked == [chat]
+    assert runner.calls == []
+    assert [(w["query"], w["reason_code"]) for w in written["warnings"]] == [("revenue", "not_started")]
+
+
+def test_a_browser_reader_with_an_approval_gets_the_row_check(svc, repos, runner, limits, reader_gate):
+    from src.artifacts.session_readers import BrowserReader
+
+    pub = _artifact(svc, repos, mode="shared")
+    limits["max_rows_per_query"] = 1
+    runner.results["SELECT 3 AS n FROM orders"] = FakeResult(truncated=True)
+    browser = BrowserReader({"id": "u1"})
+    reader_gate.refuse = lambda reader: not isinstance(reader, BrowserReader)
+
+    with pytest.raises(ArtifactError) as exc:
+        _publish(svc, pub, [{"name": "revenue", "sql": "SELECT 3 AS n FROM orders"}], data_reader=browser)
+
+    assert exc.value.code == "row_cap_exceeded"
+    assert reader_gate.asked == [browser]
+
+
+def test_a_publish_with_no_data_reader_gets_no_row_check(svc, repos, runner, limits, reader_gate):
+    pub = _artifact(svc, repos, mode="shared")
+    limits["max_rows_per_query"] = 1
+    runner.results["SELECT 3 AS n FROM orders"] = FakeResult(truncated=True)
+    runner.calls.clear()
+
+    written = _publish(svc, pub, [{"name": "revenue", "sql": "SELECT 3 AS n FROM orders"}], data_reader=None)
+
+    assert reader_gate.asked == []
+    assert runner.calls == []
+    assert [(w["query"], w["reason_code"]) for w in written["warnings"]] == [("revenue", "not_started")]
+
+
+def test_a_create_by_a_chat_session_gets_no_row_check(svc, repos, runner, limits, monkeypatch, reader_gate):
+    from src.artifacts.audience import READER_SESSION_KEY
+
+    monkeypatch.setattr(svc, "_check_data_settings_gates", lambda **kwargs: None)
+    limits["max_rows_per_query"] = 1
+    runner.results["SELECT 1 AS n FROM orders"] = FakeResult(truncated=True)
+
+    created = svc.create(
+        actor={"id": "u1"},
+        title="t",
+        content={"html": "<p>a</p>"},
+        visibility="instance",
+        instance_audience="everyone",
+        reader_menu=True,
+        password=None,
+        design_system_ref=None,
+        queries=QUERIES,
+        data_settings={"data_mode": "shared", "data_identity_user_id": "svc"},
+        data_reader={"id": "u1", READER_SESSION_KEY: "chat-1"},
+    )
+
+    assert runner.calls == []
+    assert {w["reason_code"] for w in created["warnings"]} == {"not_started"}
+
+
+def test_an_agent_publishing_shared_data_gets_no_row_check(svc, runner, limits, reader_gate):
     from src.artifacts.queries import parse_manifest
 
     limits["max_rows_per_query"] = 1
@@ -3183,10 +3278,12 @@ def test_an_agent_publishing_shared_data_gets_no_row_check(svc, runner, limits):
         "svc",
         parse_manifest([{"name": "revenue", "sql": "SELECT 3 AS n FROM orders"}]),
         None,
-        publisher={"id": "u1", "agent_id": "agent-1"},
+        actor={"id": "u1", "agent_id": "agent-1"},
+        data_reader={"id": "u1"},
     )
 
     assert runner.calls == []
+    assert reader_gate.asked == []
     assert [(w["query"], w["reason_code"]) for w in out] == [("revenue", "not_started")]
 
 

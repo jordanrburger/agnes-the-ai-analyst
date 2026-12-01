@@ -1697,6 +1697,7 @@ class ArtifactsService:
         artifact_id: str | None = None,
         section_source_kind: str | None = None,
         system_origin: str | None = None,
+        data_reader: Any = None,
     ) -> dict:
         """Create an artifact and its first, ``live`` version."""
         origin = self._creation_origin(actor, system_origin)
@@ -1765,7 +1766,8 @@ class ArtifactsService:
             manifest,
             None,
             before_run=lambda: self.check_built_sizes(built[0], built[1]),
-            publisher=actor,
+            actor=actor,
+            data_reader=data_reader,
         )
         cover_key = self._upload_cover(artifact_id, normalized_cover) if normalized_cover is not None else None
         try:
@@ -1837,7 +1839,8 @@ class ArtifactsService:
         before_run: Callable[[], object] | None = None,
         check: bool = True,
         artifact: dict | None = None,
-        publisher: Any = None,
+        actor: Any = None,
+        data_reader: Any = None,
     ) -> list[dict[str, Any]]:
         if not check or candidate is None or not candidate.queries or data_mode not in ("shared", "viewer"):
             return []
@@ -1847,7 +1850,7 @@ class ArtifactsService:
             current = head() if head is not None else None
         except ArtifactError:
             current = None
-        if data_mode == "shared" and self._delegated_publisher(publisher):
+        if data_mode == "shared" and not self._may_see_row_check(artifact, actor, data_reader):
             return [
                 publish_row_check.warning(query.name, publish_row_check.NOT_STARTED)
                 for query in publish_row_check.changed(candidate, current)
@@ -1861,8 +1864,23 @@ class ArtifactsService:
             head=current,
             before_run=before_run,
             artifact=artifact,
-            reader=publisher if artifact is not None else None,
         )
+
+    def _may_see_row_check(self, artifact: dict | None, actor: Any, data_reader: Any) -> bool:
+        from src.artifacts import audience
+
+        if data_reader is None or self._delegated_publisher(actor):
+            return False
+        if artifact is not None:
+            try:
+                audience.require_audience(artifact, reader=data_reader)
+            except ArtifactError:
+                return False
+            return True
+        if isinstance(data_reader, dict) and data_reader.get(audience.READER_SESSION_KEY) is not None:
+            return False
+        actor_id = self._user_id(actor, required=False)
+        return actor_id is not None and audience.readers_of(data_reader) == frozenset({str(actor_id)})
 
     def _delegated_publisher(self, publisher: Any) -> bool:
         if publisher is None:
@@ -2007,6 +2025,7 @@ class ArtifactsService:
         look: tuple[str, str] | None = None,
         section_source_kind: str | None = None,
         check_row_cap: bool = True,
+        data_reader: Any = None,
     ) -> dict:
         """Publish a new ``live`` version — Editors only (the owner, the
         ``manage`` level, an admin). Everyone else contributes a comment.
@@ -2138,7 +2157,8 @@ class ArtifactsService:
             before_run=lambda: self._before_row_check(artifact_id, actor, built),
             check=check_row_cap,
             artifact=artifact,
-            publisher=actor,
+            actor=actor,
+            data_reader=data_reader,
         )
         # An explicit title renames the artifact too — the same Editor could
         # do it through settings, and an `update --title` that published the

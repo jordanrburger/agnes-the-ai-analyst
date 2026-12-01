@@ -1068,10 +1068,15 @@ carries engine or exception text, which could hold values of rows the
 backing account reads; the error is logged on the server. Readers are
 still protected by the runtime rule. The check applies the same audience
 rule as a shared refresh: a report the backing account may no longer serve
-is not checked and gets the generic `not_started` warning, and so is a
-publish by an Editor who may not read the report's live data (the reader
-rule of the data routes) or by an agent, so the publish response never tells whether its
-result is over the cap. In `viewer` mode nothing is run,
+is not checked and gets the generic `not_started` warning. The check also
+runs only when the publisher may read the report's live data by exactly the
+rule of the data routes: the route passes the same reader the data route
+would (`browser_reader`, so a browser approval counts and a chat session is
+judged by its session's readers) to `require_audience`, on the request
+thread before anything runs. A new artifact is checked only for a plain
+signed-in person publishing as themselves. Agents, chat sessions and anyone
+else get `not_started`, so the publish response never tells whether a
+result they may not read is over the cap. In `viewer` mode nothing is run,
 because each reader's rows differ; a publish that changed queries carries one
 warning with `query: null` saying so. The bundle compared is the one the
 version will carry, so a publish that sends no `queries` on an older base

@@ -2205,15 +2205,12 @@ class LiveDataService:
     def _executable_sql(self, query: Any) -> str:
         return self._resolve_executable(query)[0]
 
-    def row_check_identity(
-        self, identity_user_id: str | None, artifact: dict | None = None, reader: Any = None
-    ) -> dict:
+    @read_fresh
+    def row_check_identity(self, identity_user_id: str | None, artifact: dict | None = None) -> dict:
         from app.auth.elevation import run_unnarrowed
 
         if artifact is not None:
             run_unnarrowed(lambda: self._require_audience(artifact, reader=COMPUTE))
-            if reader is not None:
-                self._require_audience(artifact, reader=reader)
         return self._identity({"data_identity_user_id": identity_user_id})
 
     @read_fresh

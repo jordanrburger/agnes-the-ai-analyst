@@ -1430,13 +1430,14 @@ def create_artifact(
         current={},
     )
     actor = _actor(user)
+    data_reader = _data_reader(request, user)
     data_settings = body.data_settings.fields() if body.data_settings is not None else {}
     content = None
     design_system = RefChange.from_request(body.model_fields_set, "design_system", body.design_system)
     content_system = body.content_system
     try:
         if body.parts is not None:
-            return _create_composed(body, actor, user, cfg, data_settings, svc)
+            return _create_composed(body, actor, user, cfg, data_settings, svc, data_reader)
         if body.starter:
             from src.artifacts.report_starter import resolve_artifact_starter
 
@@ -1470,6 +1471,7 @@ def create_artifact(
             properties=body.properties,
             cover=body.cover,
             data_settings=data_settings,
+            data_reader=data_reader,
         )
     except ArtifactError as exc:
         raise _translate(exc) from exc
@@ -1511,7 +1513,15 @@ def _refuse_mixed_parts(body: Any) -> None:
         )
 
 
-def _create_composed(body: ArtifactCreate, actor: dict, user: Any, cfg: dict, data_settings: dict, svc: Any) -> dict:
+def _data_reader(request: Request, user: Any) -> Any:
+    from app.artifacts.reader_auth import browser_reader
+
+    return browser_reader(request, user)
+
+
+def _create_composed(
+    body: ArtifactCreate, actor: dict, user: Any, cfg: dict, data_settings: dict, svc: Any, data_reader: Any
+) -> dict:
     from src.artifacts.composed_publish import ComposedArtifacts, require_enabled
 
     require_enabled()
@@ -1536,6 +1546,7 @@ def _create_composed(body: ArtifactCreate, actor: dict, user: Any, cfg: dict, da
         properties=body.properties,
         cover=body.cover,
         data_settings=data_settings,
+        data_reader=data_reader,
     )
     log_safe(
         user_id=human_id(user),
@@ -2013,13 +2024,15 @@ def purge_artifact(ctx: Any = Depends(_require_owner), svc: Any = Depends(_servi
     response_model=ArtifactVersionPublished,
     response_model_exclude_unset=True,
 )
-def submit_version(body: VersionSubmit, ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -> dict:
+def submit_version(
+    body: VersionSubmit, request: Request, ctx: Any = Depends(_require_read), svc: Any = Depends(_service)
+) -> dict:
     """Publish a new live version — Editors only; the service refuses
     anyone else with a hint to send a document comment instead."""
     user, pub, level = ctx
     try:
         if body.parts is not None:
-            return _submit_composed(body, user, pub, level, svc)
+            return _submit_composed(body, user, pub, level, svc, _data_reader(request, user))
         v = svc.submit_version(
             actor=_actor(user, level=level),
             artifact_id=pub["id"],
@@ -2036,6 +2049,7 @@ def submit_version(body: VersionSubmit, ctx: Any = Depends(_require_read), svc: 
             keywords=body.keywords,
             properties=body.properties,
             require_head=body.require_head,
+            data_reader=_data_reader(request, user),
         )
     except ArtifactError as exc:
         raise _translate(exc) from exc
@@ -2056,7 +2070,7 @@ def submit_version(body: VersionSubmit, ctx: Any = Depends(_require_read), svc: 
     }
 
 
-def _submit_composed(body: VersionSubmit, user: Any, pub: dict, level: str, svc: Any) -> dict:
+def _submit_composed(body: VersionSubmit, user: Any, pub: dict, level: str, svc: Any, data_reader: Any) -> dict:
     from src.artifacts.composed_publish import ComposedArtifacts, require_enabled
 
     require_enabled()
@@ -2076,6 +2090,7 @@ def _submit_composed(body: VersionSubmit, user: Any, pub: dict, level: str, svc:
         keywords=body.keywords,
         properties=body.properties,
         require_head=body.require_head,
+        data_reader=data_reader,
     )
     log_safe(
         user_id=human_id(user),
