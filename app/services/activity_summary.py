@@ -568,10 +568,12 @@ def _with_seat_usage(rows: list[dict], all_users: list[dict], seat: dict[str, di
             user_id, {"user_id": user_id, "tokens": 0, "prompts": 0, "active_days": 0, "seat_tokens": 0}
         )
         row.update(
-            tokens=row["tokens"] + usage["tokens"],
-            seat_tokens=usage["tokens"],
-            active_days=max(row["active_days"], usage["days"]),
-            enterprise=True,
+            {
+                "tokens": row["tokens"] + usage["tokens"],
+                "seat_tokens": usage["tokens"],
+                "active_days": max(row["active_days"], usage["days"]),
+                "enterprise": True,
+            }
         )
     return list(merged.values())
 
