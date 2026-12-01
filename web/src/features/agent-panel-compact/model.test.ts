@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { budgetFigures, spendableBudgets } from './model'
+import { narrowedByKnowledge } from './api'
 
 describe('budgetFigures', () => {
   it('counts pending payments as spent and flags the monthly window', () => {
@@ -35,5 +36,18 @@ describe('spendableBudgets', () => {
       now,
     )
     expect(kept.map((m) => m.id)).toEqual(['live'])
+  })
+})
+
+describe('narrowedByKnowledge', () => {
+  const memory = new Set(['m1', 'm2'])
+  it('narrows only the axis of the items that changed', () => {
+    expect(narrowedByKnowledge(['d1', 'm1'], ['d1', 'm1', 'm2'], memory)).toEqual(['memory_mode'])
+    expect(narrowedByKnowledge(['d1', 'm1'], ['m1'], memory)).toEqual(['tables_mode'])
+    expect(narrowedByKnowledge(['d1'], ['d2', 'm1'], memory)).toEqual([
+      'tables_mode',
+      'memory_mode',
+    ])
+    expect(narrowedByKnowledge(['d1'], ['d1'], memory)).toEqual([])
   })
 })

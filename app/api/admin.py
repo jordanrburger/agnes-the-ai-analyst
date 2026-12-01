@@ -2295,6 +2295,33 @@ def _validate_graph_section(sections: dict[str, dict[str, Any]]) -> None:
         raise HTTPException(status_code=422, detail=str(exc)) from None
 
 
+def _apply_search_model_choice(sections: dict[str, dict[str, Any]], current: Any) -> dict[str, dict[str, Any]]:
+    patch = sections.get("search")
+    embeddings = patch.get("embeddings") if isinstance(patch, dict) else None
+    if not isinstance(embeddings, dict) or "builtin_model" not in embeddings:
+        return sections
+    from src.artifacts import search_preset
+
+    sections = copy.deepcopy(sections)
+    search = sections["search"]
+    chosen = str(search["embeddings"]["builtin_model"]).strip().lower() == search_preset.CHOICE
+    if chosen:
+        reason = search_preset.unavailable_reason(current)
+        if reason:
+            raise HTTPException(status_code=422, detail={"error": "search_model_unavailable", "message": reason})
+        del search["embeddings"]["builtin_model"]
+    filled: dict[str, Any] = search_preset.selection(current) if chosen else search_preset.removal(current, search)
+    if chosen:
+        filled[search_preset.APPLIED] = copy.deepcopy(filled)
+    for part, values in filled.items():
+        sent = search.get(part) if isinstance(search.get(part), dict) else {}
+        if values is None:
+            search[part] = None
+        else:
+            search[part] = {**sent, **values} if chosen else {**values, **sent}
+    return sections
+
+
 def _validate_search_section(sections: dict[str, dict[str, Any]]) -> None:
     section = sections.get("search")
     if not isinstance(section, dict):
@@ -3347,6 +3374,7 @@ _ARTIFACTS_EDITABLE_TOP_KEYS: frozenset[str] = frozenset(
         "handover",
         "readable_link",
         "mcp_fetch_tools",
+        "prepared_numbers",
     }
 )
 
@@ -3361,6 +3389,8 @@ _ARTIFACTS_EDITABLE_FOLLOWS_KEYS: dict[str, tuple[int, int]] = {
 }
 
 _ARTIFACTS_EDITABLE_HANDOVER_KEYS: dict[str, tuple[int, int]] = {"request_budget_s": (1, 60)}
+
+_ARTIFACTS_PREPARED_NUMBERS_KEYS: frozenset[str] = frozenset({"window_start", "timezone", "inactive_working_days"})
 
 _ARTIFACTS_EDITABLE_READABLE_LINK_KEYS: dict[str, tuple[int, int]] = {
     "burst": (1, 100000),
@@ -3423,7 +3453,7 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
                 "artifacts.editor_assistant.*, artifacts.status_bars.*, artifacts.expiry_reminders.*, artifacts.access_end_reminder_hours, artifacts.usage_telemetry.* and "
                 "artifacts.chat.enabled, artifacts.chat.selection_images, the live-data and form artifacts.limits.*, "
                 "artifacts.external_access, artifacts.reports.*, artifacts.engagement.*, artifacts.live_cursors.*, "
-                "artifacts.mcp_fetch_tools "
+                "artifacts.mcp_fetch_tools, artifacts.prepared_numbers.* "
                 "and artifacts.object_store.endpoint_url and region are editable at runtime. The rest of artifacts is set in "
                 "instance.yaml or by the deployment."
             ),
@@ -3685,6 +3715,8 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
         _validate_artifacts_live_cursors(patch["live_cursors"])
     if "handover" in patch:
         _validate_artifacts_handover(patch["handover"])
+    if "prepared_numbers" in patch:
+        _validate_artifacts_prepared_numbers(patch["prepared_numbers"])
     if "readable_link" in patch:
         _validate_artifacts_readable_link(patch["readable_link"])
     if "reports" in patch:
@@ -3829,6 +3861,41 @@ def _validate_artifacts_handover(handover: Any) -> None:
         if value is not None and (isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high):
             raise HTTPException(
                 status_code=422, detail=f"artifacts.handover.{key} must be an integer from {low} to {high}"
+            )
+
+
+def _validate_artifacts_prepared_numbers(prepared: Any) -> None:
+    import re
+    from zoneinfo import ZoneInfo
+
+    if not isinstance(prepared, dict):
+        raise HTTPException(status_code=422, detail="artifacts.prepared_numbers must be an object")
+    for key, value in prepared.items():
+        if key not in _ARTIFACTS_PREPARED_NUMBERS_KEYS:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"artifacts.prepared_numbers.{key} cannot be changed here; only "
+                    f"{', '.join(sorted(_ARTIFACTS_PREPARED_NUMBERS_KEYS))} are."
+                ),
+            )
+        if value is None:
+            continue
+        if key == "window_start":
+            match = re.fullmatch(r"([01]\d|2[0-3]):([0-5]\d)", value) if isinstance(value, str) else None
+            if match is None:
+                raise HTTPException(status_code=422, detail="artifacts.prepared_numbers.window_start must be HH:MM")
+        elif key == "timezone":
+            try:
+                ZoneInfo(value if isinstance(value, str) else "")
+            except Exception:
+                raise HTTPException(
+                    status_code=422, detail="artifacts.prepared_numbers.timezone must be an IANA time zone name"
+                ) from None
+        elif isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= 30:
+            raise HTTPException(
+                status_code=422,
+                detail="artifacts.prepared_numbers.inactive_working_days must be an integer from 1 to 30",
             )
 
 
@@ -5891,6 +5958,7 @@ _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
         "artifacts.mcp_fetch_tools (the MCP tools artifact fetches may call) and "
         "artifacts.reports.* (the recommended report design and content system) and "
         "artifacts.handover.request_budget_s (the time budget of one bulk reassign request) and "
+        "artifacts.prepared_numbers.* (the morning window and pause of prepared numbers) and "
         "artifacts.readable_link.* (the slowdown of readable links); the artifacts switch "
         "stays locked, artifacts.limits.viewer_query_concurrency_* (parallel reader-refresh queries) are "
         "editable too, and _validate_artifacts_section refuses everything else"
@@ -6028,6 +6096,9 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("live_cursors", "max_sockets_per_process"),
         ("live_cursors", "max_unauthenticated_sockets"),
         ("handover", "request_budget_s"),
+        ("prepared_numbers", "window_start"),
+        ("prepared_numbers", "timezone"),
+        ("prepared_numbers", "inactive_working_days"),
         ("readable_link", "burst"),
         ("readable_link", "refill_seconds"),
         ("readable_link", "max_wait_seconds"),
@@ -7971,9 +8042,12 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "fields": {
                 "builtin_model": {
                     "kind": "select",
-                    "options": ["bge-m3", "bge-small"],
+                    "options": ["bge-m3", "bge-small", "keboola-gpu"],
                     "default": "bge-small",
                     "hint": (
+                        "keboola-gpu is not a built-in model: saving it copies search.keboola_gpu into the endpoint "
+                        "and re-ranker settings below and keeps the built-in model as it is. It needs the switch "
+                        "keboola_gpu_search. "
                         "The model built into the image, used when url and model are empty, by artifact search "
                         "and Collections, and always by notes, corporate memory and session analysis. Empty: "
                         "bge-small, or bge-m3 when the switch bge_m3_default is on. bge-small is English only with "
@@ -8031,6 +8105,44 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "hint": "Sections sent to the model in one request while indexing. Read on every call.",
                 },
             },
+        },
+        "keboola_gpu": {
+            "kind": "object",
+            "hint": (
+                "The Keboola GPU model service, written by whoever runs the server. Choosing keboola-gpu as the "
+                "search model copies these into search.embeddings and search.reranker. The access key is not here: "
+                "it is the vault row search/api_key."
+            ),
+            "fields": {
+                "embeddings_url": {"kind": "string", "default": "", "hint": "Embeddings address of the service."},
+                "embeddings_model": {"kind": "string", "default": "", "hint": "Embedding model the service serves."},
+                "dimensions": {"kind": "int", "hint": "Length of the vectors the service returns. Unset: 1024."},
+                "reranker_url": {
+                    "kind": "string",
+                    "default": "",
+                    "hint": "Re-ranking address of the service. Empty together with reranker_model: no re-ranking.",
+                },
+                "reranker_model": {"kind": "string", "default": "", "hint": "Re-ranking model the service serves."},
+                "reranker_prompt_template": {
+                    "kind": "select",
+                    "options": ["none", "qwen3"],
+                    "hint": "Prompt the re-ranking model expects. Unset: none.",
+                },
+                "timeout_ms": {
+                    "kind": "int",
+                    "hint": "How long a search waits for each model, in milliseconds. Unset: the defaults.",
+                },
+            },
+        },
+        "keboola_gpu_applied": {
+            "kind": "map",
+            "key_kind": "string",
+            "value_kind": "object",
+            "default": {},
+            "hint": (
+                "Written when keboola-gpu is chosen: the values it copied. Choosing a built-in model empties the "
+                "settings that still hold them. Do not edit."
+            ),
         },
         "reranker": {
             "kind": "object",
@@ -9555,6 +9667,36 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "kind": "int",
                     "default": 1000,
                     "hint": "Most events one feed read scans before it returns. Read per call.",
+                },
+            },
+        },
+        "prepared_numbers": {
+            "kind": "object",
+            "hint": (
+                "Prepared numbers for per-reader reports (switch artifact_prepared_numbers): when the morning "
+                "preparation runs and when it pauses."
+            ),
+            "fields": {
+                "window_start": {
+                    "kind": "string",
+                    "default": "05:00",
+                    "hint": (
+                        "Start of the two-hour morning window, HH:MM in the time zone below, in which readers' numbers "
+                        "are prepared on working days (Monday to Friday). A missed window is not made up. Read per tick."
+                    ),
+                },
+                "timezone": {
+                    "kind": "string",
+                    "default": "UTC",
+                    "hint": "IANA time zone of the morning window and of the working days, for example Europe/Prague.",
+                },
+                "inactive_working_days": {
+                    "kind": "int",
+                    "default": 3,
+                    "hint": (
+                        "Working days without an open of the report after which a reader's preparation pauses, 1 to 30 "
+                        "(weekends do not count). The reader's next open resumes it."
+                    ),
                 },
             },
         },
@@ -13120,6 +13262,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "narrowed by the tool allowlist. OFF by default. Takes effect on the next request."
             ),
         },
+        "agent_builder_retired": {
+            "kind": "bool",
+            "default": _flag_default("features", "agent_builder_retired", False),
+            "hint": (
+                "Retire the agent builder: + creates an agent that names itself after its job, the agent panel "
+                "sets it up and the rest is changed by asking the agent in its chat; builder links open the "
+                "agent's chat. OFF by default. "
+                "Takes effect on the next page load."
+            ),
+        },
         "simple_agents_list": {
             "kind": "bool",
             "default": _flag_default("features", "simple_agents_list", False),
@@ -16311,6 +16463,14 @@ _RETIRED_CONFIG_KEYS: dict[tuple[str, ...], str] = {
         "instance. Send null to remove a leftover value."
     ),
     ("features", "keboola_export_full_refresh"): ("it is ignored. Send null to remove a leftover value."),
+    ("library", "auto_share_admin_uploads"): (
+        "it is ignored; admin Library uploads are never shared with Everyone automatically. "
+        "Send null to remove a leftover value."
+    ),
+    ("mcp", "source_url_runtime_enforce"): (
+        "it is ignored; credentialed HTTP and SSE MCP calls always check the source url's scheme and literal IP. "
+        "Send null to remove a leftover value."
+    ),
     ("features", "agents_inbox_next_enabled"): (
         "it is ignored; the Agents and Inbox workflow is on every instance. Send null to remove a leftover value."
     ),
@@ -16677,6 +16837,9 @@ def update_server_config(
     _validate_chat_gateway_block(_chat_llm_block(request.sections).get("gateway"), allow_removals=True)
 
     sections, unknown_removals = _split_config_patch(request.sections)
+    requested = copy.deepcopy(sections)
+    sections = _apply_search_model_choice(sections, _load_current_instance_yaml().get("search"))
+    expanded = copy.deepcopy(sections)
     _validate_server_section(sections)
 
     # SSRF protection — same gate the /configure wizard applies to
@@ -16792,6 +16955,14 @@ def update_server_config(
         projects_before = resolved_bigquery_projects()
         before = _load_current_instance_yaml()
         overlay_before = _read_overlay_leniently(config_path)
+        if _apply_search_model_choice(requested, before.get("search")) != expanded:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "error": "search_settings_changed",
+                    "message": "The search model settings changed while this save was running. Save again.",
+                },
+            )
 
         _validate_logo_mark_in_patch(before, request.sections)
         _validate_instance_slug_in_patch(before, request.sections)

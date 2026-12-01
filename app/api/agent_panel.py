@@ -144,10 +144,16 @@ def get_agent_panel(
         "description": agent.get("description"),
         "owner_name": owner_name,
         "can_manage": can_manage,
-        "builder_path": f"/agents/build?open={agent['id']}" if can_manage else None,
+        "builder_path": f"/agents/build?open={agent['id']}" if can_manage and not _builder_retired() else None,
         "personal_settings_path": "/me/personal-agent" if owner and kind == "personal" else None,
         "reach": reach,
         "channels": channels,
         "other_channel_count": other,
         "tabs": panel_tabs(relation, kind, _is_chief_of_staff(agent)),
     }
+
+
+def _builder_retired() -> bool:
+    from app.instance_config import get_agent_builder_retired
+
+    return get_agent_builder_retired()

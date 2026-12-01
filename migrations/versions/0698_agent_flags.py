@@ -1,7 +1,7 @@
 """agent flags: findings and actions an agent puts in front of a person or a group
 
 Revision ID: 0698_agent_flags
-Revises: 0696_user_agent_admin_tools, 0697_passthrough_tool_names
+Revises: 0701_app_menu_sections
 Create Date: 2026-11-30
 """
 
@@ -13,12 +13,14 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "0698_agent_flags"
-down_revision: str | Sequence[str] | None = ("0696_user_agent_admin_tools", "0697_passthrough_tool_names")
+down_revision: str | Sequence[str] | None = "0701_app_menu_sections"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
+    if not op.get_context().as_sql and sa.inspect(op.get_bind()).has_table("agent_flags"):
+        return
     op.create_table(
         "agent_flags",
         sa.Column("id", sa.String(), primary_key=True),

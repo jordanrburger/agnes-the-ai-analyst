@@ -52575,7 +52575,10 @@
           "created_via": {
             "anyOf": [
               {
-                "const": "builder",
+                "enum": [
+                  "builder",
+                  "agents_plus"
+                ],
                 "type": "string"
               },
               {
@@ -112998,6 +113001,62 @@
         "title": "NoticeSettingsBody",
         "type": "object"
       },
+      "NotificationIn": {
+        "properties": {
+          "body": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The detail (up to 380 characters).",
+            "title": "Body"
+          },
+          "needs_you": {
+            "default": false,
+            "description": "True when a person has to act: it counts under Needs you on Home; false lands under Updates.",
+            "title": "Needs You",
+            "type": "boolean"
+          },
+          "severity": {
+            "default": "info",
+            "description": "`info`, `warning` or `critical`.",
+            "title": "Severity",
+            "type": "string"
+          },
+          "tab": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A tab of the app to open from the Inbox.",
+            "title": "Tab"
+          },
+          "title": {
+            "description": "What happened, in one line (up to 200 characters).",
+            "title": "Title",
+            "type": "string"
+          },
+          "to": {
+            "default": "owner",
+            "description": "Who gets it: `owner` or `admins` (only for an app an admin owns).",
+            "title": "To",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "title": "NotificationIn",
+        "type": "object"
+      },
       "NotificationItem": {
         "properties": {
           "body": {
@@ -113174,6 +113233,34 @@
           "items"
         ],
         "title": "NotificationList",
+        "type": "object"
+      },
+      "NotificationSent": {
+        "properties": {
+          "app": {
+            "title": "App",
+            "type": "string"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "recipients": {
+            "title": "Recipients",
+            "type": "integer"
+          },
+          "to": {
+            "title": "To",
+            "type": "string"
+          }
+        },
+        "required": [
+          "app",
+          "key",
+          "to",
+          "recipients"
+        ],
+        "title": "NotificationSent",
         "type": "object"
       },
       "NumberNote": {
@@ -121720,6 +121807,14 @@
               }
             ],
             "title": "View Unavailable"
+          },
+          "views": {
+            "description": "The views this answer applied, in a fixed order; with several, a row is kept when it matches any of them.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Views",
+            "type": "array"
           }
         },
         "required": [
@@ -121895,6 +121990,21 @@
             ],
             "description": "The index of the Responsibility the query matched, when one did.",
             "title": "Matched Responsibility"
+          },
+          "matched_views": {
+            "description": "The views asked for in `view` that this row matches, in a fixed order; empty with `everyone` or `my_unit`.",
+            "items": {
+              "enum": [
+                "leads",
+                "agents",
+                "operations",
+                "coverage",
+                "away"
+              ],
+              "type": "string"
+            },
+            "title": "Matched Views",
+            "type": "array"
           },
           "name": {
             "anyOf": [
@@ -124852,6 +124962,198 @@
           "started"
         ],
         "title": "PrepareStarted",
+        "type": "object"
+      },
+      "PreparedNumbersItem": {
+        "additionalProperties": false,
+        "properties": {
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "last_error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error Code"
+          },
+          "last_open_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Open At"
+          },
+          "prepared_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prepared At"
+          },
+          "state": {
+            "enum": [
+              "active",
+              "paused_signin",
+              "paused_failures",
+              "paused_budget",
+              "paused_capacity",
+              "paused_inactive",
+              "needs_reconsent"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "switched_on_at": {
+            "format": "date-time",
+            "title": "Switched On At",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "artifact_id",
+          "title",
+          "state",
+          "switched_on_at"
+        ],
+        "title": "PreparedNumbersItem",
+        "type": "object"
+      },
+      "PreparedNumbersList": {
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PreparedNumbersItem"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "enabled",
+          "items"
+        ],
+        "title": "PreparedNumbersList",
+        "type": "object"
+      },
+      "PreparedNumbersState": {
+        "additionalProperties": false,
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "consent": {
+            "title": "Consent",
+            "type": "boolean"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "last_error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error Code"
+          },
+          "offer_after_s": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Offer After S"
+          },
+          "prepared_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prepared At"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "active",
+                  "paused_signin",
+                  "paused_failures",
+                  "paused_budget",
+                  "paused_capacity",
+                  "paused_inactive",
+                  "needs_reconsent"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State"
+          }
+        },
+        "required": [
+          "available",
+          "consent"
+        ],
+        "title": "PreparedNumbersState",
         "type": "object"
       },
       "PreviewAgentRequest": {
@@ -134151,6 +134453,14 @@
             "title": "Highlight Total",
             "type": "integer"
           },
+          "highlights": {
+            "description": "The highlights this answer applied, in a fixed order; empty without `highlight`.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Highlights",
+            "type": "array"
+          },
           "nodes": {
             "description": "The nodes of this answer, each after its parent, siblings in name order.",
             "items": {
@@ -134376,6 +134686,24 @@
             "description": "With `highlight` or `unit`, how many matching nodes sit below this one at any depth, whether or not this answer includes them; 0 without either.",
             "title": "Highlight Below",
             "type": "integer"
+          },
+          "highlight_lenses": {
+            "description": "The highlights asked for in `highlight` that this node matches, in a fixed order; empty when it matches none.",
+            "items": {
+              "enum": [
+                "my_unit",
+                "leads",
+                "agents",
+                "operations",
+                "coverage",
+                "access_group",
+                "away",
+                "needs_fixing"
+              ],
+              "type": "string"
+            },
+            "title": "Highlight Lenses",
+            "type": "array"
           },
           "highlight_match": {
             "default": false,
@@ -153519,6 +153847,20 @@
             "title": "Tier",
             "type": "string"
           },
+          "unavailable_options": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unavailable Options"
+          },
           "unit": {
             "anyOf": [
               {
@@ -157413,60 +157755,6 @@
         "title": "SignalCount",
         "type": "object"
       },
-      "SignalIn": {
-        "properties": {
-          "body": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Body"
-          },
-          "id": {
-            "description": "The app's own stable id for the signal; the same id keeps one Inbox item.",
-            "title": "Id",
-            "type": "string"
-          },
-          "kind": {
-            "description": "A kind declared under `signals` in `agnes-config/views.json`.",
-            "title": "Kind",
-            "type": "string"
-          },
-          "severity": {
-            "default": "warning",
-            "description": "`info`, `warning` or `critical`.",
-            "title": "Severity",
-            "type": "string"
-          },
-          "tab": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "A tab declared in `agnes-config/views.json` to open.",
-            "title": "Tab"
-          },
-          "title": {
-            "title": "Title",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "kind",
-          "title"
-        ],
-        "title": "SignalIn",
-        "type": "object"
-      },
       "SignalVolumeOut": {
         "properties": {
           "by_kind": {
@@ -157489,171 +157777,6 @@
           "by_origin"
         ],
         "title": "SignalVolumeOut",
-        "type": "object"
-      },
-      "SignalsFollowBody": {
-        "properties": {
-          "kinds": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "The kinds to show in your Inbox and on Home; null follows every declared kind.",
-            "title": "Kinds"
-          }
-        },
-        "title": "SignalsFollowBody",
-        "type": "object"
-      },
-      "SignalsPublishBody": {
-        "properties": {
-          "signals": {
-            "description": "Every signal that needs a person right now. Open signals missing from it are resolved.",
-            "items": {
-              "$ref": "#/components/schemas/SignalIn"
-            },
-            "title": "Signals",
-            "type": "array"
-          }
-        },
-        "required": [
-          "signals"
-        ],
-        "title": "SignalsPublishBody",
-        "type": "object"
-      },
-      "SignalsPublishOut": {
-        "properties": {
-          "added": {
-            "title": "Added",
-            "type": "integer"
-          },
-          "app": {
-            "title": "App",
-            "type": "string"
-          },
-          "changed": {
-            "title": "Changed",
-            "type": "integer"
-          },
-          "open": {
-            "title": "Open",
-            "type": "integer"
-          },
-          "resolved": {
-            "title": "Resolved",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "app",
-          "open",
-          "added",
-          "changed",
-          "resolved"
-        ],
-        "title": "SignalsPublishOut",
-        "type": "object"
-      },
-      "SignalsStateOut": {
-        "additionalProperties": true,
-        "properties": {
-          "app": {
-            "title": "App",
-            "type": "string"
-          },
-          "app_deployed": {
-            "default": false,
-            "description": "Whether the app has a deployed version to start.",
-            "title": "App Deployed",
-            "type": "boolean"
-          },
-          "app_state": {
-            "default": "",
-            "description": "`running`, `sleeping`, `stopped`, `error`, `created` and so on.",
-            "title": "App State",
-            "type": "string"
-          },
-          "can_start": {
-            "default": false,
-            "description": "Whether the caller may deploy or restart the app.",
-            "title": "Can Start",
-            "type": "boolean"
-          },
-          "declared": {
-            "title": "Declared",
-            "type": "boolean"
-          },
-          "following": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Following",
-            "type": "array"
-          },
-          "follows_all": {
-            "default": false,
-            "title": "Follows All",
-            "type": "boolean"
-          },
-          "kinds": {
-            "items": {
-              "additionalProperties": true,
-              "type": "object"
-            },
-            "title": "Kinds",
-            "type": "array"
-          },
-          "last_reported_at": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "When the app last reported its signals, whether or not anything changed.",
-            "title": "Last Reported At"
-          },
-          "last_reported_via": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "`publish` or `refresh`.",
-            "title": "Last Reported Via"
-          },
-          "signals": {
-            "items": {
-              "additionalProperties": true,
-              "type": "object"
-            },
-            "title": "Signals",
-            "type": "array"
-          },
-          "source": {
-            "default": "",
-            "title": "Source",
-            "type": "string"
-          }
-        },
-        "required": [
-          "app",
-          "declared"
-        ],
-        "title": "SignalsStateOut",
         "type": "object"
       },
       "SiteIn": {
@@ -190537,7 +190660,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "2026.47.0"
+    "version": "2026.48.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -268135,6 +268258,153 @@
         ]
       }
     },
+    "/api/data-apps/{slug}/notifications/{key}": {
+      "delete": {
+        "operationId": "close_data_app_notification_api_data_apps__slug__notifications__key__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "title": "Key",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Close Data App Notification",
+        "tags": [
+          "data-apps"
+        ]
+      },
+      "put": {
+        "operationId": "send_data_app_notification_api_data_apps__slug__notifications__key__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "title": "Key",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NotificationIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationSent"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Send Data App Notification",
+        "tags": [
+          "data-apps"
+        ]
+      }
+    },
     "/api/data-apps/{slug}/preview-grant": {
       "post": {
         "description": "Mint a short-TTL `data-app-preview:<slug>` cookie for the in-chat\npreview iframe (wave 3C, spec \u00a77 / Q4).\n\nChat-surface-internal: this is what `agnes_data_app_preview`'s live-URL\ncall hits server-side to hand the iframe a same-origin cookie so it can\nload `/apps/<slug>/` without a cross-origin login. Any caller who can\nalready *view* the app (owner, Admin, or a group grant \u2014 same predicate\nas `GET /{slug}`) may request one; unlike `git-credential`, this is not\nowner/Admin-only, since a granted viewer previewing a draft is a normal\npart of the review loop. No REST/CLI analogue is expected \u2014 see\n`_EXEMPT` in `tests/test_documentation_api_triple_surface.py`.",
@@ -268843,280 +269113,6 @@
           }
         },
         "summary": "Set Data App Secret",
-        "tags": [
-          "data-apps"
-        ]
-      }
-    },
-    "/api/data-apps/{slug}/signals": {
-      "get": {
-        "operationId": "get_data_app_signals_api_data_apps__slug__signals_get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "slug",
-            "required": true,
-            "schema": {
-              "title": "Slug",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SignalsStateOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Get Data App Signals",
-        "tags": [
-          "data-apps"
-        ]
-      },
-      "put": {
-        "operationId": "publish_data_app_signals_api_data_apps__slug__signals_put",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "slug",
-            "required": true,
-            "schema": {
-              "title": "Slug",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SignalsPublishBody"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SignalsPublishOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Publish Data App Signals",
-        "tags": [
-          "data-apps"
-        ]
-      }
-    },
-    "/api/data-apps/{slug}/signals/follow": {
-      "put": {
-        "operationId": "set_data_app_signals_follow_api_data_apps__slug__signals_follow_put",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "slug",
-            "required": true,
-            "schema": {
-              "title": "Slug",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SignalsFollowBody"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SignalsStateOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Set Data App Signals Follow",
-        "tags": [
-          "data-apps"
-        ]
-      }
-    },
-    "/api/data-apps/{slug}/signals/snapshots": {
-      "post": {
-        "operationId": "refresh_data_app_signals_api_data_apps__slug__signals_snapshots_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "slug",
-            "required": true,
-            "schema": {
-              "title": "Slug",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SignalsPublishOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Refresh Data App Signals",
         "tags": [
           "data-apps"
         ]
@@ -274597,24 +274593,26 @@
             }
           },
           {
-            "description": "`my_unit` keeps your own unit and below it; `leads` keeps managers; `agents` keeps the agents you may run or own; `operations` keeps people who were asked by agents in the last 7 days, most questions first; `coverage` keeps the people and agents with a gap in who covers them; `away` keeps the people who are away today.",
+            "description": "Repeat it to keep the rows of several views at once (`leads`, `agents`, `operations`, `coverage`, `away`), each row naming the ones it matches in `matched_views`; `everyone` and `my_unit` do not combine (`422 people_view_not_combinable`). `my_unit` keeps your own unit and below it; `leads` keeps managers; `agents` keeps the agents you may run or own; `operations` keeps people who were asked by agents in the last 7 days, most questions first; `coverage` keeps the people and agents with a gap in who covers them; `away` keeps the people who are away today.",
             "in": "query",
             "name": "view",
             "required": false,
             "schema": {
-              "default": "everyone",
-              "description": "`my_unit` keeps your own unit and below it; `leads` keeps managers; `agents` keeps the agents you may run or own; `operations` keeps people who were asked by agents in the last 7 days, most questions first; `coverage` keeps the people and agents with a gap in who covers them; `away` keeps the people who are away today.",
-              "enum": [
-                "everyone",
-                "my_unit",
-                "leads",
-                "agents",
-                "operations",
-                "coverage",
-                "away"
-              ],
+              "description": "Repeat it to keep the rows of several views at once (`leads`, `agents`, `operations`, `coverage`, `away`), each row naming the ones it matches in `matched_views`; `everyone` and `my_unit` do not combine (`422 people_view_not_combinable`). `my_unit` keeps your own unit and below it; `leads` keeps managers; `agents` keeps the agents you may run or own; `operations` keeps people who were asked by agents in the last 7 days, most questions first; `coverage` keeps the people and agents with a gap in who covers them; `away` keeps the people who are away today.",
+              "items": {
+                "enum": [
+                  "everyone",
+                  "my_unit",
+                  "leads",
+                  "agents",
+                  "operations",
+                  "coverage",
+                  "away"
+                ],
+                "type": "string"
+              },
               "title": "View",
-              "type": "string"
+              "type": "array"
             }
           },
           {
@@ -274906,7 +274904,7 @@
     },
     "/api/directory/reporting-lines": {
       "get": {
-        "description": "Reporting Lines as one tree, served a branch at a time. Each node is a person or an agent with a stable `id`, its display name, title, unit, `parent_id`, how many direct reports it has (`children_count`), how many people and agents sit below it at any depth (`descendants_count`) and whether this answer includes all of its direct reports (`children_included`). The tree holds the people in the directory; someone with an account but no directory row is not a node and is counted in `outside_directory_count`. Without `root` the answer starts at the top of the company: everyone without a manager, with a manager the directory does not list, or in a manager loop (their own manager included), each with `root_reason`; nobody in the directory is lost and nothing loops. The top comes 50 at a time, largest branch first, with `roots_total`; ask for the next ones with `roots_offset`. An empty directory answers `directory_empty: true` and no nodes. `viewer_outside_directory` says the caller is not in the tree; a `focus` on the caller is then ignored instead of answering 404. `depth` levels below the start are included. `focus` adds the chain from the start down to that person, their peers and their direct reports, so one call opens \"where do I sit\". Expand a branch with `root` set to its node and `depth=1`. `include_agents=true` places the agents you may run or own under the agent they sit under, else under the person accountable for them, with the same naming rules as search; an agent session gets no agent nodes. Members of the groups named in `people.hidden_groups` are left out. Each person node carries `status`, `not_reported_by` and `not_reported_since` as in search (`active`, `deactivated`, `not_reported`) and `has_photo`, true when a photo can exist for them, so the page asks for a photo only for those; an agent node has `status` null and `has_photo` false. A person node also carries `away`, as in search: the absence they are away for today, else the first one that starts within the next 14 days. `highlight` marks one view's nodes (`highlight_match`), counts them under every node (`highlight_below`, whether or not the branch is open) and in the tree (`highlight_total`); `unit` narrows it to a unit and below, or alone marks that unit's nodes; `access_group` lights up the members of one group, or of up to 8 groups together when repeated (`access_group` is the id; members of `people.hidden_groups` and deactivated accounts are left out; a person in several groups counts once) and answers `422 reporting_lines_access_group_required` without an id, `422 reporting_lines_access_group_too_many` above 8 groups, `422 reporting_lines_access_group_without_lens` with an id but another `highlight`, and the `404 people_group_not_found` of the group page for a group you may not see; `needs_fixing` adds `fix_reason` and is refused with `403 reporting_lines_highlight_forbidden` without admin rights active, `agents` from an agent session answers `409 reporting_lines_agents_unavailable` and `my_unit` for someone the directory does not place answers `409 reporting_lines_view_unavailable`; `reveal=true` also opens the path to each match, 200 at a time (`highlight_revealed`, `reveal_offset`). An unknown `root` or `focus` answers `404 reporting_lines_node_not_found`; a `focus` outside `root` answers `422 reporting_lines_focus_outside_root`. It describes the organization and grants nothing. While the People section is switched off it answers `409 people_disabled`.",
+        "description": "Reporting Lines as one tree, served a branch at a time. Each node is a person or an agent with a stable `id`, its display name, title, unit, `parent_id`, how many direct reports it has (`children_count`), how many people and agents sit below it at any depth (`descendants_count`) and whether this answer includes all of its direct reports (`children_included`). The tree holds the people in the directory; someone with an account but no directory row is not a node and is counted in `outside_directory_count`. Without `root` the answer starts at the top of the company: everyone without a manager, with a manager the directory does not list, or in a manager loop (their own manager included), each with `root_reason`; nobody in the directory is lost and nothing loops. The top comes 50 at a time, largest branch first, with `roots_total`; ask for the next ones with `roots_offset`. An empty directory answers `directory_empty: true` and no nodes. `viewer_outside_directory` says the caller is not in the tree; a `focus` on the caller is then ignored instead of answering 404. `depth` levels below the start are included. `focus` adds the chain from the start down to that person, their peers and their direct reports, so one call opens \"where do I sit\". Expand a branch with `root` set to its node and `depth=1`. `include_agents=true` places the agents you may run or own under the agent they sit under, else under the person accountable for them, with the same naming rules as search; an agent session gets no agent nodes. Members of the groups named in `people.hidden_groups` are left out. Each person node carries `status`, `not_reported_by` and `not_reported_since` as in search (`active`, `deactivated`, `not_reported`) and `has_photo`, true when a photo can exist for them, so the page asks for a photo only for those; an agent node has `status` null and `has_photo` false. A person node also carries `away`, as in search: the absence they are away for today, else the first one that starts within the next 14 days. `highlight` marks one view's nodes (`highlight_match`), counts them under every node (`highlight_below`, whether or not the branch is open) and in the tree (`highlight_total`); repeated, it lights up several views at once, a node matching any of them is marked and counted once and `highlight_lenses` names the ones it matches, and `my_unit` with another answers `422 reporting_lines_highlight_not_combinable`; `unit` narrows it to a unit and below, or alone marks that unit's nodes; `access_group` lights up the members of one group, or of up to 8 groups together when repeated (`access_group` is the id; members of `people.hidden_groups` and deactivated accounts are left out; a person in several groups counts once) and answers `422 reporting_lines_access_group_required` without an id, `422 reporting_lines_access_group_too_many` above 8 groups, `422 reporting_lines_access_group_without_lens` with an id but no `access_group` among the highlights, and the `404 people_group_not_found` of the group page for a group you may not see; `needs_fixing` adds `fix_reason` and is refused with `403 reporting_lines_highlight_forbidden` without admin rights active, `agents` from an agent session answers `409 reporting_lines_agents_unavailable` and `my_unit` for someone the directory does not place answers `409 reporting_lines_view_unavailable`; `reveal=true` also opens the path to each match, 200 at a time (`highlight_revealed`, `reveal_offset`). An unknown `root` or `focus` answers `404 reporting_lines_node_not_found`; a `focus` outside `root` answers `422 reporting_lines_focus_outside_root`. It describes the organization and grants nothing. While the People section is switched off it answers `409 people_disabled`.",
         "operationId": "get_reporting_lines_api_directory_reporting_lines_get",
         "parameters": [
           {
@@ -274975,31 +274973,27 @@
             }
           },
           {
-            "description": "Mark the nodes of one view and count them under every node: `my_unit` (people in your unit and below, as the people search counts them), `leads` (people someone reports to), `agents` (the agents you may see; places agents), `needs_fixing` (admins with admin rights active: directory problems an admin can fix), `operations` (people agents asked in the last 7 days; each node carries `operations_count`), `coverage` (agents without a backup, people whose Responsibilities have no backup or who are the only holder of a topic; each node carries `coverage_reason`; places the agents you may see), `access_group` (the people in the group named by `access_group`), `away` (people who are away today, from the approved absences the directory imports).",
+            "description": "Mark the nodes of one or more views and count them under every node; repeat it to light up several at once, and a node matching any of them is marked once, with `highlight_lenses` naming the ones it matches (`my_unit` does not combine with others): `my_unit` (people in your unit and below, as the people search counts them), `leads` (people someone reports to), `agents` (the agents you may see; places agents), `needs_fixing` (admins with admin rights active: directory problems an admin can fix), `operations` (people agents asked in the last 7 days; each node carries `operations_count`), `coverage` (agents without a backup, people whose Responsibilities have no backup or who are the only holder of a topic; each node carries `coverage_reason`; places the agents you may see), `access_group` (the people in the group named by `access_group`), `away` (people who are away today, from the approved absences the directory imports).",
             "in": "query",
             "name": "highlight",
             "required": false,
             "schema": {
-              "anyOf": [
-                {
-                  "enum": [
-                    "my_unit",
-                    "leads",
-                    "agents",
-                    "needs_fixing",
-                    "operations",
-                    "coverage",
-                    "access_group",
-                    "away"
-                  ],
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Mark the nodes of one view and count them under every node: `my_unit` (people in your unit and below, as the people search counts them), `leads` (people someone reports to), `agents` (the agents you may see; places agents), `needs_fixing` (admins with admin rights active: directory problems an admin can fix), `operations` (people agents asked in the last 7 days; each node carries `operations_count`), `coverage` (agents without a backup, people whose Responsibilities have no backup or who are the only holder of a topic; each node carries `coverage_reason`; places the agents you may see), `access_group` (the people in the group named by `access_group`), `away` (people who are away today, from the approved absences the directory imports).",
-              "title": "Highlight"
+              "description": "Mark the nodes of one or more views and count them under every node; repeat it to light up several at once, and a node matching any of them is marked once, with `highlight_lenses` naming the ones it matches (`my_unit` does not combine with others): `my_unit` (people in your unit and below, as the people search counts them), `leads` (people someone reports to), `agents` (the agents you may see; places agents), `needs_fixing` (admins with admin rights active: directory problems an admin can fix), `operations` (people agents asked in the last 7 days; each node carries `operations_count`), `coverage` (agents without a backup, people whose Responsibilities have no backup or who are the only holder of a topic; each node carries `coverage_reason`; places the agents you may see), `access_group` (the people in the group named by `access_group`), `away` (people who are away today, from the approved absences the directory imports).",
+              "items": {
+                "enum": [
+                  "my_unit",
+                  "leads",
+                  "agents",
+                  "needs_fixing",
+                  "operations",
+                  "coverage",
+                  "access_group",
+                  "away"
+                ],
+                "type": "string"
+              },
+              "title": "Highlight",
+              "type": "array"
             }
           },
           {
@@ -290264,6 +290258,293 @@
         ]
       }
     },
+    "/api/me/prepared-numbers": {
+      "delete": {
+        "description": "Switch off prepared numbers for every report and delete what the server kept.\n\nOnly the person in their own browser session. ``404\nprepared_numbers_disabled`` while the switch is off.",
+        "operationId": "switch_off_all_prepared_numbers_api_me_prepared_numbers_delete",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Switch Off All Prepared Numbers",
+        "tags": [
+          "artifacts"
+        ]
+      },
+      "get": {
+        "description": "The reports this instance keeps ready for the caller with their own sign-in.\n\nOnly the person in their own browser session: a personal access token, an\nagent, a chat session or an admin's view-as get ``403\ninteractive_session_required``. ``404 prepared_numbers_disabled`` while the\n``artifact_prepared_numbers`` switch is off. Carries no numbers.",
+        "operationId": "list_prepared_numbers_api_me_prepared_numbers_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreparedNumbersList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Prepared Numbers",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/me/prepared-numbers/{artifact_id}": {
+      "delete": {
+        "description": "Stop keeping the caller's numbers of this report and delete what the server kept.\n\nOnly the person in their own browser session. Switching off an artifact the\ncaller can no longer read still works: it only deletes their own row.",
+        "operationId": "switch_off_prepared_numbers_api_me_prepared_numbers__artifact_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Switch Off Prepared Numbers",
+        "tags": [
+          "artifacts"
+        ]
+      },
+      "get": {
+        "description": "Whether the caller keeps their numbers of this report ready, and since when.\n\nOnly the person in their own browser session with read access to the report; anyone else, and a\nreport that does not exist, get the same ``404 artifact_not_found``. Never carries a number.",
+        "operationId": "prepared_numbers_state_api_me_prepared_numbers__artifact_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreparedNumbersState"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Prepared Numbers State",
+        "tags": [
+          "artifacts"
+        ]
+      },
+      "put": {
+        "description": "Keep the caller's numbers of this per-reader report ready.\n\nThe server keeps the caller's last numbers encrypted for at most 72 hours and\ncomputes them again each working-day morning with the caller's own sign-in.\nOnly the person in their own browser session may switch it on (an admin's view-as browser gets\n``403 view_as_read_only`` from the read-only view-as guard before any check here): a personal\naccess token, an agent, a chat session or an admin's view-as get ``403\ninteractive_session_required`` on the list routes and ``404 artifact_not_found`` here, the same\nanswer as for a missing report. ``409 not_per_reader`` for a report without\nper-reader data, ``409 vault_key_unstable`` when the server has no stable\nencryption key.",
+        "operationId": "switch_on_prepared_numbers_api_me_prepared_numbers__artifact_id__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreparedNumbersState"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Switch On Prepared Numbers",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
     "/api/me/product-events": {
       "post": {
         "description": "Record one tool call a local MCP client served itself. The server stamps\nthe time, the person and the section; the tool must be one the MCP server\nor the local bridge offers, an unknown error type becomes `other`, the\nduration is capped at one hour and the client name and version are\nnormalised. A client-reported call never counts toward an active person.\n2000 per user per hour.",
@@ -292846,7 +293127,7 @@
     },
     "/api/memory/open-questions": {
       "get": {
-        "description": "Open knowledge questions: what people needed the organisation to have decided, and it had not.\n\nOne row per group of paraphrased questions, most people first. A question gathers the `knowledge_missing`\nmemory signals whose wording matches once case and spacing are ignored; questions join one group when their\nconversations share a dominant Conversation Topic and their wording overlaps, or when an admin merged them, and\nleave it when an admin splits one out. `wordings` lists every question in the group with its own counts; the\ngroup's `signals`, `distinct_users` and `conversations` count them together, and `question_id` and `subject`\nare the most-asked wording's. Answering, dismissing or deciding a group closes every question in it, and a\nlater paraphrase joins the closed group. A closed group is open again (`reopened`) when a conversation no\ndecision considered asks one of its questions after the decision. `domain` is the group's owning domain with\nthe people who hold decision rights on it. On an open group, `suggested_merges` names the other open groups\nworded alike that were not grouped, also across Conversation Topics (sharing at least two content words\nand 60% of the shorter wording's, and neither negated where the other is not), at most six, closest\nfirst, for an admin to merge; nothing is merged until they do. While curator routing is on\n(`memory_curator_routing`), groups sort by distinct people, then conversations, then the longest waiting;\n`suggested_merges` names every other open group in the same cluster of alike wordings; a group with no domain\nset gets a suggested one (`domain_suggested`); `is_question` is false for an entry that states something is\nmissing rather than asks; and `linked_gaps` names the open source gaps that would answer it. Pass\n`include_decided=true` to list answered, dismissed and decided groups too. `total` counts every matching group\nbefore `limit`, so a caller can tell a full page from the whole list. A decided group names the company decision that answered it (`decision_id`, `decision_title`).\nAdmin only.",
+        "description": "Open knowledge questions: what people needed the organisation to have decided, and it had not.\n\nOne row per group of paraphrased questions, most people first. A question gathers the `knowledge_missing`\nmemory signals whose wording matches once case and spacing are ignored; questions join one group when their\nconversations share a dominant Conversation Topic and their wording overlaps, or when an admin merged them, and\nleave it when an admin splits one out. `wordings` lists every question in the group with its own counts; the\ngroup's `signals`, `distinct_users` and `conversations` count them together, and `question_id` and `subject`\nare the most-asked wording's. Answering, dismissing or deciding a group closes every question in it, and a\nlater paraphrase joins the closed group. A closed group is open again (`reopened`) when a conversation no\ndecision considered asks one of its questions after the decision. `domain` is the group's owning domain with\nthe people who hold decision rights on it. On an open group, `suggested_merges` names the other open groups\nworded alike that were not grouped, also across Conversation Topics (sharing at least two content words\nand 60% of the shorter wording's, and neither negated where the other is not), at most six, closest\nfirst, then the open groups close in meaning (a stored bge-m3 embedding at cosine 0.75\nor more), for an admin to merge; nothing is merged until they do. While curator routing is on\n(`memory_curator_routing`), groups sort by distinct people, then conversations, then the longest waiting;\n`suggested_merges` names every other open group in the same cluster of alike wordings, then those close in\nmeaning; a group with no domain\nset gets a suggested one (`domain_suggested`); `is_question` is false for an entry that states something is\nmissing rather than asks; and `linked_gaps` names the open source gaps that would answer it. Pass\n`include_decided=true` to list answered, dismissed and decided groups too. `total` counts every matching group\nbefore `limit`, so a caller can tell a full page from the whole list. A decided group names the company decision that answered it (`decision_id`, `decision_title`).\nAdmin only.",
         "operationId": "list_memory_open_questions_api_memory_open_questions_get",
         "parameters": [
           {
@@ -295558,7 +295839,7 @@
     },
     "/api/memory/source-gaps": {
       "get": {
-        "description": "Source gaps found in conversations, with their status, domain and the open questions they answer.\n\n`status` picks open (waiting), resolved (fixed at the source) or dismissed gaps. Gaps sort by distinct people,\nthen conversations, then the longest waiting. `domain` is the domain an admin or the improvement run set, or,\nwhen none is set, one suggested from the wording of the domain and its knowledge (`domain_suggested`); a suggested domain\nis shown to admins only and reaches no curator until an admin confirms it.\n`linked_questions` names the open knowledge questions asked in the same conversations or worded alike. On an\nopen gap, `suggested_merges` names the other open gaps worded alike, for an admin to merge. Resolve a gap\nthat needs a fix (`gap_kind=fix`) with `PATCH /api/memory/proposals/{id}` `decision=approve`, and dismiss\nany gap with `decision=reject`. Admin only; `404 not_found` while curator routing (`memory_curator_routing`)\nis off.",
+        "description": "Source gaps found in conversations, with their status, domain and the open questions they answer.\n\n`status` picks open (waiting), resolved (fixed at the source) or dismissed gaps. Gaps sort by distinct people,\nthen conversations, then the longest waiting. `domain` is the domain an admin or the improvement run set, or,\nwhen none is set, one suggested from the wording of the domain and its knowledge (`domain_suggested`); a suggested domain\nis shown to admins only and reaches no curator until an admin confirms it.\n`linked_questions` names the open knowledge questions asked in the same conversations or worded alike. On an\nopen gap, `suggested_merges` names the other open gaps worded alike, then those close in meaning (a stored\nbge-m3 embedding at cosine 0.75 or more), for an admin to merge. Resolve a gap\nthat needs a fix (`gap_kind=fix`) with `PATCH /api/memory/proposals/{id}` `decision=approve`, and dismiss\nany gap with `decision=reject`. Admin only; `404 not_found` while curator routing (`memory_curator_routing`)\nis off.",
         "operationId": "list_memory_source_gaps_api_memory_source_gaps_get",
         "parameters": [
           {

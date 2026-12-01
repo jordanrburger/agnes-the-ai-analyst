@@ -1277,6 +1277,29 @@ FIELDS: dict[str, _Field] = {
         "unit": "seconds",
         "help": "Seconds an unused allowance is kept before it is forgotten, 60 to 86400.",
     },
+    "artifacts.prepared_numbers.window_start": {
+        "label": "Morning window for prepared numbers",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Start of the two-hour window, HH:MM, in which readers' numbers are prepared on working days.",
+    },
+    "artifacts.prepared_numbers.timezone": {
+        "label": "Time zone of the morning window",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "IANA time zone of the morning window and of the working days, for example Europe/Prague.",
+    },
+    "artifacts.prepared_numbers.inactive_working_days": {
+        "label": "Pause preparation after days without an open",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "unit": "days",
+        "help": "Working days without an open of the report after which a reader's preparation pauses, 1 to 30. "
+        "Weekends do not count.",
+    },
     "artifacts.handover.request_budget_s": {
         "label": "Time one bulk reassign request may run",
         "area": "integrations",
@@ -5409,6 +5432,15 @@ FIELDS: dict[str, _Field] = {
         "next group sync. Off: a group appears when its first member is synced.",
         "control": "toggle",
     },
+    "features.agent_builder_retired": {
+        "label": "Retire the agent builder",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "+ on the Agents page creates an agent that asks for its job and names itself after it; the agent "
+        "panel sets it up and the rest is changed by asking it in its chat; the agent builder is gone. Off by default.",
+        "control": "toggle",
+    },
     "features.simple_agents_list": {
         "label": "Simple agents list",
         "area": "chat",
@@ -6660,6 +6692,15 @@ FIELDS: dict[str, _Field] = {
         "after the last check. Turning this off deletes the copies on a phone the next time it connects.",
         "control": "toggle",
     },
+    "features.artifact_prepared_numbers": {
+        "label": "Keep my numbers ready",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Readers of a report where everyone sees their own numbers can have them kept encrypted and "
+        "prepared each working-day morning with their own sign-in. Turning this off deletes every kept number.",
+        "control": "toggle",
+    },
     "features.artifact_live_cursors": {
         "label": "Live cursors on artifact documents",
         "area": "integrations",
@@ -6805,12 +6846,28 @@ FIELDS: dict[str, _Field] = {
         "help": "Off: an instance that sets no built-in search model keeps BGE-small and embeds no stored text again. On: it moves to BGE-M3 and embeds its stored texts again in the background. Off by default.",
         "control": "toggle",
     },
-    "search.embeddings.builtin_model": {
-        "label": "Built-in search model",
+    "search.keboola_gpu_applied": {
+        "label": "Keboola GPU copied values",
         "area": "integrations",
         "group": "Artifact search",
         "tier": "advanced",
-        "help": "The model built into the image. It reads document collections and artifacts when no model address is set below, and always reads notes, corporate memory and session analysis. Changing it re-embeds the stored texts in the background; until then a text matches by words only.",
+        "help": "What choosing Keboola GPU copied into the model settings. The server writes it.",
+        "hidden": "internal",
+    },
+    "features.keboola_gpu_search": {
+        "label": "Keboola GPU search model",
+        "area": "integrations",
+        "group": "Artifact search",
+        "tier": "advanced",
+        "help": "Lets the search model Keboola GPU be chosen. Whoever runs the server switches it on. Off by default.",
+        "hidden": "internal",
+    },
+    "search.embeddings.builtin_model": {
+        "label": "Search model",
+        "area": "integrations",
+        "group": "Artifact search",
+        "tier": "advanced",
+        "help": "A built-in model reads document collections and artifacts when no model address is set below, and always reads notes, corporate memory and session analysis. Keboola GPU fills in the embedding and re-ranking model settings below from this server's setup. Changing the model re-embeds stored texts in the background; until then a text matches by words only.",
         "control": "radio",
         "option_labels": {
             "bge-small": [
@@ -6820,6 +6877,10 @@ FIELDS: dict[str, _Field] = {
             "bge-m3": [
                 "BGE-M3",
                 "Many languages, 1024 numbers per text. About 10 times slower on a CPU: set it on one instance and watch the CPU.",
+            ],
+            "keboola-gpu": [
+                "Keboola GPU",
+                "A model service from Keboola. You add only its access key (agnes admin search-key set). Text of documents and artifacts is sent to it.",
             ],
         },
     },
@@ -8836,6 +8897,26 @@ for _key, (_label, _help) in _CHAT_ADMIN_TRUST_FIELDS.items():
         "tier": "advanced",
         "help": _help,
         "control": "chips",
+    }
+
+
+_KEBOOLA_GPU_FIELDS = {
+    "embeddings_url": "Keboola GPU embeddings address",
+    "embeddings_model": "Keboola GPU embedding model",
+    "dimensions": "Keboola GPU embedding size",
+    "reranker_url": "Keboola GPU re-ranking address",
+    "reranker_model": "Keboola GPU re-ranking model",
+    "reranker_prompt_template": "Keboola GPU re-ranking prompt",
+    "timeout_ms": "Keboola GPU wait",
+}
+for _key, _label in _KEBOOLA_GPU_FIELDS.items():
+    FIELDS[f"search.keboola_gpu.{_key}"] = {
+        "label": _label,
+        "area": "integrations",
+        "group": "Artifact search",
+        "tier": "advanced",
+        "help": "Part of the Keboola GPU preset. Whoever runs the server writes it into the instance configuration.",
+        "hidden": "internal",
     }
 
 

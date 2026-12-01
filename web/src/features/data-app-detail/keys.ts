@@ -34,4 +34,3 @@ export const SHARING_QUERY_KEYS = (slug: string) => [
   COLLABORATORS_QUERY_KEY(slug),
   ['data-apps'],
 ]
-export const SIGNALS_QUERY_KEY = (slug: string) => ['data-app-signals', slug]

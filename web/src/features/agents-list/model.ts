@@ -1,4 +1,6 @@
 import type { components } from '../../api/schema'
+import { builderRetiredIn } from './retired'
+import { readBootstrap } from '../../bootstrap'
 import { avatarStateFor, type AgentAvatarState } from '../../patterns/AgentAvatar'
 import type { Facet, IndexGroup } from '../../patterns'
 import { SHARING_DECLINED, SHARING_PENDING } from '../../patterns/sharing'
@@ -310,8 +312,28 @@ function statusGroup(a: AgentIndexRow): (typeof STATUS_GROUPS)[number][0] {
   return 'rest'
 }
 
-export function builderHref(a: Pick<AgentIndexRow, 'id'>): string {
-  return `/agents/build?open=${encodeURIComponent(a.id)}`
+export function builderRetired(): boolean {
+  try {
+    return builderRetiredIn(readBootstrap().switches)
+  } catch {
+    return false
+  }
+}
+
+export function settingsHref(
+  a: Pick<AgentIndexRow, 'id'>,
+  section?: string,
+  extra: Record<string, string> = {},
+): string {
+  if (builderRetired()) {
+    const kept = new URLSearchParams({
+      open: a.id,
+      ...(extra.schedule ? { schedule: extra.schedule } : {}),
+    })
+    return `/agents?${kept.toString()}`
+  }
+  const query = new URLSearchParams({ open: a.id, ...(section ? { section } : {}), ...extra })
+  return `/agents/build?${query.toString()}`
 }
 
 export function chatHref(a: AgentIndexRow): string | null {
@@ -365,5 +387,8 @@ export function copyMadeWords(copy: DuplicatedAgent): { text: string; leftOut: b
     parts.length > 0
       ? `Left out: ${naturalList(parts)}.`
       : `Left out: ${howMany(copy.dropped_items)} attached ${pluralWord(copy.dropped_items, 'item')} you can’t access.`
-  return { text: `${made} ${left} Attach your own data in Edit agent.`, leftOut: true }
+  const fix = builderRetired()
+    ? 'Add your own data with Add in its Works with.'
+    : 'Attach your own data in Edit agent.'
+  return { text: `${made} ${left} ${fix}`, leftOut: true }
 }

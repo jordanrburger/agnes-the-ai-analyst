@@ -2891,6 +2891,103 @@ Failures during a run surface as the result's `last_error` and
 manifest's `fetches` (name, source, tool, rows_path, columns, paging,
 max_pages, and `missing_rows_are_empty` and `key_column` when set) while the switch is on; the Data panel lists each fetch with its source, tool, columns, `rows_path`, `key_column` and paging.
 
+### Prepared numbers (Keep my numbers ready)
+
+Behind the rollout switch `artifact_prepared_numbers` (Postgres only). A reader
+of a report in viewer data mode may switch on *Keep my numbers ready*. Agnes then
+keeps that reader's last numbers so the report opens with them after a restart or
+in the morning, and prepares them each working-day morning with the reader's own
+sign-in. Spec: the TEAG-3249 PRD (decisions D1 to D5, 2026-12-01).
+
+**Consent.** Only the reader, in their own browser, switches it on: the artifact
+viewer through `PUT /api/me/prepared-numbers/{id}` (main origin, session cookie,
+CSRF origin check) or the reader host's trusted page `/p/{s}/prepared/consent`
+(rendered outside the author's sandbox, reader-host session and CSRF token). A
+data token can neither switch it on nor off, because author code in the document
+holds the same token; it can only read the state. A personal access token,
+an agent, a chat session and an admin's view-as are refused everywhere. A consent
+binds the reader, the report, a consent generation, a computation digest (the
+query manifest hash and, for each certified entry, the definition hash it follows
+now), the data mode and the reader's sign-in identity of every MCP source the
+report reads (`fetch_live.credential_identity`). A change of any of these moves
+the consent to `needs_reconsent`: kept numbers are deleted, no preparation runs,
+and the reader confirms again with one click (D5). Reconnecting a source gives a
+new identity, so it asks for a confirmation too. A change of looks only does not.
+
+**Store.** `artifact_prepared_consents` and `artifact_prepared_results`, owned by
+`src/repositories/artifact_prepared_numbers_pg.py` alone
+(`tests/test_prepared_numbers.py` fails when any other module names the tables).
+A result is the reader's query results with their rows, never pages fetched from
+an MCP source, JSON compressed and sealed with AES-256-GCM under a random 32-byte
+key per reader, report and consent generation; the key is wrapped by the vault
+key, and the additional data is `artifact|user|generation|binding digest` (share
+generation, data generation, data mode, data account, manifest hash, sign-in
+identity). Switching on is refused (`409 vault_key_unstable`) unless
+`AGNES_VAULT_KEY` is set, since an ephemeral key loses every result at restart. A
+result is valid for at most 72 hours from its computation, whatever
+`viewer_result_retention_s` says; reading never extends it, and the 15-minute
+sweep of the `artifacts-prepare` job deletes it physically. Switching off deletes
+the consent row, and with it the ciphertext and the wrapped key. Database backups
+keep it until the installation's backup retention ends.
+
+**Write.** A reader with consent whose refresh completes (inline or progressive)
+also stores the new result, after the same consent, generation and digest checks,
+fenced in the write transaction (`SELECT ... FOR UPDATE` on the consent row). The
+morning preparation stores only through the same function.
+
+**Read.** `GET /p/{s}/prepared` answers only a data token minted under the
+reader's own reader-host session cookie, or under the artifact viewer's own
+`purpose=view` frame code minted for that reader, with a person's main-origin
+session behind it (never an ask or plain embed code, a view-as, a chat session
+or a personal access token). Before any number leaves, every check a kept result takes runs: the
+held version (author approval and security check), the reader's level and
+audience (in the token check), the binding, the consent state, the 72-hour cap,
+and `LiveDataService._served_results` (table access, access-policy revision,
+certification, certified-input binding, verification). Results go to the
+browser only, never into the coordination cache, the result records or the
+monitoring path. The helper shows them first, labelled "Prepared for you
+today 6:12 · only you can see this", then runs the usual refresh.
+
+**Preparation.** The scheduler enqueues `artifacts-prepare` every 15 minutes.
+Inside the morning window (`artifacts.prepared_numbers.window_start`, default
+`05:00`, two hours, in `artifacts.prepared_numbers.timezone`, Monday to Friday)
+it enqueues one `artifacts-prepare-pair` job per eligible pair, keyed by pair and
+local date and never twice a day; the pair jobs run one at a time (a coordination
+lease). Eligible: an `active` (or yesterday's `paused_capacity`) consent whose
+reader opened the report within `artifacts.prepared_numbers.inactive_working_days`
+(default 3) whole working days; a preparation is not an open. All preparations
+of one report together may use half of `max_fetch_calls_per_day`, each reserving
+its last measured call count; past it, the readers who opened most recently go
+first and the rest get `paused_capacity`. A preparation runs
+`LiveDataService.refresh_viewer` as the reader, with the same admission, sign-in,
+budget, audit and checks as an open, through a service whose coordination cache
+keeps result keys (`artdata:`, `artvr-*`, `artcert:`, `artfetch:`) in a private
+in-memory store dropped after the run, and a preparation authority (reader,
+report, consent generation, digest) checked before every MCP call and again on
+write. The job result is an allowlist of counts, error codes and durations. Each
+preparation writes `artifact.prepared_numbers.prepare`.
+
+**Stop, pause, resume.**
+
+| Event | State | Kept numbers | Resumes |
+|---|---|---|---|
+| Reader switches off, disconnects the source | consent deleted | deleted | switching on |
+| Access lost, account deactivated, report trashed | consent deleted by the job | deleted | switching on |
+| Switch turned off | everything deleted by the next sweep | deleted | switching on |
+| Data mode, data account, sign-in identity or computation changes | `needs_reconsent` | deleted | the reader confirms |
+| Share generation moves | unchanged | not released (binding) | on its own |
+| Sign-in cannot be refreshed | `paused_signin` | released until 72 h if the checks pass | reconnecting, then confirming |
+| Three failures in a row | `paused_failures` | until 72 h | the reader's next open |
+| Budget exhausted | `paused_budget` | until 72 h | the reader's next open |
+| Over capacity | `paused_capacity` | until 72 h | the next morning or open |
+| Inactive | `paused_inactive` | until 72 h | the reader's next open |
+
+**Who sees what.** The reader sees their numbers and state. The person's list of
+reports kept ready is `GET /api/me/prepared-numbers` and `/me/prepared-numbers`.
+Authors and admins see no numbers and cannot switch it on for anyone; turning
+the switch off is the admin's control. The audit trail carries the consent,
+read and preparation rows without values.
+
 ### Ownership: handing over a deactivated person's artifacts
 
 Deactivating a person leaves their artifacts with them. `GET /api/admin/
@@ -3327,9 +3424,14 @@ index for the configured dimensions is valid, the closest artifacts come from th
 nearest sections of the index (`hnsw.ef_search` set for the transaction), the caller's
 access predicate is applied to that small set, and every section of the surviving
 artifacts is scored exactly; when fewer than 100 readable artifacts survive, it retries
-with the 1,000 nearest sections and then falls back to the exact scan under the access
-predicate, so no unreadable artifact ever reaches re-ranking or the answer. Without the
-index the exact scan runs directly. With `search.reranker.*` set, the best `top_n` are
+with the 1,000 nearest sections (2,000 with `features.artifact_search_index`, where
+`hnsw.ef_search` stays at 1,000) and then falls back to the exact scan under the access
+predicate, so no unreadable artifact ever reaches re-ranking or the answer. When the
+nearest passes found readable artifacts (word matches alone do not count), the exact scan gets half of the time left; if the
+deadline cuts it, those artifacts answer with `partial: true`. Without the index the exact
+scan runs directly. The one search index only picks the nearest sections: every score comes
+from the section table. The nearest pass of Nearby and Similar sections still leaves out an
+outdated copy. With `search.reranker.*` set, the best `top_n` are
 re-ranked on their title and best section, plus the second-best section only when both
 together fit in `search.reranker.passage_chars` (default 1,200 characters, also the cap of
 each passage), all of them from artifacts the caller may read. Only the returned page is

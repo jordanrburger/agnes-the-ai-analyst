@@ -2776,6 +2776,18 @@ def _run_artifacts_expiry_reminders(payload: dict) -> dict:
     return run_expiry_reminders(payload)
 
 
+def _run_artifacts_prepare(payload: dict) -> dict:
+    from app.worker.kinds_artifact_prepare import run_prepare
+
+    return run_prepare(payload)
+
+
+def _run_artifacts_prepare_pair(payload: dict) -> Any:
+    from app.worker.kinds_artifact_prepare import run_prepare_pair
+
+    return run_prepare_pair(payload)
+
+
 def _run_capability_evidence(payload: dict) -> dict:
     from app.worker.kinds_capability_evidence import run_capability_evidence
 
@@ -2914,6 +2926,12 @@ def _run_memory_question_asks(payload: dict) -> dict:
     from src.corporate_memory.question_inbox import run_asks
 
     return {**run_asks(), "digest": run_owner_digest()}
+
+
+def _run_new_agent_cleanup(payload: dict) -> dict:
+    from app.services.new_agent_cleanup import remove_untouched_new_agents
+
+    return {"removed": len(remove_untouched_new_agents())}
 
 
 def _run_sharepoint_crawl_watch(payload: dict) -> dict:
@@ -3707,6 +3725,24 @@ def register_all_kinds() -> None:
     )
     register_kind(
         JobKind(
+            name="artifacts-prepare",
+            handler=_run_artifacts_prepare,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="artifacts-prepare-pair",
+            handler=_run_artifacts_prepare_pair,
+            lane=LIGHT_LANE,
+            lease_seconds=900,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
             name="artifacts-expiry-reminders",
             handler=_run_artifacts_expiry_reminders,
             lane=LIGHT_LANE,
@@ -3785,6 +3821,15 @@ def register_all_kinds() -> None:
         JobKind(
             name="memory-question-asks",
             handler=_run_memory_question_asks,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="new-agent-cleanup",
+            handler=_run_new_agent_cleanup,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=None,

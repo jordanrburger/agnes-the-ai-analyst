@@ -362,6 +362,7 @@ __all__ = [
     "artifact_events_repo",
     "artifact_follows_repo",
     "artifact_recent_opens_repo",
+    "artifact_prepared_numbers_repo",
     "artifact_reader_drafts_repo",
     "artifact_response_receipts_repo",
     "artifact_thumbs_repo",
@@ -464,7 +465,6 @@ __all__ = [
     "home_pins_repo",
     "nav_pins_repo",
     "app_menu_sections_repo",
-    "data_app_signals_repo",
     "agent_flags_repo",
     "monitoring_repo",
     "agent_voice_extensions_repo",
@@ -1517,6 +1517,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "artifact_recent_opens": {
         PG: ("src.repositories.artifact_recent_opens_pg", "ArtifactRecentOpensPgRepository"),
     },
+    "artifact_prepared_numbers": {
+        PG: ("src.repositories.artifact_prepared_numbers_pg", "ArtifactPreparedNumbersPgRepository"),
+    },
     "artifact_sheet_drafts": {
         PG: ("src.repositories.artifact_sheet_drafts_pg", "ArtifactSheetDraftsPgRepository"),
     },
@@ -1740,9 +1743,6 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "app_menu_sections": {
         PG: ("src.repositories.app_menu_sections_pg", "AppMenuSectionsPgRepository"),
-    },
-    "data_app_signals": {
-        PG: ("src.repositories.data_app_signals_pg", "DataAppSignalsPgRepository"),
     },
     "agent_flags": {
         PG: ("src.repositories.agent_flags_pg", "AgentFlagsPgRepository"),
@@ -2830,6 +2830,10 @@ def artifact_recent_opens_repo() -> Any:
     return _build("artifact_recent_opens")
 
 
+def artifact_prepared_numbers_repo() -> Any:
+    return _build("artifact_prepared_numbers")
+
+
 def artifact_sheet_drafts_repo() -> Any:
     return _build("artifact_sheet_drafts")
 
@@ -3221,10 +3225,6 @@ def nav_pins_repo() -> Any:
 
 def app_menu_sections_repo() -> Any:
     return _build("app_menu_sections")
-
-
-def data_app_signals_repo() -> Any:
-    return _build("data_app_signals")
 
 
 def agent_flags_repo() -> Any:

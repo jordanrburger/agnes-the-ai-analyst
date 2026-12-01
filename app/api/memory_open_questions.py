@@ -23,8 +23,8 @@ from src.corporate_memory.open_questions import (
     find_open_question,
     get_open_question,
     list_domain_questions,
-    open_question_page,
     merge_open_questions,
+    open_question_page,
     reopen_open_question,
     set_open_question_domain,
     split_open_question,
@@ -323,9 +323,11 @@ def list_memory_open_questions(
     the people who hold decision rights on it. On an open group, `suggested_merges` names the other open groups
     worded alike that were not grouped, also across Conversation Topics (sharing at least two content words
     and 60% of the shorter wording's, and neither negated where the other is not), at most six, closest
-    first, for an admin to merge; nothing is merged until they do. While curator routing is on
+    first, then the open groups close in meaning (a stored bge-m3 embedding at cosine 0.75
+    or more), for an admin to merge; nothing is merged until they do. While curator routing is on
     (`memory_curator_routing`), groups sort by distinct people, then conversations, then the longest waiting;
-    `suggested_merges` names every other open group in the same cluster of alike wordings; a group with no domain
+    `suggested_merges` names every other open group in the same cluster of alike wordings, then those close in
+    meaning; a group with no domain
     set gets a suggested one (`domain_suggested`); `is_question` is false for an entry that states something is
     missing rather than asks; and `linked_gaps` names the open source gaps that would answer it. Pass
     `include_decided=true` to list answered, dismissed and decided groups too. `total` counts every matching group
@@ -674,8 +676,9 @@ def list_curated_open_questions(
     return OpenQuestionListResponse(
         total=None,
         questions=[
-            _out(q, titles, domains).model_copy(update={"samples": [], "suggested_merges": [], "linked_gaps": []}) for q in questions
-        ]
+            _out(q, titles, domains).model_copy(update={"samples": [], "suggested_merges": [], "linked_gaps": []})
+            for q in questions
+        ],
     )
 
 

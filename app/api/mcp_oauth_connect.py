@@ -34,6 +34,7 @@ Security posture (spec §6, all enforced below):
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -586,4 +587,7 @@ async def disconnect_oauth(
         if mcp_user_oauth_tokens_repo().get(source_id, user["id"]) is None:
             raise
     mcp_user_oauth_tokens_repo().delete(source_id, user["id"])
+    from src.artifacts.prepared_numbers import source_disconnected
+
+    await asyncio.to_thread(source_disconnected, str(user["id"]), source_id)
     _audit(user["id"], "mcp_oauth.disconnect", f"mcp_source:{source_id}")

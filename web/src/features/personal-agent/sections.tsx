@@ -33,12 +33,16 @@ export function agentHeader(
   busy: boolean,
   onTogglePause: () => void,
   conversationAgentId: string | null = null,
+  back: { href: string; label: string } = {
+    href: '/settings/notifications',
+    label: 'Back to Settings',
+  },
 ): DetailHeader {
   const userPaused = status.pause_reason === 'user'
   const canToggle = status.provisioned && (status.pause_reason === null || userPaused)
   return {
     eyebrow: 'Settings',
-    back: { href: '/settings/notifications', label: 'Back to Settings' },
+    back,
     title: 'Your artifact agent',
     subtitle: 'Watches the artifacts you follow and tells you only about changes that matter.',
     primaryAction: conversationAgentId ? (
