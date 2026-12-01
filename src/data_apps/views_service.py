@@ -393,6 +393,18 @@ def caller_can_reach_app(caller: Any, row: Mapping[str, Any]) -> bool:
     return True
 
 
+def agent_may_append_tables(row: Mapping[str, Any], caller: Any) -> bool:
+    from app.auth.data_app_viewer import can_edit_data_app
+
+    if not switch_enabled() or unsupported_row(row) or not caller.caller_user_id:
+        return False
+    if not (can_edit_data_app(caller.owner_user_id, row) and can_edit_data_app(caller.caller_user_id, row)):
+        return False
+    stored = _repo().get(str(row["id"])) or {}
+    allowed = stored.get("allowed_agent_ids")
+    return bool(stored.get("enabled")) and allowed is not None and caller.agent_id in allowed
+
+
 def resolve_acting_identity(row: Mapping[str, Any], caller: Any) -> ActingIdentity:
     from app.auth.session_principal import DataAppViewerPrincipal
     from src.repositories import use_pg

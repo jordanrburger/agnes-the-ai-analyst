@@ -13,7 +13,9 @@ RBAC: owner, Admin, or the app's OWN ``data-app:<slug>`` service token may
 reach every route above except ``DELETE`` (service tokens never delete — see
 ``_authorize``) and ``compact-tables`` (``require_admin`` only — the
 scheduler's bearer resolves to a synthetic Admin, same shape as
-``reap_idle_data_apps`` in ``app/api/data_apps.py``). A caller holding only a
+``reap_idle_data_apps`` in ``app/api/data_apps.py``). An agent the app names
+on its agent list may only append rows (``agent_data_app_access`` switch).
+A caller holding only a
 ``resource_grants`` view grant on the app is refused here even though it can
 view the app itself — this surface manages the app's OWN data, not a
 viewer's read access to it. All mutating routes go through
@@ -49,10 +51,10 @@ from app.auth.access import is_user_admin, require_admin
 from app.auth.dependencies import get_current_user, reject_keboola_header_credential
 from app.auth.pat_resolver import DATA_APP_SERVICE_SCOPE_PREFIX
 from app.auth.rate_limit import limiter as _rate_limiter
-from app.auth.session_principal import PRINCIPAL_TYPES
+from app.auth.session_principal import PRINCIPAL_TYPES, AgentPrincipal
 from app.utils import get_data_dir
 from src.audit_helpers import log_safe
-from src.data_apps import files_service, tables, tables_service, tables_store
+from src.data_apps import files_service, tables, tables_service, tables_store, views_service
 from src.data_apps.identity import service_account_of
 from src.repositories import data_app_tables_repo, data_apps_repo, users_repo
 
@@ -125,25 +127,31 @@ def _is_bound_app_token(request: Request, user: Any, row: dict) -> bool:
     return _via_for(request) == "service_token" and service_account_of(row) == user.get("id")
 
 
-def _authorize(request: Request, user: Any, row: dict, slug: str, *, allow_viewer: bool) -> tuple[str, str | None, str]:
+def _authorize(request: Request, user: Any, row: dict, slug: str, *, append: bool) -> tuple[str, str | None, str]:
     """Resolve the caller against ``row`` and return ``(via, submitted_by, actor_id)``.
 
-    ``allow_viewer=True`` (ONLY the ``POST .../rows`` append route) additionally
-    accepts a ``DataAppViewerPrincipal`` (a viewer-mode app writing with the
-    viewer data token, `app/auth/data_app_viewer.py`) pinned to THIS exact
-    app. Declarations and stats are owner/Admin/collaborator reads (docs/RBAC.md) and
-    schema management is an app-level action the app performs with its own
-    service token, so list/show/declare/delete refuse every principal. Both
-    ``slug`` and ``app_id`` must match, so a token minted for app A can never
-    write to app B's tables even if the slug was reused. The check is
-    attribute-based rather than an ``isinstance`` on the class so the two
-    modules stay decoupled; every other restricted principal
-    (``AgentPrincipal``) is refused. Note the principal
-    branch runs BEFORE ``_require_app_editor``, which indexes ``user["id"]``
-    and would crash on the frozen dataclass.
+    ``append=True`` (ONLY the ``POST .../rows`` append route) additionally
+    accepts two restricted principals. A ``DataAppViewerPrincipal`` (a
+    viewer-mode app writing with the viewer data token,
+    `app/auth/data_app_viewer.py`) pinned to THIS exact app: both ``slug`` and
+    ``app_id`` must match, so a token minted for app A can never write to app
+    B's tables even if the slug was reused. An ``AgentPrincipal`` the app
+    names on its agent list, under the ``agent_data_app_access`` switch, when
+    both the agent's owner and the person driving the run can edit the app
+    (``views_service.agent_may_append_tables``). Declarations and stats are
+    owner/Admin/collaborator reads (docs/RBAC.md) and schema management is an
+    app-level action the app performs with its own service token, so
+    list/show/declare/delete refuse every principal. The principal branches
+    run BEFORE ``_require_app_editor``, which indexes ``user["id"]`` and would
+    crash on the frozen dataclass.
     """
+    if isinstance(user, AgentPrincipal):
+        if not (append and views_service.agent_may_append_tables(row, user)):
+            raise HTTPException(status_code=403, detail="forbidden")
+        return "agent", f"agent:{user.agent_id}", user.owner_user_id
+
     if isinstance(user, PRINCIPAL_TYPES):
-        if not allow_viewer:
+        if not append:
             raise HTTPException(status_code=403, detail="forbidden")
         if not (getattr(user, "slug", None) == slug and getattr(user, "app_id", None) == row["id"]):
             raise HTTPException(status_code=403, detail="forbidden")
@@ -174,7 +182,7 @@ def _rows_error_status(code: str) -> int:
 async def list_data_app_tables(slug: str, request: Request, user: Any = Depends(get_current_user)):
     _feature_gate()
     row = _get_row_or_404(slug, user=user, allow_trashed=True)
-    _authorize(request, user, row, slug, allow_viewer=False)
+    _authorize(request, user, row, slug, append=False)
     tables_out = await run_in_threadpool(tables_service.list_tables, row["id"])
     return {"tables": tables_out}
 
@@ -183,7 +191,7 @@ async def list_data_app_tables(slug: str, request: Request, user: Any = Depends(
 async def get_data_app_table(slug: str, table: str, request: Request, user: Any = Depends(get_current_user)):
     _feature_gate()
     row = _get_row_or_404(slug, user=user, allow_trashed=True)
-    _authorize(request, user, row, slug, allow_viewer=False)
+    _authorize(request, user, row, slug, append=False)
     decl = await run_in_threadpool(tables_service.get_table, row["id"], table)
     if decl is None:
         raise HTTPException(status_code=404, detail="table_not_declared")
@@ -200,7 +208,7 @@ async def declare_data_app_table(
 ):
     _feature_gate()
     row = _get_row_or_404(slug, user=user)
-    _via, _submitted_by, actor_id = _authorize(request, user, row, slug, allow_viewer=False)
+    _via, _submitted_by, actor_id = _authorize(request, user, row, slug, append=False)
     limits = tables_service.TableLimits.from_config(_effective_config())
     declaration = {
         "columns": payload.columns,
@@ -245,7 +253,7 @@ async def append_data_app_table_rows(
 ):
     _feature_gate()
     row = _get_row_or_404(slug, user=user)
-    via, submitted_by, actor_id = _authorize(request, user, row, slug, allow_viewer=True)
+    via, submitted_by, actor_id = await run_in_threadpool(_authorize, request, user, row, slug, append=True)
 
     limits = tables_service.TableLimits.from_config(_effective_config())
 
@@ -268,7 +276,7 @@ async def append_data_app_table_rows(
         claims = verify_viewer_assertion(row, payload.viewer_assertion)
         if claims is None:
             raise HTTPException(status_code=422, detail="invalid_viewer_assertion")
-        if via != "viewer_token":
+        if via not in ("viewer_token", "agent"):
             submitted_by = claims.get("email")
 
     try:
@@ -282,6 +290,7 @@ async def append_data_app_table_rows(
             via=via,
             limits=limits,
             idempotency_key=payload.idempotency_key,
+            agent_id=user.agent_id if isinstance(user, AgentPrincipal) else None,
         )
     except tables_service.TableNotDeclared as exc:
         raise HTTPException(status_code=404, detail="table_not_declared") from exc

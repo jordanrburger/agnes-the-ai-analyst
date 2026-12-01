@@ -434,6 +434,14 @@ the `/agents` builder as clients, and run one-shot with
   set none of them. Every read and call is audited with the agent, the person, the identity it
   ran as and the surface (`web`, `cli`, `mcp`, or `cron` for a scheduled run; `data_app.agent_view_read`, `data_app.agent_action_call`), never
   with rows, parameters or answers.
+  An agent may also append rows to the app's own tables (`POST
+  /api/data-apps/{slug}/tables/{table}/rows`, `agnes app tables append`, MCP
+  `data_app_table_append`) when agent access is on for the app, the agent is named on its
+  list (no list does not count), and both the agent's owner and the person driving the run can
+  edit the app (`views_service.agent_may_append_tables`). Declaring, listing and deleting
+  tables stay refused to every agent. Each row's `_submitted_by` is `agent:<agent_id>`, and
+  the `data_app.table_rows_append` audit row is written under the agent's owner with
+  `agent_id` and `via: agent`.
 - **The broker enforces model and budget.** The secret broker holds each agent to its
   pinned model and to `token_budget_monthly` before forwarding to the LLM, refusing an
   exhausted budget with `429 budget_exhausted` (`app/api/broker_agent_policy.py::check_budget`).
