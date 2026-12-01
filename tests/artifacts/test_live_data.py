@@ -3017,3 +3017,49 @@ def test_a_row_check_that_cannot_start_lets_the_publish_through(svc, repos, live
     [warning] = written["warnings"]
     assert (warning["code"], warning["query"]) == ("row_check_unavailable", "revenue")
     assert runner.calls == []
+
+
+def test_a_row_check_still_queued_at_its_deadline_never_starts(monkeypatch):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    from src.artifacts import publish_row_check
+    from src.artifacts.queries import parse_manifest
+
+    pool = ThreadPoolExecutor(max_workers=1)
+    monkeypatch.setattr(publish_row_check, "_EXECUTOR", pool)
+    release = threading.Event()
+    pool.submit(release.wait, 10)
+    built: list[bool] = []
+
+    try:
+        out = publish_row_check.check(
+            lambda: built.append(True),
+            {"publish_row_check_s": 1},
+            data_mode="shared",
+            identity_user_id="svc",
+            candidate=parse_manifest(QUERIES),
+            head=None,
+        )
+    finally:
+        release.set()
+        pool.shutdown(wait=True)
+
+    assert {w["query"] for w in out} == {"revenue", "regions"}
+    assert all("deadline" in w["reason"] for w in out)
+    assert built == []
+
+
+def test_a_row_check_that_gets_no_thread_lets_the_publish_through(svc, repos, runner, monkeypatch):
+    pub = _artifact(svc, repos, mode="shared")
+
+    def no_thread(*args, **kwargs):
+        raise RuntimeError("can't start new thread")
+
+    monkeypatch.setattr("src.artifacts.publish_row_check._EXECUTOR", SimpleNamespace(submit=no_thread))
+    written = _publish(svc, pub, [{"name": "revenue", "sql": "SELECT 3 AS n FROM orders"}])
+
+    assert repos["pub"].get(pub["id"])["head_version"] == written["number"]
+    [warning] = written["warnings"]
+    assert (warning["code"], warning["query"]) == ("row_check_unavailable", "revenue")
+    assert runner.calls == []

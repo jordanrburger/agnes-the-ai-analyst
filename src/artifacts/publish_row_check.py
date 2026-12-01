@@ -7,7 +7,7 @@ import logging
 import math
 import threading
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeout
 from time import monotonic
 from typing import Any
@@ -74,12 +74,15 @@ def check(
     budget = deadline_s(limits)
     ends = monotonic() + budget
     progress = _Progress()
-    future = _EXECUTOR.submit(
-        contextvars.copy_context().run, _run_all, live, identity_user_id, queries, budget, ends, progress
-    )
+    future: Future | None = None
     try:
+        future = _EXECUTOR.submit(
+            contextvars.copy_context().run, _run_all, live, identity_user_id, queries, budget, ends, progress
+        )
         return future.result(timeout=budget)
     except FutureTimeout:
+        if future is not None:
+            future.cancel()
         return _unsettled(progress, queries, _late(budget))
     except row_cap.PartialResult as exc:
         if exc.code == row_cap.CODE:
@@ -128,6 +131,8 @@ def _run_all(
     ends: float,
     progress: _Progress,
 ) -> list[dict[str, Any]]:
+    if monotonic() >= ends:
+        return progress.snapshot()
     live = live_of()
     try:
         identity = live.row_check_identity(identity_user_id)
