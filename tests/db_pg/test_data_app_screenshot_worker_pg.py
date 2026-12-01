@@ -1005,3 +1005,34 @@ def test_app_screenshots_are_stored_in_the_artifacts_object_store(monkeypatch):
 
     monkeypatch.setattr("src.artifacts.store.artifacts_object_store", broken)
     assert app_screenshots._store_blocked() == "object_store_invalid"
+
+
+def test_a_broken_or_silent_artifacts_store_never_opens_the_app_and_old_pictures_stay_readable(monkeypatch):
+    from app.render import app_screenshots
+    from src.data_apps import files_store
+    from tests.artifacts.fakes import FakeObjectStore
+
+    def unbuildable():
+        raise ValueError("Invalid endpoint: not-a-url")
+
+    monkeypatch.setattr("src.artifacts.store.artifacts_object_store", unbuildable)
+    assert app_screenshots._store_blocked() == "object_store_invalid"
+
+    class Silent(FakeObjectStore):
+        def list_keys(self, prefix):
+            raise PermissionError("no credentials")
+
+    monkeypatch.setattr("src.artifacts.store.artifacts_object_store", lambda: Silent())
+    assert app_screenshots._store_blocked() is None
+    assert app_screenshots._store_blocked(probe=True) == "object_store_unreachable"
+
+    current, legacy = FakeObjectStore(), FakeObjectStore()
+    old_key = app_screenshots.screenshot_key("app1", "d1", "lease")
+    legacy.put_bytes(old_key, b"old", "")
+    current.put_bytes(app_screenshots.screenshot_key("app1", "d2", "lease"), b"new", "")
+    monkeypatch.setattr("src.artifacts.store.artifacts_object_store", lambda: current)
+    monkeypatch.setattr(files_store, "files_object_store", lambda: legacy)
+
+    assert app_screenshots.read_picture(old_key) == b"old"
+    assert app_screenshots.purge_app("app1") == 2
+    assert not current.objects and not legacy.objects
