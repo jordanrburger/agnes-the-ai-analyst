@@ -3227,6 +3227,22 @@ class ArtifactsPgRepository:
         ).scalar()
         return int(n) if n is not None else None
 
+    def reattribute_author(self, conn: Connection, merged_id: str, survivor_id: str) -> int:
+        params = {
+            "merged": merged_id,
+            "survivor": survivor_id,
+            "merged_reviewer": f"admin:{merged_id}",
+            "survivor_reviewer": f"admin:{survivor_id}",
+        }
+        statements = (
+            "UPDATE artifact_versions SET author_user_id = :survivor WHERE author_user_id = :merged",
+            "UPDATE artifact_page_versions SET author_user_id = :survivor WHERE author_user_id = :merged",
+            "UPDATE artifact_versions SET code_review_reviewer = :survivor_reviewer "
+            "WHERE code_review_reviewer = :merged_reviewer",
+            "UPDATE artifacts SET data_identity_user_id = :survivor WHERE data_identity_user_id = :merged",
+        )
+        return sum(int(conn.execute(sa.text(sql), params).rowcount or 0) for sql in statements)
+
     def reserve_version(
         self,
         conn: Connection,

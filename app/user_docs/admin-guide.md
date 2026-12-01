@@ -325,6 +325,178 @@ an import an admin loads from the HR system and refreshes by hand. It describes
 the organization and grants nothing. How to import it, check it and keep it
 current: [Admin guide: the directory](/documentation/admin-directory).
 
+### When a person's email changes
+
+A person's address can change (a rename, a move to another identity provider).
+These tools keep their chats, files, tokens and access with them. Both need
+the `account_email_change_and_merge` switch on in **Instance settings** and an
+instance on Postgres; until the switch is on, both answer `404 feature_disabled`.
+Run them from the CLI as an admin.
+
+1. **No account under the new address yet.** Before the person's first
+   sign-in under the new address, run
+   `agnes admin change-email <old address> <new address>`. Everything stored
+   under the old address follows, and the first sign-in attaches to the
+   original account. `--dry-run` shows what would move and changes nothing.
+   The new address must be a plain address (no spaces or control
+   characters, exactly one `@`, a domain with a dot); otherwise the rename
+   is refused with `invalid_email`. It is also refused with
+   `workdir_collision` when another account's address maps to the same chat
+   workspace folder, for example `a+b@example.com` and `a_b@example.com`.
+2. **An account under the new address already exists** (the person signed in
+   before you renamed them). Run
+   `agnes admin merge-accounts <duplicate> --into <original> --keep-email merged --dry-run`,
+   read the report, then run it again without `--dry-run`. `merged` is the
+   usual choice: the surviving account ends with the duplicate's address,
+   which is the new one. `survivor` keeps the original's address.
+
+If your identity provider creates a new user for the person instead of
+renaming them, run `change-email` with `--relink`. It also removes the
+account's linked sign-in identity, its group-sync links and its SharePoint
+membership snapshot, so the next sign-in links the new one.
+
+With single sign-on, an account follows the address its identity provider
+asserts at sign-in only when nothing is stored under that address yet. When
+chats, uploads, access lists, workflow people or connection owners already
+name it, the account keeps its email and the audit log records
+`sso.identity.email_drift` with `address_has_references`; run `change-email`
+with `--dry-run` to see what the account would take over, then run it
+without `--dry-run` if that is what you want.
+
+What to know before you run them:
+
+- **A merge cannot be undone.** The merged account stays deactivated and
+  cannot be reactivated.
+- **Running conversations stop.** A rename or a merge stops the person's
+  running conversations; the conversations themselves are kept.
+- **If moving the files fails.** The rename is saved first and the
+  person's folders move right after it. When the move fails, the account
+  already has the new address and the unfinished move is recorded: the
+  person's next sign-in finishes it, or run the same
+  `agnes admin change-email <user id> <new address>` again, which then only
+  moves the files and says so. Use the account id, because the old address
+  no longer finds the account.
+- **Computers.** The person's computers mount the renamed workspace folder
+  from their next start. A computer that is running keeps the folder it had
+  until it stops.
+- **Tokens after a merge.** Unless the duplicate was already deactivated
+  (see below), the duplicate's personal access tokens, the tokens of its
+  agents that moved to the original, and its connected MCP clients keep
+  working, as the original account. The duplicate's web
+  sessions end, and so do short-lived tokens tied to one of them, such as
+  the token of a chat that was running. Every chat, agent and channel
+  token issued before the merge to a session of either account
+  stops working, the original's own included; the next turn gets a new one. An agent that stayed with the
+  duplicate (the report counts it as kept, for example because the original
+  already has an agent with the same slug) stays with the deactivated
+  account, and its tokens stop working. An MCP access token issued before
+  the duplicate's sessions were last ended (a sign-out, a password change or
+  reset, or an admin revoking its sessions) is revoked by the merge, so the
+  merge does not bring it back; the report counts these in
+  `oauth_tokens_revoked`, and the client gets a new one by refreshing.
+  To stop one of these after the merge, revoke the credential itself, not
+  the original's sessions: a moved personal access token or agent token is
+  revoked on its own token row. A moved MCP client keeps working until its
+  grant is revoked, which only the client does when you disconnect it there:
+  revoking the original's sessions stops it on the REST API but not on the
+  streamable MCP transport, and its refresh token can get a new access token.
+- **A duplicate that was already deactivated.** A merge never brings back
+  what deactivating it ended:
+  - It revokes all of the duplicate's tokens (personal access and agent
+    tokens, MCP access and refresh tokens, unused setup tokens), counted in
+    `deactivated_credentials_revoked`.
+  - Its phone numbers are released, not carried over: the merge removes
+    each number from the deactivated account (`phone_numbers_released`), so
+    a call from it is not recognised as the original, and the person can
+    verify the number again on the original. Its phone PIN (locked) and
+    pending phone enrolments (expired) stay on the deactivated account.
+  - Its rights stay on the deactivated account, so the original gains none
+    of them, Admin included: its group memberships; shares of artifacts and
+    data apps; chat channel memberships and invitations; workflow approvals
+    and tasks assigned to it; workflow deputy roles; the issues it takes part in;
+    spending mandates it may spend under or funds; wallet allowances; metric
+    ownership; the owned groups it owns, which stay owned by the deactivated
+    account; and the places that name its address (other owners' agent
+    exchange allow-lists, person bindings in other owners' workflows, source
+    connections it owns by address), which keep its placeholder address
+    instead of the original's; bindings in its own workflows, which move to
+    the original paused, follow the original. Deactivating an account
+    already cancels its pending offers to hand an artifact to it or from it;
+    the merge cancels any that are still pending. Its own connections to outside
+    systems (data-source sign-ins, MCP source tokens and secrets, and its
+    computers with the site logins stored on them) stay too; the person
+    connects them again on the original. The report and the
+    dry run list all of these by type and id (`access_kept`); give the
+    original any of them deliberately. Rights kept outside {{ brand }}'s
+    database and keyed by the address follow the address by design: with
+    `--keep-email merged`, row-level policies that compare the caller's email
+    (`eq_caller_email`) and the identity provider's group sync apply to the
+    original. Where Admin or another group is synced from your identity
+    provider, the original's next sign-in can add synced memberships back: a
+    merge does not change group membership at the identity provider.
+  - Its agents move to the original but are paused (`agents_paused`); an
+    admin or the person resumes them. Its default agent cannot be paused, so
+    its schedules and inbound triggers are switched off
+    (`default_agent_disabled`). It moves to the original only when the
+    original has no default agent; usually the original has one, and it
+    stays on the deactivated account.
+  - Its workflows move paused (`workflows_paused`); the person resumes them
+    as their owner. Copies of agents that a workflow uses are not paused:
+    they run only through their workflow, which is paused.
+  - Hosted data apps have no pause, so their scheduled jobs run again as the
+    original. Stop the duplicate's apps (`agnes app stop <slug>`) before the
+    merge if they should not run.
+- **Groups the duplicate brings.** For a duplicate that is still active,
+  its group memberships move to the original. The dry run and the report
+  list the groups the original gains (`groups_brought`) and mark the
+  privileged ones (Admin, Super admin, and groups that grant transcript or
+  audit log access); check them before you merge. Owned groups the
+  duplicate owns pass to the original, which then manages their members;
+  the dry run and the report list them (`owned_groups_brought`).
+- **Links to outside identities move to the original, by design**, also
+  when the duplicate was deactivated. Its single sign-on identity and its
+  Telegram and Teams links move; when both accounts have one, the more
+  recently used one ends up on the original. Its Slack link moves unless the
+  original already has one. Its Google Chat match stays with the duplicate;
+  Google Chat looks the original up again before its next message. Check
+  `identity_swaps` and `user_fields` in the dry run before you merge.
+- **Reading the merge report.** Per column, the merge report counts the rows
+  moved and the rows that stayed on the duplicate: `kept` when the original
+  already has an equal row (in a merge the original's wins), `invalid`
+  (`kept_invalid`) when moving the row would break a check, foreign key or
+  not-null rule. Nothing is deleted, apart from the released phone numbers
+  of a duplicate that was already deactivated. The merge report's
+  `duration_ms` says how long each phase took (`database`, `files`); a merge
+  dry run reports the database phase too, so it times the merge before you
+  run it.
+- **Workflows.** A workflow that names the person (a bound person or a
+  consent) waits until its owner saves it again.
+- **Finishing a merge.** When the report says the files step ended
+  `partial` (a file could not be moved, or the outcome could not be
+  recorded: `merge_record: error:<type>`), repeat the merge with the user ids
+  the CLI prints, not the addresses: they changed in the merge. The repeat
+  prints the original merge's counts, labelled as such, and the files this
+  run moved. If the
+  original account was itself merged into a third one since, repeat it into
+  that account: the refusal (`account_merged`) names it.
+- **Row-level policies.** A policy that compares the caller's email
+  (`eq_caller_email`) sees the new address after a rename, so the person
+  sees rows that carry the new address and stops seeing rows that carry the
+  old one.
+- **Single sign-on follows by itself.** With the switch on, an account linked
+  to an identity provider takes the email that provider asserts at the next
+  sign-in. When another account already holds that address, the account keeps
+  its email and the audit log records why; merge the other account into it.
+  The identity provider is trusted: when a linked identity starts asserting
+  an address that no account holds yet (from an allowed domain), the account
+  takes it, and the person who really owns that address is later refused
+  with `sso_identity_conflict` at their first sign-in. If that happens,
+  correct the address at the identity provider and rename the account back
+  (`agnes admin change-email`); do not unlink its identity, or the owner's
+  next sign-in would attach to that account by email. Renaming back moves
+  everything stored under the contested address to the old one, including
+  anything created under it in the meantime.
+
 ## 6. Add metrics and definitions
 
 Analysts and the agent look up canonical metric definitions before they

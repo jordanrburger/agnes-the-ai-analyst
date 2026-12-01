@@ -3446,6 +3446,16 @@ _EXEMPT: dict[str, str] = {
         "`agnes admin relink-identity`, never MCP-exposed under the standing credential-provisioning "
         "exemption in CONTRIBUTING.md: it re-points which upstream identity the account authenticates as"
     ),
+    "/api/users/{user_id}/email": (
+        "admin change of an account's email — CLI-reachable via `agnes admin change-email`, never "
+        "MCP-exposed: it changes which address an account signs in as and moves the person's data to it, "
+        "so a prompt-injected session must not be able to call it"
+    ),
+    "/api/users/{user_id}/merge": (
+        "admin merge of a duplicate account into the original — CLI-reachable via `agnes admin "
+        "merge-accounts`, never MCP-exposed: it moves everything one account owns to another and "
+        "deactivates the first, so a prompt-injected session must not be able to call it"
+    ),
     "/api/admin/sso/identities/{user_id}": (
         "admin unlink of one external identity — CLI-reachable via `agnes "
         "admin sso unlink`, deliberately never MCP-exposed: unlinking "
