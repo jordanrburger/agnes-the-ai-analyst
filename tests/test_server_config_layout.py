@@ -492,18 +492,23 @@ def test_keboola_gpu_fills_the_endpoint_and_a_built_in_model_empties_it(seeded_a
 
     without_reranker = {**_PRESET, "reranker_url": "", "reranker_model": ""}
     old_reranker = {"url": "https://gpu.example.com/old/rerank", "model": "old/rerank"}
+    moved_reranker = {**_PRESET, "reranker_model": "example/rerank-2"}
     _write_overlay(
         {
             "features": {"keboola_gpu_search": True},
             "search": {
                 "keboola_gpu": without_reranker,
-                "embeddings": {"builtin_model": "bge-m3"},
+                "embeddings": {"builtin_model": "bge-m3", "dimensions": 384},
                 "reranker": old_reranker,
             },
         }
     )
     save({"search": {"embeddings": {"builtin_model": "keboola-gpu"}}})
     assert reranker_config() is None
+
+    save({"search": {"keboola_gpu": {**without_reranker, "dimensions": None}}})
+    save({"search": {"embeddings": {"builtin_model": "keboola-gpu"}}})
+    assert endpoint_embeddings_config().dimensions == 1024
 
     save({"search": {"keboola_gpu": _PRESET}})
     save({"search": {"embeddings": {"builtin_model": "keboola-gpu"}}})
@@ -522,6 +527,12 @@ def test_keboola_gpu_fills_the_endpoint_and_a_built_in_model_empties_it(seeded_a
         "qwen3",
     )
 
+    save({"search": {"keboola_gpu": moved_reranker}})
+    assert _settings(seeded_app)[_SEARCH_MODEL]["value"] != "keboola-gpu"
+    save({"search": {"embeddings": {"builtin_model": "bge-small"}}})
+    assert (endpoint_embeddings_config(), reranker_config()) == (None, None)
+
+    save({"search": {"embeddings": {"builtin_model": "keboola-gpu"}}})
     save({"search": {"reranker": {"model": "own/rerank"}}})
     save({"features": {"keboola_gpu_search": False}})
     row = _settings(seeded_app)[_SEARCH_MODEL]

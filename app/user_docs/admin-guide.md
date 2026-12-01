@@ -1097,17 +1097,18 @@ The one thing left for you is the access key. This page has no field for it. A
 super admin stores it from the command line:
 `agnes admin search-key set --value-stdin`, then checks the models with
 `agnes admin search-models check`. Until the key is stored, new text matches by
-words only. A key stored for another model service is replaced.
+words only. A key already stored for another model service is sent to this one
+until you replace it, so remove it before you choose **Keboola GPU**.
 
 To stop using the service, choose **BGE-small** or **BGE-M3** and save. That
-empties the model and re-ranker addresses. Switching the choice off on the server
-does not stop an instance that already chose it.
+empties the model and re-ranker settings that still hold what **Keboola GPU**
+filled in; an address you changed yourself stays. Switching the choice off on the
+server does not stop an instance that already chose it.
 
-If the service's address or model changes on the server, the page shows a
-built-in model as selected while {{ brand }} still calls the old address, and choosing
-a built-in model then empties nothing. Choose **Keboola GPU** again to fill in
-the new details. To stop instead, empty **Embedding model address**, **Embedding
-model**, **Re-ranking model address** and **Re-ranking model** yourself.
+If the service's setup changes on the server, the page no longer shows
+**Keboola GPU** as selected, while {{ brand }} still calls what it filled in.
+Choose **Keboola GPU** again to take the new details, or choose a built-in model
+to stop.
 
 ### Daily AI budget per person
 

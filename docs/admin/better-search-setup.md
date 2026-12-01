@@ -32,7 +32,7 @@ What a change costs, and how to leave each variant:
 |---|---|---|
 | Built-in `bge-m3` | Artifacts are embedded again while `better_search` is on. Collection chunks are embedded again when the vector length differs from the new model (`bge-m3` has 1024 numbers, `bge-small` 384) | `search.embeddings.builtin_model: bge-small`; artifact search alone: `better_search` off |
 | Built-in `bge-small` | The same rule | `better_search` off for artifact search; there is no lighter built-in model |
-| Keboola GPU | The same rule, plus the time the service needs for the whole backlog | Choose `bge-small` or `bge-m3` as the search model (that empties the addresses while they still match the preset; see [Keboola GPU](#keboola-gpu)), then `agnes admin search-key clear`, then remove the hosts from the allowlist |
+| Keboola GPU | The same rule, plus the time the service needs for the whole backlog | Choose `bge-small` or `bge-m3` as the search model (that empties the addresses the choice filled in; see [Keboola GPU](#keboola-gpu)), then `agnes admin search-key clear`, then remove the hosts from the allowlist |
 | Our GPU, through the model gateway | The same rule, plus the time the server needs for the whole backlog | Empty `search.embeddings.url` and `.model`, and `search.reranker.url` and `.model` when a re-ranker is set (it keeps receiving queries and passages otherwise), then `agnes admin search-key clear`, then remove the hosts from the allowlist |
 | The customer's own server | The same rule | The same steps |
 | A vendor API | Artifacts are embedded again with the vendor model while `better_search` is on, so their text goes to the vendor. Collection chunks go there only when their vector has another length than the model's; a vector of the same length stays | The same steps |
@@ -82,17 +82,19 @@ default, and a preset without a re-ranker empties the re-ranker. The built-in
 model and `model_revision` stay as they were. Then store the key (step 3) and
 check (step 4).
 
-Choosing `bge-small` or `bge-m3` afterwards empties the copied values; a
-re-ranker you changed yourself stays. Turning the switch off only stops new
-choices: an instance that already chose the service keeps calling it until a
-built-in model is chosen.
+The save also records what it copied in `search.keboola_gpu_applied`; do not
+edit it. Choosing `bge-small` or `bge-m3` afterwards empties the settings that
+still hold those values; one you changed yourself stays. Turning the switch off
+only stops new choices: an instance that already chose the service keeps calling
+it until a built-in model is chosen.
 
-The instance counts as using the preset only while `search.embeddings.url` and
-`.model` equal the preset's. After the preset's address or model changes, the
-instance keeps calling the old ones, the settings page shows a built-in model as
-selected and choosing one empties nothing. Choose `keboola-gpu` again to copy the
-new values, or empty `search.embeddings.url`, `.model`, `search.reranker.url`
-and `.model` to stop.
+The settings page shows Keboola GPU as selected only while the copied values equal
+the preset. After the preset changes, the instance keeps calling what was copied
+and the page shows a built-in model as selected. Choose `keboola-gpu` again to
+copy the new values, or choose a built-in model to stop.
+
+`agnes admin config apply --dry-run` compares your file with the stored settings,
+so it does not list the values the server fills in or empties for this choice.
 
 ## What an endpoint needs
 

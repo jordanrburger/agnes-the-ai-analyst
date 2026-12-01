@@ -6795,6 +6795,14 @@ FIELDS: dict[str, _Field] = {
         "help": "Off: an instance that sets no built-in search model keeps BGE-small and embeds no stored text again. On: it moves to BGE-M3 and embeds its stored texts again in the background. Off by default.",
         "control": "toggle",
     },
+    "search.keboola_gpu_applied": {
+        "label": "Keboola GPU copied values",
+        "area": "integrations",
+        "group": "Artifact search",
+        "tier": "advanced",
+        "help": "What choosing Keboola GPU copied into the model settings. The server writes it.",
+        "hidden": "internal",
+    },
     "features.keboola_gpu_search": {
         "label": "Keboola GPU search model",
         "area": "integrations",

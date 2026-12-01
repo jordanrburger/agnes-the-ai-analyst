@@ -4,6 +4,7 @@ from typing import Any
 
 CHOICE = "keboola-gpu"
 KEY = "keboola_gpu"
+APPLIED = "keboola_gpu_applied"
 SWITCH = "keboola_gpu_search"
 NOT_SWITCHED_ON = "Not switched on for this instance. Ask whoever runs your server."
 NOT_SET_UP = "Not set up on this instance. Ask whoever runs your server."
@@ -23,6 +24,7 @@ _PRESET_NAMES = {
     },
 }
 _ADDRESS = ("url", "model")
+_DEFAULTS = {"dimensions": 1024, "prompt_template": "none"}
 
 
 def _node(parent: Any, key: str) -> dict[str, Any]:
@@ -44,9 +46,27 @@ def _values(part: str, source: dict[str, Any]) -> dict[str, Any]:
     return {field: source.get(field) or ("" if field in _ADDRESS else None) for field in _PRESET_NAMES[part]}
 
 
-def in_use(search: Any, part: str = "embeddings") -> bool:
-    address = _address(_preset(search, part))
-    return all(address) and _address(_node(search, part)) == address
+def in_use(search: Any) -> bool:
+    applied = _node(search, APPLIED)
+    chosen = selection(search)
+    return (
+        all(_address(chosen["embeddings"]))
+        and _address(_node(search, "embeddings")) == _address(chosen["embeddings"])
+        and all(
+            _node(applied, part).get(field) == value
+            for part, values in chosen.items()
+            for field, value in values.items()
+        )
+    )
+
+
+def still_applied(search: Any) -> list[str]:
+    applied = _node(search, APPLIED)
+    return [
+        part
+        for part in _PRESET_NAMES
+        if all(_address(_node(applied, part))) and _address(_node(search, part)) == _address(_node(applied, part))
+    ]
 
 
 def unavailable_reason(search: Any) -> str | None:
@@ -61,11 +81,22 @@ def unavailable_reason(search: Any) -> str | None:
 
 
 def selection(search: Any) -> dict[str, dict[str, Any]]:
-    presets = {part: _preset(search, part) for part in _PRESET_NAMES}
-    return {part: _values(part, preset if all(_address(preset)) else {}) for part, preset in presets.items()}
+    filled = {}
+    for part in _PRESET_NAMES:
+        preset = _preset(search, part)
+        set_values = {field: value for field, value in preset.items() if value}
+        filled[part] = _values(part, {**_DEFAULTS, **set_values} if all(_address(preset)) else {})
+    return filled
 
 
-def removal(search: Any) -> dict[str, dict[str, Any]]:
-    if not in_use(search):
+def removal(search: Any) -> dict[str, Any]:
+    applied = _node(search, APPLIED)
+    if not applied:
         return {}
-    return {part: _values(part, {}) for part in _PRESET_NAMES if part == "embeddings" or in_use(search, part)}
+    patch: dict[str, Any] = {APPLIED: None}
+    for part in still_applied(search):
+        active, record = _node(search, part), _node(applied, part)
+        patch[part] = {
+            field: value for field, value in _values(part, {}).items() if active.get(field) == record.get(field)
+        }
+    return patch

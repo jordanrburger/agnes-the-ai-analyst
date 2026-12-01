@@ -2295,14 +2295,13 @@ def _validate_graph_section(sections: dict[str, dict[str, Any]]) -> None:
         raise HTTPException(status_code=422, detail=str(exc)) from None
 
 
-def _apply_search_model_choice(sections: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
+def _apply_search_model_choice(sections: dict[str, dict[str, Any]], current: Any) -> dict[str, dict[str, Any]]:
     patch = sections.get("search")
     embeddings = patch.get("embeddings") if isinstance(patch, dict) else None
     if not isinstance(embeddings, dict) or "builtin_model" not in embeddings:
         return sections
     from src.artifacts import search_preset
 
-    current = _load_current_instance_yaml().get("search")
     sections = copy.deepcopy(sections)
     search = sections["search"]
     chosen = str(search["embeddings"]["builtin_model"]).strip().lower() == search_preset.CHOICE
@@ -2311,10 +2310,15 @@ def _apply_search_model_choice(sections: dict[str, dict[str, Any]]) -> dict[str,
         if reason:
             raise HTTPException(status_code=422, detail={"error": "search_model_unavailable", "message": reason})
         del search["embeddings"]["builtin_model"]
-    filled = search_preset.selection(current) if chosen else search_preset.removal(current)
+    filled: dict[str, Any] = search_preset.selection(current) if chosen else search_preset.removal(current)
+    if chosen:
+        filled[search_preset.APPLIED] = copy.deepcopy(filled)
     for part, values in filled.items():
         sent = search.get(part) if isinstance(search.get(part), dict) else {}
-        search[part] = {**sent, **values} if chosen else {**values, **sent}
+        if values is None:
+            search[part] = None
+        else:
+            search[part] = {**sent, **values} if chosen else {**values, **sent}
     return sections
 
 
@@ -8085,6 +8089,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "hint": "How long a search waits for each model, in milliseconds. Unset: the defaults.",
                 },
             },
+        },
+        "keboola_gpu_applied": {
+            "kind": "map",
+            "key_kind": "string",
+            "value_kind": "object",
+            "default": {},
+            "hint": (
+                "Written when keboola-gpu is chosen: the values it copied. Choosing a built-in model empties the "
+                "settings that still hold them. Do not edit."
+            ),
         },
         "reranker": {
             "kind": "object",
@@ -16722,7 +16736,9 @@ def update_server_config(
     _validate_chat_gateway_block(_chat_llm_block(request.sections).get("gateway"), allow_removals=True)
 
     sections, unknown_removals = _split_config_patch(request.sections)
-    sections = _apply_search_model_choice(sections)
+    requested = copy.deepcopy(sections)
+    sections = _apply_search_model_choice(sections, _load_current_instance_yaml().get("search"))
+    expanded = copy.deepcopy(sections)
     _validate_server_section(sections)
 
     # SSRF protection — same gate the /configure wizard applies to
@@ -16838,6 +16854,14 @@ def update_server_config(
         projects_before = resolved_bigquery_projects()
         before = _load_current_instance_yaml()
         overlay_before = _read_overlay_leniently(config_path)
+        if _apply_search_model_choice(requested, before.get("search")) != expanded:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "error": "search_settings_changed",
+                    "message": "The search model settings changed while this save was running. Save again.",
+                },
+            )
 
         _validate_logo_mark_in_patch(before, request.sections)
         _validate_instance_slug_in_patch(before, request.sections)
