@@ -5,5 +5,6 @@
   prints the whole refusal as a JSON object instead of a plain-text line.
 - **`agnes artifact update ID --base-version N --queries FILE` works on its
   own.** Changing only the queries or report actions no longer needs the page:
-  the CLI sends the page of version N again, and the latest-version check
-  still applies. A version published from parts still needs `--parts`.
+  the CLI sends the page of version N again with its title, summary and
+  keywords (unless you pass new ones), and the latest-version check still
+  applies. A version published from parts still needs `--parts`.

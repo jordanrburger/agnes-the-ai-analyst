@@ -317,7 +317,38 @@ def test_update_always_sends_require_head_and_no_require_head_sends_false(runner
     assert api.calls[-1][2]["json"]["require_head"] is False
 
 
-def test_update_refusal_lists_each_finding_and_json_keeps_the_detail(runner, api, tmp_path):
+class _Server:
+    def __init__(self) -> None:
+        self.routes: dict[tuple[str, str], object] = {}
+        self.posted: list[dict] = []
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        if request.method == "POST":
+            self.posted.append(json.loads(request.content))
+        handler = self.routes.get((request.method, request.url.path))
+        if handler is None:
+            return httpx.Response(404, json={"detail": {"error": "not_found", "message": "no such route"}})
+        return handler(request) if callable(handler) else handler
+
+
+@pytest.fixture
+def server(monkeypatch, tmp_path) -> _Server:
+    fake = _Server()
+    real_client = httpx.Client
+
+    class _Client(real_client):
+        def __init__(self, *args, **kwargs) -> None:
+            kwargs["transport"] = httpx.MockTransport(fake)
+            super().__init__(*args, **kwargs)
+
+    monkeypatch.setattr(httpx, "Client", _Client)
+    monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path / "config"))
+    monkeypatch.setenv("AGNES_SERVER", "http://agnes.test")
+    monkeypatch.setenv("AGNES_NO_UPDATE_CHECK", "1")
+    return fake
+
+
+def test_update_refusal_lists_each_finding_and_json_keeps_the_detail(runner, server, tmp_path):
     html = tmp_path / "r.html"
     html.write_text("<h1>hi</h1>")
     detail = {
@@ -328,7 +359,7 @@ def test_update_refusal_lists_each_finding_and_json_keeps_the_detail(runner, api
             {"index": 1, "error": "names a remote table"},
         ],
     }
-    api.route("POST", "/api/artifacts/p1/versions", httpx.Response(422, json={"detail": detail}))
+    server.routes[("POST", "/api/artifacts/p1/versions")] = httpx.Response(422, json={"detail": detail})
     base = ["artifact", "update", "p1", "--html", str(html), "--base-version", "1"]
     result = runner.invoke(app, base)
     assert result.exit_code == 1
@@ -337,17 +368,31 @@ def test_update_refusal_lists_each_finding_and_json_keeps_the_detail(runner, api
     result = runner.invoke(app, [*base, "--json"])
     assert result.exit_code == 1
     assert json.loads(result.stdout) == {**detail, "status": 422}
+    unavailable = {"error": "requires_postgres_backend", "feature": "artifacts", "detail": "Needs Postgres"}
+    server.routes[("POST", "/api/artifacts/p1/versions")] = httpx.Response(501, json=unavailable)
+    result = runner.invoke(app, [*base, "--json"])
+    assert result.exit_code == 1
+    assert json.loads(result.stdout) == {
+        "error": "requires_postgres_backend",
+        "feature": "artifacts",
+        "message": "Needs Postgres",
+        "status": 501,
+    }
 
 
-def test_update_with_only_queries_resends_the_base_page(runner, api, tmp_path):
+def test_update_with_only_queries_resends_the_whole_base_page_and_keeps_its_fields(runner, server, tmp_path):
     queries = tmp_path / "queries.json"
     queries.write_text(json.dumps({"queries": [{"name": "q", "sql": "SELECT 1"}]}))
-    pages = {"source": ("source_markdown", "# Notes"), "html": ("source_html", "<h1>Notes</h1>")}
+    page = "<h1>Draft</h1>" + "x" * 5_000_000
+    pages = {"source": ("source_markdown", "# Draft"), "html": ("source_html", page)}
 
-    def content(**kwargs):
-        params = kwargs["params"]
-        assert params["version"] == 4
+    def content(request: httpx.Request) -> httpx.Response:
+        params = request.url.params
+        assert params["version"] == "4"
         kind, text = pages[params["representation"]]
+        offset, limit = int(params["offset"]), int(params["limit"])
+        chunk = text[offset : offset + limit]
+        truncated = offset + limit < len(text)
         return httpx.Response(
             200,
             json={
@@ -355,22 +400,36 @@ def test_update_with_only_queries_resends_the_base_page(runner, api, tmp_path):
                 "representation": kind,
                 "sha256": _sha(text),
                 "total_chars": len(text),
-                "offset": 0,
-                "truncated": False,
-                "content": text,
+                "offset": offset,
+                "truncated": truncated,
+                "next_offset": offset + len(chunk) if truncated else None,
+                "content": chunk,
             },
         )
 
-    api.route("GET", "/api/artifacts/p1/versions/4", httpx.Response(200, json={"number": 4, "source_type": "html"}))
-    api.route("GET", "/api/artifacts/p1/content", content)
-    api.route("POST", "/api/artifacts/p1/versions", httpx.Response(201, json={"number": 5, "state": "live"}))
+    version = {
+        "number": 4,
+        "source_type": "html",
+        "title": "Approved plan",
+        "summary": "The plan as approved.",
+        "keywords": ["plan"],
+    }
+    server.routes[("GET", "/api/artifacts/p1/versions/4")] = httpx.Response(200, json=version)
+    server.routes[("GET", "/api/artifacts/p1")] = httpx.Response(200, json={"id": "p1", "title": "Approved plan"})
+    server.routes[("GET", "/api/artifacts/p1/content")] = content
+    server.routes[("POST", "/api/artifacts/p1/versions")] = httpx.Response(201, json={"number": 5, "state": "live"})
     result = runner.invoke(app, ["artifact", "update", "p1", "--base-version", "4", "--queries", str(queries)])
     assert result.exit_code == 0, result.output
-    posted = api.calls[-1][2]["json"]
-    assert posted["html"] == "<h1>Notes</h1>"
-    assert posted["markdown_source"] == "# Notes"
+    posted = server.posted[-1]
+    assert posted["html"] == page
+    assert posted["markdown_source"] == "# Draft"
     assert posted["base_version"] == 4 and posted["require_head"] is True
     assert posted["queries"]["queries"][0]["name"] == "q"
+    assert (posted["title"], posted["summary"], posted["keywords"]) == (
+        "Approved plan",
+        "The plan as approved.",
+        ["plan"],
+    )
 
 
 def test_data_shows_manifest(runner, api):
