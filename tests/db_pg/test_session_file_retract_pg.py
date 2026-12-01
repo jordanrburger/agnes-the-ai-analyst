@@ -32,13 +32,13 @@ def _merged_session(pg_factories, tmp_path):
     return sid, path, telemetry
 
 
-def _file_text(sid: str, telemetry: dict | None = None) -> str:
+def _file_text(sid: str, telemetry: dict) -> str:
     from src.repositories import client_sessions_repo
 
     return next(
         e["content"]
         for e in client_sessions_repo().events(sid)
-        if e["source"] == "file" and e["content"] and not (telemetry or {}).get(e["event_key"], {}).get("content")
+        if e["source"] == "file" and e["content"] and not telemetry.get(e["event_key"], {}).get("content")
     )
 
 

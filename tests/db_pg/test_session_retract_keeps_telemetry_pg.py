@@ -10,26 +10,16 @@ from pathlib import Path
 import pytest
 import sqlalchemy as sa
 
+from tests.db_pg.test_session_file_merge_pg import PERSON, pg_factories  # noqa: F401
+
 pytestmark = pytest.mark.integration
 
-PERSON = {"id": "u-anna", "email": "anna@example.com", "kind": "human"}
 T0 = datetime(2026, 11, 2, 9, 0, tzinfo=UTC)
 TOKENS = "coalesce(input_tokens,0)+coalesce(output_tokens,0)+coalesce(cache_read_tokens,0)"
 
 
 @pytest.fixture
-def env(pg_engine_with_schema, tmp_path, monkeypatch):
-    monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    monkeypatch.setenv("SESSION_DATA_DIR", str(tmp_path / "user_sessions"))
-    monkeypatch.delenv("AGNES_DB_URL", raising=False)
-    monkeypatch.setenv("DATABASE_URL", pg_engine_with_schema.url.render_as_string(hide_password=False))
-    from src import db_pg
-
-    db_pg.dispose()
-    db_pg.get_engine()
-    from src.repositories import users_repo
-
-    users_repo().create("u-anna", "anna@example.com", "Anna")
+def env(pg_factories, tmp_path, monkeypatch):  # noqa: F811
     import app.switches
 
     real = app.switches.switch_value
@@ -39,8 +29,7 @@ def env(pg_engine_with_schema, tmp_path, monkeypatch):
         "session_projection_reattribution",
     }
     monkeypatch.setattr(app.switches, "switch_value", lambda name: True if name in on else real(name))
-    yield pg_engine_with_schema, tmp_path
-    db_pg.dispose()
+    return pg_factories, tmp_path
 
 
 def _body(records: list[dict]) -> bytes:
@@ -197,16 +186,17 @@ class Run:
         self.path().write_text("\n".join(json.dumps(line) for line in (lines or self.s.lines)))
         assert process_single_session(PERSON["id"], f"{self.s.csid}.jsonl")
 
-    def retract(self) -> None:
+    def retract(self, *, private: bool = False) -> None:
+        from src.repositories import client_sessions_repo
         from src.session_purge import purge_session_files
 
+        assert self.counted() == self.s.truth
+        if private:
+            assert client_sessions_repo().mark_private(self.s.csid, PERSON["id"]) is not None
         report = purge_session_files([f"{PERSON['id']}/{self.s.csid}.jsonl"])
         assert not report.failed, report.failed
-
-    def mark_private(self) -> None:
-        from src.repositories import client_sessions_repo
-
-        assert client_sessions_repo().mark_private(self.s.csid, PERSON["id"]) is not None
+        assert self.counted() == self.s.truth
+        assert (self.stored("telemetry"), self.stored("file")) == (self.s.truth, 0)
 
     def _sum(self, sql: str, **params) -> int:
         with self.engine.connect() as conn:
@@ -233,12 +223,7 @@ def test_retracting_a_merged_transcript_keeps_every_telemetry_token(env, request
     run.grow(30)
     assert run.counted() == run.s.truth
     run.upload()
-    assert run.counted() == run.s.truth
-    if private:
-        run.mark_private()
-    run.retract()
-    assert run.counted() == run.s.truth
-    assert (run.stored("telemetry"), run.stored("file")) == (run.s.truth, 0)
+    run.retract(private=private)
 
 
 def test_retracting_a_transcript_reuploaded_after_a_resume_keeps_every_telemetry_token(env):
@@ -247,10 +232,7 @@ def test_retracting_a_transcript_reuploaded_after_a_resume_keeps_every_telemetry
     run.upload()
     run.grow(10, gap=timedelta(days=5))
     run.upload()
-    assert run.counted() == run.s.truth
     run.retract()
-    assert run.counted() == run.s.truth
-    assert (run.stored("telemetry"), run.stored("file")) == (run.s.truth, 0)
 
 
 def test_a_stale_upload_keeps_the_newer_hashed_telemetry_usage(env):
@@ -259,10 +241,7 @@ def test_a_stale_upload_keeps_the_newer_hashed_telemetry_usage(env):
     stale = list(run.s.lines)
     run.grow(10, gap=timedelta(days=5))
     run.upload(stale)
-    assert run.counted() == run.s.truth
     run.retract()
-    assert run.counted() == run.s.truth
-    assert (run.stored("telemetry"), run.stored("file")) == (run.s.truth, 0)
 
 
 @pytest.mark.parametrize("grouped", [False, True], ids=["direct", "inbox"])
@@ -272,7 +251,4 @@ def test_telemetry_delivered_after_the_upload_survives_its_retraction(env, group
     run.s.turn()
     run.upload()
     run.deliver(grouped=grouped)
-    assert run.counted() == run.s.truth
     run.retract()
-    assert run.counted() == run.s.truth
-    assert (run.stored("telemetry"), run.stored("file")) == (run.s.truth, 0)

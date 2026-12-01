@@ -470,6 +470,12 @@ _ROW_TYPES = {
     "content": "text",
 }
 _EVENT_RECORD = ", ".join(f"{c} {_ROW_TYPES[c]}" for c in _ROW_COLUMNS)
+_SCRUB_EVENT = _with_attrs(
+    sa.text(
+        "update client_session_events set content = :content, attrs = :attrs, telemetry_row = :telemetry_row "
+        "where part = :part and session_id = :session_id and event_key = :event_key"
+    )
+).bindparams(sa.bindparam("telemetry_row", type_=JSONB))
 _RESTORE_TELEMETRY_ROWS = sa.text(
     f"insert into client_session_events ({', '.join(_ROW_COLUMNS)}) "
     f"select {', '.join(_ROW_COLUMNS)} "
@@ -484,29 +490,33 @@ _REPLACE_EVENTS = sa.text(
     + ", telemetry_row = to_jsonb(e) - 'telemetry_row'"
     + f" {_MERGE_ROWS}where {_MERGE_KEY} and e.source = 'telemetry' returning e.event_key"
 )
+_KEPT_TELEMETRY = "to_jsonb(v) || jsonb_strip_nulls(coalesce(e.telemetry_row, '{}'))"
+_KEEPS_TELEMETRY = f"e.source = 'file' and {_KEPT_TELEMETRY} is distinct from e.telemetry_row"
 _KEEP_TELEMETRY_ROW = sa.text(
-    f"update client_session_events e set telemetry_row = to_jsonb(v) {_MERGE_ROWS}"
-    f"where {_MERGE_KEY} and e.source = 'file' and e.telemetry_row is null"
+    f"update client_session_events e set telemetry_row = {_KEPT_TELEMETRY} {_MERGE_ROWS}"
+    f"where {_MERGE_KEY} and {_KEEPS_TELEMETRY}"
 )
 _MAIN_HASHED_USAGE = sa.text(
     "select event_key, model, input_tokens, cache_read_tokens, cache_write_tokens, occurred_at "
-    "from client_session_events where part = :p and session_id = :sid and source = 'telemetry' "
+    "from client_session_events where part = :part and session_id = :session_id and source = 'telemetry' "
     "and kind = 'usage' and starts_with(event_key, 'u:h:') and (agent is null or agent = '')"
 )
 _KEYS_HOLDING_TELEMETRY = sa.text(
-    "select event_key from client_session_events where part = :p and session_id = :sid "
-    "and event_key = any(cast(:keys as text[])) and (source = 'telemetry' or telemetry_row is not null)"
+    _EXISTING_EVENT_KEYS.text + " and (source = 'telemetry' or telemetry_row is not null)"
 )
 _TAKE_TELEMETRY_ROWS = sa.text(
-    "delete from client_session_events where part = :p and session_id = :sid and source = 'telemetry' "
-    "and event_key = any(cast(:keys as text[])) "
+    "delete from client_session_events where part = :part and session_id = :session_id "
+    "and source = 'telemetry' and event_key = any(cast(:keys as text[])) "
     "returning event_key, to_jsonb(client_session_events) - 'telemetry_row' as telemetry_row"
 )
 _ATTACH_TELEMETRY_ROWS = sa.text(
     "update client_session_events e set telemetry_row = v.telemetry_row "
     "from jsonb_to_recordset(cast(:rows as jsonb)) as v(event_key text, telemetry_row jsonb) "
-    "where e.part = :p and e.session_id = :sid and e.event_key = v.event_key "
-    "and e.source = 'file' and e.telemetry_row is null"
+    f"where {_MERGE_KEY} and e.source = 'file' and e.telemetry_row is null"
+)
+_DELETE_FILE_ROWS = sa.text(
+    "delete from client_session_events where part = :p and session_id = :sid and source = 'file' "
+    "returning telemetry_row"
 )
 _FILL_EVENTS = sa.text(
     "update client_session_events e set "
@@ -526,9 +536,9 @@ _GROUP_UPSERT_EVENTS = sa.text(
     "and e.event_key = v.event_key and e.source <> 'file' and ("
     + " or ".join(f"coalesce(e.{c}, v.{c}) is distinct from e.{c}" for c in _FILLABLE)
     + " or (v.attrs || e.attrs) is distinct from e.attrs) returning e.session_id), "
-    "kept as (update client_session_events e set telemetry_row = to_jsonb(v) from v "
+    f"kept as (update client_session_events e set telemetry_row = {_KEPT_TELEMETRY} from v "
     "where e.part = cast(:part as date) and e.session_id = v.session_id and e.event_key = v.event_key "
-    "and e.source = 'file' and e.telemetry_row is null) "
+    f"and {_KEEPS_TELEMETRY}) "
     "select 'inserted', session_id from inserted union all select 'filled', session_id from filled"
 )
 _GROUP_ANCHOR = sa.text(
@@ -636,20 +646,17 @@ def _event_row(event: SessionEvent, part: date, sid: str, source: str, now: date
     return row
 
 
-def _usage_signature(model: str | None, *counts: int | None) -> tuple[str, ...]:
-    return (model or "", *(str(count or 0) for count in counts))
+def _usage_signature(usage: Any) -> tuple[str, int, int, int]:
+    return (usage.model or "", usage.input_tokens or 0, usage.cache_read_tokens or 0, usage.cache_write_tokens or 0)
 
 
 def _replaced_hashed_usage(hashed: Sequence[Any], usage: Sequence[SessionEvent]) -> dict[str, str]:
-    pool: dict[tuple[str, ...], list[Any]] = {}
+    pool: dict[tuple[str, int, int, int], list[Any]] = {}
     for row in hashed:
-        signature = _usage_signature(row.model, row.input_tokens, row.cache_read_tokens, row.cache_write_tokens)
-        pool.setdefault(signature, []).append(row)
+        pool.setdefault(_usage_signature(row), []).append(row)
     replaced: dict[str, str] = {}
     for event in sorted(usage, key=lambda e: e.occurred_at):
-        rows = pool.get(
-            _usage_signature(event.model, event.input_tokens, event.cache_read_tokens, event.cache_write_tokens)
-        )
+        rows = pool.get(_usage_signature(event))
         if not rows:
             continue
         row = min(rows, key=lambda r: abs(r.occurred_at - event.occurred_at))
@@ -950,7 +957,7 @@ class ClientSessionsPgRepository:
         session = (
             conn.execute(
                 sa.text(
-                    "select id, part, owner_user_id, owner_source, identity_id from client_sessions "
+                    "select id, part, owner_user_id, owner_source, identity_id, has_file from client_sessions "
                     "where client = :c and client_session_id = :s for update"
                 ),
                 {"c": client, "s": client_session_id},
@@ -1002,10 +1009,10 @@ class ClientSessionsPgRepository:
                 replaced += len(conn.execute(_REPLACE_EVENTS, chunk).all())
             kept_source = "file" if source == "telemetry" else "telemetry"
             filled += len(conn.execute(_FILL_EVENTS, {**chunk, "kept_source": kept_source}).all())
-            if source == "telemetry":
+            if source == "telemetry" and session["has_file"]:
                 conn.execute(_KEEP_TELEMETRY_ROW, chunk)
         if taken:
-            conn.execute(_ATTACH_TELEMETRY_ROWS, {"p": part, "sid": sid, "rows": _jsonb(taken)})
+            conn.execute(_ATTACH_TELEMETRY_ROWS, {"part": part, "session_id": sid, "rows": _jsonb(taken)})
         refs = sorted({e.ref for e in events if e.ref})
         anchored = self._anchor(conn, part, sid, refs) if refs else 0
         changed = bool(inserted + replaced + filled + removed + anchored) or resolved != current
@@ -1065,16 +1072,15 @@ class ClientSessionsPgRepository:
                 usage.setdefault(event.event_key, event)
         if not usage:
             return []
-        hashed = conn.execute(_MAIN_HASHED_USAGE, {"p": part, "sid": sid}).all()
+        where = {"part": part, "session_id": sid}
+        hashed = conn.execute(_MAIN_HASHED_USAGE, where).all()
         if not hashed:
             return []
-        held = {
-            key for (key,) in conn.execute(_KEYS_HOLDING_TELEMETRY, {"p": part, "sid": sid, "keys": list(usage)}).all()
-        }
+        held = set(conn.execute(_KEYS_HOLDING_TELEMETRY, {**where, "keys": list(usage)}).scalars())
         replaced = _replaced_hashed_usage(hashed, [event for key, event in usage.items() if key not in held])
         if not replaced:
             return []
-        rows = conn.execute(_TAKE_TELEMETRY_ROWS, {"p": part, "sid": sid, "keys": list(replaced)}).all()
+        rows = conn.execute(_TAKE_TELEMETRY_ROWS, {**where, "keys": list(replaced)}).all()
         return [{"event_key": replaced[row.event_key], "telemetry_row": row.telemetry_row} for row in rows]
 
     def _insert_events(self, conn: Connection, rows: list[dict[str, Any]]) -> int:
@@ -1522,17 +1528,8 @@ class ClientSessionsPgRepository:
                 {"keys": keys},
             ).all()
             for row in sessions:
-                restored = [
-                    telemetry_row
-                    for (telemetry_row,) in conn.execute(
-                        sa.text(
-                            "delete from client_session_events where part = :p and session_id = :sid "
-                            "and source = 'file' returning telemetry_row"
-                        ),
-                        {"p": row.part, "sid": row.id},
-                    ).all()
-                    if telemetry_row is not None
-                ]
+                gone = conn.execute(_DELETE_FILE_ROWS, {"p": row.part, "sid": row.id}).scalars()
+                restored = [kept for kept in gone if kept is not None]
                 if restored:
                     conn.execute(_RESTORE_TELEMETRY_ROWS, {"rows": _jsonb(restored)})
                 remaining = conn.execute(
@@ -1592,20 +1589,10 @@ class ClientSessionsPgRepository:
                 for event in events:
                     content, attrs = _private_payload(event.kind, event.tool_name, event.content, event.attrs)
                     telemetry_row = _private_telemetry_row(event.telemetry_row)
-                    if (
-                        content == event.content
-                        and attrs == dict(event.attrs or {})
-                        and telemetry_row == event.telemetry_row
-                    ):
+                    if (content, attrs, telemetry_row) == (event.content, dict(event.attrs or {}), event.telemetry_row):
                         continue
                     conn.execute(
-                        _with_attrs(
-                            sa.text(
-                                "update client_session_events set content = :content, attrs = :attrs, "
-                                "telemetry_row = :telemetry_row "
-                                "where part = :part and session_id = :session_id and event_key = :event_key"
-                            )
-                        ).bindparams(sa.bindparam("telemetry_row", type_=JSONB)),
+                        _SCRUB_EVENT,
                         {
                             "content": content,
                             "attrs": attrs,
