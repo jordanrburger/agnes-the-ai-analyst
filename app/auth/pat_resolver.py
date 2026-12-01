@@ -59,6 +59,9 @@ ResolutionReason = Literal[
     "session_revoked",
     "wrong_token_type",
     "channel_session_token_required",
+    "channel_seat_unknown",
+    "channel_turn_unknown",
+    "context_epoch_changed",
     "mcp_oauth_token_inactive",
     "channel_capability_not_allowed",
     "channel_turn_not_running",
@@ -299,8 +302,6 @@ def _session_anchor_refusal(
         expires_at = datetime.fromtimestamp(exp, tz=UTC)
     except (OverflowError, OSError, ValueError):
         return "invalid_token"
-    if check_expiry and expires_at <= datetime.now(UTC):
-        return "invalid_token"
     if sub == user.get("id"):
         session_user: Mapping[str, Any] | None = user
     else:
@@ -311,7 +312,11 @@ def _session_anchor_refusal(
         return "user_not_found"
     if not bool(session_user.get("active", True)):
         return "deactivated"
-    return "session_revoked" if session_revoked(dict(session_user), issued_at) else None
+    if session_revoked(dict(session_user), issued_at):
+        return "session_revoked"
+    if check_expiry and expires_at <= datetime.now(UTC):
+        return "token_expired"
+    return None
 
 
 def credential_anchor_refusal(
@@ -582,6 +587,43 @@ def _pat_record_refusal(record: Mapping[str, Any], token: str) -> ResolutionReas
     return None
 
 
+def _expired_token_refusal(payload: dict, token: str) -> ResolutionReason:
+    from src.repositories import access_token_repo, users_repo
+
+    typ = payload.get("typ")
+    if typ not in _PAT_LIKE_TYPES and typ != "session":
+        return "token_expired"
+
+    tokens_repo = access_token_repo() if typ in _PAT_LIKE_TYPES else None
+    if tokens_repo is not None:
+        record = tokens_repo.get_by_id(payload.get("jti", ""))
+        if not record:
+            return "pat_unknown"
+        record_refusal = _pat_record_refusal(record, token)
+        if record_refusal:
+            return record_refusal
+
+    user = users_repo().get_by_id(payload.get("sub", ""))
+    if not user:
+        return "user_not_found"
+    if not bool(user.get("active", True)):
+        return "deactivated"
+
+    if tokens_repo is None:
+        if payload.get("scope") == "mcp-oauth":
+            return "mcp_oauth_token_inactive"
+        return "session_revoked" if session_revoked(user, payload.get("iat")) else "token_expired"
+
+    ancestry = token_ancestry(payload)
+    if ancestry is None:
+        return "invalid_token"
+    return (
+        lineage_refusal(tokens_repo, ancestry, check_expiry=False)
+        or credential_anchor_refusal(user, payload, check_expiry=False)
+        or "pat_expired"
+    )
+
+
 def resolve_token_to_user(
     conn: duckdb.DuckDBPyConnection | None,
     token: str,
@@ -635,14 +677,7 @@ def resolve_token_to_user(
     if typ not in GENERAL_AUTH_TOKEN_TYPES:
         return None, "wrong_token_type"
     if expired:
-        if typ not in _PAT_LIKE_TYPES:
-            return None, "token_expired"
-        from src.repositories import access_token_repo
-
-        record = access_token_repo().get_by_id(payload.get("jti", ""))
-        if not record:
-            return None, "pat_unknown"
-        return None, _pat_record_refusal(record, token) or "pat_expired"
+        return None, _expired_token_refusal(payload, token)
 
     if ADMIN_CHANGE_CLAIM in payload:
         mark = verified_admin_change(request, payload, bound=True)

@@ -127,10 +127,8 @@ def format_duration(days: float) -> str:
 
 
 def format_nudge(days_left: float, *, service_account: Optional[str] = None) -> str:
-    """One-line stderr warning. `days_left` may be negative (already expired)."""
+    """One-line renewal warning for a token approaching expiry."""
     action = service_account_renewal_hint(service_account) if service_account else "run `agnes auth login` to renew"
-    if days_left <= 0:
-        return f"agnes: token has expired — {action}."
     return f"agnes: token expires in {format_duration(days_left)} — {action}."
 
 

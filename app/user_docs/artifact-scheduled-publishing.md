@@ -296,7 +296,7 @@ The CLI and the curl script print the server's message:
 | Status | Message | What to do |
 |---|---|---|
 | `401` | "Token expired" or "Token revoked" | Ask an admin to mint a new token and replace the secret |
-| `401` | "Invalid token" | Check that the secret contains a complete token issued by this instance |
+| `401` | `invalid_token` | Check that the secret contains a complete token issued by this instance |
 | `401` | "Account deactivated" | An admin activates the service account again; a new token alone does not help |
 | `401` | "Token scope does not allow this request" | The token was minted with **Only read data**. Mint one without token scopes |
 | `403` | "Editing content requires Editor access…" | The account can open the artifact but not edit it, often after a hand-over. Share Editor with it, or use the owner's token |

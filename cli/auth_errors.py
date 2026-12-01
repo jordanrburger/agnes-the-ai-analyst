@@ -81,16 +81,7 @@ class CredentialExpired(AuthError):
 
 
 class CredentialRejected(AuthError):
-    """A 401 for a reason re-signing in as the SAME credential will not
-    fix — a wrong-surface agent PAT (`agent_pat_wrong_surface`), a
-    deactivated account, a project/role mismatch on a Keboola-header
-    caller, or an unexpected server-side verification failure (see
-    `src.auth_error_literals.AUTH_DETAIL_BY_REASON` /
-    `app/auth/dependencies.py`'s `_KEBOOLA_HEADER_DETAIL`). The server's own
-    `detail` text IS the message passed to the constructor when it reads
-    like prose — never the "run agnes auth login" line, which would send
-    the analyst on a retry that fails identically.
-    """
+    """A refusal that calls for a different account, credential type or recovery step."""
 
     code = CODE_CREDENTIAL_REJECTED
     default_message = "This credential was rejected by the server."
@@ -101,7 +92,7 @@ _REAUTH_MESSAGE_BY_REASON = {
     "pat_parent_revoked": "Your token was revoked.",
     "pat_unknown": "The server does not recognize your token.",
     "pat_mismatch": "The server does not recognize your token.",
-    "invalid_token": "Your credential is malformed or invalid.",
+    "invalid_token": "Your credential is invalid.",
     "no_token": "Your credential is invalid or expired.",
     "session_revoked": "Your session was revoked.",
 }
@@ -109,11 +100,11 @@ _REAUTH_REASON_BY_DETAIL = {
     AUTH_DETAIL_BY_REASON[reason]: message for reason, message in _REAUTH_MESSAGE_BY_REASON.items()
 }
 _REJECTED_MESSAGE_BY_REASON = {
-    "deactivated": "Your account is deactivated. Contact an Agnes administrator.",
-    "user_not_found": "The account for this credential is unavailable. Contact an Agnes administrator.",
+    "deactivated": "Your account is deactivated. Contact your administrator.",
+    "user_not_found": "The account for this credential is unavailable. Contact your administrator.",
     "wrong_token_type": "This credential type cannot be used here. Use a personal access token.",
     "channel_session_token_required": "This credential cannot be used for a channel session. Use the channel session credential.",
-    "mcp_oauth_token_inactive": "Your MCP connection is no longer active. Reconnect Agnes in your MCP client.",
+    "mcp_oauth_token_inactive": "Your MCP connection is no longer active. Reconnect this instance in your MCP client.",
 }
 
 
@@ -169,20 +160,7 @@ def _looks_like_prose(detail: str) -> bool:
 
 
 def classify_401(body: Any, *, request: Any = None, include_recovery: bool = True) -> AuthError:
-    """Map a 401 response body to one of the three typed classes.
-
-    - `NotSignedIn` only when the server itself says no credential arrived
-      at all (`MISSING_AUTH_HEADER_DETAIL`).
-    - `CredentialExpired` when a token WAS sent and the server's reason is
-      one where signing in again fixes it (revoked, expired, unrecognized,
-      mismatched, or a revoked session — `REAUTH_FIXES_IT_DETAILS`).
-    - `CredentialRejected` for every other 401 detail that reads like prose
-      — passed through verbatim as the message, since re-running
-      `agnes auth login` would fail again in exactly the same way. A detail
-      that is a bare machine code (no spaces — `_looks_like_prose` says no)
-      falls back to `CredentialRejected`'s own canned message instead of
-      showing the raw code as the whole explanation.
-    """
+    """Map a 401 reason or legacy detail to the CLI's credential error vocabulary."""
     detail = _detail_of(body)
     reason = body.get("reason") if isinstance(body, dict) else None
     if isinstance(reason, str) and reason in AUTH_DETAIL_BY_REASON:
