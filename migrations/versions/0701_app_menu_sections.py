@@ -5,12 +5,14 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import JSONB
 
 revision = "0701_app_menu_sections"
-down_revision = "0700_clear_false_outside_marks"
+down_revision = "0692_session_claude_account"
 branch_labels = None
 depends_on = None
 
 
 def upgrade() -> None:
+    if not op.get_context().as_sql and sa.inspect(op.get_bind()).has_table("app_menu_sections"):
+        return
     op.create_table(
         "app_menu_sections",
         sa.Column("app_slug", sa.String(), nullable=False),
