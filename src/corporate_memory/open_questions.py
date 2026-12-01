@@ -150,6 +150,7 @@ class OpenQuestion:
     domain_id: str | None = None
     threads: list[str] = field(default_factory=list)
     suggested: list[tuple[str, str]] = field(default_factory=list)
+    meaning_only: frozenset[str] = frozenset()
     suggested_domain_id: str | None = None
     suggested_domain_confident: bool = False
     is_question: bool = True
@@ -488,18 +489,37 @@ def _flagged_topics() -> dict[str, str]:
     return session_topic_findings_repo().flagged_topics(RECURRING_MISSING_KNOWLEDGE)
 
 
+def _vector_neighbours(eligible: dict[str, OpenQuestion]) -> dict[str, list[str]]:
+    from src.corporate_memory.item_vectors import QUESTION_KIND, neighbours
+
+    near = neighbours(QUESTION_KIND, list(eligible))
+    return {
+        question_id: [o for o in others if _negated(eligible[o].subject) == _negated(eligible[question_id].subject)][
+            :SUGGESTIONS_SHOWN
+        ]
+        for question_id, others in near.items()
+    }
+
+
 def _attach_suggestions(groups: list[OpenQuestion], *, clustered: bool = False) -> None:
     eligible = {g.question_id: g for g in groups if g.status == QUESTION_OPEN and not any(v.split for v in g.wordings)}
+    near = _vector_neighbours(eligible)
     if clustered:
         rank = {g.question_id: index for index, g in enumerate(groups)}
         peers = cluster_peers({qid: [routing_wording(v.subject) for v in g.wordings] for qid, g in eligible.items()})
-        for question_id, others in peers.items():
-            ordered = sorted(others, key=lambda other: rank[other])
+        for question_id in set(peers) | set(near):
+            ordered = sorted(peers.get(question_id, []), key=lambda other: rank[other])
+            lexical = set(ordered)
+            ordered += [other for other in near.get(question_id, []) if other not in lexical]
             eligible[question_id].suggested = [(other, eligible[other].subject) for other in ordered]
+            eligible[question_id].meaning_only = frozenset(ordered) - lexical
         return
     suggested = suggest_merges({qid: [v.subject for v in g.wordings] for qid, g in eligible.items()})
-    for question_id, others in suggested.items():
+    for question_id in set(suggested) | set(near):
+        words = suggested.get(question_id, [])
+        others = (words + [other for other in near.get(question_id, []) if other not in words])[:SUGGESTIONS_SHOWN]
         eligible[question_id].suggested = [(other, eligible[other].subject) for other in others]
+        eligible[question_id].meaning_only = frozenset(others) - set(words)
 
 
 def open_question_page(*, include_decided: bool, limit: int) -> tuple[list[OpenQuestion], int]:

@@ -4415,6 +4415,26 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="keboola_gpu_search",
+        purpose="rollout",
+        issue=8954,
+        introduced="2026-12-01",
+        config_keys=("features", "keboola_gpu_search"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Keboola GPU, a model service from Keboola, as a choice of search model in Instance settings. On: an "
+            "admin can choose it once search.keboola_gpu holds its addresses and models; the choice copies them into "
+            "search.embeddings and search.reranker, and only the access key (vault row search/api_key) is left to "
+            "enter. Off: the choice is shown greyed out and saving it is refused. An instance that already chose it "
+            "keeps calling the service until an admin chooses a built-in model."
+        ),
+    ),
+    Switch(
         name="artifact_static_previews",
         purpose="rollout",
         issue=5411,

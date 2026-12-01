@@ -41,6 +41,8 @@ PER_INSTANCE_PATHS = (
     "instance.privacy_policy_url",
     "instance.slug",
     "instance.favicon",
+    "instance.brand",
+    "instance.brand_short",
 )
 PER_INSTANCE_PATTERN = re.compile(r"^ai\.providers\.[^.\[]+\.base_url$")
 CREDENTIAL_URL = re.compile(r"://[^/@\s]+@")

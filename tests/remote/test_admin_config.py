@@ -202,6 +202,7 @@ SWEEP: dict[str, SweptFlag] = {
     "learned_check_results": SweptFlag(("features", "learned_check_results")),
     "better_search": SweptFlag(("features", "better_search")),
     "bge_m3_default": SweptFlag(("features", "bge_m3_default")),
+    "keboola_gpu_search": SweptFlag(("features", "keboola_gpu_search")),
     "artifact_search_index": SweptFlag(("features", "artifact_search_index"), inert_while_off=("better_search",)),
     "studio": SweptFlag(
         ("studio", "enabled"),
