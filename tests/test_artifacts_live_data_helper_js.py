@@ -2339,6 +2339,28 @@ const scenarios = {
     return {latest: kpi.textContent.indexOf('Filtered by accounts: A') >= 0, untouched: other.textContent.indexOf('Filtered by accounts: A') >= 0};
   },
 
+  async a_report_reset_clears_a_remembered_explicit_choice() {
+    entries = {src: {parameters: []}, kq: {parameters: [LIST]}};
+    tables = {src: {columns: ['account'], rows: [['A'], ['B']]}};
+    const panel = make('agnes-kpi', {query: 'kq', value: 'value'}, 'k1');
+    make('agnes-kpi', {query: 'kq', value: 'value'}, 'k2');
+    const table = make('agnes-table', {query: 'src', drill: 'accounts', 'drill-for': 'k1'}, 't1');
+    await settle();
+    await tap(table, 'A');
+    panel.isConnected = false;
+    delete byId.k1;
+    panel.disconnectedCallback();
+    const filter = make('agnes-filter', {param: 'accounts', scope: 'report', options: 'A,B'});
+    await settle();
+    await click(filter, 'Reset');
+    const from = runs.length;
+    panel.isConnected = true;
+    byId.k1 = panel;
+    panel.connectedCallback();
+    await settle();
+    return {sent: sent(from, 'kq'), shown: panel.textContent.indexOf('Filtered by') < 0};
+  },
+
   async a_filter_waits_for_the_report_before_saying_nothing_takes_it() {
     let loaded = false;
     window.Agnes.freshness = () => (loaded ? {mode: 'viewer', queries: [{name: 's'}]} : {mode: 'none', queries: []});
@@ -2757,3 +2779,8 @@ def test_an_ask_agnes_pick_click_never_filters():
 def test_plain_explicit_filters_keep_a_reattached_panel_as_before():
     result = _filter("plain_explicit_filters_keep_a_reattached_panel_as_before")
     assert result == {"latest": True, "untouched": True}
+
+
+def test_a_report_reset_clears_a_remembered_explicit_choice():
+    result = _filter("a_report_reset_clears_a_remembered_explicit_choice")
+    assert result == {"sent": [], "shown": True}

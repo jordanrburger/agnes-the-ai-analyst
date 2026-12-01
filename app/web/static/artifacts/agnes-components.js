@@ -917,14 +917,25 @@
   }
 
   function recordExplicit(step) {
-    if (step.report) { return; }
+    var cleared = step.report || step.value === undefined;
+    if (cleared) {
+      Array.from(explicitChoices.keys()).forEach(function (key) {
+        if (key.slice(key.indexOf("\u0000") + 1) === step.name) { explicitChoices.set(key, { has: false, value: undefined }); }
+      });
+    }
+    var ids = [];
+    step.targets.forEach(function (target) {
+      var id = target.id || attr(target, "id");
+      if (id && ids.indexOf(id) < 0) { ids.push(id); }
+    });
     step.drivers.forEach(function (driver) {
       csv(attr(driver, isFilterDriver(driver) ? "for" : "drill-for")).filter(Boolean).forEach(function (id) {
-        explicitChoices.set(id + "\u0000" + step.name, {
-          has: step.value !== undefined,
-          value: step.value === undefined ? undefined : JSON.parse(JSON.stringify(step.value))
-        });
+        if (ids.indexOf(id) < 0) { ids.push(id); }
       });
+    });
+    ids.forEach(function (id) {
+      var value = cleared ? undefined : JSON.parse(JSON.stringify(step.value));
+      explicitChoices.set(id + "\u0000" + step.name, { has: !cleared, value: value });
     });
   }
 
