@@ -1422,8 +1422,8 @@ def _undo_locked(row: dict[str, Any], user_id: str, ctx: Ctx, reach: Any) -> dic
     agent = _target_agent(row["agent_id"], user_id)
     current = current_settings(agent, user_id)
     values, before, moved = _rebased_lists(values, row["before"], current)
-    if moved:
-        before = {**before, **{field: current.get(field) for field in MODE_FIELDS if field in before}}
+    if moved and any(before[field] != current.get(field) for field in MODE_FIELDS if field in before):
+        raise _err(409, "changed_since")
     if not _unchanged_since(row, current, values):
         raise _err(409, "changed_since")
     if reach is not None:

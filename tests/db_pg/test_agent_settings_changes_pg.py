@@ -662,9 +662,9 @@ def test_a_connection_added_meanwhile_keeps_a_proposed_connection_confirmable(se
     assert confirmed.status_code == 200 and confirmed.json()["status"] == "applied", confirmed.text
     assert _connections(world) == {"src_deals", "src_mail"}
     agents_repo().remove_scope_item(world.agent_id, "connection", "src_mail")
-    undone = world.client.post(f"{PATH}/{proposed['id']}/undo", headers=_auth(world.owner))
-    assert undone.status_code == 200, undone.text
-    assert _connections(world) == set()
+    narrowed = world.client.post(f"{PATH}/{proposed['id']}/undo", headers=_auth(world.owner))
+    assert narrowed.status_code == 409 and narrowed.json()["detail"]["code"] == "changed_since", narrowed.text
+    assert _connections(world) == {"src_deals"}
 
 
 def _connections(world) -> set[str]:
