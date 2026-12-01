@@ -650,3 +650,4 @@ apiMcp -> apiPeople "directory_search, directory_units, directory_groups, direct
 apiIdentityApi -> apiPolicies "Administers per-table writer allowances under the policy-write lock" "in-process"
 apiPolicies -> apiInstanceAdmin "Runs job policy writes through the shared admin validation and revision path" "in-process"
 dataApp -> apiPolicies "Writes allowed policies and reads narrow mapping and group context with a run-scoped token" "HTTPS"
+apiBrainScore -> appState "Brain Score sets, questions, Expected answers and Personas" "SQL"
