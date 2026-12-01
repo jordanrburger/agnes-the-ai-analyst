@@ -171,7 +171,8 @@
     "0699_upload_collection_labels",
     "0700_clear_false_outside_marks",
     "0701_app_menu_sections",
-    "0702_chunks_missing_embed_index"
+    "0702_chunks_missing_embed_index",
+    "0703_corpus_chunk_embed_model"
   ],
-  "stamp": "0703_account_merges"
+  "stamp": "0704_account_merges"
 }

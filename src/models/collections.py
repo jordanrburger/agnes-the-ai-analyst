@@ -169,6 +169,7 @@ class CorpusChunk(Base):
     # same reason. Not a GENERATED STORED column: adding one rewrites the
     # whole table under an exclusive lock — see the migration's docstring.
     tsv: Mapped[str | None] = mapped_column(TSVECTOR(), nullable=True)
+    embedding_model: Mapped[str | None] = mapped_column(String, nullable=True)
     section_path: Mapped[str | None] = mapped_column(String, nullable=True)
     page: Mapped[int | None] = mapped_column(Integer, nullable=True)
     bbox: Mapped[str | None] = mapped_column(String, nullable=True)

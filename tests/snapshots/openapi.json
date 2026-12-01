@@ -3666,6 +3666,11 @@
               }
             ],
             "title": "Top Count"
+          },
+          "with_seat": {
+            "default": false,
+            "title": "With Seat",
+            "type": "boolean"
           }
         },
         "required": [
@@ -93038,6 +93043,11 @@
             "title": "Display Name",
             "type": "string"
           },
+          "enterprise": {
+            "default": false,
+            "title": "Enterprise",
+            "type": "boolean"
+          },
           "is_me": {
             "title": "Is Me",
             "type": "boolean"
@@ -93049,6 +93059,17 @@
           "rank": {
             "title": "Rank",
             "type": "integer"
+          },
+          "seat_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seat Tokens"
           },
           "team_label": {
             "title": "Team Label",
@@ -289815,7 +289836,7 @@
     },
     "/api/me/stats/summary": {
       "get": {
-        "description": "The Activity center's header for the caller: the \"Your activity\" strip\n(active days, sessions, daily rhythm, tools, data, milestones, prompts),\nthe switch-gated community leaderboard (``null`` when the switch is off),\nthe time of the caller's last ``agnes push`` session upload, and\n``upload_only``: true when the caller holds no telemetry token and none\nof their sessions received telemetry in the period, so only\nsessions uploaded from their Agnes workspace are counted (``null`` while\nthe telemetry off notice switch is off). A leaderboard that names other\npeople is audited as ``usage.leaderboard_view``.",
+        "description": "The Activity center's header for the caller: the \"Your activity\" strip\n(active days, sessions, daily rhythm, tools, data, milestones, prompts),\nthe switch-gated community leaderboard (``null`` when the switch is off),\nthe time of the caller's last ``agnes push`` session upload, and\n``upload_only``: true when the caller holds no telemetry token and none\nof their sessions received telemetry in the period, so only\nsessions uploaded from their Agnes workspace are counted (``null`` while\nthe telemetry off notice switch is off). A leaderboard that names other\npeople is audited as ``usage.leaderboard_view``. When the caller may read\nother people's Claude Enterprise seat rows (the same package grant and row\npolicy as ``/claude-enterprise``), each person's tokens outside Claude Code\nfrom the seat data are added to their ranking tokens, a seat user with no\nClaude Code telemetry ranks too, and a row says ``enterprise`` and its\n``seat_tokens``.",
         "operationId": "get_activity_summary_api_me_stats_summary_get",
         "parameters": [
           {

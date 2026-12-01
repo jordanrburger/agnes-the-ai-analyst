@@ -6,8 +6,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0703_account_merges"
-down_revision: str | Sequence[str] | None = "0702_chunks_missing_embed_index"
+revision: str = "0704_account_merges"
+down_revision: str | Sequence[str] | None = "0703_corpus_chunk_embed_model"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

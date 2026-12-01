@@ -386,6 +386,20 @@ def embedding_model_name() -> str:
     return builtin_model_name()
 
 
+def embedding_reuse_identity() -> str:
+    model = embedding_model_name()
+    if _endpoint_config() is not None:
+        return model
+    from src.repositories import use_pg
+
+    if not use_pg():
+        return model
+    from src.artifacts import search_models
+
+    config = search_models.builtin_config_for(builtin_model_key())
+    return f"{model}@{config.revision}" if config and config.revision else model
+
+
 def _endpoint_config():
     from src.repositories import use_pg
 

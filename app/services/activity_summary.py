@@ -548,12 +548,39 @@ def team_names_by_user(teams: list[tuple[str, list[str]]]) -> dict[str, list[str
     return names
 
 
-def build_activity_leaderboard(current_user_id: str, period_days: int) -> dict | None:
+def build_activity_leaderboard(
+    current_user_id: str, period_days: int, seat: Callable[[], dict[str, dict] | None] | None = None
+) -> dict | None:
     with ensure_request_memo():
-        return _build_activity_leaderboard(current_user_id, period_days)
+        return _build_activity_leaderboard(current_user_id, period_days, seat)
 
 
-def _build_activity_leaderboard(current_user_id: str, period_days: int) -> dict | None:
+def _with_seat_usage(rows: list[dict], all_users: list[dict], seat: dict[str, dict] | None) -> list[dict]:
+    if not seat:
+        return rows
+    user_id_by_email = {str(u["email"]).lower(): u["id"] for u in all_users if u.get("email")}
+    merged = {r["user_id"]: {**r, "seat_tokens": 0, "enterprise": False} for r in rows}
+    for email, usage in seat.items():
+        user_id = user_id_by_email.get(email)
+        if user_id is None or (user_id not in merged and not usage["tokens"]):
+            continue
+        row = merged.setdefault(
+            user_id, {"user_id": user_id, "tokens": 0, "prompts": 0, "active_days": 0, "seat_tokens": 0}
+        )
+        row.update(
+            {
+                "tokens": row["tokens"] + usage["tokens"],
+                "seat_tokens": usage["tokens"],
+                "active_days": max(row["active_days"], usage["days"]),
+                "enterprise": True,
+            }
+        )
+    return list(merged.values())
+
+
+def _build_activity_leaderboard(
+    current_user_id: str, period_days: int, seat: Callable[[], dict[str, dict] | None] | None = None
+) -> dict | None:
     from app.switches import switch_value
 
     if not switch_value("activity_leaderboard"):
@@ -567,6 +594,11 @@ def _build_activity_leaderboard(current_user_id: str, period_days: int) -> dict 
     except Exception:
         logger.warning("could not build the activity leaderboard", exc_info=True)
         return {"state": "unavailable", "rows": [], "teams": []}
+
+    try:
+        rows = _with_seat_usage(rows, all_users, seat() if seat else None)
+    except Exception:
+        logger.warning("could not add Claude Enterprise seat usage to the leaderboard", exc_info=True)
 
     if not rows:
         return {"state": "empty", "rows": [], "teams": []}
@@ -590,6 +622,8 @@ def _build_activity_leaderboard(current_user_id: str, period_days: int) -> dict 
             "prompts": r["prompts"],
             "active_days": r["active_days"],
             "is_me": r["user_id"] == current_user_id,
+            "enterprise": bool(r.get("enterprise")),
+            "seat_tokens": r.get("seat_tokens"),
         }
 
     leaderboard_rows = [_row_payload(r) for r in top]
@@ -607,6 +641,7 @@ def _build_activity_leaderboard(current_user_id: str, period_days: int) -> dict 
         # promising ten rows and drawing fourteen.
         "top_count": len(top),
         "teams": team_rollup,
+        "with_seat": any(r.get("enterprise") for r in rows),
     }
 
 
