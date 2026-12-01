@@ -1103,7 +1103,7 @@ One page about one subject, such as MRR, written by Agnes for people in plain pr
 _Avoid_: Topic Page, Area, wiki page, article, Topic (a business concept in Brain)
 
 **What the Brain learned**:
-The page in the Brain Space (`/brain/learned`, behind the `brain_learned_page` switch) that shows what changed in company memory and why, read from recorded events rather than from page text. Each entry is one kind: **Learned** (a new Memory Item), **Changed** (its statement changed), **Removed** (retired), **Contradiction settled** (a Disputed Memory Item whose decision request was decided) or, for admins only, **Refused** (an Improvement Proposal that Agnes or a person rejected). Its top counts the last seven days and lists the open contradictions, each a Disputed Memory Item with an open decision request. **Undo** retires the Memory Item and is offered only to people who may retire it.
+The page in the Brain Space (`/brain/learned`, behind the `brain_learned_page` switch) that tells what changed in company memory this week and why, read from recorded events rather than from page text. It leads with what people are trying to settle, most people first: open contradictions (a Disputed Memory Item with an open decision request) and, for admins, Open Knowledge Questions. Each change in its feed is one kind: **Learned** (a new Memory Item), **Corrected** (its statement changed), **Removed** (retired), **Contradiction settled** or, for admins only, **Refused** (an Improvement Proposal that Agnes or a person rejected). **Undo** retires the Memory Item and is offered only to people who may retire it.
 _Avoid_: Changelog, activity log, history (alone), audit log
 
 **Source Note**:

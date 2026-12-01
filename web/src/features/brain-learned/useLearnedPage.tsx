@@ -6,36 +6,43 @@ import { humanError } from '../../api/errorMessages'
 import {
   ActivityList,
   AppLink,
+  Chart,
   ConfirmAction,
   FactList,
-  KpiTiles,
-  StateView,
+  MetricCard,
+  MetricCardGrid,
   UrlTabs,
   momentText,
+  shortDate,
   type Fact,
   type FeedStatus,
 } from '../../patterns'
-import type { DetailPageProps } from '../../patterns/DetailPage'
+import { LandingBoard, LandingCard, LandingSection } from '../../patterns/LandingPage'
+import { calendarDay } from '../../patterns/moment'
 import { pluralize } from '../../patterns/pluralize'
 import { toast } from '../../patterns/toast'
 import {
   LEARNED_QUERY_KEY,
   brainLearnedApi,
-  type Contradiction,
   type EventKind,
   type Learned,
   type LearnedEvent,
 } from './api'
+import { delta, hotMeta, storyFollow, storyLine } from './story'
+
+type Hot = Learned['hot'][number]
 
 export const LEARNED_COPY = {
   title: 'What the Brain learned',
-  subtitle: 'What Agnes learned from conversations, what changed and why, over the last 30 days.',
-  loading: 'Loading what the Brain learned…',
-  gone: 'This page is not available.',
-  week: 'Last 7 days',
-  contradictions: 'Open contradictions',
-  noContradictions: 'Nothing to settle.',
-  changes: 'Changes',
+  eyebrow: 'This week in the Brain',
+  week: 'This week',
+  hot: 'What people are trying to settle',
+  noHot: 'Nothing waits for a decision.',
+  settled: 'Settled this week',
+  noSettled: 'Nothing settled yet this week.',
+  grew: 'Where the Brain grew',
+  taught: 'Who taught it',
+  changes: 'Every change',
   noChanges: 'Nothing changed in the last 30 days.',
   noRefused: 'Agnes refused nothing in the last 30 days.',
   undo: 'Undo',
@@ -43,7 +50,7 @@ export const LEARNED_COPY = {
 
 const KIND_WORD: Record<EventKind, string> = {
   learned: 'Learned',
-  changed: 'Changed',
+  changed: 'Corrected',
   removed: 'Removed',
   refused: 'Refused',
   settled: 'Contradiction settled',
@@ -61,7 +68,12 @@ const eventId = (event: LearnedEvent) => event.id
 const eventMoment = (event: LearnedEvent) => event.at
 const eventStatus = (event: LearnedEvent) => KIND_STATUS[event.kind]
 const eventTitle = (event: LearnedEvent) => event.fact
-const eventTag = (event: LearnedEvent) => KIND_WORD[event.kind]
+const eventTag = (event: LearnedEvent) => {
+  const who = event.sources.find((s) => s.name)?.name
+  return who ? `${KIND_WORD[event.kind]} · from ${who}` : KIND_WORD[event.kind]
+}
+
+const isInApp = (href: string) => href.startsWith('/')
 
 function PageLink({ page }: { page: { url: string; title: string } }) {
   return (
@@ -92,6 +104,7 @@ function Sources({ event }: { event: LearnedEvent }) {
 
 function eventFacts(event: LearnedEvent): Fact[] {
   const facts: Fact[] = []
+  if (event.before) facts.push({ label: 'It used to say', value: event.before })
   if (event.decided_by) facts.push({ label: 'Decided by', value: event.decided_by })
   if (event.reason)
     facts.push({
@@ -120,45 +133,6 @@ function EventPanel({
       ) : null}
     </>
   )
-}
-
-function weekTiles(data: Learned) {
-  const { week } = data
-  return [
-    {
-      label: 'Learned',
-      value: week.learned,
-      footnote:
-        week.refused === null || week.refused === undefined
-          ? undefined
-          : `${pluralize(week.refused, 'proposal')} refused`,
-    },
-    { label: 'Changed', value: week.changed },
-    { label: 'Removed', value: week.removed },
-    {
-      label: 'Contradictions open',
-      value: week.contradictions_open,
-      footnote: week.settled ? pluralize(week.settled, 'settled', 'settled') : undefined,
-    },
-  ]
-}
-
-function contradictionItems(
-  rows: Contradiction[],
-  now: Date,
-  open: (href: string, external: boolean) => void,
-) {
-  return rows.map((row) => {
-    const href = row.settle_url ?? row.page?.url ?? null
-    const base = {
-      id: row.id,
-      tone: (row.settle_url ? 'needs-you' : 'waiting') as 'needs-you' | 'waiting',
-      title: row.question,
-      context: row.current ? `In the Brain now: ${row.current}` : undefined,
-      when: row.requested_at ? momentText(row.requested_at, now) : undefined,
-    }
-    return href ? { ...base, onOpen: () => open(href, !row.settle_url) } : base
-  })
 }
 
 function eventFeed(
@@ -198,6 +172,118 @@ function eventFeed(
   )
 }
 
+function hotFacts(hot: Hot, now: Date): Fact[] {
+  const currentBy = hot.current_by ?? []
+  const newerBy = hot.newer_by ?? []
+  if (hot.kind === 'contradiction')
+    return [
+      {
+        label: currentBy.length
+          ? `In the Brain now, from ${currentBy.join(' and ')}`
+          : 'In the Brain now',
+        value: hot.current ?? '',
+      },
+      {
+        label: newerBy.length ? `New, from ${newerBy.join(' and ')}` : 'New statement',
+        value: hot.newer ?? '',
+      },
+      { label: 'Why it matters', value: hotMeta(hot) || 'Raised this week' },
+    ]
+  return [
+    { label: 'Asked by', value: hotMeta(hot) || 'One person' },
+    ...(hot.last_seen ? [{ label: 'Last asked', value: momentText(hot.last_seen, now) }] : []),
+    { label: 'Who decides', value: hot.who_decides ? `${hot.who_decides} owners` : 'An admin' },
+  ]
+}
+
+function HotLead({ hot, now, open }: { hot: Hot; now: Date; open: (href: string) => void }) {
+  return (
+    <LandingCard
+      title={hot.title}
+      link={hot.page ? { label: 'Open in the Brain', href: hot.page.url } : undefined}
+    >
+      <FactList layout="stacked" label={hot.title} facts={hotFacts(hot, now)} />
+      {hot.href ? (
+        <Button variant="primary" onClick={() => open(hot.href!)}>
+          {hot.kind === 'contradiction' ? 'Settle it' : 'Answer it'}
+        </Button>
+      ) : null}
+    </LandingCard>
+  )
+}
+
+function hotRows(rest: Hot[], now: Date, open: (href: string) => void) {
+  return rest.map((hot) => {
+    const base = {
+      id: hot.id,
+      tone: 'needs-you' as const,
+      title: hot.title,
+      context: hotMeta(hot) || undefined,
+      when: hot.last_seen ? momentText(hot.last_seen, now) : undefined,
+    }
+    return hot.href ? { ...base, onOpen: () => open(hot.href!) } : base
+  })
+}
+
+function weekCards(data: Learned) {
+  const { week, last_week: before, daily } = data
+  const waiting = (week.questions_open ?? 0) + week.contradictions_open
+  return (
+    <MetricCardGrid label={LEARNED_COPY.week} columns={4}>
+      <MetricCard
+        label="Learned"
+        value={week.learned}
+        delta={delta(week.learned, before.learned)}
+        spark={daily.map((d) => d.learned)}
+      />
+      <MetricCard
+        label="Corrected"
+        value={week.changed}
+        delta={delta(week.changed, before.changed)}
+        spark={daily.map((d) => d.changed)}
+      />
+      <MetricCard
+        label="Waiting for a decision"
+        value={waiting}
+        foot={
+          week.contradictions_open
+            ? pluralize(week.contradictions_open, 'contradiction')
+            : undefined
+        }
+      />
+      <MetricCard label="Settled" value={data.settled.length} />
+    </MetricCardGrid>
+  )
+}
+
+export function learnedLead(data: Learned): string {
+  const follow = storyFollow(data)
+  return follow ? `${storyLine(data)} ${follow}` : storyLine(data)
+}
+
+function dayLabel(day: string): string {
+  const at = calendarDay(day)
+  return at ? shortDate(at) : day
+}
+
+export function learnedChart(data: Learned): ReactNode {
+  return (
+    <Chart
+      kind="bar"
+      label="Facts learned and corrected per day over the last two weeks"
+      data={data.daily.map((d) => ({ ...d, day: dayLabel(d.day) }))}
+      xKey="day"
+      series={[
+        { dataKey: 'learned', name: 'Learned' },
+        { dataKey: 'changed', name: 'Corrected' },
+      ]}
+      stacked
+      height={140}
+      empty="Nothing learned in the last two weeks."
+    />
+  )
+}
+
 export function useLearnedPage(
   api: ApiClient,
   {
@@ -209,7 +295,7 @@ export function useLearnedPage(
     onSelect: (id: string | null) => void
     navigate: (href: string) => void
   },
-): { page: DetailPageProps<Learned>; dialog: ReactNode } {
+) {
   const client = useMemo(() => brainLearnedApi(api), [api])
   const queryClient = useQueryClient()
   const [undoing, setUndoing] = useState<LearnedEvent | null>(null)
@@ -227,9 +313,9 @@ export function useLearnedPage(
     onSettled: () => queryClient.invalidateQueries({ queryKey: LEARNED_QUERY_KEY }),
   })
 
-  const open = (href: string, external: boolean) => {
-    if (external) window.location.assign(href)
-    else navigate(href)
+  const open = (href: string) => {
+    if (isInApp(href)) navigate(href)
+    else window.location.assign(href)
   }
 
   const dialog = (
@@ -246,41 +332,91 @@ export function useLearnedPage(
     />
   )
 
-  const page: DetailPageProps<Learned> = {
-    query,
-    wide: true,
-    loading: LEARNED_COPY.loading,
-    notFound: <StateView state="empty" size="page" titleAs="h1" title={LEARNED_COPY.gone} />,
-    header: () => ({ title: LEARNED_COPY.title, subtitle: LEARNED_COPY.subtitle }),
-    sections: (data) => {
-      const now = new Date()
-      const feedProps = { selected, onSelect, onUndo: setUndoing, now }
-      const changes = eventFeed(
-        data.events.filter((event) => event.kind !== 'refused'),
-        { ...feedProps, empty: LEARNED_COPY.noChanges },
-      )
-      return [
-        {
-          id: 'week',
-          title: LEARNED_COPY.week,
-          body: <KpiTiles label={LEARNED_COPY.week} tiles={weekTiles(data)} columns={4} />,
-        },
-        {
-          id: 'contradictions',
-          title: LEARNED_COPY.contradictions,
-          body: data.contradictions.length ? (
+  const blocks = (data: Learned): ReactNode => {
+    const now = new Date()
+    const feedProps = { selected, onSelect, onUndo: setUndoing, now }
+    const changes = eventFeed(
+      data.events.filter((event) => event.kind !== 'refused'),
+      { ...feedProps, empty: LEARNED_COPY.noChanges },
+    )
+    const [lead, ...rest] = data.hot
+    const waiting = (data.week.questions_open ?? 0) + data.week.contradictions_open
+    return (
+      <>
+        {weekCards(data)}
+        <LandingSection
+          id="settle"
+          title={LEARNED_COPY.hot}
+          count={waiting}
+          quiet={lead ? undefined : LEARNED_COPY.noHot}
+        >
+          {lead ? <HotLead hot={lead} now={now} open={open} /> : null}
+          {rest.length ? (
+            <ActivityList label={LEARNED_COPY.hot} items={hotRows(rest, now, open)} />
+          ) : null}
+        </LandingSection>
+        <LandingSection
+          title={LEARNED_COPY.settled}
+          count={data.settled.length}
+          quiet={data.settled.length ? undefined : LEARNED_COPY.noSettled}
+        >
+          {data.settled.length ? (
             <ActivityList
-              label={LEARNED_COPY.contradictions}
-              items={contradictionItems(data.contradictions, now, open)}
+              label={LEARNED_COPY.settled}
+              items={data.settled.map((row) => ({
+                id: row.id,
+                tone: 'ready' as const,
+                title: row.title,
+                context: [
+                  row.answer && row.answer !== row.title ? row.answer : null,
+                  row.decided_by,
+                ]
+                  .filter(Boolean)
+                  .join(' · '),
+                when: momentText(row.at, now),
+              }))}
             />
-          ) : (
-            <StateView state="empty" message={LEARNED_COPY.noContradictions} />
-          ),
-        },
-        {
-          id: 'changes',
-          title: LEARNED_COPY.changes,
-          body: data.sees_refused ? (
+          ) : null}
+        </LandingSection>
+        <LandingBoard
+          main={
+            <LandingCard
+              title={LEARNED_COPY.grew}
+              empty={data.pages.length ? undefined : 'No Brain page grew this week.'}
+            >
+              <ActivityList
+                label={LEARNED_COPY.grew}
+                items={data.pages.map((page) => ({
+                  id: page.url,
+                  tone: 'ready' as const,
+                  title: page.title,
+                  context: `${pluralize(page.facts, 'new fact')} this week`,
+                  onOpen: () => open(page.url),
+                }))}
+              />
+            </LandingCard>
+          }
+          side={
+            <LandingCard
+              title={LEARNED_COPY.taught}
+              count={data.week.people || undefined}
+              empty={data.teachers.length ? undefined : 'Nobody taught the Brain this week.'}
+            >
+              <ActivityList
+                label={LEARNED_COPY.taught}
+                layout="compact"
+                items={data.teachers.map((teacher) => ({
+                  id: teacher.name,
+                  tone: 'ready' as const,
+                  title: teacher.name,
+                  context: `taught ${pluralize(teacher.facts, 'fact')}`,
+                }))}
+              />
+            </LandingCard>
+          }
+        />
+        <LandingSection title={LEARNED_COPY.changes}>
+          {data.sees_refused ? (
             <UrlTabs
               label="Which changes"
               source={{ param: 'view' }}
@@ -300,10 +436,11 @@ export function useLearnedPage(
             />
           ) : (
             changes
-          ),
-        },
-      ]
-    },
+          )}
+        </LandingSection>
+      </>
+    )
   }
-  return { page, dialog }
+
+  return { query, blocks, dialog }
 }

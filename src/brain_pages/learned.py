@@ -11,6 +11,11 @@ from src.brain_pages.load import EVIDENCE_LIMIT, HIDDEN_EVIDENCE, People, org_re
 SWITCH = "brain_learned_page"
 PAGE_PATH = "/brain/learned"
 WEEK = timedelta(days=7)
+FORTNIGHT = timedelta(days=14)
+HOT_LIMIT = 5
+GROWTH_LIMIT = 6
+QUESTION = "question"
+CONTRADICTION = "contradiction"
 DAYS = (7, 30, 90)
 SOURCE_LIMIT = 500
 CONFLICT_LIMIT = 200
@@ -175,6 +180,7 @@ def _event(
         "sources": sources or [],
         "page": None,
         "can_undo": False,
+        "before": None,
     }
 
 
@@ -216,6 +222,8 @@ def _revision_events(viewer: Viewer, since: datetime) -> tuple[list[dict], dict[
             sources=from_people,
         )
         event["can_undo"] = int(item.get("revision") or 0) == int(row["revision"]) and _may_retire(viewer, item)
+        if int(row["revision"]) > 1:
+            event["before"] = " ".join(str(row.get("previous_statement") or "").split()) or None
         events.append(event)
     return events, current
 
@@ -297,30 +305,197 @@ def _conflict_visible(viewer: Viewer, row: Mapping[str, Any], item: Mapping[str,
     return can_see(viewer.caller, dict(row)) or _item_visible(viewer, item)
 
 
-def _open_conflicts(viewer: Viewer) -> list[dict]:
+def _evidence_reach(proposal_ids: Iterable[str]) -> dict[str, dict[str, Any]]:
+    from src.repositories import improvement_proposals_repo
+
+    wanted = list(dict.fromkeys(p for p in proposal_ids if p))
+    if not wanted:
+        return {}
+    rows = improvement_proposals_repo().evidence_for_proposals(wanted, limit=EVIDENCE_LIMIT, reader=org_reader())
+    found: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        if row.get("withdrawn_at") is not None or row.get("evidence_kind") in HIDDEN_EVIDENCE:
+            continue
+        entry = found.setdefault(str(row["proposal_id"]), {"people": set(), "threads": set(), "last": None})
+        if row.get("user_id"):
+            entry["people"].add(str(row["user_id"]))
+        if row.get("thread_id"):
+            entry["threads"].add((str(row.get("source") or ""), str(row["thread_id"])))
+        seen = row.get("conversation_end") or row.get("created_at")
+        if seen is not None and (entry["last"] is None or _stamp(seen) > _stamp(entry["last"])):
+            entry["last"] = seen
+    return found
+
+
+def _names(viewer: Viewer, user_ids: Iterable[str]) -> list[str]:
+    names = [str(viewer.people.get(u).get("name") or "").strip() for u in sorted(user_ids)]
+    return [n for n in names if n]
+
+
+def _open_conflicts(viewer: Viewer, week_start: datetime) -> list[dict]:
     from src.company_decisions.requests import can_see
-    from src.repositories import decision_requests_repo
+    from src.repositories import decision_requests_repo, memory_item_usage_repo, memory_items_repo
     from src.repositories.decision_requests_pg import OPEN
+    from src.repositories.memory_item_usage_pg import DELIVERED, RETRIEVED
 
     rows = decision_requests_repo().memory_conflicts(statuses=[OPEN], since=None, limit=CONFLICT_LIMIT)
     proposals, items = _conflict_items(rows)
+    shown = [r for r in rows if _conflict_visible(viewer, r, _conflict_item(r, proposals, items))]
+    reach = _evidence_reach(str(r.get("origin_ref") or "") for r in shown)
+    item_ids = [str(i["id"]) for i in (_conflict_item(r, proposals, items) for r in shown) if i]
+    teachers = memory_items_repo().teachers(item_ids, reader=org_reader()) if item_ids else {}
+    used = (
+        memory_item_usage_repo().recent_use_counts(
+            item_ids, since=week_start, kinds=(DELIVERED, RETRIEVED), reader=org_reader()
+        )
+        if item_ids
+        else {}
+    )
     found = []
-    for row in rows:
+    for row in shown:
         item = _conflict_item(row, proposals, items)
-        if not _conflict_visible(viewer, row, item):
-            continue
+        proposal = proposals.get(str(row.get("origin_ref") or "")) or {}
+        evidence = reach.get(str(proposal.get("id") or ""), {"people": set(), "threads": set(), "last": None})
+        old_side = set(teachers.get(str(item["id"]), frozenset())) if item else set()
+        subject = str((item or {}).get("title") or proposal.get("subject") or "").strip()
         found.append(
             {
                 "id": str(row["id"]),
-                "question": " ".join(str(row.get("question") or "").split()),
+                "question": f"Which is right about “{subject}”?"
+                if subject
+                else " ".join(str(row.get("question") or "").split()),
                 "item_id": str(item["id"]) if item else None,
                 "current": " ".join(str((item or {}).get("statement") or "").split()) or None,
+                "current_by": _names(viewer, old_side - evidence["people"])[:2],
+                "newer": " ".join(str((proposal.get("payload") or {}).get("statement") or "").split()) or None,
+                "newer_by": _names(viewer, evidence["people"])[:2],
+                "people": len(old_side | evidence["people"]),
+                "conversations": len(evidence["threads"]),
+                "used_in": int(used.get(str(item["id"]), 0)) if item else 0,
                 "requested_at": row.get("requested_at"),
+                "last_seen": evidence["last"] or row.get("requested_at"),
                 "settle_url": settle_path(str(row["id"])) if can_see(viewer.caller, dict(row)) else None,
                 "page": None,
             }
         )
     return found
+
+
+def _question_title(subject: str) -> str:
+    text = " ".join(str(subject or "").split()).rstrip("?")
+    return (text[:1].upper() + text[1:] + "?") if text else ""
+
+
+def _questions(viewer: Viewer) -> tuple[list[Any], list[Any]]:
+    from src.corporate_memory.open_questions import closed_groups, open_groups
+
+    if not viewer.admin:
+        return [], []
+    return open_groups(), closed_groups()
+
+
+def _domain_name(domain_id: str | None, names: dict[str, str]) -> str | None:
+    return names.get(domain_id) if domain_id else None
+
+
+def _hot(open_questions: Sequence[Any], conflicts: Sequence[dict], names: dict[str, str]) -> list[dict]:
+    found: list[dict] = []
+    for group in open_questions:
+        if not getattr(group, "is_question", True):
+            continue
+        found.append(
+            {
+                "id": f"question:{group.question_id}",
+                "kind": QUESTION,
+                "title": _question_title(group.subject),
+                "people": int(group.distinct_users),
+                "conversations": int(group.conversations),
+                "wordings": max(len(group.wordings), 1),
+                "last_seen": group.last_seen_at,
+                "who_decides": _domain_name(group.domain_id, names),
+                "href": f"/admin/improvement/questions?open={quote(group.question_id, safe='')}",
+                "current": None,
+                "current_by": [],
+                "newer": None,
+                "newer_by": [],
+                "used_in": 0,
+                "page": None,
+            }
+        )
+    for conflict in conflicts:
+        found.append(
+            {
+                "id": f"contradiction:{conflict['id']}",
+                "kind": CONTRADICTION,
+                "title": conflict["question"],
+                "people": conflict["people"],
+                "conversations": conflict["conversations"],
+                "wordings": 1,
+                "last_seen": conflict["last_seen"],
+                "who_decides": None,
+                "href": conflict["settle_url"] or (conflict["page"] or {}).get("url"),
+                "current": conflict["current"],
+                "current_by": conflict["current_by"],
+                "newer": conflict["newer"],
+                "newer_by": conflict["newer_by"],
+                "used_in": conflict["used_in"],
+                "page": conflict["page"],
+            }
+        )
+    found.sort(key=lambda h: (h["people"], h["conversations"], h["used_in"], _stamp(h["last_seen"])), reverse=True)
+    return found[:HOT_LIMIT]
+
+
+def _settled_questions(viewer: Viewer, closed: Sequence[Any], week_start: datetime) -> list[dict]:
+    found = []
+    for group in closed:
+        if group.decided_at is None or _stamp(group.decided_at) < week_start:
+            continue
+        found.append(
+            {
+                "id": f"question:{group.question_id}",
+                "kind": QUESTION,
+                "title": _question_title(group.subject),
+                "answer": " ".join(str(group.note or "").split()) or None,
+                "decided_by": _decider(viewer, group.decided_by),
+                "at": group.decided_at,
+                "people": int(group.distinct_users),
+            }
+        )
+    return found
+
+
+def _daily(events: Sequence[dict], moment: datetime) -> list[dict]:
+    today = moment.astimezone(UTC).date()
+    days = [today - timedelta(days=offset) for offset in range(FORTNIGHT.days - 1, -1, -1)]
+    counts = {day: {"learned": 0, "changed": 0} for day in days}
+    for event in events:
+        day = _stamp(event["at"]).astimezone(UTC).date()
+        if day in counts and event["kind"] in (LEARNED, CHANGED):
+            counts[day][event["kind"]] += 1
+    return [{"day": day.isoformat(), **counts[day]} for day in days]
+
+
+def _teachers(events: Sequence[dict]) -> tuple[list[dict], int]:
+    tally: dict[str, int] = {}
+    for event in events:
+        if event["kind"] not in (LEARNED, CHANGED):
+            continue
+        for name in {s["name"] for s in event["sources"] if s.get("name")}:
+            tally[name] = tally.get(name, 0) + 1
+    ranked = sorted(tally.items(), key=lambda pair: (-pair[1], pair[0]))
+    return [{"name": name, "facts": count} for name, count in ranked[:GROWTH_LIMIT]], len(tally)
+
+
+def _grown_pages(events: Sequence[dict]) -> list[dict]:
+    tally: dict[str, dict[str, Any]] = {}
+    for event in events:
+        page = event.get("page")
+        if event["kind"] not in (LEARNED, CHANGED) or not page:
+            continue
+        entry = tally.setdefault(page["url"], {"title": page["title"], "url": page["url"], "facts": 0})
+        entry["facts"] += 1
+    return sorted(tally.values(), key=lambda e: (-e["facts"], e["title"]))[:GROWTH_LIMIT]
 
 
 def _settled_events(viewer: Viewer, since: datetime) -> list[dict]:
@@ -366,9 +541,12 @@ def _stamp(value: Any) -> datetime:
 
 
 def learned(user: dict, *, days: int, now: datetime | None = None) -> dict[str, Any]:
+    from src.brain_pages.load import domain_names
+
     viewer = _viewer(user)
     moment = now or datetime.now(UTC)
-    since = moment - timedelta(days=max(days, WEEK.days))
+    since = moment - max(timedelta(days=days), FORTNIGHT)
+    week_start = moment - WEEK
     revisions, _ = _revision_events(viewer, since)
     events = [
         *revisions,
@@ -377,19 +555,50 @@ def learned(user: dict, *, days: int, now: datetime | None = None) -> dict[str, 
         *_settled_events(viewer, since),
     ]
     events.sort(key=lambda e: (_stamp(e["at"]), e["id"]), reverse=True)
-    conflicts = _open_conflicts(viewer)
+    conflicts = _open_conflicts(viewer, week_start)
     _attach_pages(viewer, [*events, *conflicts])
-    week = moment - WEEK
-    recent = [e for e in events if _stamp(e["at"]) >= week]
-    counts = {kind: sum(1 for e in recent if e["kind"] == kind) for kind in (LEARNED, CHANGED, REMOVED, SETTLED)}
+    open_questions, closed_questions = _questions(viewer)
+    names = domain_names() if open_questions else {}
+    recent = [e for e in events if _stamp(e["at"]) >= week_start]
+    before = [e for e in events if moment - FORTNIGHT <= _stamp(e["at"]) < week_start]
+
+    def tally(rows: Sequence[dict]) -> dict[str, int]:
+        return {kind: sum(1 for e in rows if e["kind"] == kind) for kind in (LEARNED, CHANGED, REMOVED, SETTLED)}
+
+    teachers, people = _teachers(recent)
+    settled = [
+        *_settled_questions(viewer, closed_questions, week_start),
+        *(
+            {
+                "id": e["id"],
+                "kind": CONTRADICTION,
+                "title": e["fact"],
+                "answer": e["fact"],
+                "decided_by": e["decided_by"],
+                "at": e["at"],
+                "people": 0,
+            }
+            for e in recent
+            if e["kind"] == SETTLED
+        ),
+    ]
+    settled.sort(key=lambda s: _stamp(s["at"]), reverse=True)
     shown_since = moment - timedelta(days=days)
     return {
         "days": days,
         "week": {
-            **counts,
+            **tally(recent),
             REFUSED: sum(1 for e in recent if e["kind"] == REFUSED) if viewer.admin else None,
             "contradictions_open": len(conflicts),
+            "questions_open": len(open_questions) if viewer.admin else None,
+            "people": people,
         },
+        "last_week": tally(before),
+        "daily": _daily(events, moment),
+        "hot": _hot(open_questions, conflicts, names),
+        "settled": settled,
+        "teachers": teachers,
+        "pages": _grown_pages(recent),
         "contradictions": conflicts,
         "events": [e for e in events if _stamp(e["at"]) >= shown_since],
         "sees_refused": viewer.admin,

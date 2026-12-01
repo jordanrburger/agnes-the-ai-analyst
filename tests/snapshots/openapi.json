@@ -32775,6 +32775,12 @@
       },
       "BrainLearnedContradictionOut": {
         "properties": {
+          "conversations": {
+            "default": 0,
+            "description": "Conversations the newer statement came from.",
+            "title": "Conversations",
+            "type": "integer"
+          },
           "current": {
             "anyOf": [
               {
@@ -32786,6 +32792,14 @@
             ],
             "description": "What the Brain says now.",
             "title": "Current"
+          },
+          "current_by": {
+            "description": "Who taught what the Brain says now.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Current By",
+            "type": "array"
           },
           "id": {
             "title": "Id",
@@ -32802,6 +32816,38 @@
             ],
             "title": "Item Id"
           },
+          "last_seen": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Seen"
+          },
+          "newer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The newer statement that contradicts it.",
+            "title": "Newer"
+          },
+          "newer_by": {
+            "description": "Who said the newer statement.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Newer By",
+            "type": "array"
+          },
           "page": {
             "anyOf": [
               {
@@ -32811,6 +32857,12 @@
                 "type": "null"
               }
             ]
+          },
+          "people": {
+            "default": 0,
+            "description": "People behind either side.",
+            "title": "People",
+            "type": "integer"
           },
           "question": {
             "title": "Question",
@@ -32839,6 +32891,12 @@
             ],
             "description": "The decide page, when the caller may open the request.",
             "title": "Settle Url"
+          },
+          "used_in": {
+            "default": 0,
+            "description": "Conversations that received the current fact over the last seven days.",
+            "title": "Used In",
+            "type": "integer"
           }
         },
         "required": [
@@ -32850,12 +32908,48 @@
         "title": "BrainLearnedContradictionOut",
         "type": "object"
       },
+      "BrainLearnedDayOut": {
+        "properties": {
+          "changed": {
+            "title": "Changed",
+            "type": "integer"
+          },
+          "day": {
+            "description": "The UTC day, `YYYY-MM-DD`.",
+            "title": "Day",
+            "type": "string"
+          },
+          "learned": {
+            "title": "Learned",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "day",
+          "learned",
+          "changed"
+        ],
+        "title": "BrainLearnedDayOut",
+        "type": "object"
+      },
       "BrainLearnedEventOut": {
         "properties": {
           "at": {
             "format": "date-time",
             "title": "At",
             "type": "string"
+          },
+          "before": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a changed fact, its statement before the change.",
+            "title": "Before"
           },
           "can_undo": {
             "description": "The caller may retire the item (`POST /api/memory/items/{item_id}/retire`): a learned or changed fact that is still the item's current statement, for an admin or a curator of all its domains.",
@@ -32950,6 +33044,162 @@
         "title": "BrainLearnedEventOut",
         "type": "object"
       },
+      "BrainLearnedGrownPageOut": {
+        "properties": {
+          "facts": {
+            "title": "Facts",
+            "type": "integer"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "url",
+          "facts"
+        ],
+        "title": "BrainLearnedGrownPageOut",
+        "type": "object"
+      },
+      "BrainLearnedHotOut": {
+        "properties": {
+          "conversations": {
+            "title": "Conversations",
+            "type": "integer"
+          },
+          "current": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current"
+          },
+          "current_by": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Current By",
+            "type": "array"
+          },
+          "href": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where the caller settles or answers it.",
+            "title": "Href"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "description": "`question` (an open knowledge question; admins only) or `contradiction`.",
+            "enum": [
+              "question",
+              "contradiction"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "last_seen": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Seen"
+          },
+          "newer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Newer"
+          },
+          "newer_by": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Newer By",
+            "type": "array"
+          },
+          "page": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BrainLearnedPageOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "people": {
+            "description": "Distinct people who ran into it.",
+            "title": "People",
+            "type": "integer"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "used_in": {
+            "default": 0,
+            "title": "Used In",
+            "type": "integer"
+          },
+          "who_decides": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The memory domain that owns the question, when it has one.",
+            "title": "Who Decides"
+          },
+          "wordings": {
+            "description": "How many different wordings of the question were grouped into it.",
+            "title": "Wordings",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "title",
+          "people",
+          "conversations",
+          "wordings",
+          "last_seen"
+        ],
+        "title": "BrainLearnedHotOut",
+        "type": "object"
+      },
       "BrainLearnedOut": {
         "properties": {
           "contradictions": {
@@ -32958,6 +33208,14 @@
               "$ref": "#/components/schemas/BrainLearnedContradictionOut"
             },
             "title": "Contradictions",
+            "type": "array"
+          },
+          "daily": {
+            "description": "Facts learned and changed per day over the last 14 days.",
+            "items": {
+              "$ref": "#/components/schemas/BrainLearnedDayOut"
+            },
+            "title": "Daily",
             "type": "array"
           },
           "days": {
@@ -32972,9 +33230,45 @@
             "title": "Events",
             "type": "array"
           },
+          "hot": {
+            "description": "What the company is trying to settle right now, most people first: open knowledge questions (admins only) and open contradictions, at most five.",
+            "items": {
+              "$ref": "#/components/schemas/BrainLearnedHotOut"
+            },
+            "title": "Hot",
+            "type": "array"
+          },
+          "last_week": {
+            "$ref": "#/components/schemas/BrainLearnedTallyOut",
+            "description": "The same counts for the seven days before."
+          },
+          "pages": {
+            "description": "The Brain pages that grew the most this week.",
+            "items": {
+              "$ref": "#/components/schemas/BrainLearnedGrownPageOut"
+            },
+            "title": "Pages",
+            "type": "array"
+          },
           "sees_refused": {
             "title": "Sees Refused",
             "type": "boolean"
+          },
+          "settled": {
+            "description": "Questions and contradictions settled this week.",
+            "items": {
+              "$ref": "#/components/schemas/BrainLearnedSettledOut"
+            },
+            "title": "Settled",
+            "type": "array"
+          },
+          "teachers": {
+            "description": "Who taught the most facts this week.",
+            "items": {
+              "$ref": "#/components/schemas/BrainLearnedTeacherOut"
+            },
+            "title": "Teachers",
+            "type": "array"
           },
           "week": {
             "$ref": "#/components/schemas/BrainLearnedWeekOut",
@@ -32984,6 +33278,12 @@
         "required": [
           "days",
           "week",
+          "last_week",
+          "daily",
+          "hot",
+          "settled",
+          "teachers",
+          "pages",
           "contradictions",
           "events",
           "sees_refused"
@@ -33007,6 +33307,68 @@
           "title"
         ],
         "title": "BrainLearnedPageOut",
+        "type": "object"
+      },
+      "BrainLearnedSettledOut": {
+        "properties": {
+          "answer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Answer"
+          },
+          "at": {
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "decided_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided By"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "question",
+              "contradiction"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "people": {
+            "title": "People",
+            "type": "integer"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "title",
+          "answer",
+          "decided_by",
+          "at",
+          "people"
+        ],
+        "title": "BrainLearnedSettledOut",
         "type": "object"
       },
       "BrainLearnedSourceOut": {
@@ -33039,6 +33401,52 @@
         "title": "BrainLearnedSourceOut",
         "type": "object"
       },
+      "BrainLearnedTallyOut": {
+        "properties": {
+          "changed": {
+            "title": "Changed",
+            "type": "integer"
+          },
+          "learned": {
+            "title": "Learned",
+            "type": "integer"
+          },
+          "removed": {
+            "title": "Removed",
+            "type": "integer"
+          },
+          "settled": {
+            "title": "Settled",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "learned",
+          "changed",
+          "removed",
+          "settled"
+        ],
+        "title": "BrainLearnedTallyOut",
+        "type": "object"
+      },
+      "BrainLearnedTeacherOut": {
+        "properties": {
+          "facts": {
+            "title": "Facts",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "facts"
+        ],
+        "title": "BrainLearnedTeacherOut",
+        "type": "object"
+      },
       "BrainLearnedWeekOut": {
         "properties": {
           "changed": {
@@ -33052,6 +33460,24 @@
           "learned": {
             "title": "Learned",
             "type": "integer"
+          },
+          "people": {
+            "default": 0,
+            "description": "People who taught the facts learned or changed this week.",
+            "title": "People",
+            "type": "integer"
+          },
+          "questions_open": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Open knowledge questions; null for a caller who is not an admin.",
+            "title": "Questions Open"
           },
           "refused": {
             "anyOf": [

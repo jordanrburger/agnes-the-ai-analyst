@@ -12508,9 +12508,18 @@ access token.
   What the Brain learned: what changed in company memory and why, from
   recorded events, never from a diff of page text. `?days=` (1 to 90, default
   30) is how far back `events` go. The answer is `{days, week, contradictions,
-  events, sees_refused}`: `week` counts the last seven days (`learned`,
-  `changed`, `removed`, `settled`, `refused` (`null` unless the caller is an
-  admin) and `contradictions_open`); `contradictions` are the open conflicts
+  events, sees_refused, last_week, daily, hot, settled, teachers, pages}`:
+  `week` counts the last seven days (`learned`, `changed`, `removed`,
+  `settled`, `refused` and `questions_open` (`null` unless the caller is an
+  admin), `contradictions_open` and `people` who taught); `last_week` has the
+  same counts for the seven days before; `daily` counts facts learned and
+  changed per UTC day over 14 days; `hot` is at most five things people are
+  trying to settle, most people first: open contradictions and, for admins,
+  open knowledge questions (`{id, kind, title, people, conversations,
+  wordings, last_seen, who_decides, href, current, current_by, newer,
+  newer_by, used_in, page}`); `settled` lists questions and contradictions
+  decided this week; `teachers` and `pages` rank who taught and which Brain
+  pages grew this week; `contradictions` are the open conflicts
   between stored memory and a new statement (`{id, question, item_id, current,
   requested_at, settle_url, page}`, `settle_url` the decide page only when the
   caller may open the request); each event is `{id, kind, at, fact, item_id,

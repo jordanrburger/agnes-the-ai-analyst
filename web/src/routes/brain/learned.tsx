@@ -1,8 +1,13 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useEffect } from 'react'
-import { useLearnedPage } from '../../features/brain-learned/useLearnedPage'
-import type { Learned } from '../../features/brain-learned/api'
-import { DetailPage } from '../../patterns'
+import {
+  LEARNED_COPY,
+  learnedChart,
+  learnedLead,
+  useLearnedPage,
+} from '../../features/brain-learned/useLearnedPage'
+import { LoadFailed } from '../../patterns'
+import { LandingPage, LandingSkeletonRows } from '../../patterns/LandingPage'
 
 type LearnedSearch = { view?: 'refused'; event?: string }
 
@@ -20,10 +25,10 @@ function BrainLearnedRoute() {
   const { api, bootstrap } = Route.useRouteContext()
 
   useEffect(() => {
-    document.title = `What the Brain learned — ${bootstrap.instance.name}`
+    document.title = `${LEARNED_COPY.title} — ${bootstrap.instance.name}`
   }, [bootstrap.instance.name])
 
-  const { page, dialog } = useLearnedPage(api, {
+  const { query, blocks, dialog } = useLearnedPage(api, {
     selected: event ?? null,
     onSelect: (id) =>
       void navigate({
@@ -33,5 +38,23 @@ function BrainLearnedRoute() {
       }),
     navigate: (href) => void navigate({ href }),
   })
-  return <DetailPage<Learned> {...page}>{dialog}</DetailPage>
+  const data = query.data
+  return (
+    <LandingPage
+      title={LEARNED_COPY.title}
+      eyebrow={LEARNED_COPY.eyebrow}
+      lead={data ? learnedLead(data) : undefined}
+      hero={data ? learnedChart(data) : undefined}
+      still
+    >
+      {data ? (
+        blocks(data)
+      ) : query.isError ? (
+        <LoadFailed what="what the Brain learned" query={query} />
+      ) : (
+        <LandingSkeletonRows rows={6} />
+      )}
+      {dialog}
+    </LandingPage>
+  )
 }

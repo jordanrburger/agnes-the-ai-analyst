@@ -32973,16 +32973,29 @@ export interface components {
             };
         };
         BrainLearnedContradictionOut: {
+            conversations: number;
             current?: string | null;
+            current_by?: string[];
             id: string;
             item_id: string | null;
+            last_seen?: string | null;
+            newer?: string | null;
+            newer_by?: string[];
             page?: components["schemas"]["BrainLearnedPageOut"] | null;
+            people: number;
             question: string;
             requested_at: string | null;
             settle_url?: string | null;
+            used_in: number;
+        };
+        BrainLearnedDayOut: {
+            changed: number;
+            day: string;
+            learned: number;
         };
         BrainLearnedEventOut: {
             at: string;
+            before?: string | null;
             can_undo: boolean;
             decided_by?: string | null;
             fact: string;
@@ -32993,25 +33006,74 @@ export interface components {
             reason?: string | null;
             sources: components["schemas"]["BrainLearnedSourceOut"][];
         };
+        BrainLearnedGrownPageOut: {
+            facts: number;
+            title: string;
+            url: string;
+        };
+        BrainLearnedHotOut: {
+            conversations: number;
+            current?: string | null;
+            current_by?: string[];
+            href?: string | null;
+            id: string;
+            kind: "question" | "contradiction";
+            last_seen: string | null;
+            newer?: string | null;
+            newer_by?: string[];
+            page?: components["schemas"]["BrainLearnedPageOut"] | null;
+            people: number;
+            title: string;
+            used_in: number;
+            who_decides?: string | null;
+            wordings: number;
+        };
         BrainLearnedOut: {
             contradictions: components["schemas"]["BrainLearnedContradictionOut"][];
+            daily: components["schemas"]["BrainLearnedDayOut"][];
             days: number;
             events: components["schemas"]["BrainLearnedEventOut"][];
+            hot: components["schemas"]["BrainLearnedHotOut"][];
+            last_week: components["schemas"]["BrainLearnedTallyOut"];
+            pages: components["schemas"]["BrainLearnedGrownPageOut"][];
             sees_refused: boolean;
+            settled: components["schemas"]["BrainLearnedSettledOut"][];
+            teachers: components["schemas"]["BrainLearnedTeacherOut"][];
             week: components["schemas"]["BrainLearnedWeekOut"];
         };
         BrainLearnedPageOut: {
             title: string;
             url: string;
         };
+        BrainLearnedSettledOut: {
+            answer: string | null;
+            at: string;
+            decided_by: string | null;
+            id: string;
+            kind: "question" | "contradiction";
+            people: number;
+            title: string;
+        };
         BrainLearnedSourceOut: {
             conversation_url?: string | null;
             name?: string | null;
+        };
+        BrainLearnedTallyOut: {
+            changed: number;
+            learned: number;
+            removed: number;
+            settled: number;
+        };
+        BrainLearnedTeacherOut: {
+            facts: number;
+            name: string;
         };
         BrainLearnedWeekOut: {
             changed: number;
             contradictions_open: number;
             learned: number;
+            people: number;
+            questions_open?: number | null;
             refused?: number | null;
             removed: number;
             settled: number;
