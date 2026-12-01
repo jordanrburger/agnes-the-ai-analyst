@@ -197,8 +197,6 @@ export function TemplateDetail({
   onDelete,
   updating = false,
   canChooseAgent = false,
-  onUse,
-  using = false,
 }: {
   templateId: string
   fallback?: AgentTemplateItem
@@ -212,8 +210,6 @@ export function TemplateDetail({
   onDelete?: (t: AgentTemplateDetail) => void
   updating?: boolean
   canChooseAgent?: boolean
-  onUse?: (t: AgentTemplateDetail) => void
-  using?: boolean
 }) {
   const query = useTemplateDetail(client, templateId)
   const t = query.data
@@ -267,18 +263,9 @@ export function TemplateDetail({
                   Edit template
                 </Button>
               ) : null}
-              {onUse ? (
-                <Button
-                  onClick={() => onUse(t)}
-                  disabledReason={using ? 'Creating the agent…' : undefined}
-                >
-                  Use template
-                </Button>
-              ) : (
-                <Button asChild>
-                  <AppLink href={templateHref(t)}>Use template</AppLink>
-                </Button>
-              )}
+              <Button asChild>
+                <AppLink href={templateHref(t)}>Use template</AppLink>
+              </Button>
               {menu.length > 0 ? (
                 <OverflowMenu label={`More actions for ${t.name}`} items={menu} />
               ) : null}

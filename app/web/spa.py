@@ -469,8 +469,7 @@ def _retired_builder_target(query: Any) -> str:
     if query.get("open"):
         kept = [(key, query.get(key)) for key in ("open", "schedule") if query.get(key)]
         return "/agents?" + urlencode(kept)
-    template = query.get("template")
-    return "/agents?" + urlencode({"view": "templates", "tpl": template}) if template else "/agents"
+    return "/agents"
 
 
 def _agents_builder_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
@@ -478,9 +477,7 @@ def _agents_builder_redirect(request: Request, _user: dict[str, Any] | None) -> 
     if get_agent_builder_retired():
         if query.get("open") and query.get("section"):
             return _retired_builder_target(query)
-        if query.get("template"):
-            return "/agents?" + urlencode({"view": "templates", "tpl": query.get("template")})
-        return "/agents" if query.get("new") else None
+        return "/agents" if query.get("new") or query.get("template") else None
     if (query.get("open") and query.get("section")) or query.get("new") or query.get("template"):
         return "/agents/build?" + urlencode(list(query.items()))
     return None

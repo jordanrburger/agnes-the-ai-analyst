@@ -309,3 +309,12 @@ Same day, after Zdeněk's look at it on zs-test: there is no Technical settings 
 the panel does not show is changed by asking the agent in its chat (or by workflows), and
 `/agents/build` and `/agents/settings` links open the agent's chat with its panel. The panel's Place
 card is called **Where it belongs**, and the Responsibilities in About read **Responsible for**.
+
+## Addendum, 1 Dec 2026: no agent templates
+
+The product owner decided that agent templates go away completely. With `agent_builder_retired` on there
+is no template gallery, no template pages or dialogs, no templates on the empty Agents page, no template
+offer in a New agent's first message and no Save as template (the chat's `lifecycle: save_as_template`
+is refused as `templates_retired`); template links open Agents. The "apply a template" route, CLI command
+and MCP tool this design proposed were removed before shipping. The `/api/v1/agent-templates` routes go
+with the builder in the follow-up PR.

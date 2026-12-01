@@ -41,7 +41,6 @@ export interface AgentsWelcomeProps {
 export interface WelcomeStart {
   describe: (brief: string) => void
   blank: () => void
-  useTemplate: (template: AgentTemplate) => void
   busy: boolean
 }
 
@@ -179,19 +178,7 @@ export function AgentsWelcome({
                 <ul className="agents-welcome__grid">
                   {g.templates.map((t) => (
                     <li key={t.id}>
-                      <AppLink
-                        className="agents-welcome__starter"
-                        href={templateHref(t)}
-                        aria-disabled={start?.busy || undefined}
-                        onClick={
-                          start
-                            ? (e) => {
-                                e.preventDefault()
-                                if (!start.busy) start.useTemplate(t)
-                              }
-                            : undefined
-                        }
-                      >
+                      <AppLink className="agents-welcome__starter" href={templateHref(t)}>
                         <strong>{t.name}</strong>
                         {t.description ? <span>{t.description}</span> : null}
                         <em>Use template</em>

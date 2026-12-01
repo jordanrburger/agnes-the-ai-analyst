@@ -1161,7 +1161,6 @@ _POSTING_TOOLS = frozenset(
         "agent_schedule_list",
         "create_agent_from_conversation",
         "agent_creation_undo",
-        "agent_template_apply",
         "agent_settings_update",
         "agent_settings_undo",
         "agent_settings_withdraw",

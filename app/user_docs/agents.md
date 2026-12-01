@@ -50,7 +50,8 @@ new chat has no picker and is always with it.
 
 With no agents yet, [Agents](/agents) explains what they are. Describe a job
 in a sentence and **Build it** opens the builder with your sentence ready
-to send, or start from one of the templates shown below it.
+to send, or start from one of the templates shown below it. Where your admin
+retired the agent builder, there are no templates: describe the job or start blank.
 
 ## Creating an agent in conversation
 
@@ -66,9 +67,8 @@ Where your admin retired the agent builder, you make and change agents without i
   **New agent** and asks what it should do for you and what it should check with you before acting.
   When you answer, it names itself after the job, and the answer shows **Rename** and **Undo**.
   A New agent you never wrote to is removed after a day, so a stray click leaves nothing behind.
-- Its first message also offers three templates, with a link to all of them. A template gives the
-  agent its role, instructions, tone and greeting; the data and schedule it suggests arrive as a
-  card you apply or decline. **Use template** in the template gallery does the same for a new agent.
+- There are no agent templates: no template gallery, no **Save as template** and no template
+  pages. Links to a template open [Agents](/agents).
 - The [agent panel](#the-agent-panel) beside the conversation is where you set the agent up:
   - **About**: its name, what it's for and what it is responsible for, its instructions (how it works and
     how it talks to you) and what it checks with you before acting;
@@ -126,8 +126,7 @@ its **More actions** menu. The template copies the role, instructions, tone and 
 never the agent's data, connections, memory, schedules or sharing. It stays
 private until you share it. Saving again under a name you already use creates
 another template with the next free name (`-2`, `-3`, ...). Where your admin
-retired the agent builder, agents have no **Save as template**, and templates
-have no **Update from agent**: templates come from your team and from {{ brand }}.
+retired the agent builder, there are no templates at all.
 
 **Manage templates** in the New agent window opens your own templates. There
 you can **Edit** a template's name and description, **Update from agent** to

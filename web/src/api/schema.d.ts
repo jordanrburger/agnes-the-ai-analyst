@@ -22095,22 +22095,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/agents/{agent_id}/apply-template": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["apply_agent_template_api_v1_agents__agent_id__apply_template_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/agents/{agent_id}/avatar": {
         parameters: {
             query?: never;
@@ -30472,9 +30456,6 @@ export interface components {
             files_overwritten: number;
             mode: string;
             template_sha?: string | null;
-        };
-        ApplyTemplateRequest: {
-            template_id: string;
         };
         ApprovalBlock: {
             admin_override?: boolean | null;
@@ -53197,11 +53178,6 @@ export interface components {
             ok: boolean;
             status_code: number | null;
         };
-        TemplateAppliedOut: {
-            agent_id: string;
-            applied: string[];
-            proposals: components["schemas"]["TemplateProposal"][];
-        };
         TemplateFields: {
             data_gaps?: components["schemas"]["DataGap"][] | null;
             greeting?: string | null;
@@ -53219,11 +53195,6 @@ export interface components {
         };
         TemplatePreviewRequest: {
             content: string;
-        };
-        TemplateProposal: {
-            fields: string[];
-            id: string;
-            kind: "settings";
         };
         TemplatePutRequest: {
             content: string;
@@ -130053,53 +130024,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ActionToolsResponse"];
-                };
-            };
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    apply_agent_template_api_v1_agents__agent_id__apply_template_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                agent_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ApplyTemplateRequest"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["TemplateAppliedOut"];
                 };
             };
             401: {

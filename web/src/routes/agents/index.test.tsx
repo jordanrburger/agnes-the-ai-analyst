@@ -1036,40 +1036,20 @@ describe('AgentsPage', () => {
     expect(screen.queryByRole('dialog', { name: 'New agent' })).toBeNull()
   })
 
-  it('starts an agent from a template without the builder once it is retired', async () => {
-    const bodies: unknown[] = []
-    mount(
-      {
-        'GET /api/v1/agent-templates': () => json({ sections: TEMPLATE_SECTIONS }),
-        'GET /api/v1/agent-templates/t1': () =>
-          json({ ...BUILTIN_DETAIL, id: 't1', name: 'Revenue digest', section: 'team' }),
-        'POST /api/v1/agents': async (req) => {
-          bodies.push(await req.json())
-          return json({ id: 'new2', name: 'Revenue digest' }, 201)
-        },
-        'POST /api/v1/agents/new2/apply-template': async (req) => {
-          bodies.push(await req.json())
-          return json({ agent_id: 'new2', applied: ['role'], proposals: [] })
-        },
-      },
-      PAGE,
-      false,
-      { plugins_destination: false, agent_builder_retired: true },
-    )
-    await screen.findAllByText('Close checker')
-    await userEvent.click(screen.getByRole('button', { name: 'New agent' }))
-    const dialog = await screen.findByRole('dialog', { name: 'New agent' })
-    expect(within(dialog).queryByRole('link', { name: 'Start blank' })).toBeNull()
-    expect(within(dialog).queryByLabelText('Describe the job')).toBeNull()
-    await userEvent.click(within(dialog).getByRole('option', { name: /Revenue digest/ }))
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Use template' }))
-    await waitFor(() =>
-      expect(bodies).toEqual([
-        { name: '', created_via: 'agents_plus', template_entity_id: 't1', knowledge: [] },
-        { template_id: 't1' },
-      ]),
-    )
-  })
+  it.each(['/agents?from_template=1', '/agents?view=templates&tpl=t1'])(
+    'offers no templates once the builder is retired: %s',
+    async (entry) => {
+      mount(
+        { 'GET /api/v1/agent-templates': () => json({ sections: TEMPLATE_SECTIONS }) },
+        entry,
+        false,
+        { plugins_destination: false, agent_builder_retired: true },
+      )
+      await screen.findAllByText('Close checker')
+      expect(screen.queryByRole('dialog', { name: 'New agent' })).toBeNull()
+      expect(screen.queryByText('Revenue digest')).toBeNull()
+    },
+  )
 
   it('drafts an agent from a described job in the gallery', async () => {
     const assign = vi.fn()

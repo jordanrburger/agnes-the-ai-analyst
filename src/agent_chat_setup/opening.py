@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import logging
 from typing import Any
 
 from src.agent_chat_setup.check_before import (
@@ -9,8 +8,6 @@ from src.agent_chat_setup.check_before import (
     check_before_of,
     with_check_before_removed,
 )
-
-logger = logging.getLogger(__name__)
 
 SETUP_FENCE = "setup_choices"
 
@@ -114,16 +111,6 @@ def seed_opening(agent: dict[str, Any], conversation_id: str) -> None:
         client_msg_id = f"agent-greeting-{agent['id']}"
     if not text:
         return
-    starters = (
-        starter_templates(str(agent.get("owner_user_id") or "")) if is_placeholder_name(agent.get("name")) else []
-    )
-    if starters:
-        chips = "\n".join(f"- Start from the “{name}” template" for _, name in starters)
-        offer = "Or start from a template, or see [all templates](/agents?from_template=1)."
-        fence = f"```{SETUP_FENCE}"
-        head, _, tail = text.partition(fence)
-        text = f"{head}{offer}\n\n{fence}{tail}" if tail else f"{text}\n\n{offer}"
-        text = f"{text}\n\n```next_actions\n{chips}\n```"
     agent_conversation_repo().append_opening(session_id=conversation_id, content=text, client_msg_id=client_msg_id)
 
 
@@ -166,34 +153,7 @@ def setup_turn_note(agent_id: str, session_id: str) -> str:
     note = _open_setup_note(agent, agent_id, session_id)
     if not is_placeholder_name(agent.get("name")):
         return note
-    starters = starter_templates(str(agent.get("owner_user_id") or ""))
-    offered = (
-        "[Your opening offered these templates: "
-        + "; ".join(f"“{name}” (id `{template_id}`)" for template_id, name in starters)
-        + ". When the person picks one, call `agent_template_apply` with its id; for another template they name, "
-        "pass its exact name. Then tell them what was set and that a card holds the rest.]"
-        if starters
-        else ""
-    )
-    return f"{note}{NAMES_ITSELF}{offered}"
-
-
-STARTER_TEMPLATES = 3
-
-
-def starter_templates(owner_id: str) -> list[tuple[str, str]]:
-    from app.api.agent_templates import list_agent_templates
-    from app.instance_config import get_agent_builder_retired
-
-    if not owner_id or not get_agent_builder_retired():
-        return []
-    try:
-        sections = {s["key"]: s["templates"] for s in list_agent_templates({"id": owner_id})["sections"]}
-    except Exception:
-        logger.warning("starter templates unavailable for %s", owner_id, exc_info=True)
-        return []
-    people = sorted([*sections.get("team", []), *sections.get("mine", [])], key=lambda t: -int(t["used_count"] or 0))
-    return [(t["id"], t["name"]) for t in [*people, *sections.get("builtin", [])][:STARTER_TEMPLATES]]
+    return f"{note}{NAMES_ITSELF}"
 
 
 NAMES_ITSELF = (

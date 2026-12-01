@@ -619,6 +619,10 @@ def _no_read(agent: dict[str, Any]) -> None:
 
 
 def _action_plan(requested: Any, current: Any, agent: dict[str, Any]) -> str:
+    from app.instance_config import get_agent_builder_retired
+
+    if requested == "save_as_template" and get_agent_builder_retired():
+        raise _refused("templates_retired", "Agent templates are no longer available.")
     return str(requested)
 
 

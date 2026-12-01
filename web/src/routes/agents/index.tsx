@@ -320,11 +320,12 @@ function AgentsRoute() {
   )
   const nextLook = useMotionEnv().look
   const simpleList = bootstrap.switches?.simple_agents_list ?? false
+  const retiredBuilder = bootstrap.switches?.agent_builder_retired ?? false
   const galleryTemplates = nextLook || simpleList
   const linkedView = toAgentView(search.view)
   const view: AgentView = simpleList
     ? 'all'
-    : ((linkedView === 'templates' && nextLook ? null : linkedView) ?? 'all')
+    : ((linkedView === 'templates' && (nextLook || retiredBuilder) ? null : linkedView) ?? 'all')
   const strayView = search.view !== undefined && search.view !== (view === 'all' ? undefined : view)
   useEffect(() => {
     if (!strayView) return
@@ -586,10 +587,12 @@ function AgentsRoute() {
 
   useEffect(() => {
     if (!search.from_template) return
-    setPicked(null)
-    setPicking(true)
+    if (!retiredBuilder) {
+      setPicked(null)
+      setPicking(true)
+    }
     void navigate({ search: (s) => ({ ...s, from_template: undefined }), replace: true })
-  }, [search.from_template, navigate])
+  }, [search.from_template, retiredBuilder, navigate])
 
   const [linkedPick, setLinkedPick] = useState<string | null>(null)
   const linkedPickDetail = useTemplateDetail(client, galleryTemplates ? linkedPick : null)
@@ -602,15 +605,17 @@ function AgentsRoute() {
   }, [linkedPickDetail.error])
 
   useEffect(() => {
-    if (!galleryTemplates || linkedView !== 'templates') return
-    setPicked(search.tpl ?? null)
-    setLinkedPick(search.tpl ?? null)
-    setPicking(true)
+    if (!(galleryTemplates || retiredBuilder) || linkedView !== 'templates') return
+    if (!retiredBuilder) {
+      setPicked(search.tpl ?? null)
+      setLinkedPick(search.tpl ?? null)
+      setPicking(true)
+    }
     void navigate({
       search: (s) => ({ ...s, view: undefined, tpl: undefined, category: undefined, q: undefined }),
       replace: true,
     })
-  }, [galleryTemplates, linkedView, search.tpl, navigate])
+  }, [galleryTemplates, retiredBuilder, linkedView, search.tpl, navigate])
 
   const linkedTemplate = useTemplateDetail(
     client,
@@ -769,10 +774,9 @@ function AgentsRoute() {
 
   const [naming, setNaming] = useState(false)
   const [renamingId, setRenamingId] = useState<string | null>(null)
-  const retiredBuilder = bootstrap.switches?.agent_builder_retired ?? false
   const oneClick = retiredBuilder && (bootstrap.switches?.agent_chat_setup ?? false)
   const startNew = () =>
-    oneClick ? createNow.mutate() : simpleList ? setNaming(true) : openGallery()
+    oneClick ? createNow.mutate() : simpleList || retiredBuilder ? setNaming(true) : openGallery()
   const openAgentById = (id: string) => {
     landingHeld.current = false
     setBadLink(false)
@@ -826,25 +830,6 @@ function AgentsRoute() {
         })
         return
       }
-      openAgentById(created.id)
-    },
-  })
-  const fromTemplate = useMutation({
-    mutationFn: async (template: { id: string; name: string }) => {
-      const created = await client.create('', {
-        createdVia: 'agents_plus',
-        templateId: template.id,
-      })
-      await client.applyTemplate(created.id, template.id)
-      return created
-    },
-    meta: { success: 'Agent created from the template.' },
-    onSuccess: async (created) => {
-      setPicking(false)
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: QUERY_KEY }),
-        queryClient.invalidateQueries({ queryKey: ACTIVITY_KEY }),
-      ])
       openAgentById(created.id)
     },
   })
@@ -1311,8 +1296,8 @@ function AgentsRoute() {
   const welcome = (variant: 'page' | 'pane') => (
     <AgentsWelcome
       brand={brand}
-      templates={templateList}
-      groups={templateSections.map((section) => ({
+      templates={retiredBuilder ? [] : templateList}
+      groups={(retiredBuilder ? [] : templateSections).map((section) => ({
         key: section.key,
         title: sectionTitle(section.key, brand),
         templates: section.templates,
@@ -1327,8 +1312,7 @@ function AgentsRoute() {
           ? {
               describe: (brief) => void navigate({ search: (s) => ({ ...s, brief }) }),
               blank: () => createNow.mutate(),
-              useTemplate: (t) => fromTemplate.mutate(t),
-              busy: createNow.isPending || fromTemplate.isPending,
+              busy: createNow.isPending,
             }
           : undefined
       }
@@ -1456,8 +1440,6 @@ function AgentsRoute() {
         rememberFocus()
         setDeletingTemplate(t)
       }}
-      onUse={oneClick ? (t) => fromTemplate.mutate(t) : undefined}
-      using={fromTemplate.isPending}
     />
   ) : null
 
@@ -1990,7 +1972,7 @@ function AgentsRoute() {
         onCreate={(name) => create.mutate(name)}
       />
       <NewAgentGallery
-        open={picking}
+        open={picking && !retiredBuilder}
         brand={brand}
         client={client}
         sections={templateSections}
@@ -1998,8 +1980,6 @@ function AgentsRoute() {
         onRetry={() => void templateQuery.refetch()}
         value={picked}
         onChange={setPicked}
-        onUseTemplate={retiredBuilder ? (t) => fromTemplate.mutate(t) : undefined}
-        using={fromTemplate.isPending}
         onCancel={() => setPicking(false)}
         onBrowse={() => {
           setPicking(false)

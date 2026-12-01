@@ -1456,6 +1456,14 @@ def _undo_locked(row: dict[str, Any], user_id: str, ctx: Ctx, reach: Any) -> dic
     return change_view(done, agent, revealed=ctx.reveals)
 
 
+def lifecycle_choices() -> list[str]:
+    from app.instance_config import get_agent_builder_retired
+
+    if get_agent_builder_retired():
+        return ["duplicate", "delete"]
+    return ["duplicate", "save_as_template", "delete"]
+
+
 def _choices_for(agent: dict[str, Any], owner_id: str, request: Request, human: bool) -> dict[str, Any]:
     from app.agent_execution_policy import get_execution_policy
     from app.api.agent_settings_fields import APPROVAL_LEVELS, _share_targets
@@ -1479,7 +1487,7 @@ def _choices_for(agent: dict[str, Any], owner_id: str, request: Request, human: 
         ],
         "execution_profile": {key: value for key, value in policy.items() if key != "egress_warnings"},
         "my_approval_level": [*(level for level in APPROVAL_LEVELS if approval_level.within_limit(level)), "default"],
-        "lifecycle": ["duplicate", "save_as_template", "delete"],
+        "lifecycle": lifecycle_choices(),
     }
 
 
