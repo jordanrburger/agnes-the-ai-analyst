@@ -1417,7 +1417,7 @@ def _sql_like_spans(text: str) -> list[tuple[int, int]]:
             if match.group().isupper() or positional_context
             else _SQL_LEADING_POSITIONAL_RE.search(operand)
         )
-        operand_end = match.end() + len(operand.rstrip())
+        operand_end = match.end() + len(text[match.end() : match.end() + len(operand)].rstrip())
         escaped = _SQL_ESCAPE_RE.search(operand) and not any(
             match.end() <= start < operand_end for start in empty_escapes
         )

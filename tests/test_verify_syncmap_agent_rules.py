@@ -559,8 +559,13 @@ def test_escape_on_the_next_line_counts_only_for_the_predicate_ending_its_line()
 
 
 def test_an_edit_to_the_clause_after_a_predicate_does_not_report_the_predicate():
-    source = 'q = (\n    "WHERE email ILIKE :like "\n    "ORDER BY email"\n)\n'
+    source = 'q = (\n    "WHERE email ILIKE :like"\n    " ORDER BY email"\n)\n'
     assert _like_findings(source, added=[3]) == []
+
+
+def test_an_edit_to_the_quoted_end_of_a_bound_pattern_is_reported():
+    source = 'q = (\n    "WHERE name LIKE :p || "\n    "\'%\'"\n)\n'
+    assert [f.line for f in _like_findings(source, added=[3])] == [3]
 
 
 def test_a_like_inside_multiline_sql_is_reported_on_its_own_line():
