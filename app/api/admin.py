@@ -16321,6 +16321,14 @@ _RETIRED_CONFIG_KEYS: dict[tuple[str, ...], str] = {
         "instance. Send null to remove a leftover value."
     ),
     ("features", "keboola_export_full_refresh"): ("it is ignored. Send null to remove a leftover value."),
+    ("library", "auto_share_admin_uploads"): (
+        "it is ignored; admin Library uploads are never shared with Everyone automatically. "
+        "Send null to remove a leftover value."
+    ),
+    ("mcp", "source_url_runtime_enforce"): (
+        "it is ignored; the MCP source-url policy is always enforced at every credentialed call. "
+        "Send null to remove a leftover value."
+    ),
     ("features", "agents_inbox_next_enabled"): (
         "it is ignored; the Agents and Inbox workflow is on every instance. Send null to remove a leftover value."
     ),
