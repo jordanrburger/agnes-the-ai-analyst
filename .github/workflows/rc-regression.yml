@@ -89,6 +89,24 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Refuse a daily run while a release holds it
+        if: inputs.target == 'daily'
+        env:
+          RC_DAILY_HOLD: ${{ vars.RC_DAILY_HOLD }}
+        run: |
+          set -euo pipefail
+          if [ "${RC_DAILY_HOLD}" = "none" ]; then
+            exit 0
+          fi
+          if [[ ! "${RC_DAILY_HOLD}" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || ! until="$(date -u -d "${RC_DAILY_HOLD}" +%s)"; then
+            echo "::error::RC_DAILY_HOLD is '${RC_DAILY_HOLD}', neither none nor a UTC time YYYY-MM-DDTHH:MM:SSZ"
+            exit 1
+          fi
+          if [ "$(date -u +%s)" -lt "${until}" ]; then
+            echo "::error::a release holds the daily regression until ${RC_DAILY_HOLD} (RC_DAILY_HOLD); a daily run must not touch qa-baseline now"
+            exit 1
+          fi
+
       - name: Refuse malformed inputs and missing configuration
         id: config
         env:
@@ -1266,7 +1284,7 @@ jobs:
     needs: [readiness, align, suite, suite-exclusive, rerun, rerun-exclusive]
     if: always()
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     permissions:
       contents: read
       actions: read
@@ -1383,44 +1401,6 @@ jobs:
           python3 scripts/rc/slack_message.py --payload semaphore/slack.json
           --webhook-env RC_SEMAPHORE_SLACK_WEBHOOK --timeout-s "${RC_SLACK_TIMEOUT_S}"
 
-      - name: Report the findings to Linear
-        id: linear
-        if: always() && steps.verdict.outcome == 'success'
-        env:
-          MODE: ${{ vars.RC_LINEAR_REPORT_MODE }}
-          RC_LINEAR_PROJECT_ID: ${{ vars.RC_LINEAR_PROJECT_ID }}
-          RC_LINEAR_API_KEY: ${{ secrets.RC_LINEAR_API_KEY }}
-        run: |
-          set -euo pipefail
-          case "${MODE}" in
-            off)
-              echo "Linear report off" >> "${GITHUB_STEP_SUMMARY}"
-              exit 0 ;;
-            dry-run|on) ;;
-            *)
-              echo "::error::the repository variable RC_LINEAR_REPORT_MODE must be off, dry-run or on (got '${MODE}')"
-              exit 1 ;;
-          esac
-          python3 scripts/rc/require_config.py --var RC_LINEAR_PROJECT_ID --secret RC_LINEAR_API_KEY \
-            --purpose "the Linear report"
-          started="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/attempts/1" --jq .run_started_at)"
-          run_date="$(TZ=Europe/Prague date -d "${started}" +%F)"
-          code=0
-          python3 scripts/rc/linear_report.py --result semaphore/result.json \
-            --run-date "${run_date}" --run-url "${RUN_URL}" --candidate-tag "${CANDIDATE_TAG}" \
-            --team-key "${RC_LINEAR_TEAM_KEY}" --project-id "${RC_LINEAR_PROJECT_ID}" \
-            --parent-labels "${RC_LINEAR_PARENT_LABELS}" --child-labels "${RC_LINEAR_CHILD_LABELS}" \
-            --classes "${RC_LINEAR_CLASSES}" --max-new "${RC_LINEAR_MAX_NEW}" --upgrade-domain "${RC_LINEAR_UPGRADE_DOMAIN}" --mode "${MODE}" \
-            --token-env RC_LINEAR_API_KEY --timeout-s "${RC_LINEAR_TIMEOUT_S}" \
-            --summary-out semaphore/linear.md --plan-out semaphore/linear-plan.json || code=$?
-          if [ -f semaphore/linear.md ] && python3 scripts/rc/scan_secrets.py semaphore/linear.md; then
-            cat semaphore/linear.md >> "${GITHUB_STEP_SUMMARY}"
-          else
-            rm -f semaphore/linear.md
-            echo "Linear report (${MODE}): no summary (see the step log)" >> "${GITHUB_STEP_SUMMARY}"
-          fi
-          exit "${code}"
-
       - name: Keep the semaphore
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -1429,7 +1409,6 @@ jobs:
           path: |
             semaphore/summary.md
             semaphore/result.json
-            semaphore/linear-plan.json
           retention-days: ${{ env.RC_ARTIFACT_RETENTION_DAYS }}
           if-no-files-found: warn
           overwrite: true
@@ -1458,6 +1437,56 @@ jobs:
           status: ${{ steps.verdict.outputs.telemetry_status || 'error' }}
           keboola-runs-url: ${{ secrets.KEBOOLA_TEST_TELEMETRY_STAGING_RUNS_URL }}
           keboola-results-url: ${{ secrets.KEBOOLA_TEST_TELEMETRY_STAGING_RESULTS_URL }}
+
+      - name: Report the findings to Linear
+        id: linear
+        if: always() && steps.verdict.outcome == 'success'
+        timeout-minutes: 10
+        env:
+          MODE: ${{ vars.RC_LINEAR_REPORT_MODE }}
+          RC_LINEAR_PROJECT_ID: ${{ vars.RC_LINEAR_PROJECT_ID }}
+          RC_LINEAR_API_KEY: ${{ secrets.RC_LINEAR_API_KEY }}
+        run: |
+          set -euo pipefail
+          case "${MODE}" in
+            off)
+              echo "Linear report off" >> "${GITHUB_STEP_SUMMARY}"
+              exit 0 ;;
+            dry-run|on) ;;
+            *)
+              echo "::error::the repository variable RC_LINEAR_REPORT_MODE must be off, dry-run or on (got '${MODE}')"
+              exit 1 ;;
+          esac
+          python3 scripts/rc/require_config.py --var RC_LINEAR_PROJECT_ID --secret RC_LINEAR_API_KEY \
+            --purpose "the Linear report"
+          started="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/attempts/1" --jq .run_started_at)"
+          run_date="$(TZ=Europe/Prague date -d "${started}" +%F)"
+          code=0
+          python3 scripts/rc/linear_report.py --result semaphore/result.json \
+            --run-date "${run_date}" --run-url "${RUN_URL}" --candidate-tag "${CANDIDATE_TAG}" \
+            --team-key "${RC_LINEAR_TEAM_KEY}" --project-id "${RC_LINEAR_PROJECT_ID}" \
+            --parent-labels "${RC_LINEAR_PARENT_LABELS}" --child-labels "${RC_LINEAR_CHILD_LABELS}" \
+            --classes "${RC_LINEAR_CLASSES}" --max-new "${RC_LINEAR_MAX_NEW}" --upgrade-domain "${RC_LINEAR_UPGRADE_DOMAIN}" --mode "${MODE}" \
+            --repo-url "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
+            --token-env RC_LINEAR_API_KEY --timeout-s "${RC_LINEAR_TIMEOUT_S}" \
+            --summary-out semaphore/linear.md --plan-out semaphore/linear-plan.json || code=$?
+          if [ -f semaphore/linear.md ] && python3 scripts/rc/scan_secrets.py semaphore/linear.md; then
+            cat semaphore/linear.md >> "${GITHUB_STEP_SUMMARY}"
+          else
+            rm -f semaphore/linear.md
+            echo "Linear report (${MODE}): no summary (see the step log)" >> "${GITHUB_STEP_SUMMARY}"
+          fi
+          exit "${code}"
+
+      - name: Keep the Linear plan
+        if: always() && steps.linear.outcome != 'skipped'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: rc-regression-linear-plan
+          path: semaphore/linear-plan.json
+          retention-days: ${{ env.RC_ARTIFACT_RETENTION_DAYS }}
+          if-no-files-found: ignore
+          overwrite: true
 
       - name: Fail when the semaphore did not go out everywhere
         if: always()

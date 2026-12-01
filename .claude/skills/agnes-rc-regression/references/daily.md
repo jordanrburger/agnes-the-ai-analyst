@@ -61,9 +61,9 @@ keboola/agnes-fleet `.claude/skills/agnes-release/references/fleet.md` §3 (The
 release regression) in the foreground with `HOLD_HOURS=4` in place of `HOLD_HOURS=72`. It sets the repository variable
 `RC_DAILY_HOLD`, cancels the daily dispatchers already in flight and waits
 until no `rc-regression.yml` run is left. Continue only after it printed
-`HOLD OK`; a run that ends without it stops here. The hold expires by itself
-four hours later (run the block again if the session takes longer) and is
-never cleared by hand, as that section describes.
+`HOLD OK`; a run that ends without it stops here. `HOLD OK` prints the UTC time
+the hold ends; run the block again before that time if the session goes on
+longer. The hold is never cleared by hand, as that section describes.
 
 | Minute | Step |
 |---|---|

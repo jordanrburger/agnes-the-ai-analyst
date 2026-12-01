@@ -31,6 +31,7 @@ RUN = lr.Run(
     child_labels=("QA", "Bug"),
     max_new=2,
     kind="daily",
+    repo_url="https://github.com/o/r",
 )
 KEY = "tests/remote/test_cli.py::test_new"
 FP = hashlib.sha256(KEY.encode()).hexdigest()[:12]
@@ -227,3 +228,10 @@ def test_linear_urls_lose_their_title_slug_and_dry_run_says_would():
     assert "[TEAG-1](https://linear.app/x/issue/TEAG-1)" in summary
     assert "- would comment [TEAG-7](https://linear.app/x/issue/TEAG-7)" in summary
     assert f"- would create Regression: {new_key}" in summary
+
+
+def test_a_culprit_is_linked_only_when_it_is_a_pull_request_of_the_repository():
+    good = {**_finding(), "culprit": {"pr": "7", "url": "https://github.com/o/r/pull/7"}}
+    bad = {**_finding(), "culprit": {"pr": "7", "url": "https://evil.example/pull/7"}}
+    assert "- Culprit: [#7](https://github.com/o/r/pull/7)" in lr._finding_lines(good, RUN)
+    assert not any("Culprit" in line for line in lr._finding_lines(bad, RUN))

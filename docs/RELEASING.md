@@ -1480,7 +1480,9 @@ candidate and "Daily regression" for the daily build.
   tag, fails when it never does, and dispatches `rc-regression.yml` with
   `target=daily`.
 - **Stages.** Progress of each stage is in the run's step summary, not in Slack.
-  - **S0 readiness.** Validates the inputs, requires the target instance's `/api/version` to
+  - **S0 readiness.** For `target=daily`, refuses to start while
+    `RC_DAILY_HOLD` holds a time in the future (a direct dispatch or re-run
+    of a daily run then cannot touch qa-baseline during a release). Validates the inputs, requires the target instance's `/api/version` to
     name the candidate's build tag (the digest is recorded as handed over, not
     checked against the instance), reads qa-baseline's version to learn the
     previous release `<prev>` (refusing a qa-baseline that runs the candidate),
@@ -1624,10 +1626,16 @@ candidate and "Daily regression" for the daily build.
   summary issue carries no relation to a closed predecessor (the summary
   names it in the text); a relation to a closed predecessor that failed to be
   written is not repaired on a re-run; the lookup reads the first 50 matching
-  issues and their first 100 comments each. The repository variable `RC_LINEAR_REPORT_MODE` picks the
+  issues and their first 100 comments each; findings of one class and key
+  keep one message (the semaphore groups browsers before the reporter sees
+  them); a manual dispatch after an older promotion run was re-run reads the
+  newest successful run by creation, not the one that moved `:daily` last. A
+  culprit is linked only when it is a pull request URL of this repository.
+  The report runs after the semaphore artifact and telemetry are kept, with
+  its own 10-minute limit. The repository variable `RC_LINEAR_REPORT_MODE` picks the
   mode: `off` (the summary says "Linear report off"), `dry-run` (reads Linear,
   writes nothing, shows the plan) or `on`; an empty or other value fails the
-  step. The plan (actions, keys, fingerprints, titles, labels and issue identifiers and URLs, no Linear text) is kept as `linear-plan.json` in the semaphore artifact, the
+  step. The plan (actions, keys, fingerprints, titles, labels and issue identifiers and URLs, no Linear text) is kept as `linear-plan.json` in the `rc-regression-linear-plan` artifact, the
   summary is appended to the step summary once the secret scanner passes it,
   and a failed report fails the semaphore job.
 - **Configuration.** Variables `RC_QA_URL`, `RC_DAILY_URL`, `RC_DAILY_HOLD`, `RC_BASELINE_URL`,

@@ -70,6 +70,7 @@ class Run:
     child_labels: tuple[str, ...]
     max_new: int
     kind: str
+    repo_url: str = ""
 
 
 @dataclass(frozen=True)
@@ -125,15 +126,17 @@ def _fence(text: str) -> str:
     return "```\n" + text.replace("```", "'''") + "\n```"
 
 
-def _finding_lines(finding: Mapping[str, Any]) -> list[str]:
+def _finding_lines(finding: Mapping[str, Any], run: Run) -> list[str]:
     lines = [f"- Class: {CLASS_LABEL.get(finding['class'], finding['class'])}", f"- Test: `{finding['key']}`"]
     if finding.get("node_ids"):
         lines.append("- Node ids: " + ", ".join(f"`{node}`" for node in finding["node_ids"]))
     if finding.get("variants"):
         lines.append("- Variants: " + ", ".join(finding["variants"]))
     culprit = finding.get("culprit") or {}
-    if culprit.get("url"):
-        lines.append(f"- Culprit: [{culprit.get('pr') or culprit['url']}]({culprit['url']})")
+    url = str(culprit.get("url") or "")
+    pr = str(culprit.get("pr") or "")
+    if run.repo_url and pr.isdigit() and url == f"{run.repo_url}/pull/{pr}":
+        lines.append(f"- Culprit: [#{pr}]({url})")
     if finding.get("message"):
         lines += ["- Message:", "", _fence(finding["message"])]
     return lines
@@ -151,10 +154,10 @@ def _finding_marker(run: Run, fp: str) -> str:
     return f"{_run_marker(run)} {fp}"
 
 
-def _group_lines(group: Sequence[Mapping[str, Any]]) -> list[str]:
+def _group_lines(group: Sequence[Mapping[str, Any]], run: Run) -> list[str]:
     lines: list[str] = []
     for finding in group:
-        lines += [*([""] if lines else []), *_finding_lines(finding)]
+        lines += [*([""] if lines else []), *_finding_lines(finding, run)]
     return lines
 
 
@@ -166,14 +169,14 @@ def _new_issue_body(group: Sequence[Mapping[str, Any]], fp: str, run: Run, regre
             "and the same test fails again.",
             "",
         ]
-    lines += [_run_line(run), "", *_group_lines(group), "", f"{FINGERPRINT_PREFIX}{fp}", _finding_marker(run, fp)]
+    lines += [_run_line(run), "", *_group_lines(group, run), "", f"{FINGERPRINT_PREFIX}{fp}", _finding_marker(run, fp)]
     return "\n".join(lines)
 
 
 def _comment_body(findings: Sequence[Mapping[str, Any]], run: Run) -> str:
     lines = [f"Seen again: {_run_line(run)}"]
     for finding in findings:
-        lines += ["", *_finding_lines(finding)]
+        lines += ["", *_finding_lines(finding, run)]
     fps = dict.fromkeys(fingerprint(finding["key"]) for finding in findings)
     lines += ["", *(_finding_marker(run, fp) for fp in fps)]
     return "\n".join(lines)
@@ -215,7 +218,7 @@ def _over_cap(creates: Sequence[Action], run: Run, groups: Mapping[str, Sequence
                 lines += [
                     f"### {CLASS_LABEL.get(action.cls, action.cls)}: `{action.keys[0]}`{regressed}",
                     "",
-                    *_group_lines(groups[fp]),
+                    *_group_lines(groups[fp], run),
                     "",
                     f"{FINGERPRINT_PREFIX}{fp}",
                     _finding_marker(run, fp),
@@ -649,6 +652,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--classes", required=True, type=_comma_list, help="finding classes to file")
     parser.add_argument("--max-new", required=True, type=int)
     parser.add_argument("--upgrade-domain", required=True)
+    parser.add_argument("--repo-url", required=True)
     parser.add_argument("--mode", required=True, choices=MODES)
     parser.add_argument("--token-env", required=True, help="the environment variable that holds the Linear key")
     parser.add_argument("--timeout-s", required=True, type=float)
@@ -688,6 +692,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         child_labels=args.child_labels,
         max_new=args.max_new,
         kind=run_kind,
+        repo_url=args.repo_url.rstrip("/"),
     )
     findings = result.get("findings") or []
     client = Linear(token, args.timeout_s)
