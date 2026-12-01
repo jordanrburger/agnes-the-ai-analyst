@@ -114,6 +114,10 @@ def effective_decision(row: Mapping[str, Any] | None) -> str:
     return str(decided)
 
 
+def chat_held(chat_id: str) -> bool:
+    return effective_decision(_row(CHAT, chat_id)) in HELD
+
+
 def sensitivity_label(row: Mapping[str, Any] | None) -> str:
     if row is not None and row.get("error_mark"):
         return "error"

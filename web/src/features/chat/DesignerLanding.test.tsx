@@ -64,6 +64,19 @@ describe('the workflow designer landing', () => {
     expect(threadHeaderTitle({ ...base, workflow: undefined, chatId: null })).toBe('Agnes')
   })
 
+  it('names an agent topic by its own title, not the agent', () => {
+    const inPane = {
+      workflow: undefined,
+      chatId: 'chat_1',
+      embeddedAgent: 'a1',
+      agentLabel: 'Revenue analyst',
+    }
+    expect(threadHeaderTitle({ ...inPane, title: 'Q3 churn', topic: false })).toBe(
+      'Revenue analyst',
+    )
+    expect(threadHeaderTitle({ ...inPane, title: 'Q3 churn', topic: true })).toBe('Q3 churn')
+  })
+
   it('sends every designer message to the designer, never to Stack onboarding or the add command', () => {
     expect(bypassesOnboarding('wf-1')).toBe(true)
     expect(bypassesOnboarding(undefined)).toBe(false)

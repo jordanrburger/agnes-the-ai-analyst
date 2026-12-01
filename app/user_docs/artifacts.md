@@ -1679,6 +1679,11 @@ data nothing is checked at publish, because every reader's rows differ. When
 a later refresh of shared data turns a query into this error, the report's
 owner gets one notification in the inbox.
 
+A report with shared data can only use tables that are in the catalog.
+Publishing one whose query reads a table that is not, such as a local copy
+nobody registered, is refused with the table named and marked "not in the
+table catalog". Ask an admin to register the table, then publish again.
+
 Per-reader data is the recommended mode, and a new report uses it unless you
 name an account for shared data that covers everyone the report is shared
 with. A report starts with live data off, so its numbers appear once its

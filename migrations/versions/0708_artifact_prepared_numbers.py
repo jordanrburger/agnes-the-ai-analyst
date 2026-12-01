@@ -1,7 +1,7 @@
 """artifact_prepared_consents and artifact_prepared_results: a reader's consent to keep and prepare their own numbers of a per-reader report, and those numbers, encrypted
 
-Revision ID: 0707_artifact_prepared_numbers
-Revises: 0706_data_app_screenshots
+Revision ID: 0708_artifact_prepared_numbers
+Revises: 0707_chat_message_copied_from
 Create Date: 2026-12-02
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0707_artifact_prepared_numbers"
-down_revision: str | Sequence[str] | None = "0706_data_app_screenshots"
+revision: str = "0708_artifact_prepared_numbers"
+down_revision: str | Sequence[str] | None = "0707_chat_message_copied_from"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

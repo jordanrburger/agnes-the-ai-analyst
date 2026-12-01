@@ -217,6 +217,9 @@ skip what does not apply, and say in the PR what you checked.
 ### D. How to run the checks
 
 - In the running app: [`verify-agnes-app`](../skills/verify-agnes-app/SKILL.md).
+- On a client's own instance and questions: `python -m scripts.eval.client_set ask`
+  ([runbook](../../docs/eval/client-question-sets.md)) asks a question set with known answers
+  and compares the scorecard with the previous run.
 - On the synthetic company: `python -m scripts.eval.run_eval check`, baseline arm
   against candidate arm
   ([runbook](../../docs/eval/company-brain-evaluator-runbook.md)), against an

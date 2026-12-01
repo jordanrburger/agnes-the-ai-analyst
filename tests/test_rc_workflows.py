@@ -14,7 +14,8 @@ import yaml
 ROOT = Path(__file__).resolve().parent.parent
 WORKFLOWS = ROOT / ".github" / "workflows"
 NAME = "rc-regression.yml"
-NAMES = (NAME,)
+DAILY = "rc-regression-daily.yml"
+NAMES = (NAME, DAILY)
 UPLOAD = "actions/upload-artifact@"
 TEST_JOBS = ("suite", "suite-exclusive", "rerun", "rerun-exclusive")
 CANDIDATE_CHECKOUT_JOBS = ("readiness", "align", "suite", "suite-exclusive", "rerun", "rerun-exclusive")
@@ -55,9 +56,11 @@ def test_the_release_regression_runs_only_when_dispatched():
 def test_dispatch_contract_is_the_candidate_build():
     workflow = _workflow()
     inputs = workflow["on"]["workflow_dispatch"]["inputs"]
-    assert set(inputs) == {"candidate_tag", "candidate_digest", "candidate_commit"}
+    assert set(inputs) == {"candidate_tag", "candidate_digest", "candidate_commit", "target"}
     assert all(spec["required"] is True for spec in inputs.values())
-    assert workflow["run-name"] == "Release regression ${{ inputs.candidate_tag }}"
+    assert inputs["target"]["options"] == ["rc-qa", "daily"]
+    assert inputs["target"]["default"] == "rc-qa"
+    assert workflow["run-name"] == "Release regression ${{ inputs.candidate_tag }} on ${{ inputs.target }}"
 
 
 def test_one_run_at_a_time_owns_both_instances():
@@ -198,9 +201,10 @@ def test_the_codex_shard_installs_the_pinned_cli():
 def test_permissions_are_read_only(name):
     workflow = _workflow(name)
     assert workflow["permissions"] == {"contents": "read"}
+    allowed_writes = {"actions"} if name == DAILY else set()
     for key, job in workflow["jobs"].items():
         for scope, level in (job.get("permissions") or {}).items():
-            assert level == "read", f"{name}:{key} asks for {scope}: {level}"
+            assert level == "read" or scope in allowed_writes, f"{name}:{key} asks for {scope}: {level}"
 
 
 @pytest.mark.parametrize("name", NAMES)
@@ -288,6 +292,7 @@ def test_last_green_is_kept_only_for_a_green_verdict():
     keep = next(step for step in _steps("semaphore") if step.get("name") == "Keep the last green digest")
     assert keep["with"]["name"] == "rc-last-green"
     assert "steps.verdict.outputs.verdict == 'GREEN'" in keep["if"]
+    assert "inputs.target == 'rc-qa'" in keep["if"]
 
 
 def test_telemetry_gets_per_test_rows_only_after_its_own_scan_passed():
@@ -388,7 +393,7 @@ def test_the_shards_come_from_the_candidates_tree_and_are_checked_in_readiness()
 def test_a_pending_restart_is_named_in_the_alignment_record_and_nothing_is_restarted():
     steps = _steps("align")
     compare = next(step for step in steps if step.get("id") == "compare")
-    assert "restart pending on rc-qa" in compare["run"]
+    assert '"profile applied, restart pending on " + $target' in compare["run"]
     assert "restart pending on qa-baseline" in compare["run"]
     assert "restart" not in " ".join(step.get("run", "") for step in steps if step.get("id") != "compare").replace(
         "restart pending", ""

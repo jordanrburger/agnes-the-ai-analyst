@@ -3,6 +3,8 @@ import { readBootstrap } from './bootstrap'
 import routeKinds from 'virtual:route-skeleton-kinds'
 import {
   AgentsPageSkeleton,
+  compactFromLocation,
+  displayFromLocation,
   headerMetaFor,
   openFromLocation,
   rememberedListRows,
@@ -69,6 +71,8 @@ export function RoutePending() {
         panelClosed={rememberedPanelClosed()}
         meta={headerMetaFor(openFromLocation())}
         open={openFromLocation() !== null}
+        compact={compactFromLocation()}
+        display={displayFromLocation()}
       />
     )
   return <PageSkeleton {...skeletonFor(kind, homeFocus())} />
