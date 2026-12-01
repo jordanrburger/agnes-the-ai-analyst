@@ -6077,6 +6077,195 @@
         "title": "AdoptionDay",
         "type": "object"
       },
+      "AdoptionHomeKind": {
+        "properties": {
+          "item": {
+            "enum": [
+              "number",
+              "needs_you"
+            ],
+            "title": "Item",
+            "type": "string"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
+          "opens": {
+            "title": "Opens",
+            "type": "integer"
+          },
+          "people": {
+            "title": "People",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "item",
+          "kind",
+          "opens",
+          "people"
+        ],
+        "title": "AdoptionHomeKind",
+        "type": "object"
+      },
+      "AdoptionHomePerson": {
+        "properties": {
+          "days": {
+            "title": "Days",
+            "type": "integer"
+          },
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "last_seen": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Seen"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "opens": {
+            "title": "Opens",
+            "type": "integer"
+          },
+          "user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Id"
+          },
+          "visits": {
+            "title": "Visits",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "user_id",
+          "name",
+          "email",
+          "days",
+          "visits",
+          "opens",
+          "last_seen"
+        ],
+        "title": "AdoptionHomePerson",
+        "type": "object"
+      },
+      "AdoptionHomeResponse": {
+        "properties": {
+          "acted_people": {
+            "title": "Acted People",
+            "type": "integer"
+          },
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "kinds": {
+            "items": {
+              "$ref": "#/components/schemas/AdoptionHomeKind"
+            },
+            "title": "Kinds",
+            "type": "array"
+          },
+          "opens": {
+            "title": "Opens",
+            "type": "integer"
+          },
+          "people": {
+            "title": "People",
+            "type": "integer"
+          },
+          "persons": {
+            "items": {
+              "$ref": "#/components/schemas/AdoptionHomePerson"
+            },
+            "title": "Persons",
+            "type": "array"
+          },
+          "persons_truncated": {
+            "title": "Persons Truncated",
+            "type": "boolean"
+          },
+          "pins_added": {
+            "title": "Pins Added",
+            "type": "integer"
+          },
+          "pins_removed": {
+            "title": "Pins Removed",
+            "type": "integer"
+          },
+          "recording": {
+            "title": "Recording",
+            "type": "boolean"
+          },
+          "visits": {
+            "title": "Visits",
+            "type": "integer"
+          },
+          "window": {
+            "enum": [
+              "24h",
+              "7d",
+              "30d"
+            ],
+            "title": "Window",
+            "type": "string"
+          }
+        },
+        "required": [
+          "window",
+          "available",
+          "recording",
+          "people",
+          "visits",
+          "acted_people",
+          "opens",
+          "pins_added",
+          "pins_removed",
+          "kinds",
+          "persons",
+          "persons_truncated"
+        ],
+        "title": "AdoptionHomeResponse",
+        "type": "object"
+      },
       "AdoptionKpisResponse": {
         "properties": {
           "active_hours": {
@@ -6952,6 +7141,15 @@
             "title": "App",
             "type": "string"
           },
+          "append_agents": {
+            "description": "The agents allowed to write to the app's own tables, for its owner and admins; empty means none, and is also what everyone else sees. Separate from allowed_agents, which only lets an agent read.",
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Append Agents",
+            "type": "array"
+          },
           "charts": {
             "items": {
               "additionalProperties": true,
@@ -7778,12 +7976,6 @@
             "title": "Is Default",
             "type": "boolean"
           },
-          "listed": {
-            "default": true,
-            "description": "The agent shows in the caller's Agents list. Always true for the caller's own agents; an agent shared with them is listed only once they add it (`PUT /api/v1/agents/{agent_id}/listing`).",
-            "title": "Listed",
-            "type": "boolean"
-          },
           "mine": {
             "default": false,
             "title": "Mine",
@@ -7963,37 +8155,6 @@
           "agent_count"
         ],
         "title": "AgentLedUnitRef",
-        "type": "object"
-      },
-      "AgentListingRequest": {
-        "properties": {
-          "listed": {
-            "title": "Listed",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "listed"
-        ],
-        "title": "AgentListingRequest",
-        "type": "object"
-      },
-      "AgentListingResponse": {
-        "properties": {
-          "agent_id": {
-            "title": "Agent Id",
-            "type": "string"
-          },
-          "listed": {
-            "title": "Listed",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "agent_id",
-          "listed"
-        ],
-        "title": "AgentListingResponse",
         "type": "object"
       },
       "AgentMessageBody": {
@@ -11925,12 +12086,6 @@
           "is_admin": {
             "default": false,
             "title": "Is Admin",
-            "type": "boolean"
-          },
-          "listing_available": {
-            "default": false,
-            "description": "Whether the caller can choose which shared agents their Agents list shows (Postgres only).",
-            "title": "Listing Available",
             "type": "boolean"
           },
           "run_cancel_enabled": {
@@ -83515,6 +83670,81 @@
         "title": "HomeAgent",
         "type": "object"
       },
+      "HomeEventRecord": {
+        "properties": {
+          "event": {
+            "enum": [
+              "home.viewed",
+              "home.item_opened"
+            ],
+            "title": "Event",
+            "type": "string"
+          },
+          "item": {
+            "anyOf": [
+              {
+                "enum": [
+                  "number",
+                  "needs_you"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Item"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "artifact",
+                  "metric",
+                  "usage",
+                  "check",
+                  "approval",
+                  "question",
+                  "finding",
+                  "task",
+                  "review",
+                  "mention",
+                  "access",
+                  "agent",
+                  "meeting",
+                  "signal",
+                  "other"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
+          "layout": {
+            "anyOf": [
+              {
+                "enum": [
+                  "focus",
+                  "classic"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Layout"
+          }
+        },
+        "required": [
+          "event"
+        ],
+        "title": "HomeEventRecord",
+        "type": "object"
+      },
       "HomeLayoutBody": {
         "properties": {
           "if_updated_at": {
@@ -125329,6 +125559,22 @@
             ],
             "title": "Action",
             "type": "string"
+          },
+          "apps": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 20,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Slugs of the hosted data apps whose tables the schedule's runs append to; required with `data_app_table_append` in `tools`.",
+            "title": "Apps"
           },
           "name": {
             "anyOf": [
@@ -187869,6 +188115,51 @@
             "description": "Agent ids allowed to read the app; null lets every agent read it. Omit to leave it unchanged.",
             "title": "Allowed Agents"
           },
+          "append_agents": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Agent ids or slugs allowed to write to the app's own tables; an empty list or null lets none. Separate from allowed_agents: reading never grants writing. Omit to leave it unchanged.",
+            "title": "Append Agents"
+          },
+          "append_agents_add": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Agent ids or slugs to add to the write list, applied to the list as it is stored now, so a grant saved meanwhile is kept. Not with append_agents.",
+            "title": "Append Agents Add"
+          },
+          "append_agents_remove": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Agent ids or slugs to remove from the write list, applied to the list as it is stored now. Not with append_agents.",
+            "title": "Append Agents Remove"
+          },
           "enabled": {
             "anyOf": [
               {
@@ -191182,6 +191473,82 @@
         "summary": "Activity Sync",
         "tags": [
           "activity"
+        ]
+      }
+    },
+    "/api/admin/adoption/home": {
+      "get": {
+        "description": "How people use Home in the window: who opened it and on how many days, who\nopened a number or a Needs you item from it, which kinds, and pins added or\nremoved. Read from the product events: ``available`` is false on an instance\nwithout Postgres, where nothing is recorded, and ``recording`` is false while\nproduct events are off (rows recorded before still count). ``persons`` lists\nat most 500 people, most days on Home first; ``persons_truncated`` is true\nwhen more used Home in the window. ``q`` narrows ``persons`` to people whose\nname or e-mail contains every word, ignoring case and accents; the totals\nand kinds always cover everyone.",
+        "operationId": "adoption_home_api_admin_adoption_home_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "window",
+            "required": false,
+            "schema": {
+              "default": "7d",
+              "title": "Window",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdoptionHomeResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Adoption Home",
+        "tags": [
+          "admin-adoption"
         ]
       }
     },
@@ -284311,6 +284678,65 @@
         ]
       }
     },
+    "/api/me/home-events": {
+      "post": {
+        "description": "Record that a person opened Home, or opened a number or a Needs you item\nfrom it. The server stamps the time and the person; only the layout, what\nwas opened and its kind travel, never a title, an id or a value. Opening Home\nagain in the same quarter of an hour counts once. Credentials that are not a\nperson's are ignored, and so is every call where product events are off\n(including an instance without Postgres). 600 per user per hour.",
+        "operationId": "record_home_event_api_me_home_events_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HomeEventRecord"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Record Home Event",
+        "tags": [
+          "product-events"
+        ]
+      }
+    },
     "/api/me/home-stats": {
       "get": {
         "description": "Return the five counters rendered in the /home status frame for\nthe calling user, over a 24-hour or 7-day window.\n\nMissing rows (new user, no telemetry yet) surface as zeros / null\nrather than 404 \u2014 the frame still renders cleanly for first-day\nanalysts.",
@@ -307268,7 +307694,7 @@
     },
     "/api/v1/agent-schedule-proposals": {
       "post": {
-        "description": "Record a change to this agent's schedules that the agent proposes for its owner, from inside the owner's live web chat: `action` is `create` (default; needs `name`, `schedule`, `prompt`), `update` (needs `schedule_id` and at least one of `name`, `schedule`, `prompt`, `timezone`, `tools`), `pause`, `resume` or `delete` (each needs `schedule_id`). When the owner's approval level for this agent is Everything or Everything except critical (and the autonomous agent switch is on), the change is applied at once in the same transaction and the answer has `status: \"applied\"`, `applied_in_turn: true` and `undoable: true`: the chat shows it with Undo (`POST /api/v1/schedule-proposals/{id}/undo`). Otherwise (Always ask) the answer has `status: \"pending\"` and nothing changes until the owner presses the action button on the card in the chat or on the page at `confirm_url`. The agent and the owner come from the session, never from the body. A new schedule's time zone is the one given, else the owner's, else the instance default; an update keeps the schedule's own time zone unless one is given. `403 not_your_agent` for anyone but the agent's owner, `403 human_turn_required` for a scheduled, triggered, delegated, API or channel run, `409 agent_is_draft` / `agent_paused` / `default_agent` (a paused agent can still have schedules paused or deleted; a default agent is refused only where its chat cannot show scheduled runs, and a schedule confirmed from a default agent's chat reports its runs into that chat), `409 schedule_name_exists` (with the existing schedule's id and terms: propose an `update` of it), `409 no_change`, `409 schedule_already_paused` / `schedule_not_paused`, `409 schedule_management_disabled` (only `create` is allowed while the autonomous agent switch is off), `404 schedule_not_found`, `429 too_many_pending_proposals`. A `create` needs `tools`, and an `update` may give it (an `update` that gives only `tools` keeps the terms and settles the schedule's approvals): every connected-service and built-in tool the schedule's runs call, by its exact name (an empty list when it calls none). Each is checked the way a run nobody watches sees it; a tool that would ask is listed in the answer's `tools` and approved for the agent's unattended runs when the change is applied (`tools_granted` names the approvals that were new, and a tool an approval the agent already holds covers is listed with `standing: true` and adds nothing; Undo reverses the schedule change and keeps the approvals, which the owner manages in the agent's unattended approvals). `400 tools_required` without `tools` on a create, `409 schedule_tools_blocked` with `tools` (each `name`, `source`, `code`, `message`, `remedy`) when a tool can never run unattended (an action that always asks a person, a missing sign-in, no grant, a tool outside the agent's connections, a name two connections share, a tool that works only in a live chat, an unknown name), and `503 tools_check_failed`; nothing is recorded then. An applied change can also be refused with `400 schedule_limit`, `409 schedule_name_taken`, `409 schedule_changed` or `409 schedule_tools_changed` (an approval it relies on was removed meanwhile), and then nothing was recorded. A newer proposal for the same schedule replaces older pending ones; sending the same proposal again within two minutes returns the pending one.",
+        "description": "Record a change to this agent's schedules that the agent proposes for its owner, from inside the owner's live web chat: `action` is `create` (default; needs `name`, `schedule`, `prompt`), `update` (needs `schedule_id` and at least one of `name`, `schedule`, `prompt`, `timezone`, `tools`), `pause`, `resume` or `delete` (each needs `schedule_id`). When the owner's approval level for this agent is Everything or Everything except critical (and the autonomous agent switch is on), the change is applied at once in the same transaction and the answer has `status: \"applied\"`, `applied_in_turn: true` and `undoable: true`: the chat shows it with Undo (`POST /api/v1/schedule-proposals/{id}/undo`), unless the change adds an approval or a data app write permission the agent does not hold yet: that always waits for the owner's button, whatever the level. Otherwise (Always ask, or new grants) the answer has `status: \"pending\"` and nothing changes until the owner presses the action button on the card in the chat or on the page at `confirm_url`. The agent and the owner come from the session, never from the body. A new schedule's time zone is the one given, else the owner's, else the instance default; an update keeps the schedule's own time zone unless one is given. `403 not_your_agent` for anyone but the agent's owner, `403 human_turn_required` for a scheduled, triggered, delegated, API or channel run, `409 agent_is_draft` / `agent_paused` / `default_agent` (a paused agent can still have schedules paused or deleted; a default agent is refused only where its chat cannot show scheduled runs, and a schedule confirmed from a default agent's chat reports its runs into that chat), `409 schedule_name_exists` (with the existing schedule's id and terms: propose an `update` of it), `409 no_change`, `409 schedule_already_paused` / `schedule_not_paused`, `409 schedule_management_disabled` (only `create` is allowed while the autonomous agent switch is off), `404 schedule_not_found`, `429 too_many_pending_proposals`. A `create` needs `tools`, and an `update` may give it (an `update` that gives only `tools` keeps the terms and settles the schedule's approvals): every connected-service and built-in tool the schedule's runs call, by its exact name (an empty list when it calls none). Each is checked the way a run nobody watches sees it; a tool that would ask is listed in the answer's `tools` and approved for the agent's unattended runs when the change is applied (`tools_granted` names the approvals that were new, and a tool an approval the agent already holds covers is listed with `standing: true` and adds nothing; Undo reverses the schedule change and keeps the approvals, which the owner manages in the agent's unattended approvals). `400 tools_required` without `tools` on a create, `409 schedule_tools_blocked` with `tools` (each `name`, `source`, `code`, `message`, `remedy`) when a tool can never run unattended (an action that always asks a person, a missing sign-in, no grant, a tool outside the agent's connections, a name two connections share, a tool that works only in a live chat, an unknown name), and `503 tools_check_failed`; nothing is recorded then. A schedule whose runs append rows to hosted data apps lists `data_app_table_append` in `tools` and names the apps' slugs in `apps` (`400 apps_required` without them, `400 apps_without_tool` for `apps` without the tool). Each app is checked as the owner (a published hosted app, agent access to data apps on, the owner able to edit it; else `409 schedule_tools_blocked` with `app_not_found`, `app_switch_off` or `app_not_editable`) and listed in the answer's `tools` as a data app (`key` `app_append:<app id>`); applying the change adds the agent to each app's write list (`standing: true` when it is already there, `tools_granted` names the ones added), which Undo keeps. An applied change can also be refused with `400 schedule_limit`, `409 schedule_name_taken`, `409 schedule_changed` or `409 schedule_tools_changed` (an approval it relies on was removed meanwhile), and then nothing was recorded. A newer proposal for the same schedule replaces older pending ones; sending the same proposal again within two minutes returns the pending one.",
         "operationId": "propose_schedule_api_v1_agent_schedule_proposals_post",
         "parameters": [
           {
@@ -311193,81 +311619,6 @@
           }
         },
         "summary": "Restore Instruction Revision",
-        "tags": [
-          "agents"
-        ]
-      }
-    },
-    "/api/v1/agents/{agent_id}/listing": {
-      "put": {
-        "description": "Add an agent shared with the caller to their Agents list, or take it off again.\n\nChanges only the caller's own list, never the share: an agent left off the list still opens by its link and\nstill runs. The caller's own agents are always listed (400 `own_agent`). Needs a Postgres-backed instance\n(501 otherwise).",
-        "operationId": "set_agent_listing_api_v1_agents__agent_id__listing_put",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "agent_id",
-            "required": true,
-            "schema": {
-              "title": "Agent Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/AgentListingRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AgentListingResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Set Agent Listing",
         "tags": [
           "agents"
         ]

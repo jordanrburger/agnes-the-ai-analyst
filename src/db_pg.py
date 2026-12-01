@@ -91,6 +91,18 @@ _session_factory: Optional[sessionmaker] = None
 _lock = threading.Lock()
 
 
+def _forget_engine_after_fork() -> None:
+    global _engine, _session_factory, _lock
+    _lock = threading.Lock()
+    if _engine is not None:
+        _engine.dispose(close=False)
+    _engine = None
+    _session_factory = None
+
+
+os.register_at_fork(after_in_child=_forget_engine_after_fork)
+
+
 def _resolve_url() -> str:
     """Return the Postgres URL using fallback chain:
 

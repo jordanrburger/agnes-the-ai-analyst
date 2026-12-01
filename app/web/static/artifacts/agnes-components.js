@@ -32,6 +32,17 @@
   var MAX_LIST_ITEMS = 100;
   var MAX_PARAMS_BYTES = 4096;
   var UNSENDABLE = /[\u0000-\u001f\u007f\\]/;
+  var SIGN_IN = "Sign in to filter these numbers";
+  var DRILL_DELAY_MS = 250;
+  var held = [];
+  var flushTimer = null;
+  var validity = new Map();
+  var themeWatched = false;
+  var focusWatched = false;
+  var focusMoves = 0;
+  var explicitChoices = new Map();
+  var disconnectWatched = false;
+  var lockables = [];
 
   var registry = [];
   var waiting = [];
@@ -84,10 +95,24 @@
     "agnes-provenance dt{color:var(--agnes-muted,var(--ds-muted,#667085))}",
     "agnes-provenance dd{margin:0;overflow-wrap:anywhere}",
     "agnes-action{display:inline-block;margin:0 1rem 1rem 0}",
-    ".agnes-action-link{display:inline-block;padding:.45rem .9rem;border:1px solid var(--agnes-border,var(--ds-border,#d0d5dd));border-radius:var(--agnes-radius,var(--ds-radius,8px));font:inherit;font-weight:600;text-decoration:none;color:var(--agnes-text,var(--ds-text,inherit))}"
+    ".agnes-action-link{display:inline-block;padding:.45rem .9rem;border:1px solid var(--agnes-border,var(--ds-border,#d0d5dd));border-radius:var(--agnes-radius,var(--ds-radius,8px));font:inherit;font-weight:600;text-decoration:none;color:var(--agnes-text,var(--ds-text,inherit))}",
+    ".agnes-drill-bar{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem .6rem;margin-bottom:.4rem;font-size:.85em}",
+    ".agnes-drill-bar [hidden]{display:none}",
+    ".agnes-drill-choices{flex-basis:100%}",
+    ".agnes-drill-choices .agnes-filter-list{flex-direction:row;flex-wrap:wrap;gap:.3rem;max-height:12rem}",
+    ".agnes-drill-pick{font:inherit;color:inherit;background:none;border:0;padding:0;text-align:inherit;cursor:pointer;text-decoration:underline dotted;text-underline-offset:.2em}",
+    ".agnes-drill-choices .agnes-drill-pick{border:1px solid var(--agnes-border,var(--ds-border,currentColor));border-radius:999px;padding:.15rem .6rem;text-decoration:none}",
+    ".agnes-drill-pick[aria-pressed=true]{font-weight:600;outline:2px solid var(--agnes-selected-line,var(--ds-state-selected-line,currentColor));outline-offset:1px}",
+    ".agnes-drill-pick:disabled{cursor:default;text-decoration:none;opacity:var(--agnes-disabled-opacity,var(--ds-disabled-opacity,.5))}",
+    "agnes-table tr.agnes-drill-row{cursor:pointer}",
+    "agnes-table tr.agnes-drill-row:hover td,agnes-table tr.agnes-drill-row:focus-within td{background:var(--agnes-hover,var(--ds-state-hover,transparent))}",
+    "agnes-table tr.agnes-drill-row.agnes-drill-picked td{background:var(--agnes-selected,var(--ds-state-selected-bg,color-mix(in srgb,currentColor 12%,transparent)))}",
+    "agnes-table tr.agnes-drill-picked td:first-child{box-shadow:inset 3px 0 0 var(--agnes-selected-line,var(--ds-state-selected-line,currentColor))}",
+    "@media (pointer:coarse){.agnes-drill-choices .agnes-drill-pick,.agnes-drill-choices>button,.agnes-drill-bar>button{min-height:44px;min-width:44px}agnes-table tr.agnes-drill-row td{height:44px}}"
   ].join("\n");
 
   function installStyle() {
+    watchDisconnect();
     if (document.getElementById("agnes-components-style")) { return; }
     var style = document.createElement("style");
     style.id = "agnes-components-style";
@@ -178,7 +203,7 @@
   }
 
   function entryInfo(name) {
-    return typeof window.Agnes.query === "function" ? window.Agnes.query(name) : null;
+    return window.Agnes && typeof window.Agnes.query === "function" ? window.Agnes.query(name) : null;
   }
 
   function rangeOf(info) {
@@ -648,7 +673,7 @@
   }
 
   function decorate(el, results) {
-    var card = el.firstChild;
+    var card = bodyOf(el).firstChild;
     if (!card) { return; }
     var text = describeSelection(el._shownSelection, results[0].echo);
     if (text) { card.appendChild(node("div", "agnes-note", "Filtered by " + text)); }
@@ -663,17 +688,28 @@
       if (results[0].filtered && !results[0].ok) {
         if (teardown) { teardown(el); }
         replace(el, errorCard(results[0]));
+        if (el._shell) {
+          el._marks = [];
+          paintDrill(el);
+        }
         return;
       }
       render(el, results);
       decorate(el, results);
+      if (el._shell) {
+        validity = new Map();
+        paintDrill(el);
+      }
     }
 
     window.customElements.define(tag, class extends HTMLElement {
       connectedCallback() {
         installStyle();
+        validity = new Map();
+        if (isDrill(this)) { drillShell(this); }
         if (registry.indexOf(this) < 0) { registry.push(this); }
         syncReport(this);
+        syncExplicit(this);
         this.update();
         wakeParamFilters(this);
       }
@@ -685,6 +721,9 @@
       disconnectedCallback() {
         var index = registry.indexOf(this);
         if (index >= 0) { registry.splice(index, 1); }
+        validity = new Map();
+        if (this._drill) { this._drill.adopted = false; }
+        this._lostFocus = null;
         if (teardown) { teardown(this); }
       }
 
@@ -697,16 +736,25 @@
         return this._selection;
       }
 
-      applyParam(name, value, report) {
+      setParam(name, value, report) {
         var selection = this.selection();
-        if (value === undefined) {
+        if (value === undefined || drives(this, name)) {
           delete selection.params[name];
           delete selection.reportNames[name];
         } else {
           selection.params[name] = JSON.parse(JSON.stringify(value));
           if (report) { selection.reportNames[name] = true; } else { delete selection.reportNames[name]; }
         }
+      }
+
+      applyParam(name, value, report) {
+        this.setParam(name, value, report);
         this.update();
+      }
+
+      hold() {
+        this._ticket = (this._ticket || 0) + 1;
+        if (!attr(this, "data")) { this.stage(); }
       }
 
       applyFilter(dimension, values) {
@@ -724,8 +772,55 @@
         this.update();
       }
 
+      stage() {
+        var self = this;
+        var boundQuery = attr(this, "query").slice(0, 64);
+        if (boundQuery) { this.setAttribute("data-agnes-query", boundQuery); }
+        var raw = null;
+        if (this._selection) {
+          var params = {};
+          var marks = {};
+          Object.keys(this._selection.params || {}).forEach(function (name) {
+            if (drives(self, name)) { return; }
+            params[name] = JSON.parse(JSON.stringify(self._selection.params[name]));
+            if (self._selection.reportNames[name]) { marks[name] = true; }
+          });
+          raw = { filters: JSON.parse(JSON.stringify(this._selection.filters)), range: this._selection.range, params: params, reportNames: marks };
+        }
+        var names = queryNames(this);
+        var requests = names.map(function (name) { return effective(name, raw); });
+        var requested = requests.some(function (request) { return request === raw; }) ? raw : requests[0];
+        var keys = requests.map(canonical);
+        var key = keys.some(Boolean) ? JSON.stringify(keys) : "";
+        if (key !== (this._shownKey || "") && key !== this._waitingKey) {
+          this._waitingKey = key;
+          this._results = null;
+          this._rendered = true;
+          if (teardown) { teardown(this); }
+          replace(this, pendingCard(requested || { filters: {}, range: null }));
+          this.setAttribute("aria-busy", "true");
+          if (this._shell) {
+            this._marks = [];
+            paintDrill(this);
+          }
+          if (requested) {
+            window.setTimeout(function () {
+              if (self._waitingKey !== key || registry.indexOf(self) < 0) { return; }
+              replace(self, pendingCard(requested, true));
+            }, STILL_RUNNING_MS);
+          }
+        } else if (!this._rendered) {
+          this.setAttribute("aria-busy", "true");
+        }
+        return { raw: raw, key: key, requested: requested };
+      }
+
       update() {
         var self = this;
+        if (flushTimer && held.indexOf(this) >= 0) {
+          this.hold();
+          return;
+        }
         var ticket = (this._ticket || 0) + 1;
         this._ticket = ticket;
         var dataset = attr(this, "data").slice(0, 64);
@@ -740,37 +835,10 @@
           draw(this, staticResults);
           return;
         }
-        var boundQuery = attr(this, "query").slice(0, 64);
-        if (boundQuery) { this.setAttribute("data-agnes-query", boundQuery); }
-        var raw = this._selection
-          ? {
-            filters: JSON.parse(JSON.stringify(this._selection.filters)),
-            range: this._selection.range,
-            params: JSON.parse(JSON.stringify(this._selection.params || {})),
-            reportNames: Object.assign({}, this._selection.reportNames)
-          }
-          : null;
-        var names = queryNames(this);
-        var requests = names.map(function (name) { return effective(name, raw); });
-        var requested = requests.some(function (request) { return request === raw; }) ? raw : requests[0];
-        var keys = requests.map(canonical);
-        var key = keys.some(Boolean) ? JSON.stringify(keys) : "";
-        if (key !== (this._shownKey || "") && key !== this._waitingKey) {
-          this._waitingKey = key;
-          this._results = null;
-          this._rendered = true;
-          if (teardown) { teardown(this); }
-          replace(this, pendingCard(requested || { filters: {}, range: null }));
-          this.setAttribute("aria-busy", "true");
-          if (requested) {
-            window.setTimeout(function () {
-              if (self._waitingKey !== key || registry.indexOf(self) < 0) { return; }
-              replace(self, pendingCard(requested, true));
-            }, STILL_RUNNING_MS);
-          }
-        } else if (!this._rendered) {
-          this.setAttribute("aria-busy", "true");
-        }
+        var staged = this.stage();
+        var raw = staged.raw;
+        var key = staged.key;
+        var requested = staged.requested;
         var settled = false;
         whenReady().then(function (available) {
           var names = queryNames(self);
@@ -826,10 +894,52 @@
       }
     });
     names.forEach(function (key) {
+      if (drives(el, key)) {
+        delete selection.params[key];
+        delete selection.reportNames[key];
+        return;
+      }
       if (!Object.prototype.hasOwnProperty.call(selection.params, key) || selection.reportNames[key]) {
         selection.params[key] = JSON.parse(JSON.stringify(reportParams[key]));
         selection.reportNames[key] = true;
       }
+    });
+  }
+
+  function syncExplicit(el) {
+    var id = el.id || attr(el, "id");
+    if (!id) { return; }
+    explicitChoices.forEach(function (choice, key) {
+      if (key.split("\u0000")[0] !== id) { return; }
+      var name = key.slice(id.length + 1);
+      var drilled = declaredDrivers(name).some(function (driver) { return !isFilterDriver(driver); });
+      if (!drilled) { return; }
+      var marked = el._selection && el._selection.reportNames[name];
+      if (!choice.has && (marked || !el._selection)) { return; }
+      el.setParam(name, choice.has ? choice.value : undefined, false);
+    });
+  }
+
+  function recordExplicit(step) {
+    var cleared = step.report || step.value === undefined;
+    if (step.report) {
+      Array.from(explicitChoices.keys()).forEach(function (key) {
+        if (key.slice(key.indexOf("\u0000") + 1) === step.name) { explicitChoices.set(key, { has: false, value: undefined }); }
+      });
+    }
+    var ids = [];
+    step.targets.forEach(function (target) {
+      var id = target.id || attr(target, "id");
+      if (id && ids.indexOf(id) < 0) { ids.push(id); }
+    });
+    step.drivers.forEach(function (driver) {
+      csv(attr(driver, isFilterDriver(driver) ? "for" : "drill-for")).filter(Boolean).forEach(function (id) {
+        if (ids.indexOf(id) < 0) { ids.push(id); }
+      });
+    });
+    ids.forEach(function (id) {
+      var value = cleared ? undefined : JSON.parse(JSON.stringify(step.value));
+      explicitChoices.set(id + "\u0000" + step.name, { has: !cleared, value: value });
     });
   }
 
@@ -847,16 +957,61 @@
   }
 
   function wakeParamFilters(component) {
+    validity = new Map();
     paramFilters.slice().forEach(function (filter) {
       if (filter.isConnected && aimedAt(filter, component) && targetSpecs(component, attr(filter, "param")).length) {
         loadParam(filter);
       }
     });
+    registry.forEach(function (source) {
+      if (source._shell && source !== component) { paintDrill(source); }
+    });
+  }
+
+  function bodyOf(el) {
+    return el._shell ? el._shell.body : el;
+  }
+
+  function sourceOf(el) {
+    return attr(el, "query") + "\u0000" + attr(el, "data") + "\u0000" + attr(el, "drill");
+  }
+
+  function watchFocus() {
+    if (focusWatched) { return; }
+    focusWatched = true;
+    document.addEventListener("focusin", function () { focusMoves += 1; }, true);
   }
 
   function replace(el, child) {
-    while (el.firstChild) { el.removeChild(el.firstChild); }
-    el.appendChild(child);
+    var host = bodyOf(el);
+    var was = el._shell ? activeIn(host) : null;
+    while (host.firstChild) { host.removeChild(host.firstChild); }
+    host.appendChild(child);
+    if (was) {
+      el._lostFocus = null;
+      var match = was._drillKey === undefined ? null : walkFind(child, function (item) { return item._drillKey === was._drillKey; });
+      if (match) {
+        refocus(child, was._drillKey, null);
+        return;
+      }
+      var fallback = shellFocus(el);
+      refocus(child, undefined, fallback);
+      if (was._drillKey !== undefined) {
+        el._lostFocus = { key: was._drillKey, fallback: fallback, moves: focusMoves, source: sourceOf(el) };
+      }
+      return;
+    }
+    var lost = el._lostFocus;
+    if (!lost) { return; }
+    if (document.activeElement !== lost.fallback || focusMoves !== lost.moves || sourceOf(el) !== lost.source) {
+      el._lostFocus = null;
+      return;
+    }
+    var back = walkFind(child, function (item) { return item._drillKey === lost.key; });
+    if (back) {
+      el._lostFocus = null;
+      refocus(child, lost.key, null);
+    }
   }
 
   function renderKpi(el, results) {
@@ -919,6 +1074,10 @@
   function renderTable(el, results) {
     var result = results[0];
     var wrap = node("div", "agnes-card");
+    if (el._shell) {
+      el._marks = [];
+      el._drillMissing = "";
+    }
     if (!result.ok) {
       wrap.appendChild(node("div", "agnes-note", result.reason));
       replace(el, wrap);
@@ -944,15 +1103,42 @@
     thead.appendChild(head);
     table.appendChild(thead);
     var body = node("tbody");
+    var cfg = el._shell ? drillConfig(el) : null;
+    var drillColumn = el._shell ? attr(el, "drill-column") || attr(el, "key") || columns[0] : "";
+    var drillIndex = drillColumn ? result.columns.indexOf(drillColumn) : -1;
+    if (el._shell && drillIndex < 0) { el._drillMissing = drillColumn; }
+    var buttonAt = Math.max(columns.indexOf(drillColumn), 0);
+    var marks = [];
     shown.forEach(function (row) {
       var tr = node("tr");
       var rowKey = keyIndex >= 0 && row[keyIndex] !== null && row[keyIndex] !== undefined ? String(row[keyIndex]) : "";
       if (rowKey && rowKey.length <= 200) { tr.setAttribute("data-agnes-key", rowKey); }
+      var mark = cfg && cfg.ok && drillIndex >= 0 ? markFor(cfg, row[drillIndex]) : null;
       indexes.forEach(function (index, i) {
         var raw = index >= 0 ? row[index] : null;
         var text = raw === null || raw === undefined ? "" : numeric[i] ? formatNumber(toNumber(raw), "number", "") : String(raw);
-        tr.appendChild(node("td", numeric[i] ? "agnes-num" : "", text));
+        if (!mark || i !== buttonAt) {
+          tr.appendChild(node("td", numeric[i] ? "agnes-num" : "", text));
+          return;
+        }
+        var cell = node("td", numeric[i] ? "agnes-num" : "");
+        var button = node("button", "agnes-drill-pick", text === "" ? "(empty)" : text);
+        button.type = "button";
+        button._drillKey = mark.key;
+        mark.label = button.textContent;
+        button.addEventListener("click", function (event) { drillPick(el, mark, event); });
+        cell.appendChild(button);
+        tr.appendChild(cell);
+        mark.button = button;
       });
+      if (mark) {
+        mark.ok = true;
+        mark.tr = tr;
+        tr.addEventListener("click", function (event) {
+          if (!rowClickIgnored(event, tr)) { drillPick(el, mark, event); }
+        });
+        marks.push(mark);
+      }
       body.appendChild(tr);
     });
     table.appendChild(body);
@@ -960,6 +1146,7 @@
     if (result.rows.length > TABLE_ROW_LIMIT) {
       wrap.appendChild(node("div", "agnes-note", "Showing the first " + TABLE_ROW_LIMIT + " of " + result.rows.length + " rows"));
     }
+    if (el._shell) { el._marks = marks; }
     replace(el, wrap);
   }
 
@@ -976,6 +1163,10 @@
 
   function renderChart(el, results) {
     destroyChart(el);
+    if (el._shell) {
+      el._marks = [];
+      el._drillMissing = "";
+    }
     var result = results[0];
     var wrap = node("div", "agnes-card");
     var type = attr(el, "type") === "bar" ? "bar" : "line";
@@ -1019,11 +1210,53 @@
     box.appendChild(canvas);
     wrap.appendChild(box);
     replace(el, wrap);
+    var options = { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: seriesNames.length > 1 } } };
+    if (el._shell) {
+      var marks = chartMarks(el, result, labels, xi);
+      el._marks = marks;
+      options.onHover = function (event, elements) {
+        var hit = elements && elements[0];
+        canvas.style.cursor = hit && marks[hit.index] && marks[hit.index].ok ? "pointer" : "";
+      };
+      canvas.addEventListener("click", function (event) {
+        var chart = el._chart;
+        if (event.defaultPrevented || !chart || typeof chart.getElementsAtEventForMode !== "function") { return; }
+        var hits = chart.getElementsAtEventForMode(event, "index", { intersect: true }, false);
+        if (hits.length) { drillPick(el, marks[hits[0].index], event); }
+      });
+    }
     el._chart = new window.Chart(canvas, {
       type: type,
       data: { labels: labels, datasets: datasets },
-      options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: seriesNames.length > 1 } } }
+      options: options
     });
+  }
+
+  function chartMarks(el, result, labels, xi) {
+    var cfg = drillConfig(el);
+    var drillColumn = attr(el, "drill-column") || attr(el, "x");
+    var di = result.columns.indexOf(drillColumn);
+    if (di < 0) { el._drillMissing = drillColumn; }
+    var marks = labels.map(function (label) { return { label: label, key: null, value: undefined, ok: false, why: "" }; });
+    if (!cfg.ok || di < 0) { return marks; }
+    var broken = [];
+    result.rows.forEach(function (row) {
+      var at = labels.indexOf(String(row[xi]));
+      var mark = marks[at];
+      var found = markFor(cfg, row[di]);
+      if (!found) {
+        mark.why = mark.why || "This value cannot be used as a filter";
+        broken[at] = true;
+      } else if (mark.key !== null && mark.key !== found.key) {
+        mark.why = "Rows with different values share this label";
+        broken[at] = true;
+      } else {
+        mark.key = found.key;
+        mark.value = found.value;
+      }
+    });
+    marks.forEach(function (mark, i) { mark.ok = !broken[i] && mark.key !== null; });
+    return marks;
   }
 
   function renderProvenance(el, results) {
@@ -1086,6 +1319,21 @@
     return csv(attr(el, "for")).map(function (id) { return document.getElementById(id); }).filter(function (target) {
       return target && typeof target.applyFilter === "function";
     });
+  }
+
+  function lockFilter(el) {
+    markOff(el, false);
+    var box = el.firstChild;
+    if (!box || box._locked) { return; }
+    box._locked = true;
+    (function disable(item) {
+      var kids = item.children || [];
+      for (var i = 0; i < kids.length; i++) {
+        if (kids[i].tagName === "SELECT" || kids[i].tagName === "INPUT" || kids[i].tagName === "BUTTON") { kids[i].disabled = true; }
+        disable(kids[i]);
+      }
+    })(box);
+    box.appendChild(node("span", "agnes-note", filterNote()));
   }
 
   function filterBox(el, labelText, control, onReset, note, extra) {
@@ -1207,28 +1455,61 @@
     return values;
   }
 
-  function paramTargets(el) {
-    var name = attr(el, "param");
-    if (reportScope(el)) {
-      return registry.filter(function (target) {
-        return typeof target.applyParam === "function" && targetSpecs(target, name).length > 0;
-      });
-    }
-    return csv(attr(el, "for")).map(function (id) { return document.getElementById(id); }).filter(function (target) {
-      return target && typeof target.applyParam === "function";
-    });
+  function isFilterDriver(el) {
+    return el.tagName === "AGNES-FILTER";
   }
 
-  function paramShape(el) {
-    var name = attr(el, "param");
+  function driverParam(el) {
+    return attr(el, isFilterDriver(el) ? "param" : "drill");
+  }
+
+  function driverReport(el) {
+    return isFilterDriver(el) ? reportScope(el) : !attr(el, "drill-for");
+  }
+
+  function paramTargets(el, declared) {
+    var name = driverParam(el);
+    var found;
+    if (driverReport(el)) {
+      found = registry.filter(function (target) {
+        return typeof target.applyParam === "function" && targetSpecs(target, name).length > 0;
+      });
+    } else {
+      found = csv(attr(el, isFilterDriver(el) ? "for" : "drill-for")).map(function (id) { return document.getElementById(id); }).filter(function (target) {
+        return target && typeof target.applyParam === "function";
+      });
+    }
+    var excluded = declared ? declares : drives;
+    return found.filter(function (target, i) { return !excluded(target, name) && found.indexOf(target) === i; });
+  }
+
+  function specsOf(targets, name) {
     var specs = [];
-    paramTargets(el).forEach(function (target) { specs = specs.concat(targetSpecs(target, name)); });
+    targets.forEach(function (target) { specs = specs.concat(targetSpecs(target, name)); });
+    return specs;
+  }
+
+  function manifestLoaded() {
+    if (!window.Agnes) { return false; }
+    if (typeof window.Agnes.freshness !== "function") { return true; }
+    var state;
+    try { state = window.Agnes.freshness() || {}; } catch (err) { return true; }
+    if (state.disconnected) { return true; }
+    return (!!state.mode && state.mode !== "none") || (Array.isArray(state.queries) && state.queries.length > 0);
+  }
+
+  function paramShape(el, targets) {
+    var name = driverParam(el);
+    var filter = isFilterDriver(el);
+    var specs = specsOf(targets || paramTargets(el), name);
     if (!specs.length) {
-      return { error: reportScope(el) ? "No number on this page takes " + name : "None of this filter's numbers take " + name };
+      if (!manifestLoaded()) { return { loading: true }; }
+      if (driverReport(el)) { return { error: "No number on this page takes " + name }; }
+      return { error: filter ? "None of this filter's numbers take " + name : "None of the numbers in drill-for take " + name };
     }
     var type = String(specs[0].type);
     if (specs.some(function (spec) { return String(spec.type) !== type; })) {
-      return { error: "This filter's targets disagree on " + name };
+      return { error: filter ? "This filter's targets disagree on " + name : "The numbers this " + nounOf(el) + " filters disagree on " + name };
     }
     var defaults = specs.map(function (spec) { return setKey(spec["default"]); });
     var allowed = specs.map(function (spec) { return Array.isArray(spec.allowed) ? setKey(spec.allowed) : ""; });
@@ -1266,7 +1547,8 @@
     return Promise.resolve({ values: values });
   }
 
-  function sendProblem(el, name, value) {
+  function valueProblem(value) {
+    if (value === undefined) { return ""; }
     var members = Array.isArray(value) ? value : [value];
     if (members.length > MAX_LIST_ITEMS) {
       return "Pick at most " + MAX_LIST_ITEMS + " values (" + members.length + " picked)";
@@ -1276,14 +1558,38 @@
         return "\"" + members[i].slice(0, 40) + "\" contains a backslash or control character, which this report cannot use";
       }
     }
+    return "";
+  }
+
+  function planProblem(steps) {
+    for (var s = 0; s < steps.length; s++) {
+      var problem = valueProblem(steps[s].value) || declarationProblem(steps[s]);
+      if (problem) { return problem; }
+    }
+    var affected = [];
+    steps.forEach(function (step) {
+      step.targets.forEach(function (target) { if (affected.indexOf(target) < 0) { affected.push(target); } });
+    });
     var longest = 0;
-    var report = reportScope(el);
-    paramTargets(el).forEach(function (target) {
+    affected.forEach(function (target) {
       var base = target._selection || { filters: {}, range: null, params: {}, reportNames: {} };
-      var params = Object.assign({}, paramsOf(base));
-      params[name] = value;
-      var marks = Object.assign({}, base.reportNames || {});
-      if (report) { marks[name] = true; } else { delete marks[name]; }
+      var params = {};
+      var marks = {};
+      Object.keys(paramsOf(base)).forEach(function (key) {
+        if (drives(target, key)) { return; }
+        params[key] = base.params[key];
+        if (base.reportNames && base.reportNames[key]) { marks[key] = true; }
+      });
+      steps.forEach(function (step) {
+        if (step.targets.indexOf(target) < 0) { return; }
+        if (step.value === undefined) {
+          delete params[step.name];
+          delete marks[step.name];
+          return;
+        }
+        params[step.name] = step.value;
+        if (step.report) { marks[step.name] = true; } else { delete marks[step.name]; }
+      });
       var proposed = { filters: base.filters, range: base.range, params: params, reportNames: marks };
       readsOf(target).forEach(function (query) {
         var next = effective(query, proposed);
@@ -1295,23 +1601,789 @@
     return longest > MAX_PARAMS_BYTES ? "This selection is too long to send. Pick fewer or shorter values." : "";
   }
 
-  function emitParam(el, name, value) {
-    var report = reportScope(el);
-    if (report) {
-      var shape = el._param && el._param.shape;
-      if (value === undefined) {
-        delete reportParams[name];
-        delete reportTypes[name];
-      } else {
-        reportParams[name] = value;
-        reportTypes[name] = shape ? shape.type + (shape.list ? "[]" : "") : "";
+  function declarationProblem(step) {
+    if (step.value === undefined) { return ""; }
+    var specs = specsOf(step.targets, step.name);
+    var misfit = specs.some(function (spec) { return !fitsSpec(spec, step.value); });
+    return misfit ? "That choice is outside what this report allows for " + step.name + ". Pick another value." : "";
+  }
+
+  function sendProblem(el, name, value) {
+    return planProblem([{ name: name, value: value, targets: paramTargets(el), report: driverReport(el) }]);
+  }
+
+  function fitsSpec(spec, value) {
+    if (!fitsDeclaration(spec, value)) { return false; }
+    var members = Array.isArray(value) ? value : [value];
+    if (Array.isArray(spec.allowed)) {
+      var keys = spec.allowed.map(valueKey);
+      if (members.some(function (member) { return keys.indexOf(valueKey(member)) < 0; })) { return false; }
+    }
+    if (Array.isArray(value)) { return true; }
+    if (spec.min !== undefined && spec.min !== null && typeof spec.min === typeof value && value < spec.min) { return false; }
+    return !(spec.max !== undefined && spec.max !== null && typeof spec.max === typeof value && value > spec.max);
+  }
+
+  function paramDrivers(name) {
+    var found = [];
+    paramFilters.forEach(function (filter) {
+      if (filter.isConnected && attr(filter, "param") === name && !paramAuthorProblem(filter)) { found.push(filter); }
+    });
+    registry.forEach(function (source) {
+      if (source._shell && attr(source, "drill") === name && drillValid(source)) { found.push(source); }
+    });
+    return found;
+  }
+
+  function sameMembers(a, b) {
+    return a.length === b.length && a.every(function (item) { return b.indexOf(item) >= 0; });
+  }
+
+  function sharesAny(a, b) {
+    return a.some(function (item) { return b.indexOf(item) >= 0; });
+  }
+
+  function channelsOf(name) {
+    var channels = [];
+    paramDrivers(name).forEach(function (driver) {
+      var targets = paramTargets(driver);
+      var channel = channels.filter(function (known) { return sameMembers(known.targets, targets); })[0];
+      if (!channel) {
+        channel = { name: name, targets: targets, drivers: [], report: false };
+        channels.push(channel);
+      }
+      channel.drivers.push(driver);
+      if (driverReport(driver)) { channel.report = true; }
+    });
+    return channels;
+  }
+
+  function channelOf(el) {
+    var mine = channelsOf(driverParam(el)).filter(function (channel) { return channel.drivers.indexOf(el) >= 0; })[0];
+    return mine || { name: driverParam(el), targets: paramTargets(el), drivers: [el], report: driverReport(el) };
+  }
+
+  function driverState(el) {
+    if (isFilterDriver(el)) {
+      return el._param ? { has: el._param.has, value: el._param.applied } : { has: false, value: undefined };
+    }
+    return el._drill || { has: false, value: undefined };
+  }
+
+  function driverLabel(el) {
+    return attr(el, "label") || driverParam(el);
+  }
+
+  function draftDirty(filter) {
+    var st = filter._param;
+    if (!filter.hasAttribute("multiple") || !st || !st.draft || !st.shape || !st.rendered) { return false; }
+    var current = appliedValues(st).current;
+    var applied = (Array.isArray(current) ? current : []).map(valueKey).sort();
+    var drafted = Object.keys(st.draft).filter(function (key) { return st.draft[key]; }).sort();
+    return JSON.stringify(applied) !== JSON.stringify(drafted);
+  }
+
+  function clearsOf(channel) {
+    var names = [];
+    channel.drivers.forEach(function (driver) {
+      if (!driver._shell || clearsProblem(driver)) { return; }
+      csv(attr(driver, "drill-clears")).filter(Boolean).forEach(function (name) {
+        if (names.indexOf(name) < 0) { names.push(name); }
+      });
+    });
+    return names;
+  }
+
+  function transact(origin, value) {
+    var first = channelOf(origin);
+    var steps = [{ name: first.name, value: value, targets: first.targets, drivers: first.drivers, report: first.report, primary: true }];
+    var committed = isFilterDriver(origin) ? first.drivers.filter(function (driver) { return !isFilterDriver(driver); })[0] : null;
+    var before = driverState(committed || origin);
+    var changed = before.has !== (value !== undefined) || setKey(before.value) !== setKey(value);
+    var seen = [first.name];
+    var cleared = [];
+    var queue = changed ? clearsOf(first) : [];
+    while (queue.length) {
+      var param = queue.shift();
+      if (seen.indexOf(param) >= 0) { continue; }
+      seen.push(param);
+      cleared.push(param);
+      channelsOf(param).forEach(function (channel) {
+        steps.push({ name: channel.name, value: undefined, targets: channel.targets, drivers: channel.drivers, report: channel.report });
+        queue = queue.concat(clearsOf(channel));
+      });
+      queue = queue.concat(clearsOf({ drivers: declaredDrivers(param) }));
+    }
+    var problem = channelProblem(origin, steps, cleared);
+    if (problem) { return problem; }
+    for (var s = 0; s < steps.length; s++) {
+      for (var d = 0; d < steps[s].drivers.length; d++) {
+        var driver = steps[s].drivers[d];
+        var now = driverState(driver);
+        var moves = now.has !== (steps[s].value !== undefined) || setKey(now.value) !== setKey(steps[s].value);
+        if (!isFilterDriver(origin) && driver !== origin && moves && isFilterDriver(driver) && draftDirty(driver)) {
+          return "Apply or reset your " + driverLabel(driver) + " changes first.";
+        }
       }
     }
-    paramTargets(el).forEach(function (target) { target.applyParam(name, value, report); });
+    problem = planProblem(steps);
+    if (problem) { return problem; }
+    commit(steps, cleared, origin);
+    return "";
+  }
+
+  function channelProblem(origin, steps, cleared) {
+    if (!isFilterDriver(origin) && !drillValid(origin)) { return drillProblem(origin); }
+    var names = isFilterDriver(origin) ? [] : [driverParam(origin)];
+    cleared.forEach(function (name) { if (names.indexOf(name) < 0) { names.push(name); } });
+    for (var n = 0; n < names.length; n++) {
+      var problem = declaredProblem(names[n]);
+      if (problem) { return problem; }
+    }
+    for (var i = 0; i < steps.length; i++) {
+      for (var j = i + 1; j < steps.length; j++) {
+        var a = steps[i];
+        var b = steps[j];
+        if (a.name === b.name && sharesAny(a.targets, b.targets) && !sameMembers(a.targets, b.targets)) {
+          return "Controls for " + a.name + " on this page cover overlapping sets of numbers, so it cannot be changed here";
+        }
+      }
+      var drills = steps[i].drivers.filter(function (driver) { return !isFilterDriver(driver); });
+      for (var k = 0; k < drills.length; k++) {
+        var cfg = drillConfig(drills[k]);
+        if (!cfg.ok && !cfg.loading) { return cfg.problem; }
+      }
+    }
+    return "";
+  }
+
+  function drillProblem(el) {
+    var cfg = drillConfig(el);
+    if (cfg.problem) { return cfg.problem; }
+    return el._drillMissing ? "Column " + el._drillMissing + " is not in this query's result" : "This click is turned off";
+  }
+
+  function declaredProblem(name) {
+    var drivers = declaredDrivers(name);
+    for (var d = 0; d < drivers.length; d++) {
+      var idle = !isFilterDriver(drivers[d]) && !paramTargets(drivers[d], true).length;
+      if (!isFilterDriver(drivers[d]) && !idle && !drillValid(drivers[d])) { return drillProblem(drivers[d]); }
+    }
+    var sets = [];
+    var seen = [];
+    drivers.forEach(function (driver) {
+      var set = paramTargets(driver, true);
+      var key = set.map(function (target) { return registry.indexOf(target); }).sort(function (x, y) { return x - y; }).join(",");
+      if (seen.indexOf(key) < 0) {
+        seen.push(key);
+        sets.push(set);
+      }
+    });
+    for (var i = 0; i < sets.length; i++) {
+      for (var j = i + 1; j < sets.length; j++) {
+        var a = sets[i];
+        var b = sets[j];
+        if (sharesAny(a, b) && !sameMembers(a, b)) {
+          return "Controls for " + name + " on this page cover overlapping sets of numbers, so it cannot be changed here";
+        }
+      }
+    }
+    return "";
+  }
+
+  function commit(steps, cleared, origin) {
+    var touched = [];
+    steps.forEach(function (step) {
+      if (step.report) {
+        if (step.value === undefined) {
+          delete reportParams[step.name];
+          delete reportTypes[step.name];
+        } else {
+          var spec = specsOf(step.targets, step.name)[0];
+          reportParams[step.name] = JSON.parse(JSON.stringify(step.value));
+          reportTypes[step.name] = spec ? String(spec.type) : "";
+        }
+      }
+      recordExplicit(step);
+      step.targets.forEach(function (target) {
+        target.setParam(step.name, step.value, step.report);
+        if (touched.indexOf(target) < 0) { touched.push(target); }
+      });
+    });
+    var reached = [];
+    steps.forEach(function (step) { reached = reached.concat(step.drivers); });
+    cleared.forEach(function (name) {
+      delete reportParams[name];
+      delete reportTypes[name];
+      declaredDrivers(name).forEach(function (driver) {
+        if (isFilterDriver(driver) || reached.indexOf(driver) >= 0) { return; }
+        csv(attr(driver, "drill-for")).filter(Boolean).forEach(function (id) {
+          explicitChoices.set(id + "\u0000" + name, { has: false, value: undefined });
+        });
+        syncDriver(driver, undefined, false);
+      });
+    });
+    steps.forEach(function (step) {
+      step.drivers.forEach(function (driver) {
+        if (step.primary && driver !== origin && isFilterDriver(driver) && isFilterDriver(origin) && !drillDriven(step.name)) { return; }
+        syncDriver(driver, step.value, driver === origin);
+      });
+    });
+    schedule(touched);
+  }
+
+  function syncDriver(driver, value, origin) {
+    var copy = value === undefined ? undefined : JSON.parse(JSON.stringify(value));
+    if (!isFilterDriver(driver)) {
+      driver._drill = { has: value !== undefined, value: copy, adopted: true };
+      if (!origin) { driver._shell.status.textContent = ""; }
+      paintDrill(driver);
+      return;
+    }
+    var st = driver._param;
+    if (!st) { return; }
+    var moves = st.has !== (value !== undefined) || setKey(st.applied) !== setKey(value);
+    var dirty = draftDirty(driver);
+    st.has = value !== undefined;
+    st.applied = copy;
+    if (origin || !moves) { return; }
+    if (!dirty) { st.draft = null; }
+    if (st.shape && st.rendered) { renderParam(driver); }
+  }
+
+  function schedule(targets) {
+    targets.forEach(function (target) {
+      if (held.indexOf(target) < 0) { held.push(target); }
+      target.hold();
+    });
+    if (!held.length) { return; }
+    if (flushTimer) { window.clearTimeout(flushTimer); }
+    flushTimer = window.setTimeout(flushHeld, DRILL_DELAY_MS);
+  }
+
+  function flushHeld() {
+    flushTimer = null;
+    var batch = held;
+    held = [];
+    batch.forEach(function (target) {
+      if (registry.indexOf(target) >= 0) { target.update(); }
+    });
+  }
+
+  function isDrill(el) {
+    return (el.tagName === "AGNES-CHART" || el.tagName === "AGNES-TABLE") && el.hasAttribute("drill");
+  }
+
+  function drives(el, name) {
+    return !!name && name !== "from" && name !== "to" && isDrill(el) && attr(el, "drill") === name && drillValid(el);
+  }
+
+  function declares(el, name) {
+    return !!name && name !== "from" && name !== "to" && isDrill(el) && attr(el, "drill") === name
+      && (el.tagName !== "AGNES-CHART" || attr(el, "type") === "bar");
+  }
+
+  function declaredDrivers(name) {
+    return paramFilters.filter(function (filter) {
+      return filter.isConnected && attr(filter, "param") === name && !paramAuthorProblem(filter);
+    }).concat(registry.filter(function (source) { return !!source._shell && declares(source, name); }));
+  }
+
+  function drillValid(el) {
+    if (validity.has(el)) { return validity.get(el); }
+    if (!validity.size) {
+      var turn = validity;
+      Promise.resolve().then(function () { if (validity === turn) { validity = new Map(); } });
+    }
+    var cfg = drillConfig(el);
+    var valid = (!!cfg.ok || !!cfg.loading) && !el._drillMissing;
+    validity.set(el, valid);
+    return valid;
+  }
+
+  function followFilters(el) {
+    var name = attr(el, "drill");
+    syncReport(el);
+    paramFilters.forEach(function (filter) {
+      var st = filter._param;
+      if (filter.isConnected && attr(filter, "param") === name && st && st.has && paramTargets(filter).indexOf(el) >= 0) {
+        el.setParam(name, st.applied, reportScope(filter));
+      }
+    });
+  }
+
+  function nounOf(el) {
+    return el.tagName === "AGNES-CHART" ? "chart" : "table";
+  }
+
+  function drillText(value) {
+    return value === "" ? "(empty)" : String(value);
+  }
+
+  function clearsLoop(start) {
+    var edges = [];
+    registry.forEach(function (source) {
+      if (!source._shell) { return; }
+      csv(attr(source, "drill-clears")).filter(Boolean).forEach(function (name) { edges.push([attr(source, "drill"), name]); });
+    });
+    var stack = [];
+    var done = [];
+    function visit(param) {
+      if (stack.indexOf(param) >= 0) { return param; }
+      if (done.indexOf(param) >= 0) { return ""; }
+      stack.push(param);
+      for (var i = 0; i < edges.length; i++) {
+        if (edges[i][0] !== param) { continue; }
+        var hit = visit(edges[i][1]);
+        if (hit) { return hit; }
+      }
+      stack.pop();
+      done.push(param);
+      return "";
+    }
+    return visit(start);
+  }
+
+  function namedAnywhere(name) {
+    return paramFilters.some(function (filter) { return filter.isConnected && attr(filter, "param") === name; })
+      || registry.some(function (source) { return !!source._shell && attr(source, "drill") === name; });
+  }
+
+  function clearsProblem(el) {
+    var names = csv(attr(el, "drill-clears")).filter(Boolean);
+    for (var i = 0; i < names.length; i++) {
+      if (names[i] === "from" || names[i] === "to") { return "drill-clears cannot name from or to; the period stays"; }
+      if (names[i] !== attr(el, "drill") && !namedAnywhere(names[i])) {
+        return "drill-clears names " + names[i] + ", which no filter, chart or table on this page sets";
+      }
+    }
+    var loop = names.length ? clearsLoop(attr(el, "drill")) : "";
+    return loop ? "drill-clears loops back to " + loop + "; a selection cannot clear itself" : "";
+  }
+
+  function scopeClash(el, name, targets) {
+    var drivers = declaredDrivers(name);
+    for (var i = 0; i < drivers.length; i++) {
+      var other = drivers[i];
+      if (other === el) { continue; }
+      var theirs = paramTargets(other, true);
+      if (sharesAny(theirs, targets) && !sameMembers(theirs, targets)) {
+        var who = isFilterDriver(other) ? "The " + driverLabel(other) + " filter" : "Another chart or table";
+        return who + " sets " + name + " on a different set of numbers; give both the same numbers or none in common";
+      }
+    }
+    return "";
+  }
+
+  function drillDriven(name) {
+    return declaredDrivers(name).some(function (driver) { return !isFilterDriver(driver); });
+  }
+
+  function filterState() {
+    if (!window.Agnes || typeof window.Agnes.freshness !== "function") { return {}; }
+    try { return window.Agnes.freshness() || {}; } catch (err) { return {}; }
+  }
+
+  function markOff(el, available) {
+    if (available) {
+      el.removeAttribute("data-agnes-filter-off");
+    } else {
+      el.setAttribute("data-agnes-filter-off", filterState().disconnected ? "disconnected" : "sign_in");
+    }
+  }
+
+  function filterNote() {
+    return filterState().disconnected ? "Reload the page to filter these numbers" : SIGN_IN;
+  }
+
+  function watchDisconnect() {
+    if (disconnectWatched) { return; }
+    disconnectWatched = true;
+    document.addEventListener("agnes:data-disconnected", function () {
+      if (filteringAvailable()) { return; }
+      paramFilters.slice().forEach(function (filter) { if (filter.isConnected) { loadParam(filter); } });
+      lockables.slice().forEach(function (control) { if (control.isConnected) { lockFilter(control); } });
+      repaintDrills();
+    });
+  }
+
+  function filteringAvailable() {
+    if (!window.Agnes || typeof window.Agnes.freshness !== "function") { return true; }
+    var state;
+    try { state = window.Agnes.freshness() || {}; } catch (err) { return true; }
+    return state.can_filter !== false;
+  }
+
+  function drillConfig(el) {
+    var name = attr(el, "drill");
+    if (!name) { return { problem: "Name the query parameter in drill" }; }
+    if (name === "from" || name === "to") { return { problem: "from and to are set by <agnes-time-filter>, not drill" }; }
+    if (el.tagName === "AGNES-CHART" && attr(el, "type") !== "bar") { return { problem: "Click to filter works on bar charts only" }; }
+    if (!filteringAvailable()) { return { problem: filterNote() + " by clicking" }; }
+    var targets = paramTargets(el, true);
+    var shape = paramShape(el, targets);
+    if (shape.loading) { return { loading: true }; }
+    if (shape.error) { return { problem: shape.error }; }
+    var problem = scopeClash(el, name, targets) || clearsProblem(el);
+    if (problem) { return { problem: problem }; }
+    return { ok: true, name: name, shape: shape, targets: targets, specs: specsOf(targets, name) };
+  }
+
+  function resetWord(cfg) {
+    var shape = cfg && cfg.shape;
+    return shape && shape.all && shape.known && Array.isArray(shape.def) && !shape.def.length ? "All" : "Report default";
+  }
+
+  function channelLabel(el, name) {
+    var named = channelOf(el).drivers.filter(function (driver) { return isFilterDriver(driver) && attr(driver, "label"); })[0];
+    return named ? attr(named, "label") : titleCase(name);
+  }
+
+  function settled(driver) {
+    if (isFilterDriver(driver)) { return !!(driver._param && driver._param.adopted && driver._param.shape); }
+    return !!(driver._drill && driver._drill.adopted);
+  }
+
+  function channelState(el, name, report) {
+    var peers = channelOf(el).drivers.filter(function (driver) { return driver !== el && settled(driver); });
+    for (var i = 0; i < peers.length; i++) {
+      var state = driverState(peers[i]);
+      if (state.has) { return { has: true, value: JSON.parse(JSON.stringify(state.value)) }; }
+    }
+    if (peers.length) { return { has: false, value: undefined }; }
+    if (report && Object.prototype.hasOwnProperty.call(reportParams, name)) {
+      return { has: true, value: JSON.parse(JSON.stringify(reportParams[name])) };
+    }
+    return report ? { has: false, value: undefined } : null;
+  }
+
+  function adoptDrill(el, cfg) {
+    el._drill.adopted = true;
+    el._shell.status.textContent = "";
+    var state = channelState(el, cfg.name, driverReport(el));
+    if (state) {
+      el._drill.has = state.has;
+      el._drill.value = state.value;
+    }
+  }
+
+  function adoptFilter(el) {
+    var st = el._param;
+    st.adopted = true;
+    var drilled = declaredDrivers(attr(el, "param")).some(function (driver) { return !isFilterDriver(driver); });
+    if (!drilled) { return; }
+    var state = channelState(el, attr(el, "param"), reportScope(el));
+    if (!state || (state.has === st.has && setKey(state.value) === setKey(st.applied))) { return; }
+    st.has = state.has;
+    st.applied = state.value;
+    st.draft = null;
+  }
+
+  function markFor(cfg, raw) {
+    var converted = convertOption(raw, cfg.shape.type);
+    if (!converted || converted.skip) { return null; }
+    var value = converted.value;
+    if (typeof value === "string" && UNSENDABLE.test(value)) { return null; }
+    var candidate = cfg.shape.list ? [value] : value;
+    if (!cfg.specs.every(function (spec) { return fitsSpec(spec, candidate); })) { return null; }
+    return { value: value, key: valueKey(value) };
+  }
+
+  function pickedKeys(el) {
+    var st = el._drill;
+    if (!st || !st.has) { return []; }
+    return (Array.isArray(st.value) ? st.value : [st.value]).map(valueKey);
+  }
+
+  function labelText(el, value) {
+    return (Array.isArray(value) ? value : [value]).map(function (member) {
+      var key = valueKey(member);
+      var mark = (el._marks || []).filter(function (item) { return item.ok && item.key === key; })[0];
+      return mark && mark.label !== undefined ? drillText(mark.label) : drillText(member);
+    }).join(", ");
+  }
+
+  function activeIn(container) {
+    var active = document.activeElement;
+    return active && container && typeof container.contains === "function" && container.contains(active) ? active : null;
+  }
+
+  function walkFind(root, test) {
+    var kids = root.children || [];
+    for (var i = 0; i < kids.length; i++) {
+      if (test(kids[i])) { return kids[i]; }
+      var deeper = walkFind(kids[i], test);
+      if (deeper) { return deeper; }
+    }
+    return null;
+  }
+
+  function refocus(container, key, fallback) {
+    var match = key === undefined ? null : walkFind(container, function (item) { return item._drillKey === key; });
+    var target = match || fallback;
+    if (target && typeof target.focus === "function") { target.focus(); }
+  }
+
+  function shellFocus(el) {
+    var shell = el._shell;
+    if (!shell) { return null; }
+    if (!shell.reset.hidden) { return shell.reset; }
+    if (shell.choices && !shell.choices.hidden) { return shell.summary; }
+    return shell.state;
+  }
+
+  function repaintCharts() {
+    registry.forEach(function (source) {
+      if (source._shell && source._chart) { paintDrill(source); }
+    });
+  }
+
+  function watchTheme() {
+    if (themeWatched) { return; }
+    themeWatched = true;
+    if (typeof window.matchMedia === "function") {
+      var scheme = window.matchMedia("(prefers-color-scheme: dark)");
+      if (scheme && typeof scheme.addEventListener === "function") { scheme.addEventListener("change", repaintCharts); }
+    }
+    if (typeof window.MutationObserver === "function" && document.documentElement) {
+      new window.MutationObserver(repaintCharts).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "class", "style"] });
+    }
+  }
+
+  function drillShell(el) {
+    watchFocus();
+    if (el._shell) { return; }
+    var controls = node("div", "agnes-drill-bar");
+    var state = node("span");
+    state.setAttribute("tabindex", "-1");
+    var reset = node("button", null, "Reset");
+    reset.type = "button";
+    reset.hidden = true;
+    reset.addEventListener("click", function (event) {
+      if (event && event.defaultPrevented) { return; }
+      drillChoose(el, undefined);
+    });
+    controls.appendChild(state);
+    controls.appendChild(reset);
+    var shell = { controls: controls, state: state, reset: reset, choices: null, summary: null, list: null, search: null, shown: null, more: null, page: 1, find: { search: "" } };
+    if (el.tagName === "AGNES-CHART") {
+      var choices = node("details", "agnes-drill-choices");
+      var summary = node("summary", null, "Choose values");
+      choices.appendChild(summary);
+      var search = searchField(shell.find, function () {
+        shell.page = 1;
+        paintDrill(el);
+      });
+      var list = node("div", "agnes-filter-list");
+      list.setAttribute("role", "group");
+      list.setAttribute("aria-label", "Values to filter by");
+      var more = node("button", null, "Show more");
+      more.type = "button";
+      more.hidden = true;
+      more.addEventListener("click", function () {
+        var first = SEARCH_SHOWN * shell.page;
+        shell.page += 1;
+        paintDrill(el);
+        var next = list.children[first];
+        if (next && typeof next.focus === "function") { next.focus(); }
+      });
+      var shown = node("span", "agnes-note");
+      choices.appendChild(search);
+      choices.appendChild(list);
+      choices.appendChild(more);
+      choices.appendChild(shown);
+      choices.hidden = true;
+      controls.appendChild(choices);
+      shell.choices = choices;
+      shell.summary = summary;
+      shell.search = search;
+      shell.list = list;
+      shell.more = more;
+      shell.shown = shown;
+      watchTheme();
+    }
+    shell.note = node("span", "agnes-note");
+    shell.status = node("span", "agnes-note");
+    shell.status.setAttribute("role", "status");
+    shell.status.setAttribute("aria-live", "polite");
+    controls.appendChild(shell.note);
+    controls.appendChild(shell.status);
+    shell.body = node("div");
+    while (el.firstChild) { el.removeChild(el.firstChild); }
+    el.appendChild(controls);
+    el.appendChild(shell.body);
+    el._shell = shell;
+    el._drill = el._drill || { has: false, value: undefined, adopted: false };
+    el._marks = el._marks || [];
+    el._drillMissing = "";
+  }
+
+  function settleValidity(el, valid) {
+    var known = el._valid;
+    el._valid = valid;
+    if (known === undefined || known === valid) { return; }
+    var name = attr(el, "drill");
+    if (valid) {
+      el._drill.adopted = false;
+      if (el._selection) {
+        delete el._selection.params[name];
+        delete el._selection.reportNames[name];
+      }
+    } else {
+      el._drill = { has: false, value: undefined, adopted: true };
+      el._shell.status.textContent = "";
+      followFilters(el);
+    }
+    schedule([el]);
+  }
+
+  function paintDrill(el) {
+    var shell = el._shell;
+    if (!shell) { return; }
+    markOff(el, filteringAvailable());
+    var cfg = drillConfig(el);
+    var valid = drillValid(el);
+    settleValidity(el, valid);
+    if (cfg.ok && valid && !el._drill.adopted) { adoptDrill(el, cfg); }
+    var problem = cfg.problem || (cfg.ok && el._drillMissing ? "Column " + el._drillMissing + " is not in this query's result" : "");
+    var live = !!cfg.ok && !problem;
+    var has = live && el._drill.has;
+    var label = cfg.ok ? channelLabel(el, cfg.name) : titleCase(attr(el, "drill"));
+    var word = resetWord(cfg);
+    var resetFocused = !!shell.reset && document.activeElement === shell.reset;
+    shell.note.textContent = problem;
+    if (has) {
+      shell.state.textContent = "Selected " + label + ": " + labelText(el, el._drill.value);
+    } else if (live) {
+      shell.state.textContent = label + ": " + word + " · " + (el.tagName === "AGNES-CHART" ? "click a bar to filter" : "click a row to filter");
+    } else {
+      shell.state.textContent = "";
+    }
+    shell.reset.hidden = !has;
+    shell.reset.setAttribute("aria-label", "Reset " + label + ", back to " + word);
+    var picked = live ? pickedKeys(el) : [];
+    el._marks.forEach(function (mark) {
+      var on = live && mark.ok && picked.indexOf(mark.key) >= 0;
+      if (mark.tr) { mark.tr.className = live && mark.ok ? (on ? "agnes-drill-row agnes-drill-picked" : "agnes-drill-row") : ""; }
+      if (mark.button) {
+        mark.button.setAttribute("aria-pressed", on ? "true" : "false");
+        mark.button.disabled = !(live && mark.ok);
+      }
+    });
+    if (shell.choices) {
+      shell.choices.hidden = !live || !el._marks.length;
+      fillChoices(el, live, picked);
+      paintChart(el, picked);
+    }
+    if (resetFocused && shell.reset.hidden) { refocus(shell.controls, undefined, shellFocus(el)); }
+  }
+
+  function fillChoices(el, live, picked) {
+    var shell = el._shell;
+    var list = shell.list;
+    var was = activeIn(list);
+    var wasKey = was ? was._drillKey : undefined;
+    while (list.firstChild) { list.removeChild(list.firstChild); }
+    var labels = el._marks.map(function (mark) { return drillText(mark.label); });
+    shell.search.hidden = labels.length <= SEARCH_THRESHOLD;
+    var query = shell.search.hidden ? "" : shell.find.search;
+    var matched = [];
+    labels.forEach(function (label, i) { if (!query || matchesTerms(label, query)) { matched.push(i); } });
+    var limit = SEARCH_SHOWN * shell.page;
+    matched.slice(0, limit).forEach(function (i) {
+      var mark = el._marks[i];
+      var button = node("button", "agnes-drill-pick", labels[i]);
+      button.type = "button";
+      button.setAttribute("aria-pressed", live && mark.ok && picked.indexOf(mark.key) >= 0 ? "true" : "false");
+      button.disabled = !(live && mark.ok);
+      if (!mark.ok && mark.why) { button.title = mark.why; }
+      button._drillKey = mark.key;
+      button.addEventListener("click", function (event) { drillPick(el, mark, event); });
+      list.appendChild(button);
+    });
+    shell.more.hidden = matched.length <= limit;
+    shell.shown.textContent = labels.length && !matched.length ? "No option matches" : matched.length > limit ? "Showing " + limit + " of " + matched.length : "";
+    if (was) { refocus(list, wasKey, shell.reset.hidden ? shell.search : shell.reset); }
+  }
+
+  function selectedLine(el) {
+    var style;
+    try { style = window.getComputedStyle(el); } catch (err) { return ""; }
+    if (!style) { return ""; }
+    var read = function (name) { return typeof style.getPropertyValue === "function" ? String(style.getPropertyValue(name) || "").trim() : ""; };
+    return read("--agnes-selected-line") || read("--ds-state-selected-line") || style.color || "";
+  }
+
+  function paintChart(el, picked) {
+    var chart = el._chart;
+    if (!chart || !chart.data || !Array.isArray(chart.data.datasets)) { return; }
+    var outline = selectedLine(el);
+    chart.data.datasets.forEach(function (dataset) {
+      var fill = dataset.backgroundColor;
+      dataset.borderWidth = el._marks.map(function (mark) { return mark.ok && picked.indexOf(mark.key) >= 0 ? 3 : 0; });
+      dataset.borderColor = el._marks.map(function (mark) { return outline && mark.ok && picked.indexOf(mark.key) >= 0 ? outline : fill; });
+    });
+    if (typeof chart.update === "function") { chart.update("none"); }
+  }
+
+  function drillPick(el, mark, event) {
+    if (event && event.defaultPrevented) { return; }
+    if (!mark || !mark.ok) { return; }
+    var cfg = drillConfig(el);
+    if (!cfg.ok) {
+      el._shell.status.textContent = cfg.problem || "";
+      return;
+    }
+    var st = el._drill;
+    var next;
+    if (cfg.shape.list) {
+      var members = st.has && Array.isArray(st.value) ? st.value.slice() : [];
+      var at = members.map(valueKey).indexOf(mark.key);
+      if (event && (event.ctrlKey || event.metaKey)) {
+        if (at >= 0) { members.splice(at, 1); } else { members.push(mark.value); }
+        next = members.length ? members : undefined;
+      } else {
+        next = st.has && members.length === 1 && at === 0 ? undefined : [mark.value];
+      }
+    } else {
+      next = st.has && valueKey(st.value) === mark.key ? undefined : mark.value;
+    }
+    drillChoose(el, next);
+  }
+
+  function drillChoose(el, next) {
+    var cfg = drillConfig(el);
+    if (!cfg.ok || !drillValid(el)) {
+      el._shell.status.textContent = cfg.problem || "";
+      return;
+    }
+    var problem = transact(el, next);
+    var label = channelLabel(el, cfg.name);
+    if (problem) {
+      el._shell.status.textContent = problem;
+    } else if (next === undefined) {
+      el._shell.status.textContent = label + ": back to " + resetWord(cfg);
+    } else {
+      el._shell.status.textContent = "Filtering by " + label + ": " + labelText(el, next);
+    }
+  }
+
+  var CONTROL_TAGS = { A: true, BUTTON: true, INPUT: true, SELECT: true, TEXTAREA: true, LABEL: true, SUMMARY: true };
+
+  function rowClickIgnored(event, row) {
+    if (event.defaultPrevented) { return true; }
+    var item = event.target;
+    while (item && item !== row) {
+      if (CONTROL_TAGS[item.tagName]) { return true; }
+      item = item.parentNode;
+    }
+    var picked = typeof window.getSelection === "function" ? window.getSelection() : null;
+    return !!(picked && String(picked).length);
   }
 
   function problemBox(el, text) {
     if (el._param) { el._param.rendered = null; }
+    if (text === "Loading options") { el.setAttribute("aria-busy", "true"); } else { el.removeAttribute("aria-busy"); }
     var box = node("div", "agnes-filter-box");
     var label = node("label");
     label.appendChild(node("span", null, attr(el, "label") || attr(el, "param") || "Filter"));
@@ -1408,6 +2480,7 @@
         var member = shape.list ? (Array.isArray(current) && current.length === 1 ? current[0] : undefined) : current;
         var at = member === undefined ? -1 : values.map(valueKey).indexOf(valueKey(member));
         if (at >= 0) { choice = "o" + at; }
+        if (st.has && shape.list && Array.isArray(current) && current.length > 1) { choice = "m"; }
       }
     }
     var withAll = shape.list && shape.all;
@@ -1430,6 +2503,12 @@
         reset.value = "d";
         select.appendChild(reset);
       }
+      if (choice === "m") {
+        var many = node("option", null, current.length + " selected");
+        many.value = "m";
+        many.disabled = true;
+        select.appendChild(many);
+      }
       var keep = choice.charAt(0) === "o" ? [Number(choice.slice(1))] : [];
       var visible = visibleIndexes(values, search ? search.value : "", keep);
       visible.indexes.forEach(function (i) {
@@ -1444,7 +2523,7 @@
     select.addEventListener("change", function () {
       var picked = select.value;
       var value = picked === "a" ? [] : picked === "d" ? undefined : shape.list ? [values[Number(picked.slice(1))]] : values[Number(picked.slice(1))];
-      var problem = value === undefined ? "" : sendProblem(el, name, value);
+      var problem = transact(el, value);
       if (problem) {
         select.value = choice;
         why.textContent = problem;
@@ -1452,17 +2531,16 @@
       }
       why.textContent = "";
       choice = picked;
-      st.has = value !== undefined;
-      st.applied = value;
-      emitParam(el, name, value);
     });
     if (search) { stack.appendChild(search); }
     stack.appendChild(select);
     stack.appendChild(shown);
     paramBox(el, stack, function () {
-      st.has = false;
-      st.applied = undefined;
-      emitParam(el, name, undefined);
+      var problem = transact(el, undefined);
+      if (problem) {
+        why.textContent = problem;
+        return;
+      }
       renderParam(el);
     }, why);
   }
@@ -1519,13 +2597,19 @@
     apply.addEventListener("click", function () {
       check();
       if (apply.disabled) { return; }
-      st.has = true;
-      st.applied = picked();
-      emitParam(el, name, st.applied);
+      var problem = transact(el, picked());
+      if (problem) {
+        why.textContent = problem;
+        return;
+      }
       check();
     });
     fill();
     check();
+    if (st.notice) {
+      why.textContent = st.notice;
+      st.notice = "";
+    }
     if (search) { stack.appendChild(search); }
     stack.appendChild(list);
     stack.appendChild(shown);
@@ -1534,28 +2618,34 @@
     actions.appendChild(apply);
     actions.appendChild(why);
     paramBox(el, stack, function () {
-      st.has = false;
-      st.applied = undefined;
       st.draft = null;
-      emitParam(el, name, undefined);
+      st.notice = transact(el, undefined);
       renderParam(el);
     }, actions);
   }
 
   function renderParam(el) {
     var st = el._param;
+    el.removeAttribute("aria-busy");
     if (el.hasAttribute("multiple")) { renderMultiple(el, st); } else { renderSingle(el, st); }
   }
 
   function loadParam(el) {
     var st = el._param;
+    validity = new Map();
     st.ticket += 1;
     var ticket = st.ticket;
     var shape = paramShape(el);
-    if (shape.error) {
-      problemBox(el, shape.error);
+    if (shape.loading || shape.error) {
+      problemBox(el, shape.loading ? "Loading options" : shape.error);
       return;
     }
+    if (!filteringAvailable()) {
+      problemBox(el, filterNote());
+      markOff(el, false);
+      return;
+    }
+    markOff(el, true);
     if (el.hasAttribute("multiple") && !shape.list) {
       problemBox(el, "multiple needs a list parameter (string[] or int[]); " + shape.name + " takes one value");
       return;
@@ -1567,6 +2657,10 @@
         return;
       }
       var rendered = JSON.stringify([shape, found.values]);
+      if (!st.adopted) {
+        adoptFilter(el);
+        st.rendered = null;
+      }
       if (st.rendered === rendered) { return; }
       st.shape = shape;
       st.values = found.values;
@@ -1582,6 +2676,7 @@
       return;
     }
     if (!el._param) { el._param = { has: false, applied: undefined, draft: null, values: [], shape: null, ticket: 0, search: "", rendered: null }; }
+    el._param.adopted = false;
     problemBox(el, "Loading options");
     whenReady().then(function (available) {
       if (!available) {
@@ -1600,6 +2695,14 @@
         subscribing = false;
       }
       loadParam(el);
+      repaintDrills();
+    });
+  }
+
+  function repaintDrills() {
+    validity = new Map();
+    registry.slice().forEach(function (source) {
+      if (source._shell) { paintDrill(source); }
     });
   }
 
@@ -1607,6 +2710,7 @@
     disconnectedCallback() {
       var index = paramFilters.indexOf(this);
       if (index >= 0) { paramFilters.splice(index, 1); }
+      repaintDrills();
     }
 
     connectedCallback() {
@@ -1616,9 +2720,13 @@
         return;
       }
       var self = this;
+      if (lockables.indexOf(this) < 0) { lockables.push(this); }
       var optionsQuery = attr(this, "options-query");
       if (!optionsQuery) {
         this.build(csv(attr(this, "options")).filter(Boolean), null);
+        whenReady().then(function () {
+          if (self.isConnected && !filteringAvailable()) { lockFilter(self); }
+        });
         return;
       }
       this.build([], "Loading options");
@@ -1660,6 +2768,7 @@
         Array.prototype.forEach.call(select.options, function (option) { option.selected = !multiple && option.value === ""; });
         emit();
       }, dimension ? note : "Set param or dimension");
+      if (!filteringAvailable()) { lockFilter(this); }
     }
   });
 
@@ -1714,6 +2823,7 @@
     connectedCallback() {
       installStyle();
       var self = this;
+      if (lockables.indexOf(this) < 0) { lockables.push(this); }
       var customOption = node("option", null, "Custom range");
       customOption.value = "custom";
       var visibility = function () {
@@ -1786,6 +2896,9 @@
         custom.hidden = true;
         emit(null);
       }, null, custom);
+      whenReady().then(function () {
+        if (self.isConnected && !filteringAvailable()) { lockFilter(self); }
+      });
     }
   });
 

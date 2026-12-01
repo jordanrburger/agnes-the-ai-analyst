@@ -8,6 +8,11 @@
   codes add fields (an `audience_exceeded` names the uncovered groups,
   `invalid_queries` lists per-query findings). Request-validation failures
   (a wrong field type) are FastAPI's own `422` with a `detail` list instead.
+  The CLI prints `Error: <message> (HTTP <status>)`, any `  hint: <hint>`
+  and each finding as `  <name>: <reason>` on stderr and exits 1; with
+  `--json` it prints the `detail` object plus `status` as JSON on stdout
+  (a FastAPI `detail` list becomes `{"error": "invalid_request", "message",
+  "errors"}`) and exits 1.
 - **MCP tools** raise an error whose message ends with that `detail` as
   JSON — read the `error` code and `hint` from it.
 - **Reader host** (`/p/…`): JSON errors are top-level
@@ -35,6 +40,8 @@ way, so existence never leaks. Handle both codes.
 | `design_system_invalid` | 422 | `design_system` is not `<ref>@<n>`, or names a missing system/version | Resolve it with `design_system_get`. |
 | `anchor_not_found` | 422 | A passage comment's quote is not in that version's rendered text | Copy the quote from the rendered page, and pass the right `version`. |
 | `invalid_queries` | 422 | The live-data bundle does not validate (per-query findings) | Fix each named query; see `artifact-live-data`. |
+| `row_cap_exceeded` | 422 | Shared data: a new or changed query returns more rows than its row cap (publish refused); or, at read time, a query or filtered run over its cap shows nothing | Aggregate in SQL, add a date parameter, write a top list as `ORDER BY … LIMIT N`, or build a hosted data App; see `artifact-live-data`. |
+| `result_too_large` | 413 | The result reached the byte limit (5 MiB by default) before it was complete | Return fewer columns, aggregate, or add a reader filter. |
 | `password_requires_public_link` | 409 | A password on a non-public artifact | Make it public first (ask), or skip the password. |
 | `password_required` / `password_wrong` | 401 / 403 | Reader host: locked public link | Send `X-Artifact-Password` with the password the user gave you. |
 | `external_access_denied` | 403 | The instance does not allow public links | Keep it `instance`; share with people instead. |
@@ -64,6 +71,7 @@ way, so existence never leaks. Handle both codes.
 | Private tags per artifact | 20, each 1-40 characters |
 | Change webhooks per artifact | 5 |
 | Watch channels per user | 20 |
+| Reader parameters per SQL query | 20 (`artifacts.limits.max_parameters_per_query`, an admin can raise it to 100; a certified query keeps 20) |
 
 Live-data limits are in the `artifact-live-data` skill; design-system
 limits in `design-systems.md`.

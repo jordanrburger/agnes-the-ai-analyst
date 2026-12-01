@@ -301,7 +301,8 @@ change travels, and what hides a document, is in
   with `vocab: <name>`. A value outside the list is still kept, and the run's
   report counts it per attribute under off-vocabulary values. Documents
   already read get the longer prompt only when you read them again.
-- **Coverage manifest** in Instance settings (off by default) records, for each
+- **Coverage manifest** in Instance settings (off by default, on for a new
+  instance created from the instance module) records, for each
   document extraction reads, what it said that no kept fact holds: table rows
   no fact ties, and amounts, ids and person names no fact holds. It stores
   positions in the document and counts, never the document's text, and it
