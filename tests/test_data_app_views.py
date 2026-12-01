@@ -303,11 +303,12 @@ class TestAgentAllowlist:
         monkeypatch.setattr(views_service, "_read_manifest", lambda row: None)
         monkeypatch.setattr("src.repositories.agents_repo", lambda: Agents())
         row = {"id": "a1", "slug": "demo"}
-        views_service.set_agent_access(row, None, "u1", append_add=["private1", "mine"], append_remove=["private1"])
+        views_service.set_agent_access(row, None, "u1", append_add=["mine"], append_remove=["private1"])
         assert calls[0]["append_add"] == ["m1"] and calls[0]["append_remove"] == ["private1"]
-        with pytest.raises(views_service.ViewAccessError) as overlap:
-            views_service.set_agent_access(row, None, "u1", append_add=["mine"], append_remove=["mine"])
-        assert overlap.value.code == "overlapping_append_agents" and overlap.value.status == 422
+        for same in (["mine"], ["private1"]):
+            with pytest.raises(views_service.ViewAccessError) as overlap:
+                views_service.set_agent_access(row, None, "u1", append_add=same, append_remove=same)
+            assert overlap.value.code == "overlapping_append_agents" and overlap.value.status == 422
         with pytest.raises(views_service.ViewAccessError) as refused:
             views_service.set_agent_access(row, None, "u1", append_add=["stranger"])
         assert refused.value.detail == {"agents": ["stranger"]}

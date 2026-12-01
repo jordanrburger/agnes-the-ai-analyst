@@ -333,12 +333,14 @@ def set_agent_access(
     if append_agents is not UNSET:
         keep = [str(r) for r in dict.fromkeys(append_agents or []) if str(r) in writers]
         append_agents = _resolve_agent_refs(append_agents or [], user_id, writers)
+    held_adds: list[str] = []
     if append_add is not UNSET:
+        held_adds = [str(r) for r in append_add or [] if str(r) in writers]
         append_add = _resolve_agent_refs([r for r in append_add or [] if str(r) not in writers], user_id)
     if append_remove is not UNSET:
         append_remove = _removable_ids([str(r) for r in append_remove or []], user_id, writers)
     if append_add is not UNSET and append_remove is not UNSET:
-        overlap = [i for i in append_add if i in append_remove]
+        overlap = [i for i in dict.fromkeys([*held_adds, *append_add]) if i in append_remove]
         if overlap:
             raise ViewAccessError("overlapping_append_agents", 422, {"agents": overlap})
     stored = _repo().set_access(

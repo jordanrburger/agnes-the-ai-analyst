@@ -136,7 +136,7 @@ def _reaches_everyone(name: str, args: dict, everyone: set[str]) -> bool:
         return True
     if (
         name in ("artifact_create", "artifact_create_from_file")
-        and visibility is None
+        and (visibility is None or (isinstance(visibility, str) and not visibility.strip()))
         and _default_visibility() == "public"
     ):
         return True
