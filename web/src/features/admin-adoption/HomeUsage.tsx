@@ -4,7 +4,7 @@ import {
   AppLink,
   IndexBody,
   KpiTiles,
-  ListSearch,
+  IndexSection,
   LoadFailed,
   StateView,
   Timestamp,
@@ -89,8 +89,6 @@ export function homeTiles(home: AdoptionHome): KpiTile[] {
 
 const DELETED = personLabel({ deleted: true })
 
-const PEOPLE = { one: 'person', other: 'people' }
-
 function Person({ row }: { row: AdoptionHomePerson }) {
   if (!row.email) return <span className="tw:text-muted-foreground">{DELETED}</span>
   const named = row.name && row.name !== row.email
@@ -141,23 +139,31 @@ export interface HomeSearch {
 function HomePeople({ home, search }: { home: AdoptionHome; search: HomeSearch }) {
   const q = search.committed.trim()
   return (
-    <div className="tw:flex tw:flex-col tw:gap-2">
-      <ListSearch count={home.people} noun={PEOPLE} value={search.term} onChange={search.setTerm} />
-      <IndexBody<AdoptionHomePerson>
-        columns={PERSON_COLUMNS}
-        rows={home.persons}
-        rowKey={(row) => row.user_id ?? `${row.last_seen}:${row.visits}:${row.opens}`}
-        state={home.persons.length > 0 ? 'ready' : 'nothing_found'}
-        tableClassName="ds-table"
-        messages={{ ...TABLE_MESSAGES, nothingFound: `Nobody matches “${q}”` }}
-      />
-      {home.persons_truncated && (
-        <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
-          Showing the {formatNumber(home.persons.length)} people who used Home most. Search to find
-          someone else.
-        </p>
-      )}
-    </div>
+    <IndexSection<AdoptionHomePerson>
+      title="People on Home"
+      headless
+      query={{ data: home.persons, isPending: false, isError: false, error: null }}
+      search={{
+        server: true,
+        label: 'Search people',
+        placeholder: `Search ${pluralize(home.people, 'person', 'people')}`,
+        value: search.term,
+        onChange: search.setTerm,
+        fetchedFor: q,
+      }}
+      body={{
+        columns: PERSON_COLUMNS,
+        rowKey: (row) => row.user_id ?? `${row.last_seen}:${row.visits}:${row.opens}`,
+        tableClassName: 'ds-table',
+        messages: { ...TABLE_MESSAGES, nothingFound: `Nobody matches “${q}”` },
+        footer: home.persons_truncated ? (
+          <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
+            Showing the {formatNumber(home.persons.length)} people who used Home most. Search to
+            find someone else.
+          </p>
+        ) : undefined,
+      }}
+    />
   )
 }
 

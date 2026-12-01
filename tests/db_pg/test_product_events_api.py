@@ -373,6 +373,13 @@ def test_adoption_home_counts_people_opens_and_pins(env, monkeypatch):
     assert len(body["persons"]) == 3 and body["persons_truncated"] is False
     found = env.c.get("/api/admin/adoption/home?window=7d&q=" + analyst["email"].upper(), headers=env.admin).json()
     assert [p["email"] for p in found["persons"]] == [analyst["email"]] and found["opens"] == 4
+    monkeypatch.setattr("app.api.admin_adoption._HOME_PERSONS_CAP", 1)
+    capped = env.c.get("/api/admin/adoption/home?window=7d", headers=env.admin).json()
+    assert len(capped["persons"]) == 1 and capped["persons_truncated"] is True
+    below = next(p for p in body["persons"][1:] if p["email"])
+    beyond = env.c.get("/api/admin/adoption/home?window=7d&q=" + below["email"], headers=env.admin).json()
+    assert [p["email"] for p in beyond["persons"]] == [below["email"]] and beyond["persons_truncated"] is False
+    assert env.c.get("/api/admin/adoption/home?q=" + "x" * 500, headers=env.admin).status_code == 200
 
     monkeypatch.setattr("src.product_events.emit.enabled", lambda: False)
     off = env.c.get("/api/admin/adoption/home", headers=env.admin).json()

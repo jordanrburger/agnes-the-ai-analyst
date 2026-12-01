@@ -831,6 +831,7 @@ _NO_HOME_USAGE: dict = {
 }
 
 _HOME_PERSONS_CAP = 500
+_HOME_SEARCH_CHARS = 200
 
 
 def _folded(text: str) -> str:
@@ -865,7 +866,7 @@ def _home_persons(rows: list[dict], users: list[dict]) -> list[dict]:
 @router.get("/home", response_model=AdoptionHomeResponse)
 def adoption_home(
     window: str = Query("7d"),
-    q: str = Query("", max_length=200),
+    q: str = Query(""),
     _user: dict = Depends(require_admin),
 ):
     """How people use Home in the window: who opened it and on how many days, who
@@ -881,7 +882,7 @@ def adoption_home(
     if not use_pg():
         return {"window": window, "available": False, "recording": False, **_NO_HOME_USAGE}
     users = users_repo().list_all()
-    terms = _folded(q).split()
+    terms = _folded(q[:_HOME_SEARCH_CHARS]).split()
     only = (
         [emit.person_id_for(u["email"]) for u in users if u.get("email") and _home_matches(u, terms)] if terms else None
     )
