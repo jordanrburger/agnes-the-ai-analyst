@@ -3396,6 +3396,16 @@ deletes the section rows (they are derived data) and changes the column to `vect
 the same sweep starts filling it again. Until the extension exists the search keeps
 using the in-memory path.
 
+**The vector column is stored in the row.** The column is converted with storage `MAIN`
+(pgvector's default, `EXTERNAL`, keeps every vector in the side table, which costs 4 to 5 extra
+page reads per row: reading 46,000 vectors took 1.0 s against 50 ms for counting them). `MAIN`
+keeps a vector in its row and moves it out of line only when the row would not fit a page, so a
+model with more than about 2,000 dimensions still works, which `PLAIN` would refuse. An instance
+that was converted earlier is switched by `ensure_inline_vectors` in the index job: it sets `MAIN`
+and, while the table has at most 100,000 rows, rewrites the vectors in batches of 200 artifacts
+once (a bigger table is only switched, so rows written later are in the row). The rewrite casts
+through `real[]`, because an update that keeps the same value would keep the side-table pointer.
+
 **The vector index.** Once the column is `vector`, every sweep makes sure a partial HNSW
 expression index exists for the configured `search.embeddings.dimensions` (up to 2,000):
 `ix_artifact_search_sections_hnsw_<dims>` on

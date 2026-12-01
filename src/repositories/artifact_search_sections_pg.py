@@ -93,6 +93,15 @@ _EMBEDDING_TYPE = (
 
 HNSW_MAX_DIMENSIONS = 2000
 _INDEX_BUILD_LOCK = "hashtext('artifact_search_sections:hnsw')"
+_INLINE_LOCK = "hashtext('artifact_search_sections:inline')"
+_EMBEDDING_STORAGE = (
+    "SELECT a.attstorage FROM pg_attribute a "
+    "WHERE a.attrelid = to_regclass('artifact_search_sections') AND a.attname = 'embedding' "
+    "AND NOT a.attisdropped"
+)
+_SET_INLINE = "ALTER TABLE artifact_search_sections ALTER COLUMN embedding SET STORAGE MAIN"
+INLINE_REWRITE_MAX_ROWS = 100_000
+INLINE_REWRITE_ARTIFACTS = 200
 _TEMPLATE_LOCK = "hashtext('artifact_search_sections:templates')"
 
 
@@ -397,6 +406,52 @@ class ArtifactSearchSectionsPgRepository:
             conn.execute(
                 sa.text("ALTER TABLE artifact_search_sections ALTER COLUMN embedding TYPE vector USING NULL::vector")
             )
+            conn.execute(sa.text(_SET_INLINE))
+        return True
+
+    def ensure_inline_vectors(self) -> bool:
+        with self._engine.connect() as conn:
+            kind = conn.execute(sa.text(_EMBEDDING_TYPE)).scalar()
+            storage = conn.execute(sa.text(_EMBEDDING_STORAGE)).scalar()
+        if not _is_vector(kind):
+            return False
+        if storage == "m":
+            return True
+        with self._engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+            if not conn.execute(sa.text(f"SELECT pg_try_advisory_lock({_INLINE_LOCK})")).scalar():
+                return False
+            try:
+                conn.execute(sa.text("SET lock_timeout = '5s'"))
+                conn.execute(sa.text(_SET_INLINE))
+                rows = conn.execute(
+                    sa.text("SELECT count(*) FROM (SELECT 1 FROM artifact_search_sections LIMIT :cap) s"),
+                    {"cap": INLINE_REWRITE_MAX_ROWS + 1},
+                ).scalar()
+                after = ""
+                while rows <= INLINE_REWRITE_MAX_ROWS:
+                    ids = (
+                        conn.execute(
+                            sa.text(
+                                "SELECT DISTINCT artifact_id FROM artifact_search_sections "
+                                "WHERE artifact_id > :after AND embedding IS NOT NULL ORDER BY artifact_id LIMIT :n"
+                            ),
+                            {"after": after, "n": INLINE_REWRITE_ARTIFACTS},
+                        )
+                        .scalars()
+                        .all()
+                    )
+                    if not ids:
+                        break
+                    conn.execute(
+                        sa.text(
+                            "UPDATE artifact_search_sections SET embedding = (embedding::real[])::vector "
+                            "WHERE artifact_id = ANY(:ids) AND embedding IS NOT NULL"
+                        ),
+                        {"ids": ids},
+                    )
+                    after = ids[-1]
+            finally:
+                conn.execute(sa.text(f"SELECT pg_advisory_unlock({_INLINE_LOCK})"))
         return True
 
     def ensure_vector_index(self, dimensions: int) -> bool:

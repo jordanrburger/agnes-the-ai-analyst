@@ -2260,3 +2260,53 @@ def test_stored_vectors_lose_the_endpoint_from_their_label_and_keep_their_model_
         "BAAI/bge-m3|1024|builtin|r2|mean",
         "BAAI/bge-m3|1024|builtin|r4|mean",
     }
+
+
+def test_section_vectors_move_into_their_rows_and_stay_there(state_backend, seeded_app_both, monkeypatch):
+    _skip_unless_pg(state_backend)
+    import sqlalchemy as sa
+
+    from src.repositories import artifacts_repo
+
+    sections, _config = _vector_sections(monkeypatch)
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    aid = _create(c, me, "Wide vectors", "Home text.")["id"]
+    engine = artifacts_repo().engine
+    storage = "SELECT attstorage FROM pg_attribute WHERE attrelid = 'artifact_search_sections'::regclass AND attname = 'embedding'"
+
+    def toasted(conn) -> int:
+        conn.execute(sa.text("VACUUM artifact_search_sections"))
+        name = conn.execute(
+            sa.text(
+                "SELECT reltoastrelid::regclass::text FROM pg_class WHERE oid = 'artifact_search_sections'::regclass"
+            )
+        ).scalar()
+        return conn.execute(sa.text(f"SELECT count(*) FROM {name}")).scalar()
+
+    with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+        conn.execute(sa.text("ALTER TABLE artifact_search_sections ALTER COLUMN embedding SET STORAGE EXTERNAL"))
+        conn.execute(sa.text("DELETE FROM artifact_search_sections WHERE artifact_id = :id"), {"id": aid})
+        conn.execute(
+            sa.text(
+                "INSERT INTO artifact_search_sections (artifact_id, page_id, ordinal, version_number, heading_path, "
+                "text, embedding, model_fingerprint, index_stamp, generation) "
+                "SELECT :id, '', g, 1, '', 'wide', array_fill(0.5::real, ARRAY[1024])::vector, 'wide|1024|', 'x', 1 "
+                "FROM generate_series(0, 2) g"
+            ),
+            {"id": aid},
+        )
+        before = toasted(conn)
+        assert before >= 3
+        assert conn.execute(sa.text(storage)).scalar() == "e"
+
+    assert sections.ensure_inline_vectors() is True
+
+    with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+        assert conn.execute(sa.text(storage)).scalar() == "m"
+        assert toasted(conn) <= before - 3
+        count = conn.execute(
+            sa.text("SELECT count(*) FROM artifact_search_sections WHERE artifact_id = :id AND embedding IS NOT NULL"),
+            {"id": aid},
+        ).scalar()
+        assert count == 3
+    assert sections.ensure_inline_vectors() is True

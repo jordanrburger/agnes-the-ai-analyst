@@ -1,0 +1,2 @@
+### Changed
+- **Artifact search with `better_search` on reads the section vectors faster.** The vector column of the artifact section index is kept in its row (storage `MAIN`) instead of the side table. An instance that was converted earlier is switched by the artifact index job and its vectors are rewritten once in batches (at most 100,000 rows; a bigger table is only switched). Scoring all sections of a 46,000-section instance was about three times faster on test data.

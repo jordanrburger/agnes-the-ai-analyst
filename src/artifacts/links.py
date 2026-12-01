@@ -537,6 +537,10 @@ def repair_vector_column() -> None:
 
         section_vectors.reset()
         log.info("artifacts: the section index now stores pgvector embeddings; artifacts are indexed again")
+    try:
+        _sections_repo().ensure_inline_vectors()
+    except Exception:
+        log.exception("artifacts: moving the section vectors into their rows failed")
     target = target_builtin_config()
     for dimensions in dict.fromkeys([config.dimensions, *([target.dimensions] if target is not None else [])]):
         try:
