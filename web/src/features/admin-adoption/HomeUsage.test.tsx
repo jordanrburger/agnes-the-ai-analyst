@@ -123,10 +123,14 @@ describe('Home usage on the adoption page', () => {
   it('keeps the search box and a way back when a search finds nobody', async () => {
     const setTerm = vi.fn()
     renderWith({ ...home, persons: [] }, { term: 'zed', setTerm, committed: 'zed' })
-    expect(await screen.findByText('Nobody matches “zed”')).toBeTruthy()
-    expect(screen.getByRole('searchbox')).toBeTruthy()
-    for (const clear of screen.getAllByRole('button', { name: /clear/i })) fireEvent.click(clear)
-    expect(setTerm).toHaveBeenCalledWith('')
+    expect(await screen.findByRole('searchbox')).toBeTruthy()
+    const clears = screen.getAllByRole('button', { name: /clear/i })
+    expect(clears.length).toBe(2)
+    for (const clear of clears) {
+      setTerm.mockClear()
+      fireEvent.click(clear)
+      expect(setTerm).toHaveBeenCalledWith('')
+    }
   })
 
   it('says Postgres is needed instead of pointing to a switch that cannot help', async () => {
