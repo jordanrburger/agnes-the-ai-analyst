@@ -383,7 +383,7 @@ def decide(
         else:
             if decision == "approve" and edits and "new_text" in edits:
                 raise ReviewError("fields_not_editable", 422)
-            if decision == "approve":
+            if decision == "approve" or expected_statement is not None:
                 _require_unchanged(proposal, expected_statement, expected_title)
             payload = merged_payload(original, edits) if decision == "approve" else original
             if decision == "approve":

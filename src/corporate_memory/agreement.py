@@ -184,7 +184,9 @@ def group(
     return versions if isinstance(versions, list) else None
 
 
-def versions_of(item: dict, proposals: list[dict], said: list[Said], extractor: Any) -> tuple[set[str], list[Version]]:
+def versions_of(
+    item: dict, proposals: list[dict], said: list[Said], model: Callable[[], Any]
+) -> tuple[set[str], list[Version]]:
     people = {s.user_id for s in said}
     where: dict[str, set[str]] = {}
     for s in said:
@@ -194,7 +196,7 @@ def versions_of(item: dict, proposals: list[dict], said: list[Said], extractor: 
     if len(wordings | {_norm(t) for t in proposed.values()}) == 1:
         version = Version(said[0].statement, sorted({s.proposal_id for s in said}), set(people), list(proposed))
         return set(), [version]
-    grouped = group(extractor, str(item.get("statement") or ""), said, str(item["id"]), proposed)
+    grouped = group(model(), str(item.get("statement") or ""), said, str(item["id"]), proposed)
     if grouped is None:
         return set(), []
     backing_stored: set[str] = set()
@@ -255,7 +257,7 @@ def _people_word(count: int) -> str:
     return "1 person" if count == 1 else f"{count} people"
 
 
-Screen = Callable[[dict, str], bool]
+Prepare = Callable[[dict, str, dict[str, str]], str | None]
 
 
 def _choice(chosen: Version, proposals: list[dict], said: list[Said]) -> tuple[dict, str | None] | None:
@@ -273,7 +275,7 @@ def _choice(chosen: Version, proposals: list[dict], said: list[Said]) -> tuple[d
 
 
 def _apply(
-    chosen: Version, proposals: list[dict], said: list[Said], stored: int, note: str, screen: Screen | None
+    chosen: Version, proposals: list[dict], said: list[Said], stored: int, note: str, prepare: Prepare | None
 ) -> tuple[str, list[str]] | None:
     from src.corporate_memory.autopilot import AUTOPILOT_ACTOR, audit_decision
     from src.corporate_memory.review import ReviewError, decide
@@ -283,12 +285,15 @@ def _apply(
     if picked is None:
         return None
     proposal, wording = picked
-    if wording is not None and (screen is None or not screen(proposal, wording)):
+    current = str((proposal.get("payload") or {}).get("statement") or "")
+    statement = current if wording is None else wording
+    backers = {s.user_id: s.statement for s in said if s.user_id in chosen.people}
+    final = prepare(proposal, statement, backers) if prepare is not None else None
+    if not final:
         return None
     repo = improvement_proposals_repo()
     applied = str(proposal["id"])
-    current = str((proposal.get("payload") or {}).get("statement") or "")
-    edits = None if wording is None or _norm(wording) == _norm(current) else {"statement": wording}
+    edits = None if _norm(final) == _norm(current) else {"statement": final}
     repo.set_payload_value(applied, AGREEMENT_KEY, {"people": len(chosen.people), "stored": stored, "note": note})
     try:
         result = decide(
@@ -314,8 +319,16 @@ def _apply(
         reason = f"Another version was applied by agreement: {_people_word(len(chosen.people))} said it."
         repo.set_payload_value(proposal_id, AGREEMENT_KEY, {"lost_to": applied, "note": reason})
         try:
-            decide(proposal_id, decision="reject", actor_id=AUTOPILOT_ACTOR, note=reason, policy_decision="auto")
+            decide(
+                proposal_id,
+                decision="reject",
+                actor_id=AUTOPILOT_ACTOR,
+                note=reason,
+                policy_decision="auto",
+                expected_statement=str((other.get("payload") or {}).get("statement") or ""),
+            )
         except ReviewError as exc:
+            repo.set_payload_value(proposal_id, AGREEMENT_KEY, None)
             logger.info("brain agreement: %s not closed: %s", proposal_id, exc.code)
             continue
         audit_decision(proposal_id, approve=False, proposal=other, item_id=item_id)
@@ -323,7 +336,9 @@ def _apply(
     return applied, closed
 
 
-def settle_by_agreement(item_id: str, *, extractor: Any = None, screen: Screen | None = None) -> Outcome | None:
+def settle_by_agreement(
+    item_id: str, *, model: Callable[[], Any] | None = None, prepare: Prepare | None = None
+) -> Outcome | None:
     from src.corporate_memory.autopilot import autopilot_on
     from src.repositories import memory_items_repo
 
@@ -338,11 +353,11 @@ def settle_by_agreement(item_id: str, *, extractor: Any = None, screen: Screen |
     stored = _stored_people(item_id, str(item.get("statement") or "")) - speakers
     if len(speakers) < MIN_PEOPLE or len(speakers) <= len(stored):
         return None
-    if extractor is None and len({_norm(s.statement) for s in said}) > 1:
+    if model is None:
         from src.corporate_memory.llm_client import build_memory_extractor
 
-        extractor = build_memory_extractor()
-    backing, versions = versions_of(item, proposals, said, extractor)
+        model = build_memory_extractor
+    backing, versions = versions_of(item, proposals, said, model)
     stored |= backing
     chosen = winner(stored, versions)
     if chosen is None:
@@ -353,7 +368,7 @@ def settle_by_agreement(item_id: str, *, extractor: Any = None, screen: Screen |
         else "nobody had said what the Brain said in a conversation."
     )
     note = f"{_people_word(len(chosen.people))} independently said this, in their own conversations; {behind}"
-    done = _apply(chosen, proposals, said, len(stored), note, screen)
+    done = _apply(chosen, proposals, said, len(stored), note, prepare)
     if done is None:
         return None
     applied, closed = done

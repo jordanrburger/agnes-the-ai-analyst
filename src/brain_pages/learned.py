@@ -308,7 +308,7 @@ def _removed_events(viewer: Viewer, since: datetime) -> tuple[list[dict], bool]:
                 sources=sources.get(str(row.get("retired_by_proposal_id") or ""), []),
             )
         )
-    return events, len(rows) >= SOURCE_LIMIT
+    return events, _cut(viewer, rows, shown)
 
 
 def _refused_events(viewer: Viewer, since: datetime) -> tuple[list[dict], bool]:
@@ -582,7 +582,11 @@ def _settled_events(viewer: Viewer, since: datetime) -> tuple[list[dict], bool]:
                 else str(decision.get("decided_by_name") or "").strip() or None,
             )
         )
-    return events, len(fetched) >= SOURCE_LIMIT
+    return events, _cut(viewer, fetched, shown)
+
+
+def _cut(viewer: Viewer, fetched: Sequence[Any], shown: Sequence[Any]) -> bool:
+    return len(fetched) >= SOURCE_LIMIT and (viewer.admin or len(shown) == len(fetched))
 
 
 def _attach_pages(viewer: Viewer, records: Sequence[dict]) -> None:
