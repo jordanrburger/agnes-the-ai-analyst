@@ -1158,7 +1158,7 @@ export function RunDetail({
           <PathsFacts paths={paths} />
         </SectionCard>
       )}
-      <div ref={stepsRef} className="tw:scroll-mt-24">
+      <div ref={stepsRef} style={{ scrollMarginTop: '6rem' }}>
         <SectionCard
           id={RUN_STEPS_ANCHOR}
           title={embedded ? 'Steps as a list' : 'Steps'}

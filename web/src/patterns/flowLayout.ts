@@ -571,6 +571,27 @@ export function laneRows(
   }
 }
 
+export const LANE_MIN_ZOOM = 0.6
+
+export const laneZoom = (layout: Pick<FlowLayout, 'width'>, width: number): number =>
+  Math.max(LANE_MIN_ZOOM, Math.min(1, width / Math.max(layout.width, 1)))
+
+export function cardSide(
+  left: number,
+  right: number,
+  width: number,
+  card: number,
+  edge: number,
+): 'start' | 'center' | 'end' {
+  const over = (x: number) => Math.max(0, -x) + Math.max(0, x + card + edge - width)
+  const sides = [
+    ['start', left],
+    ['end', right - card],
+    ['center', (left + right - card) / 2],
+  ] as const
+  return sides.reduce((best, side) => (over(side[1]) < over(best[1]) ? side : best))[0]
+}
+
 export function frameHeight(
   layout: FlowLayout,
   width: number,
@@ -578,8 +599,7 @@ export function frameHeight(
   compact = false,
 ): number {
   const fit = Math.min(1, Math.max(width - 24, 1) / Math.max(layout.width, 1))
-  if (compact && !narrow && layout.lanes)
-    return Math.ceil(layout.height * Math.min(1, width / Math.max(layout.width, 1)))
+  if (compact && !narrow && layout.lanes) return Math.ceil(layout.height * laneZoom(layout, width))
   if (compact && !narrow)
     return Math.ceil(
       Math.min(

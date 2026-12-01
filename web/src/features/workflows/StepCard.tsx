@@ -38,6 +38,7 @@ export interface StepCardProps {
   runId: string
   title: string
   kindLabel?: string
+  taken?: string
   status: { tone: StatusTone; label: string }
   steps: readonly RunStep[]
   sentBack: boolean
@@ -80,7 +81,8 @@ function Output({ step, title }: { step: RunStep; title: string }) {
   return (
     <section
       aria-label="Output"
-      className="tw:flex tw:flex-col tw:gap-2 tw:rounded-lg tw:bg-muted tw:px-3 tw:pt-2 tw:pb-3"
+      className="tw:flex tw:flex-col tw:gap-2 tw:rounded-lg tw:bg-muted tw:px-3 tw:pt-2"
+      style={{ paddingBottom: '0.75rem' }}
     >
       <div className="tw:flex tw:min-h-6 tw:items-center tw:justify-between tw:gap-2">
         <span className="tw:text-xs tw:text-muted-foreground">Output</span>
@@ -176,8 +178,9 @@ function InThisRun({
   finished,
   from,
   to,
+  taken,
   waits,
-}: Pick<StepCardProps, 'steps' | 'title' | 'sentBack' | 'finished' | 'from' | 'to'> & {
+}: Pick<StepCardProps, 'steps' | 'title' | 'sentBack' | 'finished' | 'from' | 'to' | 'taken'> & {
   waits?: ReactNode
 }) {
   const now = useNow()
@@ -192,6 +195,7 @@ function InThisRun({
         <>
           <Outcome step={last} title={title} sentBack={sentBack} />
           {waits}
+          {taken && <p className="tw:m-0 tw:text-sm">{taken}</p>}
           {stepState(last) === 'succeeded' && outputSummary(last.output) !== null && (
             <p className="tw:m-0 tw:text-sm">{outputSummary(last.output)}</p>
           )}
@@ -201,7 +205,7 @@ function InThisRun({
       {(from.length > 0 || to.length > 0) && (
         <dl
           aria-label="Where it sits"
-          className="tw:m-0 tw:grid tw:grid-cols-[3rem_1fr] tw:items-center tw:gap-x-2 tw:gap-y-1.5 tw:border-t tw:border-border tw:pt-2 tw:text-xs"
+          className="tw:m-0 tw:grid tw:grid-cols-[auto_1fr] tw:items-center tw:gap-x-2 tw:gap-y-2 tw:border-t tw:border-border tw:pt-2 tw:text-xs"
         >
           <Parties label="From" parties={from} />
           <Parties label="To →" parties={to} />
@@ -223,6 +227,7 @@ export function StepCard({
   runId,
   title,
   kindLabel,
+  taken,
   status,
   steps,
   sentBack,
@@ -305,6 +310,7 @@ export function StepCard({
             finished={finished}
             from={from}
             to={to}
+            taken={taken}
             waits={
               last?.waits_for && titles ? (
                 <StepWaitPanel

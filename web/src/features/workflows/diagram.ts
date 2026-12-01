@@ -33,6 +33,8 @@ export interface DiagramInfo {
   gate?: boolean
   gated?: boolean
   validatorPath?: string
+  outcomes?: Readonly<Record<string, string | null>>
+  outcomeWords?: Readonly<Record<string, string>>
 }
 
 export interface ListRef {
@@ -259,6 +261,13 @@ export function diagramModel(definition: Definition, options: DiagramOptions = {
       if (pill) pill.unit = decision
       const exits: Link[] = []
       let endsHere = false
+      const outcomes: Record<string, string | null> = {}
+      const outcomeWords: Record<string, string> = {}
+      const ending: string[] = []
+      const frameOf = (made: Link[]) => {
+        const id = made[0]?.id
+        return id !== undefined && id !== decision ? id : null
+      }
       const framed = (
         steps: [string, Obj, number][],
         entry: Link,
@@ -297,29 +306,39 @@ export function diagramModel(definition: Definition, options: DiagramOptions = {
                 ? { text: entry.when ? 'Always' : 'Never', exact: String(entry.when) }
                 : { text: `Option ${index + 1}`, exact: '' }
           const when = clip(said.text, WHEN_MAX)
-          exits.push(
-            ...framed(
-              indexed(entry.do),
-              { id: decision, label: when, title: said.exact },
-              clip(when, BRANCH_MAX),
-              {
-                list: { owner: name, part: `case:${index}` },
-                at: `${at}.switch[${index}].do`,
-                start: `Add a step at the start of “${when}” in “${title}”`,
-              },
-            ),
+          const made = framed(
+            indexed(entry.do),
+            { id: decision, label: when, title: said.exact },
+            clip(when, BRANCH_MAX),
+            {
+              list: { owner: name, part: `case:${index}` },
+              at: `${at}.switch[${index}].do`,
+              start: `Add a step at the start of “${when}” in “${title}”`,
+            },
           )
+          exits.push(...made)
+          outcomes[index] = frameOf(made)
+          outcomeWords[index] = said.text
         }
         if ('default' in entry) {
-          if (Array.isArray(entry.default))
-            exits.push(
-              ...framed(indexed(entry.default), { id: decision, label: 'otherwise' }, 'otherwise', {
+          outcomeWords[index] = 'otherwise'
+          if (Array.isArray(entry.default)) {
+            const made = framed(
+              indexed(entry.default),
+              { id: decision, label: 'otherwise' },
+              'otherwise',
+              {
                 list: { owner: name, part: 'default' },
                 at: `${at}.switch[${index}].default`,
                 start: `Add a step at the start of “otherwise” in “${title}”`,
-              }),
+              },
             )
-          else endsHere = true
+            exits.push(...made)
+            outcomes[index] = frameOf(made)
+          } else {
+            endsHere = true
+            ending.push(String(index))
+          }
         }
       }
       const hasDefault = cases.some((entry) => isObj(entry) && 'default' in entry)
@@ -343,7 +362,11 @@ export function diagramModel(definition: Definition, options: DiagramOptions = {
           `${name}~end`,
           { path },
         )
-      }
+        for (const key of ending) outcomes[key] = frame
+        if (!hasDefault) outcomes.none = frame
+      } else outcomes.none = null
+      const meta = info.get(decision)
+      if (meta) info.set(decision, { ...meta, outcomes, outcomeWords })
       if (exits.length === 0) return exits
       const after = add(
         {

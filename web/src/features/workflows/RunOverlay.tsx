@@ -12,7 +12,7 @@ import {
 } from 'react'
 import type { ApiClient } from '../../api/client'
 import { ConfirmAction, Note, SidePanel, StateView } from '../../patterns'
-import type { FlowNodeSpec, FlowStatus } from '../../patterns/flowLayout'
+import { MAX_FLOW_NODES, type FlowNodeSpec, type FlowStatus } from '../../patterns/flowLayout'
 import { STATUS_WORDS } from '../../patterns/statusWords'
 import { workflowsApi } from './api'
 import {
@@ -20,6 +20,7 @@ import {
   overlayFor,
   WORKFLOW_LANES,
   type ActionInfo,
+  type DiagramInfo,
   type DiagramModel,
 } from './diagram'
 import { agentsListApi } from '../agents-list/api'
@@ -59,6 +60,7 @@ export function overlayStatuses(
   steps: readonly RunStep[],
   finished: boolean,
   invocations: readonly RunInvocation[] = [],
+  sentBack: ReadonlySet<string> = sentBackSteps([...steps]),
 ): Record<string, FlowStatus> {
   const last = new Map<string, RunStep>()
   for (const step of steps) last.set(step.step_path, step)
@@ -73,6 +75,12 @@ export function overlayStatuses(
   )
   for (const node of model.nodes) {
     const meta = model.info.get(node.id)
+    const newest = meta?.stepKey ? last.get(meta.stepKey) : undefined
+    if (newest && sentBack.has(newest.id))
+      statuses[node.id] = { tone: 'stopped', label: STATUS_WORDS.stopped }
+  }
+  for (const node of model.nodes) {
+    const meta = model.info.get(node.id)
     if (!meta?.stepKey || statuses[node.id]) continue
     statuses[node.id] = finished
       ? { tone: 'stopped', label: "Didn't run", skipped: true }
@@ -80,6 +88,21 @@ export function overlayStatuses(
   }
   return statuses
 }
+
+export function takenWords(
+  info: Pick<DiagramInfo, 'outcomeWords'> | undefined,
+  step: Pick<RunStep, 'decision'> | undefined,
+): string | undefined {
+  const words = info?.outcomeWords
+  const chosen = step?.decision?.case
+  if (!words || (typeof chosen !== 'number' && typeof chosen !== 'string')) return undefined
+  if (chosen === 'none') return 'No outcome matched, so the run ended here.'
+  const word = words[String(chosen)]
+  return word ? `Took: ${word}` : undefined
+}
+
+export const tooManyToDraw = (nodes: readonly FlowNodeSpec[]): boolean =>
+  nodes.filter((node) => node.shape !== 'slot').length > MAX_FLOW_NODES
 
 export function annotatedNodes(model: DiagramModel, steps: readonly RunStep[]): FlowNodeSpec[] {
   return model.nodes.map((node) => {
@@ -194,21 +217,50 @@ export function RunOverlayDiagram({
         : null,
     [shownMode, model, definition, rootSteps, pinned?.agent_runs, pinned?.initiator_name],
   )
-  const drawing = useMemo(
+  const unrolled = useMemo(
     () => (model && laned?.rows ? unrollRun({ model, graph: laned, steps: rootSteps }) : null),
     [model, laned, rootSteps],
   )
+  const tooManyRounds = unrolled !== null && tooManyToDraw(unrolled.nodes)
+  const folded = useMemo(
+    () =>
+      tooManyRounds && model && definition
+        ? runLanes({
+            mode: shownMode,
+            model,
+            definition,
+            steps: rootSteps,
+            agentRuns: pinned?.agent_runs,
+            starter: pinned?.initiator_name,
+            viewer: viewerOf(),
+            loops: 'back',
+          })
+        : null,
+    [
+      tooManyRounds,
+      shownMode,
+      model,
+      definition,
+      rootSteps,
+      pinned?.agent_runs,
+      pinned?.initiator_name,
+    ],
+  )
+  const drawing = tooManyRounds ? null : unrolled
+  const graph = folded ?? laned
+  const sentBack = useMemo(() => sentBackSteps(rootSteps), [rootSteps])
   const statuses = useMemo(() => {
     if (!model) return undefined
     return drawing
-      ? overlayStatuses(drawing.model, drawing.steps, finished, invocations)
-      : overlayStatuses(model, rootSteps, finished, invocations)
-  }, [model, drawing, rootSteps, finished, invocations])
+      ? overlayStatuses(drawing.model, drawing.steps, finished, invocations, sentBack)
+      : overlayStatuses(model, rootSteps, finished, invocations, sentBack)
+  }, [model, drawing, rootSteps, finished, invocations, sentBack])
   const nodes = useMemo(() => {
     if (drawing) return annotatedNodes(drawing.model, drawing.steps)
+    if (model && folded) return annotatedNodes({ ...model, nodes: folded.nodes }, rootSteps)
     return model ? annotatedNodes(model, rootSteps) : []
-  }, [model, drawing, rootSteps])
-  const shownEdges = drawing?.edges ?? model?.edges ?? []
+  }, [model, drawing, folded, rootSteps])
+  const shownEdges = drawing?.edges ?? folded?.edges ?? model?.edges ?? []
   const described = useMemo(
     () =>
       definition
@@ -252,10 +304,15 @@ export function RunOverlayDiagram({
   }, [passes, picked])
   const pickedEdges = useMemo(() => {
     if (!openRow) return undefined
-    return drawing
-      ? drawnEdges(drawing, openRow.edges, openRow.from.step, openRow.to.step)
-      : new Set(openRow.edges)
-  }, [openRow, drawing])
+    if (drawing) return drawnEdges(drawing, openRow.edges, openRow.from.step, openRow.to.step)
+    if (!folded) return new Set(openRow.edges)
+    const wanted = new Set(openRow.edges)
+    return new Set(
+      folded.origins.flatMap((origin, index) =>
+        origin !== null && wanted.has(origin) ? [index] : [],
+      ),
+    )
+  }, [openRow, drawing, folded])
   const showInDiagram = useCallback(
     (nodeId: string) => {
       const step = openRow?.to.nodeId === nodeId ? openRow.to.step : null
@@ -305,7 +362,6 @@ export function RunOverlayDiagram({
   const node = opened ? nodes.find((n) => n.id === opened) : undefined
   const origins = info?.stepKey ? (pinned?.field_origins?.[info.stepKey] ?? []) : []
   const does = info ? described.find((entry) => entry.path === info.path) : undefined
-  const sentBack = useMemo(() => sentBackSteps(rootSteps), [rootSteps])
   const edgeParties = (side: 'from' | 'to', nodeId: string): StepParty[] => {
     const other = side === 'from' ? 'to' : 'from'
     const seen = new Set<string>()
@@ -333,7 +389,8 @@ export function RunOverlayDiagram({
               workflowId={id}
               runId={runId}
               title={node.title}
-              kindLabel={node.kindLabel}
+              kindLabel={node.kindLabel ?? (info.outcomes ? 'Decision' : undefined)}
+              taken={takenWords(info, last)}
               status={statuses[opened] ?? { tone: 'stopped', label: STATUS_WORDS.stopped }}
               steps={mine}
               sentBack={last !== undefined && sentBack.has(last.id)}
@@ -374,10 +431,16 @@ export function RunOverlayDiagram({
             {`This run used version ${pinned.definition_version}, so the diagram is drawn from it.`}
           </Note>
         )}
+      {drawn && tooManyRounds && (
+        <Note tone="neutral">
+          This run has too many rounds to draw one by one, so each loop is drawn once with how many
+          times it ran.
+        </Note>
+      )}
       {runId === null && idle !== undefined ? (
         idle
       ) : (
-        <div ref={diagramRef} className="tw:scroll-mt-24">
+        <div ref={diagramRef} style={{ scrollMarginTop: '6rem' }}>
           <Suspense fallback={<StateView state="loading" message="Drawing the workflow…" />}>
             <FlowDiagram
               label="Workflow diagram"
@@ -386,11 +449,11 @@ export function RunOverlayDiagram({
               lanes={
                 show.instance === true
                   ? undefined
-                  : drawn && laned?.rows
-                    ? laned.lanes
+                  : drawn && graph?.rows
+                    ? graph.lanes
                     : WORKFLOW_LANES
               }
-              laneRows={drawn ? laned?.rows === true : false}
+              laneRows={drawn ? graph?.rows === true : false}
               legendSlot={
                 drawn && show.instance !== true ? (
                   <LaneSwitch mode={laneMode} onPick={pickLaneMode} />

@@ -77,6 +77,7 @@ import {
   MAX_FLOW_NODES,
   NARROW_PX,
   absolutize,
+  cardSide,
   cardTypeVars,
   dropZones,
   frameHeight,
@@ -84,6 +85,7 @@ import {
   handleAt,
   insertPoint,
   isDot,
+  laneZoom,
   layoutFlow,
   layoutKey,
   marksStatus,
@@ -1545,12 +1547,12 @@ function Canvas({
   )
 }
 
-function cardAlign(layout: FlowLayout, id: string, width: number): 'start' | 'end' {
+function cardAlign(layout: FlowLayout, id: string, width: number): 'start' | 'center' | 'end' {
   const node = absolutize(layout.nodes).find((placed) => placed.id === id)
   if (!node) return 'start'
   const view = pinnedViewport(layout, width)
   const left = view.x + node.x * view.zoom
-  return left + CARD_WIDTH + CARD_EDGE <= width ? 'start' : 'end'
+  return cardSide(left, left + node.width * view.zoom, width, CARD_WIDTH, CARD_EDGE)
 }
 
 function fitsPinned(layout: FlowLayout, width: number): boolean {
@@ -1558,7 +1560,7 @@ function fitsPinned(layout: FlowLayout, width: number): boolean {
 }
 
 function pinnedViewport(layout: FlowLayout, width: number): { x: number; y: number; zoom: number } {
-  if (layout.lanes) return { x: 0, y: 0, zoom: Math.min(1, width / Math.max(1, layout.width)) }
+  if (layout.lanes) return { x: 0, y: 0, zoom: laneZoom(layout, width) }
   const zoom = Math.min(1, (width - 2 * PINNED_PAD) / Math.max(1, layout.width))
   return { x: (width - layout.width * zoom) / 2, y: PINNED_PAD, zoom }
 }
@@ -2066,6 +2068,8 @@ function Diagram({
           {legendSlot}
           {compact && statuses ? <StateLegend nodes={drawn.nodes} statuses={statuses} /> : null}
         </div>
+      ) : tooBig && legendSlot && !preview ? (
+        <div className="flow-diagram__bar">{legendSlot}</div>
       ) : null}
       {content}
       {hint ? <p className="flow-diagram__hint">Drag to see the whole diagram</p> : null}
