@@ -3147,7 +3147,8 @@ def test_idle_ttl_reaper_does_not_pause_a_session_mid_resume(tmp_path, monkeypat
                 return getattr(original_config, name)
 
         mgr._config = _PatchedConfig()
-        resume_task = asyncio.create_task(mgr._resume_live(live))
+        reopened = FakeWS()
+        resume_task = asyncio.create_task(mgr.attach(s.id, reopened))
         await asyncio.wait_for(ticket_reached.wait(), timeout=10)
         live.last_activity = stale
         await asyncio.wait_for(mgr._reap_once(), timeout=10)
@@ -3160,6 +3161,7 @@ def test_idle_ttl_reaper_does_not_pause_a_session_mid_resume(tmp_path, monkeypat
         assert live.state == SessionState.ACTIVE
         assert live.handle is parked
         assert seen_activity[0] > stale
+        assert any(frame.get("type") == "ready" for frame in reopened.sent)
 
         await mgr.kill(s.id, reason="test_done")
 

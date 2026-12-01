@@ -6663,7 +6663,13 @@ class ChatManager:
             # session_id, so revoking after the fresh mint would delete the
             # tickets _push_ticket_frame just pushed.
             self._revoke_native_tickets(live.chat_id)
-            await self._push_ticket_frame(live)
+            try:
+                await self._push_ticket_frame(live)
+            except Exception:
+                live.active_seconds_accum += _t.monotonic() - live.active_since
+                live.state = SessionState.PAUSED
+                await self._install_runner(live, None)
+                raise
             pump_task = asyncio.create_task(self._pump_subprocess_to_ws(live))
             wait_task = asyncio.create_task(self._wait_for_exit_and_respawn(live, live.session_dir or Path("/tmp")))
             live.tasks = [pump_task, wait_task]
