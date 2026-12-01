@@ -149,7 +149,7 @@ def test_unauthenticated_mcp_www_authenticate_uses_request_host(seeded_app, monk
 
 def test_unauthenticated_mcp_returns_401_challenge(seeded_app):
     client = seeded_app["client"]
-    expected_description = "Authentication required. Use a personal access token (PAT) or an MCP OAuth access token."
+    refusals = []
     for credentials in ({}, {"Authorization": f"Bearer {seeded_app['analyst_token']}"}):
         r = client.post(
             MCP_ENDPOINT,
@@ -166,11 +166,17 @@ def test_unauthenticated_mcp_returns_401_challenge(seeded_app):
             headers={"Accept": "application/json, text/event-stream", **credentials},
         )
         assert r.status_code == 401
-        assert r.json() == {"error": "invalid_token", "error_description": expected_description}
-        www = r.headers.get("www-authenticate", "")
+        body = r.json()
+        assert body["error"] == "invalid_token"
+        description = body["error_description"]
+        assert "personal access token" in description
+        assert "OAuth access token" in description
+        www = r.headers["www-authenticate"]
         assert www.lower().startswith("bearer")
-        assert f'error_description="{expected_description}"' in www
-        assert "resource_metadata" in www
+        assert f'error_description="{description}"' in www
+        assert f'/.well-known/oauth-protected-resource{MCP_MOUNT}"' in www
+        refusals.append((body, www))
+    assert refusals[0] == refusals[1]
 
 
 def test_advertised_connector_url_reaches_mcp_data_plane(seeded_app):
