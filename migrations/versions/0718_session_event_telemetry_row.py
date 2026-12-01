@@ -1,7 +1,7 @@
 """client_session_events.telemetry_row: the telemetry row a transcript row took over, restored when the transcript is retracted
 
-Revision ID: 0717_session_event_telemetry_row
-Revises: 0716_memory_signal_placements
+Revision ID: 0718_session_event_telemetry_row
+Revises: 0717_account_merges
 Create Date: 2026-12-01
 """
 
@@ -13,8 +13,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects.postgresql import JSONB
 
-revision: str = "0717_session_event_telemetry_row"
-down_revision: str | Sequence[str] | None = "0716_memory_signal_placements"
+revision: str = "0718_session_event_telemetry_row"
+down_revision: str | Sequence[str] | None = "0717_account_merges"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
