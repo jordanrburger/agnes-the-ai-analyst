@@ -5502,18 +5502,6 @@ FIELDS: dict[str, _Field] = {
         "is shared at once with an Undo. Sharing with everyone still asks. Off by default.",
         "control": "toggle",
     },
-    "features.chat_passthrough_read_only_autoallow": {
-        "label": "Read-only connected tools run without asking",
-        "area": "ai",
-        "group": "Agents",
-        "tier": "advanced",
-        "help": "A connected-service tool that an admin marked read-only (Admin > MCP sources > a source > "
-        "Registered tools for this source, Mark read-only) runs without an "
-        "approval card, also in runs nobody watches. Tools marked read-only only by their own server still ask. "
-        "Has no effect on the legacy DuckDB app-state backend, which does not store the admin's mark. "
-        "Off by default.",
-        "control": "toggle",
-    },
     "features.agent_opens_ready": {
         "label": "New agents open ready to use",
         "area": "ai",

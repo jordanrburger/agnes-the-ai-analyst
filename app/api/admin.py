@@ -13065,14 +13065,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "once, with an Undo. OFF by default. Takes effect on the next approval card."
             ),
         },
-        "chat_passthrough_read_only_autoallow": {
-            "kind": "bool",
-            "default": _flag_default("features", "chat_passthrough_read_only_autoallow", False),
-            "hint": (
-                "Connected-service tools an admin marked read-only run without an approval card in chat and "
-                "unattended runs. OFF by default. Takes effect on the next approval card."
-            ),
-        },
         "agent_opens_ready": {
             "kind": "bool",
             "default": _flag_default("features", "agent_opens_ready", False),

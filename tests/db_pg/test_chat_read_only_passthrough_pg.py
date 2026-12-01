@@ -29,7 +29,6 @@ _reset_coordination = _reset_coordination
 _vault_key = _vault_key
 manager = manager
 
-SWITCH = "chat_passthrough_read_only_autoallow"
 TOOL_ID = "src_crm.crm_query"
 QUALIFIED = "mcp__agnes__Keboola_CRM.crm_query"
 FOUNDATION = "mcp__agnes-foundation__crm_query"
@@ -50,14 +49,9 @@ def _register(tool_id: str, source_id: str, source_name: str, name: str = "crm_q
 
 
 @pytest.fixture
-def world(seeded_app_both, state_backend, monkeypatch):
+def world(seeded_app_both, state_backend):
     if state_backend != "pg":
         pytest.skip("admin_read_only is stored only in Postgres")
-    from app import switches
-
-    flags = {SWITCH: True}
-    real = switches.switch_value
-    monkeypatch.setattr(switches, "switch_value", lambda name: flags[name] if name in flags else real(name))
     _register(TOOL_ID, "src_crm", "Keboola_CRM")
     headers = {"Authorization": f"Bearer {seeded_app_both['admin_token']}"}
 
@@ -68,7 +62,7 @@ def world(seeded_app_both, state_backend, monkeypatch):
     def mark(mutating: bool, tool_id: str = TOOL_ID) -> None:
         put({"mutating": mutating}, tool_id)
 
-    return {"flags": flags, "mark": mark, "put": put}
+    return {"mark": mark, "put": put}
 
 
 def _auto_allowed_grants() -> list[str]:
@@ -123,7 +117,6 @@ def _second_source_marked(world) -> None:
         (_second_source_marked, FOUNDATION),
         (lambda w: w["mark"](False), "mcp__workspace__crm_query"),
         (lambda w: w["mark"](False), "mcp__plugin_crm__Keboola_CRM.crm_query"),
-        (lambda w: (w["mark"](False), w["flags"].update({SWITCH: False})), QUALIFIED),
         (_share_named_tool_marked, "mcp__agnes__Keboola_CRM.sharepoint_search"),
         (lambda w: (w["mark"](False), w["put"]({"admin_read_only": False})), QUALIFIED),
     ],
@@ -134,7 +127,6 @@ def _second_source_marked(world) -> None:
         "two-sources-expose-the-name",
         "same-name-on-a-workspace-server",
         "same-name-on-a-plugin-server",
-        "switch-off",
         "name-that-always-counts-as-sharing",
         "mark-taken-back-tool-still-non-mutating",
     ],
@@ -195,12 +187,8 @@ def test_a_registry_change_between_two_calls_takes_effect_on_the_next_call(manag
     asyncio.run(_run())
 
 
-@pytest.mark.parametrize(
-    "switch,expected", [(True, ("available", None, False)), (False, ("limited", "approval_required", False))]
-)
-def test_the_docker_tool_check_reports_an_admin_marked_tool_as_not_asking(world, _vault_key, switch, expected):
+def test_the_docker_tool_check_reports_an_admin_marked_tool_as_not_asking(world, _vault_key):
     owner, agent, tool_id, _ = _approval_world(mutating=True)
     world["mark"](False, tool_id)
-    world["flags"][SWITCH] = switch
     tool = _only_tool(_docker_view(agent, owner, surface="api"))
-    assert (tool.status, tool.code, tool.asks_approval) == expected
+    assert (tool.status, tool.code, tool.asks_approval) == ("available", None, False)
