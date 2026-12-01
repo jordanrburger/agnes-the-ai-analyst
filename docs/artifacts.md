@@ -3402,9 +3402,11 @@ page reads per row: reading 46,000 vectors took 1.0 s against 50 ms for counting
 keeps a vector in its row and moves it out of line only when the row would not fit a page, so a
 model with more than about 2,000 dimensions still works, which `PLAIN` would refuse. An instance
 that was converted earlier is switched by `ensure_inline_vectors` in the index job: it sets `MAIN`
-and, while the table has at most 100,000 rows, rewrites the vectors in batches of 200 artifacts
-once (a bigger table is only switched, so rows written later are in the row). The rewrite casts
-through `real[]`, because an update that keeps the same value would keep the side-table pointer.
+and, while the table has at most 100,000 rows, rewrites the vectors in batches of 200 artifacts.
+One run works for at most 60 seconds and the next index job continues after the last artifact done;
+both the position and the end are kept in the comment of the column. A bigger table is only
+switched, so rows written later are in the row. The rewrite casts through `real[]`, because an
+update that keeps the same value would keep the side-table pointer.
 
 **The vector index.** Once the column is `vector`, every sweep makes sure a partial HNSW
 expression index exists for the configured `search.embeddings.dimensions` (up to 2,000):

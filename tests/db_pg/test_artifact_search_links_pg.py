@@ -2273,6 +2273,7 @@ def test_section_vectors_move_into_their_rows_and_stay_there(state_backend, seed
     aid = _create(c, me, "Wide vectors", "Home text.")["id"]
     engine = artifacts_repo().engine
     storage = "SELECT attstorage FROM pg_attribute WHERE attrelid = 'artifact_search_sections'::regclass AND attname = 'embedding'"
+    note = "SELECT col_description('artifact_search_sections'::regclass, attnum) FROM pg_attribute WHERE attrelid = 'artifact_search_sections'::regclass AND attname = 'embedding'"
 
     def toasted(conn) -> int:
         conn.execute(sa.text("VACUUM artifact_search_sections"))
@@ -2285,6 +2286,7 @@ def test_section_vectors_move_into_their_rows_and_stay_there(state_backend, seed
 
     with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
         conn.execute(sa.text("ALTER TABLE artifact_search_sections ALTER COLUMN embedding SET STORAGE EXTERNAL"))
+        conn.execute(sa.text("COMMENT ON COLUMN artifact_search_sections.embedding IS NULL"))
         conn.execute(sa.text("DELETE FROM artifact_search_sections WHERE artifact_id = :id"), {"id": aid})
         conn.execute(
             sa.text(
@@ -2299,7 +2301,12 @@ def test_section_vectors_move_into_their_rows_and_stay_there(state_backend, seed
         assert before >= 3
         assert conn.execute(sa.text(storage)).scalar() == "e"
 
+    assert sections.ensure_inline_vectors(budget_s=0) is False
+    with engine.connect() as conn:
+        assert conn.execute(sa.text(note)).scalar().startswith("inline vectors: after ")
     assert sections.ensure_inline_vectors() is True
+    with engine.connect() as conn:
+        assert conn.execute(sa.text(note)).scalar() == "inline vectors: done"
 
     with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
         assert conn.execute(sa.text(storage)).scalar() == "m"
