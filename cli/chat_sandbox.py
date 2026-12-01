@@ -8,10 +8,6 @@ DATA_REASON = (
     "data is served live here, and no token is needed. "
     "Use `agnes catalog` to see the tables and `agnes query` to run SQL."
 )
-PLUGINS_REASON = (
-    "plugins in a chat are installed with the conversation, and a plugin added during a chat "
-    "arrives in a new conversation. There is nothing to run."
-)
 SETUP_REASON = (
     "the chat sets up this workspace, the CLI and your plugins when the conversation starts, "
     "and a plugin added during a chat arrives in a new conversation. There is nothing to run."

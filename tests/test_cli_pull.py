@@ -568,8 +568,7 @@ def test_setup_commands_stop_in_a_chat_sandbox_before_any_network_or_subprocess(
 
 
 @pytest.mark.parametrize("sandbox", [True, False])
-@pytest.mark.parametrize("command", ["add", "remove"])
-def test_marketplace_add_and_remove_say_what_applies_the_change(command, sandbox, monkeypatch):
+def test_marketplace_add_and_remove_say_what_applies_the_change(sandbox, monkeypatch):
     from cli.commands.marketplace import marketplace_app
 
     if sandbox:
@@ -580,7 +579,7 @@ def test_marketplace_add_and_remove_say_what_applies_the_change(command, sandbox
         patch("cli.commands.marketplace.api_post_json", return_value={}),
         patch("cli.commands.marketplace.api_delete", return_value=None),
     ):
-        result = runner.invoke(marketplace_app, [command, "eng/reviewer"])
-    assert result.exit_code == 0, result.output
-    out = _clean(result.output)
-    assert ("/update-agnes-plugins" in out) is not sandbox
+        for command in ("add", "remove"):
+            result = runner.invoke(marketplace_app, [command, "eng/reviewer"])
+            assert result.exit_code == 0, result.output
+            assert ("/update-agnes-plugins" in _clean(result.output)) is not sandbox

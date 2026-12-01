@@ -262,9 +262,9 @@ def refresh_marketplace(
     ),
 ):
     """Sync the marketplace clone, re-register with Claude, install/update plugins."""
-    from cli.chat_sandbox import PLUGINS_REASON, stop_in_chat_sandbox
+    from cli.chat_sandbox import SETUP_REASON, stop_in_chat_sandbox
 
-    stop_in_chat_sandbox("refresh-marketplace", PLUGINS_REASON)
+    stop_in_chat_sandbox("refresh-marketplace", SETUP_REASON)
     if not isinstance(target, str):
         # Direct in-process invocation (`agnes update`'s `_invoke` calls this
         # function without `target`) receives the typer.OptionInfo sentinel,
