@@ -6,7 +6,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { toast } from '../../patterns/toast'
 import { workflowError } from './errors'
 import { STOP_RUN_BODY } from './RunDetail'
-import { forgetRun, openRun, rememberRun, runToShow } from './runPick'
+import { ApiError } from '../../api/errors'
+import { forgetRun, newestRun, openRun, rememberRun, runToShow } from './runPick'
 import { canCancel, isOpen } from './runs'
 import { WaitingLine } from './RunStrip'
 import {
@@ -46,6 +47,8 @@ import {
   failedRunAsk,
   failedStreak,
   failedStreakTitle,
+  JOB_NOT_GRANTED,
+  laterRunSince,
   PAUSED_CHECK,
   pausedAfterFailures,
   redCheckKey,
@@ -167,6 +170,21 @@ export function useWorkflowPage(id: string, underAdmin: boolean): WorkflowPage {
     },
     [router],
   )
+  const missingRunId =
+    failedRunId !== null &&
+    failedRunId === runParam &&
+    shownRun.error instanceof ApiError &&
+    shownRun.error.status === 404
+      ? failedRunId
+      : null
+  const otherRuns = runs?.filter((run) => run.id !== missingRunId)
+  const fallbackRunId =
+    missingRunId !== null ? (openRun(otherRuns)?.id ?? newestRun(otherRuns)?.id ?? null) : null
+  useEffect(() => {
+    if (missingRunId === null || fallbackRunId === null) return
+    toast.info('That run does not exist any more. Showing the newest run instead.')
+    goSearch((next) => next.set('run', fallbackRunId), true)
+  }, [missingRunId, fallbackRunId, goSearch])
   const pickedRunId = onRunsTab && runParam === null ? shownRunId : null
   useEffect(() => {
     if (pickedRunId) goSearch((next) => next.set('run', pickedRunId), true)
@@ -544,7 +562,10 @@ export function useWorkflowPage(id: string, underAdmin: boolean): WorkflowPage {
       }),
       notes: (workflow) => {
         const text = pausedNote(workflow)
-        const allRed = editedCopy ? [] : redChecks(controls.checks, text !== null)
+        const grantNote = grantProblem(workflow)
+        const allRed = (editedCopy ? [] : redChecks(controls.checks, text !== null)).filter(
+          (check) => !(grantNote && check.code === JOB_NOT_GRANTED),
+        )
         const openRun: NoteAction | null = streak
           ? { label: 'Open the run', href: workflowRunHref(id, streak.runId, workflow.instance) }
           : null
@@ -585,7 +606,7 @@ export function useWorkflowPage(id: string, underAdmin: boolean): WorkflowPage {
                 },
               ]
             : []),
-          ...(grantProblem(workflow)
+          ...(grantNote
             ? [
                 {
                   id: 'job-grant',
@@ -593,7 +614,7 @@ export function useWorkflowPage(id: string, underAdmin: boolean): WorkflowPage {
                   title: workflow.job_grant
                     ? 'It may start a different job'
                     : 'It may start no job yet',
-                  detail: grantProblem(workflow),
+                  detail: grantNote,
                   action: mayOperate(workflow, role, 'grant_job')
                     ? {
                         label: workflow.job_grant ? 'Change job' : 'Grant job',
@@ -642,7 +663,7 @@ export function useWorkflowPage(id: string, underAdmin: boolean): WorkflowPage {
                 },
               ]
             : []),
-          ...(streak && !pausedByRuns
+          ...(streak && !pausedByRuns && !laterRunSince(runs, streak)
             ? [
                 noteRow({
                   id: 'last-run-failed',
@@ -787,7 +808,12 @@ export function useWorkflowPage(id: string, underAdmin: boolean): WorkflowPage {
                                     </Button>
                                   </div>
                                 )}
-                                {shownRunId !== null ? (
+                                {missingRunId !== null ? (
+                                  <StateView
+                                    state="not_found"
+                                    message="That run does not exist any more, or the link to it is wrong."
+                                  />
+                                ) : shownRunId !== null ? (
                                   <DiagramTab
                                     key={`run:${shownRunId}`}
                                     show={show}

@@ -56,8 +56,9 @@ describe('workflow page links', () => {
           ],
         }),
     })
-    const line = await screen.findByRole('link', { name: /Waiting for you.*1 more run/ })
+    const line = await screen.findByRole('link', { name: /^1 more run needs you/ })
     expect(line).toHaveAttribute('href', `${PAGE}?tab=runs&run=run-two`)
+    expect(line).not.toHaveTextContent('Waiting for you')
   })
 
   it('names the run it shows in the address, so a reload and the designer keep it', async () => {
@@ -67,14 +68,14 @@ describe('workflow page links', () => {
     )
   })
 
-  it('does not remember a run that failed to load, and offers All runs', async () => {
+  it('shows the newest run instead of a run that does not exist, and does not remember it', async () => {
     const rendered = renderAt(`${PAGE}?tab=runs&run=run-gone`, {
       'GET /api/workflow-runs/run-gone': NOT_FOUND,
     })
-    await userEvent.click(await screen.findByRole('button', { name: 'All runs' }))
     await waitFor(() =>
-      expect(rendered.router.state.location.search).toEqual({ tab: 'runs', all: '1' }),
+      expect(rendered.router.state.location.search).toEqual({ tab: 'runs', run: 'run-live' }),
     )
+    expect(screen.queryByText('no such run')).not.toBeInTheDocument()
     await userEvent.click(screen.getByRole('tab', { name: 'Design' }))
     await userEvent.click(screen.getByRole('tab', { name: 'Runs' }))
     await waitFor(() =>

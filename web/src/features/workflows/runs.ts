@@ -459,11 +459,13 @@ export function listOrNone(names: string[]): string {
 export function runElapsed(
   run: Pick<WorkflowRun, 'started_at' | 'finished_at'>,
   now: Date,
+  waiting = false,
 ): string {
   if (!run.started_at) return 'not started'
   const start = new Date(run.started_at).getTime()
   if (run.finished_at) return `took ${durationText(new Date(run.finished_at).getTime() - start)}`
-  return `running for ${durationText(Math.max(0, now.getTime() - start))}`
+  const since = durationText(Math.max(0, now.getTime() - start))
+  return waiting ? `started ${since} ago` : `running for ${since}`
 }
 
 export function startedBy(

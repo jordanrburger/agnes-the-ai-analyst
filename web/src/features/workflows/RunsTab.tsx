@@ -33,6 +33,7 @@ import { useNow } from './useNow'
 import { useRuns, useRunsSummary } from './useRuns'
 import { useStartForm } from './useStartForm'
 import { useVersionTest } from './useVersionTest'
+import { useWaiting } from './useWaiting'
 import {
   defaultRange,
   filterKey,
@@ -134,6 +135,13 @@ export function RunsTab({
   }
   const runs = useRuns(client, id, !tooLong, query)
   const summary = useRunsSummary(client, id, !tooLong, query)
+  const waiting = useWaiting(
+    api,
+    id,
+    show.deputy_view !== true && show.instance !== true,
+    runs.data?.rows,
+  )
+  const waitingRuns = new Set(waiting.runIds)
   const [foreign, setForeign] = useState(false)
   const [openFolds, setOpenFolds] = useState<ReadonlySet<string>>(new Set())
   const newestKey = `${queryId}|${(runs.data?.rows ?? []).map((run) => run.id).join(',')}`
@@ -298,13 +306,21 @@ export function RunsTab({
       }
     }
     const run = entry.run
-    const mark = runMark(run)
+    const needsYou = isOpen(run) && waitingRuns.has(run.id)
+    const mark = needsYou
+      ? { tone: 'needs-you' as const, label: STATUS_WORDS['needs-you'] }
+      : runMark(run)
     return {
       id: run.id,
       tone: mark.tone,
       title: modeLabel(run),
       context: startedBy(run),
-      detail: [runRowNote(run), versionOf(run), runElapsed(run, now), costOf(run)]
+      detail: [
+        runRowNote(run),
+        versionOf(run),
+        runElapsed(run, now, mark.tone === 'needs-you'),
+        costOf(run),
+      ]
         .filter(Boolean)
         .join(' · '),
       when: dateTime(run.started_at ?? run.created_at),
