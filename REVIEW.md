@@ -231,7 +231,8 @@ rollout switch for staged enablement, a default-on kill switch for a rapid
 shutdown independent of a deployment. A new outbound destination, a data
 export, a paid external call and a surface reachable without sign-in always
 have an operator off control. One task is one PR, review fixes included; a
-second PR needs the first one deployed and verified. Full text:
+second PR needs the first one deployed and verified, or the single diff too
+large for Devin to review. Full text:
 [`CONTRIBUTING.md` → Dev workflow](CONTRIBUTING.md#dev-workflow) and
 [When a feature needs a rollout switch](CONTRIBUTING.md#when-a-feature-needs-a-rollout-switch).
 

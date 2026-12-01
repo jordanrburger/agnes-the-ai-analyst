@@ -37,8 +37,8 @@ Create any other group you need, such as `finance`, `sales-emea` or
 from the **+ Invite person** flow on [People](/admin/users) while you add
 someone.
 
-A group name is at most 120 characters and must differ from every other
-group's name by more than letter case: with `Finance` or the built-in
+A group name needs at least one visible character, is at most 120 characters
+and must differ from every other group's name by more than letter case: with `Finance` or the built-in
 **Everyone** in place, `FINANCE` and `everyone` are refused, on create and on
 rename. Groups that already share a name apart from case keep working and can
 be renamed apart.
@@ -370,8 +370,8 @@ where they are.
 A person's page, reached from [People](/admin/users), lists their groups,
 their effective access and their access tokens, so you can offboard someone
 from one place. The same page lets you correct the person's display name
-(plain text of at most 120 characters: line breaks, tabs and invisible
-formatting characters are refused).
+(plain text with at least one visible character and at most 120 characters).
+Line breaks, tabs and invisible formatting characters are refused.
 Accounts are deactivated from [People](/admin/users). To review personal
 access tokens across the whole instance, open [Tokens](/admin/tokens): its
 counts cover every token, the list shows the newest first and loads older

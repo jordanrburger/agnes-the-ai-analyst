@@ -35,10 +35,9 @@ import asyncio
 import logging
 import re
 import threading
-import unicodedata
 from collections.abc import Callable, Iterator
-from functools import partial
 from contextlib import contextmanager
+from functools import partial
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Annotated, Any, Literal
@@ -69,6 +68,7 @@ from src.db_pg import after_commit
 from src.file_storage import delete_corpus_file, store_corpus_bytes, store_corpus_file
 from src.ingest.member_identity import is_reserved_member_stable_id
 from src.ingest.tabular import file_id_suffix
+from src.plain_text import has_visible_character
 from src.registry_view_name import collection_label, renamed_upload_description
 from src.repositories import (
     corpus_chunks_repo,
@@ -202,10 +202,6 @@ class CollectionFileListOut(BaseModel):
 _SLUG_RE = re.compile(r"[^a-z0-9]+")
 
 
-def _blank_name(name: str) -> bool:
-    return all(ch.isspace() or unicodedata.category(ch) == "Cf" for ch in name)
-
-
 def _auto_slug(name: str) -> str:
     """Generate a URL-safe slug from a collection name.
 
@@ -301,7 +297,7 @@ async def create_collection(
     # becomes "my-collection"; a whitespace-only or all-symbol slug collapses to
     # empty and falls back to the name (then _auto_slug's "collection" default).
     name = payload.name.strip()
-    if _blank_name(name):
+    if not has_visible_character(name):
         raise HTTPException(
             status_code=400,
             detail="collection_name_empty: a collection needs a name with at least one visible character.",
@@ -1215,12 +1211,13 @@ def update_collection(
 
     if "name" in sent:
         name = (payload.name or "").strip()
-        if _blank_name(name):
+        if has_visible_character(name):
+            fields["name"] = name
+        elif payload.name != row["name"]:
             raise HTTPException(
                 status_code=400,
                 detail="collection_name_empty: a collection must keep a name — omit the field to leave it unchanged.",
             )
-        fields["name"] = name
 
     if "slug" in sent:
         # Mirror create_collection: normalise to [a-z0-9-] so the result is
@@ -1236,6 +1233,8 @@ def update_collection(
         fields["description"] = desc
 
     if not fields:
+        if "name" in sent:
+            return _collection_out(row, collection_source(collection_id, read_scope_for_request(user)))
         raise HTTPException(
             status_code=400,
             detail=(

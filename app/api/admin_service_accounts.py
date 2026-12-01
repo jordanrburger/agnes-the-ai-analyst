@@ -26,7 +26,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from app.api._display_name import DISPLAY_NAME_MAX_LEN
+from app.api._display_name import DISPLAY_NAME_MAX_LEN, require_visible_display_name
 from app.api._plain_name import plain_name
 from app.api.data_apps_identity import revoke_account_credentials
 from app.api.server_config_layout import setting_path
@@ -416,6 +416,7 @@ async def create_service_account(
     group of that name answers `409 group_name_taken`). With it off, sending
     `purpose` or `owner_group_id` answers `409 service_accounts_v2_disabled`."""
     name = plain_name(payload.name, DISPLAY_NAME_MAX_LEN)
+    require_visible_display_name(name)
     slug = payload.slug.strip().lower()
     if not _SLUG_RE.match(slug):
         raise HTTPException(
