@@ -15,7 +15,7 @@ export function PartyMark({ lane }: { lane: FlowLane }) {
   const main = lane.color ? identityByName(lane.color)?.main : undefined
   return (
     <span
-      className="tw:grid tw:size-5 tw:place-items-center tw:rounded-md tw:text-muted-foreground"
+      className="tw:inline-flex tw:size-5 tw:shrink-0 tw:items-center tw:justify-center tw:rounded-md tw:text-muted-foreground"
       style={
         main
           ? { background: `color-mix(in oklab, ${main} 18%, transparent)`, color: main }

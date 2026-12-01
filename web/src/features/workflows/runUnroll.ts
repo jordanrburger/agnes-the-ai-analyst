@@ -62,6 +62,17 @@ function depthIn(nodes: readonly FlowNodeSpec[], node: FlowNodeSpec): number {
   return count
 }
 
+export function takenFrame(
+  info: DiagramInfo | undefined,
+  steps: readonly RunStep[] | undefined,
+): string | null | undefined {
+  const chosen = steps?.[steps.length - 1]?.decision?.case
+  if (!info?.outcomes || (typeof chosen !== 'number' && typeof chosen !== 'string'))
+    return undefined
+  const key = String(chosen)
+  return key in info.outcomes ? info.outcomes[key] : undefined
+}
+
 export function unrollRun(input: {
   model: DiagramModel
   graph: {
@@ -228,8 +239,12 @@ export function unrollRun(input: {
         (node) => inside.has(base(node.id)) && startsWith(roundsOf(node.id), scope),
       )
     })
-    const ran = parts.map((part) => part.some((node) => (stepsOf.get(node.id)?.length ?? 0) > 0))
-    if (!ran.some(Boolean)) continue
+    const taken = takenFrame(model.info.get(base(decision.id)), stepsOf.get(decision.id))
+    const ran =
+      taken === undefined
+        ? parts.map((part) => part.some((node) => (stepsOf.get(node.id)?.length ?? 0) > 0))
+        : options.map((frame) => frame.id === taken)
+    if (taken === undefined && !ran.some(Boolean)) continue
     parts.forEach((part, at) => {
       if (!ran[at]) for (const node of part) dropped.add(node.id)
     })
