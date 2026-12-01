@@ -1246,12 +1246,17 @@
       }
     }
     var longest = 0;
+    var report = reportScope(el);
     paramTargets(el).forEach(function (target) {
       var base = target._selection || { filters: {}, range: null, params: {}, reportNames: {} };
       var params = Object.assign({}, paramsOf(base));
       params[name] = value;
+      var marks = Object.assign({}, base.reportNames || {});
+      if (report) { marks[name] = true; } else { delete marks[name]; }
+      var proposed = { filters: base.filters, range: base.range, params: params, reportNames: marks };
       readsOf(target).forEach(function (query) {
-        var next = effective(query, { filters: base.filters, range: base.range, params: params, reportNames: base.reportNames || {} });
+        var next = effective(query, proposed);
+        if (next && selectionRefused(query, next)) { return; }
         var options = next ? runOptions(query, next) : {};
         if (options.params) { longest = Math.max(longest, pyJson(options.params).length); }
       });
@@ -1642,15 +1647,20 @@
     if (typeof window.Agnes.query !== "function") { return true; }
     var report = reportScope(el);
     return rangeTargets(el).some(function (target) {
-      var info = entryInfo(target.getAttribute("query"));
-      return report ? takesRange(info) : allowsRange(info);
+      return readsOf(target).some(function (query) {
+        var info = entryInfo(query);
+        return report ? takesRange(info) : allowsRange(info);
+      });
     });
   }
 
   function rangeBounds(el) {
     var bounds = { min: "", max: "", from: "", to: "" };
+    var ranges = [];
     rangeTargets(el).forEach(function (target) {
-      var range = rangeOf(entryInfo(target.getAttribute("query")));
+      readsOf(target).forEach(function (query) { ranges.push(rangeOf(entryInfo(query))); });
+    });
+    ranges.forEach(function (range) {
       if (!range) { return; }
       if (range.from.min && range.from.min > bounds.min) { bounds.min = range.from.min; }
       if (range.to.max && (!bounds.max || range.to.max < bounds.max)) { bounds.max = range.to.max; }

@@ -1168,15 +1168,29 @@ const scenarios = {
 
   async kpi_target_keeps_its_period() {
     entries = {v: {parameters: [LIST]}, t: {parameters: DATES}};
-    const kpi = make('agnes-kpi', {query: 'v', value: 'value', 'target-query': 't'}, 'k1');
+    make('agnes-kpi', {query: 'v', value: 'value', 'target-query': 't'}, 'k1');
     const filter = make('agnes-filter', {param: 'accounts', scope: 'report', options: 'A,B'});
+    const period = make('agnes-time-filter', {scope: 'report', presets: '7'});
     await settle();
     await pick(filter, 'A');
-    kpi.applyRange({last_days: 7, report: true});
-    await settle();
+    await pick(period, 'Last 7 days');
     const target = runs.filter(r => r.name === 't');
     const value = runs.filter(r => r.name === 'v');
-    return {target: target.length ? target[target.length - 1].options : null, value: value[value.length - 1].options};
+    return {pickerHidden: !!period.hidden, target: target.length ? target[target.length - 1].options : null,
+      value: value[value.length - 1].options};
+  },
+
+  async size_check_counts_each_real_request() {
+    entries = {v: {parameters: [LIST]}, t: {parameters: DATES}};
+    make('agnes-kpi', {query: 'v', value: 'value', 'target-query': 't'}, 'k1');
+    const period = make('agnes-time-filter', {scope: 'report', presets: '7'});
+    const ids = Array.from({length: 99}, (_, i) => 'id' + String(i).padStart(2, '0') + 'x'.repeat(34));
+    const filter = make('agnes-filter', {param: 'accounts', scope: 'report', options: ids.join(','), multiple: ''});
+    await settle();
+    await pick(period, 'Last 7 days');
+    ids.forEach(id => tick(filter, id));
+    const apply = button(filter, 'Apply');
+    return {disabled: apply.disabled, why: apply.title};
   },
 
   async reattached_panel_follows_the_report() {
@@ -1436,8 +1450,17 @@ def test_a_component_added_later_refuses_a_report_value_that_is_not_its_type():
 
 def test_a_kpi_target_keeps_the_period_its_value_query_does_not_take():
     result = _filter("kpi_target_keeps_its_period")
+    assert result["pickerHidden"] is False
     assert result["target"] == {"params": {"from": {"days_ago": 7}, "to": {"days_ago": 1}}}
     assert result["value"] == {"params": {"accounts": ["A"]}}
+
+
+def test_the_size_check_measures_each_request_a_query_would_really_get():
+    ids = [f"id{i:02d}" + "x" * 34 for i in range(99)]
+    value = len(json.dumps({"accounts": ids}, separators=(",", ":")))
+    combined = len(json.dumps({"accounts": ids, "from": {"days_ago": 7}, "to": {"days_ago": 1}}, separators=(",", ":")))
+    assert value <= 4096 < combined
+    assert _filter("size_check_counts_each_real_request") == {"disabled": False, "why": ""}
 
 
 def test_a_reattached_panel_follows_the_current_report_choice():
