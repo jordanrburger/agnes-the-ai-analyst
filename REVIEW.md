@@ -6,7 +6,7 @@ every pull request) and for humans. The project conventions live in
 [`CONTRIBUTING.md`](CONTRIBUTING.md); this file names the rules a review must
 check on every diff and what counts as a violation.
 
-Report every violation in sections 1-6 and 8-11 below as a **bug**, with the `file:line`
+Report every violation in sections 1-6 and 8-12 below as a **bug**, with the `file:line`
 of the added line (for missing scenario evidence in section 6, cite the PR's validation section, and for section 9 its ticket section).
 Each one blocks the merge. Section 7 is advice: post it as a
 suggestion, never as a bug. For code findings, judge only lines the pull
@@ -448,3 +448,37 @@ redaction, a raw export, the artifact reader's own forms) is not a violation.
   owner-aware helper for another person's private item), or `admin_reach`
   called with the user id where the read's contract depends on the credential
   surface (`docs/RBAC.md` names the identity-only paths).
+
+## 12. Defect classes a test database hides
+
+**Rule.** Release QA keeps finding these on real instances after every test
+passed. Full text in each linked playbook.
+
+**Flag:**
+
+- a query on a table that grows with content (chunks, vectors, messages,
+  audit, search) that applies a function to a vector, array, JSONB or long
+  text column in its filter, or a backlog query (`... IS NULL ORDER BY id
+  LIMIT`) without a partial index holding only the backlog, when the PR shows
+  no `EXPLAIN (ANALYZE, BUFFERS)` from a production-size local or staging copy
+  (an index-supported predicate is fine when the plan shows it)
+  ([`repo-parity.md`](.claude/skills/agnes-conventions/references/repo-parity.md#query-cost-at-the-largest-instances-size));
+- a cancel, stop, retry, revoke or similar action that changes state or
+  writes a domain record (a message, an event row) when there is nothing to act
+  on (no running turn, an already revoked token): it answers as the idle
+  success and changes nothing; the audit entry of the request itself stays. A
+  shared idle guard that already exists is used, not bypassed
+  (`ChatManager.cancel(..., running_only=True)` from a public cancel route).
+  Where the contract promises one record per action, racing calls claim it
+  atomically;
+- a change to a renderer whose output is hashed, signed or compared after it
+  was stored (an export manifest `revision`, a stored checksum or signature)
+  without a stored format version, a frozen copy of the old renderer, or a
+  migration that verifies each stored value against the old format before
+  rewriting it
+  ([`migration.md`](.claude/skills/agnes-conventions/references/migration.md#persisted-renderings-are-schema-too));
+- a CLI or MCP command that prints a server response but drops a field in
+  which the server says something was hidden, omitted, skipped or truncated,
+  or a CLI parameter whose invalid value ends in an internal error instead of
+  a usage error naming the parameter
+  ([`command-ux.md`](.claude/skills/agnes-conventions/references/command-ux.md)).

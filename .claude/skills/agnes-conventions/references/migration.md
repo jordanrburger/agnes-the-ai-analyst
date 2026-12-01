@@ -51,6 +51,26 @@ write, and `SCHEMA_VERSION` must not move.
   exactly as it was — this freeze only stops it from growing further, it
   does not touch what is already there.
 
+## Persisted renderings are schema too
+
+A rendering whose bytes are hashed, signed or compared after they were stored
+(a workspace export manifest's `revision`, a stored checksum, an ETag or a
+signature kept in a row or a file) is a frozen format. Changing the renderer
+changes every stored hash: chat workspace exports hashed before 2026-11-04 were
+refused after a transcript header changed (agnes#8850). Change such a renderer
+only together with one of:
+
+- a format version stored next to the hash, and a verifier that keeps every
+  older version's renderer;
+- a fallback that recomputes with a frozen copy of the old renderer when the
+  current one does not match (how #8850 fixed it);
+- a migration that rewrites the stored hashes, which first verifies each
+  stored value against the old format and leaves a mismatch refused rather
+  than blessing it with a fresh hash.
+
+The PR names the stored values the old format produced and how each still
+verifies. Review only ([`REVIEW.md` section 12](../../../../REVIEW.md#12-defect-classes-a-test-database-hides)).
+
 ## Integration gates
 
 - `tests/test_db_schema_version_frozen.py` — `SCHEMA_VERSION` must equal

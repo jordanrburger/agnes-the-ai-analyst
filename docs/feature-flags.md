@@ -276,7 +276,13 @@ a pull request.
    off-state contract (a status and error code, or a field that is null while
    off). A switch that must not be toggled on a shared instance goes into
    `EXCLUDED_FROM_SWEEP` with its reason instead. `tests/test_switches.py`
-   fails the PR that adds a switch without either.
+   fails the PR that adds a switch without either. A `StatusProbe` states
+   each persona's status in both states, and a persona the switch leaves
+   refused while on gets that refusal's code too (`on_code`); a switch that
+   another switch overrides names it (`surface_needs_off`). Run the probe
+   against a local instance with its prerequisite switches set, and see it run
+   (not skip) with the switch off and on before the PR is ready; the RC sweep
+   is not where its expectations are first checked.
 7. See `CONTRIBUTING.md`'s sync-map — a new user-visible switch is a
    tracked row there too.
 

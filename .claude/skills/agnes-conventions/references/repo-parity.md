@@ -47,6 +47,36 @@ whether the table predates the ratchet.
    parametrized `["duckdb", "pg"]`. Model it on
    `tests/db_pg/test_mcp_sources_contract.py`.
 
+## Query cost at the largest instance's size
+
+A query on a table that grows with content (`corpus_chunks`,
+`corpus_chunk_vectors`, `chat_messages`, the audit log, search vectors) runs
+on instances with tens of millions of rows, often under a statement time bound
+(`bounded_statements` / `capped_statements` in `src/db_pg.py`; the embedding
+backfill runs under 5 s).
+A small test database hides both failures release QA found in the embedding
+backfill (TEAG-3175):
+
+- **No function evaluated per scanned row over a large column in a filter.**
+  `cardinality()`, `array_length()`, `length()`, a JSONB operator or a cast
+  that inspects a vector, array, JSONB or long text value can detoast every
+  row the scan visits. Filter on a narrow column or a stored flag instead, or keep the check
+  out of the steady state. A predicate an index answers (a JSONB containment on
+  a GIN index) is fine when the plan shows the index bounds the work.
+- **A backlog query has an index that holds only the backlog.**
+  `WHERE embedding IS NULL ... AND id > :after ORDER BY id LIMIT :n` walks the
+  primary key past every finished row; a partial index
+  (`ON t (id) WHERE embedding IS NULL`) keeps it proportional to what is left.
+  A cursor that lives only in memory or in a job result is lost on restart, so
+  the query must be cheap from the start of the key range.
+
+A new or changed query of that kind shows `EXPLAIN (ANALYZE, BUFFERS)` in the PR
+from a table of production size on a local or staging copy filled to that
+size. On a live instance run only plain `EXPLAIN` and follow the stop rules of
+[`docs/runbooks/querying-production-db.md`](../../../../docs/runbooks/querying-production-db.md):
+`EXPLAIN ANALYZE` executes the query.
+Review only ([`REVIEW.md` section 12](../../../../REVIEW.md#12-defect-classes-a-test-database-hides)).
+
 ## Guards that fail if you skip a step
 
 | Skipped | Failing test |
