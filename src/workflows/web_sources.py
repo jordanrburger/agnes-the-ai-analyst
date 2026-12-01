@@ -118,7 +118,7 @@ class _Failed(Exception):
 
 
 def web_disclosure_pairs() -> frozenset[tuple[str, str]]:
-    return frozenset((SOURCE_KIND, destination) for destination in ("artifact", "email"))
+    return frozenset((SOURCE_KIND, destination) for destination in ("artifact", "email", "slack_channel"))
 
 
 def canonical_host(raw: Any, *, allow_unicode: bool) -> str | None:

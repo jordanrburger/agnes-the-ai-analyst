@@ -312,6 +312,10 @@ def run(payload: dict) -> dict:
         rest = None
     if rest is not None:
         result = {**result, "fill_rest_seconds": rest}
+    try:
+        index.sync_search_index(user_id)
+    except Exception:
+        logger.exception("could not sync the search index of %s", user_id)
     return result
 
 
@@ -330,6 +334,11 @@ class VectorSource:
     def has_missing_embeddings(self, model: str) -> bool:
         return _repos()[1].has_missing_embeddings(reader=RepositoryReader.vector_state(), model=model)
 
+    def drop_retired_vectors(self, keep_model: str, limit: int) -> int:
+        return _repos()[1].drop_retired_vectors(
+            reader=RepositoryReader.vector_state(), keep_model=keep_model, limit=limit
+        )
+
 
 def _transitioning() -> bool:
     return embeddings.transition_enabled() and embeddings.vector_model_key() != embeddings.target_model_key()
@@ -341,6 +350,8 @@ def fill_target_vectors(user_id: str) -> float | None:
     if not embeddings.transition_enabled():
         return None
     target = embeddings.target_model_key()
+    if embeddings.serving_model_key() != target:
+        embeddings.forget_retired()
     _, index = _repos()
     reader = RepositoryReader.indexer(user_id)
     started = time.monotonic()
@@ -373,6 +384,15 @@ def run_relabel_sweep(_payload: dict) -> dict:
     )
     for owner_id in owners:
         enqueue(owner_id)
+    room = RELABEL_SWEEP_LIMIT - len(owners)
+    for owner_id in (
+        index.owners_out_of_sync_with_search_index(reader=RepositoryReader.relabel_sweep(), limit=room)
+        if room > 0
+        else []
+    ):
+        if owner_id not in owners:
+            enqueue(owner_id)
+            owners.append(owner_id)
     if _transitioning():
         for owner_id in index.owners_missing_embeddings(
             reader=RepositoryReader.relabel_sweep(), model=embeddings.target_model_key(), limit=RELABEL_SWEEP_LIMIT

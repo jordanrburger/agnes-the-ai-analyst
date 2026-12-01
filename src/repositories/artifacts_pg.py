@@ -32,7 +32,7 @@ from uuid import uuid4
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
-from src.artifacts import ids, link_words, original_dates
+from src.artifacts import ids, link_words, original_dates, search_mirror
 from src.artifacts.grants import GrantDiff
 from src.artifacts.ids import prefixed
 from src.repositories import artifact_access_ends_pg as _ends
@@ -42,6 +42,7 @@ from src.artifacts.properties import as_map
 from src.artifacts.snippet_text import plain_markdown
 from src.artifacts.topics import normalize_topic
 from src.repositories.artifact_previews_pg import rendered_lateral
+from src.request_memo import memoized_repo_read
 
 _PUB_COLS_BASE = (
     "id, share_id, owner_user_id, created_by_agent_id, created_by_context, title, visibility, instance_audience, "
@@ -503,31 +504,47 @@ def _memory_candidates_sql(where: str, *, pages: bool) -> str:
     """
 
 
-def _semantic_candidates_sql(where: str, dims: int | None, *, pages: bool = True) -> str:
+def _section_source(index_model: str | None) -> str:
+    return search_mirror.section_source() if index_model else "artifact_search_sections s"
+
+
+def _semantic_candidates_sql(
+    where: str, dims: int | None, *, pages: bool = True, index_model: str | None = None
+) -> str:
     page_rows = _page_rows_sql(pages)
     sim = "1 - (s.embedding <=> CAST(:qv AS vector))"
     if dims is None:
         pool = ""
         near = "TRUE"
+        in_pool = ""
     else:
-        pool = f"""ann AS MATERIALIZED (
-              SELECT s.artifact_id
+        nearest = (
+            search_mirror.nearest_artifacts_sql(index_model, dims)
+            if index_model
+            else f"""SELECT s.artifact_id
                 FROM artifact_search_sections s
                WHERE vector_dims(s.embedding) = {dims}
                ORDER BY s.embedding::vector({dims}) <=> CAST(:qv AS vector({dims}))
-               LIMIT :ann
+               LIMIT :ann"""
+        )
+        pool = f"""ann AS MATERIALIZED (
+              {nearest}
             ), pool AS (
               SELECT artifact_id FROM ann
               UNION
               SELECT unnest(CAST(:include_ids AS varchar[]))
             ), """
         near = "s.artifact_id IN (SELECT artifact_id FROM ann)"
-    in_pool = "" if dims is None else "AND s.artifact_id IN (SELECT artifact_id FROM pool)"
+        in_pool = (
+            "AND s.artifact_id = ANY(ARRAY(SELECT artifact_id FROM pool))"
+            if index_model
+            else "AND s.artifact_id IN (SELECT artifact_id FROM pool)"
+        )
     return f"""
         WITH {pool}scored AS (
           SELECT s.artifact_id, p.title, s.page_id, ap.title AS page_title, s.heading_path, s.text, s.ordinal,
                  s.version_number, {_WINDOW_COLUMNS}, {sim} AS sim, {near} AS near
-            FROM artifact_search_sections s
+            FROM {_section_source(index_model)}
             JOIN artifacts p ON p.id = s.artifact_id
             LEFT JOIN artifact_pages ap ON ap.id = s.page_id AND ap.artifact_id = s.artifact_id AND ap.kind = 'page'
             LEFT JOIN users u ON u.id = p.owner_user_id
@@ -603,6 +620,11 @@ def _supports_iterative_scan(conn: Connection) -> bool:
     return _version_tuple(version) >= _ITERATIVE_SCAN_VERSION
 
 
+def _enable_iterative_scan(conn: Connection) -> None:
+    if _supports_iterative_scan(conn):
+        conn.execute(sa.text("SELECT set_config('hnsw.iterative_scan', 'relaxed_order', true)"))
+
+
 _NEARBY_JOINS = f"""
       JOIN artifacts p ON p.id = s.artifact_id
       LEFT JOIN users u ON u.id = p.owner_user_id
@@ -625,19 +647,24 @@ def _nearby_live(where: str, pages: bool) -> str:
     )
 
 
-def _nearby_ann_sql(where: str, dims: int, pages: bool) -> str:
-    return f"""
-        WITH q AS MATERIALIZED ({_nearby_queries(dims)}),
-        s AS MATERIALIZED (
-          SELECT q.i, n.*
-            FROM q CROSS JOIN LATERAL (
-              SELECT s.artifact_id, s.page_id, s.ordinal, s.version_number, s.page_version, s.model_fingerprint,
+def _nearby_ann_sql(where: str, dims: int, pages: bool, index_model: str | None = None) -> str:
+    nearest = (
+        search_mirror.nearest_sections_sql(index_model, dims)
+        if index_model
+        else f"""SELECT s.artifact_id, s.page_id, s.ordinal, s.version_number, s.page_version, s.model_fingerprint,
                      1 - (s.embedding::vector({dims}) <=> q.v) AS sim
                 FROM artifact_search_sections s
                WHERE vector_dims(s.embedding) = {dims} AND s.artifact_id <> :source
                  AND NOT (CAST(:skip_templates AS boolean) AND s.template)
                ORDER BY s.embedding::vector({dims}) <=> q.v
-               LIMIT :ann
+               LIMIT :ann"""
+    )
+    return f"""
+        WITH q AS MATERIALIZED ({_nearby_queries(dims)}),
+        s AS MATERIALIZED (
+          SELECT q.i, n.*
+            FROM q CROSS JOIN LATERAL (
+              {nearest}
             ) n
         )
         SELECT s.i, s.artifact_id, s.page_id, s.sim,
@@ -684,14 +711,14 @@ def _nearby_pool_sql(page_level: bool) -> str:
     return f"EXISTS (SELECT 1 FROM ({pool}) c WHERE {match})"
 
 
-def _nearby_exact_sql(where: str, dims: int, pages: bool, page_level: bool) -> str:
+def _nearby_exact_sql(where: str, dims: int, pages: bool, page_level: bool, index_model: str | None = None) -> str:
     group = "s.artifact_id, s.page_id" if page_level else "s.artifact_id"
     return f"""
         WITH q AS MATERIALIZED ({_nearby_queries(dims)}),
         t AS MATERIALIZED (
           SELECT s.artifact_id, s.page_id, s.ordinal, s.heading_path, s.version_number, s.page_version, s.generation,
                  s.embedding::vector({dims}) AS embedding, count(*) OVER (PARTITION BY {group}) AS total
-            FROM artifact_search_sections s
+            FROM {_section_source(index_model)}
             {_NEARBY_JOINS}
            WHERE {_nearby_pool_sql(page_level)} AND p.id <> :source AND vector_dims(s.embedding) = {dims}
              AND {_nearby_live(where, pages)}
@@ -852,6 +879,7 @@ class ArtifactsPgRepository:
             )
         return self.get(pub_id)  # type: ignore[return-value]
 
+    @memoized_repo_read("artifact")
     def get(self, artifact_id: str) -> dict[str, Any] | None:
         return self._one("id = :v", artifact_id)
 
@@ -1743,6 +1771,7 @@ class ArtifactsPgRepository:
         memory: Callable[[int, bool], dict[str, Any]] | None = None,
         memory_deadline: float | None = None,
         windows: int = CANDIDATE_WINDOWS,
+        index_model: str | None = None,
         **filters: Any,
     ) -> list[dict[str, Any]]:
         from src.repositories.artifact_search_sections_pg import HNSW_MAX_DIMENSIONS, hnsw_index_state
@@ -1780,24 +1809,18 @@ class ArtifactsPgRepository:
                     pool *= 4
             return _semantic_entries(rows)
         with self._engine.connect() as conn:
-            if 0 < dims <= HNSW_MAX_DIMENSIONS and hnsw_index_state(conn, dims) is True:
+            if index_model or (0 < dims <= HNSW_MAX_DIMENSIONS and hnsw_index_state(conn, dims) is True):
+                if index_model:
+                    _enable_iterative_scan(conn)
                 first = max(1, min(int(ann_sections), _ANN_MAX_SECTIONS))
                 for ann in dict.fromkeys((first, _ANN_MAX_SECTIONS)):
                     conn.execute(sa.text("SELECT set_config('hnsw.ef_search', :ef, true)"), {"ef": str(max(100, ann))})
-                    rows = (
-                        conn.execute(
-                            sa.text(_semantic_candidates_sql(where, dims, pages=include_pages)), {**params, "ann": ann}
-                        )
-                        .mappings()
-                        .all()
-                    )
+                    statement = _semantic_candidates_sql(where, dims, pages=include_pages, index_model=index_model)
+                    rows = conn.execute(sa.text(statement), {**params, "ann": ann}).mappings().all()
                     if sum(1 for r in rows if r["in_top"] and r["rn"] == 1) >= params["limit"]:
                         return _semantic_entries(rows)
-            rows = (
-                conn.execute(sa.text(_semantic_candidates_sql(where, None, pages=include_pages)), params)
-                .mappings()
-                .all()
-            )
+            statement = _semantic_candidates_sql(where, None, pages=include_pages, index_model=index_model)
+            rows = conn.execute(sa.text(statement), params).mappings().all()
         return _semantic_entries(rows)
 
     def _nearby_where(self, user_id: str, scope: dict[str, Any]) -> tuple[str, dict[str, Any]]:
@@ -1892,6 +1915,7 @@ class ArtifactsPgRepository:
         queries: list[tuple[int, str]],
         ann: int,
         templates: bool = True,
+        index_model: str | None = None,
     ) -> tuple[list[dict[str, Any]], dict[int, int]]:
         if not queries:
             return [], {}
@@ -1906,9 +1930,9 @@ class ArtifactsPgRepository:
         )
         with self._engine.connect() as conn:
             conn.execute(sa.text("SELECT set_config('hnsw.ef_search', :ef, true)"), {"ef": str(max(100, int(ann)))})
-            if _supports_iterative_scan(conn):
-                conn.execute(sa.text("SELECT set_config('hnsw.iterative_scan', 'relaxed_order', true)"))
-            rows = conn.execute(sa.text(_nearby_ann_sql(where, int(dimensions), pages)), params).mappings().all()
+            _enable_iterative_scan(conn)
+            sql = _nearby_ann_sql(where, int(dimensions), pages, index_model)
+            rows = conn.execute(sa.text(sql), params).mappings().all()
         found = [dict(r) for r in rows if r["listed"] is None]
         listed = {int(r["i"]): int(r["listed"]) for r in rows if r["listed"] is not None}
         return found, listed
@@ -1947,6 +1971,7 @@ class ArtifactsPgRepository:
         page_level: bool,
         threshold: float,
         templates: bool = True,
+        index_model: str | None = None,
     ) -> list[dict[str, Any]]:
         if not queries or not pool:
             return []
@@ -1963,7 +1988,10 @@ class ArtifactsPgRepository:
         )
         with self._engine.connect() as conn:
             rows = (
-                conn.execute(sa.text(_nearby_exact_sql(where, int(dimensions), pages, page_level)), params)
+                conn.execute(
+                    sa.text(_nearby_exact_sql(where, int(dimensions), pages, page_level, index_model)),
+                    params,
+                )
                 .mappings()
                 .all()
             )
@@ -3136,6 +3164,7 @@ class ArtifactsPgRepository:
             ).scalars()
         )
         conn.execute(sa.text("DELETE FROM artifacts WHERE id = :id"), {"id": artifact_id})
+        search_mirror.delete_artifact(conn, artifact_id)
         self._retire_link_words(conn, artifact_id)
         return keys
 
@@ -3567,6 +3596,7 @@ class ArtifactsPgRepository:
             )
         return dict(before)
 
+    @memoized_repo_read("artifact")
     def get_version(self, artifact_id: str, number: int) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
             return self.get_version_in(conn, artifact_id, number)

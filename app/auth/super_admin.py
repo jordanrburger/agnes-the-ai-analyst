@@ -95,10 +95,14 @@ def _is_narrowed(user_id: str) -> bool:
 
 
 def _user_row(user_id: str) -> dict | None:
+    from src import refresh_auth_cache
     from src.repositories import users_repo
     from src.request_memo import memoized
 
-    return memoized(("user_row", user_id), lambda: users_repo().get_by_id(user_id))
+    repo = users_repo()
+    return memoized(
+        ("user_row", user_id), lambda: refresh_auth_cache.user_row(repo, user_id), tables=("users",), on=repo
+    )
 
 
 def _is_scheduler(row: dict) -> bool:
@@ -111,12 +115,16 @@ def _is_scheduler(row: dict) -> bool:
 
 
 def _super_admin_group_id() -> str | None:
+    from src import refresh_auth_cache
     from src.repositories import user_groups_repo
     from src.request_memo import memoized
 
+    repo = user_groups_repo()
     row = memoized(
         ("group_by_name", SYSTEM_SUPER_ADMIN_GROUP),
-        lambda: user_groups_repo().get_by_name(SYSTEM_SUPER_ADMIN_GROUP),
+        lambda: refresh_auth_cache.group_by_name(repo, SYSTEM_SUPER_ADMIN_GROUP),
+        tables=("user_group",),
+        on=repo,
     )
     return row["id"] if row and row.get("is_system") else None
 
@@ -125,12 +133,16 @@ def _is_super_admin_member(user_id: str) -> bool:
     group_id = _super_admin_group_id()
     if group_id is None:
         return False
+    from src import refresh_auth_cache
     from src.repositories import user_group_members_repo
     from src.request_memo import memoized
 
+    members = user_group_members_repo()
     memberships = memoized(
         ("group_meta", user_id),
-        lambda: user_group_members_repo().list_groups_with_meta_for_user(user_id),
+        lambda: refresh_auth_cache.group_meta(members, user_id),
+        tables=("user_group",),
+        on=members,
     )
     return any(row["id"] == group_id and row.get("source") in _SUPER_ADMIN_MEMBERSHIP_SOURCES for row in memberships)
 
@@ -190,9 +202,12 @@ def _holds_full_data_grant(user_id: str) -> bool:
     from src.repositories import resource_grants_repo, user_group_members_repo
     from src.request_memo import memoized
 
+    members = user_group_members_repo()
     memberships = memoized(
         ("group_meta", user_id),
-        lambda: user_group_members_repo().list_groups_with_meta_for_user(user_id),
+        lambda: members.list_groups_with_meta_for_user(user_id),
+        tables=("user_group",),
+        on=members,
     )
     group_ids = [row["id"] for row in memberships if row.get("source") in _CHOSEN_MEMBERSHIP_SOURCES]
     if not group_ids:
@@ -393,11 +408,16 @@ def refuse_protected_right_on_unit_group(group_id: str, resource_type: str) -> N
 def refuse_full_data_access_on_unchosen_group(group_id: str, resource_type: str) -> None:
     if resource_type != ResourceType.FULL_DATA_ACCESS.value:
         return
+    from app.auth.group_write_policy import sync_managed_reason
     from src.repositories import user_group_members_repo, user_groups_repo
 
     group = user_groups_repo().get(group_id) or {}
     members = user_group_members_repo().list_members_for_group(group_id)
-    if group.get("owner_id") or any(row.get("source") not in _CHOSEN_MEMBERSHIP_SOURCES for row in members):
+    if (
+        group.get("owner_id")
+        or sync_managed_reason(group) is not None
+        or any(row.get("source") not in _CHOSEN_MEMBERSHIP_SOURCES for row in members)
+    ):
         raise unit_group_protected_right_refusal(
             f"This group has members that something other than an admin adds, so it can't hold "
             f"{_right_label(resource_type)}. Grant it to a group whose members you choose."

@@ -3,8 +3,6 @@ import type { AgentQuestion } from './model'
 export const AGENT_QUESTION_MAX = 4000
 
 export const agentQuestionStatus = (q: AgentQuestion): string => {
-  if (q.exchange && q.state === 'open') return q.exchange.labels.card_status
-  if (q.exchange && q.state === 'answered') return q.exchange.labels.card_answered
   if (q.for_owner && q.state === 'open')
     return 'Waiting for you. Answer here or just tell me in this chat.'
   if (q.for_owner && q.state === 'answered') return 'You answered.'

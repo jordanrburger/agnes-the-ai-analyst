@@ -223,7 +223,8 @@ def test_readiness_names_an_agent_that_may_not_use_its_step_tool(monkeypatch, ag
     from src.workflows import rights
 
     monkeypatch.setattr(
-        "src.repositories.agents_repo", lambda: types.SimpleNamespace(get_by_slug=lambda owner, slug: agent)
+        "src.repositories.agents_repo",
+        lambda: types.SimpleNamespace(get_by_slug=lambda owner, slug, **_: agent, get_by_id=lambda ref, **_: None),
     )
     monkeypatch.setattr(mcp_policy, "agent_tool_policy", lambda agent_id: policy)
     found = rights.agent_tool_gap("u1", "reader", "t_list")
@@ -254,3 +255,32 @@ def test_an_outside_write_after_a_connection_read_needs_a_persons_approval(defin
     definition["do"][-1] = _publish("person")
     result = validate_definition(definition)
     assert result.valid, [i.public() for i in result.errors]
+
+
+def test_a_tool_reply_is_capped_and_loses_nul_characters_before_it_is_stored(monkeypatch):
+    from types import SimpleNamespace
+
+    from src.workflows.actions import mcp
+    from src.workflows.engine.evaluate import MAX_STORED_BYTES, reject_unstorable
+
+    replies = [
+        SimpleNamespace(text="a\x00b", data={"k\x00": ["v\x00"]}, is_error=False, error_text=None),
+        SimpleNamespace(text="", data=None, is_error=False, error_text=None, too_large=True, response_bytes=900_000),
+    ]
+    limits = []
+
+    async def fake_call(source, tool, arguments, **kwargs):
+        limits.append(kwargs.get("max_text_bytes"))
+        return replies.pop(0)
+
+    monkeypatch.setattr("connectors.mcp.client.call_tool_async", fake_call)
+    capped = {"subject_user_id": "u", "max_reply_bytes": mcp.MAX_REPLY_BYTES}
+    clean = mcp.call_connected_tool({"id": "s"}, "tool", {}, **capped)
+    large = mcp.call_connected_tool({"id": "s"}, "tool", {}, **capped)
+    assert limits == [mcp.MAX_REPLY_BYTES, mcp.MAX_REPLY_BYTES]
+    assert clean.text == "ab" and clean.data == {"k": ["v"]} and not clean.too_large
+    assert large.too_large and large.response_bytes == 900_000 and large.data is None
+    assert "NUL" in (reject_unstorable({"text": "a\x00b"}) or "")
+    assert "bytes" in (reject_unstorable({"text": "x" * (MAX_STORED_BYTES + 1)}) or "")
+    assert reject_unstorable({"text": "ab"}) is None
+    assert "cannot be stored" in (reject_unstorable({"text": "\ud800"}) or "")

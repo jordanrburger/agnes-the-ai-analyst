@@ -32,7 +32,8 @@ your work, see [Privacy and your data](/documentation/privacy-and-your-data).
   one keeps its id and time but loses its link to the turn. Calls for a person's own
   memory and for standing-instruction capture are left out. They cover the same last days as the totals, so the first run sends a
   week of rows too, not the whole retention. An administrator can turn the lists
-  off with `include_recent` and send totals only.
+  off with `include_recent`; the daily totals and the daily snapshots below, the
+  feature switches included, are still sent.
 - **Spend per person**, one row per day, account, workload and model: calls, the four token
   counts and cost, in the table `llm_user_daily`; the newest 2,000 recent LLM calls also
   carry the account id of the person who made the call. Both cover human accounts only, never
@@ -45,8 +46,22 @@ your work, see [Privacy and your data](/documentation/privacy-and-your-data).
   instance reports itself healthy, and counts of accounts and active people.
 - **The chat settings**, one row per day: the chat engine and provider, the daily spend
   cap per person, the hourly message limit and whether the Copilot engine is on. These
-  are the values configured on the instance; a setting changed since the gateway last
-  started can show here before it applies.
+  are the values configured on the instance; an engine or provider that is not one the
+  instance supports is sent as `invalid`, never as the text configured; a setting
+  changed since the gateway last started can show here before it applies.
+- **The feature switches**, one row per switch per day: its name, whether it is on (or
+  which option or number it is set to), its default and where the value comes from (the
+  admin settings, the instance configuration file, an environment variable, another
+  setting it follows such as the experience preset, or the default). These are the
+  configured values as the instance resolves them; a switch that applies on restart can
+  show here before it applies. A setting the instance can resolve but not use shows as
+  the value it falls back to, and a setting it cannot read at all (for example a broken
+  chat section) fails the whole switch snapshot for that run; the few switches read without that check send `invalid` instead of a
+  value outside their options, never the text configured. When an instance is upgraded
+  during the day, read only the rows with the newest capture time for that instance and
+  day, because a switch the upgrade removed keeps its earlier row; that is the latest
+  successful capture, so check the export status for a failed run after the upgrade. Switch values only, no
+  other setting.
 - **The model routing snapshot**, while model routing is on: the model each tier
   resolves to and, for each workload and purpose seen in the last 30 days or
   configured explicitly, its model, cascade model, why it was chosen and counts of
@@ -57,6 +72,21 @@ your work, see [Privacy and your data](/documentation/privacy-and-your-data).
   of ontology models, of entity types and of relationship types, and a 16-character
   fingerprint of the rendered ontology with the extraction prompt, which changes when
   either changes. No name, type name or description.
+- **How much of the documents the graph read**, one row per day: the number of indexed documents that come from a
+  connected source, how many of them have an extraction record, how many gave at least one claim, and the totals of
+  extraction units, flagged units, table rows read, rows with a verbatim quote, rows tied to an entity and documents
+  that needed the second pass. Counts only, and a document read again counts once. These are counts, not a measure
+  of coverage: the share of documents with claims is not a coverage rate, because the total includes documents that
+  carry nothing to extract. The measured coverage rates will be added when they exist.
+- **How long a source takes to onboard**, one row per kind of source connection (for example `sharepoint` or
+  `bigquery`): when the first connection of that kind was created, when its first successful extraction run
+  started and finished, when the first claim appeared in the collections its connections route into (only
+  SharePoint connections name collections, so other kinds leave it empty), when anyone first used the graph at or
+  after the connection was created (a search, neighbours, claims, edges or an aggregate; not an ingest), and how many configuration changes people made between the connection and that
+  first use (or until now when there has been none yet). The configuration changes are the ones of the change
+  events table, made by people and not by service accounts. Timestamps and one count; no connection, collection or
+  person name. A step that has not happened is empty. Only the first successful extraction run of a connection counts, not the shards it starts, and only claims written after the connection was created. The audit log is pruned after `audit.retention_days` (365 by default), so for a connection older than that the first use and the count of changes can be missing or later than they were. The time that the customer, a field engineer and a developer
+  spend is not in any system and is not exported.
 - **Graph search outcome**, one row per day for the last 90 days: how many searches ran,
   how many found nothing, the median and the 95th percentile of the number of results,
   and the number of people who searched, as a count. It covers searches made through the

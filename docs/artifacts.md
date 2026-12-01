@@ -947,9 +947,34 @@ off, while the (immutable) bundle keeps saying what it said.
   `artifacts-reconcile` job.
 - **`viewer`** — every query runs as the *reader themselves*, so table
   access policies bind to that person: a per-rep report. The result is
-  never stored — only cached, per viewer, in the coordination backend, keyed
-  by `(artifact, viewer, queries-hash)` and TTL'd to the refresh cadence —
-  because a bucket object is one bug away from becoming every reader's data.
+  never written to the object store — a bucket object is one bug away from
+  becoming every reader's data. It is retained for that reader only, in the
+  coordination backend, keyed by `(artifact, reader, share generation, data
+  mode, queries-hash)`, and expires with a deadline fixed when it was
+  computed: `artifacts.limits.viewer_result_retention_s` (72 hours by
+  default, never less than two cadences) for certified entries with MCP
+  inputs and for catalog entries, and two refresh cadences for queries over
+  fetches, so a returning reader's report opens with their last good numbers
+  while newer ones are fetched. A catalog entry keeps two cadences instead
+  when the artifact answers per person (passthrough, which cannot re-check
+  warehouse permissions from the cache) or when any table it read has a row
+  policy for that reader (the policy revision does not cover the contents of
+  tables a policy reads). Each catalog result records the UTC day it ran
+  (`run_date`); one from an earlier day is due at once and shown labelled
+  with its day, and with the setting at 0 it is not shown but computed
+  again. At 0 a catalog entry otherwise behaves as before: a failed refresh
+  keeps its last rows for up to two cadences. The per-reader
+  entry, its result records and the ledger live as long as the longest-lived
+  result they hold. Opening the report or a failed refresh never moves that
+  deadline. A read through REST, the CLI (`agnes artifact query`) or MCP
+  (`artifact_query`) runs the queries only on a miss; otherwise it answers
+  from the kept result with `as_of` and `due` (older than one cadence or
+  from an earlier UTC day), and opening the report in the browser refreshes
+  it. No route serves a retained result to anyone but the
+  reader it was computed for: there is no owner, admin or view-as override
+  and no export of it. A new artifact version, share generation, data mode or
+  manifest is a different key, so the old entry is never served and is
+  deleted when it expires.
   The per-viewer entry holds each query's metadata and result id; the rows
   live once, in that result's record, so a read of one query fetches that
   query's rows and no other's. Everything one reader of one artifact keeps
@@ -993,7 +1018,101 @@ current access to every one of those tables and withholds the rows when a
 revision moved; a statement whose tables cannot be resolved caches nothing.
 Carried-forward rows keep the expiry they were first cached with — a failed
 refresh never extends it — and a withheld result, like a failed one, does
-not hold the next refresh back behind the cadence. A `shared` snapshot answers for the authority that
+not hold the next refresh back behind the cadence.
+
+**Row cap: the whole result or an error.** A run asks the query path for one
+row past the query's effective cap. When that row exists, the run fails with
+`row_cap_exceeded` ("query '<name>' returns more than <cap> rows; live data is
+never shown in part") and no row of it reaches anyone; a result of exactly
+the cap succeeds, so a top-N list is `ORDER BY … LIMIT N` with N at most the
+cap. When the query path's own row ceiling (`AGNES_MAX_QUERY_ROWS`) is
+lower than the cap, that ceiling is the cap the error names. When the byte
+budget cut the rows before the cap, the run fails with
+`result_too_large`, naming the byte limit. There is no count query and no
+second run, and no per-query opt-in to partial rows. The rule
+(`src/artifacts/row_cap.py`) covers every run path: shared refresh, viewer
+runs, filtered and parameter runs, certified entries with MCP inputs and
+queries over MCP fetches. Either failure drops the previous rows instead of
+carrying them forward, like an authorization failure; a transient failure
+still carries them. The failed write goes through the same refresh fence as
+a success, so a run that lost the fence writes nothing. A shared row (or a
+viewer entry) that failed over the cap keeps `truncated = true`, no object
+and no result id, with the message in `last_error`; the evidence of a failed
+certified run stays `failed`, and the verification reason is
+`row_cap_exceeded`, never `provenance_unknown`. Anything stored with
+`truncated = true` — a shared snapshot, a viewer entry, a retained viewer
+`result_id`, a filtered or parameter run, a fetch result, including those
+stored before this rule — is never served as rows: the named data endpoints
+answer `422 row_cap_exceeded` with the message and a hint, and every
+aggregate answer (the main-origin listing and the MCP `artifact_data` tool,
+the viewer refresh answer, the reader-host manifest, the shared refresh
+results) carries a per-query error (`error_code: "row_cap_exceeded"`, the
+message in `last_error`, no rows) without failing its sibling queries. A
+result stored before the rule cannot tell its real row count, so its message
+says only that it "exceeded its row limit". The relief is in the instance's
+hands: an admin raises `max_rows_per_query` live (up to 50 000), or the
+author aggregates, adds a reader filter (a date parameter) or builds a
+hosted data App. There is no rollout switch: the rule is a correctness fix.
+A page already open when the rule shipped keeps the rows it received.
+
+**Row check at publish.** Creating an artifact (`POST /api/artifacts`) or
+publishing a version (`POST /api/artifacts/{id}/versions`, so also the CLI
+and the MCP `artifact_create` / `artifact_update` tools) in `shared` mode runs
+each new or changed query once before anything is written
+(`src/artifacts/publish_row_check.py`). A query counts as changed when its
+execution definition differs from the current head's: the SQL, parameters,
+`max_rows`, the metric or certified definition, its time range or pin (the
+description does not count). It runs at its default binding — what a reader
+sees on open — as the backing account, through the same run path and row cap
+as a refresh. One over its cap refuses the publish with `422
+row_cap_exceeded` naming the query, and nothing is written: no artifact row
+on create, no version on update. The check is advisory: it runs after every
+authorization, lifecycle and data-settings check of the publish and before
+any lock, transaction or upload, under a total deadline of
+`artifacts.limits.publish_row_check_s` (1 to 20 seconds, 20 by default, so
+the publish still answers within the CLI's 30 second and MCP's 60 second
+request timeouts; a malformed or out-of-range value uses 20); each query
+gets the lower of `query_timeout_s` and the time left. A query the check
+cannot run does not stop the publish: the response lists it in `warnings`
+as `{code: "row_check_unavailable", query, reason_code, reason}`, where
+`reason_code` is `deadline`, `engine_error` (a timeout, the engine is down,
+a lapsed entry), `no_account`, `not_started`, `not_checked_viewer_mode` or
+`byte_limit` and `reason` is a fixed sentence for it. A warning never
+carries engine or exception text, which could hold values of rows the
+backing account reads; the error is logged on the server. Readers are
+still protected by the runtime rule. The check applies the same audience
+rule as a shared refresh: a report the backing account may no longer serve
+is not checked and gets the generic `not_started` warning. The check also
+runs only when the publisher may read the report's live data by exactly the
+rule of the data routes: the route passes the same reader the data route
+would (`browser_reader`, so a chat session is judged by its session's
+readers) to `require_audience`, on the request thread before anything runs.
+A publisher whose access rests on a data approval is not checked, because an
+approval covers only the tables of the current version, not those of the
+candidate queries. A new artifact is checked only for a plain
+signed-in person publishing as themselves. Agents, chat sessions and anyone
+else get `not_started`, so the publish response never tells whether a
+result they may not read is over the cap. In `viewer` mode nothing is run,
+because each reader's rows differ; a publish that changed queries carries one
+warning with `query: null` saying so. The bundle compared is the one the
+version will carry, so a publish that sends no `queries` on an older base
+(`require_head=false`) is checked against the head like any other; one on
+the head's own version (text-only, pages, workflows) runs nothing, and a
+web editor working copy, which holds its publish locks, never runs it. A
+check that cannot start on the server publishes with a warning. The deadline bounds the whole check, which runs on a worker thread:
+when it runs out the publish proceeds with a warning for every query not yet
+checked, and a query that finished after it counts as not checked. Before
+any query runs, the built document's size (`max_html_bytes`, the same
+`413`), the daily version quota and the live version cap are checked, so a
+publish they would refuse runs nothing; a composed publish stages its parts
+before these checks, like before every other refusal of the publish, and
+discards them when it is refused; `set_head` (restoring a version) and transfer import are not
+checked. When a committed shared refresh — one that won the refresh fence —
+turns a query from servable into over its cap, the artifact's owner gets one
+inbox notification (`artifact_row_cap`, event key
+`artifact_row_cap:<artifact>:<query>:<version>`, no SQL, rows or filter
+values); a repeat failure and a run that lost the fence send none, and a
+failed notification never fails the refresh. A `shared` snapshot answers for the authority that
 produced it: it is served only while its backing account and the artifact's
 `data_generation` still match what it was produced under. `data_generation`
 moves only when what PRODUCES the rows changes — the data mode, the backing
@@ -1082,13 +1201,26 @@ once after that refresh. When the viewer page signals that newer data exists
 (`agnes:data-sync`) and the re-read manifest shows no change in any query's
 refresh time, error, generation or completeness, the `<agnes-*>` components keep
 their rows and re-read only a panel whose last read failed; that sync announce is
-the one `onData` handlers receive with a second argument, `"sync"`. Every other
-announce re-reads every panel. In `shared` mode
+one of the two announces `onData` handlers receive with a second argument,
+`"sync"`. In `viewer` mode `Agnes.refresh()` asks for a progressive run
+(`POST /data/refresh?progressive=1`) and polls
+`/data/refresh/{run_id}`: each entry is seeded and delivered to the
+`Agnes.data(name)` calls waiting for it as soon as the server committed it,
+followed by an announce with the second argument `"progress"`; during the run a
+panel whose entry has not been refreshed yet keeps its last rows. The promise
+still resolves once the run ends, with `status` `done`, `not_refreshed`,
+`stopped` or `pending`, and the final announce follows. Every other announce
+re-reads every panel. In `shared` mode
 `Agnes.refresh()` waits for the worker job (polling `/data/jobs/{id}` with
 backoff, at most 60 s) before `onData` fires, and resolves with the final
 summary (`status`: `done`, `failed`, `pending` or `not_refreshed`); the reader chrome itself
-(never the author's own script) shows "Data as of …", the last error,
-truncation and a manual Refresh control.
+(never the author's own script) shows "Data as of …", the last error
+(a query over its row cap included) and a manual Refresh control. A query
+over its row cap rejects `Agnes.data(name)` with `error.code =
+"row_cap_exceeded"` and the message as `error.message`; the helper drops that
+query's cached rows and verification, keeps the data token and leaves every
+other query alone, and a filtered or parameter run rejects `Agnes.run` with
+the same code.
 
 **Live data is for signed-in readers only** — `verify_data_token` refuses
 any caller with no resolved instance user (`403 sign_in_required`), which
@@ -1168,14 +1300,23 @@ format (`src/semantic/certified_query.py::normalize_parameters`: name, type,
 ```
 
 - **Declaration (publish).** `src/artifacts/reader_params.py` resolves the
-  relative date values (`"today"`, `{"days_ago": N}`) of `default`, `min` and
-  `max` with the UTC date, then the certified-query validator runs:
+  relative date values of `default`, `min` and `max` with the UTC date (the
+  forms are listed under *Relative dates* below; one resolver,
+  `reader_params.resolve_relative`, serves `sql` and certified entries), then the certified-query validator runs:
   `parse_template` (placeholders only in value positions, so a value can never
   become an identifier; no comments, no `?`, no dollar quotes) and
   `check_declarations` (every placeholder declared, every declaration used).
   On top of it every parameter needs a default (a default implies
   `required: false`), every date parameter a `min`, and `from` and `to` go
-  together as dates with the default `from` not after the default `to`. The
+  together as dates with the default `from` not after the default `to`. A
+  query declares at most `artifacts.limits.max_parameters_per_query`
+  parameters (default 20, admin-editable up to the code ceiling
+  `HARD_MAX_PARAMETERS` = 100 in `src/semantic/certified_query.py`). The
+  setting is checked only here, when an author sends queries; snapshots,
+  reader runs and `artifact_data` accept up to the ceiling, so lowering the
+  setting never breaks an artifact already published. A reader's `params`
+  object takes at most 100 values and 4096 bytes. Certified queries keep their
+  own cap of 20. The
   SELECT-only guard and the remote-table refusal run on `dependency_sql` (the
   template with `NULL` in every placeholder), at publish and on every
   re-validation. The stored `queries.json` keeps the declaration as written, so
@@ -1187,8 +1328,8 @@ format (`src/semantic/certified_query.py::normalize_parameters`: name, type,
 - **Reader runs.** `POST /p/{share}/data/{name}/runs` (and the authenticated
   `POST /api/artifacts/{id}/data/{name}/runs`, `agnes artifact query --param`,
   MCP `artifact_query(params=...)`) takes `{"params": {name: value}}`. Values
-  are typed as declared and never coerced; a date may be `"YYYY-MM-DD"`,
-  `"today"` or `{"days_ago": N}` (UTC); parameters left out take their
+  are typed as declared and never coerced; a date may be `"YYYY-MM-DD"` or a
+  relative date (UTC); parameters left out take their
   defaults. A malformed value, one outside `min`/`max`/`allowed`, an unknown
   name or `from` after `to` answers `422` (`invalid_parameter_value`,
   `parameter_out_of_range`, `parameter_not_allowed`, `unexpected_parameter`);
@@ -1220,6 +1361,48 @@ format (`src/semantic/certified_query.py::normalize_parameters`: name, type,
   page whose query takes a period and is applied to components connected
   later. A run with an empty `params` is refused (`422 no_filters`), as
   an empty metric filter is: the defaults alone are the published result.
+- **List parameters.** `string[]` and `int[]` are reader-parameter types only
+  (`normalize_parameters(..., allow_lists=True)` from `reader_params.specs`;
+  certified queries keep refusing them). A value is a JSON array of members,
+  each coerced by its element type; lists are sets (deduped and sorted on
+  coercion, so the cache key and the echo are order-free), at most 100
+  members, `[]` allowed, a lone scalar taken as a one-member list; `allowed`
+  constrains each member and `min`/`max` are refused. A list placeholder is
+  accepted in two positions only, checked at declaration and at bind: the
+  whole list of `col [NOT] IN ($p)` (rendered as scalar literals, `NULL`
+  for `[]`) and the operand of `$p IS [NOT] NULL` spelled out with `IS`
+  (`ISNULL` and `NOTNULL` are refused; `NULL` for `[]`, else the first
+  member). `($p IS NULL OR col IN ($p))` makes an empty selection mean all;
+  the manifest marks a list parameter `"all": true` only when it has an `IN`
+  occurrence and every other occurrence sits in the other branch of an `OR`
+  that has `$p IS NULL` as a direct operand and is reached from the main
+  query's own `WHERE` or `HAVING` through `AND` and parentheses only (not a
+  CTE body, a derived table, a `UNION` branch or any subquery; there readers
+  only lose *All*, and Reset to the default still works). On an artifact SQL entry
+  (`bind(..., portable_strings=True)` from `reader_params.bind_entry`, so
+  defaults too) a string value containing an apostrophe is rendered as
+  `CONCAT('O', CHR(39), 'Brien')`, so no emitted literal holds a quote
+  character: DuckDB and BigQuery read doubled quotes differently (BigQuery
+  has triple-quoted strings), and whole-statement BigQuery pushdown submits
+  the SQL untranspiled. Certified queries keep the doubled-quote literal.
+  Every reader string value on an artifact SQL entry (list member or scalar,
+  defaults and `allowed` included) with a backslash or a control character
+  is refused, because the two engines also read backslashes differently.
+- **`<agnes-filter param>`.** Drives one declared parameter on the components
+  in `for` or, with `scope="report"`, every registered component whose query
+  declares it (components connected later inherit it). Its targets must agree
+  on the type, else it is disabled; it offers *All* (`[]`) only when every
+  target says `all`, otherwise *Default* (no override); it initialises from
+  the targets' default only when they share one. `multiple` (list
+  parameters only) is a searchable checkbox list with *Apply* and *Reset*;
+  *Reset* removes that one parameter's override. Options come from `options`,
+  the parameters' common `allowed`, or `options-query`/`options-column` read
+  from the published result (at most 5,000 rows, converted strictly to the
+  element type, re-read on every data refresh). Before *Apply* it checks the
+  100-member cap, the 4,096-byte encoded size of the combined `params` object
+  (dates included, encoded as the server does) and backslashes; the server
+  stays the authority. The selection is sent as one `params` object with the
+  period's `from`/`to`.
 - **Artifacts or Apps.** A read-only report whose readers pick values the
   author declared (a period, a region from a fixed list) is an artifact with
   reader parameters; a hosted data app is for free-form input, write-back or
@@ -1236,8 +1419,10 @@ consumed table versions; never sent in the data response), the execution
 scope, and the bindings it was produced under: artifact, query and manifest
 hash, effective principal (reader and `share_generation`), credential scope,
 data generation and the access-policy revision of each table. Its retention
-(`expires_at`, two refresh cadences) is not verification freshness, which
-stays in the evidence (`data_as_of`, `expires_at`).
+(`expires_at`: `viewer_result_retention_s` for a certified entry with MCP
+inputs or a catalog entry with no row policy outside passthrough, two refresh
+cadences otherwise) is not verification freshness, which stays in
+the evidence (`data_as_of`, `expires_at`).
 
 The **execution scope** says whether Agnes narrowed what the run could see:
 `{"scoped": true, "tables": [...]}` when an access policy filtered or masked a
@@ -1276,6 +1461,7 @@ instance limit lifts every query that names no limit of its own:
 | Limit | Default |
 |---|---|
 | rows per query (`max_rows_per_query`) | 5000 |
+| reader parameters one SQL query may declare (`max_parameters_per_query`, 1 to 100, checked at publish) | 20 |
 | query timeout (`query_timeout_s`) | 60s |
 | stored/cached result size (`max_result_bytes`) | 5 MiB |
 | refreshes per artifact per day, all readers and both modes combined (`max_refreshes_per_day`) | 500 |
@@ -1286,6 +1472,7 @@ instance limit lifts every query that names no limit of its own:
 | filtered runs per data identity per hour, all artifacts (`max_filtered_runs_per_identity_per_hour`) | 300 |
 | filtered results one artifact may keep cached (`max_filtered_cache_bytes_per_artifact`) | 32 MiB |
 | per-reader results one reader of one artifact may keep cached, earlier results included (`max_viewer_cache_bytes_per_reader`, never below `max_result_bytes`, 0 disables) | 32 MiB |
+| how long a reader's last good result of a certified entry with MCP inputs or a catalog entry stays available to that reader (`viewer_result_retention_s`, 0 to 2592000, never less than two refresh cadences; a catalog entry over a table with a row policy for that reader, or in a passthrough artifact, keeps two cadences; at 0 a certified entry with MCP inputs keeps no rows after a failed refresh, a catalog entry keeps them after a failed refresh for up to two cadences as before, and a result from an earlier UTC day is not shown but computed again) | 72 hours |
 | floor under the author-set cadence (`min_refresh_interval_s`) | 60s |
 | cadence when the artifact sets none (`default_refresh_interval_s`) | 3600s |
 
@@ -1436,7 +1623,7 @@ An entry may also carry `"reader_filters": ["country"]` and
   verified one; one that commits after is caught by the serve-time evaluator.
 - **Serve-time evaluator.** Every snapshot answer carries `verification`:
   `status` is `verified`, `verified_narrowed`, `unverified` (reason `sql_entry`,
-  `scope_unknown`, `provenance_unknown`, `remote_table`, `truncated`, `invalid_time_values`) or `lapsed` (reason
+  `scope_unknown`, `provenance_unknown`, `remote_table`, `row_cap_exceeded`, `invalid_time_values`) or `lapsed` (reason
   `approval_revoked`, `definition_changed`, `data_too_old`, the last measured
   against the approval's `max_age_s` from `data_as_of`). `approval_revoked`
   and `definition_changed` withhold the rows; `data_too_old` does not. The
@@ -1504,7 +1691,8 @@ An entry may also carry `"reader_filters": ["country"]` and
   `certified_query`). Publishing needs a current certification (not revoked,
   its definition hash and reference owner equal to the query's now), else
   `422 certified_query_not_certified`. The stored entry carries the parameters
-  resolved against the declared ones (typed, allowed values, min/max) and a
+  resolved against the declared ones (typed, allowed values, min/max), a
+  relative date kept as written, and a
   pin (`certified_query_id`, `certification_id`, `definition_hash`, the
   reference owner and the tables read). The pin identifies the query and
   records what was certified at publish; the entry is a **reference** and
@@ -1540,6 +1728,37 @@ An entry may also carry `"reader_filters": ["country"]` and
     runs and the error names the parameter;
   - `input_needs_viewer_mode`: the query gained MCP inputs and the artifact is
     `shared`; nothing runs.
+- **Relative dates.** A `date` parameter of a certified entry, and a date of a
+  `sql` entry's `default`, `min`, `max` or reader value, takes an ISO date or a
+  relative date resolved with the current UTC date at every run:
+
+  | Form | Resolves to | N |
+  |---|---|---|
+  | `"today"` | today | |
+  | `{"days_ago": N}` | N days before today | 0..36500 |
+  | `{"months_ago": N}` | the first day of the month N months before the current one (`0`: this month) | -12..1200 |
+  | `{"month_end_ago": N}` | the last day of the month N months before the current one (`0`: this month, `1`: last month) | -12..1200 |
+  | `{"year_start": N}` | 1 January N years before the current year (`0`: this year) | -2..100 |
+
+  A negative N looks forward, for an excluded `date_to`: `{"months_ago": -1}`
+  is the first day of next month, `{"year_start": -1}` 1 January of next year.
+  A certified entry stores the form as written (`pin_entry` checks it once
+  with today's date) and binds the resolved date at each run; its evidence
+  carries the resolved `params_echo` and the stored `params_stored`. A
+  malformed or out-of-bounds form, or one on a parameter that is not a `date`,
+  answers `422` naming the parameter. A stored result whose `params_echo`
+  differs from today's resolution is withheld as `dates_moved` (a cache miss
+  for a `viewer` reader) and refreshed on open without waiting for the
+  refresh interval, so a result is never served for dates other than the ones
+  it was computed for; a window whose resolved dates did not change (a month
+  window inside one month) keeps its result. The CLI writes a relative date
+  as `--param name=date:months_ago:12` (also `date:days_ago:`,
+  `date:month_end_ago:`, `date:year_start:`); without the `date:` prefix the
+  value stays text.
+  Certification references, `certify`, the daily check and the certified-query
+  run endpoint keep literal dates only. Example dashboard: "current pipeline"
+  `{"as_of": "today"}`; "last 12 closed months" `{"date_from": {"months_ago":
+  12}, "date_to": {"months_ago": 0}}`.
 - **Version lock.** An Editor can keep a certified entry on the version of its
   query that is certified at that moment: `PUT …/data-settings`
   `{"certified_locks": {"<query name>": true}}`, or `"lock": true` on the
@@ -1561,7 +1780,7 @@ An entry may also carry `"reader_filters": ["country"]` and
     means that a newer certification exists or the definition or owner moved;
     such an entry shows its rows but is never verified: `unverified`
     `locked_to_earlier_definition`, or the reason of the result itself
-    (missing column, truncated, too old, unknown scope), which takes
+    (missing column, over its row cap, too old, unknown scope), which takes
     precedence. The daily check does not run for a certification that is not
     the newest, so its health is not read. A lock that is not behind is
     verified like any entry. A behind entry is not refreshed on open except
@@ -1603,7 +1822,7 @@ An entry may also carry `"reader_filters": ["country"]` and
     stored cover or preview picture may show older numbers after an unlock, as
     it may for an entry that follows.
 - **Verification.** The entry is `verified` only when, on top of the
-  provenance, freshness, `result_id` and truncation checks above, its daily
+  provenance, freshness, `result_id` and row cap checks above, its daily
   check is healthy (no check yet → `unverified` `check_missing`; mismatch,
   error or overdue → `lapsed` `check_mismatch`, `check_error`,
   `check_overdue`; these show the rows). The execution identity is not
@@ -1613,7 +1832,7 @@ An entry may also carry `"reader_filters": ["country"]` and
   the check's overdue window is used; a table synced less often than daily will
   show it). When no row of a reader's answer had a declared input column, the
   entry is `unverified` `input_column_missing` and its rows stay. The daily
-  check, provenance, truncation and `data_too_old` win over it; it wins over
+  check, provenance, the row cap and `data_too_old` win over it; it wins over
   the scope and the version lock. `missing_columns` (`{input: [columns]}`,
   `null` when none) names them also when another reason wins, never on
   withheld rows. An explicit null is present, and an answer without rows has no
@@ -1661,8 +1880,18 @@ An entry may also carry `"reader_filters": ["country"]` and
   same arguments, under the same reader credential, reaches the upstream once and
   each entry gets its own copy of the answer; every entry still runs its own
   admission, gate, budget reservation, redaction and audit row. A call that fails,
-  answers with an error or is over the size limit is not shared, nor is any page
-  of a cursor-paged fetch. One refresh keeps at most `max_fetch_run_bytes` of
+  answers with an error or is over the size limit is not shared. A cursor-paged
+  fetch is shared as a whole: when several entries declare the same fetch (same
+  source, tool, resolved arguments, paging and extraction), the first walks the
+  pages and records each raw answer, and the others replay that walk page by
+  page through their own checks. A walk is kept only when it finished complete;
+  a follower whose call for a page differs from the recorded one (another
+  credential, another byte allowance) walks the whole fetch again from page one
+  with its own cursors, so a cursor is never sent upstream by an entry that did
+  not receive it. The refresh starts every entry that walks a fetch no earlier
+  entry declares before the entries that would only replay one, so a refresh
+  worker is not held waiting for another entry's walk; results keep the
+  manifest order. One refresh keeps at most `max_fetch_run_bytes` of
   shared answers, each charged seven times its size; an answer that does not
   fit still reaches the calls already waiting for it but is not kept, and once
   the store is full new calls go to the upstream unshared. An input built
@@ -1674,15 +1903,34 @@ An entry may also carry `"reader_filters": ["country"]` and
   between that check and the write is caught at run and at serve); publishing while the
   switch is off, an inherited bundle included, answers `422 feature_disabled`,
   and existing entries are then `unverified` `feature_disabled` with no rows.
-  The result is kept for that reader only, without a `result_id`, under a
-  binding of the reader's credential, the source and tool revisions, the UTC
-  run date, the parameters and the certification. The binding is taken before
-  the call, compared after it, and compared with the reader's admission on
-  every serve, without calling the tool. Any failed, refused or incomplete
-  input leaves no rows, not even earlier ones (unlike a query over fetches),
-  with the refusal kinds of *Live data from MCP tools*. A throttled input fails at
-  once: a refresh never waits for the source, unlike certify, the daily check and a
-  direct run. A failed entry is
+  The result is kept for that reader only, without a `result_id`, until
+  `viewer_result_retention_s` after it was computed, under a binding of the
+  reader's credential, the source and tool revisions, the UTC run date, the
+  parameters and the certification. The binding is taken before the call,
+  compared after it, and compared with the reader's admission on every serve,
+  without calling the tool. A result from an earlier UTC day stays shown when
+  the only difference is the day: relative dates such as `today` are shown
+  for the period they resolved to then, with their recorded values, the
+  verification reads `lapsed` `dates_moved`, and the entry is due for a
+  refresh. Any other difference (the definition, a written parameter, the
+  certification, the reader's sign-in, a source or tool revision, the
+  enforcement mode) withholds it. The status bar and `Agnes.freshness()`
+  name the oldest shown result as `oldest_as_of`, its `data_as_of` (the
+  inputs' fetch time, or the oldest table when the query also reads tables),
+  and list entries with no numbers yet (`not_computed`) apart from withheld
+  ones (`withheld`). A refresh replaces a result only when the new one
+  succeeds and fits `max_viewer_cache_bytes_per_reader`. A timeout, a
+  throttled call, an exhausted fetch budget, an incomplete input, an upstream
+  error (5xx or an Agnes-side failure) or a refused replacement keeps the
+  earlier result, which every serve re-checks as before, with the failed
+  attempt shown next to it (`stale`, `last_error`, `attempt`); its
+  completeness, timestamps, evidence and deadline stay those of the result
+  itself. Any other failure, a refused sign-in, an explicit denial from the
+  upstream, a revoked or superseded certification, leaves no rows, not even
+  earlier ones, with the refusal kinds of *Live data from MCP tools*. A throttled input follows
+  the same rule as certify, the daily check and a direct run: the call is repeated
+  after the wait the source names when that wait ends before the run deadline, and
+  fails at once otherwise (see *Throttled calls* below). A failed entry is
   retried after `min_refresh_interval_s`. In an artifact with such entries a
   refresh runs only the groups that are due (catalog entries, queries over
   fetches, and each entry with inputs on its own), so a failing entry never
@@ -1727,8 +1975,8 @@ allowlist with no author callbacks.
   pair are mutually exclusive. Status is the relative deviation from the
   target in the bad direction (`direction="higher"` by default): below
   `at-risk` (default `0.05`) is on track, below `off-track` (default `0.10`)
-  is at risk, otherwise off track. No row, several rows, a truncated
-  result, a null or non-numeric value or target, a target that is zero or
+  is at risk, otherwise off track. No row, several rows, a null or
+  non-numeric value or target, a target that is zero or
   negative, or invalid thresholds give *Unknown*, never a green status. It
   shows the delta against the target and no previous-period comparison.
 - **Verification chip.** The KPI and `<agnes-provenance>` read the
@@ -1750,10 +1998,13 @@ allowlist with no author callbacks.
 - **Metric column names.** A `metric` query's aggregate is always the column
   `value` and its time grain the column `period`.
 - **`<agnes-table>`** renders text cells, right-aligns numeric columns,
-  shows the first 200 rows and says when the result is truncated.
+  shows the first 200 rows of a complete result and says how many there are.
+  A query over its row cap shows its error message in the table, chart, KPI
+  or filter instead of any rows.
 - **Filters.** `<agnes-filter for="id,id" dimension=...>` (options from
   `options` or from an `options-query` entry, at most 200 distinct values,
-  `multiple` for several) and `<agnes-time-filter for=...>` set a selection
+  `multiple` for several; `param=...` drives a SQL reader parameter instead,
+  see *Reader parameters of SQL entries*) and `<agnes-time-filter for=...>` set a selection
   on the listed components; each re-requests through `Agnes.run(name,
   {filters, time_range})`, which admits a filtered run and follows it
   (`POST /data/{name}/runs`, then `GET .../runs/{run_key}`) and resolves
@@ -2363,6 +2614,19 @@ the SQL and the result); `viewer_query_concurrency_per_reader` bounds how
 many fetches run at once; `max_refreshes_per_day`, `max_rows_per_query` and
 `max_result_bytes` apply to the queries as usual.
 
+**Throttled calls.** A call the source throttles (Agnes's own per-tool rate
+limit, or an upstream HTTP 429 with `Retry-After`) releases its page slot,
+waits the time it names, at least one second, and is called again, when that
+wait ends before the run deadline. The repeated call is admitted again and
+reserves the daily budget again. Without a wait, or when the wait would reach
+the deadline, the fetch fails at once as `throttled`. The wait counts towards
+`query_timeout_s`, so it leaves less time for later pages and for the SQL of a
+query over fetches. A certified entry's SQL starts after its inputs are fetched,
+with its own `query_timeout_s`, so a wait shortens only the fetching. A
+source on the legacy SSE transport does not pass `Retry-After` on, so its 429
+is not repeated. A viewer refresh, certify, the daily check and a direct run
+of a certified query all follow this rule.
+
 **Completeness and refusal states.** A query over fetches depends on every
 fetch of the artifact: one failed fetch fails all of them, one incomplete
 fetch makes all of them incomplete. Each result (`GET /p/{share_id}/data`,
@@ -2385,7 +2649,7 @@ fetch makes all of them incomplete. Each result (`GET /p/{share_id}/data`,
 | `unavailable` | the switch was turned off, or the call path found the source or the reader's stored sign-in unusable at call time | dropped | `No access to <source> for these numbers.` |
 | `budget_exhausted` | the artifact's daily call budget is spent | carried forward, marked stale | `Daily limit reached for these numbers.` |
 
-A throttled call, an upstream error, the deadline or an SQL failure is
+A throttled call whose wait does not fit, an upstream error, the deadline or an SQL failure is
 transient: the last valid result is carried forward and marked stale.
 
 These notices are the reader host's own chrome, not the author's HTML: the
@@ -2444,7 +2708,30 @@ source again) is a cache miss. A routine token refresh is not: it keeps the
 same connection, and with it the cached results. A permission
 changed in the upstream system (the reader loses access to a Linear team) is
 seen only on the next fetch, which happens at the latest when the cached
-result expires: at most two refresh intervals.
+result expires: at most two refresh intervals. For a certified entry with
+MCP inputs the bound is `viewer_result_retention_s` instead (72 hours by
+default): while refreshes keep failing for one of the transient reasons
+above, a reader can see their last retained numbers for up to that long after
+they were computed, never longer.
+
+Within one refresh for one signed-in reader, Agnes reads that reader's
+authorization rows (user row, group memberships, the Admin, Super Admin and
+Everyone groups, resource and tool grants, Purchased Access classification,
+the source and tool rows) once and reuses them for every page, for at most
+ten minutes (`src/refresh_auth_cache.py`). The reader's sign-in, rate limit,
+fetch budget and audit record are still read or written on every page, and
+the check at the end of the run reads everything fresh, so a grant removed or
+a tool disabled while the run pages through an input is refused there instead
+of between two pages. Agent principals, view-as and anything other than a
+person's own refresh never reuse these rows.
+
+The same refresh also reuses the connected system's tool list and output
+schemas: a new connection asks for them only when no earlier connection in
+the refresh did for the same source configuration, caller and credential, so
+a schema can be at most that refresh (ten minutes) old. A tool missing from
+the list is never remembered as having no schema, every structured result is
+still checked against its schema, and a pooled connection never keeps a
+schema it did not list itself.
 
 **What Agnes does not promise.**
 
@@ -2729,7 +3016,7 @@ with a `-word` exclusion keeps requiring every word). Ranking stays weighted rel
 one word in a title can outrank several words in the body. Snippets are taken only from
 the head version's indexed text.
 
-**Semantic search (same switch).** With `search.embeddings.url` and `.model` set, or with both empty (the model built into the image, chosen by `search.embeddings.builtin_model`: 1024 dimensions for `bge-m3`, 384 for `bge-small`, fingerprint address `builtin`),
+**Semantic search (same switch).** With `search.embeddings.url` and `.model` set, or with both empty (the model built into the image, chosen by `search.embeddings.builtin_model`: 1024 dimensions for `bge-m3`, 384 for `bge-small`; the endpoint address is not part of the fingerprint),
 the `artifacts-index` job also splits
 the head version into search windows and stores their embeddings in
 `artifact_search_sections` (one row per window, primary key `artifact_id, page_id,
@@ -2805,8 +3092,9 @@ stored rows is skipped. Every write also records what the index was built from: 
 row's `index_stamp` is `<index format>:<md5 of the live Pages' id, head version and
 title>`, and each Page row's `page_version` is the Page head it was read from. The sweep
 backfills an artifact whose home row (`page_id = ''`, ordinal 0) is missing, belongs to
-an older head, to another model (`model_fingerprint` = model, dimensions, the normalized
-endpoint address and the optional `search.embeddings.model_revision`), or carries a stamp
+an older head, to another model (`model_fingerprint` = model, dimensions and the optional
+`search.embeddings.model_revision`; the endpoint address is left out, so moving between an endpoint and the built-in
+model of the same name keeps the vectors), or carries a stamp
 that differs from the one Postgres computes for its live Pages now (empty while
 `artifact_knowledge_spaces` is off), and stops at the first model failure. Raising the
 index format (`INDEX_FORMAT` in `src/repositories/artifact_search_sections_pg.py`, now
@@ -5416,7 +5704,13 @@ link**; the created thread and reply carry `url`. A link grants no access.
   token, no read, no visit, no cursors). Every view frame also carries the
   presenter, which starts only when the viewer asks, and the frame bridge
   (`/_static/view-bridge.js`, see *The viewer's frame bridge* under *Security
-  model*). A view frame never follows the artifact. A `view` code
+  model*). A view frame never follows the artifact. The viewer adds `scheme=light` or `scheme=dark`,
+  the app's theme for that person (the early frame in `_artifact_open_frame.html` adds it from the page's
+  resolved `data-theme`, and the artifact page's compare dialog adds it too). Every version and Page embed with a known `scheme`, not only an inert preview,
+  loads `/_static/preview-scheme.js` first, which pins the document's `prefers-color-scheme` to it, so the
+  canvas follows the app's theme rather than the operating system's. The scheme is not part of a frame's
+  key: a theme change applies the next time the artifact opens, so switching it never mints another code or
+  records another read. A `view` code
   can also be minted for one Page (`page_id`) and opened at
   `/p/{s}/pages/{id}/v/{n}/embed?c=<code>&view=1`: the same helper (whose
   passage selections then name the Page), presenter, bridge and channel, the
@@ -7323,8 +7617,7 @@ a bare id. The title is the author's: the untrusted-content notices cover it.
 The chat does not rely on the model doing that. `app/chat/artifact_sources.py`
 derives, from the turn's own SUCCESSFUL artifact tool calls, which artifacts
 an answer was built from — CONTENT reads only: MCP `artifact_read` /
-`artifact_query` under the Agnes server (`mcp__agnes__…`, the native
-runner) or the kai engine's host server (`mcp__host__…`) (a metadata read,
+`artifact_query` under the Agnes server (`mcp__agnes__…`) (a metadata read,
 `artifact_get` / `artifact_data`, CLI `show` / `data`, is not a source),
 never a bare or foreign-server name (a workspace MCP server can register a
 tool called `artifact_read`), or the docker runtime's `agnes artifact …` in
@@ -7556,8 +7849,7 @@ stream (`app/api/agent_sse.py`) forwards a fixed field set, so an `agnes
 chat` client gets the plain reason and the truncated `command` only. The
 seam understands three tool namings: `mcp__agnes__<tool>` (the native runner's stdio
 server), `mcp__agnes-foundation__<tool>` (the native runner's `agnes-foundation`
-HTTP server, [ADR 0012](adr/0012-native-sandbox-foundation-mcp.md)) and
-`mcp__host__<tool>` (the kai engine). The stdio `agnes mcp` server
+HTTP server, [ADR 0012](adr/0012-native-sandbox-foundation-mcp.md)). The stdio `agnes mcp` server
 (`cli/mcp/server.py`) does not register `artifact_comment`,
 `artifact_comment_reply` or `artifact_update`, so on the native runner they
 arrive through `agnes-foundation` and get the previewed card there; an agent
@@ -7795,24 +8087,13 @@ say-so. The reader's own identity, grants and budget apply throughout; a
 Because the pin is a prompt, an Editor's edit to the agent reaches a running
 session at its next turn: the manager fingerprints the pin's instructions at
 spawn, compares at every turn, and replaces the runner with one materialized
-on the current text (same artifact, same version, same pin id) — on the
-native providers. The `kai-agent` engine keeps its own SDK process and reads
-the workspace tarball only when it starts a fresh one; nothing Agnes can call
-forces that, so there a pin whose current instructions differ from the
-fingerprint stored in the binding refuses the next turn instead
-(`companion_persona_changed`: "the instructions for this artifact's chat
-changed — start a new conversation"), and the new conversation spawns on the
-current instructions. The stored fingerprint, not the runner's in-memory
-one, is what kai compares, so a gateway restart (after which nothing knows
-what persona the engine's process runs on) is not mistaken for an edit. Refusing beats pretending: a "refreshed" handle over the
-same engine process would still carry the old prompt.
+on the current text (same artifact, same version, same pin id).
 
 **What a pin never brings.** Nothing of the pin owner's: no memory notebook
 (a companion materializes no notebook at all — not the pinned agent's and not
 the reader's default agent's, and `POST /api/v1/sessions/{id}/memories`
 answers `403 companion_memory_writes_disabled`), no credentials, no
-execution profile or `git` claim (the kai `sandbox_profile` claim is minted
-for the reader's default agent), no standing unattended approvals (every
+execution profile or `git` claim, no standing unattended approvals (every
 write shows a card; companions exist on the web surface only), no budget or
 model, and no delegation (`@delegate` answers `denied: companion_session`).
 This is mitigation, not isolation: a hostile pin can still try to talk the
@@ -7828,9 +8109,7 @@ stored reference, the switch and `chat_enabled` are still on, the pinned
 version is still a published one, the pin is unchanged and the agent is not
 deleted. A failure refuses — the reader sees a `companion_access` error frame
 and an audit row `chat.companion_denied` (reason and stage, never content) is
-written — and never falls back to a plain chat, on either provider (the kai
-workspace route answers `409`, which the engine treats as fatal, rather than
-`204`, and a companion whose overlay cannot be rendered for any reason is
+written — and never falls back to a plain chat, (a companion whose overlay cannot be rendered for any reason is
 refused rather than shipped with the default agent's persona; the web socket
 closes with `4409 companion_access_revoked`, which the client does not retry).
 Forwarded continuations (an approval or answer relayed from another gateway)
@@ -8189,7 +8468,7 @@ companion has.
 Every seam that re-validates a companion re-validates a bound conversation,
 through one predicate (`is_artifact_bound`): session creation, every turn
 (both ingress paths), delivery, spawn, resume, reconnect, the crash respawn,
-an affirmative approval or answer, and the kai-agent workspace fetch. The
+and an affirmative approval or answer. The
 validator runs the companion's order without the version check — readable
 (404) → instance switch and `chat_enabled` (409) → pin unchanged → pinned
 agent alive. When chat is turned off or the pin changes, the conversation
@@ -10475,11 +10754,13 @@ only.
 
 All limits live under `artifacts.limits.*` (and
 `artifacts.design_systems.*`) in `instance.yaml` (the `artifacts:`
-section). Eleven of them are also editable in `/admin/server-config` (or
-`agnes admin config apply`) and are read on every call, so a save applies
-without a restart: `form_response_max_bytes` (1024 to 204800),
+section). These live-data limits are among those also editable in
+`/admin/server-config` (or `agnes admin config apply`) and are read on every
+call, so a save applies without a restart: `form_response_max_bytes` (1024 to 204800),
 `max_rows_per_query` (1 to 50000, the code ceiling on a query's own
-`max_rows`), `max_result_bytes` (65536 to 33554432),
+`max_rows`), `max_parameters_per_query` (1 to 100, the code ceiling;
+checked when an author publishes queries, never against artifacts already
+published), `max_result_bytes` (65536 to 33554432),
 `viewer_results_per_query` (1 to 50),
 `viewer_query_concurrency_per_reader` (1 to 16),
 `viewer_query_concurrency_total` (1 to 64; see

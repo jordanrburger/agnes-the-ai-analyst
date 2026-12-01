@@ -1,7 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { useMemo } from 'react'
-import { DetailPage, StateView } from '../../../../patterns'
+import { DetailPage, LoadFailed, StateView } from '../../../../patterns'
 import { useRequestActions } from '../../../../features/decisions/request-actions'
 import {
   QuestionSection,
@@ -97,7 +97,7 @@ function DecisionRequestRoute() {
         },
       ]}
       loading="Loading decision request"
-      failed={<StateView state="failed" message="Failed to load this request." />}
+      failed={<LoadFailed what="this request" query={query} />}
       notFound={
         <StateView state="not_found" message="This request does not exist or you cannot see it." />
       }

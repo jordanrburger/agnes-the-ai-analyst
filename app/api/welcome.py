@@ -171,7 +171,7 @@ async def admin_put_template(
         # placeholders or runtime errors are caught at save time.
         template.render(**_VALIDATION_STUB_CONTEXT)
     except TemplateError as e:
-        raise HTTPException(status_code=400, detail=f"Template invalid: {e}")
+        raise HTTPException(status_code=400, detail=f"Template invalid: {e}") from e
 
     # Pass 2 — render with user=None to catch templates that reference user.*
     # fields without an {% if user %} guard.  /setup is publicly accessible to
@@ -188,7 +188,7 @@ async def admin_put_template(
                 "Wrap user-dependent expressions in {{% if user %}}...{{% endif %}} — "
                 "/setup is publicly accessible to non-logged-in users."
             ),
-        )
+        ) from e
 
     welcome_template_repo().set(payload.content, updated_by=user["email"])
     return {"status": "ok"}
@@ -235,5 +235,5 @@ async def admin_preview_template(
         ctx = build_context(user=user, server_url=str(request.base_url).rstrip("/"))
         rendered = template.render(**ctx)
     except TemplateError as e:
-        raise HTTPException(status_code=400, detail=f"Template invalid: {e}")
+        raise HTTPException(status_code=400, detail=f"Template invalid: {e}") from e
     return BannerResponse(content=rendered)

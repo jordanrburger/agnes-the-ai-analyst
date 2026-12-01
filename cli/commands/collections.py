@@ -81,7 +81,7 @@ def create_collection(
         if as_json:
             render_typed_error(exc, as_json=True)
         typer.echo(str(exc), err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from exc
 
     if as_json:
         typer.echo(json_lib.dumps(body, indent=2, default=str))
@@ -139,7 +139,7 @@ def edit_collection(
         body = api_patch_json(f"/api/collections/{collection_id}", payload)
     except V2ClientError as exc:
         typer.echo(str(exc), err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from exc
 
     if as_json:
         typer.echo(json_lib.dumps(body, indent=2, default=str))
@@ -164,7 +164,7 @@ def list_collections(
         body = api_get_json("/api/collections")
     except V2ClientError as exc:
         typer.echo(str(exc), err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from exc
 
     if as_json:
         typer.echo(json_lib.dumps(body, indent=2, default=str))
@@ -194,6 +194,11 @@ def search_collections(
         "--path-prefix",
         help="Restrict to files under this folder path (e.g. '00_Customers/Acme/')",
     ),
+    formats: list[str] | None = typer.Option(
+        None,
+        "--format",
+        help="Only files of this format (extension without the dot, e.g. pdf); repeat for several",
+    ),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
     """Hybrid search across your accessible collections (RBAC-filtered).
@@ -211,11 +216,14 @@ def search_collections(
     prefix_clean = (path_prefix or "").strip()
     if prefix_clean:
         params["path_prefix"] = prefix_clean
+    format_clean = [f.strip() for f in (formats or []) if f and f.strip()]
+    if format_clean:
+        params["format"] = format_clean
     try:
         body = api_get_json("/api/collections/search", **params)
     except V2ClientError as exc:
         typer.echo(str(exc), err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from exc
 
     from src.mcp_tooling import fence_knowledge_text, mark_knowledge_json
 
@@ -236,11 +244,17 @@ def search_collections(
             typer.echo("   or `agnes collections show <id> --q <term>` to see the real paths.)")
         else:
             typer.echo("No matches.")
+        if format_clean and body.get("searched_collections"):
+            listed = ", ".join(f.lstrip(".").upper() for f in format_clean)
+            typer.echo(f"  (searched only {listed} files. Drop --format to search every format.)")
         return
     lines = []
     for r in results:
         loc = r.get("filename") or r.get("file_id")
-        lines.append(f"[{r.get('score')}] {loc} #{r.get('ordinal')}: {(r.get('text') or '')[:120]}")
+        page = f" p.{r['page']}" if r.get("page") else ""
+        changed = " · ".join(str(v) for v in (str(r.get("modified_at") or "")[:10], r.get("modified_by")) if v)
+        changed = f" ({changed})" if changed else ""
+        lines.append(f"[{r.get('score')}] {loc} #{r.get('ordinal')}{page}{changed}: {(r.get('text') or '')[:120]}")
     typer.echo(fence_knowledge_text("\n".join(lines)))
 
 
@@ -269,7 +283,7 @@ def show_collection(
         detail = api_get_json(f"/api/collections/{collection_id}")
     except V2ClientError as exc:
         typer.echo(str(exc), err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from exc
 
     # A blank `--q` means "no filter", never "match nothing" — omit it
     # entirely rather than sending `q=""` to the server.
@@ -281,7 +295,7 @@ def show_collection(
         files_page = api_get_json(f"/api/collections/{collection_id}/files", **params)
     except V2ClientError as exc:
         typer.echo(str(exc), err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from exc
 
     files = files_page.get("files", [])
     total = files_page.get("total", len(files))
@@ -456,7 +470,7 @@ def cat_file(
             return api_get_json(path, **params)
         except V2ClientError as exc:
             typer.echo(str(exc), err=True)
-            raise typer.Exit(1)
+            raise typer.Exit(1) from exc
 
     if as_json:
         typer.echo(json_lib.dumps(mark_knowledge_json(_page(offset, limit)), indent=2, default=str))
@@ -582,7 +596,7 @@ def reingest_file(
         out = api_post_json(f"/api/collections/{collection_id}/files/{file_id}/reingest", {})
     except V2ClientError as exc:
         typer.echo(str(exc), err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from exc
     typer.echo(f"reingest queued: {out.get('file_id', file_id)} status={out.get('processing_status', '?')}")
 
 
@@ -705,7 +719,7 @@ def remove_collection(
         api_delete(f"/api/collections/{collection_id}")
     except V2ClientError as exc:
         typer.echo(str(exc), err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from exc
     typer.echo(f"Deleted: {collection_id} (its documents are being purged in the background)")
 
 
@@ -729,5 +743,5 @@ def remove_file(
         api_delete(f"/api/collections/{collection_id}/files/{file_id}")
     except V2ClientError as exc:
         typer.echo(str(exc), err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from exc
     typer.echo(f"Deleted file: {file_id}")

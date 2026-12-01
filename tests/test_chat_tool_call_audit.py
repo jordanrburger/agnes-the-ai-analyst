@@ -4,8 +4,8 @@ The manager used to write the row the moment the ``tool_call`` frame
 arrived — before the tool had run — so every row's ``duration_ms`` was NULL
 and the observability KPIs could say nothing about how long chat tools take.
 The engine emits a ``tool_result`` frame for every call, paired on
-``tool_use_id`` (``app/chat/runner.py`` and ``app/chat/kai_engine_provider.py``
-both stamp it), so the row is now written when the RESULT arrives, timed from
+``tool_use_id`` (``app/chat/runner.py`` stamps it), so the row is now
+written when the RESULT arrives, timed from
 the call frame's arrival at the manager, with ``result`` taken from the
 result frame's own ``is_error`` verdict. A call whose result never comes
 (the turn was aborted, the sandbox died) is still recorded — at turn end,
@@ -322,15 +322,14 @@ def test_a_producer_stamp_on_only_one_side_is_ignored(manager, audit_rows):
     asyncio.run(_run())
 
 
-def test_both_frame_producers_stamp_emitted_at():
-    """The two frame producers must keep stamping the pairing clock, or the
+def test_the_frame_producer_stamps_emitted_at():
+    """The frame producer must keep stamping the pairing clock, or the
     manager silently degrades to arrival times."""
     import inspect
 
-    from app.chat import kai_engine_provider, runner
+    from app.chat import runner
 
     stamp = '"emitted_at": time.monotonic()'
-    assert inspect.getsource(kai_engine_provider.KaiEngineHandle._translate).count(stamp) == 2
     assert inspect.getsource(runner._consume_turn).count(stamp) == 2
 
 

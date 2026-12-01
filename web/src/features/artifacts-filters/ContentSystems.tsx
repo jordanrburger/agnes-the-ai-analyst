@@ -3,7 +3,7 @@ import { Badge, Button, Modal, Tooltip } from '@keboola/design'
 import { Info, Maximize2, X } from '@keboola/design/icons'
 import { useQuery } from '@tanstack/react-query'
 import type { MouseEvent, ReactNode } from 'react'
-import { FitGuide, IndexBody, matchesAllTerms, SidePanel, StateView } from '../../patterns'
+import { FitGuide, LoadFailed, matchesAllTerms, SidePanel, StateView } from '../../patterns'
 import { AgentPrompt } from './AgentPrompt'
 import { KEYS, type FiltersApi } from './api'
 import { T } from './styles'
@@ -117,77 +117,6 @@ export function ContentSystemCard({
               .join(' · ')}
       </span>
     </div>
-  )
-}
-
-export function ContentSystemsList({
-  rows,
-  state,
-  searching,
-  selectedKey,
-  onSelect,
-  onAdd,
-  onClearSearch,
-}: {
-  rows: ContentSystemRow[]
-  state: 'loading' | 'failed' | 'ready'
-  searching: boolean
-  selectedKey: string | undefined
-  onSelect: (row: ContentSystemRow) => void
-  onAdd: () => void
-  onClearSearch: () => void
-}) {
-  if (state === 'loading') return <StateView state="loading" message="Loading content systems…" />
-  if (state === 'failed')
-    return <StateView state="failed" message="The content systems could not be loaded." />
-  if (rows.length === 0)
-    return searching ? (
-      <StateView
-        state="nothing_found"
-        message="No content system matches this search."
-        action={
-          <Button type="button" variant="secondary" size="small" onClick={onClearSearch}>
-            Clear search
-          </Button>
-        }
-      />
-    ) : (
-      <StateView
-        state="empty"
-        message="No content systems are available yet."
-        action={
-          <Button type="button" variant="primary" size="small" onClick={onAdd}>
-            Add content system
-          </Button>
-        }
-      />
-    )
-  return (
-    <IndexBody<ContentSystemRow>
-      view="cards"
-      columns={[]}
-      rows={rows}
-      rowKey={contentSystemKey}
-      state="ready"
-      messages={{ loading: 'Loading content systems…', empty: null }}
-      selectedKey={selectedKey ?? null}
-      onRowActivate={onSelect}
-      card={(row) => (
-        <ContentSystemCard
-          row={row}
-          selected={selectedKey === contentSystemKey(row)}
-          onSelect={() => onSelect(row)}
-        />
-      )}
-      groups={[
-        {
-          key: 'structure',
-          label: 'Document types',
-          rows: rows.filter((r) => !isStyle(r)),
-        },
-        { key: 'style', label: 'Writing styles', rows: rows.filter(isStyle) },
-      ].filter((group) => group.rows.length > 0)}
-    />
   )
 }
 
@@ -328,11 +257,7 @@ export function ContentSystemDetails({
           }
         />
       )}
-      {detail.isError && (
-        <p className="tw:text-sm" style={{ color: T.textMuted, margin: 0 }}>
-          Some details could not be loaded. The full guide has all of them.
-        </p>
-      )}
+      {detail.isError && <LoadFailed what="this content system" query={detail} />}
       {!style && (row.sections?.length ?? 0) > 0 && (
         <section className="tw:flex tw:flex-col tw:gap-2" aria-label="Outline">
           <h3 className="tw:text-sm tw:font-semibold" style={{ color: T.text, margin: 0 }}>

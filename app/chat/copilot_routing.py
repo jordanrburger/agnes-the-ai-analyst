@@ -15,14 +15,10 @@ from fastapi import HTTPException
 
 from app.chat.copilot_policy import (
     ANTHROPIC_WIRE,
-    FAST_CONVERSATION_MODEL_POLICY,
-    FAST_CONVERSATION_PROTOCOL_VERSION,
-    FAST_CONVERSATION_SCOPE,
     OPENAI_RESPONSES_WIRE,
     ROUTING_REASONS,
     CopilotModelPolicy,
     current_routing_policy,
-    fast_conversation_allowed,
 )
 from app.chat.turn_context import read_turn, started_no_later_than
 from app.chat.types import COPILOT_ROUTING_PROTOCOL_VERSION
@@ -270,27 +266,17 @@ def prepare_attempt(
     agent: dict | None,
     *,
     expected: RoutedAttempt | None = None,
-    timing: Callable[[str], None] | None = None,
     wire: str = ANTHROPIC_WIRE,
 ) -> RoutedAttempt:
     from app.chat import copilot_background_runs, durable_turns
     from app.chat.session_status import read_executing_turn
     from src.repositories.copilot_background_runs_pg import BackgroundRunRefused
 
-    fast = row.get("scope") == FAST_CONVERSATION_SCOPE
-
-    def mark(stage: str) -> None:
-        if fast and timing is not None:
-            timing(stage)
-
-    mark("routing_policy_begin")
     background = None
-    policy = current_routing_policy() if not fast else None
-    protocol = FAST_CONVERSATION_PROTOCOL_VERSION if fast else COPILOT_ROUTING_PROTOCOL_VERSION
-    if row.get("scope") != (FAST_CONVERSATION_SCOPE if fast else "main") or not use_pg() or not durable_turns.enabled():
+    policy = current_routing_policy()
+    protocol = COPILOT_ROUTING_PROTOCOL_VERSION
+    if row.get("scope") != "main" or not use_pg() or not durable_turns.enabled():
         raise HTTPException(status_code=403, detail={"code": "copilot_routing_capability_required"})
-    if fast and (tier or reason):
-        raise HTTPException(status_code=400, detail={"code": "copilot_fast_tier_forbidden"})
     session_id = row.get("session_id")
     if not isinstance(session_id, str) or not session_id:
         raise HTTPException(status_code=403, detail={"code": "copilot_routing_capability_required"})
@@ -300,48 +286,28 @@ def prepare_attempt(
         and getattr(session.surface, "value", session.surface) == "api"
     ):
         background = copilot_background_runs.worker_binding(session_id)
-    if not fast and background is None and (policy is None or (agent and agent.get("model"))):
+    if background is None and (policy is None or (agent and agent.get("model"))):
         raise HTTPException(status_code=403, detail={"code": "copilot_routing_unavailable"})
     if background is not None and (tier or reason):
         raise HTTPException(status_code=400, detail={"code": "background_fixed_policy"})
-    if (
-        not fast
-        and background is None
-        and (policy is None or tier not in policy.tiers or reason not in ROUTING_REASONS)
-    ):
+    if background is None and (policy is None or tier not in policy.tiers or reason not in ROUTING_REASONS):
         raise HTTPException(status_code=400, detail={"code": "copilot_routing_hint_invalid"})
-    if (policy.wire if policy is not None and not fast and background is None else ANTHROPIC_WIRE) != wire:
+    if (policy.wire if policy is not None and background is None else ANTHROPIC_WIRE) != wire:
         raise HTTPException(status_code=403, detail={"code": "copilot_routing_unavailable"})
     owner = chat_turns_repo().get_owner(session_id)
 
-    def ready(current: Any, current_owner: Any) -> bool:
-        if not fast:
-            return current_ready(current, current_owner)
-        return bool(
-            current is not None
-            and current.relay_protocol_version == FAST_CONVERSATION_PROTOCOL_VERSION
-            and current.sandbox_id
-            and current.runner_pid is not None
-            and current_owner
-            and current_owner.get("lease_live") is True
-            and current_owner.get("quiesce_generation") is None
-            and fast_conversation_allowed(current, agent)
-        )
-
-    if not ready(session, owner):
+    if not current_ready(session, owner):
         raise HTTPException(status_code=403, detail={"code": "copilot_routing_capability_required"})
     assert owner is not None
-    mark("routing_ready")
     idle_timeout_ms = int(2 * BODY_DISPATCH_SECONDS * 1000)
     root_claim = None
     try:
-        if fast and copilot_background_runs.enabled():
-            root_claim = copilot_background_runs.hold_parent_root(session_id, idle_timeout_ms)
-        elif background is not None:
+        if background is not None:
             root_claim = copilot_background_runs.hold_worker_root(background, idle_timeout_ms)
+        elif copilot_background_runs.enabled():
+            root_claim = copilot_background_runs.hold_parent_root(session_id, idle_timeout_ms)
     except BackgroundRunRefused as exc:
         raise background_refusal(session_id, exc) from exc
-    mark("root_claim_complete")
     try:
         claim = chat_session_repo().hold_runner_owner(
             session_id,
@@ -358,7 +324,6 @@ def prepare_attempt(
             root_claim.release()
         raise HTTPException(status_code=403, detail={"code": "copilot_routing_owner_changed"})
     runner_claim = claim
-    mark("runner_claim_complete")
     claim = RoutingClaims(*(held for held in (root_claim, runner_claim) if held is not None))
     try:
         guarded_owner = chat_turns_repo().get_owner(session_id)
@@ -371,13 +336,12 @@ def prepare_attempt(
         current = chat_session_repo().get_session(session_id)
         turn = read_turn(session_id)
         executing = read_executing_turn(session_id)
-        mark("turn_authority_read")
         if (
             current is None
             or (current.sandbox_id, current.runner_pid, current.relay_protocol_version)
             != (session.sandbox_id, session.runner_pid, protocol)
             or current.archived
-            or not ready(current, owner)
+            or not current_ready(current, owner)
             or turn is None
             or turn.is_open() is not True
             or not started_no_later_than(turn, datetime.now(UTC))
@@ -397,7 +361,7 @@ def prepare_attempt(
         }
         binding = agent_job_protocol_repo().get_binding_for_turn(session_id, turn.turn_id)
         if binding is not None:
-            if fast or agent is None:
+            if agent is None:
                 raise HTTPException(status_code=403, detail={"code": "copilot_routing_turn_inactive"})
             job_claim = agent_job_protocol_repo().hold_routing_turn(
                 session_id,
@@ -425,14 +389,11 @@ def prepare_attempt(
                 raise HTTPException(status_code=403, detail={"code": "copilot_routing_turn_inactive"})
         if not runner_claim.lock_ref(session_id, (current.sandbox_id, current.runner_pid, protocol)):
             raise HTTPException(status_code=403, detail={"code": "copilot_routing_owner_changed"})
-        mark("runner_refs_locked")
         locked_session = chat_session_repo().get_session(session_id)
         if locked_session is None or locked_session.agent_id != current.agent_id:
             raise HTTPException(status_code=403, detail={"code": "copilot_routing_agent_changed"})
         if background is not None:
             selected = copilot_background_runs.worker_model_policy(background["limits"])
-        elif fast:
-            selected = FAST_CONVERSATION_MODEL_POLICY
         else:
             assert policy is not None
             selected = policy.tiers[tier]
@@ -440,7 +401,7 @@ def prepare_attempt(
             if expected.authority != authority or expected.policy != selected or expected.turn_id != turn.turn_id:
                 raise HTTPException(status_code=403, detail={"code": "copilot_routing_authority_changed"})
             return RoutedAttempt(expected.call_id, turn.turn_id, selected, claim, authority)
-        if not fast and background is None:
+        if background is None:
             assert policy is not None
             cursor = None
             newer_tier = tier
@@ -469,8 +430,6 @@ def prepare_attempt(
             if changes + (newer_tier != "light") > policy.max_changes:
                 raise HTTPException(status_code=403, detail={"code": "copilot_routing_change_limit"})
         body = json.loads(raw_body)
-        if fast:
-            select_fast_body(raw_body)
         thinking = body.get("thinking") if isinstance(body, dict) else None
         if wire == ANTHROPIC_WIRE and (not isinstance(thinking, dict) or thinking.get("type") != "adaptive"):
             raise HTTPException(status_code=400, detail={"code": "copilot_routing_body_invalid"})
@@ -478,7 +437,6 @@ def prepare_attempt(
             raise HTTPException(status_code=400, detail={"code": "copilot_routing_body_invalid"})
         system_key, history_key = ("instructions", "input") if wire == OPENAI_RESPONSES_WIRE else ("system", "messages")
         call_id = str(uuid4())
-        mark("selection_audit_begin")
         committed = log_safe(
             user_id=turn.user_id,
             action="copilot.model_selected",
@@ -491,11 +449,11 @@ def prepare_attempt(
                 "call_id": call_id,
                 "session_id": session_id,
                 "turn_id": turn.turn_id,
-                "tier": "heavy" if background is not None else "light" if fast else tier,
-                "reason": "analysis" if background is not None else "routine" if fast else reason,
+                "tier": "heavy" if background is not None else tier,
+                "reason": "analysis" if background is not None else reason,
                 "model": selected.model,
                 "reasoning_effort": selected.reasoning_effort,
-                "policy_source": "fixed" if fast or background is not None else "auto",
+                "policy_source": "fixed" if background is not None else "auto",
                 "request_body_bytes": len(raw_body),
                 "request_system_json_bytes": len(json.dumps(body.get(system_key), separators=(",", ":")).encode()),
                 "request_tools_json_bytes": len(json.dumps(body.get("tools"), separators=(",", ":")).encode()),
@@ -506,8 +464,7 @@ def prepare_attempt(
         )
         if not committed:
             raise HTTPException(status_code=503, detail={"code": "copilot_routing_audit_unavailable"})
-        record_model_intent(call_id, session_id, turn.turn_id, "fixed" if fast or background is not None else "auto")
-        mark("selection_audit_complete")
+        record_model_intent(call_id, session_id, turn.turn_id, "fixed" if background is not None else "auto")
         return RoutedAttempt(call_id, turn.turn_id, selected, claim, authority)
     except BaseException:
         claim.release()
@@ -519,67 +476,4 @@ def select_body(raw_body: bytes, policy: CopilotModelPolicy) -> bytes:
     body["model"] = policy.model
     output = body.get("output_config")
     body["output_config"] = {**(output if isinstance(output, dict) else {}), "effort": policy.reasoning_effort}
-    return json.dumps(body).encode()
-
-
-def select_fast_body(raw_body: bytes) -> bytes:
-    def refuse() -> None:
-        raise HTTPException(status_code=400, detail={"code": "copilot_fast_body_invalid"})
-
-    try:
-        body = json.loads(raw_body)
-    except (ValueError, TypeError):
-        refuse()
-    if (
-        not isinstance(body, dict)
-        or body.keys()
-        - {
-            "model",
-            "max_tokens",
-            "messages",
-            "system",
-            "stream",
-            "thinking",
-            "output_config",
-            "tools",
-            "tool_choice",
-            "metadata",
-            "temperature",
-        }
-        or body.get("model") != FAST_CONVERSATION_MODEL_POLICY.model
-    ):
-        refuse()
-    thinking = body.get("thinking")
-    if (
-        not isinstance(thinking, dict)
-        or thinking.get("type") != "adaptive"
-        or thinking.keys() - {"type", "display", "block_binding"}
-        or ("display" in thinking and thinking["display"] != "summarized")
-        or ("block_binding" in thinking and thinking["block_binding"] != {"prefix_mismatch_behavior": "drop_block"})
-        or body.get("output_config") != {"effort": FAST_CONVERSATION_MODEL_POLICY.reasoning_effort}
-        or not isinstance(body.get("messages"), list)
-    ):
-        refuse()
-    pending = []
-    for message in body["messages"]:
-        if not isinstance(message, dict) or message.keys() - {"role", "content"}:
-            refuse()
-        pending.append((message.get("content"), 0))
-    while pending:
-        content, depth = pending.pop()
-        if depth > 32:
-            refuse()
-        if isinstance(content, str):
-            continue
-        if not isinstance(content, list):
-            refuse()
-        for block in content:
-            if not isinstance(block, dict):
-                refuse()
-            kind = block.get("type")
-            if not isinstance(kind, str) or not kind or kind in {"thinking", "redacted_thinking"}:
-                refuse()
-            if kind == "tool_result" and "content" in block:
-                pending.append((block["content"], depth + 1))
-    body["thinking"] = {"type": "disabled"}
     return json.dumps(body).encode()

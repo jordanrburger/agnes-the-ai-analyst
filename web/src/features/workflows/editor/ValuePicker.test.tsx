@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { useFormSections } from '../../../patterns/FormPage'
 import type { ContractView, EditOp, EditorCatalogue } from '../types'
 import { StepPanel } from './StepPanel'
-import { insertReference, valueGroups, type EditScope } from './ValuePicker'
+import { insertReference, usesFromGroups, valueGroups, type EditScope } from './ValuePicker'
 
 const SCOPE: EditScope = {
   bindings: [{ name: 'writer', kind: 'agent' }],
@@ -122,5 +122,30 @@ describe('Insert a value', () => {
       field: 'task',
       value: 'Send $draft.output.text it',
     })
+  })
+})
+
+describe('usesFromGroups', () => {
+  it('names the values a text uses, the most specific item first and each once', () => {
+    const groups = [
+      {
+        label: 'From an earlier step',
+        items: [
+          { label: 'Status, all of it', reference: '$status.output' },
+          { label: 'Status: headline', reference: '$status.output.headline' },
+        ],
+      },
+      {
+        label: 'A binding',
+        items: [{ label: 'Recipient (email)', reference: '$bindings.recipient' }],
+      },
+    ]
+    expect(
+      usesFromGroups(
+        'Hi $bindings.recipient: $status.output.headline, $status.output.headline',
+        groups,
+      ),
+    ).toEqual(['Recipient (email)', 'Status: headline'])
+    expect(usesFromGroups('No values here', groups)).toEqual([])
   })
 })

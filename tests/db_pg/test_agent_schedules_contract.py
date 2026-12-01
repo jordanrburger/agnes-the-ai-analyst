@@ -459,3 +459,20 @@ def test_timezone_update_is_refused_on_duckdb_and_null_is_a_noop(repo):
     else:
         repo.update("s1", timezone="Europe/Prague")
         assert repo.get("s1")["timezone"] == "Europe/Prague"
+
+
+def test_a_home_chat_is_kept_on_postgres_and_refused_typed_on_duckdb(repo):
+    from src.repository_errors import RequiresPostgresBackend
+
+    repo.create(id="s1", agent_id="a1", name="morning", schedule="daily 07:00", prompt="p")
+    if repo.__class__.__name__ == "AgentSchedulesRepository":
+        with pytest.raises(RequiresPostgresBackend):
+            repo.set_home_session("s1", "chat_1")
+        assert repo.clear_home_sessions(["chat_1"]) == 0
+        return
+    revision = repo.get("s1")["config_revision"]
+    repo.set_home_session("s1", "chat_1")
+    assert repo.get("s1")["home_session_id"] == "chat_1"
+    assert repo.get("s1")["config_revision"] == revision
+    assert repo.clear_home_sessions(["chat_1", "chat_2"]) == 1
+    assert repo.get("s1")["home_session_id"] is None

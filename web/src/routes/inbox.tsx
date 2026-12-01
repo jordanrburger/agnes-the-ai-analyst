@@ -3,9 +3,11 @@ import { useCallback } from 'react'
 import { InboxPage } from '../features/notifications/InboxPage'
 import { validateInboxSearch, type InboxSearch } from '../features/notifications/inboxSearch'
 import { handoff } from './__root'
+import { clearWhenChanged } from '../patterns/listState'
 
 export const Route = createFileRoute('/inbox')({
   validateSearch: validateInboxSearch,
+  search: { middlewares: [clearWhenChanged('item', ['people_q'])] },
   component: InboxRoute,
 })
 

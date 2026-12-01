@@ -119,20 +119,12 @@ class RestartState(BaseModel):
     pending: list[PendingRestart]
 
 
-class ChatModel(BaseModel):
-    model: str
-    name: str
-    current: bool
-    seen_at: str
-
-
 class ServerConfigOverviewResponse(BaseModel):
     attention: list[AttentionItem]
     signin_methods: list[str] = []
     areas: dict[str, AreaStatus]
     setup: list[SetupStep]
     restart: RestartState
-    chat_model: ChatModel | None = None
     ai_providers: list[AiProviderRow] | None = None
     ai_chat: ChatModels | None = None
     ai_chat_main: ChatMain | None = None
@@ -253,13 +245,49 @@ def _acked_restart(section: str, saved_at: datetime) -> bool:
     except Exception:  # noqa: BLE001 - best effort
         return False
     covered: set[str] = set()
+    app_busy = _app_restart_busy(requests)
     for req in requests:
         requested_at = _aware(req.get("requested_at"))
         if requested_at is None or requested_at <= saved_at or req.get("lane"):
             continue
-        if any(isinstance(a, dict) and a.get("outcome") == "restarting" for a in req.get("acks") or []):
-            covered.add(str(req.get("target")))
+        target = str(req.get("target"))
+        if (target == "scheduler" or not app_busy) and _restart_settled(
+            target, [a for a in req.get("acks") or [] if isinstance(a, dict)]
+        ):
+            covered.add(target)
     return all(t in covered for t in targets)
+
+
+_ROLLING_QUIET = timedelta(seconds=60)
+
+
+def _app_restart_busy(requests: list[dict[str, Any]]) -> bool:
+    from src.process_restart import TARGET_SCHEDULER, TURN_TIMEOUT_SECONDS, turn_held_by_other
+
+    now = datetime.now(UTC)
+    for req in requests:
+        if req.get("target") == TARGET_SCHEDULER:
+            continue
+        acks = [a for a in req.get("acks") or [] if isinstance(a, dict)]
+        if turn_held_by_other(acks, "", now=now, timeout_s=TURN_TIMEOUT_SECONDS):
+            return True
+        if any((t := _aware(a.get("acknowledged_at"))) is not None and now - t < _ROLLING_QUIET for a in acks):
+            return True
+    return False
+
+
+def _restart_settled(target: str, acks: list[dict[str, Any]]) -> bool:
+    from src.process_restart import TARGET_SCHEDULER, TURN_TIMEOUT_SECONDS, turn_held_by_other
+
+    if not any(a.get("outcome") == "restarting" for a in acks):
+        return False
+    if target == TARGET_SCHEDULER:
+        return True
+    now = datetime.now(UTC)
+    if turn_held_by_other(acks, "", now=now, timeout_s=TURN_TIMEOUT_SECONDS):
+        return False
+    stamps = [t for t in (_aware(a.get("acknowledged_at")) for a in acks) if t is not None]
+    return not stamps or now - max(stamps) >= _ROLLING_QUIET
 
 
 def _same(a: Any, b: Any) -> bool:
@@ -536,41 +564,6 @@ def _ai_key_saved() -> bool:
     return isinstance(value, str) and bool(value.strip()) and not value.strip().startswith("${")
 
 
-def _latest_chat_turn_model() -> dict[str, Any] | None:
-    from src.repositories import RequiresPostgresBackend, llm_calls_repo
-
-    try:
-        repo = llm_calls_repo()
-    except RequiresPostgresBackend:
-        return None
-    return repo.latest_turn_model(workload="chat", without_agent=True)
-
-
-def _model_family(model_id: str) -> str:
-    return re.sub(r"-\d{8}$", "", model_id)
-
-
-def _is_current_model(model_id: str) -> bool:
-    from connectors.llm.factory import CURRENT_CLAUDE_MODELS
-
-    return _model_family(model_id) in {_model_family(m) for m in CURRENT_CLAUDE_MODELS}
-
-
-def _chat_model() -> ChatModel | None:
-    row = _latest_chat_turn_model()
-    if not row:
-        return None
-    model = str(row.get("model") or "").strip()
-    if not model:
-        return None
-    return ChatModel(
-        model=model,
-        name=_model_name(model),
-        current=_is_current_model(model),
-        seen_at=str(row.get("created_at") or ""),
-    )
-
-
 def _model_name(model_id: str) -> str:
     m = re.match(r"^claude-([a-z]+)-(\d+)(?:-(\d+))?(?:-\d{8})?$", model_id, re.IGNORECASE)
     if not m:
@@ -654,7 +647,7 @@ def _provider_attention(merged: dict, *, listed: bool = False) -> list[Attention
 
 
 def _ai_summary(
-    merged: dict, signals: ProviderSignals, chat: ChatModels, *, own_ready: bool, last_chat: ChatModel | None
+    merged: dict, signals: ProviderSignals, chat: ChatModels, *, own_ready: bool
 ) -> str:
     section = merged.get("ai")
     ai: dict[str, Any] = section if isinstance(section, dict) else {}
@@ -665,10 +658,10 @@ def _ai_summary(
         own = "Agnes's own work has no AI key"
     else:
         own = f"Agnes's own work runs on {provider}" + (f", {_model_name(model)}" if model else "")
-    return f"{own}. {_chat_summary(merged, signals, chat, last_chat)}"
+    return f"{own}. {_chat_summary(merged, signals, chat)}"
 
 
-def _chat_summary(merged: dict, signals: ProviderSignals, chat: ChatModels, last_chat: ChatModel | None) -> str:
+def _chat_summary(merged: dict, signals: ProviderSignals, chat: ChatModels) -> str:
     if not signals.chat_on:
         return "Chat is off"
     kind = _effective_chat_kind(merged)
@@ -678,14 +671,6 @@ def _chat_summary(merged: dict, signals: ProviderSignals, chat: ChatModels, last
     def named(label: str | None) -> str:
         return main if signals.chat_follows_main and label in (None, provider) else (label or provider)
 
-    if chat.engine == "kai-agent":
-        if signals.chat_follows_main:
-            if last_chat:
-                return f"Chat runs on {main}, {last_chat.name}, set by whoever runs the server"
-            return f"Chat runs on {main}, with its model set by whoever runs the server"
-        if last_chat:
-            return f"Chat runs on {last_chat.name}, set by whoever runs the server"
-        return "Chat's model is set by whoever runs the server"
     if chat.engine == "claude-code":
         return f"Chat runs on {named(provider)} with Claude Code's default model"
     target = chat_target(merged, chat)
@@ -736,7 +721,6 @@ def build_overview_response() -> ServerConfigOverviewResponse:
     chat_no_key = chat_on and _chat_needs_key(chat_cfg) and not chat_key_set
     sources = _data_sources()
     slack = _slack_connected()
-    chat_model = check("the chat model", _chat_model, None) if chat_on and chat_cfg.provider == "kai-agent" else None
     restart = _restart_state()
     pending_keys = {p.key for p in restart.pending}
 
@@ -914,19 +898,6 @@ def build_overview_response() -> ServerConfigOverviewResponse:
                 target=_CHAT_KEY_ITEM,
             )
         )
-    if chat_model and not chat_model.current:
-        attention.append(
-            AttentionItem(
-                id="chat_model_outdated",
-                severity="warn",
-                text=f"The last chat turn ran on {chat_model.model}, which is not a current model. "
-                "The chat engine uses the model its LLM_MODEL_NAME setting names; pin it where the engine is deployed.",
-                action="Open the chat area",
-                area="chat",
-                target=_CHAT_KEY_ITEM,
-            )
-        )
-
     areas: dict[str, AreaStatus] = {}
 
     offered = [p["name"] for p in check("sign-in methods", probe_providers, []) if p["allowed"] and p["available"]]
@@ -959,7 +930,7 @@ def build_overview_response() -> ServerConfigOverviewResponse:
     if signals is not None and ai_chat is not None:
         areas["ai"] = AreaStatus(
             status="ok" if ai_ready else "bad",
-            summary=_ai_summary(merged, signals, ai_chat, own_ready=ai_ready, last_chat=chat_model),
+            summary=_ai_summary(merged, signals, ai_chat, own_ready=ai_ready),
         )
     elif ai_ready:
         areas["ai"] = AreaStatus(
@@ -979,6 +950,11 @@ def build_overview_response() -> ServerConfigOverviewResponse:
         else:
             off = "Off. Needs its own AI key before it can work"
         areas["chat"] = AreaStatus(status="off", summary=off)
+    elif chat_cfg.provider != "docker":
+        areas["chat"] = AreaStatus(
+            status="bad",
+            summary=f"Off: the {chat_cfg.provider} chat provider was removed. Set chat.provider to docker and restart",
+        )
     elif restart_waits:
         areas["chat"] = AreaStatus(status="warn", summary="On after restart")
     elif main_refusal:
@@ -993,10 +969,6 @@ def build_overview_response() -> ServerConfigOverviewResponse:
         else:
             missing = "On, but has no key"
         areas["chat"] = AreaStatus(status="warn", summary=missing)
-    elif chat_model and not chat_model.current:
-        areas["chat"] = AreaStatus(status="warn", summary=f"On, last turn on {chat_model.name}, not a current model")
-    elif chat_model:
-        areas["chat"] = AreaStatus(status="ok", summary=f"On, {chat_model.name}")
     else:
         areas["chat"] = AreaStatus(status="ok", summary="On")
 
@@ -1089,7 +1061,6 @@ def build_overview_response() -> ServerConfigOverviewResponse:
         areas=areas,
         setup=setup,
         restart=restart,
-        chat_model=chat_model,
         ai_providers=ai_providers,
         ai_chat=ai_chat,
         ai_chat_main=ai_chat_main,

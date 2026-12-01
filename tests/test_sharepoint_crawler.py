@@ -149,6 +149,7 @@ class FakeIngestor:
     _location_of: Dict[str, tuple] = {}
     _source_url_of: dict[str, str | None] = {}
     _modified_of: dict[str, datetime | None] = {}
+    _modified_by_of: dict[str, str | None] = {}
     _written_at: Dict[str, datetime] = {}
 
     @classmethod
@@ -158,6 +159,7 @@ class FakeIngestor:
         cls._location_of.clear()
         cls._source_url_of.clear()
         cls._modified_of.clear()
+        cls._modified_by_of.clear()
         cls._written_at.clear()
 
     def __init__(self) -> None:
@@ -179,6 +181,7 @@ class FakeIngestor:
         image_count: int = 0,
         source_url: str | None = None,
         modified_at: datetime | None = None,
+        modified_by: str | None = None,
     ):
         self.ingested.append(
             {
@@ -191,6 +194,7 @@ class FakeIngestor:
                 "image_count": image_count,
                 "source_url": source_url,
                 "modified_at": modified_at,
+                "modified_by": modified_by,
             }
         )
         was_new = stable_id not in FakeIngestor._collection_of
@@ -198,6 +202,7 @@ class FakeIngestor:
         FakeIngestor._location_of[stable_id] = (collection_id, path, filename)
         FakeIngestor._source_url_of[stable_id] = source_url
         FakeIngestor._modified_of[stable_id] = modified_at
+        FakeIngestor._modified_by_of[stable_id] = modified_by
         FakeIngestor._written_at[stable_id] = datetime.now(timezone.utc)
         return f"file-{len(FakeIngestor._collection_of)}", was_new
 
@@ -234,6 +239,7 @@ class FakeIngestor:
         filename: str,
         source_url: str | None = None,
         modified_at: datetime | None = None,
+        modified_by: str | None = None,
     ) -> bool:
         """Stands in for the real ``_Ingestor.rename`` — same contract:
         False when nothing is resolved yet or the stored location already
@@ -242,6 +248,7 @@ class FakeIngestor:
         if current is None or current[0] != collection_id:
             return False
         FakeIngestor._modified_of[stable_id] = modified_at
+        FakeIngestor._modified_by_of[stable_id] = modified_by
         if FakeIngestor._source_url_of.get(stable_id) != source_url:
             FakeIngestor._source_url_of[stable_id] = source_url
             self.synced.append({"stable_id": stable_id, "source_url": source_url})
@@ -350,6 +357,7 @@ def _file_item(
     parent_path: str = "/drives/b!drive1/root:/Reports",
     modified: Optional[str] = None,
     web_url: str | None = ITEM_WEB_URL,
+    modified_by: str | None = None,
 ) -> Dict[str, Any]:
     item: Dict[str, Any] = {
         "id": item_id,
@@ -363,6 +371,8 @@ def _file_item(
         item["lastModifiedDateTime"] = modified
     if web_url is not None:
         item["webUrl"] = web_url
+    if modified_by is not None:
+        item["lastModifiedBy"] = {"user": {"displayName": modified_by, "email": "someone@example.com"}}
     return item
 
 
@@ -821,6 +831,26 @@ class TestResume:
         modified["value"] = "2026-06-01T00:00:00Z"
         assert _run(connection, monkeypatch)["unchanged"] == 1
         assert FakeIngestor._modified_of["graph:item1"] == datetime(2026, 6, 1, tzinfo=timezone.utc)
+
+    def test_who_last_changed_the_item_is_recorded_on_ingest_and_backfilled_on_an_unchanged_walk(
+        self, crawl_env, monkeypatch
+    ):
+        author = {"value": None}
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            if str(request.url).endswith("/content"):
+                return _content_response()
+            item = _file_item(modified="2026-05-04T09:30:00Z", modified_by=author["value"])
+            return httpx.Response(200, json={"value": [item], "@odata.deltaLink": f"{DRIVE_DELTA}?t=1"})
+
+        connection = _connection([_drive_scope()])
+        _install_graph(monkeypatch, handler)
+        assert _run(connection, monkeypatch)["new"] == 1
+        assert FakeIngestor.instances[-1].ingested[0]["modified_by"] is None
+
+        author["value"] = "  Anna   Fields "
+        assert _run(connection, monkeypatch)["unchanged"] == 1
+        assert FakeIngestor._modified_by_of["graph:item1"] == "Anna Fields"
 
     def test_a_changed_ctag_re_ingests_the_same_stable_id(self, crawl_env, monkeypatch):
         ctag = {"value": "ctag-1"}
@@ -2120,6 +2150,7 @@ class TestAnonymizeFailClosed:
                         _file_item(
                             name="Northwind Logistics Merger Brief.docx",
                             parent_path="/drives/b!drive1/root:/Client Files/Northwind Deal",
+                            modified_by="Anna Fields",
                         )
                     ],
                     "@odata.deltaLink": f"{DRIVE_DELTA}?t=1",
@@ -2143,6 +2174,7 @@ class TestAnonymizeFailClosed:
         )
         assert row["filename"] == "REDACTED[Northwind Logistics Merger Brief].md"
         assert row["source_url"] is None
+        assert row["modified_by"] is None
 
     def test_a_renamed_item_on_an_anonymized_scope_updates_the_redacted_path_too(self, crawl_env, monkeypatch):
         """D.18's rename gate runs `_anonymize_identity` on an anonymize-

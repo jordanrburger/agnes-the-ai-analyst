@@ -2200,11 +2200,9 @@
         "paths": [
           "app/chat/manager.py",
           "app/chat/headless.py",
-          "app/api/kai.py",
-          "services/kai_engine_stub/"
+          "app/chat/docker_provider.py"
         ],
         "keywords": [
-          "kai-agent",
           "chat engine",
           "sandbox",
           "Vertex",

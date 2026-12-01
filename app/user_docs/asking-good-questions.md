@@ -111,7 +111,7 @@ clear, complete question often gives a cleaner answer.
 | "…as a slide deck" / "a Word summary" | A document file, also delivered as a download. |
 
 Files appear in the conversation's **Files** panel (on the Agents page, the
-agent panel's **Files** tab). See
+agent panel's **Outputs** card). See
 [Chats, files and sharing](/documentation/chats) for details.
 
 ## When it says it cannot see something
@@ -147,8 +147,8 @@ report, a decision or an email:
   tell you it is a best match.
 - **Say when something is wrong.** Tell {{ brand }} in the conversation — it
   can offer to report a wrong answer or a missing definition so it gets
-  fixed. You can also rate an answer with the **Good answer** / **Bad
-  answer** buttons under it.
+  fixed. You can also react to the message with 👍 or 👎 (hover it, or
+  right-click it), which rates the answer too.
 
 ## Good and weak questions
 

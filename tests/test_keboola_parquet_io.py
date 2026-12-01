@@ -72,7 +72,7 @@ def test_already_timestamp_column_casts_to_date32():
     table = pa.table(
         {
             "created_on": pa.array(
-                [datetime.datetime(2025, 1, 15, 12, 30)],
+                [datetime.datetime(2025, 1, 15, 12, 30)],  # noqa: DTZ001
                 type=pa.timestamp("us"),
             ),
         }

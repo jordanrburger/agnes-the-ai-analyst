@@ -1,13 +1,19 @@
-import { Label, Textarea, TextInput } from '@keboola/design'
+import { FormGroup, Label, Textarea, TextInput } from '@keboola/design'
 import { useMutation, type QueryClient } from '@tanstack/react-query'
 import { useId, useRef, useState, type ReactNode } from 'react'
 import { ApiError } from '../../api/errors'
-import { humanError } from '../../api/errorMessages'
+import { humanError, placeErrors } from '../../api/errorMessages'
 import type { ToastKind } from '../../patterns/toast'
 import { ConfirmAction } from '../../patterns'
 import { ApprovalLines, ApprovalScope } from '../agent-sharing/ApprovalLines'
 import { confirmWord, summaryLines } from '../agent-sharing/reviewModel'
-import { firstName, groupLabel, ownerLabel, type PendingActions } from './PendingBlock'
+import {
+  groupLabel,
+  ownerShortName,
+  pendingRequesterName,
+  requesterDeleted,
+  type PendingActions,
+} from './PendingBlock'
 import type { adminAgentsApi } from './api'
 import type { AdminAgentPendingShare, AdminAgentRow, ShareDecision, SharePreview } from './types'
 
@@ -88,17 +94,19 @@ export function useShareDecisions({
     mutationFn: ({ request, decision, note }: Vars) =>
       client.decide(request.request_id, decision, note),
     onSuccess: (_result, { row, request, decision, note }) => {
-      const owner = firstName(row.owner_name)
+      const owner = ownerShortName(row)
       const who = row.owner_name ? owner : 'The owner'
+      const deleted = requesterDeleted(row, request)
       if (!quietSuccess?.()) {
         if (decision === 'approve') {
           const group = request.is_everyone ? 'Everyone' : request.group
-          toast(`${group} can now use “${row.name}”. ${who} gets a notification.`, 'success')
+          const result = `${group} can now use “${row.name}”.`
+          toast(deleted ? result : `${result} ${who} gets a notification.`, 'success')
         } else {
           toast(
-            note
-              ? `Declined. ${who} gets a notification with your reason.`
-              : `Declined. ${who} gets a notification.`,
+            deleted
+              ? 'Declined.'
+              : `Declined. ${who} gets a notification${note ? ' with your reason' : ''}.`,
             'success',
           )
         }
@@ -119,12 +127,10 @@ export function useShareDecisions({
         close()
         return queryClient.invalidateQueries({ queryKey })
       }
-      toast(
-        `Could not save the decision: ${humanError(error)} Nothing was changed, try again.`,
-        'error',
-      )
     },
   })
+  const placed = placeErrors(mutation.error, { note: [] })
+  const rest = placed.rest && `Could not save the decision: ${placed.rest} Nothing was changed.`
 
   const busy = mutation.isPending
   // A second click (or Enter) before the first save settles must not decide twice,
@@ -147,10 +153,12 @@ export function useShareDecisions({
   const actions: PendingActions = {
     busy,
     onApprove: (row, request, preview) => {
+      if (!mutation.isPending) mutation.reset()
       setTyped('')
       setStep({ kind: 'approve', row, request, preview })
     },
     onDecline: (row, request) => {
+      if (!mutation.isPending) mutation.reset()
       setReason('')
       setStep({ kind: 'decline', row, request })
     },
@@ -169,12 +177,13 @@ export function useShareDecisions({
         confirmDisabled={!confirmed}
         initialFocusId={copy.word !== null ? confirmId : undefined}
         busy={busy}
+        error={rest}
         onCancel={close}
         onConfirm={() => run(step.row, step.request, 'approve')}
       >
         <div className="tw:flex tw:flex-col tw:gap-3">
           <ApprovalLines lines={copy.lines} flat />
-          <ApprovalScope owner={firstName(step.row.owner_name)} flat />
+          <ApprovalScope owner={ownerShortName(step.row)} flat />
           {copy.word !== null && (
             <div className="tw:flex tw:flex-col tw:gap-2">
               <Label htmlFor={confirmId}>
@@ -195,6 +204,7 @@ export function useShareDecisions({
         confirmLabel="Decline"
         initialFocusId={reasonId}
         busy={busy}
+        error={rest}
         onCancel={close}
         onConfirm={() => run(step.row, step.request, 'reject', reason)}
       >
@@ -207,17 +217,24 @@ export function useShareDecisions({
             }
           }}
         >
-          <Label htmlFor={reasonId}>
-            Reason (optional) — {ownerLabel(step.row)} sees it next to the group
-          </Label>
-          <Textarea
-            id={reasonId}
-            value={reason}
-            onValueChange={setReason}
-            maxLength={500}
-            minRows={3}
-            maxRows={8}
-          />
+          <FormGroup state={placed.at('note') ? 'error' : 'default'} className="tw:gap-2">
+            <Label htmlFor={reasonId}>
+              Reason (optional)
+              {!requesterDeleted(step.row, step.request) &&
+                ` — ${pendingRequesterName(step.row, step.request)} sees it next to the group`}
+            </Label>
+            <Textarea
+              id={reasonId}
+              value={reason}
+              onValueChange={setReason}
+              maxLength={500}
+              minRows={3}
+              maxRows={8}
+            />
+            {placed.at('note') && (
+              <FormGroup.Error role="alert">{placed.at('note')}</FormGroup.Error>
+            )}
+          </FormGroup>
         </div>
       </ConfirmAction>
     )

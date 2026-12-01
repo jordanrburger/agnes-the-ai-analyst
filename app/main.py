@@ -175,8 +175,7 @@ def _chat_llm_provider_ok(chat_config) -> bool:
     its message wins over a misleading "ANTHROPIC_API_KEY missing" log. An
     unknown provider is refused rather than silently mapped to ``anthropic``
     (a fallback would switch which credential spends money). Config-shape
-    conflicts are checked before the TESTING bypass (mirroring
-    ``_chat_kai_agent_ok``); only the ADC credential probe is bypassed under
+    conflicts are checked before the TESTING bypass; only the ADC credential probe is bypassed under
     tests.
     """
     if not chat_config.enabled:
@@ -385,42 +384,6 @@ def _chat_anthropic_key_ok(chat_config) -> bool:
         return True
     logging.getLogger("app.main").error(
         "chat.enabled=true requires ANTHROPIC_API_KEY env to be set; refusing to spawn ChatManager",
-    )
-    return False
-
-
-def _chat_kai_agent_ok(chat_config) -> bool:
-    """Refuse ``chat.provider=kai-agent`` without the engine host wiring.
-
-    The provider authenticates every engine call with a session JWT signed by
-    ``KAI_HOST_JWT_SECRET`` (the same shared secret that turns on the
-    ``/api/kai/*`` host surface the engine itself depends on — tickets, LLM
-    broker, workspace). Without it every spawn would 503 at mint time; refuse
-    the manager at boot instead, mirroring the docker gates.
-    """
-    if not chat_config.enabled:
-        return True
-    if chat_config.provider != "kai-agent":
-        return True
-    url = getattr(chat_config, "kai_agent_url", "") or ""
-    if not url.startswith(("http://", "https://")):
-        # Every engine call carries the session bearer token to this URL —
-        # refuse a shape that cannot be the compose-internal engine rather
-        # than let a typo ship credentials somewhere surprising.
-        logging.getLogger("app.main").error(
-            "chat.provider=kai-agent with chat.kai_agent_url=%r — must be an "
-            "http(s) URL (default http://kai-agent:3000); refusing to spawn ChatManager",
-            url,
-        )
-        return False
-    if os.environ.get("TESTING", "").lower() in ("1", "true"):
-        return True
-    if os.environ.get("KAI_HOST_JWT_SECRET", "").strip():
-        return True
-    logging.getLogger("app.main").error(
-        "chat.enabled=true with provider=kai-agent requires KAI_HOST_JWT_SECRET "
-        "env (the embedded engine's shared secret — the same one that enables "
-        "/api/kai/*); refusing to spawn ChatManager",
     )
     return False
 
@@ -845,7 +808,6 @@ from app.api.admin_group_sources_entra import router as admin_group_sources_entr
 from app.api.admin_group_sources_google import router as admin_group_sources_google_router
 from app.api.admin_issue_triage import router as admin_issue_triage_router
 from app.api.admin_jira_secrets import router as admin_jira_secrets_router
-from app.api.admin_kai_e2b_key import router as admin_kai_e2b_key_router
 from app.api.admin_keboola_test import router as admin_keboola_test_router
 from app.api.admin_mcp import router as admin_mcp_router
 from app.api.admin_mcp_member_access import router as admin_mcp_member_access_router
@@ -904,10 +866,7 @@ from app.api.agent_builder_page import router as agent_builder_page_router
 from app.api.agent_computer import router as agent_computer_router
 from app.api.agent_conversations import router as agent_conversations_router
 from app.api.agent_credentials import router as agent_credentials_router
-from app.api.agent_delegation import router as agent_delegation_router
-from app.api.agent_exchanges import router as agent_exchanges_router
 from app.api.agent_execution_profile import router as agent_execution_profile_router
-from app.api.agent_handoffs import router as agent_handoffs_router
 from app.api.agent_instruction_revisions import router as agent_instruction_revisions_router
 from app.api.agent_instructions import router as agent_instructions_router
 from app.api.chief_of_staff import router as chief_of_staff_router
@@ -1056,13 +1015,14 @@ from app.api.home_day import router as home_day_router
 from app.api.home_layout import router as home_layout_router
 from app.api.home_pins import router as home_pins_router
 from app.api.nav_pins import router as nav_pins_router
+from app.api.app_menu import router as app_menu_router
 from app.api.data_apps_signals import router as data_apps_signals_router
+from app.api.agent_flags import router as agent_flags_router
 from app.api.monitoring import router as monitoring_router
 from app.api.initial_workspace import router as initial_workspace_router
 from app.api.issues import router as issues_router
 from app.api.jira_webhooks import router as jira_webhooks_router
 from app.api.jobs import router as jobs_router
-from app.api.kai import router as kai_router
 from app.api.keboola_semantic_layer_refresh import router as keboola_semantic_layer_refresh_router
 from app.api.knowledge_digests import router as knowledge_digests_router
 from app.api.knowledge_memory import router as knowledge_memory_router
@@ -1162,6 +1122,8 @@ from app.api.scim import scim_error_handler
 from src.directory.scim import ScimError
 from app.api.sharepoint_webhooks import router as sharepoint_webhooks_router
 from app.api.sharing import router as sharing_router
+from app.api.agent_messages import router as agent_messages_router
+from app.api.sharing_rules import router as sharing_rules_router
 from app.api.slack import router as slack_router
 from app.api.teams import router as teams_router
 from app.api.source_credentials import router as source_credentials_router
@@ -1205,6 +1167,7 @@ from app.api.workflow_recipients import router as workflow_recipients_router
 from app.api.workflow_forms import router as workflow_forms_router
 from app.api.workflow_run_card import router as workflow_run_card_router
 from app.api.workflow_runs import router as workflow_runs_router
+from app.api.workflow_step_data import router as workflow_step_data_router
 from app.api.workflow_tasks import router as workflow_tasks_router
 from app.api.workflow_triggers import public_router as workflow_triggers_public_router
 from app.api.workflow_triggers import router as workflow_triggers_router
@@ -1924,6 +1887,10 @@ async def lifespan(app):
 
     validate_deployment()
 
+    from app.process_restart_watch import capture_start_baseline
+
+    _restart_start_baseline = await capture_start_baseline()
+
     from app.startup_guards import validate_artifacts
 
     validate_artifacts()
@@ -2305,17 +2272,6 @@ async def lifespan(app):
 
         ensure_pg_at_head()
 
-    try:
-        from connectors.internal.registry import (
-            ensure_internal_package_seeded,
-            ensure_internal_tables_registered,
-        )
-
-        newly_registered_internal = ensure_internal_tables_registered()
-        ensure_internal_package_seeded(newly_registered=newly_registered_internal)
-    except Exception:
-        logger.exception("internal data-source seed failed; continuing")
-
     from src.db_pg import seed_lease
 
     with seed_lease():
@@ -2350,6 +2306,18 @@ async def lifespan(app):
             _ug_repo.ensure_system_strict(SYSTEM_SUPER_ADMIN_GROUP, "System: super admins")
         except Exception as e:
             logger.warning("Could not seed system groups: %s", e)
+
+        try:
+            from connectors.internal.registry import (
+                ensure_internal_package_seeded,
+                ensure_internal_tables_registered,
+            )
+
+            await asyncio.to_thread(
+                lambda: ensure_internal_package_seeded(newly_registered=ensure_internal_tables_registered())
+            )
+        except Exception:
+            logger.exception("internal data-source seed failed; continuing")
 
         # Seed the chat resource grant for Everyone on first boot. Chat
         # visibility is gated on an EXPLICIT grant (app.web.router::
@@ -2748,26 +2716,26 @@ async def lifespan(app):
             if not role_enabled(Role.GATEWAY):
                 logger.info("chat: disabled in this process (role split; gateway role owns chat)")
                 app.state.chat_manager = None
-            elif app.state.chat_config.provider not in ("docker", "kai-agent"):
-                if app.state.chat_config.provider == "e2b":
+            elif app.state.chat_config.provider != "docker":
+                if app.state.chat_config.provider in ("e2b", "kai-agent"):
                     logger.error(
-                        "chat.provider=e2b is no longer supported — the E2B "
-                        "provider was removed in 0.89.0. Set chat.provider in "
+                        "chat.provider=%s is no longer supported — the %s "
+                        "provider was removed. Set chat.provider in "
                         "instance.yaml (or AGNES_CHAT_PROVIDER / the "
                         "customer-instance module's chat_provider field) to "
-                        "'kai-agent' (the embedded turn engine) or 'docker' "
-                        "(self-hosted containers via the apps-runner sidecar; "
-                        "see docs/cloud-chat.md), then restart. Chat stays "
-                        "disabled until then.",
+                        "'docker' (self-hosted containers via the apps-runner "
+                        "sidecar; see docs/cloud-chat.md), then restart. Chat "
+                        "stays disabled until then.",
+                        app.state.chat_config.provider,
+                        "E2B" if app.state.chat_config.provider == "e2b" else "kai-agent",
                     )
                 else:
                     logger.error(
-                        "chat.provider=%r is not supported — the accepted values are "
-                        "'docker' (self-hosted containers via the apps-runner "
-                        "sidecar) and 'kai-agent' (the embedded kai-agent turn "
-                        "engine; see docs/cloud-chat.md). There is deliberately "
-                        "no mock provider. Set chat.provider in instance.yaml "
-                        "to one of those, or flip chat.enabled: false.",
+                        "chat.provider=%r is not supported — the only accepted "
+                        "value is 'docker' (self-hosted containers via the "
+                        "apps-runner sidecar; see docs/cloud-chat.md). There is "
+                        "deliberately no mock provider. Set chat.provider in "
+                        "instance.yaml to 'docker', or flip chat.enabled: false.",
                         app.state.chat_config.provider,
                     )
                 app.state.chat_manager = None
@@ -2806,8 +2774,7 @@ async def lifespan(app):
                 )
                 app.state.chat_manager = None
             elif (
-                not _chat_kai_agent_ok(app.state.chat_config)
-                or not _chat_harness_ok(app.state.chat_config)
+                not _chat_harness_ok(app.state.chat_config)
                 or not _chat_docker_rails_url_ok(app.state.chat_config)
                 or not await _chat_docker_sandbox_ok(app.state.chat_config)
             ):
@@ -2833,11 +2800,8 @@ async def lifespan(app):
                 def _render_workspace_prompt(user_email: str) -> str | None:
                     """Render the analyst CLAUDE.md for the chat sandbox.
 
-                    Delegates so the embedded `kai-agent` turn engine, which
-                    ships the same prompt inside its workspace tarball
-                    (`app/api/kai.py`), cannot drift from what the native
-                    sandbox seeds. Returns None on any failure so workdir init
-                    falls back to the bundled static CLAUDE.md."""
+                    Returns None on any failure so workdir init falls back to
+                    the bundled static CLAUDE.md."""
                     from app.chat.workspace_prompt import render_sandbox_workspace_prompt
                     from src.db import get_system_db
                     from src.repositories import use_pg
@@ -2864,9 +2828,6 @@ async def lifespan(app):
                     from src.db import get_system_db
                     from src.repositories import use_pg, users_repo
 
-                    if app.state.chat_config.provider == "kai-agent":
-                        shutil.rmtree(dest, ignore_errors=True)
-                        return []
                     user = users_repo().get_by_email(identity) if isinstance(identity, str) else identity
                     if user is None:
                         shutil.rmtree(dest, ignore_errors=True)
@@ -2892,8 +2853,6 @@ async def lifespan(app):
                     from src.db import get_system_db
                     from src.repositories import use_pg, users_repo
 
-                    if app.state.chat_config.provider == "kai-agent":
-                        return ""
                     user = users_repo().get_by_email(identity) if isinstance(identity, str) else identity
                     if user is None:
                         raise ValueError("marketplace identity unavailable")
@@ -2910,11 +2869,6 @@ async def lifespan(app):
                     workspace as `.claude/rules/km_*.md` — the same channel
                     `agnes pull` writes on a laptop, so an item marked
                     *required* is required on the web chat too (#2293).
-
-                    Delegates for the same reason `_render_workspace_prompt`
-                    does: the embedded `kai-agent` engine ships these files
-                    inside its workspace tarball (`app/api/kai.py`) and must
-                    not drift from what the native sandbox gets.
 
                     Conn resolution mirrors the two hooks above — handed in
                     under DuckDB, None on Postgres, where opening the system
@@ -2987,37 +2941,6 @@ async def lifespan(app):
                     # emitted by _chat_docker_egress_proxy_ok, one gate up:
                     # they are needed MOST on the path where that gate
                     # refuses, which never reaches this branch.)
-                else:  # kai-agent — the allowlist above guarantees membership
-                    computer_provider = None
-                    from app.chat.kai_engine_provider import KaiEngineProvider
-
-                    # Sessions run on the embedded kai-agent turn engine: the
-                    # engine owns the agent loop, the transcript store and the
-                    # remote sandbox, so there is nothing to spawn locally —
-                    # the provider's handles translate the engine's SSE stream
-                    # into the runner frame protocol. Gated above on
-                    # KAI_HOST_JWT_SECRET (_chat_kai_agent_ok).
-                    def _engine_history_seed(session_id: str) -> str | None:
-                        """The engine's first-turn seed: the transcript the
-                        manager queued for a conversation handed over from the
-                        docker provider (consumed once), else the voice
-                        handoff default. Resolved per turn through app.state
-                        because the manager is built after the provider."""
-                        from app.chat.kai_engine_provider import _default_history_seed
-
-                        manager = getattr(app.state, "chat_manager", None)
-                        seed = manager.engine_history_seed(session_id) if manager is not None else None
-                        return seed or _default_history_seed(session_id)
-
-                    provider = KaiEngineProvider(
-                        base_url=app.state.chat_config.kai_agent_url,
-                        chat_config=app.state.chat_config,
-                        history_seed=_engine_history_seed,
-                    )
-                    # `daily_anthropic_spend_usd` and `max_session_tokens` are
-                    # metered on this provider too, from the usage the broker
-                    # observes while forwarding the engine's LLM calls
-                    # (app/chat/turn_usage.py) — no "not enforced" warning here.
                 mgr = ChatManager(
                     provider=provider,
                     workdir_mgr=workdir_mgr,
@@ -3034,12 +2957,9 @@ async def lifespan(app):
                     if int(os.environ.get("UVICORN_WORKERS", "1")) <= 1 and _chat_is_all_in_one()
                     else "multi-worker/replica (coordination.backend=redis)"
                 )
-                if app.state.chat_config.provider == "docker":
-                    _chat_sandbox_desc = (
-                        f"image={app.state.chat_config.docker_image}, egress={app.state.chat_config.docker_egress_mode}"
-                    )
-                else:
-                    _chat_sandbox_desc = f"engine={app.state.chat_config.kai_agent_url}"
+                _chat_sandbox_desc = (
+                    f"image={app.state.chat_config.docker_image}, egress={app.state.chat_config.docker_egress_mode}"
+                )
                 logger.info(
                     "chat.enabled: ChatManager started (provider=%s, "
                     "%s, idle_ttl=%ds, concurrency_per_user=%d, "
@@ -3151,7 +3071,9 @@ async def lifespan(app):
     # each one decides for itself. Returns at once on the DuckDB backend.
     from app.process_restart_watch import restart_watch_loop
 
-    _restart_watch_task = asyncio.create_task(restart_watch_loop(), name="process-restart-watch")
+    _restart_watch_task = asyncio.create_task(
+        restart_watch_loop(start_baseline=_restart_start_baseline), name="process-restart-watch"
+    )
 
     from src.session_telemetry.ledger import flush_loop as otlp_ledger_flush_loop
 
@@ -3197,6 +3119,9 @@ async def lifespan(app):
 
     _tune_server_runtime()
     async with streamable_session_manager_lifespan(app):
+        from app.process_restart_watch import mark_serving
+
+        mark_serving()
         yield
     # Start the shared drain budget before cancelling anything: the loops
     # cancelled below drain their in-flight DB call, and they must share one
@@ -3486,6 +3411,9 @@ def create_app() -> FastAPI:
 
     from app.middleware.worker_load import RouteCpuMiddleware
 
+    from src.request_memo import ReadMemoMiddleware
+
+    app.add_middleware(ReadMemoMiddleware)
     app.add_middleware(RouteCpuMiddleware)
     app.add_middleware(SharePointTurnMarksMiddleware)
     app.add_middleware(EnforcementSnapshotMiddleware)
@@ -4243,7 +4171,6 @@ def create_app() -> FastAPI:
     app.include_router(collaborative_artifact_router)
     app.include_router(collaborative_seat_router)
     app.include_router(standing_instructions_router)
-    app.include_router(agent_delegation_router)
     app.include_router(agent_webhooks_router)
     app.include_router(agent_memory_router)
     app.include_router(agent_schedules_router)
@@ -4256,8 +4183,8 @@ def create_app() -> FastAPI:
     app.include_router(agent_triggers_public_router)
     app.include_router(agent_execution_profile_router)
     app.include_router(agent_credentials_router)
-    app.include_router(agent_exchanges_router)
-    app.include_router(agent_handoffs_router)
+    app.include_router(agent_messages_router)
+    app.include_router(sharing_rules_router)
     app.include_router(v2_catalog_router)
     app.include_router(v2_schema_router)
     app.include_router(v2_sample_router)
@@ -4480,6 +4407,7 @@ def create_app() -> FastAPI:
     app.include_router(workflow_approvals_router)
     app.include_router(workflow_tasks_router)
     app.include_router(workflow_runs_router)
+    app.include_router(workflow_step_data_router)
     app.include_router(workflow_forms_router)
     app.include_router(workflow_run_card_router)
     app.include_router(workflow_event_webhooks_router)
@@ -4510,7 +4438,6 @@ def create_app() -> FastAPI:
     app.include_router(me_product_events_router)
     app.include_router(artifacts_store_credentials_admin_router)
     app.include_router(admin_otlp_headers_router)
-    app.include_router(admin_kai_e2b_key_router)
     # Inbound receiver for the external support tracker. Sits beside
     # `issues_router` because it writes the same two tables; gated by the
     # push secret in its own handler, never by a session or PAT.
@@ -4568,13 +4495,14 @@ def create_app() -> FastAPI:
     app.include_router(computers_view_router)
     app.include_router(home_pins_router)
     app.include_router(nav_pins_router)
+    app.include_router(app_menu_router)
     app.include_router(data_apps_signals_router)
+    app.include_router(agent_flags_router)
     app.include_router(monitoring_router)
     app.include_router(home_layout_router)
     app.include_router(home_day_router)
     app.include_router(home_brief_router)
     app.include_router(broker_router)
-    app.include_router(kai_router)
 
     # Git smart-HTTP endpoint for Claude Code: /marketplace.git/*
     # Native ASGI route that shells out to the real `git http-backend` CLI

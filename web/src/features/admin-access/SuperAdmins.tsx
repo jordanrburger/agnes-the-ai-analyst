@@ -4,10 +4,10 @@ import { useCallback, useState } from 'react'
 import {
   ConfirmAction,
   IndexBody,
+  LoadFailed,
   Note,
   PersonPicker,
   ResourceName,
-  StateView,
   type Column,
   type PersonOption,
 } from '../../patterns'
@@ -115,10 +115,7 @@ export function SuperAdmins({ client, refresh }: SuperAdminsProps) {
         onChange={(person) => void add(person)}
       />
       {list.isError ? (
-        <StateView
-          state="failed"
-          message={`Could not load the super admins: ${errorText(list.error)}`}
-        />
+        <LoadFailed what="the super admins" query={list} />
       ) : (
         <IndexBody<SuperAdmin>
           columns={columns}

@@ -1,0 +1,2 @@
+### Internal
+- **A rollout switch, `search_index_mirror`, decides whether notes, artifact sections and Collection chunks are copied into the one search index.** It is off by default, so a release that carries the index tables copies nothing until an admin turns it on in Instance settings, one instance at a time. Nothing reads the index while it is off. Turning it off keeps the rows already copied; turning it on again lets the sweeps fill the gap. Docs: `docs/feature-flags.md`.

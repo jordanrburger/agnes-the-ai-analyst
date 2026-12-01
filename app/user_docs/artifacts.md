@@ -442,6 +442,9 @@ goes away when you publish or discard the working copy.
   shows, so the look does not change when the design system is updated; when a
   newer version exists it says "v3 pinned, v4 available" and **Use v4** switches.
   A design system without a dark look is shown light, even on a dark screen.
+  Opened in Agnes, a page with a dark look follows your Agnes theme (light, dark,
+  or your screen's when you chose System), in the reading view, on its Pages and when
+  you compare versions; a change of theme shows the next time you open it.
   **None** removes it. **Preview** and the published page use exactly this look.
   If you publish through the CLI or an agent, they can name a different design
   system than the header: Agnes refuses that (`design_system_conflict`) instead of
@@ -735,9 +738,14 @@ same dialog:
 - **General access** decides who can open the link: **Private** (only the
   people and groups listed), **Everyone** signed in to {{ brand }}, or a
   **Public link** that opens without signing in.
-- **Copy link** copies the saved link. **Save** keeps your changes; **Done**
-  closes the dialog when nothing changed. **More options** opens the full
-  sharing section for passwords and access end dates.
+- **Copy link** copies the saved link and confirms who can open it today, from
+  the saved sharing, naming the owner unless that is you: access whose end date
+  has passed is left out, a public link with a password says the password is
+  needed, and when your admin has turned public links off it names only the
+  people and groups listed. While you have unsaved changes it adds that they are
+  not saved yet. **Save** keeps your changes; **Done** closes the dialog when
+  nothing changed. **More options** opens the full sharing section for passwords
+  and access end dates.
 
 When the artifact's live data runs under a service account, the **Share** dialog
 and the inline **Sharing** section also say who will get the numbers:
@@ -1640,6 +1648,25 @@ admin raises it. Queries published before October 2026 had 5,000 written
 in for them and keep that limit until you publish them again without
 `max_rows`.
 
+A query whose result would have more rows than that shows an error and no
+numbers, never the first part of its rows: "query 'orders' returns more than
+5000 rows; live data is never shown in part". The other queries of the report
+keep working. A query that returns exactly the allowance is complete. To fix
+it, sum or group the rows in the query, add a date the reader picks (a date
+parameter), keep a top list to `ORDER BY … LIMIT 20`, or build a hosted data
+App for a report that needs every row. An admin can also raise the allowance,
+up to 50,000.
+
+With shared data, publishing a report or a new version of it runs each new or
+changed query once first. If one returns more rows than its allowance, the
+publish is refused with that message and nothing is published. If the check
+cannot run in time or the data source does not answer, the report is
+published anyway and the publish answer warns that the query was not checked
+(`agnes artifact create` and `update` print the warning). With per-reader
+data nothing is checked at publish, because every reader's rows differ. When
+a later refresh of shared data turns a query into this error, the report's
+owner gets one notification in the inbox.
+
 Per-reader data is the recommended mode, and a new report uses it unless you
 name an account for shared data that covers everyone the report is shared
 with. A report starts with live data off, so its numbers appear once its
@@ -1668,7 +1695,10 @@ interval is refused. Until the next refresh
 is allowed, *Refresh data* in the document menu stays greyed out and says, in
 your local time, when it becomes available again; it turns back on by itself
 at that time. While a refresh is running, *Refresh data* says *Refreshing
-data…* and stays off until it finishes. A reload or a second tab that has no
+data…* and stays off until it finishes. When the data runs as each reader,
+each number appears as soon as it is ready instead of after the whole
+refresh; if you close the tab, the refresh starts no further queries. A
+reload or a second tab that has no
 numbers yet waits for that refresh instead of starting another one; a tab
 that already has numbers shows those and does not wait. If the refresh runs
 longer than the waiting limit (three minutes unless an admin changed the
@@ -1681,7 +1711,8 @@ approved definition, and each number is marked *verified* only while the
 approval still stands, the data behind it can be traced and it is fresh
 enough. A number from your own SQL is never verified; if the approval is
 revoked or the metric changes, its rows are withheld until you publish a new
-version. Readers open *Check numbers* in the document menu to see, on a page
+version. A withheld number's tile says why it is empty, for example that the
+certified query changed after it was certified. Readers open *Check numbers* in the document menu to see, on a page
 the document's author cannot change, who approved the metric, how old the data
 is and when it expires. This works the same in shared and per-reader reports:
 a number is verified because of how it is computed, not because of who looks.
@@ -1723,9 +1754,30 @@ report that uses each reader's own access, so what they may see still
 applies. Numbers from your own SQL stay marked *Not verified*. A period
 someone already picked is answered from a short-lived cache, and each new one
 counts against the report's hourly limit. From the command line use `agnes
-artifact query <id> <name> --param from=2026-01-01 --param to=2026-03-31`. A
+artifact query <id> <name> --param from=2026-01-01 --param to=2026-03-31`; a
+relative date is written `--param from=date:months_ago:12`. One query
+declares at most 20 parameters unless your admin raised the limit (up to
+100); a lower limit set later never stops an artifact you already published. A
 read-only report with a period control is an artifact; an app is for readers
 who need to type free-form input or change data.
+
+**Other choices readers pick.** The same SQL can declare other parameters,
+such as a region or a list of accounts, and the report offers them with a
+filter: `<agnes-filter param="region">` drives the parameter of that name on
+the components listed in `for`, or with `scope="report"` on every component
+whose query declares it. Without `multiple` the reader picks one value from a
+list; with `multiple` (list parameters only) they tick several and choose
+*Apply*. The choices come from `options="EMEA,US"` or from another query of
+the report with `options-query` and `options-column`, and a search box
+appears when there are more than six. A list parameter is declared as
+`string[]` or `int[]` and goes in the SQL as `account IN ($accounts)`; order
+and repeats do not matter, and a reader can pick up to 100 values. An empty
+choice matches nothing unless the query guards for it with
+`($accounts IS NULL OR account IN ($accounts))`; only then does the filter
+offer *All*. The report opens on the published default, and each choice runs
+the query again with the same access, cache and hourly limit as a period.
+From the command line repeat the name for a list, `--param accounts=A
+--param accounts=B`, or send an empty list with `--param accounts=list:`.
 
 A query can also name a certified query by its slug, with fixed parameters.
 It needs a current certification to publish. After that the report follows the
@@ -1737,6 +1789,25 @@ fit (the error names the parameter). While an admin has metric governance turned
 off, the report does not take over a new certification. You get one Inbox
 notification when a query your reports use is certified again: who certified it,
 what changed and which of your reports use it. You do not have to do anything.
+
+A date parameter can move with the day instead of staying on the publish day.
+Write it as `"today"`, `{"days_ago": N}`, `{"months_ago": N}` (the first day of
+the month N months ago, `0` is this month), `{"month_end_ago": N}` (the last day
+of that month, `1` is the end of last month) or `{"year_start": N}` (1 January N
+years ago). A negative N looks forward: `{"months_ago": -1}` is the first day of
+next month. Dates are counted in UTC and worked out again at every refresh, so a
+"current pipeline" with `"as_of": "today"` or "the last 12 closed months" with
+`"date_from": {"months_ago": 12}, "date_to": {"months_ago": 0}` stays current
+without publishing again. When a new UTC day changes the resolved dates, the
+numbers of the earlier dates are hidden and the entry is refreshed when the
+report is opened; while an admin has metric governance turned off they can stay
+hidden until it is turned on again. A certified query that reads MCP inputs in
+a report that shows each reader their own data is the exception while your
+admin keeps last numbers (72 hours by default, off when set to zero): your
+numbers from the earlier day stay visible, labelled with when they were
+fetched, until the new day's numbers arrive or that time runs out. A refusal,
+or a change to the query, its certification or your connection, hides them
+sooner (see below).
 
 To keep a report on the version that is certified today, use **Lock version** next
 to the query in the report's **Data** settings (owners and Editors). The report then keeps that
@@ -1761,6 +1832,29 @@ report names the column, for example `sales.amount`. Another reader with a full
 answer is not affected, and the next refresh with a full answer clears it.
 It does not matter which account runs it: a reader's own result need not equal
 the certified reference answer.
+
+When you open such a report again, or any report that uses each reader's own
+access, it shows your own last numbers at once and fetches newer ones behind
+them; the numbers update when the newer ones arrive. When those numbers are
+older than one refresh period, are from an earlier day, or the last update
+failed, the status bar and the artifact viewer's data menu say **Numbers as
+of** *time* (the time the oldest number on the page was fetched), add **The
+last update failed.** when it did, and name the numbers that are not shown or
+not computed yet. Numbers from an earlier day keep the period they were
+computed for: a report set to *today* shows yesterday's figures for yesterday
+until the new ones arrive, and their verification says the dates moved. If
+fetching newer numbers fails for a passing reason (the tool timed out, was
+busy or over its limit, or returned only part of its answer), you keep seeing
+your last numbers with a note about the failed attempt. Your last numbers are
+kept for you alone, for at most 72 hours by default, and are checked against
+your current access every time you open the report: losing access, a changed
+query or a new certification hides them at once. Numbers from a table with a
+row filter for you, or from a report that asks the warehouse with your own
+account, are kept only for two refresh periods. When your admin has turned
+keeping last numbers off, numbers from an earlier day are not kept: they are
+computed again when you open the report. Numbers that need your own sign-in to
+a tool are then not kept after a failed update; other numbers stay for up to
+two refresh periods, as before.
 
 **Report components.** When an assistant builds a report for you, it can use
 ready-made elements for live numbers: a KPI card with a target, a table, a
@@ -1791,8 +1885,11 @@ minutes: the cards then say it is still running and fill in when the numbers
 are ready, so there is no need to pick it again. A card the filter does not
 apply to says which restriction stops it: the metric's owner has switched that
 filter off, the number does not support that dimension, or the report does not
-offer that filter for it. A target that ignores the filter says so. *Reset* returns to the report as published, and *Check numbers*
-opens the proof of exactly the filtered result.
+offer that filter for it. A target that ignores the filter says so. *Reset*
+clears only that filter's choice: a filter on a choice from the author's own
+SQL goes back to its published default, any other filter to the report as
+published, and the other filters stay. *Check numbers* opens the proof of
+exactly the filtered result.
 
 **For authors: binding charts to their data.** For **Pick** and **Region**
 to hand {{ brand }} the numbers behind an element, the element must say
@@ -1834,11 +1931,17 @@ or not the report shows its document menu:
 - **Daily limit reached for these numbers.** The report has used up its
   calls to the tool for today (the day is counted in UTC). It keeps showing
   the numbers from its last refresh, with their date, until they expire,
-  which is at most two refresh periods after that refresh.
+  which is at most two refresh periods after that refresh (for a certified
+  query, the time your admin keeps your last numbers, 72 hours by default).
 
 The **Connect** link shows once per tool, however many numbers on the report
 need it. When several numbers hit the daily limit, the artifact viewer dates
 that notice from the oldest of them.
+
+When a tool answers that it has too many requests and says how long to wait,
+the refresh waits that long and asks again, as long as the wait ends within
+the refresh's time limit, so the numbers can take a few seconds longer to
+appear instead of failing.
 
 When the last refresh failed for a passing reason, such as the tool being
 slow or busy, the report keeps showing the last numbers it had, with their
@@ -2273,10 +2376,21 @@ the window waits for **Play**. A password-protected public link asks for its pas
 inside the viewer: **Enter password** opens the password page, and once it is
 unlocked you are back in the viewer.
 
+On a phone or tablet the whole page scrolls with the artifact, so the browser's
+toolbar can hide while you read, as it does on other sites. This works for
+artifacts with a simple layout. An artifact whose layout depends on the screen
+height, that has parts pinned in place while the rest scrolls, that sets the
+height of its page or uses percentage heights, that has a box which clips or
+scrolls its own content, or that has collapsible sections or dialogs keeps
+scrolling inside its own frame instead, so none of its content is cut off; so
+does any artifact while a side panel is open beside it on a tablet, and while
+it is presented.
+
 An artifact with live data shows when its data was last updated next to the
 **Live data** mark; that menu has **Refresh data**, or says when the next
 refresh may run when the author limits how often it refreshes, how a refresh
-is going, and whether numbers may be incomplete, older or cut at a row limit.
+is going, and whether numbers may be incomplete or older, or a query returns
+more rows than live data allows.
 The notice under the bar says when a source needs connecting (**Connect …**
 opens Settings → Connections in a new tab), when you have no access to a
 source, when the daily limit was reached, and when a refresh did not start or
@@ -2374,7 +2488,7 @@ ordering still lets you pick another) and shows a short excerpt, centred on your
 words and highlighted, in place of the summary. A match inside a decision shows that decision's text. You only ever find artifacts you
 can open.
 
-Where your admin has turned on better search, a search with several words finds
+Where better search is on (your admin can change it), a search with several words finds
 artifacts that contain any of them, not only those with every word, so a
 question in your own words still finds the document; the best match comes
 first. Put words in quotes to search for an exact phrase, and put a minus in
@@ -2563,8 +2677,6 @@ chat history like any other.
 - **Every write asks.** {{ brand }} can comment, reply or publish a new
   version from this conversation, but each write waits for your
   **approval** first — there is no *Allow for session* here.
-- **No handing off to other agents.** A conversation about an artifact answers
-  on its own; it does not pass your question to another agent.
 - **The Editor's settings follow the conversation.** If an agent is pinned
   to the artifact, {{ brand }} answers with that agent's instructions,
   including the format and structure it asks for. When
@@ -2732,6 +2844,9 @@ agnes artifact link add <id> <other-id>
 agnes artifact export <id> -o q3-review.zip   # the whole artifact with its history, where turned on
 agnes artifact import q3-review.zip           # a new artifact from such a file, where turned on
 ```
+
+Use `agnes artifact list --json` to see owner names and other values shortened
+with an ellipsis in the table.
 
 When the artifact's current version is pinned to an older one, publishing a new version
 succeeds but readers keep seeing the pinned one. `agnes artifact update` and

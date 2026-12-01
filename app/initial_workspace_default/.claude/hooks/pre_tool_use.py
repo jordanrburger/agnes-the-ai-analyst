@@ -64,8 +64,7 @@ def _agnes_host() -> str | None:
     filesystem the agent can write, so it has always been advisory; the
     authoritative controls live outside the sandbox — the docker provider's
     egress modes (`none`'s internal bridge, `allowlist`'s egress-proxy
-    sidecar with its compose-owned EGRESS_ALLOW_HOSTS) and, on kai-agent,
-    the engine's own sandbox policy.
+    sidecar with its compose-owned EGRESS_ALLOW_HOSTS).
     """
     import os
     from urllib.parse import urlparse

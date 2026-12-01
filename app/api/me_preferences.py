@@ -4,9 +4,10 @@ from typing import Literal
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app import switches
+from app.auth.access import require_admin
 from app.auth.agent_surface_parity import (
     require_human_credential_to_raise,
     require_person_credential_to_read_own,
@@ -306,3 +307,88 @@ def set_agent_approval_level(
         params={"agent_id": agent_id, "level": level},
     )
     return _agent_level(str(user["id"]), agent_id)
+
+
+class AgentAdminTools(BaseModel):
+    """Whether admin tools are on in the calling admin's own conversations with one of their agents."""
+
+    agent_id: str
+    enabled: bool = Field(description="Admin tools are on in your conversations with this agent.")
+    available: bool = Field(description="The agent can have admin tools: you own it and it is not narrowed.")
+    reason: str | None = Field(default=None, description="Why the agent cannot have admin tools, when it cannot.")
+
+
+class AgentAdminToolsUpdate(BaseModel):
+    enabled: bool
+
+
+def _own_agent_for_admin_tools(agent_id: str, user: dict, conn: duckdb.DuckDBPyConnection) -> dict:
+    from src import agent_admin_tools
+
+    agent = _usable_agent(agent_id, user, conn)
+    if agent_admin_tools.availability(agent, str(user["id"])) == "not_owner":
+        raise HTTPException(
+            status_code=404,
+            detail={
+                "error": "admin_tools_not_your_agent",
+                "message": agent_admin_tools.UNAVAILABLE_REASON["not_owner"],
+            },
+        )
+    return agent
+
+
+def _admin_tools_out(agent: dict, user_id: str) -> AgentAdminTools:
+    from src import agent_admin_tools
+
+    availability = agent_admin_tools.availability(agent, user_id)
+    if availability != "available":
+        return AgentAdminTools(
+            agent_id=agent["id"],
+            enabled=False,
+            available=False,
+            reason=agent_admin_tools.UNAVAILABLE_REASON[availability],
+        )
+    return AgentAdminTools(agent_id=agent["id"], enabled=agent_admin_tools.chosen(user_id, agent), available=True)
+
+
+@router.get("/admin-tools/agents/{agent_id}", response_model=AgentAdminTools)
+def get_agent_admin_tools(
+    agent_id: str,
+    user: dict = Depends(require_admin),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+) -> AgentAdminTools:
+    """Admins only: whether admin tools are on in your own conversations with one of your agents. A narrowed agent (selected data, connections, memory or plugins) can never have them (`available: false` with the reason). Your default agent starts with them on, every other agent off. `404 admin_tools_not_your_agent` for an agent you do not own, `501` on a DuckDB-backed instance."""
+    user_preferences_repo()
+    return _admin_tools_out(_own_agent_for_admin_tools(agent_id, user, conn), str(user["id"]))
+
+
+@router.put(
+    "/admin-tools/agents/{agent_id}",
+    response_model=AgentAdminTools,
+    dependencies=[Depends(require_session_token)],
+)
+def set_agent_admin_tools(
+    agent_id: str,
+    body: AgentAdminToolsUpdate,
+    user: dict = Depends(require_admin),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+) -> AgentAdminTools:
+    """Admins only: turn admin tools on or off in your own conversations with one of your agents. Nobody else who talks to the agent is affected. Browser session only: a chat, agent or personal token is refused, so an agent can never give itself admin tools. `400 admin_tools_unavailable` for a narrowed agent, `404 admin_tools_not_your_agent` for an agent you do not own, `501` on a DuckDB-backed instance. An open conversation gets the change with its next message."""
+    from src import agent_admin_tools
+
+    repo = user_preferences_repo()
+    agent = _own_agent_for_admin_tools(agent_id, user, conn)
+    availability = agent_admin_tools.availability(agent, str(user["id"]))
+    if availability != "available":
+        raise HTTPException(
+            status_code=400,
+            detail={"error": "admin_tools_unavailable", "message": agent_admin_tools.UNAVAILABLE_REASON[availability]},
+        )
+    enabled = repo.set_agent_admin_tools(str(user["id"]), agent["id"], body.enabled)
+    log_safe(
+        user_id=user["id"],
+        action="agent.admin_tools.update",
+        resource=f"agent:{agent['id']}",
+        params={"agent_id": agent["id"], "enabled": enabled},
+    )
+    return _admin_tools_out(agent, str(user["id"]))

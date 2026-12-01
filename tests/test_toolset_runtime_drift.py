@@ -125,7 +125,7 @@ def _resolved(seed: dict, person_id: str):
         evaluated_user_id=person_id,
         surface="interactive",
         viewer="admin",
-        engine="kai",
+        engine="docker",
     )
     assert out.check == "ok"
     return next((t for t in out.tools if t.tool_id == seed["tool_id"]), None)

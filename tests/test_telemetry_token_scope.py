@@ -14,6 +14,7 @@ def _telemetry_token():
         "analyst1",
         "analyst@test.com",
         CreateTokenRequest(name="otel", scope=TELEMETRY_SCOPE, expires_in_days=None),
+        allowed_scopes={TELEMETRY_SCOPE},
     ).token
 
 
@@ -24,6 +25,13 @@ def test_a_telemetry_token_may_omit_its_expiry(seeded_app):
 def test_any_other_scope_still_must_expire(seeded_app):
     with pytest.raises(HTTPException) as exc:
         mint_pat("analyst1", "analyst@test.com", CreateTokenRequest(name="x", scope="general", expires_in_days=None))
+    assert exc.value.status_code == 400
+
+
+def test_mint_pat_requires_an_explicit_allowlist_for_telemetry_scope():
+    with pytest.raises(HTTPException) as exc:
+        mint_pat("analyst1", "analyst@test.com", CreateTokenRequest(name="restricted", scope=TELEMETRY_SCOPE))
+
     assert exc.value.status_code == 400
 
 

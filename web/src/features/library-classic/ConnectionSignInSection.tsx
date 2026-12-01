@@ -3,8 +3,14 @@ import { useMemo } from 'react'
 import type { ApiClient } from '../../api/client'
 import { authorizeHref, ConnectionSignIn } from '../my-connections/ConnectionCard'
 import { myConnectionsApi, type ConnectBanner, type ConnectionSource } from '../my-connections/api'
-import { failureText } from '../user-memory/format'
-import { Note, SidePanelSection, SignInStatus, StateView, type SignInState } from '../../patterns'
+import {
+  LoadFailed,
+  Note,
+  SidePanelSection,
+  SignInStatus,
+  StateView,
+  type SignInState,
+} from '../../patterns'
 import { KEYS } from './api'
 import type { Entry } from './types'
 
@@ -105,9 +111,9 @@ export function ConnectionSignInSection({
       end={source && <SignInStatus state={signInState(source)} />}
     >
       {list.isPending ? (
-        <StateView state="loading" message="Loading…" />
+        <StateView state="loading" message="Loading your sign-in…" />
       ) : list.isError ? (
-        <StateView state="failed" message={'Failed to load: ' + failureText(list.error)} />
+        <LoadFailed what="your sign-in" query={list} />
       ) : !source ? (
         <StateView
           state="nothing_found"

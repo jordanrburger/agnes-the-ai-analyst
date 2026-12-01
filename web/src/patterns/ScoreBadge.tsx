@@ -1,5 +1,5 @@
-import { HoverCard, Popover } from '@keboola/design'
-import { useState, type ReactNode } from 'react'
+import { HoverCard } from '@keboola/design'
+import { useRef, useState, type ReactNode } from 'react'
 import { formatNumber } from './numberFormat'
 import './ScoreBadge.css'
 
@@ -83,7 +83,7 @@ export interface ScoreBadgeProps {
   provisionalLabel?: string
   size?: 'md' | 'sm'
   summary?: ReactNode
-  children?: ReactNode
+  onOpen?: () => void
 }
 
 function scoreWords(score: ScoreValue | null | undefined): string | null {
@@ -99,10 +99,10 @@ export function ScoreBadge({
   provisionalLabel = 'provisional',
   size = 'md',
   summary,
-  children,
+  onOpen,
 }: ScoreBadgeProps) {
-  const [open, setOpen] = useState(false)
   const [hovered, setHovered] = useState(false)
+  const suppress = useRef<'opened' | 'restored' | null>(null)
   const tone = grade.tone ?? 'neutral'
   const accessible = [name, scoreWords(score), grade.label, provisional ? provisionalLabel : null]
     .filter(Boolean)
@@ -126,7 +126,7 @@ export function ScoreBadge({
       </span>
     </>
   )
-  if (!children) {
+  if (!onOpen) {
     return (
       <span
         className="score-badge"
@@ -140,46 +140,50 @@ export function ScoreBadge({
     )
   }
   return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <HoverCard
-        open={hovered && !open && Boolean(summary)}
-        onOpenChange={setHovered}
-        openDelay={200}
-        closeDelay={150}
-      >
-        <HoverCard.Trigger asChild>
-          <Popover.Trigger asChild>
-            <button
-              type="button"
-              className="score-badge score-badge--button"
-              data-size={size}
-              aria-label={accessible}
-              aria-haspopup="dialog"
-            >
-              {face}
-            </button>
-          </Popover.Trigger>
-        </HoverCard.Trigger>
-        {summary ? (
-          <HoverCard.Content align="start" sideOffset={6} className="score-badge__summary">
-            {summary}
-          </HoverCard.Content>
-        ) : null}
-      </HoverCard>
-      <Popover.Content
-        align="start"
-        sideOffset={6}
-        collisionPadding={16}
-        aria-label={name}
-        className="score-badge__report"
-        onOpenAutoFocus={(event) => {
-          event.preventDefault()
-          ;(event.currentTarget as HTMLElement | null)?.focus()
-        }}
-      >
-        {children}
-      </Popover.Content>
-    </Popover>
+    <HoverCard
+      open={hovered && Boolean(summary)}
+      onOpenChange={(next) => {
+        if (next && suppress.current) return
+        setHovered(next)
+      }}
+      openDelay={200}
+      closeDelay={150}
+    >
+      <HoverCard.Trigger asChild>
+        <button
+          type="button"
+          className="score-badge score-badge--button"
+          data-size={size}
+          aria-label={accessible}
+          aria-haspopup="dialog"
+          onFocus={() => {
+            if (suppress.current === 'opened') suppress.current = 'restored'
+          }}
+          onBlur={() => {
+            if (suppress.current === 'restored') suppress.current = null
+          }}
+          onPointerEnter={() => {
+            if (suppress.current === 'restored') suppress.current = null
+          }}
+          onPointerLeave={() => {
+            if (suppress.current === 'restored') suppress.current = null
+          }}
+          onClick={(event) => {
+            event.currentTarget.focus()
+            suppress.current = 'opened'
+            setHovered(false)
+            onOpen()
+          }}
+        >
+          {face}
+        </button>
+      </HoverCard.Trigger>
+      {summary ? (
+        <HoverCard.Content align="start" sideOffset={6} className="score-badge__summary">
+          {summary}
+        </HoverCard.Content>
+      ) : null}
+    </HoverCard>
   )
 }
 

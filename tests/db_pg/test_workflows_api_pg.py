@@ -517,8 +517,8 @@ def test_admins_operate_instance_workflows_that_may_only_start_their_granted_job
     assert c.post("/api/workflows", json=body, headers=user).status_code == 404
     assert c.post("/api/workflows/validate", json=body, headers=admin).status_code == 200
     uncapped = {"yaml": _INSTANCE_YAML.replace("  usd: 1\n", ""), "instance": True}
-    warned = c.post("/api/workflows/validate", json=uncapped, headers=admin).json()
-    assert warned["valid"] and "budget_cap_missing" in {w["code"] for w in warned["warnings"]}, warned
+    unwarned = c.post("/api/workflows/validate", json=uncapped, headers=admin).json()
+    assert unwarned["valid"] and "budget_cap_missing" not in {w["code"] for w in unwarned["warnings"]}, unwarned
     assert users_repo().get_by_email("agnes@system.local") is None
     refused = c.post("/api/workflows", json={"yaml": _yaml(), "instance": True}, headers=admin)
     assert refused.status_code == 422, refused.text
@@ -629,6 +629,11 @@ def test_admins_operate_instance_workflows_that_may_only_start_their_granted_job
     run, _ = workflow_runs_repo().create_root_run(
         activation_id=activated.json()["id"], initiator_user_id="admin1", trigger_kind="manual", trigger_key=None
     )
+    from src.workflows.engine.jobs import kick_run
+
+    kick_run(run["id"])
+    shown = c.get(f"/api/workflow-runs/{run['id']}", headers=admin).json()
+    assert shown["job"]["status"] == "queued" and shown["job"]["due_at"] is None
     switch["on"], switch["engine"] = False, False
     assert c.get(f"/api/workflow-runs/{run['id']}", headers=admin).status_code == 200
     stopped = c.post(f"/api/workflow-runs/{run['id']}/cancel", headers=admin)
@@ -784,6 +789,10 @@ def test_an_edit_preview_applies_operations_in_the_owners_context_and_saves_noth
     assert valid["valid"] and valid["definition"]["do"][1]["assess"]["title"] == "Judge the comments"
     assert valid["definition"]["dsl"] == 1 and "title: Judge the comments" in valid["yaml"]
     assert [v["version_number"] for v in c.get(f"/api/workflows/{wf}", headers=owner).json()["versions"]] == [1]
+    assert valid["next_runs"] == []
+    zoned_trigger = {"schedule": "cron 0 7 * * 1-5", "timezone": "Europe/Prague"}
+    zoned = c.post(path, json={"ops": [{"op": "set", "field": "trigger", "value": zoned_trigger}]}, headers=owner)
+    assert zoned.json()["definition"]["trigger"] == zoned_trigger and len(zoned.json()["next_runs"]) == 3
 
     assert c.post(path, json={"ops": []}, headers=other).status_code == 404
     shared = c.patch(f"/api/artifacts/{wf}", json={"instance_audience": "everyone"}, headers=owner)

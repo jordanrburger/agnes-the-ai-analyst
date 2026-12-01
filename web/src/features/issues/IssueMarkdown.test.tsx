@@ -174,6 +174,12 @@ describe('IssueMarkdown links and images', () => {
     expect(link?.getAttribute('rel')).toBe('noopener noreferrer')
   })
 
+  it('keeps a relative link in the tab without the mark', () => {
+    const link = renderIssue('[issues](/issues)').querySelector('a')
+    expect(link?.getAttribute('href')).toBe('/issues')
+    expect(link?.getAttribute('target')).toBeNull()
+  })
+
   it.each([
     'javascript:alert(1)',
     'JaVaScRiPt:alert(1)',
@@ -206,7 +212,7 @@ describe('IssueMarkdown links and images', () => {
   it('keeps an escaped image literal', () => {
     const container = renderIssue('!\\[x](https://example.com/x.png)')
     expect(container.querySelector('img')).toBeNull()
-    expect(container.textContent).toBe('![x](https://example.com/x.png)')
+    expect(container.textContent).toBe('![x](https://example.com/x.png (opens in a new tab))')
   })
 
   it('keeps escaped markers literal', () => {

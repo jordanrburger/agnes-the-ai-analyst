@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
 import type { ApiClient } from '../../../api/client'
 import type { components } from '../../../api/schema'
+import { KEYS as DETAIL_KEYS } from '../../artifact-detail/api'
 import {
   AppLink,
   CodeBlock,
@@ -91,7 +92,10 @@ export function DataSection({
       if (error || !response.ok)
         throw new Error(errorText(error, 'The data settings couldn’t be saved.'))
       toast.success('Saved')
-      await queryClient.invalidateQueries({ queryKey: ['artifact-viewer', id] })
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['artifact-viewer', id] }),
+        queryClient.invalidateQueries({ queryKey: DETAIL_KEYS.contentsPages(id) }),
+      ])
     } catch (e) {
       setDraft(server)
       throw e
@@ -111,7 +115,10 @@ export function DataSection({
     } as never)
     if (error || !response.ok)
       throw new Error(errorText(error, 'The version lock couldn’t be saved.'))
-    await queryClient.invalidateQueries({ queryKey: ['artifact-viewer', id] })
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['artifact-viewer', id] }),
+      queryClient.invalidateQueries({ queryKey: DETAIL_KEYS.contentsPages(id) }),
+    ])
     if (!lock && savedMode === 'shared') [2000, 6000, 15000, 35000, 70000].forEach(reloadDataAfter)
   }
   const data = useQuery({
@@ -419,7 +426,7 @@ function QueryRow({
         title={q.name}
         sub={[
           q.description,
-          q.row_count != null ? `${q.row_count} rows${q.truncated ? ' (capped)' : ''}` : null,
+          q.row_count != null ? `${q.row_count} rows` : null,
           q.locked ? lockLabel(q) : null,
           q.refreshed_at ? `refreshed ${relativeAgo(q.refreshed_at)}` : 'never refreshed',
         ]

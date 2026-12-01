@@ -47,12 +47,14 @@ stop it, read its logs and change who can see it. If Artifacts is turned off
 on your instance, apps have their own [Apps](/apps) page instead.
 
 An app that runs as a service account (see *Running an app as a service
-account* below) is still a hosted app, and it carries a second mark, **Service
-app**, with the name of the account it runs as. It is listed with your other
-apps. On the [Apps](/apps) page **Filter → Type → Service app** lists only
-those apps, and **Filter → Type → Not a service app** hides them. Where apps are listed in Artifacts, the row shows the same mark and
-**Filter → Type** works the same way. `agnes app list` shows such an app as
-`hosted (service app)`.
+account* below) is a service app. It does a job for the instance, so admins
+manage it in Admin, and it is listed with your apps only when it has been
+shared with you, with a group you are in or with everyone, for example a
+dashboard you use. Owning it, collaborating on it or being an admin does not
+list it. Where it is listed it is still a hosted app and carries a second
+mark, **Service app**, with the name of the account it runs as; `agnes app
+list` shows it as `hosted (service app)`. Its page opens at its usual address
+for everyone who may open it.
 
 ## Who can build one
 
@@ -112,6 +114,13 @@ You choose who can open an app: **Private** (only you and the people you add
 as collaborators), **Groups**, or **Everyone**. As
 the owner, change it from the app's detail page (reached from its row in
 [Artifacts](/apps)), or ask {{ brand }} in chat.
+
+**Copy link** in the Share dialog copies the app's address and confirms who can
+open it today, from the saved sharing: the owner (named, unless that is you),
+the groups that **Can see** it and the people and groups on its **Can edit**
+list, each group counted once. While the dialog holds changes you
+have not saved, it says so, and the confirmation still describes the saved
+sharing.
 
 Decide how the app **reads data** before you share it widely:
 
@@ -174,6 +183,9 @@ an admin shares one with a group or with everyone, and {{ brand }} asks the
 admin to confirm first and records the confirmation in the audit log. Its
 owner and collaborators can still make it private or remove a group. An admin
 who binds an app that is already shared is asked to confirm in the same way.
+Admins find every service app in Admin › Apps (**Filter → Type → Service
+app**), on the service account's page and with `agnes admin apps usage
+--service`.
 
 If an admin adds a row-level access rule to a table after an owner-mode app has been shared, the admin is warned and the change is audited, but the app keeps running unchanged until you switch it. A linked app, which {{ brand }} does not run, is flagged too, and what its viewers see depends on the identity the app itself uses to query {{ brand }}.
 
@@ -282,7 +294,11 @@ From a terminal use `agnes app alerts <slug>`, or `agnes app alerts show <slug>`
 
 Everything above can also be done from the app's own page, so
 you do not need a terminal. Open the app and, as its owner, a collaborator or
-an admin, you get these sections below the app's header:
+an admin, you get these sections below the app's header. A closed section says
+what it holds before you open it, such as "Small · sleeps after 30 minutes",
+"2 variables · no secrets" or "3 jobs · last run failed", and a job whose last
+run failed is also named in the note at the top of the page with a link to that
+run:
 
 - **Runtime settings** holds the idle timeout, sleep mode and the app's size
   (shown to you, set by an administrator). When a change needs a redeploy, the
@@ -375,7 +391,12 @@ page, and its **...** menu has **Open in a new tab** and **Settings** (**Details
 if you only view the app); for an app you manage it also has Deploy, Share, Copy
 link, Stop and Move to trash. Settings opens in a panel beside the app, grouped
 as About, Access, Data, Agents, Operations, Variables & secrets, Runtime and
-Alerts, and the address keeps the open section. Details shows About and the
+Alerts, and the address keeps the open section. About starts with the app's status. For people who manage
+an app, a stopped app that ran before has **Start** and a failed one has
+**View logs**. **Who sees what** says who can open
+the app (**Change sharing**), who can change it (**See everyone** opens Access)
+and whose data it reads (**Change data access** opens Data); a list of details
+follows. Details shows About and the
 app's Code; the other groups are for people who manage the app, as on the
 app's own page. Operations opens deployments,
 logs, jobs and usage full width in place of the app, with **Back** to the app;
@@ -663,8 +684,8 @@ app bound to a service account also gets the account's
 any, such as reporting a problem to every admin. The command runs in the app's code
 directory after the app's
 `keboola-config/setup.sh`. A run reaches the internet only through the same
-proxy as the app, which allows any public host and refuses private networks;
-a list of hosts for one app is not available yet.
+proxy as the app, which allows any public host on ports 443 and 80 and refuses
+private networks; a list of hosts for one app is not available yet.
 
 A job runs on its schedule while the app is running or asleep, not while it
 is stopped or failed, and **Run now** is refused then too. A new job first
@@ -1018,11 +1039,11 @@ headers your app reads, in the same file, and sync it:
 }
 ```
 
-An action has a `name`, a `description`, a `method` (`POST`, `PUT`, `PATCH` or
-`DELETE`), a `path` inside your app (`{parameter}` in it is filled with that
+An action has a `name`, a `description`, a `method` (`GET`, `POST`, `PUT`, `PATCH` or
+`DELETE`; `GET` only with `"read_only": true`), a `path` inside your app (`{parameter}` in it is filled with that
 parameter's value, which must be required or have a default) and typed
 `parameters`; the others are sent as a JSON body (as a query string for
-`DELETE`). Agnes calls the app itself, as the person the agent acts for, and
+`DELETE` and `GET`). Agnes calls the app itself, as the person the agent acts for, and
 adds a signed `X-Agnes-Viewer` header plus the headers you list in
 `identity_headers`. A header value is plain ASCII text with `{email}`, `{name}`, `{id}`
 (the person the agent acts for), `{agent}` (the agent's id) and `{acting_as}`
@@ -1034,14 +1055,15 @@ header, because every hosted app shares one network. A value that is not plain A
 as a name with an accent, is percent-encoded. An action call carries who the agent acts
 for, never a data token, so an app on viewer identity cannot read data on the agent's
 behalf through it. Header names start
-with `x-`, never `x-agnes`. Declare up to 20 actions and 10 headers; actions
+with `x-`, never `x-agnes`. Declare as many actions as you need, up to 10 headers; actions
 need at least one header.
 
 An agent calls an action with `agnes app actions call <slug> <action> --param
 name=value` or the `data_app_action_call` tool; a sleeping app is started, and the call
-runs at once when the app is up in time, otherwise it answers `409 app_waking` and the agent calls again after
-about 30 seconds; a stopped or failed app
-answers `409 app_not_running`. The call is audited as
+runs at once when the app is up in time. Otherwise the answer is `409 app_waking` (the app was asleep and has just been
+started) or `409 app_starting` (it was already starting), each with `retry_after_seconds: 30` and a message that tells the
+agent to say so to the person and call the same action again after about 30 seconds, as long as it gets one of
+them; a stopped or failed app answers `409 app_not_running` and the agent does not retry. The call is audited as
 `data_app.agent_action_call` without its parameters, and what the app answers
 comes back as untrusted data with the app's status code. Only the agents you
 allowed (**Limit to these agents**) can call it.
@@ -1057,7 +1079,19 @@ nothing in your app, for example a lookup that must go through your own logic. T
 the Ask panel then runs it with the `data_app_action_read` tool, or
 `agnes app actions call --read-only`, with no approval card; Agnes refuses that call with
 `409 action_not_read_only` for any action that is not marked. Every other action keeps the
-Allow card. Agnes cannot check your code, so only declare `read_only` for an action that
+Allow card.
+
+**Data that stays in your app or at a third party.** A read-only action is also the way to
+let an agent read data that is not registered in Agnes and is never copied into it, for
+example rows your app reads live from another system. Declare a `GET` action, check the
+caller's rights in your app from the signed `X-Agnes-Viewer` identity (a refusal, such as
+`403`, comes back to the agent as the app's status code), and answer with JSON rows (a list
+of objects, or `{"rows": [...]}`). Agnes then adds a `table` (`columns`, `rows`, `row_count`,
+`truncated`) next to the raw `body`. Nothing is stored in Agnes; the answer is limited to
+64 KB, so aggregate in the app or let the action take paging parameters (an offset and a limit)
+that the agent sets, and keep every page under 64 KB. When the agent reads in a chat, the answer it received is part of that chat's history, like any other message in it.
+
+Agnes cannot check your code, so only declare `read_only` for an action that
 truly only reads: the flag is yours, an agent trusts it, and every call is audited with
 the flag's value.
 
@@ -1231,7 +1265,11 @@ sleep (from 1 minute to 48 hours, chosen from a list on the app's Settings tab),
 set the longest time an owner may choose and keep pause mode for admins
 (**Longest idle time an owner can set** and **Owners can choose pause mode** in
 the server settings); choices you cannot make are marked in the list, and an
-admin can set them for you. An app that already has such a setting keeps it. Plain
+admin can set them for you. An app that already has such a setting keeps it. A
+paused app keeps its memory only for a while: after **Free its memory after**
+(4 hours unless your admin changed it) it is removed, and its next visit starts it
+again, as a recreated app does. You can choose a shorter time for your app; only
+an admin can keep a paused app's memory longer than the instance allows. Plain
 environment variables and the app's size become part of the container, so they
 apply on the app's next deploy; {{ brand }} tells you when a redeploy is
 needed.

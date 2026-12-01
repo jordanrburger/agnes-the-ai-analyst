@@ -6,6 +6,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useBlocker, useNavigate, useRouteContext } from '@tanstack/react-router'
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { VIEWER_KEYS, viewerApi } from '../artifact-viewer/api'
+import { KEYS as DETAIL_KEYS } from '../artifact-detail/api'
 import { ShareButton } from '../artifact-viewer/bar'
 import type { ArtifactPanel } from './ArtifactPanels'
 import type { ApiClient } from '../../api/client'
@@ -139,6 +140,7 @@ import {
   type RangeChange,
 } from './transaction'
 import { useViewportRest } from './useViewportRest'
+import { brandNames } from '../../brand'
 
 type DialogName = 'link' | 'image' | 'formula' | 'publish' | 'preview' | 'discard' | 'rebase' | null
 
@@ -874,7 +876,7 @@ export function LiveEditor({
   })
   const lockReason = listLock ?? serverLock?.reason ?? null
   const locked = lockReason !== null
-  const brand = bootstrap.instance.brand_short || 'Agnes'
+  const brand = brandNames(bootstrap.instance).short
   const assistantSettings = useAssistantSettings()
   const agnesPanelOn =
     !embedded &&
@@ -1414,7 +1416,7 @@ export function LiveEditor({
       }
       leave()
     },
-    meta: { errorShownInline: true },
+    meta: { success: 'Unpublished changes discarded.', errorShownInline: true },
   })
 
   const blocker = useBlocker({
@@ -1972,7 +1974,7 @@ export function LiveEditor({
         minHeight: 0,
         minWidth: 0,
         flex: embedded ? '1 1 auto' : undefined,
-        height: embedded ? undefined : height ? `${height}px` : '100dvh',
+        height: embedded ? undefined : (height ?? '100dvh'),
       }}
       onKeyDownCapture={
         embedded
@@ -2118,6 +2120,7 @@ export function LiveEditor({
             artifactId={artifactId}
             title={title}
             me={userId}
+            ownerName={artifactView.data?.viewer?.owner_name ?? ''}
             canManage={canShare}
             onRename={() => {
               setArtifactPanel(null)
@@ -2644,6 +2647,9 @@ export function LiveEditor({
             }
             void queryClient.invalidateQueries({ queryKey: KEYS.mine })
             void queryClient.invalidateQueries({ queryKey: KEYS.pages(result.artifact_id) })
+            void queryClient.invalidateQueries({
+              queryKey: DETAIL_KEYS.contentsPages(result.artifact_id),
+            })
             if (assistantTab) refreshAssistantChat(slotContext)
             void queryClient.invalidateQueries({
               queryKey: workingCopyKey(result.artifact_id),

@@ -24,7 +24,7 @@ function NewFolderForm({ client, onOpenChange, onCreated }: NewFolderDialogProps
     setBusy(true)
     setError(null)
     try {
-      onCreated(await client.createCollection(name.trim()))
+      onCreated(await client.createCollection(name.trim(), true))
     } catch (err) {
       setBusy(false)
       setError(

@@ -10,6 +10,7 @@ import { InSpaces, lockedNote } from './InSpaces'
 import { SpaceCuration } from './SpaceCuration'
 import { spaceManageHref, spaceReaderHref, memberSpacePath } from './model'
 import { humanError } from '../../api/errorMessages'
+import { useUrlSearchTerm } from '../../patterns/listState'
 
 export function SpaceSection({
   client,
@@ -38,7 +39,7 @@ export function SpaceSection({
   const [pickerOpen, setPickerOpen] = useState(false)
   const [membershipDirty, setMembershipDirty] = useState(false)
   const [membershipGeneration, setMembershipGeneration] = useState(0)
-  const [memberSearch, setMemberSearch] = useState('')
+  const { term: memberSearch, setTerm: setMemberSearch } = useUrlSearchTerm('space_items_q')
   const members = useQuery({
     queryKey: ['artifact-detail', artifactId, 'space-members'],
     queryFn: () => client.spaceMembers(artifactId),

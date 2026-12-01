@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
+import type { ReactNode } from 'react'
 import { Note, SidePanelSection, StateView } from '../../patterns'
 import { call } from '../people/api'
 import type { AgentAccountability, AgentResponsibility } from '../people/model'
@@ -38,7 +39,25 @@ export function agentProposalsState(): {
   }
 }
 
-export function PlaceAbout({ agentId, canEdit }: { agentId: string; canEdit: boolean }) {
+export type PlaceFrame = (
+  part: 'place' | 'responsibilities',
+  title: string,
+  body: ReactNode,
+) => ReactNode
+
+const sectionFrame: PlaceFrame = (_part, title, body) => (
+  <SidePanelSection title={title}>{body}</SidePanelSection>
+)
+
+export function PlaceAbout({
+  agentId,
+  canEdit,
+  frame = sectionFrame,
+}: {
+  agentId: string
+  canEdit: boolean
+  frame?: PlaceFrame
+}) {
   const query = useQuery({
     queryKey: placeKey(agentId),
     queryFn: () =>
@@ -49,27 +68,25 @@ export function PlaceAbout({ agentId, canEdit }: { agentId: string; canEdit: boo
     retry: false,
   })
   if (query.isPending)
-    return (
-      <SidePanelSection title="Place">
-        <StateView state="loading" message="Loading its place…" />
-      </SidePanelSection>
-    )
+    return frame('place', 'Place', <StateView state="loading" message="Loading its place…" />)
   if (query.isError)
-    return (
-      <SidePanelSection title="Place">
-        <Note tone="danger" actions={[{ label: 'Try again', onClick: () => void query.refetch() }]}>
-          Couldn’t load where this agent sits.
-        </Note>
-      </SidePanelSection>
+    return frame(
+      'place',
+      'Place',
+      <Note tone="danger" actions={[{ label: 'Try again', onClick: () => void query.refetch() }]}>
+        Couldn’t load where this agent sits.
+      </Note>,
     )
   const accountability = query.data.accountability
   const proposals = agentProposalsState()
   if (!accountability) return null
   return (
     <>
-      <SidePanelSection title="Place">
-        <PlaceSection agentId={agentId} accountability={accountability} canEdit={canEdit} />
-      </SidePanelSection>
+      {frame(
+        'place',
+        'Place',
+        <PlaceSection agentId={agentId} accountability={accountability} canEdit={canEdit} />,
+      )}
       <ResponsibilitiesSection
         agentId={agentId}
         items={query.data.responsibilities ?? []}
@@ -77,6 +94,11 @@ export function PlaceAbout({ agentId, canEdit }: { agentId: string; canEdit: boo
         canPropose={proposals.available}
         isAdmin={proposals.isAdmin}
         missing={proposals.missing}
+        frame={
+          frame === sectionFrame
+            ? undefined
+            : (body) => frame('responsibilities', 'Responsibilities', body)
+        }
       />
     </>
   )

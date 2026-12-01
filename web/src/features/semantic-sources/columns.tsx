@@ -22,13 +22,6 @@ function fmtLastSync(s: SemanticSource) {
       </>
     )
   }
-  if (s.last_sync_status === 'ok') {
-    return (
-      <>
-        <StatusMark tone="ready" label="Synced" /> · {when}
-      </>
-    )
-  }
   if (s.last_sync_status === 'skipped') {
     return (
       <>
@@ -131,7 +124,11 @@ export const SEMANTIC_SOURCE_COLUMNS: Column<SemanticSource>[] = [
     cell: (s) => {
       const enabled = s.enabled !== false
       return (
-        <StatusMark tone={enabled ? 'ready' : 'stopped'} label={enabled ? 'Enabled' : 'Disabled'} />
+        <StatusMark
+          tone={enabled ? 'ready' : 'unavailable'}
+          label={enabled ? 'Enabled' : 'Disabled'}
+          quiet
+        />
       )
     },
   },

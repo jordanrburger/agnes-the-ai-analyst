@@ -1,4 +1,5 @@
-import { Button, DropdownMenu, Tooltip } from '@keboola/design'
+import { Button, Tooltip } from '@keboola/design'
+import { DropdownMenu } from './DropdownMenu'
 import type { ReactElement } from 'react'
 import type { SharingLevel } from './sharing'
 import { ChevronDown, Globe, Lock, Users } from '@keboola/design/icons'

@@ -1,6 +1,6 @@
 [project]
 name = "agnes-the-ai-analyst"
-version = "2026.48.0"
+version = "2026.49.0"
 description = "Agnes — self-hosted AI harness for organizations: governed data access, agents as an API, skills marketplace, corporate memory, hosted data apps, and agent surfaces (web chat, Slack, MCP, CLI)"
 requires-python = ">=3.11,<3.14"
 license = {file = "LICENSE"}
@@ -366,7 +366,7 @@ dev = [
     "hypothesis>=6.100.0",
     "faker>=24.0.0",
     "beautifulsoup4>=4.12",
-    "python-hcl2>=8.1.4",
+    "python-hcl2>=8.2.0",
     # NOTE: fastapi-debug-toolbar moved to the `server` extra (build-once —
     # ships in the production image, inert unless DEBUG=1). See `server` above.
     # Browser automation for the cloud-chat E2E suite (tests/e2e/test_chat_web.py).
@@ -462,7 +462,7 @@ line-length = 120
 target-version = "py313"
 
 [tool.ruff.lint]
-select = ["F", "B006", "B017", "B023", "PLE", "LOG", "RUF006"]
+select = ["F", "B006", "B017", "B023", "B904", "PLE", "LOG", "RUF006", "DTZ"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/artifacts/test_summaries_service.py" = ["F811"]
@@ -491,12 +491,11 @@ select = ["F", "B006", "B017", "B023", "PLE", "LOG", "RUF006"]
 "tests/test_chat_deck_preview_routes.py" = ["F811"]
 "tests/test_data_app_secrets_api.py" = ["F811"]
 "tests/test_data_app_settings_api.py" = ["F811"]
-"tests/test_kai_sandbox_profile_claim.py" = ["F811"]
 "tests/test_route_shadow_compare.py" = ["F811"]
 
 [tool.uv]
 dev-dependencies = [
-    "python-hcl2>=8.1.4",
+    "python-hcl2>=8.2.0",
     "pytest>=9.0.0",
     "pytest-timeout>=2.0.0",
     "pytest-xdist>=3.0.0",
@@ -544,4 +543,4 @@ url = "https://download.pytorch.org/whl/cpu"
 explicit = true
 
 [tool.agnes]
-released_changelog_sha256 = "50e207b358cded2c0893528fe72503c3a0e1c43be830137d4beadf844b39733c"
+released_changelog_sha256 = "9f456c5ba90a55ebb41689dfcbc1ed512cbc2b1da01e1cedb13ba4b046d839fe"

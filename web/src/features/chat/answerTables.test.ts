@@ -200,6 +200,28 @@ describe('spreadsheet exports', () => {
     expect(queryAccessOffersOf(lookup({ columns: ['n'], rows: [[0]] }))).toEqual([])
   })
 
+  it('draws no figure and offers no card for a restricted entry without packages', () => {
+    const row_scope = {
+      policied_tables: ['orders'],
+      restricted_tables: [{ table: 'orders', restricted_by: 'policy', state: 'no_access' }],
+    }
+    const zero = lookup({ columns: ['n'], rows: [[0]], row_scope })
+    expect(answerTableOf(zero)).toBeNull()
+    expect(queryAccessOffersOf(zero)).toEqual([])
+    const labelled = lookup({ columns: ['region', 'n'], rows: [['EU', 0]], row_scope })
+    expect(answerTableOf(labelled)).toBeNull()
+    const partial = {
+      policied_tables: ['orders'],
+      restricted_tables: [{ table: 'orders', restricted_by: 'policy', state: 'partial' }],
+    }
+    const readable = lookup({
+      columns: ['status', 'code'],
+      rows: [['Pending', 0]],
+      row_scope: partial,
+    })
+    expect(answerTableOf(readable)).not.toBeNull()
+  })
+
   it('reads the [restricted] lines of a Bash agnes query: no figure, and the package offered', () => {
     const line = (table: string) =>
       `[restricted] [{"table":"${table}","state":"no_access","card":"request","packages":[{"slug":"finance","name":"Finance"}]}]`

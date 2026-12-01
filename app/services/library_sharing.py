@@ -270,13 +270,18 @@ def share_group_ids_by_resource(resource_type: str) -> dict[str, set[str]]:
     100 identical full reads. Same sentinel collapse, same failure posture
     (an unreadable grants table means "nothing is shared", never a 500).
     """
+    return _grant_audiences(resource_type)
+
+
+def _grant_audiences(resource_type: str, resource_id: str | None = None) -> dict[str, set[str]]:
     from src.grant_scopes import carrier_group_id, reaches_everyone
     from src.repositories import resource_grants_repo
 
     try:
         carrier = carrier_group_id()
         out: dict[str, set[str]] = {}
-        for g in resource_grants_repo().list_all(resource_type=resource_type):
+        narrowed = {} if resource_id is None else {"resource_id": resource_id}
+        for g in resource_grants_repo().list_all(resource_type=resource_type, **narrowed):
             out.setdefault(g["resource_id"], set()).add(
                 EVERYONE_TARGET_ID if reaches_everyone(g, carrier) else g["group_id"]
             )
@@ -294,7 +299,7 @@ def current_share_group_ids(resource_type: str, resource_id: str) -> set[str]:
     never shows up in the dialog as a group that happens to grant
     everything.
     """
-    granted = set(share_group_ids_by_resource(resource_type).get(resource_id, set()))
+    granted = set(_grant_audiences(resource_type, resource_id).get(resource_id, set()))
     if store_template_is_public(resource_type, resource_id):
         granted.add(EVERYONE_TARGET_ID)
     return granted

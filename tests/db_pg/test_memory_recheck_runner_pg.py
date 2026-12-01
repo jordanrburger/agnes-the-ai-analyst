@@ -99,6 +99,7 @@ def _due():
 
 
 def test_a_failing_check_opens_one_update_proposal_with_the_run_as_evidence(world):
+    from src.corporate_memory.review import close_retire_proposals, retire_item
     from src.repositories import improvement_proposals_repo
 
     item_id = _item(world, "Bench is anyone without hours.", updated_days_ago=15)
@@ -114,9 +115,13 @@ def test_a_failing_check_opens_one_update_proposal_with_the_run_as_evidence(worl
     assert [e["evidence_kind"] for e in full["evidence"]] == ["recheck"]
     assert full["evidence"][0]["evidence_quote"].startswith("0/2 passes")
     assert _get(item_id)["verification"] == "failing"
+    assert full["payload"]["checked_revision"] == _get(item_id)["revision"]
     _request(item_id)
     _run(_executor(prefix="t"))
     assert len(_open(item_id)) == 1
+    retire_item(item_id, actor_id="admin1")
+    assert close_retire_proposals(item_id, actor_id="admin1") == [proposal["id"]]
+    assert _open(item_id) == []
 
 
 def test_a_passing_recheck_marks_the_item_verified_and_not_due(world):

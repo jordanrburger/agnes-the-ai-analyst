@@ -1,7 +1,17 @@
 import { useRouter, useRouterState } from '@tanstack/react-router'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { FacetSelection } from './facets'
 import { stringifySearch } from '../searchParams'
+
+export const SERVER_SEARCH_MAX = 200
+
+export const serverSearchTerm = (q: string | undefined): string | undefined =>
+  q?.trim().slice(0, SERVER_SEARCH_MAX).trim() || undefined
+
+export const withSearch = (q: string | undefined): { q?: string } => {
+  const term = serverSearchTerm(q)
+  return term ? { q: term } : {}
+}
 
 export interface ListSearch {
   q?: string
@@ -48,10 +58,24 @@ export function useListState(
   return { term, setTerm, selection, setSelection }
 }
 
-export function useUrlSearchTerm(param = 'q', enabled = true) {
+export interface UrlSearchTermOptions {
+  enabled?: boolean
+  pin?: Record<string, string | undefined>
+  count?: number
+}
+
+export function useUrlSearchTerm(
+  param = 'q',
+  { enabled = true, pin, count }: UrlSearchTermOptions = {},
+) {
   const router = useRouter()
+  const latestPin = useRef(pin)
+  useEffect(() => {
+    latestPin.current = pin
+  })
   const routed = useRouterState({
-    select: (state) => (state.location.search as Record<string, unknown>)[param],
+    select: (state) =>
+      enabled ? (state.location.search as Record<string, unknown>)[param] : undefined,
   })
   const search = useMemo<ListSearch>(
     () =>
@@ -66,17 +90,28 @@ export function useUrlSearchTerm(param = 'q', enabled = true) {
       const { pathname, search: current, hash } = router.state.location
       const next: Record<string, unknown> = { ...current }
       if (patch.q === undefined) delete next[param]
-      else next[param] = patch.q
+      else {
+        next[param] = patch.q
+        for (const [key, value] of Object.entries(latestPin.current ?? {}))
+          if (value !== undefined) next[key] = value
+      }
       void router.navigate({
         href: `${pathname}${stringifySearch(next)}${hash ? `#${hash}` : ''}`,
         replace: true,
         resetScroll: false,
+        ignoreBlocker: true,
       })
     },
     [router, param],
   )
   const { term, setTerm } = useListState(search, update, enabled)
-  return { term, setTerm }
+  const emptied = enabled && count === 0 && search.q !== undefined
+  useEffect(() => {
+    if (!emptied) return
+    setTerm('')
+    update({ q: undefined })
+  }, [emptied, setTerm, update])
+  return { term, setTerm, committed: search.q ?? '' }
 }
 
 export function viewHref(path: string, search: ListSearch, view: string | undefined): string {
@@ -85,3 +120,31 @@ export function viewHref(path: string, search: ListSearch, view: string | undefi
 
 export const openHref = <S extends ListSearch>(path: string, search: S, id: string): string =>
   path + stringifySearch({ ...search, open: id })
+
+export const clearWhenChanged =
+  <K extends string, P extends string>(scope: K, params: readonly P[]) =>
+  <S extends Partial<Record<K | P, unknown>>>({
+    search,
+    next,
+  }: {
+    search: S
+    next: (search: S) => S
+  }): S => {
+    const result = next(search)
+    if (result[scope] === search[scope]) return result
+    const kept = { ...result }
+    for (const param of params) if (kept[param] === search[param]) delete kept[param]
+    return kept
+  }
+
+export const termParams = <K extends string>(
+  raw: Record<string, unknown>,
+  keys: readonly K[],
+): Partial<Record<K, string>> => {
+  const out: Partial<Record<K, string>> = {}
+  for (const key of keys) {
+    const value = raw[key]
+    if (typeof value === 'string' && value.trim() !== '') out[key] = value
+  }
+  return out
+}

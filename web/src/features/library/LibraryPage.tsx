@@ -920,8 +920,9 @@ export function useLibraryPage({
       footer: insideFilesOn ? (
         <>
           <DocumentHits
-            search={(q, signal) => searchDocuments(api, q, undefined, signal)}
+            search={(q, signal, narrow) => searchDocuments(api, q, undefined, signal, narrow)}
             q={term}
+            formats={selection.format}
             title="Found inside files"
             emptyText={`No file you can open mentions “${term.trim()}” inside.`}
             showCollection

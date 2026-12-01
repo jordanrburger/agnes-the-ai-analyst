@@ -55,7 +55,12 @@ class TestOwnerSleepLimits:
         assert patch("owner", "sapp", {"idle_timeout_s": 7200}).status_code == 200
         r = patch("admin", "sapp", {"idle_timeout_s": 86400, "sleep_mode": "pause"})
         assert r.status_code == 200, r.text
-        assert r.json()["sleep_limits"] == {"max_idle_timeout_s": 7200, "owner_pause_allowed": False}
+        assert r.json()["sleep_limits"] == {
+            "max_idle_timeout_s": 7200,
+            "owner_pause_allowed": False,
+            "stop_paused_after_s": 14400,
+            "stop_paused_after_per_app": False,
+        }
 
     def test_an_app_already_above_the_limits_keeps_its_setting(self, owned, patch, limited):
         assert patch("admin", "sapp", {"idle_timeout_s": 86400, "sleep_mode": "pause"}).status_code == 200
@@ -87,8 +92,9 @@ class TestLiveSettings:
     def test_out_of_range_runtime_settings_clamped(self, owned, patch, body):
         assert patch("owner", "sapp", body).status_code == 400
 
-    def test_files_cache_ttl_s_requires_postgres_backend(self, owned, patch):
-        r = patch("owner", "sapp", {"files_cache_ttl_s": 300})
+    @pytest.mark.parametrize("field", ["files_cache_ttl_s", "stop_paused_after_s"])
+    def test_postgres_only_settings_require_postgres_backend(self, owned, patch, field):
+        r = patch("owner", "sapp", {field: 300})
         assert (r.status_code, r.json()["error"]) == (501, "requires_postgres_backend")
 
     def test_sleep_mode_validated(self, owned, patch):

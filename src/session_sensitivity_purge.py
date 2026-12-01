@@ -208,6 +208,7 @@ def _erase_chat_content(chat_id: str) -> None:
     from app.chat.workdir import UPLOAD_STORAGE_FLAT, remove_upload_storage
     from src.repositories import (
         agent_runs_repo,
+        chat_message_reactions_repo,
         chat_session_repo,
         chat_turn_outputs_repo,
         chat_upload_conversions_repo,
@@ -219,6 +220,7 @@ def _erase_chat_content(chat_id: str) -> None:
     chat_session_repo().set_title(chat_id, ERASED)
     agent_runs_repo().scrub_sessions([chat_id])
     chat_turn_outputs_repo().delete_for_session(chat_id)
+    chat_message_reactions_repo().delete_for_session(chat_id)
     uploads = chat_uploads_repo()
     for upload in uploads.owned_by_chat(chat_id):
         email = str(upload["owner_email"])
@@ -230,3 +232,4 @@ def _erase_chat_content(chat_id: str) -> None:
             remove_upload_storage(email, upload)
             uploads.delete(owner_email=email, upload_id=str(upload["id"]))
         chat_upload_conversions_repo().delete(str(upload["id"]))
+    chat_upload_conversions_repo().delete_for_chat(chat_id)

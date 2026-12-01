@@ -1,0 +1,12 @@
+{
+  "apply": [
+    "0672_data_app_signals",
+    "0673_data_app_signal_reports",
+    "0674_brain_pages",
+    "0675_brain_pages_for_people",
+    "0676_brain_pages_brains",
+    "0677_brain_conflict_comments",
+    "0678_search_index"
+  ],
+  "stamp": "0680_workflow_run_history"
+}

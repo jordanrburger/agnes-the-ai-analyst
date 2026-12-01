@@ -134,22 +134,24 @@ def test_search_tools_are_always_untrusted(monkeypatch):
 def test_copilot_wire_names_classify_like_claude(monkeypatch):
     _trust(monkeypatch)
     for wire_name in ("view_image", "task", "skill", "agnes-foundation-query"):
-        sources = classify_result(canonical_tool_name(wire_name, wire="openai"), {}, "x")
+        sources = classify_result(canonical_tool_name(wire_name), {}, "x")
         assert sources[0].trusted, wire_name
 
 
 def test_copilot_names_map_onto_claude_forms():
-    assert canonical_tool_name("bash", wire="openai") == "Bash"
-    assert canonical_tool_name("agnes-foundation-query", wire="openai") == FOUNDATION + "query"
-    assert canonical_tool_name("agnes-whoami", wire="openai") == "mcp__agnes__whoami"
-    assert canonical_tool_name("plug-thing", wire="openai", servers=["plug"]) == "mcp__plug__thing"
-    assert canonical_tool_name("mystery", wire="openai") == "mystery"
-    assert canonical_tool_name("bash", wire="anthropic") == "bash"
+    assert canonical_tool_name("bash") == "Bash"
+    assert canonical_tool_name("agnes-foundation-query") == FOUNDATION + "query"
+    assert canonical_tool_name("agnes-core-agent_list") == FOUNDATION + "agent_list"
+    assert canonical_tool_name("agnes-whoami") == "mcp__agnes__whoami"
+    assert canonical_tool_name("plug-thing", servers=["plug"]) == "mcp__plug__thing"
+    assert canonical_tool_name("mystery") == "mystery"
+    for claude_name in ("Bash", "Read", "WebFetch", "EnterPlanMode", FOUNDATION + "query", "mcp__agnes__whoami"):
+        assert canonical_tool_name(claude_name) == claude_name
 
 
 def test_a_copilot_foundation_connector_stays_untrusted(monkeypatch):
     _trust(monkeypatch)
-    tool = canonical_tool_name("agnes-foundation-vendor_do_thing", wire="openai")
+    tool = canonical_tool_name("agnes-foundation-vendor_do_thing")
     monkeypatch.setattr(oc, "connector_source_id", lambda name: "crm" if name == "vendor_do_thing" else None)
     assert not classify_result(tool, {}, "x")[0].trusted
 
@@ -185,7 +187,6 @@ def _outside_family(name: str) -> bool:
     return (
         "fetch" in name
         or name.startswith("computer_")
-        or name.startswith("agent_exchange")
         or name == "agent_ask"
         or name.startswith("apify_")
     )

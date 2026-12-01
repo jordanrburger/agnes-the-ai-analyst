@@ -2085,11 +2085,11 @@ def _resolve_session_target(username: str, session_file: str) -> tuple[str, Path
         path = (root / name / session_file).resolve()
         try:
             path.relative_to(root)
-        except ValueError:
+        except ValueError as exc:
             if idx == 0:
                 # The segment the caller actually typed escaped the root —
                 # name it, rather than hiding it behind a 404.
-                raise HTTPException(status_code=400, detail="path escape rejected")
+                raise HTTPException(status_code=400, detail="path escape rejected") from exc
             continue
         if path.is_file():
             return name, path

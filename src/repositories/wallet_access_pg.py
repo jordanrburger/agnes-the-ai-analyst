@@ -16,6 +16,7 @@ from sqlalchemy.exc import IntegrityError
 from app.instance_config import get_value
 from src.models.wallet_access import UNPAID_FAILURE_REASONS
 from src.repositories import system_secrets_repo
+from src.term_search import all_terms
 
 if TYPE_CHECKING:
     from src.wallet.control_audit import ControlAudit
@@ -27,6 +28,32 @@ _ACCESS_SELECT = (
     "SELECT a.*, COALESCE((SELECT array_agg(g.group_id ORDER BY g.group_id) FROM purchased_access_groups g"
     " WHERE g.access_id = a.id), ARRAY[]::text[]) AS group_ids FROM purchased_access a"
 )
+_SERVICE_SEARCH_FIELDS = (
+    "a.adapter",
+    "(SELECT n.name FROM unnest(CAST(:service_keys AS text[]), CAST(:service_names AS text[])) AS n(key, name)"
+    " WHERE n.key = a.adapter)",
+)
+_PEOPLE_SEARCH_FIELDS = (
+    "(SELECT ag.name FROM agents ag WHERE ag.id = a.buying_agent_id)",
+    "(SELECT string_agg(concat_ws(' ', u.name, u.email), ' ') FROM users u WHERE u.id = a.manager_user_id"
+    " OR u.id IN (SELECT pc.payer_user_id FROM access_credentials pc WHERE pc.access_id = a.id))",
+)
+
+
+def _access_search(q: str | None, search_people: bool) -> tuple[list[str], dict[str, Any]]:
+    from src.wallet.access_adapters import ADAPTERS
+
+    fields = _SERVICE_SEARCH_FIELDS + (_PEOPLE_SEARCH_FIELDS if search_people else ())
+    clauses, params = all_terms(fields, q)
+    if not clauses:
+        return [], {}
+    return clauses, {
+        **params,
+        "service_keys": list(ADAPTERS),
+        "service_names": [adapter.display_name for adapter in ADAPTERS.values()],
+    }
+
+
 _LOCKED_CREDENTIAL = (
     "SELECT c.*, a.status AS access_status FROM access_credentials c"
     " JOIN purchased_access a ON a.id = c.access_id WHERE c.id = :id FOR UPDATE OF a, c"
@@ -783,9 +810,14 @@ class WalletAccessPgRepository:
         newest_first: bool = False,
         limit: int | None = None,
         offset: int = 0,
+        q: str | None = None,
+        search_people: bool = False,
     ) -> list[dict[str, Any]]:
         clauses = ["TRUE"]
         params: dict[str, Any] = {"offset": offset}
+        terms, term_params = _access_search(q, search_people)
+        clauses += terms
+        params |= term_params
         if adapter is not None:
             clauses.append("a.adapter = :adapter")
             params["adapter"] = adapter

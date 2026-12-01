@@ -220,7 +220,7 @@ def test_deploy_layer_overlays_from_env_survive_the_recreate(tmp_path):
 
     chain = calls[0]["compose_file"]
     assert "docker-compose.dispatcher.yml" in chain
-    assert "docker-compose.kai-agent.yml" in chain
+    assert "docker-compose.kai-agent.yml" not in chain
 
 
 def test_a_role_split_chain_is_left_alone(tmp_path):
@@ -277,13 +277,10 @@ def test_a_configured_tls_profile_is_not_passed_twice(tmp_path):
     [
         "AGNES_DATA_APPS_ENABLED=true\n",
         "AGNES_CHAT_PROVIDER=docker\n",
-        "KAI_SANDBOX_GATEWAY_KEY=some-key\n",
     ],
-    ids=["data-apps", "chat-docker", "kai-sandbox-gateway"],
+    ids=["data-apps", "chat-docker"],
 )
 def test_every_apps_runner_consumer_keeps_the_sidecar_up(tmp_path, env_file):
-    """Three independent consumers of the one apps-runner sidecar. A recovery
-    that finds Caddy and the runner both down must bring both back."""
     _result, calls = _run_block(tmp_path, backend="side_car", env_file=env_file)
     assert "apps" in _profiles(calls[0]["argv"])
 
@@ -406,49 +403,11 @@ def test_the_extraction_replica_count_defaults_to_one(tmp_path):
     assert "--scale extraction-worker=1" in up[0]["argv"], up[0]["argv"]
 
 
-def test_the_optional_engine_overlay_comes_up_after_the_base_stack(tmp_path):
-    """The kai-agent overlay's one-shot migrator fails independently of the
-    base stack, so the base chain goes up first WITHOUT it — the split the
-    startup script and agnes-auto-upgrade.sh already apply."""
-    _result, calls = _run_block(
-        tmp_path,
-        backend="side_car",
-        env_compose_file=f"{_VM_CHAIN}:docker-compose.kai-agent.yml",
-    )
-
-    up = [c for c in calls if "up -d" in c["argv"]]
-    assert len(up) == 2, f"expected a base pass then a full pass; got {up}"
-    assert "docker-compose.kai-agent.yml" not in up[0]["compose_file"]
-    assert "docker-compose.kai-agent.yml" in up[1]["compose_file"]
-    # The filter must remove only that overlay.
-    assert "docker-compose.postgres.yml" in up[0]["compose_file"]
-    assert "docker-compose.postgres-host-mount.yml" in up[0]["compose_file"]
-
-
-def test_a_failing_engine_sidecar_never_keeps_caddy_down(tmp_path):
-    """`set -o pipefail` is on, so before the split a failing engine migration
-    aborted the run before caddy existed — and with the certificate bytes
-    already written the next tick sees CHANGED=0 and never returns here."""
-    result, calls = _run_block(
-        tmp_path,
-        backend="side_car",
-        env_compose_file=f"{_VM_CHAIN}:docker-compose.kai-agent.yml",
-        fail_up_when_chain_has="docker-compose.kai-agent.yml",
-    )
-
-    assert result.returncode == 0, result.stderr
-    up = [c for c in calls if "up -d" in c["argv"]]
-    assert len(up) == 2 and "docker-compose.kai-agent.yml" not in up[0]["compose_file"]
-    assert "kai-agent" in result.stdout
-
-
 def test_a_failing_base_stack_still_fails_the_run(tmp_path):
-    """Only the OPTIONAL overlay is tolerated. A base stack that cannot come
-    up is a real failure and must surface on the unit."""
     result, _calls = _run_block(
         tmp_path,
         backend="side_car",
-        env_compose_file=f"{_VM_CHAIN}:docker-compose.kai-agent.yml",
+        env_compose_file=_VM_CHAIN,
         fail_up_when_chain_has="docker-compose.postgres-host-mount.yml",
     )
 
@@ -486,7 +445,7 @@ def test_the_rotator_sources_the_shared_resolver_and_reconciles(tmp_path):
     assert "agnes_resolve_compose_file" in body
     assert "agnes_compose_file_reconcile" in body, (
         "reconcile, not substitute — the resolver has no opinion about the "
-        "deploy layer's own overlays (dispatcher / mtier / kai-agent)"
+        "deploy layer's own overlays (dispatcher / mtier)"
     )
     assert "PROFILE_ARGS" in body
 
@@ -497,16 +456,6 @@ def test_the_header_reads_the_configured_profiles():
     against a value nothing produces."""
     body = ROTATE.read_text()
     assert 'COMPOSE_PROFILES="$(_env_get COMPOSE_PROFILES)"' in body
-
-
-def test_the_sandbox_gateway_key_is_never_assigned_or_printed():
-    """It is a secret. agnes-auto-upgrade.sh only ever tests it inline, and so
-    must this script — no variable, no echo."""
-    body = ROTATE.read_text()
-    assert "KAI_SANDBOX_GATEWAY_KEY=" not in body
-    for line in body.splitlines():
-        if "KAI_SANDBOX_GATEWAY_KEY" in line:
-            assert line.strip().startswith("[ -n "), line
 
 
 @pytest.mark.parametrize("script", sorted(p.name for p in OPS.glob("*.sh")))

@@ -455,6 +455,12 @@ ADMIN_NAV_SECTIONS: list[dict] = [
                 "when": "can_data_apps",
             },
             {
+                "label": "Service workflows",
+                "href": "/admin/service-workflows",
+                "gloss": "Automation that runs for the whole instance, and its built-in jobs",
+                "match": ["/admin/service-workflows"],
+            },
+            {
                 "label": "Submissions",
                 "href": "/admin/store/submissions",
                 "gloss": "Plugins, skills and agent templates awaiting review",

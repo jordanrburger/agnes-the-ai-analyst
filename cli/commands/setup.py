@@ -75,16 +75,16 @@ def bootstrap(
     except Exception as e:
         typer.echo(f"Connection error: {e}", err=True)
         typer.echo("Is the server running? Check: docker compose ps")
-        raise typer.Exit(1)
+        raise typer.Exit(1) from e
     if resp.status_code == 200:
         from cli.config import save_token
 
         try:
             data = resp.json()
             token, admin_email = data["access_token"], data["email"]
-        except (ValueError, KeyError, TypeError):
+        except (ValueError, KeyError, TypeError) as exc:
             typer.echo("Unexpected response from the server; check that AGNES_SERVER points at Agnes.", err=True)
-            raise typer.Exit(1)
+            raise typer.Exit(1) from exc
         typer.echo(f"Admin user created: {admin_email}")
         try:
             save_token(token, admin_email)
@@ -94,7 +94,7 @@ def bootstrap(
             typer.echo(
                 f"The admin exists on {server}; do not bootstrap again. Fix the CLI config directory, then sign in."
             )
-            raise typer.Exit(1)
+            raise typer.Exit(1) from e
         typer.echo("Token saved — you are now logged in as admin.")
         typer.echo("\nNext: agnes setup test-connection")
     elif resp.status_code == 403:
@@ -135,7 +135,7 @@ def test_connection():
 
     except Exception as e:
         typer.echo(f"  FAILED: {e}", err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from e
 
     typer.echo("\nNext: agnes setup first-sync")
 
@@ -158,7 +158,7 @@ def first_sync():
             raise typer.Exit(1)
     except Exception as e:
         typer.echo(f"  Error: {e}", err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from e
 
     typer.echo("\nWait for sync to complete, then: agnes setup verify")
 

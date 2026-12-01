@@ -369,4 +369,13 @@
     outline: var(--ds-focus-outline);
     outline-offset: var(--ds-focus-outline-offset);
 }
+.skip-link.skip-link--ask {
+    top: auto;
+    bottom: var(--space-6, 24px);
+    left: 50%;
+    transform: translate(-50%, 200%);
+}
+.skip-link.skip-link--ask:focus-visible {
+    transform: translate(-50%, 0);
+}
 #main-content:focus { outline: none; }

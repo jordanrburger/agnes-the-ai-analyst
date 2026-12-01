@@ -145,9 +145,9 @@ describe('CatalogPackageDetail — loading and error states', () => {
     expect(await screen.findByText('This package no longer exists.')).toBeInTheDocument()
   })
 
-  it('renders failed for any other error status', async () => {
+  it('renders no access for a 403', async () => {
     mount(PATH, failWith(403))
-    expect(await screen.findByText('Failed to load this package.')).toBeInTheDocument()
+    expect(await screen.findByText("You don't have access to this package.")).toBeInTheDocument()
   })
 })
 

@@ -32,6 +32,16 @@ import type {
   EditorActionGroup,
   EditorUnavailableAction,
 } from '../types'
+import {
+  allChoices,
+  problemOf,
+  toolGroup,
+  toolLine,
+  toolUnavailable,
+  type ConnectionTool,
+  type ConnectionToolChoice,
+  type ConnectionToolChoices,
+} from './connectionTools'
 import type { Control } from './fields'
 import { stepsOf, titleOf, type Titles } from './ops'
 
@@ -52,7 +62,13 @@ export interface KindMenuOptions {
   contracts: readonly ContractView[]
   instance: boolean
   root: boolean
-  onPick: (kind: InsertKind, contract?: ContractView) => void
+  connectionTools?: ConnectionToolChoices
+  onPick: (kind: InsertKind, contract?: ContractView, tool?: PickedTool) => void
+}
+
+export interface PickedTool {
+  binding: string
+  tool: ConnectionTool
 }
 
 const MENU_ICONS: Record<EditorIcon, ComponentType<{ 'aria-hidden'?: boolean }>> = {
@@ -113,6 +129,7 @@ function actionItems(
   groups: readonly EditorActionGroup[],
   instance: boolean,
   onPick: KindMenuOptions['onPick'],
+  connections: readonly ConnectionToolChoice[] = [],
 ): OverflowMenuItem[] {
   const entries: ActionEntry[] = [
     ...contracts.map((contract) => ({
@@ -144,6 +161,35 @@ function actionItems(
     ...(stray.length > 0
       ? [{ label: OTHER_SERVICE, icon: undefined, description: undefined, entries: stray }]
       : []),
+    ...connections.map((choice) => {
+      const problem = problemOf(choice)
+      const entries: ActionEntry[] = problem
+        ? [
+            {
+              name: `${choice.binding}:`,
+              label: 'Tools',
+              icon: undefined,
+              item: { disabled: true, disabledReason: problem },
+            },
+          ]
+        : choice.tools.map((tool): ActionEntry => ({
+            name: `${choice.binding}:${tool.name}`,
+            label: tool.name,
+            icon: undefined,
+            item: {
+              description: toolLine(tool) || undefined,
+              ...(toolUnavailable(tool)
+                ? { disabled: true, disabledReason: toolUnavailable(tool) }
+                : { onSelect: () => onPick('call', undefined, { binding: choice.binding, tool }) }),
+            },
+          }))
+      return {
+        label: toolGroup(choice.binding),
+        icon: 'connection' as EditorIcon | undefined,
+        description: undefined,
+        entries,
+      }
+    }),
   ].filter((row) => row.entries.length > 0)
   const usable = (row: (typeof rows)[number]) => row.entries.some((entry) => !entry.item.disabled)
   const ordered = [...rows.filter(usable), ...rows.filter((row) => !usable(row))]
@@ -184,7 +230,14 @@ export function kindMenu(options: KindMenuOptions): OverflowMenuItem[] {
       INSTANCE_ACTIONS.has(contract.name) === instance &&
       !heldNames.has(contract.name),
   )
-  const actions = actionItems(offered, held, catalogue.action_groups ?? [], instance, onPick)
+  const actions = actionItems(
+    offered,
+    held,
+    catalogue.action_groups ?? [],
+    instance,
+    onPick,
+    instance ? [] : allChoices(options.connectionTools),
+  )
   if (instance) {
     if (!root) return unavailable('A service workflow keeps all its steps in one list.')
     if (actions.length === 0)
@@ -269,8 +322,8 @@ export function stepMenu(
         ? `“${titleOf(titles, place.fork)}” needs at least ${MIN_BRANCHES} branches; add another one first.`
         : null
     return [
-      { label: 'Move up', disabled: true, disabledReason: order },
-      { label: 'Move down', disabled: true, disabledReason: order },
+      { label: 'Move earlier', disabled: true, disabledReason: order },
+      { label: 'Move later', disabled: true, disabledReason: order },
       few
         ? { label: 'Move to…', disabled: true, disabledReason: few }
         : { label: 'Move to…', onSelect: actions.moveTo },
@@ -282,22 +335,22 @@ export function stepMenu(
   return [
     index === 0
       ? {
-          label: 'Move up',
+          label: 'Move earlier',
           disabled: true,
           disabledReason: `“${title}” is already the first step here.`,
         }
       : {
-          label: 'Move up',
+          label: 'Move earlier',
           onSelect: () => actions.move({ list: at, after: names[index - 2] ?? null }),
         },
     index === names.length - 1
       ? {
-          label: 'Move down',
+          label: 'Move later',
           disabled: true,
           disabledReason: `“${title}” is already the last step here.`,
         }
       : {
-          label: 'Move down',
+          label: 'Move later',
           onSelect: () => actions.move({ list: at, after: names[index + 1] ?? null }),
         },
     { label: 'Move to…', onSelect: actions.moveTo },
@@ -329,6 +382,20 @@ export function within(definition: Definition | null | undefined, name: string):
   return new Set(body ? stepsOf({ do: [{ [name]: body }] }).keys() : [name])
 }
 
+function allowedSlots(
+  slots: readonly Slot[],
+  definition: Definition,
+  name: string,
+  place: Place | undefined,
+): Slot[] {
+  const inside = within(definition, name)
+  const here = (slot: Slot) =>
+    place?.kind === 'list' &&
+    sameList(slot.list, place.list) &&
+    (slot.after === name || slot.after === (place.names[place.index - 1] ?? null))
+  return slots.filter((slot) => !(slot.list.owner && inside.has(slot.list.owner)) && !here(slot))
+}
+
 export function moveTargets(
   slots: readonly Slot[],
   definition: Definition,
@@ -336,22 +403,22 @@ export function moveTargets(
   titles: Titles,
 ): MoveTarget[] {
   const place = placesOf(definition).get(name)
-  const inside = within(definition, name)
-  const here = (slot: Slot) =>
-    place?.kind === 'list' &&
-    sameList(slot.list, place.list) &&
-    (slot.after === name || slot.after === (place.names[place.index - 1] ?? null))
-  return slots.flatMap((slot) => {
-    if ((slot.list.owner && inside.has(slot.list.owner)) || here(slot)) return []
-    return [
-      {
-        id: slot.id,
-        label: slot.after === null ? 'At the start' : `After “${titleOf(titles, slot.after)}”`,
-        group: listGroup(slot.list, titles),
-        slot: { list: slot.list, after: slot.after },
-      },
-    ]
-  })
+  return allowedSlots(slots, definition, name, place).map((slot) => ({
+    id: slot.id,
+    label: slot.after === null ? 'At the start' : `After “${titleOf(titles, slot.after)}”`,
+    group: listGroup(slot.list, titles),
+    slot: { list: slot.list, after: slot.after },
+  }))
+}
+
+export function dropSlots(
+  slots: readonly Slot[],
+  definition: Definition,
+  name: string,
+  place: Place | undefined,
+): string[] {
+  if (!place || (place.kind === 'branch' && place.branches.length <= MIN_BRANCHES)) return []
+  return allowedSlots(slots, definition, name, place).map((slot) => slot.id)
 }
 
 export type LoopMode = 'in' | 'while' | 'both'

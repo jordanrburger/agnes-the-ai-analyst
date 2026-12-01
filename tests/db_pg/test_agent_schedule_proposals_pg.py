@@ -66,6 +66,22 @@ def world(state_backend, seeded_app_both, monkeypatch):
     )
 
 
+@pytest.fixture(autouse=True)
+def _asks_by_default(world):
+    world.flags["approval_levels"] = True
+    _level("ask")
+
+
+def _level(level: str) -> None:
+    from src.repositories import user_preferences_repo
+
+    user_preferences_repo().set_approval_level("owner1", level)
+
+
+def _undo(world, proposal_id, credential=None):
+    return world.client.post(f"/api/v1/schedule-proposals/{proposal_id}/undo", headers=_auth(credential or world.owner))
+
+
 def _live_turn(world, *, email=OWNER, user_id="owner1", surface="web", **extra):
     from app.chat.turn_context import TurnRecord, publish_turn
     from app.chat.types import Surface
@@ -267,6 +283,75 @@ def test_a_draft_agent_and_a_taken_name_are_refused(world):
     assert agents_repo().get_by_id(world.agent_id)["status"] == "draft"
     draft = _propose(world, session, name="Another")
     assert draft.status_code == 409 and draft.json()["detail"]["code"] == "agent_is_draft"
+
+
+def test_a_schedule_set_up_in_a_default_agent_chat_reports_its_runs_into_that_chat(world, monkeypatch):
+    from app.chat import copilot_background_runs
+    from src import session_purge
+    from src.repositories import (
+        agent_runs_repo,
+        agent_schedules_repo,
+        agents_repo,
+        chat_message_repo,
+        chat_session_repo,
+    )
+
+    default = agents_repo().get_or_create_default("owner1")
+    world.agent_id = default["id"]
+    monkeypatch.setattr(copilot_background_runs, "enabled", lambda config=None: False)
+    assert _propose(world, _live_turn(world)).json()["detail"]["code"] == "default_agent"
+
+    monkeypatch.setattr(copilot_background_runs, "enabled", lambda config=None: True)
+    session = _live_turn(world)
+    proposed = _propose(world, session)
+    assert proposed.status_code == 201
+    url = f"/api/v1/schedule-proposals/{proposed.json()['id']}/confirm"
+    schedule_id = world.client.post(url, headers=_auth(world.owner)).json()["schedule"]["id"]
+
+    def run_now() -> str:
+        started = world.client.post(
+            f"/api/v1/agents/{default['slug']}/schedules/{schedule_id}/runs", headers=_auth(world.owner)
+        )
+        assert started.status_code == 202, started.text
+        return started.json()["run_id"]
+
+    def listed(chat_id: str) -> list[str]:
+        runs = world.client.get(
+            f"/api/chat/agents/{world.agent_id}/runs", params={"session_id": chat_id}, headers=_auth(world.owner)
+        )
+        return [item["run_id"] for item in runs.json()["items"]]
+
+    first = run_now()
+    assert listed(session.id) == [first]
+    assert listed(_live_turn(world).id) == []
+    found = world.client.get(f"/api/chat/agents/{world.agent_id}/runs/{first}/conversation", headers=_auth(world.owner))
+    assert found.json()["session_id"] == session.id
+
+    assert agent_runs_repo().mark_running(first)
+    assert agent_runs_repo().close_run(first, "succeeded")
+    import sqlalchemy as sa
+
+    from src.db_pg import get_engine
+
+    with get_engine().begin() as conn:
+        conn.execute(
+            sa.text("UPDATE jobs SET status = 'done' WHERE id = :id"), {"id": agent_runs_repo().get(first)["job_id"]}
+        )
+    assert chat_session_repo().hard_delete_session(session.id, require_archived=False)
+    session_purge.purge_chat_sessions([session.id], owner_user_id="owner1")
+    second = run_now()
+    home = agent_schedules_repo().get(schedule_id)["home_session_id"]
+    assert home not in (None, session.id)
+    assert listed(home) == [second]
+    assert [m.role for m in chat_message_repo().list_messages(home)] == ["assistant"]
+
+    agent_schedules_repo().delete(schedule_id)
+    kept = world.client.get(
+        f"/api/chat/agents/{world.agent_id}/runs", params={"session_id": home}, headers=_auth(world.owner)
+    ).json()["items"]
+    assert [(item["run_id"], item["schedule_id"], item["schedule_name"]) for item in kept] == [
+        (second, schedule_id, None)
+    ]
 
 
 def test_a_former_owner_cannot_reread_a_created_schedule_and_erasure_removes_proposals(world):
@@ -483,3 +568,88 @@ def test_a_sweep_does_not_claim_a_paused_or_edited_schedule(world):
     assert current["config_revision"] == loaded["config_revision"] + 2
     assert schedules.claim_for_run("s-morning", current["last_run_at"], now, loaded["config_revision"]) is False
     assert schedules.claim_for_run("s-morning", current["last_run_at"], now, current["config_revision"]) is True
+
+
+def test_the_owners_own_turn_applies_at_once_and_only_their_browser_can_undo_it(world):
+    from src.repositories import agent_schedules_repo
+
+    schedules = agent_schedules_repo()
+    _level("except_critical")
+    session = _live_turn(world)
+    credential = _chat_credential("owner1", OWNER, session.id)
+    created = _propose(world, session, timezone="Europe/Prague")
+    assert created.status_code == 201
+    body = created.json()
+    assert body["status"] == "applied" and body["applied_in_turn"] is True and body["undoable"] is True
+    assert body["confirm_url"] is None and len(body["next_runs"]) == 3
+    assert schedules.get(body["schedule_id"])["prompt"] == TERMS["prompt"]
+
+    assert _undo(world, body["id"], credential).status_code in (403, 404)
+    assert schedules.get(body["schedule_id"]) is not None
+    undone = _undo(world, body["id"])
+    assert undone.status_code == 200 and undone.json()["undone"] is True
+    assert undone.json()["proposal"]["status"] == "undone" and undone.json()["proposal"]["undoable"] is False
+    assert schedules.get(body["schedule_id"]) is None
+    again = _undo(world, body["id"])
+    assert again.status_code == 200 and again.json()["undone"] is False
+
+    _seed_schedule(world)
+    changed = _post_proposal(world, credential, action="update", schedule_id="s-morning", schedule="daily 08:16")
+    assert changed.json()["status"] == "applied"
+    assert schedules.get("s-morning")["schedule"] == "daily 08:16"
+    assert _undo(world, changed.json()["id"]).status_code == 200
+    restored = schedules.get("s-morning")
+    assert restored["schedule"] == "daily 09:00" and restored["timezone"] == "Europe/Prague"
+
+    later = _post_proposal(world, credential, action="update", schedule_id="s-morning", prompt="New prompt.").json()
+    edited = world.client.patch(
+        "/api/v1/agents/biller/schedules/s-morning", json={"prompt": "Edited by hand"}, headers=_auth(world.owner)
+    )
+    assert edited.status_code == 200
+    assert (
+        world.client.get(f"/api/v1/schedule-proposals/{later['id']}", headers=_auth(world.owner)).json()["undoable"]
+        is False
+    )
+    stale = _undo(world, later["id"])
+    assert stale.status_code == 409 and stale.json()["detail"]["code"] == "schedule_changed"
+    assert schedules.get("s-morning")["prompt"] == "Edited by hand"
+
+    deleted = _post_proposal(world, credential, action="delete", schedule_id="s-morning").json()
+    assert deleted["status"] == "applied" and schedules.get("s-morning") is None
+    back = _undo(world, deleted["id"]).json()
+    assert back["schedule"]["id"] != "s-morning" and back["schedule"]["prompt"] == "Edited by hand"
+    assert [row["name"] for row in schedules.list_for_agent(world.agent_id)] == ["Morning report"]
+
+    _level("ask")
+    waiting = _post_proposal(world, credential, action="pause", schedule_id=back["schedule"]["id"]).json()
+    assert waiting["status"] == "pending" and waiting["undoable"] is False
+    assert schedules.get(back["schedule"]["id"])["enabled"] is True
+    refused = _undo(world, waiting["id"])
+    assert refused.status_code == 409 and refused.json()["detail"]["code"] == "proposal_not_undoable"
+
+
+def test_a_default_agents_routine_applied_in_its_chat_reports_there(world, monkeypatch):
+    from app.chat import copilot_background_runs
+    from src.repositories import agent_schedules_repo, agents_repo
+
+    world.agent_id = agents_repo().get_or_create_default("owner1")["id"]
+    monkeypatch.setattr(copilot_background_runs, "enabled", lambda config=None: True)
+    _level("everything")
+    session = _live_turn(world)
+    body = _propose(world, session).json()
+    assert body["status"] == "applied"
+    assert agent_schedules_repo().get(body["schedule_id"])["home_session_id"] == session.id
+
+    agent_schedules_repo().update(body["schedule_id"], timezone=None)
+    other = _live_turn(world)
+    moved = _post_proposal(
+        world,
+        _chat_credential("owner1", OWNER, other.id),
+        action="update",
+        schedule_id=body["schedule_id"],
+        prompt="Changed elsewhere.",
+    ).json()
+    assert agent_schedules_repo().get(body["schedule_id"])["home_session_id"] == other.id
+    assert _undo(world, moved["id"]).status_code == 200
+    restored = agent_schedules_repo().get(body["schedule_id"])
+    assert restored["home_session_id"] == session.id and restored["timezone"] is None

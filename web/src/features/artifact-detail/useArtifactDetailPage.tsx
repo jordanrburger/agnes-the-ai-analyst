@@ -22,6 +22,7 @@ import {
 } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import { copyText } from '../../patterns/useCopy'
+import { copiedLinkMessage } from '../share-dialog/copiedLink'
 import { byUrgency, type NoteItem } from '../../patterns/Note'
 import { LeaveGuard } from '../../patterns/leaveGuard'
 import { abilities, confirmCopy, type ConfirmKind } from './actions'
@@ -107,6 +108,12 @@ export interface ArtifactDetailSearch {
   space_limit?: string
   space_q?: string
   q?: string
+  decisions_q?: string
+  pages_q?: string
+  space_items_q?: string
+  related_q?: string
+  references_q?: string
+  referenced_by_q?: string
 }
 
 type Prompt = 'rename' | 'password' | null
@@ -432,7 +439,7 @@ export function useArtifactDetailPage(
   const copyArtifactLink = async (url: string) => {
     if (!inlineSharing) return copy(url)
     await copyText(url, {
-      copied: `Link copied. Current access: ${sharing.savedSummary}.${sharing.dirty ? ' Your sharing changes are not saved.' : ''}`,
+      copied: copiedLinkMessage(sharing.savedSummary, sharing.dirty),
       failed: 'Could not copy — select and copy manually',
     })
   }
@@ -482,6 +489,7 @@ export function useArtifactDetailPage(
   })
 
   const editor = useMutation({
+    meta: { success: { inPlace: true } },
     mutationFn: (pageId?: string) => client.openEditor(artifactId, pageId),
     onSuccess: (copy) => {
       window.location.assign(`/artifacts/edit/${encodeURIComponent(copy.id)}`)
@@ -569,10 +577,14 @@ export function useArtifactDetailPage(
         />
       ) : null
       if (artifact.status === 'trashed') return viewTabs
-      const offerBanner =
-        !context.is_owner && artifact.ownership_transfer?.status === 'pending' ? (
-          <OfferBanner api={api} artifactId={artifactId} offer={artifact.ownership_transfer} />
-        ) : null
+      const transfer = artifact.ownership_transfer
+      const offerBanner = (
+        <OfferBanner
+          api={api}
+          artifactId={artifactId}
+          offer={!context.is_owner && transfer?.status === 'pending' ? transfer : null}
+        />
+      )
       const expires = artifact.expires_at ? Date.parse(artifact.expires_at) : NaN
       const remaining = expires - Date.now()
       const reminder = (artifact.effective_expiry_reminder_days ?? 0) * 86400000
@@ -1176,6 +1188,7 @@ export function useArtifactDetailPage(
                   people={context.shared_people ?? []}
                   peopleCount={context.shared_people_count}
                   ownerLabel={context.owner_label}
+                  isOwner={context.is_owner}
                   brand={instanceName}
                   publicLinks={context.public_links}
                   canShare={can.owner && !can.trashed}
@@ -1251,7 +1264,7 @@ export function useArtifactDetailPage(
             <VersionsSection
               versions={versions.data?.data}
               loading={versions.isPending}
-              failed={versions.isError ? versions.error.message : null}
+              failed={versions.isError ? versions : null}
               head={head}
               readers={versions.data?.reader_version}
               canManage={can.manage && (!context.settings_redesign_enabled || !can.trashed)}

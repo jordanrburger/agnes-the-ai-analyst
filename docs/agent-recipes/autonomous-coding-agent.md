@@ -49,7 +49,7 @@ agents:
     enabled: true                 # AGNES_AGENT_INBOUND_TRIGGERS_ENABLED=1
   execution:
     allowed_templates: [coding]   # sandbox templates owners may pick
-    allowed_egress_hosts: []      # kai engine / E2B only; keep empty when git and MCP go through the broker
+    allowed_egress_hosts: []      # not enforced on the docker provider; keep empty
     max_turns_ceiling: 200
     tool_timeout_s_ceiling: 3600
     run_budget_usd_ceiling: 50
@@ -58,20 +58,11 @@ session_analysis:
   enabled: true                   # optional: outcomes feed the success verdicts
 ```
 
-On the kai engine the limits are also capped by the engine's own bounds
-(1000 turns, 7200 s per tool call, 1000 USD per turn): a higher ceiling is
-accepted by Agnes, but the claim sent to the engine is clamped to them.
-
 - **Sandbox image with your tools.** Build an image FROM the stock sandbox
   image with what the agent needs (for example `uv` and your project's CLI;
   `gh` is not needed because GitHub goes through MCP and git through the
   broker). Map the template name to it: `chat.docker_images: {coding:
-  <registry>/sandbox-coding:<tag>}` on the docker provider, or
-  `KAI_SANDBOX_IMAGES={"coding":"<registry>/sandbox-coding:<tag>"}` on the
-  kai sandbox gateway, or an E2B template on the kai engine's E2B backend.
-- **Git broker on the kai engine.** Set `HOST_BROKER_GIT_URL=<agnes>/api/broker/git`
-  on the engine (the Terraform startup script already does). The engine
-  enables the rewrite only for chats whose agent has a git credential.
+  <registry>/sandbox-coding:<tag>}`.
 - Restart after changing `instance.yaml` values marked `restart` in
   `/admin/server-config`; the trigger switch is read live.
 
@@ -201,14 +192,13 @@ agnes agent approvals set coder \
 grants, `allow_mutating` and the agent's scope still apply. Plan approvals and
 clarifying questions are never auto-approved.
 
-On the native runner (the docker or E2B chat provider), **every** call to a
+On the docker chat provider, **every** call to a
 passthrough MCP tool asks for approval, reads included. The sandbox cannot
 see a passthrough tool's annotations, so it treats every such tool as a
 write. An unattended run therefore needs its reads approved too:
 `source:<id>` for a source whose tools it only reads and writes to on
 purpose (as with Linear above), or one `tool:<id>` per read tool it uses
-(`get_issue`, `list_pull_requests`, …). The kai engine asks only for tools
-that are not declared read-only.
+(`get_issue`, `list_pull_requests`, …).
 
 Shell commands the workspace hook flags (recursive force delete, `git push
 --force`, piping a download into a shell, destructive SQL) also ask. They
@@ -229,8 +219,8 @@ agnes agent profile show coder
 
 The broker refuses the next completion once a run (one chat session — a
 scheduled or triggered run is its own session, while an interactive chat shares
-one budget across all its messages) has spent its budget (`429 run_budget_exhausted`). On the native runner the tool timeout
-is a per-turn allowance; the kai engine times each tool call. Values above the
+one budget across all its messages) has spent its budget (`429 run_budget_exhausted`). The tool timeout
+is a per-turn allowance. Values above the
 operator's ceilings are refused with `422`. Web UI: builder → **Execution**.
 
 ## 7. Owner: connect the tracker with a trigger

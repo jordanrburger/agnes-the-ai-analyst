@@ -467,6 +467,9 @@ class Relay:
         admin_change = resp.headers.get("x-agnes-admin-change")
         if admin_change and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", admin_change):
             writer.write(f"X-Agnes-Admin-Change: {admin_change}\r\n".encode())
+        accepts = resp.headers.get("x-agnes-accepts")
+        if accepts and re.fullmatch(r"[a-z0-9-]+(,[a-z0-9-]+)*", accepts) and len(accepts) <= 1024:
+            writer.write(f"X-Agnes-Accepts: {accepts}\r\n".encode())
         run_refusal = resp.headers.get("x-agnes-run-refusal")
         if run_refusal == "task_yielded":
             writer.write(f"x-agnes-run-refusal: {run_refusal}\r\n".encode())

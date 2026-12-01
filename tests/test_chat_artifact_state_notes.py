@@ -55,13 +55,13 @@ def test_written_artifacts_are_read_from_create_and_update_results():
             _part("mcp__agnes__artifact_get", json.dumps({"id": "a-3"})),
         )
     ]
-    assert notes.chat_artifact_ids(messages, engine=False) == ["a-1", "a-2"]
+    assert notes.chat_artifact_ids(messages) == ["a-1", "a-2"]
 
 
-def test_an_engine_envelope_result_is_unwrapped():
+def test_an_mcp_envelope_result_is_unwrapped():
     envelope = {"content": [{"type": "text", "text": json.dumps({"id": "a-1"})}]}
-    messages = [_message(_part("mcp__host__artifact_create", json.dumps(envelope)))]
-    assert notes.chat_artifact_ids(messages, engine=True) == ["a-1"]
+    messages = [_message(_part("mcp__agnes__artifact_create", json.dumps(envelope)))]
+    assert notes.chat_artifact_ids(messages) == ["a-1"]
 
 
 def test_only_a_change_since_the_last_note_is_reported(rows):
@@ -85,7 +85,6 @@ def test_the_next_message_tells_the_agent_once(tmp_path: Path, rows):
     repo = ChatRepository(conn)
     provider = MagicMock()
     provider.spawn = AsyncMock()
-    provider.provides_own_credentials = False
     manager = ChatManager(
         provider=provider,
         workdir_mgr=_make_workdir_mgr(tmp_path, repo),
@@ -120,7 +119,6 @@ def test_a_note_that_never_reached_the_agent_is_sent_with_the_next_message(tmp_p
     repo = ChatRepository(conn)
     provider = MagicMock()
     provider.spawn = AsyncMock()
-    provider.provides_own_credentials = False
     manager = ChatManager(
         provider=provider,
         workdir_mgr=_make_workdir_mgr(tmp_path, repo),
@@ -163,7 +161,6 @@ def test_two_overlapping_messages_carry_the_note_once(tmp_path: Path, rows):
     repo = ChatRepository(conn)
     provider = MagicMock()
     provider.spawn = AsyncMock()
-    provider.provides_own_credentials = False
     manager = ChatManager(
         provider=provider,
         workdir_mgr=_make_workdir_mgr(tmp_path, repo),
@@ -219,7 +216,6 @@ def _manager(tmp_path: Path) -> tuple[ChatManager, ChatRepository]:
     repo = ChatRepository(conn)
     provider = MagicMock()
     provider.spawn = AsyncMock()
-    provider.provides_own_credentials = False
     manager = ChatManager(
         provider=provider,
         workdir_mgr=_make_workdir_mgr(tmp_path, repo),

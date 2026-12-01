@@ -244,3 +244,19 @@ def test_cosign_holds_only_for_the_statement_and_domains_it_was_given(repo):
     assert not repo.add_cosign(proposal["id"], "md_sales", {"user_id": "u4"}, statement="Something else.")
     stored = repo.get(proposal["id"], reader=MemoryReader.organisation())
     assert stored["payload"]["cosigns"] == {"md_sales": {"user_id": "u1"}, "md_finance": {"user_id": "u2"}}
+
+
+def test_check_filter_files_a_proposal_waiting_for_a_person_as_the_review_list_shows_it(repo):
+    from src.repositories.improvement_proposals_pg import ProposalFacets
+
+    recheck = repo.create(action="update", subject="r", payload={**_payload(), "needs_person": "recheck_failed"})
+    budget = repo.create(action="create", subject="b", payload={**_payload(), "needs_person": "budget_too_small"})
+    queued = repo.create(action="create", subject="q", payload=_payload())
+    reader = MemoryReader.organisation()
+
+    def kinds(*check_kinds):
+        return {r["id"] for r in repo.list(reader=reader, facets=ProposalFacets(check_kinds=check_kinds))}
+
+    assert kinds("failed") == {recheck["id"]}
+    assert kinds("could_not_check") == {budget["id"]}
+    assert kinds("queued") == {queued["id"]}

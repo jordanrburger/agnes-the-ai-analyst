@@ -7,12 +7,10 @@ from typing import Any
 
 from app.auth.admin_gate import run_with_gate_state
 
-KAI_ENGINE = "kai_engine"
 DOCKER_BROKER = "docker_broker"
 NATIVE_FOUNDATION = "native_foundation"
 
 _GATE_CLOSED_BY_TRANSPORT = {
-    KAI_ENGINE: False,
     DOCKER_BROKER: True,
     NATIVE_FOUNDATION: True,
 }

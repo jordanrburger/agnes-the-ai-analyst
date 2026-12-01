@@ -27,6 +27,13 @@ def job_key(root_run_id: str) -> str:
     return f"{WORKFLOW_RUN_KIND}:{root_run_id}"
 
 
+def wake_open_runs(artifact_id: str) -> None:
+    from src.repositories import workflow_engine_repo
+
+    for root in workflow_engine_repo().open_roots_for(artifact_id):
+        kick_run(root)
+
+
 def kick_run(root_run_id: str, *, priority: int = DEFAULT) -> None:
     from src.repositories import jobs_repo, workflow_engine_repo
 
@@ -62,7 +69,23 @@ def _cron_fields(schedule: Cron) -> list[set[int]] | None:
     return _parse_cron_fields(schedule.expression)
 
 
-def latest_slot(schedule: str, anchor: datetime, now: datetime) -> datetime | None:
+def _cron_times(day: Any, fields: list[set[int]], tz: Any, zone: str | None) -> list[datetime]:
+    from src.scheduler import _cron_day_times, _zoned_slots, resolve_zone
+
+    located = resolve_zone(zone)
+    if located is None:
+        return [datetime.combine(day, time(hour, minute), tzinfo=tz) for hour, minute in _cron_day_times(fields)]
+    return _zoned_slots(day, _cron_day_times(fields), located)
+
+
+def _local_day(moment: datetime, zone: str | None) -> Any:
+    from src.scheduler import resolve_zone
+
+    located = resolve_zone(zone)
+    return moment.date() if located is None else moment.astimezone(located).date()
+
+
+def latest_slot(schedule: str, anchor: datetime, now: datetime, zone: str | None = None) -> datetime | None:
     parsed = parse_schedule(schedule)
     if isinstance(parsed, After):
         due = anchor + timedelta(minutes=parsed.minutes)
@@ -82,23 +105,19 @@ def latest_slot(schedule: str, anchor: datetime, now: datetime) -> datetime | No
     fields = _cron_fields(parsed)
     if fields is None:
         return None
+    today = _local_day(now, zone)
     for offset in range(CRON_LOOKBACK_DAYS):
-        day = now.date() - timedelta(days=offset)
+        day = today - timedelta(days=offset)
         if not _cron_date_matches(day, fields):
             continue
-        reached = [
-            datetime.combine(day, time(hour, minute), tzinfo=now.tzinfo)
-            for hour in sorted(fields[1])
-            for minute in sorted(fields[0])
-        ]
-        reached = [moment for moment in reached if moment <= now]
+        reached = [moment for moment in _cron_times(day, fields, now.tzinfo, zone) if moment <= now]
         if reached:
             slot = max(reached)
             return slot if slot > anchor else None
     return None
 
 
-def next_slot(schedule: str, anchor: datetime, now: datetime) -> datetime | None:
+def next_slot(schedule: str, anchor: datetime, now: datetime, zone: str | None = None) -> datetime | None:
     parsed = parse_schedule(schedule)
     if isinstance(parsed, After):
         return anchor + timedelta(minutes=parsed.minutes)
@@ -118,19 +137,36 @@ def next_slot(schedule: str, anchor: datetime, now: datetime) -> datetime | None
     if fields is None:
         return None
     floor = max(now, anchor)
+    today = _local_day(now, zone)
     for offset in range(NEXT_SLOT_SCAN_DAYS):
-        day = now.date() + timedelta(days=offset)
+        day = today + timedelta(days=offset)
         if not _cron_date_matches(day, fields):
             continue
-        ahead = [
-            datetime.combine(day, time(hour, minute), tzinfo=now.tzinfo)
-            for hour in sorted(fields[1])
-            for minute in sorted(fields[0])
-        ]
-        ahead = [moment for moment in ahead if moment > floor]
+        ahead = [moment for moment in _cron_times(day, fields, now.tzinfo, zone) if moment > floor]
         if ahead:
             return min(ahead)
     return None
+
+
+def upcoming_slots(trigger: Any, now: datetime, count: int = 3) -> list[datetime]:
+    if not isinstance(trigger, dict) or not isinstance(trigger.get("schedule"), str):
+        return []
+    schedule = trigger["schedule"]
+    zone = trigger.get("timezone")
+    if not isinstance(parse_schedule(schedule), Cron) or (zone is not None and not isinstance(zone, str)):
+        return []
+    found: list[datetime] = []
+    moment = now
+    try:
+        while len(found) < count:
+            slot = next_slot(schedule, moment, moment, zone)
+            if slot is None:
+                break
+            found.append(slot.astimezone(UTC))
+            moment = slot
+    except ValueError:
+        return []
+    return found
 
 
 def schedule_anchor(schedule: str, activated_at: datetime, last_finish: datetime | None) -> datetime:
@@ -155,7 +191,7 @@ def start_due_schedules(now: datetime) -> int:
         schedule = candidate["schedule"]
         try:
             anchor = schedule_anchor(schedule, candidate["activated_at"], candidate.get("last_finished_at"))
-            slot = latest_slot(schedule, anchor, now)
+            slot = latest_slot(schedule, anchor, now, candidate.get("timezone"))
         except Exception:
             logger.warning(
                 "workflow sweep: the schedule of activation %s could not be evaluated",
@@ -174,7 +210,7 @@ def start_due_schedules(now: datetime) -> int:
                 activation["schedule"], activation["activated_at"], last_live_finish_in(conn, activation["artifact_id"])
             )
             if latest_slot(activation["schedule"], fresh, now) != expected:
-                raise OpenRunExists("a run finished since the delay was computed")
+                raise SlotMoved("a run finished since the delay was computed")
 
         try:
             run, created = runs.create_root_run(
@@ -185,12 +221,35 @@ def start_due_schedules(now: datetime) -> int:
                 budget_cap_usd=cap,
                 guard=slot_still_due,
             )
-        except (WorkflowPaused, ActivationInactive, OpenRunExists):
+        except (WorkflowPaused, ActivationInactive, OpenRunExists) as exc:
+            if not isinstance(exc, SlotMoved):
+                record_skipped_slot(candidate, slot, exc)
             continue
         if created:
             started += 1
             kick_run(run["id"])
     return started
+
+
+class SlotMoved(OpenRunExists):
+    pass
+
+
+SKIPPED_REASONS = {WorkflowPaused: "paused", ActivationInactive: "inactive", OpenRunExists: "open_run"}
+
+
+def record_skipped_slot(candidate: dict[str, Any], slot: datetime, exc: Exception) -> None:
+    from app.observability.metrics import record_workflow_skipped_slot
+    from src.repositories import workflow_engine_repo
+
+    reason = next((name for kind, name in SKIPPED_REASONS.items() if isinstance(exc, kind)), "other")
+    try:
+        if workflow_engine_repo().record_skipped_slot(candidate["activation_id"], slot, reason):
+            record_workflow_skipped_slot(reason)
+    except Exception:
+        logger.warning(
+            "workflow sweep: a skipped slot of %s was not recorded", candidate["activation_id"], exc_info=True
+        )
 
 
 def reconcile_finished_runs() -> int:
@@ -235,6 +294,7 @@ def run_sweep_job(payload: dict[str, Any]) -> dict[str, Any]:
     engine = workflow_engine_repo()
     summary: dict[str, Any] = {"scheduled": 0, "expired": 0, "kicked": 0, "reconciled": 0}
     if get_agent_workflows_works():
+        summary["woken"] = engine.wake_switched_off()
         summary["scheduled"] = start_due_schedules(now)
         summary["expired"] = workflow_approvals_repo().expire_due(now)
         summary["tasks_expired"] = workflow_human_tasks_repo().expire_due(now)

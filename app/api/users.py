@@ -164,16 +164,24 @@ def _resolve_role(u: dict, conn: duckdb.DuckDBPyConnection | None = None) -> str
 
 
 def _group_meta(user_id: str) -> list[dict]:
-    return memoized(("group_meta", user_id), lambda: user_group_members_repo().list_groups_with_meta_for_user(user_id))
+    members = user_group_members_repo()
+    return memoized(
+        ("group_meta", user_id),
+        lambda: members.list_groups_with_meta_for_user(user_id),
+        tables=("user_group",),
+        on=members,
+    )
 
 
 def _prime_page(rows: list[dict]) -> None:
-    memberships = user_group_members_repo().list_groups_with_meta_for_users([u["id"] for u in rows])
+    members = user_group_members_repo()
+    users = users_repo()
+    memberships = members.list_groups_with_meta_for_users([u["id"] for u in rows])
     for u in rows:
         meta = memberships[u["id"]]
-        prime(("user_row", u["id"]), u)
-        prime(("group_meta", u["id"]), meta)
-        prime(("group_ids", u["id"]), {r["group_id"] for r in meta})
+        prime(("user_row", u["id"]), u, tables=("users",), on=users)
+        prime(("group_meta", u["id"]), meta, tables=("user_group",), on=members)
+        prime(("group_ids", u["id"]), {r["group_id"] for r in meta}, tables=("user_group",), on=members)
 
 
 def _user_groups(account: dict, viewer_super: bool = False) -> list[GroupBrief]:

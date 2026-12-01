@@ -96,7 +96,14 @@ def _granted_to_groups(tool_id: Any, group_ids: List[str]) -> bool:
     if not group_ids:
         return False
     if not request_memo.active():
-        return tool_registry_repo().is_granted_to_groups(tool_id, group_ids)
+        from src import refresh_auth_cache
+
+        tools = tool_registry_repo()
+        return refresh_auth_cache.refresh_cached(
+            ("tool_registry.is_granted_to_groups", tool_id, frozenset(group_ids)),
+            lambda: tools.is_granted_to_groups(tool_id, group_ids),
+            on=tools,
+        )
     ordered = sorted(group_ids)
     granted = request_memo.memoized(
         ("granted_tool_ids", tuple(ordered)), lambda: tool_registry_repo().granted_tool_ids_for_groups(ordered)
@@ -278,8 +285,7 @@ def agent_call_authority(caller: Any, agent_id: Optional[str]) -> CallerAuthorit
     With no agent this is plain :func:`caller_authority`. With one, the call
     runs as a restricted principal on the owner's groups with ``is_admin``
     forced false — the same shape an ``AgentPrincipal`` resolves to — even
-    when ``caller`` is the owner's bare id or user dict (the kai
-    ``/api/kai/mcp`` bridge; a passthrough agent's plain owner JWT carrying a
+    when ``caller`` is the owner's bare id or user dict (a passthrough agent's plain owner JWT carrying a
     ``chat_session_id`` claim). Without this an admin-owned agent took the
     admin short-circuit on tool grants, source visibility and the mutating
     gate, i.e. inherited its owner's admin authority. Every passthrough
@@ -317,7 +323,7 @@ class AgentIdentityUnavailable(Exception):
 def credential_agent_id(caller: Any, *, chat_session_id: Optional[str] = None) -> Optional[str]:
     """The agent whose OWN credentials (``agent_credentials``) a forward made
     by ``caller`` should use, or ``None`` — the one helper every forward path
-    (REST passthrough, the Streamable MCP transport behind ``/api/kai/mcp``)
+    (REST passthrough, the Streamable MCP transport)
     resolves through, so they cannot disagree about whose credential rides.
 
     Two shapes reach a forward on an agent's behalf:
@@ -325,7 +331,7 @@ def credential_agent_id(caller: Any, *, chat_session_id: Optional[str] = None) -
     - an ``AgentPrincipal`` (a scope-limited agent's live session token): its
       ``agent_id``;
     - a plain owner JWT carrying a ``chat_session_id`` claim — what the broker
-      (``app.api.broker._mint_identity_jwt``) and the kai MCP bridge mint for
+      (``app.api.broker._mint_identity_jwt``) mints for
       a PASSTHROUGH agent (all four modes ``'all'``, session user == owner),
       whose authority equals its owner's and so needs no restricted
       principal. The agent is the session's ``chat_sessions.agent_id``, and
@@ -402,16 +408,20 @@ def _mcp_source_ids_without_any_grant(source_ids: Iterable[str]) -> set:
     ids = set(source_ids)
     if not ids:
         return set()
+    from src import refresh_auth_cache
     from src.repositories import resource_grants_repo
     from src.request_memo import memoized
 
     from app.resource_types import ResourceType
 
+    grants = resource_grants_repo()
     granted_anywhere = memoized(
         ("mcp_source_ids_with_any_grant",),
-        lambda: {
-            g["resource_id"] for g in resource_grants_repo().list_all(resource_type=ResourceType.MCP_SOURCE.value)
-        },
+        lambda: refresh_auth_cache.refresh_cached(
+            ("resource_grants.mcp_source_ids_with_any_grant",),
+            lambda: {g["resource_id"] for g in grants.list_all(resource_type=ResourceType.MCP_SOURCE.value)},
+            on=grants,
+        ),
     )
     return ids - granted_anywhere
 
@@ -1280,6 +1290,33 @@ def redact_response(
         return text, data
     redacted = redact_pii(data, pii_fields)
     return json.dumps(redacted), redacted
+
+
+EMBEDDED_FILE_WITHHELD = (
+    "[An embedded file was left out: this tool has masked fields, and fields inside a file cannot be masked.]"
+)
+
+
+_TERMINAL_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")
+
+
+def bounded_file_text(embedded: str) -> str:
+    from src.mcp_tooling import passthrough_max_chars
+
+    cap = passthrough_max_chars()
+    if len(embedded) <= cap:
+        return _TERMINAL_CONTROL.sub("", embedded)
+    note = f"\n[The embedded file was shortened from {len(embedded):,} to {cap:,} characters.]"
+    return _TERMINAL_CONTROL.sub("", embedded[: max(0, cap - len(note))]) + note
+
+
+def passthrough_text(result: Any, pii_fields: Optional[List[str]]) -> Tuple[str, Optional[Any]]:
+    text, data = redact_response(text=result.text, data=result.data, pii_fields=pii_fields)
+    embedded = getattr(result, "resource_text", "")
+    if not isinstance(embedded, str) or not embedded:
+        return text, data
+    addition = EMBEDDED_FILE_WITHHELD if pii_fields else bounded_file_text(embedded)
+    return (f"{text}\n{addition}" if text else addition), data
 
 
 def _quoted(value: str) -> str:

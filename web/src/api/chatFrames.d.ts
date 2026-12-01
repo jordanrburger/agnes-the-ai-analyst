@@ -3,8 +3,9 @@ export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
         ActivityFrame: {
+            emoji?: string | null;
             id?: string | null;
-            kind: "starting" | "thinking" | "compacting" | "tool_input";
+            kind: "starting" | "thinking" | "compacting" | "tool_input" | "reaction";
             seq?: number | null;
             tool?: string | null;
             tool_use_id?: string | null;
@@ -58,6 +59,7 @@ export interface components {
             value: string;
         };
         AnswerSources: {
+            brain?: components["schemas"]["BrainSource"][] | null;
             cant_help?: components["schemas"]["CantHelp"] | null;
             card?: components["schemas"]["AnswerCard"] | null;
             claims: components["schemas"]["SourceClaim"][];
@@ -112,6 +114,7 @@ export interface components {
         };
         AssistantMessageFrame: {
             artifacts?: components["schemas"]["ConversationArtifact"][] | null;
+            cache_creation_1h_tokens?: number | null;
             cache_creation_tokens?: number | null;
             cache_read_tokens?: number | null;
             content: string;
@@ -143,6 +146,13 @@ export interface components {
             message_id: string;
             run_id: string;
             type: "background_result_ready";
+        };
+        BrainSource: {
+            changed_at?: string | null;
+            page_id: string;
+            taught_by?: string | null;
+            title: string;
+            url?: string | null;
         };
         CancelFrame: {
             type: "cancel";
@@ -179,6 +189,7 @@ export interface components {
             created_at?: string | null;
             id?: string | null;
             message_id?: string | null;
+            reason?: "length_limit" | null;
             sender_email?: string | null;
             seq?: number | null;
             type: "context_cleared";
@@ -254,6 +265,10 @@ export interface components {
             turn_ids: string[];
             type: "follow_up_taken";
         };
+        FrameSenderAgent: {
+            id: string;
+            name: string;
+        };
         FullRefreshFrame: {
             id?: string | null;
             seq?: number | null;
@@ -264,6 +279,7 @@ export interface components {
             content: string;
             id?: string | null;
             message_id?: string | null;
+            sender_agent?: components["schemas"]["FrameSenderAgent"] | null;
             sender_email?: string | null;
             seq?: number | null;
             type: "user_msg";
@@ -540,8 +556,15 @@ export interface components {
         WorkingCopy: {
             artifact_id: string;
             base_version: number;
+            page?: components["schemas"]["WorkingCopyPage"];
             selected_step?: string;
             yaml: string;
+        };
+        WorkingCopyPage: {
+            run_id?: string;
+            summary?: string;
+            tab: "diagram" | "readiness" | "runs" | "approvals" | "definition" | "settings";
+            version?: number;
         };
     };
     responses: never;
@@ -565,6 +588,7 @@ export type ArtifactAttachment = components['schemas']['ArtifactAttachment'];
 export type AssistantMessageFrame = components['schemas']['AssistantMessageFrame'];
 export type AttachmentProgressFrame = components['schemas']['AttachmentProgressFrame'];
 export type BackgroundResultReadyFrame = components['schemas']['BackgroundResultReadyFrame'];
+export type BrainSource = components['schemas']['BrainSource'];
 export type CancelFrame = components['schemas']['CancelFrame'];
 export type CancelResultFrame = components['schemas']['CancelResultFrame'];
 export type CancelledFrame = components['schemas']['CancelledFrame'];
@@ -582,6 +606,7 @@ export type DataAppRefreshDirective = components['schemas']['DataAppRefreshDirec
 export type DoneFrame = components['schemas']['DoneFrame'];
 export type ErrorFrame = components['schemas']['ErrorFrame'];
 export type FollowUpTakenFrame = components['schemas']['FollowUpTakenFrame'];
+export type FrameSenderAgent = components['schemas']['FrameSenderAgent'];
 export type FullRefreshFrame = components['schemas']['FullRefreshFrame'];
 export type HistoryMessageFrame = components['schemas']['HistoryMessageFrame'];
 export type JsonValue = components['schemas']['JsonValue'];
@@ -618,5 +643,6 @@ export type UserMessageNackFrame = components['schemas']['UserMessageNackFrame']
 export type UserMsgFrame = components['schemas']['UserMsgFrame'];
 export type VoiceCallFrame = components['schemas']['VoiceCallFrame'];
 export type WorkingCopy = components['schemas']['WorkingCopy'];
+export type WorkingCopyPage = components['schemas']['WorkingCopyPage'];
 export type $defs = Record<string, never>;
 export type operations = Record<string, never>;

@@ -4,6 +4,7 @@ import {
   ActivityList,
   CollapsibleList,
   FactList,
+  LoadFailed,
   ReadMore,
   StateView,
   StatusMark,
@@ -70,8 +71,7 @@ function CheckRuns({ client, check }: { client: ImprovementApi; check: Check }) 
     queryFn: () => client.check(check.id),
   })
   if (detail.isPending) return <StateView state="loading" message="Loading runs" />
-  if (detail.isError)
-    return <StateView state="failed" message="Could not load this check's runs." />
+  if (detail.isError) return <LoadFailed what="this check's runs" query={detail} />
   const latest = detail.data.latest?.evaluation_id
   const earlier = detail.data.runs.filter((run) => run.evaluation_id !== latest)
   return (
@@ -114,7 +114,7 @@ export function ChecksList({
     queryFn: () => client.checks(params),
   })
   if (checks.isPending) return <StateView state="loading" message="Loading checks" />
-  if (checks.isError) return <StateView state="failed" message="Could not load the checks." />
+  if (checks.isError) return <LoadFailed what="the checks" query={checks} />
   if (checks.data.length === 0)
     return emptyText ? <StateView state="empty" message={emptyText} /> : null
   return (

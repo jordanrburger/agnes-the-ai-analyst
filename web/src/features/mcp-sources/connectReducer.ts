@@ -3,7 +3,7 @@ import type { CatalogEntry, OAuthDiscoveryDetail } from './types'
 export type ConnectPhase =
   | { kind: 'browse' }
   | { kind: 'form'; entry: CatalogEntry; failure: string | null }
-  | { kind: 'enable'; entry: CatalogEntry; signInRedirectUri: string | null }
+  | { kind: 'enable'; entry: CatalogEntry }
   | { kind: 'oauth-manual'; entry: CatalogEntry; detail: OAuthDiscoveryDetail }
   | {
       kind: 'result'
@@ -11,7 +11,6 @@ export type ConnectPhase =
       sourceId: string
       title: string
       lines: string[]
-      signInRedirectUri: string | null
       oauth: boolean
     }
 
@@ -46,14 +45,13 @@ export type ConnectAction =
   | { type: 'name-taken'; alternative: string; message: string }
   | { type: 'form-failed'; entry: CatalogEntry; failure: string; link?: ErrorLink | null }
   | { type: 'oauth-manual'; entry: CatalogEntry; detail: OAuthDiscoveryDetail }
-  | { type: 'enable'; entry: CatalogEntry; signInRedirectUri: string | null }
+  | { type: 'enable'; entry: CatalogEntry }
   | {
       type: 'result'
       entry: CatalogEntry
       sourceId: string
       title: string
       lines: string[]
-      signInRedirectUri: string | null
       oauth: boolean
     }
   | { type: 'leaving'; leaving: boolean }
@@ -128,11 +126,7 @@ export function connectReducer(state: ConnectState, action: ConnectAction): Conn
     case 'enable':
       return {
         ...state,
-        phase: {
-          kind: 'enable',
-          entry: action.entry,
-          signInRedirectUri: action.signInRedirectUri,
-        },
+        phase: { kind: 'enable', entry: action.entry },
       }
     case 'result':
       return {
@@ -144,7 +138,6 @@ export function connectReducer(state: ConnectState, action: ConnectAction): Conn
           sourceId: action.sourceId,
           title: action.title,
           lines: action.lines,
-          signInRedirectUri: action.signInRedirectUri,
           oauth: action.oauth,
         },
       }

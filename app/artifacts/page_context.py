@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
+from functools import cache, lru_cache
 from typing import Any
 
 from fastapi import Request
@@ -55,20 +57,18 @@ def _my_tags(user: Any, pub: dict) -> list[str] | None:
         return None
 
 
-def _ask_url(request: Request, user: Any, pub: dict) -> str | None:
-    from app.api.chat import user_may_start_chat
+def _ask_url(pub: dict, may_start_chat: Callable[[], bool]) -> str | None:
     from app.artifacts import pages
     from app.instance_config import artifact_chat_enabled
 
-    if artifact_chat_enabled() and pub.get("chat_enabled") and user_may_start_chat(request.app, user):
+    if artifact_chat_enabled() and pub.get("chat_enabled") and may_start_chat():
         return pages.ask_page_path(str(pub["share_id"]))
     return None
 
 
-def _fold_url(request: Request, user: Any, pub: dict, level: str) -> str | None:
+def _fold_url(pub: dict, level: str, may_start_chat: Callable[[], bool]) -> str | None:
     from urllib.parse import quote
 
-    from app.api.chat import user_may_start_chat
     from app.switches import switch_value
 
     if (
@@ -76,7 +76,7 @@ def _fold_url(request: Request, user: Any, pub: dict, level: str) -> str | None:
         and pub.get("status") != "trashed"
         and (pub.get("status") != "final" or switch_value("artifact_settings_redesign"))
         and pub.get("share_id")
-        and user_may_start_chat(request.app, user)
+        and may_start_chat()
     ):
         return f"/chat?artifact={quote(str(pub['share_id']), safe='')}"
     return None
@@ -106,15 +106,24 @@ def _remind_agent_ref(pub: dict, level: str) -> str:
     return (agent or {}).get("slug") or ref
 
 
-def _author_slides(svc: Any, pub: dict, level: str) -> int | None:
+def _author_slides(svc: Any, pub: dict, level: str, version: dict) -> int | None:
     if not (at_least(level, "manage") and pub.get("head_version")):
         return None
+    if not version.get("html_key") or version.get("state") == "reserved":
+        return None
     try:
-        from src.artifacts.slides import author_slide_count
-
-        return author_slide_count(svc.read_html_text(pub["id"])) or 0
+        return _slide_count(svc.store, str(version["html_key"]), version.get("html_sha256"))
     except Exception:  # noqa: BLE001
         return None
+
+
+@lru_cache(maxsize=1024)
+def _slide_count(store: Any, html_key: str, html_sha256: str | None) -> int:
+    from src.artifacts.service import STREAM_CHUNK_BYTES
+    from src.artifacts.slides import author_slide_count
+
+    html = b"".join(store.iter_bytes(html_key, STREAM_CHUNK_BYTES)).decode("utf-8", "replace")
+    return author_slide_count(html) or 0
 
 
 def chat_agent_options(user: Any, decorated: dict, level: str, chat_switch: bool) -> list[dict]:
@@ -180,9 +189,12 @@ def _head_design_system(ref: str | None, state: str | None) -> dict | None:
     }
 
 
-def _head_systems(svc: Any, user: Any, pub: dict) -> dict:
+def _head_version(svc: Any, pub: dict) -> dict:
     head = pub.get("head_version")
-    version = (svc.repo.get_version(pub["id"], int(head)) if head else None) or {}
+    return (svc.repo.get_version(pub["id"], int(head)) if head else None) or {}
+
+
+def _head_systems(user: Any, version: dict) -> dict:
     return {
         "head_content_system": _head_content_system(version.get("content_system_ref"), user),
         "head_design_system": _head_design_system(
@@ -191,8 +203,29 @@ def _head_systems(svc: Any, user: Any, pub: dict) -> dict:
     }
 
 
+def page_flags(pub: dict) -> dict:
+    from app.switches import switch_value
+    from src.artifacts.spaces import reader_enabled
+
+    knowledge_spaces_enabled = bool(switch_value("artifact_knowledge_spaces"))
+    is_space = False
+    has_pages = False
+    if knowledge_spaces_enabled:
+        from src.repositories import artifact_pages_repo, artifact_spaces_repo
+
+        is_space = artifact_spaces_repo().get(pub["id"]) is not None
+        has_pages = artifact_pages_repo().has_any(pub["id"])
+    return {
+        "knowledge_spaces_enabled": knowledge_spaces_enabled,
+        "space_reader_enabled": reader_enabled(),
+        "is_space": is_space,
+        "has_pages": has_pages,
+    }
+
+
 def page_context(request: Request, user: Any, pub: dict, level: str, svc: Any, page_id: str | None = None) -> dict:
     from app.api.artifacts import _actor
+    from app.api.chat import user_may_start_chat
     from app.artifacts.edit_entry import edit_entry, page_edit_entry
     from app.artifacts.reach_summary import reach_summary_for
     from app.auth.elevation import admin_reach
@@ -216,44 +249,36 @@ def page_context(request: Request, user: Any, pub: dict, level: str, svc: Any, p
         people=people,
     )
     from src.artifacts import original_dates
-    from src.artifacts.spaces import reader_enabled
 
-    knowledge_spaces_enabled = bool(switch_value("artifact_knowledge_spaces"))
-    is_space = False
-    has_pages = False
-    if knowledge_spaces_enabled:
-        from src.repositories import artifact_spaces_repo, artifact_pages_repo
-
-        is_space = artifact_spaces_repo().get(pub["id"]) is not None
-        has_pages = bool(artifact_pages_repo().list(pub["id"]))
+    flags = page_flags(pub)
+    knowledge_spaces_enabled = flags["knowledge_spaces_enabled"]
     actor = _actor(user, level=level)
-    comments = svc.list_comments(actor=actor, artifact_id=pub["id"], all_pages=True)
-    entry = edit_entry(request.app, user, pub, level)
+    comment_counts = svc.comment_counts(actor=actor, artifact_id=pub["id"], all_pages=True)
+    may_start_chat = cache(lambda: user_may_start_chat(request.app, user))
+    entry = edit_entry(request.app, user, pub, level, may_start_chat=may_start_chat)
     page_entry = None
     if page_id is not None and knowledge_spaces_enabled:
-        page_entry = page_edit_entry(request.app, user, pub, level, page_id)
+        page_entry = page_edit_entry(request.app, user, pub, level, page_id, may_start_chat=may_start_chat)
+    head_version = _head_version(svc, seen)
     return {
-        "knowledge_spaces_enabled": knowledge_spaces_enabled,
+        **flags,
         "imported_first": original_dates.imported_first(pub),
         "confluence_import_enabled": bool(switch_value("confluence_import")),
         "settings_redesign_enabled": bool(switch_value("artifact_settings_redesign")),
         "quick_share_enabled": bool(switch_value("artifact_quick_share")),
         **_guest_context(pub),
-        "space_reader_enabled": reader_enabled(),
-        "is_space": is_space,
-        "has_pages": has_pages,
         "level": level,
         "is_owner": pub.get("owner_user_id") == human_id(user),
         "is_page_admin": admin_reach(user),
         "owner_label": owner_label,
-        "threads_open": int(comments["counts"].get("open") or 0),
+        "threads_open": int(comment_counts.get("open") or 0),
         "my_tags": _my_tags(user, pub),
         "can_edit_summary": _can_edit_summary(svc, seen, actor, user, level),
         "summary_ai_available": summary_ai_available(),
         "tags_link_to_list": bool(switch_value("artifact_web_editor")),
         "public_links": artifacts_config().get("external_access") != "deny",
-        "ask_url": _ask_url(request, user, pub),
-        "fold_url": _fold_url(request, user, pub, level),
+        "ask_url": _ask_url(pub, may_start_chat),
+        "fold_url": _fold_url(pub, level, may_start_chat),
         "edit": None
         if entry is None
         else {"state": entry.state, "route": entry.route, "reason": entry.reason, "agnes_url": entry.agnes_url},
@@ -269,8 +294,10 @@ def page_context(request: Request, user: Any, pub: dict, level: str, svc: Any, p
         "shared_groups": _shared_groups(shared_with),
         "shared_people": people if level in NAMES_PEOPLE_LEVELS else [],
         "shared_people_count": len(people),
-        **_head_systems(svc, user, seen),
-        **_manager_context(svc, user, pub, level, artifact_chat_enabled(), get_instance_brand_short() or "Agnes"),
+        **_head_systems(user, head_version),
+        **_manager_context(
+            svc, user, pub, level, artifact_chat_enabled(), get_instance_brand_short(), head_version
+        ),
     }
 
 
@@ -291,7 +318,9 @@ def _guest_context(pub: dict) -> dict:
     return {"guests_enabled": True}
 
 
-def _manager_context(svc: Any, user: Any, pub: dict, level: str, chat_switch: bool, brand: str) -> dict:
+def _manager_context(
+    svc: Any, user: Any, pub: dict, level: str, chat_switch: bool, brand: str, head_version: dict
+) -> dict:
     from app.api.artifacts import _drop_manager_only
     from app.web.artifact_page_state import chat_questions_limits, reader_menu_items_context
 
@@ -302,7 +331,7 @@ def _manager_context(svc: Any, user: Any, pub: dict, level: str, chat_switch: bo
     return {
         "chat_switch": chat_switch,
         "remind_agent_ref": _remind_agent_ref(pub, level),
-        "author_slides": _author_slides(svc, pub, level),
+        "author_slides": _author_slides(svc, pub, level, head_version),
         "chat_agent_options": chat_agent_options(user, decorated, level, chat_switch),
         "chat_questions_limits": chat_questions_limits(),
         "reader_menu_items": [

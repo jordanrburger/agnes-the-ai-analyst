@@ -15,6 +15,7 @@ from typing import Any
 
 import duckdb
 
+from src.collection_kinds import FOLDER_ORIGIN
 from src.source_anchors import not_anchor_sql
 
 _NOT_ANCHOR = not_anchor_sql("id")
@@ -159,12 +160,23 @@ class FileCorporaRepository:
             [corpus_id],
         )
 
+    def keep_folder_if_not_single(self, corpus_id: str) -> bool:
+        return (
+            self.conn.execute(
+                "UPDATE file_corpora SET origin = ?, updated_at = current_timestamp "
+                "WHERE id = ? AND deleted_at IS NULL AND coalesce(origin, 'uploaded') = 'uploaded' AND 1 <> "
+                "(SELECT count(*) FROM (SELECT id FROM corpus_files WHERE corpus_id = ? LIMIT 2) AS sample) RETURNING id",
+                [FOLDER_ORIGIN, corpus_id, corpus_id],
+            ).fetchone()
+            is not None
+        )
+
     def retire_if_empty(self, corpus_id: str) -> bool:
         retired = self.conn.execute(
             "UPDATE file_corpora SET deleted_at = current_timestamp, updated_at = current_timestamp "
-            "WHERE id = ? AND deleted_at IS NULL "
+            "WHERE id = ? AND deleted_at IS NULL AND origin IS DISTINCT FROM ? "
             "AND NOT EXISTS (SELECT 1 FROM corpus_files WHERE corpus_id = ?) RETURNING id",
-            [corpus_id, corpus_id],
+            [corpus_id, FOLDER_ORIGIN, corpus_id],
         ).fetchone()
         return retired is not None
 

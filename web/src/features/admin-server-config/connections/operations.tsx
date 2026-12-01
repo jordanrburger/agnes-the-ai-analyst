@@ -67,15 +67,48 @@ async function loadProcesses(api: ApiClient): Promise<ProcessData> {
   }
 }
 
+const RESTART_TURN_MS = 5 * 60 * 1000
+
+const RESTART_WATCH_MS = 30 * 60 * 1000
+
+function recentRestart(request: RestartRequest | undefined): boolean {
+  if (!request) return false
+  const recent = (at: string | null | undefined) =>
+    at != null && Date.now() - Date.parse(at) < RESTART_WATCH_MS
+  return recent(request.requested_at) || request.acks.some((a) => recent(a.acknowledged_at))
+}
+
+function restartInProgress(request: RestartRequest | undefined): boolean {
+  if (!request || request.target === 'scheduler') return false
+  const back = new Set(
+    request.acks.filter((a) => a.outcome === 'returned').map((a) => a.process_id),
+  )
+  return request.acks.some(
+    (a) =>
+      a.outcome === 'restarting' &&
+      !back.has(a.process_id) &&
+      a.acknowledged_at != null &&
+      Date.now() - Date.parse(a.acknowledged_at) < RESTART_TURN_MS,
+  )
+}
+
 function lastRestart(request: RestartRequest | undefined): string {
   if (!request) return 'No restart requested yet.'
   const when = request.requested_at ? formatTimestamp(request.requested_at) : 'earlier'
   const lane = request.lane ? ` (${LANE_NAMES[request.lane] ?? request.lane})` : ''
-  if (!request.acks.length) return `Restart requested ${when}${lane}. Waiting for it to answer.`
-  const declined = request.acks.every((a) => a.outcome !== 'restarting')
-  return declined
-    ? `Restart requested ${when}${lane}, but it could not restart itself because nothing is set up to start it again.`
-    : `Last restarted ${when}${lane}.`
+  if (!request.acks.length)
+    return recentRestart(request)
+      ? `Restart requested ${when}${lane}. Waiting for it to answer.`
+      : `Restart requested ${when}${lane}. No process answered it.`
+  const restarted = request.acks.filter((a) => a.outcome === 'restarting').length
+  if (!restarted)
+    return `Restart requested ${when}${lane}, but it could not restart itself because nothing is set up to start it again.`
+  const back = request.acks.filter((a) => a.outcome === 'returned').length
+  if (restartInProgress(request))
+    return `Restart requested ${when}${lane}. Restarting one at a time: ${back} of ${restarted} that started restarting reported back.`
+  return request.target === 'scheduler'
+    ? `Restart requested ${when}${lane}. The scheduler acknowledged it.`
+    : `Restart requested ${when}${lane}: ${restarted} started restarting, ${back} reported back.`
 }
 
 function confirmText(target: string, lane: string, serving: RestartList['this_process']): string {
@@ -84,6 +117,10 @@ function confirmText(target: string, lane: string, serving: RestartList['this_pr
       ? 'The scheduler'
       : `Every ${nameOf(target).toLowerCase()}${lane ? ` running ${(LANE_NAMES[lane] ?? lane).toLowerCase()}` : ''}`
   const parts = [`${who} shuts down cleanly and starts again, usually within a minute.`]
+  if (target !== 'scheduler')
+    parts.push(
+      'Several of them restart one at a time, each once the previous one is ready again (or after five minutes if it is not), so the rest keep serving.',
+    )
   if (target === 'scheduler')
     parts.push(
       'While it is down no scheduled job starts. It waits a minute after coming back, then picks up every schedule as saved.',
@@ -98,7 +135,9 @@ function confirmText(target: string, lane: string, serving: RestartList['this_pr
     (!lane || (target === 'worker' && serving.lanes.includes(lane)))
   if (sameProcess)
     parts.push(
-      'This server runs that in the same process as this page, so the page is unavailable until it is back.',
+      serving.all_in_one
+        ? 'This server runs that in the same process as this page, so the page is unavailable until it is back.'
+        : 'The process behind this page restarts too, in its turn; if the page stops answering, reload it.',
     )
   return parts.join(' ')
 }
@@ -144,8 +183,8 @@ function ProcessList({
       setMessage({
         ok: true,
         text: created.affects_serving_process
-          ? `Restart of the ${nameOf(target).toLowerCase()} requested. This page restarts too: reload in about a minute.`
-          : `Restart of the ${nameOf(target).toLowerCase()} requested. It comes back within about a minute.`,
+          ? `Restart of the ${nameOf(target).toLowerCase()} requested. The process behind this page restarts too, in its turn: if the page stops answering, reload it.`
+          : `Restart of the ${nameOf(target).toLowerCase()} requested. Each process comes back within about a minute; several restart one at a time.`,
       })
       await queryClient.invalidateQueries({ queryKey: PROCESS_QUERY_KEY })
     } catch (err) {
@@ -261,7 +300,16 @@ function ProcessList({
 
 function ProcessesConnection({ api, client }: { api: ApiClient; client: ServerConfigApi }) {
   const overview = useQuery({ queryKey: OVERVIEW_QUERY_KEY, queryFn: client.overview })
-  const processes = useQuery({ queryKey: PROCESS_QUERY_KEY, queryFn: () => loadProcesses(api) })
+  const processes = useQuery({
+    queryKey: PROCESS_QUERY_KEY,
+    queryFn: () => loadProcesses(api),
+    refetchInterval: (query) => {
+      const data = query.state.data
+      return data && !data.unavailable && data.list.requests.some((r) => recentRestart(r))
+        ? 10_000
+        : false
+    },
+  })
   const data = processes.data
   if (!data)
     return (

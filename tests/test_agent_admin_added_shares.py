@@ -11,8 +11,12 @@ class _Grants:
     def __init__(self, rows):
         self._rows = rows
 
-    def list_all(self, resource_type=None, group_id=None):
-        return [r for r in self._rows if r["resource_type"] == resource_type]
+    def list_all(self, resource_type=None, group_id=None, resource_id=None):
+        return [
+            r
+            for r in self._rows
+            if r["resource_type"] == resource_type and resource_id in (None, r["resource_id"])
+        ]
 
 
 def _row(group_id, source, assigned_by, resource_id="ag1"):

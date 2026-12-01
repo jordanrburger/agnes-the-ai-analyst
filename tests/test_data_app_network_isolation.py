@@ -91,6 +91,10 @@ class TestTheEgressPolicyIsItsOwn:
         apps = COMPOSE["services"]["dataapps-egress-proxy"]["environment"]
         assert "EGRESS_BLOCK_PRIVATE=1" in apps
 
+    def test_only_web_ports_leave(self):
+        apps = COMPOSE["services"]["dataapps-egress-proxy"]["environment"]
+        assert "EGRESS_ALLOW_PORTS=80,443" in apps
+
 
 class TestTheContainerEnv:
     def test_outbound_traffic_is_pointed_at_the_proxy(self):
@@ -184,10 +188,6 @@ class TestTheRunnerIsOffEveryAppBridge:
 
     def test_the_runner_is_not_on_the_legacy_apps_bridge(self):
         assert "agnes-apps" not in _networks_of("apps-runner")
-
-    def test_the_runner_keeps_the_sandbox_bridge(self):
-        """The sandbox gateway does reach each sandbox's envd by IP."""
-        assert "agnes-kai-sandbox" in _networks_of("apps-runner")
 
 
 class TestLegacyContainersAreProbed:

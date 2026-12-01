@@ -9,6 +9,7 @@ import { ToolSummary } from '../../../../features/mcp-tool-grants/ToolSummary'
 import { groupGrantColumns, searchText } from '../../../../features/mcp-tool-grants/columns'
 import type { GroupGrantRow, UserGroup } from '../../../../features/mcp-tool-grants/types'
 import { humanError } from '../../../../api/errorMessages'
+import { useUrlSearchTerm } from '../../../../patterns/listState'
 
 const SUBTITLE =
   'Pick which user groups can call this passthrough MCP tool. Grants are checked at MCP tools/list time and at invocation.'
@@ -22,7 +23,7 @@ function MCPToolGrantsRoute() {
   const { api } = Route.useRouteContext()
   const client = useMemo(() => mcpToolGrantsApi(api), [api])
   const queryClient = useQueryClient()
-  const [filter, setFilter] = useState('')
+  const { term: filter, setTerm: setFilter } = useUrlSearchTerm()
   const [revoking, setRevoking] = useState<UserGroup | null>(null)
   const [writing, setWriting] = useState<readonly string[]>([])
   const beginWrite = useCallback((id: string) => setWriting((c) => [...c, id]), [])

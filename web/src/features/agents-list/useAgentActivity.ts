@@ -36,18 +36,16 @@ const rowsFrom = (event: Event): ConversationActivity[] | null => {
   return Array.isArray(detail.rows) ? detail.rows.filter(isActivity) : null
 }
 
-export function useAgentActivity(api: ApiClient, enabled: boolean): AgentActivity {
+export function useAgentActivity(api: ApiClient): AgentActivity {
   const queryClient = useQueryClient()
   const query = useQuery({
     queryKey: ACTIVITY_KEY,
-    enabled,
     queryFn: () => readActivity(api, queryClient),
     staleTime: ACTIVITY_FRESH_MS,
     refetchInterval: REFRESH_MS,
     meta: { errorShownInline: true },
   })
   useEffect(() => {
-    if (!enabled) return
     const onUpdated = (event: Event) => {
       const rows = rowsFrom(event)
       if (rows) queryClient.setQueryData<ActivityRead>(ACTIVITY_KEY, { ok: true, rows })
@@ -55,7 +53,7 @@ export function useAgentActivity(api: ApiClient, enabled: boolean): AgentActivit
     }
     document.addEventListener(AGENT_CONVERSATIONS_UPDATED, onUpdated)
     return () => document.removeEventListener(AGENT_CONVERSATIONS_UPDATED, onUpdated)
-  }, [enabled, queryClient])
+  }, [queryClient])
   const rows = query.data?.rows ?? NONE
   const activity = useMemo(() => activityByAgent(rows), [rows])
   const mainSessions = useMemo(() => mainSessionByAgent(rows), [rows])

@@ -8,7 +8,7 @@ import { StarterList } from './StarterList'
 import { starterAction } from './starters'
 
 describe('the workflow designer landing', () => {
-  it('labels the region once and shows its three starters and no generic landing', async () => {
+  it('labels the region once and shows its four starters and no generic landing', async () => {
     const onPick = vi.fn()
     render(
       <DesignerLanding
@@ -27,7 +27,8 @@ describe('the workflow designer landing', () => {
     )
     expect(screen.getByRole('region', { name: 'Workflow designer' })).toBeTruthy()
     expect(screen.queryByRole('heading')).toBeNull()
-    expect(screen.getAllByRole('button')).toHaveLength(3)
+    expect(screen.getAllByRole('button')).toHaveLength(4)
+    expect(screen.getByRole('button', { name: 'What happened in a run?' })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Explain what this workflow does' })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Is it ready to activate?' })).toBeTruthy()
     expect(screen.queryByText(/Good (morning|afternoon|evening)/)).toBeNull()
@@ -37,10 +38,11 @@ describe('the workflow designer landing', () => {
     expect(onPick).toHaveBeenCalledWith(expect.objectContaining({ id: 'designer-add' }))
   })
 
-  it('sends the first two starters and fills the composer for the third', () => {
-    const [explain, ready, add] = designerStarters.starters.map(starterAction)
+  it('sends the first three starters and fills the composer for the fourth', () => {
+    const [explain, ready, run, add] = designerStarters.starters.map(starterAction)
     expect(explain?.kind).toBe('send')
     expect(ready?.kind).toBe('send')
+    expect(run?.kind).toBe('send')
     expect(add).toMatchObject({ kind: 'fill', text: 'Add a step after the step called step name' })
     if (add?.kind === 'fill') {
       expect(add.text.slice(add.select[0], add.select[1])).toBe('step name')

@@ -95,7 +95,7 @@ def enqueue(
             payload_dict = json.loads(text)
         except json.JSONDecodeError as e:
             typer.echo(f"Error: --payload is not valid JSON: {e}", err=True)
-            raise typer.Exit(2)
+            raise typer.Exit(2) from e
 
     body: dict = {"kind": kind, "payload": payload_dict}
     if idempotency_key:

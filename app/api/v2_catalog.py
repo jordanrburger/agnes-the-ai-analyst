@@ -480,6 +480,9 @@ def build_catalog(conn: duckdb.DuckDBPyConnection, user: dict, surface: str = "c
 
     bypasses_policy = is_admin_bypass(user)
     parquet_index = LocalParquetIndex()
+    from src.data_package_quality import catalog_quality
+
+    quality_by_table = catalog_quality(user, [r["id"] for r in rows if allowed is None or r["id"] in allowed], conn)
     visible = []
     for r in rows:
         if not (allowed is None or r["id"] in allowed) or switched_off_table(r["id"]):
@@ -526,6 +529,7 @@ def build_catalog(conn: duckdb.DuckDBPyConnection, user: dict, surface: str = "c
                 "downloaded_at": fresh["downloaded_at"],
                 "upstream_changed_at": fresh["upstream_changed_at"],
                 **retirement_fields(r["id"]),
+                **({"quality": quality_by_table[r["id"]]} if r["id"] in quality_by_table else {}),
             }
         )
 

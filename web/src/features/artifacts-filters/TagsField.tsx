@@ -107,7 +107,7 @@ export function TagPicker({
                     }
                     onSelect={() => pick(tag, !on)}
                   >
-                    <span className="tw:min-w-0 tw:flex-1 tw:truncate">
+                    <span className="tw:min-w-0 tw:flex-1 tw:truncate" title={tag}>
                       {tag}
                       {on ? <span className="tw:sr-only">, applied</span> : null}
                     </span>

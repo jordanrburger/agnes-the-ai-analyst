@@ -8,6 +8,7 @@ from src.workflows.errors import (
     AUTHORITY_UNAVAILABLE,
     FEATURE_DISABLED,
     NOT_AUTHORIZED,
+    NOT_SENT,
     RUN_TIME_LIMIT,
     WORKFLOW_PAUSED,
 )
@@ -30,6 +31,7 @@ TRANSIENT_CODES = frozenset(
         "start_check_failed",
         "plan_changed",
         AUTHORITY_UNAVAILABLE,
+        NOT_SENT,
     }
 )
 LASTING_CODES = frozenset(
@@ -153,7 +155,7 @@ def _outage(state: dict[str, Any]) -> Any:
     from app.services.service_problems import Problem
 
     event = state["event"]
-    detail = " ".join(str(state.get("error") or "").split())[:ERROR_CHARS] or None
+    detail = _detail(state)
     if state["paused_reason"] == "failure_threshold":
         return Problem(PAUSED_KEY, "Paused after an error; an admin resumes it once the cause is fixed", detail)
     if event == "outcome_unknown":
@@ -161,6 +163,14 @@ def _outage(state: dict[str, Any]) -> Any:
     if event in ("failed", "blocked") and classify(state.get("code")) == "transient":
         return Problem(OUTAGE_KEY, "Keeps failing; the schedule keeps running and retries", detail)
     return None
+
+
+def _detail(state: dict[str, Any]) -> str | None:
+    error = " ".join(str(state.get("error") or "").split())
+    code = str(state.get("code") or "")
+    tail = f" Code for support: {code}." if code else ""
+    text = (error[: ERROR_CHARS - len(tail)] + tail).strip()
+    return text or None
 
 
 def _publish(artifact_id: str, state: dict[str, Any], now: datetime) -> None:
@@ -246,5 +256,5 @@ def _report(
         problems,
         complete=complete,
         label=f"Service workflow {title}",
-        url=f"/workflows/{artifact_id}",
+        url=f"/admin/service-workflows/{artifact_id}",
     )

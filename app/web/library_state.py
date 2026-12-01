@@ -12,6 +12,7 @@ from app.auth.super_admin import admin_reaches_item
 from app.library_model import _human_size
 from app.library_page import facts_repo_if_available
 from app.web.nav_availability import artifacts_nav_enabled
+from src.collection_kinds import FOLDER_ORIGIN, collection_is_file
 from src.repositories import corpus_files_repo, file_corpora_repo, resource_grants_repo
 from src.sharepoint_access.scope import ReadScope, read_scope_for_request
 
@@ -97,7 +98,7 @@ def file_page_state(slug: str, file_id: str, user: dict, conn: duckdb.DuckDBPyCo
             visible_share_group_names(collection_grants, user["id"], can_share=manages) if can_parent else []
         ),
         via_collection=can_parent,
-        collection_single=can_parent and corpus_files_repo().count_for_corpus(col["id"]) == 1,
+        collection_single=can_parent and collection_is_file(col, corpus_files_repo().count_for_corpus(col["id"])),
         folder_root=(
             _folder_start(corpus_files_repo(), col["id"], url_scope)[0] if can_parent and row.get("path") else ""
         ),
@@ -262,7 +263,7 @@ def collection_page_state(
     files_total_all = cf_repo.count_for_corpus(col["id"], scope=scope)
     files_indexed_total = cf_repo.count_for_corpus(col["id"], status="indexed", scope=scope) if files_total_all else 0
     single_file = None
-    if files_total_all == 1:
+    if collection_is_file(col, files_total_all):
         _rows = cf_repo.list_for_corpus(col["id"], limit=1, scope=scope)
         single_file = _rows[0] if _rows else None
 
@@ -361,7 +362,8 @@ def collection_page_state(
         subfolders_more=subfolders_more,
         folder_link_refused=folder_link is not None and folder_link.path is None,
         files=files,
-        opens_as_file=files_total_all == 1 and cf_repo.count_for_corpus(col["id"]) == 1,
+        is_folder=col.get("origin") == FOLDER_ORIGIN,
+        opens_as_file=single_file is not None and cf_repo.count_for_corpus(col["id"]) == 1,
         files_total=files_total,
         files_total_all=files_total_all,
         files_indexed_total=files_indexed_total,

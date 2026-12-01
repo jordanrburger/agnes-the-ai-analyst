@@ -32,6 +32,13 @@ MIN_AFTER_MINUTES = 1
 MAX_SCHEDULE_MINUTES = 366 * 24 * 60
 MAX_TIME_LIMIT_MINUTES = 7 * 24 * 60
 STEP_TITLE_MAX = 80
+MAX_DATA_TABLES = 20
+MAX_DATA_COLLECTIONS = 5
+MAX_TABLE_ID_CHARS = 128
+DEFAULT_STEP_QUERIES = 20
+DEFAULT_STEP_ROWS = 5000
+MAX_STEP_QUERIES = 200
+MAX_STEP_ROWS = 100_000
 
 INTERPOLATION_NOTE = (
     "References: a string input may mix text and references, such as "
@@ -69,10 +76,12 @@ BINDING_KINDS = (
 )
 
 RUN_VARIABLES = ("previous_success", "id", "trigger_kind", "started_at", "input")
+RUN_STARTER = "$run.starter"
 
 STEP_KIND_KEYS = ("agent", "call", "action", "human", "workflow", "by")
 CONTROL_KEYS = ("switch", "fork", "for", "rework", "do")
 TRIGGER_KINDS = ("manual", "schedule", "webhook", "event", "form")
+MAX_TIMEZONE_LENGTH = 64
 
 _STEP_BODY_KEYS = (
     "title",
@@ -80,6 +89,7 @@ _STEP_BODY_KEYS = (
     "call",
     "action",
     "human",
+    "fallback",
     "workflow",
     "by",
     "switch",
@@ -91,6 +101,7 @@ _STEP_BODY_KEYS = (
     "source",
     "task",
     "tools",
+    "data",
     "input",
     "output_schema",
     "approval",
@@ -125,11 +136,44 @@ def workflow_json_schema() -> dict[str, Any]:
             "agent": _string(200),
             "call": _string(100),
             "action": _string(100),
-            "human": _string(200),
+            "human": {
+                **_string(200),
+                "description": f"who answers: $bindings.<person or role>, or {RUN_STARTER} for whoever started the run",
+            },
+            "output_schema": {
+                "description": "the fields a step answers with. An agent step always declares them. A human step "
+                'that asks for a yes or no declares {approved: bool, "note?": string} and nothing else: the person '
+                "then gets Approve and Reject instead of a text field, and later steps read $<step>.output.approved",
+            },
+            "fallback": {
+                **_string(200),
+                "description": f"only with human: {RUN_STARTER}: the $bindings.<person or role> who answers when "
+                "nobody started the run (a schedule, a webhook or a Jira event); without it the workflow owner",
+            },
             "workflow": _string(200),
             "by": _string(300),
             "task": _string(4000),
             "tools": {"type": "array", "maxItems": 20, "items": _string(100)},
+            "data": {
+                "type": "object",
+                "additionalProperties": False,
+                "description": "the Agnes data an agent step reads itself: registered tables by id and collections "
+                "by binding; the agent writes its own read-only queries against only these",
+                "properties": {
+                    "tables": {
+                        "type": "array",
+                        "maxItems": MAX_DATA_TABLES,
+                        "uniqueItems": True,
+                        "items": _string(MAX_TABLE_ID_CHARS),
+                    },
+                    "collections": {
+                        "type": "array",
+                        "maxItems": MAX_DATA_COLLECTIONS,
+                        "uniqueItems": True,
+                        "items": _string(120),
+                    },
+                },
+            },
             "input": {"type": "object"},
             "checks": {
                 "type": "array",
@@ -160,6 +204,20 @@ def workflow_json_schema() -> dict[str, Any]:
                     },
                     "tokens": {"type": "integer", "minimum": 1},
                     "minutes": {"type": "integer", "minimum": 1},
+                    "queries": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": MAX_STEP_QUERIES,
+                        "description": f"the most queries and searches the agent of a step with data may run; "
+                        f"without it {DEFAULT_STEP_QUERIES}",
+                    },
+                    "rows": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": MAX_STEP_ROWS,
+                        "description": f"the most rows and search results the agent of a step with data may read "
+                        f"in total; without it {DEFAULT_STEP_ROWS}",
+                    },
                 },
             },
             "profile": {"type": "object"},
@@ -275,6 +333,15 @@ def workflow_json_schema() -> dict[str, Any]:
                             },
                         },
                     },
+                    {
+                        "type": "object",
+                        "required": ["schedule", "timezone"],
+                        "additionalProperties": False,
+                        "properties": {
+                            "schedule": _string(100),
+                            "timezone": _string(MAX_TIMEZONE_LENGTH),
+                        },
+                    },
                 ]
             },
             "bindings": {
@@ -359,6 +426,7 @@ EditorControl = Literal[
     "service_app",
     "service_job",
     "job_params",
+    "data_sources",
 ]
 EDITOR_CONTROLS: tuple[str, ...] = get_args(EditorControl)
 
@@ -436,6 +504,7 @@ def _field(
     limits: dict[str, Any] | None = None,
     binding_kinds: tuple[str, ...] = (),
     options: list[dict[str, str]] | None = None,
+    default: float | None = None,
 ) -> dict[str, Any]:
     field: dict[str, Any] = {
         "key": key,
@@ -453,6 +522,8 @@ def _field(
         field["binding_kinds"] = list(binding_kinds)
     if options is not None:
         field["options"] = options
+    if default is not None:
+        field["default"] = default
     return field
 
 
@@ -483,14 +554,14 @@ def _workflow_part(schema: dict[str, Any]) -> dict[str, Any]:
                 schema,
                 "description",
                 "Description",
-                "What the workflow does, for the people who open it.",
+                "What the workflow does, for the people who open it. Markdown is allowed.",
                 "multiline",
             ),
             _field(
                 schema,
                 "trigger",
                 "How a run starts",
-                "By hand, on a schedule (every N minutes or hours, a cron expression, or N minutes after the previous "
+                "By hand, on a schedule (at set times in a time zone, every N hours, or N minutes after the previous "
                 "run) or when another system calls its webhook.",
                 "trigger",
                 options=[
@@ -534,7 +605,7 @@ def _workflow_part(schema: dict[str, Any]) -> dict[str, Any]:
             _structure(schema, "bindings", "Bindings", ("set_binding", "remove_binding")),
         ],
         "yaml_only": _yaml_only(
-            ("workflow", "Workflow name"),
+            ("workflow", "Name in the YAML"),
             ("trigger.form", "Start from a form"),
             ("trigger.event", "Start on a Jira event"),
             ("consents", "Consents"),
@@ -610,6 +681,8 @@ def _unavailable(contract: ActionContract, reason: str) -> dict[str, Any]:
 def editor_catalogue(
     contracts: Iterable[ActionContract] = (),
     unavailable: Iterable[tuple[ActionContract, str]] = (),
+    *,
+    step_budget_default_usd: float | None = None,
 ) -> dict[str, Any]:
     from src.workflows.contracts import action_groups, group_label
     from src.workflows.edits import OPERATION_GUIDE, SLOT_GUIDE
@@ -626,7 +699,11 @@ def editor_catalogue(
         | ({"unavailable": reasons[c.name]} if c.name in reasons else {})
         for c in sorted(offered, key=lambda c: rank.get(c.name, len(rank)))
     ]
-    tools = [{"value": c.name, "label": c.title} for c in offered if c.effect == "read" and c.mcp_tool]
+    tools = [
+        {"value": c.name, "label": c.title, "group": group_label(c.name)}
+        for c in offered
+        if c.effect == "read" and c.mcp_tool
+    ]
     steps_of = _STEP_LIST_OPERATIONS
     kinds = {
         "agent": _kind(
@@ -659,6 +736,30 @@ def editor_catalogue(
                 ),
                 _field(
                     step,
+                    "data",
+                    "Agnes data",
+                    "Tables and collections the agent may query and search itself, as the workflow's owner. It reads "
+                    "only these, and every query it runs is kept in the run.",
+                    "data_sources",
+                ),
+                _field(
+                    step,
+                    "budget.queries",
+                    "Queries",
+                    "The most queries and searches the agent may run in this step.",
+                    "number",
+                    default=DEFAULT_STEP_QUERIES,
+                ),
+                _field(
+                    step,
+                    "budget.rows",
+                    "Rows",
+                    "The most rows and search results the agent may read in this step, all queries together.",
+                    "number",
+                    default=DEFAULT_STEP_ROWS,
+                ),
+                _field(
+                    step,
                     "output_schema",
                     "Output fields",
                     "What the agent answers with: flat fields of text, a number, yes or no, a list of text or one of "
@@ -668,10 +769,12 @@ def editor_catalogue(
                 _field(
                     step,
                     "budget.usd",
-                    "Budget (USD)",
-                    "The most this step may spend. Without it the step may spend 5 USD, which has to fit the "
-                    "workflow's budget.",
+                    "Budget for this step",
+                    "The most this step may spend. Each answer of its agent is cut to what is left, and the step "
+                    "stops when the next answer would cost more. Without it the step may spend 5 USD, which has to "
+                    "fit the workflow's budget.",
                     "number",
+                    default=step_budget_default_usd,
                 ),
             ],
             [],
@@ -732,23 +835,36 @@ def editor_catalogue(
                     step,
                     "human",
                     "Person",
-                    "Who answers: a person, or a role that is resolved to a person when the step runs.",
+                    "Who answers: whoever started the run, a person, or a role that is resolved to a person when "
+                    "the step runs.",
                     "binding",
                     required=True,
                     binding_kinds=("person", "role"),
                 ),
                 _field(
                     step,
+                    "fallback",
+                    "If nobody started the run",
+                    "Who answers a run that a schedule, a webhook or a Jira event started; without it the workflow "
+                    "owner.",
+                    "binding",
+                    binding_kinds=("person", "role"),
+                ),
+                _field(
+                    step,
                     "task",
                     "Task",
-                    "What the person is asked; it may use values from earlier steps.",
+                    "What the person is asked; it may use values from earlier steps. A line written "
+                    "Label: $step.output.field shows as a labelled row, unless the task holds a code block.",
                     "text_with_refs",
                 ),
                 _field(
                     step,
                     "output_schema",
                     "Answer fields",
-                    "What the person answers with, as flat fields; without them the answer is one text field.",
+                    "What the person answers with, as flat fields; without them the answer is one text field. One "
+                    "yes-or-no field, with at most one optional text field for a note, shows the person Approve and "
+                    "Reject.",
                     "output_fields",
                 ),
             ],

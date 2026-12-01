@@ -336,6 +336,18 @@ class ArtifactViewerContext(_Out):
     status_bars: ArtifactViewerStatusBars | None = Field(
         default=None, description="The instance's status-bar settings, read on every request."
     )
+    has_pages: bool = Field(
+        default=False,
+        description="It has a published subpage besides its home page that is not in the trash; false when trashed or when knowledge spaces are off.",
+    )
+    is_space: bool = Field(default=False, description="It is a Space; false when trashed.")
+    knowledge_spaces_enabled: bool = Field(
+        default=False, description="The artifact_knowledge_spaces switch is on; false when trashed."
+    )
+    space_reader_enabled: bool = Field(
+        default=False,
+        description="The Space reader is on (artifact_knowledge_spaces and artifact_space_reader); false when trashed.",
+    )
 
 
 class ArtifactReachText(_Out):
@@ -775,14 +787,32 @@ class ArtifactNotice(_Out):
     message: str
 
 
+class ArtifactPublishWarning(_Out):
+    code: Literal["row_check_unavailable"]
+    query: str | None = Field(
+        default=None, description="The query the row cap could not be checked for; null when none was checked."
+    )
+    reason_code: Literal[
+        "deadline", "engine_error", "no_account", "not_started", "not_checked_viewer_mode", "byte_limit"
+    ] = Field(description="Why the check did not run; never carries engine or query text.")
+    reason: str = Field(description="A fixed sentence for reason_code.")
+
+
 _COMPOSED_DESCRIPTION = (
     "Only when the version was published from parts: the hash of each part (design, behaviour, content, each "
     "dataset) and of the compiled page."
 )
 
 
+_WARNINGS_DESCRIPTION = (
+    "Live-data queries this publish could not check against their row cap: the publish went through and a "
+    "reader whose result is over the cap sees an error."
+)
+
+
 class ArtifactCreated(ArtifactOut):
     notices: list[ArtifactNotice] = Field(default_factory=list)
+    warnings: list[ArtifactPublishWarning] = Field(default_factory=list, description=_WARNINGS_DESCRIPTION)
     composed: dict[str, Any] | None = Field(default=None, description=_COMPOSED_DESCRIPTION)
 
 
@@ -796,6 +826,7 @@ class ArtifactVersionPublished(ArtifactVersion, ArtifactReaderUrls):
     head_version: int | None = None
     head_pinned: bool = False
     notices: list[ArtifactNotice] = Field(default_factory=list)
+    warnings: list[ArtifactPublishWarning] = Field(default_factory=list, description=_WARNINGS_DESCRIPTION)
     composed: dict[str, Any] | None = Field(default=None, description=_COMPOSED_DESCRIPTION)
 
 
@@ -846,7 +877,7 @@ class ArtifactDataContact(_Out):
 
 class ArtifactDataError(_Out):
     query: str | None = None
-    code: Literal["access_policy", "refresh_failed"]
+    code: Literal["access_policy", "refresh_failed", "row_cap_exceeded"]
     message: str = Field(description="An approved reader-facing sentence; never the error text of the query.")
 
 
@@ -913,6 +944,17 @@ class ArtifactDataStatus(_Out):
     last_error: ArtifactDataError | None = None
     refusals: list[ArtifactDataRefusal] = []
     missing_columns: list[ArtifactDataMissingColumn] = []
+    oldest_as_of: str | None = Field(
+        default=None, description="When the oldest numbers shown were fetched (their as_of, else their refresh)."
+    )
+    as_of_due: bool = Field(
+        default=False, description="The oldest numbers shown are older than one cadence or from an earlier UTC day."
+    )
+    failed_updates: list[str] = Field(
+        default_factory=list, description="Queries that still show numbers although their last update failed."
+    )
+    withheld: list[str] = Field(default_factory=list, description="Queries whose numbers are not shown.")
+    not_computed: list[str] = Field(default_factory=list, description="Queries with no numbers yet.")
     last_attempt: ArtifactDataAttempt | None = None
     refresh: ArtifactDataRefreshState | None = None
 
@@ -1128,8 +1170,13 @@ class ArtifactDataQuery(_Out):
     refreshed_at: str | None = None
     stale_seconds: int | None = None
     row_count: int | None = None
-    truncated: bool | None = None
+    truncated: bool | None = Field(
+        default=None, description="Always false: a query over its row cap is an error, never part of its rows."
+    )
     last_error: str | None = None
+    error_code: str | None = Field(
+        default=None, description="row_cap_exceeded when the query returns more rows than its cap; no rows are shown."
+    )
     last_attempt_at: str | None = None
     sql: str | None = Field(default=None, description="Editors only.")
     certified_query: str | None = Field(
@@ -1161,6 +1208,14 @@ class ArtifactDataQuery(_Out):
     )
     stale: bool | None = Field(default=None, description="True when an earlier result is shown after a failed run.")
     run_date: str | None = Field(default=None, description="The UTC date the fetch arguments were resolved for.")
+    as_of: str | None = Field(
+        default=None,
+        description="Certified entries with MCP inputs: when the shown numbers' data was fetched (data_as_of).",
+    )
+    attempt: dict[str, Any] | None = Field(
+        default=None,
+        description="Set when the latest refresh failed and the earlier result is still shown: {at, state, reason}.",
+    )
     missing_columns: dict[str, list[str]] | None = Field(
         default=None,
         description="Columns of a certified query's MCP inputs that no row of your answer had, by input name.",
@@ -1218,6 +1273,7 @@ class ArtifactVerificationDetail(_Out):
     definition_hash: str | None = None
     compiled_sql: str | None = None
     params_echo: dict[str, Any] | None = None
+    params_stored: dict[str, Any] | None = None
     resolved: dict[str, Any] | None = None
     compiler_version: int | None = None
     dependencies: list[dict[str, Any]] = Field(default_factory=list)
@@ -1227,11 +1283,19 @@ class ArtifactDataSnapshot(_Out):
     columns: list[Any] | None = None
     rows: list[Any] | None = None
     row_count: int | None = None
-    truncated: bool | None = None
+    truncated: bool | None = Field(
+        default=None, description="Always false: a query over its row cap is an error, never part of its rows."
+    )
     refreshed_at: str | None = None
     stale_seconds: int | None = None
     generation: int | None = None
     last_error: str | None = None
+    error_code: str | None = Field(
+        default=None,
+        description="row_cap_exceeded when this query returns more rows than its cap: no rows, the reason in "
+        "last_error, sibling queries unaffected.",
+    )
+    hint: str | None = Field(default=None, description="What to change when error_code is set.")
     verification: ArtifactVerification | None = None
     verification_detail: ArtifactVerificationDetail | None = Field(
         default=None,
@@ -1368,7 +1432,27 @@ class ArtifactQueryResult(_Out):
         default=None, description="Queries over fetches: {complete, reason, fetches: {name: {complete, pages, rows}}}."
     )
     stale: bool | None = Field(default=None, description="Queries over fetches: an earlier result after a failed run.")
-    run_date: str | None = Field(default=None, description="Queries over fetches: the UTC date the run resolved.")
+    run_date: str | None = Field(
+        default=None, description="Queries over fetches and per-reader catalog queries: the UTC date the run resolved."
+    )
+    as_of: str | None = Field(
+        default=None,
+        description=(
+            "Per-reader results: when the shown numbers were fetched (data_as_of for certified entries with MCP "
+            "inputs, else the refresh time)."
+        ),
+    )
+    due: bool | None = Field(
+        default=None,
+        description=(
+            "Per-reader results: true when the kept result is older than one refresh period or from an earlier "
+            "UTC day; reads answer from the kept result and never refresh it."
+        ),
+    )
+    attempt: dict[str, Any] | None = Field(
+        default=None,
+        description="Set when the latest refresh failed and the earlier result is still shown: {at, state, reason}.",
+    )
     refusal: dict[str, Any] | None = Field(
         default=None, description="Queries over fetches: why no numbers are shown (kind, source)."
     )
@@ -1396,7 +1480,8 @@ class ArtifactFilteredRunRequest(BaseModel):
         default=None,
         description=(
             "For a sql entry that declares parameters: parameter name -> value, typed as declared. A date is "
-            '"YYYY-MM-DD", "today" or {"days_ago": N}, resolved in UTC; values must lie within the declared min '
+            '"YYYY-MM-DD", "today", {"days_ago": N}, {"months_ago": N}, {"month_end_ago": N} or '
+            '{"year_start": N}, resolved in UTC; values must lie within the declared min '
             "and max, and 'from' must not be after 'to'. Send at least one value; parameters left out take their "
             "defaults, and the defaults alone are the published result (GET .../data/{name})."
         ),
@@ -1425,6 +1510,11 @@ class ArtifactFilteredRun(_Out):
         description="The effective filters and resolved time range, or the resolved parameters (`params`).",
     )
     error: str | None = None
+    error_code: str | None = Field(
+        default=None,
+        description="On a failed run: row_cap_exceeded when the result would exceed the query's row cap, "
+        "result_too_large when it reached the byte limit first.",
+    )
     verification: ArtifactVerification | None = None
     verification_detail: ArtifactVerificationDetail | None = None
     title: str | None = Field(default=None, description="The artifact's title — author-written, untrusted text.")

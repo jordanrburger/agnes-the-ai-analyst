@@ -548,6 +548,82 @@ describe('artifact review helper bilingual documents', () => {
     document.documentElement.classList.remove('cs-chosen')
   })
 
+  it('highlights only the same words in the translation when they appear there unchanged', () => {
+    showOnly('en')
+    loadWithAnchors(
+      '<ul><li lang="cs">Dráhy (People, Agents, Checks) jsou barva a legenda.</li>' +
+        '<li lang="en">Lanes (People, Agents, Checks) are a colour and a legend.</li></ul>',
+      [{ tid: 't1', exact: 'People, Agents, Checks' }],
+    )
+    const twins = [...document.querySelectorAll('[lang="en"] mark[data-pub-tid="t1"]')]
+    expect(twins.map((m) => m.textContent).join('')).toBe('People, Agents, Checks')
+  })
+
+  it('finds the same words in the translation when the quote spans formatted words', () => {
+    showOnly('en')
+    loadWithAnchors(
+      '<ul><li lang="cs">Dráhy <b>People</b> <b>Agents</b> jsou barva.</li>' +
+        '<li lang="en">Lanes <b>People</b> <b>Agents</b> are a colour.</li></ul>',
+      [{ tid: 't1', exact: 'People Agents' }],
+    )
+    const twins = [...document.querySelectorAll('[lang="en"] mark[data-pub-tid="t1"]')]
+    expect(twins.map((m) => m.textContent).join('')).toBe('PeopleAgents')
+    expect(document.querySelector('[lang="en"]')!.textContent).toBe(
+      'Lanes People Agents are a colour.',
+    )
+  })
+
+  it('keeps the whole translation highlighted when the same words there are hidden', () => {
+    showOnly('en')
+    loadWithAnchors(
+      '<p><span lang="cs">Stav: Agents hotovo.</span>' +
+        '<span lang="en">Status done.<span hidden>Agents</span></span></p>',
+      [{ tid: 't1', exact: 'Agents' }],
+    )
+    const twins = [...document.querySelectorAll('[lang="en"] mark[data-pub-tid="t1"]')]
+    expect(twins.map((m) => m.textContent).join('')).toBe('Status done.Agents')
+  })
+
+  it('keeps the whole translation highlighted when the quote ends inside an accented word there', () => {
+    showOnly('en')
+    loadWithAnchors(
+      '<p><span lang="cs">Kavárna Cafe.</span><span lang="en">The Cafe\u0301 opens.</span></p>',
+      [{ tid: 't1', exact: 'Cafe' }],
+    )
+    const twins = [...document.querySelectorAll('[lang="en"] mark[data-pub-tid="t1"]')]
+    expect(twins.map((m) => m.textContent).join('')).toBe('The Cafe\u0301 opens.')
+  })
+
+  it('highlights a name inside a translation written without spaces', () => {
+    showOnly('ja')
+    loadWithAnchors(
+      '<p><span lang="cs">Používáme Agents denně.</span><span lang="ja">毎日Agentsを使う。</span></p>',
+      [{ tid: 't1', exact: 'Agents' }],
+    )
+    const twins = [...document.querySelectorAll('[lang="ja"] mark[data-pub-tid="t1"]')]
+    expect(twins.map((m) => m.textContent).join('')).toBe('Agents')
+  })
+
+  it('keeps the whole translation highlighted when the quote is part of a longer word written without spaces', () => {
+    showOnly('ja')
+    loadWithAnchors(
+      '<p><span lang="cs">Kamera カメラ je nová.</span><span lang="ja">カメラマンです。</span></p>',
+      [{ tid: 't1', exact: 'カメラ' }],
+    )
+    const twins = [...document.querySelectorAll('[lang="ja"] mark[data-pub-tid="t1"]')]
+    expect(twins.map((m) => m.textContent).join('')).toBe('カメラマンです。')
+  })
+
+  it('keeps the whole translation highlighted when the quote is only part of a word there', () => {
+    showOnly('en')
+    loadWithAnchors(
+      '<p><span lang="cs">Vybráno 10 ze 100.</span><span lang="en">Of 100, ten selected.</span></p>',
+      [{ tid: 't1', exact: '10' }],
+    )
+    const twins = [...document.querySelectorAll('[lang="en"] mark[data-pub-tid="t1"]')]
+    expect(twins.map((m) => m.textContent).join('')).toBe('Of 100, ten selected.')
+  })
+
   it('pairs each sentence with its own translation when a block holds several', () => {
     showOnly('cs')
     loadWithAnchors(

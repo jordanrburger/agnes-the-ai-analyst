@@ -1,4 +1,4 @@
-import { Button, Link } from '@keboola/design'
+import { Button } from '@keboola/design'
 import {
   Building2,
   ExternalLink,
@@ -23,8 +23,11 @@ import { AppThumb } from './appArt'
 import { stateBadge } from './columns'
 import { opensOf, ownerOf, type DataAppRow } from './types'
 import { pluralize } from '../../patterns/pluralize'
+import { TEXT_LINK } from '../../patterns/textLink'
 
 const ICON = 16
+
+const defaultDetailsHref = (row: DataAppRow) => `/apps/detail/${row.slug}`
 
 const SECTION_STYLE = {
   display: 'flex',
@@ -99,7 +102,7 @@ function activityOf(d: DataAppDeployment): ActivityItem {
   }
 }
 
-function Property({ label, children }: { label: string; children: ReactNode }) {
+export function Property({ label, children }: { label: string; children: ReactNode }) {
   return (
     <>
       <span className="tw:text-sm tw:text-muted-foreground">{label}</span>
@@ -115,19 +118,24 @@ export function AppDetailsPanel({
   openHref = null,
   onClose,
   onShare,
+  detailsHref = defaultDetailsHref,
+  menu: extraMenu,
+  facts,
 }: {
   api: ApiClient
   row: DataAppRow | null
   canManage: boolean
   openHref?: string | null
   onClose: () => void
-  onShare: (row: DataAppRow) => void
+  onShare?: (row: DataAppRow) => void
+  detailsHref?: (row: DataAppRow) => string
+  menu?: (row: DataAppRow) => OverflowMenuItem[]
+  facts?: (row: DataAppRow) => ReactNode
 }) {
   const slug = row?.slug ?? ''
-  const settingsHref = openHref ? `${openHref}?settings=about` : `/apps/detail/${slug}`
-  const deploymentsHref = openHref
-    ? `${openHref}?ops=deployments`
-    : `/apps/detail/${slug}#deployments`
+  const page = row ? detailsHref(row) : ''
+  const settingsHref = openHref ? `${openHref}?settings=about` : page
+  const deploymentsHref = openHref ? `${openHref}?ops=deployments` : `${page}#deployments`
   const hosted = row?.kind === 'hosted'
   const detail = useQuery({
     queryKey: ['data-app-panel', slug],
@@ -168,8 +176,9 @@ export function AppDetailsPanel({
   }
   const menu: OverflowMenuItem[] = row
     ? [
-        { label: 'Copy link', onSelect: copyLink },
+        ...(row.url ? [{ label: 'Copy link', onSelect: copyLink }] : []),
         { label: canManage ? 'Open settings' : 'More details', href: settingsHref },
+        ...(extraMenu?.(row) ?? []),
       ]
     : []
 
@@ -178,20 +187,23 @@ export function AppDetailsPanel({
       {row && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 22, paddingBottom: 24 }}>
           <div className="tw:flex tw:items-center tw:justify-end tw:gap-1">
-            {canManage && hosted && (
+            {onShare && canManage && hosted && (
               <Button type="button" variant="secondary" onClick={() => onShare(row)}>
                 Share
               </Button>
             )}
             {row.reachable && (
               <Button asChild variant="invisible" size="icon">
-                <Link
+                <AppLink
                   href={row.url}
-                  aria-label={openHref ? `Open ${row.name} in a new tab` : `Open ${row.name}`}
-                  title={openHref ? 'Open in a new tab' : 'Open'}
+                  external
+                  externalMark={false}
+                  aria-label={`Open ${row.name}`}
+                  title="Open in a new tab"
+                  className={TEXT_LINK}
                 >
                   <ExternalLink aria-hidden size={ICON} />
-                </Link>
+                </AppLink>
               </Button>
             )}
             <OverflowMenu label={`More actions for ${row.name}`} items={menu} />
@@ -262,6 +274,7 @@ export function AppDetailsPanel({
             <Property label="Edited">
               <Timestamp value={row.updated_at} />
             </Property>
+            {facts?.(row)}
           </div>
 
           {hosted && (

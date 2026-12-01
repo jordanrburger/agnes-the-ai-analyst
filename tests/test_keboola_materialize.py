@@ -1381,7 +1381,7 @@ def test_materialize_typed_retype_handles_dates_timestamps_and_empties(tmp_path,
     assert table.schema.field("ts").type == pa.timestamp("us")
     assert table.schema.field("d").type == pa.date32()
     assert table.column("ts").to_pylist() == [
-        datetime.datetime(2026, 1, 2, 3, 4, 5),
+        datetime.datetime(2026, 1, 2, 3, 4, 5),  # noqa: DTZ001
         None,
     ]
     assert table.column("d").to_pylist() == [datetime.date(2026, 1, 2), None]

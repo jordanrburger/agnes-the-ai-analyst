@@ -87,6 +87,13 @@ common:
     check: lint
     applies_if: "body contains 'Filed via agnes-backlog'"
     rule: "Agent-filed issues end with the footer 'Filed via agnes-backlog for @<person> · Pattern: `<slug>`'."
+  - id: C14-ui-acceptance
+    severity: error
+    check: lint
+    rule: "An issue whose Where line names a path under web/ or app/web/ has at least one acceptance criterion: a list item under '## Acceptance criteria' (or '## Done when')."
+    ui_pattern: '\A\*\*Where:\*\*.*(?<![\w./-])(?:\./)?(?:app/)?web/'
+    sections: [Acceptance criteria, Done when]
+    pattern: '^\s*(?:[-*+]|\d+[.)]) \S'
 
 kinds:
   bug:

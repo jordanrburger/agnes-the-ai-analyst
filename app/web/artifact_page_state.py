@@ -131,6 +131,36 @@ def artifact_shared_with(repo, artifact_id: str, granted_group_ids: "set[str] | 
     return rows
 
 
+def artifact_sharing(pub: dict, repo: Any, *, manage: bool, public_links: bool) -> dict | None:
+    from app.artifacts import access as pub_access
+    from app.auth.system_users import is_brain_artifact
+    from src.repositories import RequiresPostgresBackend, artifacts_repo
+
+    if is_brain_artifact(pub):
+        from src.brain_pages.access import brain_sharing
+
+        found = brain_sharing(str(pub["id"]))
+        return {**found, "people": 0 if manage else None} if found["level"] == "groups" else found
+    if pub_access.public_link_active(pub) and public_links:
+        return {"level": "public"}
+    if pub_access.everyone_column_active(pub):
+        return {"level": "everyone"}
+    try:
+        shared = [g for g in artifact_shared_with(repo, pub["id"]) if not g.get("ended")]
+        groups = [g for g in shared if not g.get("is_everyone")]
+        people = sum(1 for g in artifacts_repo().user_grants_for(pub["id"]) if not g.get("ended"))
+    except RequiresPostgresBackend:
+        return None
+    except Exception:
+        logger.exception("sharing lookup failed for artifact=%s", pub.get("id"))
+        return None
+    if any(g.get("is_everyone") for g in shared):
+        return {"level": "everyone"}
+    if not groups and not people:
+        return {"level": "private"}
+    return {"level": "groups", "groups": [str(g["name"]) for g in groups], "people": people if manage else None}
+
+
 def summary_ai_available() -> bool:
     from src.artifacts.summaries import model_info
 
@@ -345,7 +375,7 @@ def artifact_settings_context(user: dict, pub: dict, level: str, svc: Any) -> di
     }
     from app.instance_config import get_instance_brand_short
 
-    brand = get_instance_brand_short() or "Agnes"
+    brand = get_instance_brand_short()
     return {
         "reach": reach,
         "public_links": public_links,

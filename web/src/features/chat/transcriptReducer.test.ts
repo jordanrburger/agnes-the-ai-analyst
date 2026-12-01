@@ -488,6 +488,20 @@ describe('transcript reducer', () => {
     expect(state.turnInFlight).toBe(false)
   })
 
+  it('marks an answer that arrives finished in one frame as arrived live', () => {
+    const [answer] = messages(
+      run([
+        frame({
+          type: 'assistant_message',
+          content: 'Made it',
+          parts: [{ type: 'text', text: 'Made it' }],
+        }),
+      ]),
+    )
+    expect(answer?.streaming).toBe(false)
+    expect(answer?.arrivedLive).toBe(true)
+  })
+
   it('shows a question another tab sent, and does not repeat the one this tab sent', () => {
     const other = run([
       frame({
@@ -658,6 +672,29 @@ describe('transcript reducer', () => {
       ).toEqual([{ type: 'text', text: 'Completed answer' }])
     },
   )
+
+  it('keeps a reaction turn that stays silent out of the transcript and names the reaction while it decides', () => {
+    const deciding = run([
+      frame({ type: 'assistant_message', content: 'Shall I build it?', turn_id: 'a' }),
+      frame({ type: 'done', turn_id: 'a' }),
+      frame({ type: 'activity', kind: 'reaction', emoji: '👎' }),
+      frame({ type: 'activity', kind: 'thinking' }),
+    ])
+    expect(deciding.activity).toEqual({ kind: 'reaction', tool: null, emoji: '👎' })
+    const dropped = run([frame({ type: 'activity', kind: 'reaction', emoji: null })], deciding)
+    expect(dropped.activity).toBeNull()
+    expect(dropped.turnInFlight).toBe(false)
+    const state = run(
+      [
+        frame({ type: 'assistant_message', content: '', parts: [], turn_id: 'b' }),
+        frame({ type: 'done', turn_id: 'b' }),
+      ],
+      deciding,
+    )
+    expect(messages(state).map((m) => m.parts)).toEqual([
+      [{ type: 'text', text: 'Shall I build it?' }],
+    ])
+  })
 
   it('drops an answer cut short by a follow-up and keeps only the merged answer', () => {
     const state = run([
@@ -1143,6 +1180,26 @@ describe('transcript reducer', () => {
     expect(notices(state)).toHaveLength(2)
   })
 
+  it('offers to ask again under an answer a restart interrupted, but not under a timed-out question', () => {
+    const marker = (reason: string) => ({
+      id: `a-${reason}`,
+      role: 'assistant' as const,
+      content: 'half an answer',
+      tool_calls: [{ interrupted: true, reason }],
+    })
+    const state = run([
+      {
+        type: 'history',
+        brand: 'Agnes',
+        messages: [marker('server_restarting'), marker('human_input_timeout')],
+      },
+    ])
+    expect(notices(state).map((n) => [n.text.split(' ')[0], n.reask === true])).toEqual([
+      ['The', true],
+      [expect.any(String), false],
+    ])
+  })
+
   it('shows the stopped notice after the partial answer it belongs to', () => {
     const state = run([
       {
@@ -1462,5 +1519,33 @@ describe('transcript reducer', () => {
     expect(state.outsideContent.sources).toEqual([
       { kind: 'web', label: 'example.com', firstSeenAt: 'now' },
     ])
+  })
+})
+
+describe('a clear at the length limit', () => {
+  it('sits above the message being sent and leaves its turn running', () => {
+    const sent = run([{ type: 'send', clientMsgId: 'c1', text: 'Add a step', at: 'now' }])
+    const cleared = run(
+      [frame({ type: 'context_cleared', message_id: 'auto', reason: 'length_limit' })],
+      sent,
+    )
+    expect(cleared.items[0]).toEqual({
+      kind: 'cleared',
+      cleared: { id: 'auto', reason: 'length_limit' },
+    })
+    expect(cleared.items.slice(1)).toEqual(sent.items)
+    expect({ ...cleared, items: sent.items }).toEqual(sent)
+  })
+})
+
+describe('a clear acknowledged and echoed to the tab', () => {
+  it('leaves only its divider, never a /clear message', () => {
+    const state = run([
+      { type: 'send', clientMsgId: 'c1', text: '/clear', at: 'now' },
+      frame({ type: 'user_message_ack', client_msg_id: 'c1', message_id: 'marker' }),
+      frame({ type: 'context_cleared', message_id: 'marker', client_msg_id: 'c1' }),
+      frame({ type: 'user_msg', content: '/clear', message_id: 'marker', client_msg_id: 'c1' }),
+    ])
+    expect(state.items.map((item) => item.kind)).toEqual(['cleared'])
   })
 })

@@ -167,8 +167,8 @@ async def _stream_to_temp_gunzip(file: UploadFile) -> tuple[tempfile.NamedTempor
             while buf:
                 try:
                     out = decomp.decompress(buf, _MAX_DECOMP_STEP)
-                except zlib.error:
-                    raise HTTPException(status_code=400, detail="invalid_gzip")
+                except zlib.error as exc:
+                    raise HTTPException(status_code=400, detail="invalid_gzip") from exc
                 total += len(out)
                 if total > MAX_UPLOAD_SIZE:
                     raise HTTPException(
@@ -181,8 +181,8 @@ async def _stream_to_temp_gunzip(file: UploadFile) -> tuple[tempfile.NamedTempor
                 buf = decomp.unconsumed_tail
         try:
             out = decomp.flush()
-        except zlib.error:
-            raise HTTPException(status_code=400, detail="invalid_gzip")
+        except zlib.error as exc:
+            raise HTTPException(status_code=400, detail="invalid_gzip") from exc
         total += len(out)
         if total > MAX_UPLOAD_SIZE:
             raise HTTPException(

@@ -42,11 +42,15 @@ export interface FlowNodeSpec {
   title: string
   kindLabel?: string
   detail?: string
+  note?: string
+  noteTarget?: string
   logo?: string
   parent?: string
   href?: string
   openable?: boolean
   branches?: boolean
+  scope?: 'branch' | 'decision'
+  unit?: string
   lane?: string
 }
 
@@ -54,6 +58,7 @@ export interface FlowLane {
   id: string
   label: string
   color?: IdentityName
+  glyph?: FlowGlyph
 }
 
 export interface FlowInsert {
@@ -95,6 +100,7 @@ export interface PlacedNode {
   height: number
   parent?: string
   group: boolean
+  unit?: string
 }
 
 export interface PlacedEdge {
@@ -156,16 +162,17 @@ export function cardTypeVars(): Record<string, string> {
   }
 }
 
-export function cardHeight(spec: Pick<FlowNodeSpec, 'kindLabel' | 'detail'>): number {
+export function cardHeight(spec: Pick<FlowNodeSpec, 'kindLabel' | 'detail' | 'note'>): number {
   const t = CARD_TYPE
   const frame = 2 * (t.padY + t.border)
   const kind = spec.kindLabel ? t.kindLine + t.gap : 0
   const detail = spec.detail ? t.detailLine + t.gap : 0
-  return frame + t.titleLine * t.titleLines + kind + detail
+  const note = spec.note ? t.detailLine + t.gap : 0
+  return frame + t.titleLine * t.titleLines + kind + detail + note
 }
 
 export function nodeSize(
-  spec: Pick<FlowNodeSpec, 'shape' | 'kindLabel' | 'detail'>,
+  spec: Pick<FlowNodeSpec, 'shape' | 'kindLabel' | 'detail' | 'note'>,
   narrow: boolean,
 ): [number, number] {
   switch (spec.shape) {
@@ -307,6 +314,7 @@ export function readElkResult(
         height: item.height ?? 0,
         parent,
         group: spec?.shape === 'group',
+        unit: spec?.unit,
       })
       if (item.children) walk(item.children, item.id)
     }
@@ -417,13 +425,51 @@ function columnsOf(roots: readonly PlacedNode[]): { right: number; ids: string[]
   return columns
 }
 
+type Column = { left: number; right: number; ids: string[] }
+
+function keepUnitsWhole(columns: Column[], roots: readonly PlacedNode[]): Column[] {
+  const unitOf = new Map(
+    roots.flatMap((node) => (node.unit ? [[node.id, node.unit] as const] : [])),
+  )
+  const reach = new Map<string, [number, number]>()
+  columns.forEach((column, index) => {
+    for (const id of column.ids) {
+      const unit = unitOf.get(id)
+      if (!unit) continue
+      const [lo, hi] = reach.get(unit) ?? [index, index]
+      reach.set(unit, [Math.min(lo, index), Math.max(hi, index)])
+    }
+  })
+  const out: Column[] = []
+  for (let i = 0; i < columns.length; i++) {
+    let end = i
+    for (let again = true; again;) {
+      again = false
+      for (const [lo, hi] of reach.values()) {
+        if (lo <= end && hi > end) {
+          end = hi
+          again = true
+        }
+      }
+    }
+    const group = columns.slice(i, end + 1)
+    out.push({
+      left: (columns[i] as Column).left,
+      right: Math.max(...group.map((column) => column.right)),
+      ids: group.flatMap((column) => column.ids),
+    })
+    i = end
+  }
+  return out
+}
+
 export function foldRows(row: FlowLayout, width: number): FlowLayout {
   const roots = row.nodes.filter((node) => node.parent === undefined)
   if (row.vertical || row.width <= width) return row
   const room = width - 2 * FOLD_EDGE
   const bands: Band[] = []
   const bandOf = new Map<string, number>()
-  for (const column of columnsOf(roots)) {
+  for (const column of keepUnitsWhole(columnsOf(roots), roots)) {
     const current = bands[bands.length - 1]
     if (current && column.right - current.left <= room) current.right = column.right
     else
@@ -539,7 +585,7 @@ export function layoutKey(nodes: readonly FlowNodeSpec[], edges: readonly FlowEd
     nodes
       .map(
         (n) =>
-          `${n.id}|${n.shape}|${n.glyph}|${n.parent ?? ''}|${n.branches ? 1 : 0}|${nodeSize(n, false)[1]}`,
+          `${n.id}|${n.shape}|${n.glyph}|${n.parent ?? ''}|${n.branches ? 1 : 0}|${n.scope ?? ''}|${n.unit ?? ''}|${nodeSize(n, false)[1]}`,
       )
       .join(';'),
     edges.map((e) => `${e.from}>${e.to}|${e.label ?? ''}`).join(';'),
@@ -726,4 +772,95 @@ export function absolutize(nodes: readonly PlacedNode[]): PlacedNode[] {
     const at = origin(node)
     return { ...node, x: at.x, y: at.y }
   })
+}
+
+export interface Box {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+export function handleAt(box: Box, out: boolean, vertical: boolean): Point {
+  if (vertical) return { x: box.x + box.width / 2, y: out ? box.y + box.height : box.y }
+  return { x: out ? box.x + box.width : box.x, y: box.y + box.height / 2 }
+}
+
+export interface DropZone {
+  id: string
+  edges: readonly string[]
+  lines: readonly (readonly Point[])[]
+  boxes: readonly Box[]
+}
+
+export function dropZones(
+  layout: FlowLayout,
+  edges: readonly FlowEdgeSpec[],
+  allowed: ReadonlySet<string>,
+): DropZone[] {
+  const boxes = new Map(absolutize(layout.nodes).map((node) => [node.id, node]))
+  const zones = new Map<string, { edges: string[]; lines: (readonly Point[])[]; boxes: Box[] }>()
+  const zone = (id: string) => {
+    const found = zones.get(id) ?? { edges: [], lines: [], boxes: [] }
+    zones.set(id, found)
+    return found
+  }
+  for (const id of allowed) {
+    const box = boxes.get(id)
+    if (box) zone(id).boxes.push(box)
+  }
+  layout.edges.forEach((edge, index) => {
+    const id = edges[index]?.insert?.id ?? edge.to
+    if (!allowed.has(id)) return
+    const from = boxes.get(edge.from)
+    const to = boxes.get(edge.to)
+    const line =
+      edge.points.length >= 2
+        ? edge.points
+        : from && to
+          ? [handleAt(from, true, layout.vertical), handleAt(to, false, layout.vertical)]
+          : null
+    const entry = zone(id)
+    entry.edges.push(edge.id)
+    if (line) entry.lines.push(line)
+  })
+  return [...zones].map(([id, entry]) => ({ id, ...entry }))
+}
+
+function segmentDistance(p: Point, a: Point, b: Point): number {
+  const dx = b.x - a.x
+  const dy = b.y - a.y
+  const length = dx * dx + dy * dy
+  const t =
+    length === 0 ? 0 : Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / length))
+  return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy))
+}
+
+function boxDistance(p: Point, box: Box): number {
+  const dx = Math.max(box.x - p.x, 0, p.x - (box.x + box.width))
+  const dy = Math.max(box.y - p.y, 0, p.y - (box.y + box.height))
+  return Math.hypot(dx, dy)
+}
+
+export function nearestDrop(
+  zones: readonly DropZone[],
+  point: Point,
+  reach: number,
+): string | null {
+  let best: string | null = null
+  let closest = reach
+  for (const zone of zones) {
+    const distances = [
+      ...zone.boxes.map((box) => boxDistance(point, box)),
+      ...zone.lines.flatMap((line) =>
+        line.slice(1).map((end, index) => segmentDistance(point, line[index] as Point, end)),
+      ),
+    ]
+    for (const distance of distances) {
+      if (distance > closest || (best !== null && distance === closest)) continue
+      closest = distance
+      best = zone.id
+    }
+  }
+  return best
 }

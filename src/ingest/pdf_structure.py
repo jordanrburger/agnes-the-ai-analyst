@@ -55,6 +55,8 @@ from pathlib import Path
 from statistics import median
 from typing import Any
 
+from src.pdfium_lock import PDFIUM_LOCK
+
 __all__ = [
     "PAGE_SEPARATOR",
     "StructuredPage",
@@ -609,6 +611,24 @@ def _as_heading(block: list[_Line], body: float) -> list[str] | None:
 _STRUCTURAL_PREFIXES = ("#", "|", "---", ">")
 
 
+_LONE_RULE_RE = re.compile(r"(^|\r?\n\r?\n)---(?=\r?\n\r?\n|$)")
+
+
+def neutralize_page_breaks(page_text: str) -> str:
+    """Escape a lone ``---`` line in ONE page's text.
+
+    Pages are joined by :data:`PAGE_SEPARATOR`, and page numbers are counted
+    from those separators (``src.ingest.pages``). A page whose own text holds
+    a blank-line-wrapped ``---`` (a rule in an OCR transcript, a dash line in
+    a degraded page's plain text) would read back as an extra page and shift
+    every later page number. Escaped, it renders the same and counts as text —
+    the convention :func:`_escape_paragraph` already uses for structured pages.
+    """
+    if "---" not in page_text:
+        return page_text
+    return _LONE_RULE_RE.sub(lambda m: m.group(1) + "\\---", page_text)
+
+
 def _escape_paragraph(text: str) -> str:
     """Neutralise a leading markdown structure character in body prose."""
     for prefix in _STRUCTURAL_PREFIXES:
@@ -704,7 +724,7 @@ def _plain_text(page: Any) -> str:
     except Exception:
         return ""
     try:
-        return (textpage.get_text_bounded() or "").strip()
+        return neutralize_page_breaks((textpage.get_text_bounded() or "").strip())
     except Exception:
         return ""
     finally:
@@ -745,6 +765,7 @@ def reconstruct_page(page: Any, *, body_height: float | None = None) -> Structur
         return StructuredPage(markdown=_plain_text(page), stats=stats, degraded=True)
 
 
+@PDFIUM_LOCK
 def reconstruct_pdf(pdf_path: Path | str | bytes, max_pages: int | None = None) -> DocumentMarkdown:
     """Reconstruct a whole PDF as markdown, pages joined by ``---``.
 

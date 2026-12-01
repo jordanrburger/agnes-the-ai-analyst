@@ -1,5 +1,5 @@
 import { EmptyState, Kbd } from '@keboola/design'
-import { FileQuestion, Inbox, Lock, Search, TriangleAlert } from '@keboola/design/icons'
+import { FileQuestion, Inbox, Lock, OctagonAlert, Search } from '@keboola/design/icons'
 import { Fragment, isValidElement, type ReactNode } from 'react'
 import { SkeletonBlock } from './PageSkeleton'
 
@@ -78,7 +78,7 @@ export const listKeyHints: KeyHint[] = [
 function defaultIcon(state: ViewState): ReactNode {
   if (state === 'nothing_found') return <Search aria-hidden />
   if (state === 'blocked') return <Lock aria-hidden />
-  if (state === 'failed') return <TriangleAlert aria-hidden />
+  if (state === 'failed') return <OctagonAlert aria-hidden />
   if (state === 'not_found') return <FileQuestion aria-hidden />
   return <Inbox aria-hidden />
 }
@@ -137,8 +137,12 @@ export function StateView({
       </div>
     )
   }
+  const panelTone = tone(state)
   const panel = (
-    <div className={`state-panel state-panel--${tone(state)}`} data-state-kind={state}>
+    <div className={`state-panel state-panel--${panelTone}`} data-state-kind={state}>
+      {panelTone !== 'neutral' && (
+        <span className="state-panel__icon">{icon ?? defaultIcon(state)}</span>
+      )}
       <EmptyState variant="compact" className="state-panel__body tw:flex-1">
         {/* `Description` (a `<p>`), not `Title` (an `<h3>`) — this status
             message can land anywhere (a table row, a page body) and must

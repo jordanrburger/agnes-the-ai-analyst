@@ -63,12 +63,3 @@ def test_terraform_grants_accessor_and_forwards_the_template_var():
     import re
 
     assert re.search(r"runtime_secret_env_multiline\s+=\s+var\.runtime_secret_env_multiline", main)
-
-
-def test_kai_agent_dedup_also_subtracts_the_multiline_map():
-    """The kai-agent secret grants subtract already-granted secrets so an
-    apply never declares the same binding twice — the new map joins that
-    subtraction."""
-    main = MAIN_TF.read_text()
-    kai_block = main.split("kai_agent_secrets =", 1)[1].split("\n\n", 1)[0]
-    assert "runtime_secret_env_multiline" in kai_block

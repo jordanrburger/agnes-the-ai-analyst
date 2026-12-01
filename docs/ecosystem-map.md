@@ -173,6 +173,9 @@ What this means for work in *this* repo:
   side (its `platforms/` and `docs/architecture.md`) before changing them.
 - The fleet repository is private. An agent without access stops and asks for
   it rather than guessing how an instance is deployed.
+- A cross-repository check of what a running build supports reads a capability
+  the build reports through its API, never a build number, image tag or run id;
+  a check before deployment reads the candidate's release metadata.
 
 See also [`planning/configuration-surface-map.md`](planning/configuration-surface-map.md)
 §9 for where fleet configuration enters an instance.

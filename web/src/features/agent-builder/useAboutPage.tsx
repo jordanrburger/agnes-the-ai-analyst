@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { useState } from 'react'
 import type { ApiClient } from '../../api/client'
-import { CodeBlock, Note, StateView, type DetailPageProps } from '../../patterns'
+import { CodeBlock, LoadFailed, Note, StateView, type DetailPageProps } from '../../patterns'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
 import { fetchAgentDetail } from '../agents-list/agentQueries'
 import { agentsListApi } from '../agents-list/api'
@@ -74,7 +74,13 @@ export function useAboutPage(
     query: about,
     loading: 'Loading agent…',
     notFound: <StateView state="not_found" message="This agent no longer exists." />,
-    failed: <StateView state="failed" message="Couldn’t load this agent. Reload to try again." />,
+    failed: (
+      <LoadFailed
+        what="this agent"
+        query={about}
+        notFound={<StateView state="not_found" message="This agent no longer exists." />}
+      />
+    ),
     header: (info) => {
       const blocked = chatBlocked(info, context.viewer)
       return {
@@ -177,6 +183,8 @@ export function useAboutPage(
         title: reach.data ? reachView(reach.data, info).heading : REACH_WORDED,
         body: reach.isPending ? (
           <StateView state="loading" message={REACH_LOADING} />
+        ) : reach.isError ? (
+          <LoadFailed what="what this agent can reach" query={reach} />
         ) : (
           <AboutReach reach={reach} info={info} />
         ),

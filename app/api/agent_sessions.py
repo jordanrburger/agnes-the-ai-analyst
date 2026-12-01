@@ -538,14 +538,6 @@ async def create_agent_session(
     manager = get_current_chat_manager()
     if manager is None:
         raise HTTPException(status_code=503, detail={"code": "chat_disabled"})
-    # This endpoint's contract — "run as THIS agent" — holds on every
-    # provider: the native ones read the persona/memories the manager
-    # materializes into the session workspace, and the embedded kai-agent
-    # engine receives the same three artifacts in its workspace tarball
-    # (`app/api/kai.py::_agent_workspace_members`) with a scoped agent's tool
-    # authority enforced live at `/api/kai/mcp` (`_mint_mcp_access_token`).
-    # The 503 guard that used to refuse self-credentialed providers here
-    # predates both halves and must not come back — a static test pins that.
     try:
         session = await manager.create_session(
             user_email=user["email"],
@@ -937,12 +929,12 @@ async def post_session_message(
     except SessionRuntimeUnavailable as exc:
         await _release_lease()
         raise HTTPException(status_code=409, detail={"code": exc.code, "message": str(exc)}) from exc
-    except SessionNotFound:
+    except SessionNotFound as err:
         # attach() raised before seating the sink (see its docstring: every
         # branch that seats the sink returns immediately after) — nothing to
         # detach.
         await _release_lease()
-        raise HTTPException(status_code=404, detail={"code": "session_not_found"})
+        raise HTTPException(status_code=404, detail={"code": "session_not_found"}) from err
     except Exception:
         await _release_lease()
         raise
@@ -1089,8 +1081,7 @@ async def answer_session_approval(
     and the same key with a different answer is a `409
     idempotency_key_reused`. An id the session is NOT holding — already
     resolved, never raised, or a question id sent to this route — reports
-    `outcome: "failed", reason: "unknown_request"`, on the native runner and
-    the embedded engine alike (`ChatManager._card_is_open`) — see
+    `outcome: "failed", reason: "unknown_request"` (`ChatManager._card_is_open`) — see
     `_answer_response`'s docstring for what `failed` does and does not mean.
     That refusal cannot fire for an answer that merely arrives EARLY: the
     runner's gate registers its pending future before emitting the card, and
@@ -1294,7 +1285,7 @@ async def cancel_session(
     manager = get_current_chat_manager()
     if manager is None:
         raise HTTPException(status_code=503, detail={"code": "chat_disabled"})
-    await manager.cancel(session_id)
+    await manager.cancel(session_id, running_only=True)
     log_safe(
         user_id=principal.user["id"],
         action="agent.session.cancel",
@@ -1313,8 +1304,7 @@ async def _harvest_before_kill(manager: Any, session_id: str) -> None:
     turn-end harvest runs (spec 2026-09-15). That is what makes the two paths
     agree on the three things this route used to get wrong on its own:
     artifacts belong to the SESSION's creator (not the agent's owner, and not
-    the deleting actor), an engine-backed handle is read through the engine
-    adapter rather than skipped, and the remaining per-session budget is
+    the deleting actor), and the remaining per-session budget is
     respected instead of a fresh per-call cap.
 
     No-ops (never raises) when the manager has no such helper — a fake or a

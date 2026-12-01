@@ -1,3 +1,4 @@
+import { splitReadable } from '../../patterns/readableText'
 import type { JsonValue } from '../../api/chatFrames'
 import {
   approvalButtons,
@@ -29,6 +30,8 @@ export interface ApprovalView {
   codeOpen: boolean
   cut: boolean
   message?: string
+  texts: [string, string][]
+  exact: string
   detailsLabel: string
 }
 
@@ -106,6 +109,11 @@ const commandText = (command: string) => {
   if (!trimmed || trimmed === '{}') return ''
   const value = parsedCommand(trimmed)
   return value === undefined ? maskSecretText(trimmed) : JSON.stringify(maskSecrets(value), null, 2)
+}
+
+const restText = (command: string, rest: Record<string, JsonValue>) => {
+  const name = /^([\w.-]+)\(/.exec(command.trim())?.[1]
+  return name ? `${name}(${JSON.stringify(rest)})` : JSON.stringify(rest, null, 2)
 }
 
 const stringArg = (args: Record<string, JsonValue> | undefined, keys: readonly string[]) => {
@@ -437,6 +445,16 @@ const DESTRUCTIVE_BUTTONS = {
   tool: { allowLabel: 'Delete', denyLabel: "Don't delete" },
 } as const
 
+const destructiveButtons = (
+  kind: keyof typeof DESTRUCTIVE_BUTTONS,
+  preview: ApprovalPreview | null,
+) => {
+  const verb = kind === 'tool' ? /^[A-Z][a-z]+/.exec(preview?.question ?? '')?.[0] : undefined
+  return verb
+    ? { allowLabel: verb, denyLabel: `Don't ${verb.toLowerCase()}` }
+    : DESTRUCTIVE_BUTTONS[kind]
+}
+
 const NAME_KEYS = ['name', 'title', 'label'] as const
 const TARGET_KEYS = ['channel', 'channel_name', 'channel_id', 'to', 'recipient', 'user'] as const
 const MESSAGE_KEYS = ['text', 'message', 'body', 'content', 'markdown_text'] as const
@@ -543,6 +561,10 @@ const detailsLabel = (
       ? 'Show command'
       : 'Show details'
 
+const showsContent = (preview: ApprovalPreview | null) =>
+  preview !== null &&
+  (preview.kind !== 'action' || !!preview.card || !!preview.markdownExport || !!preview.message)
+
 export const approvalView = (card: ApprovalCard, brand: string): ApprovalView => {
   const cut = !card.plan && card.commandCut === true
   const args = cut ? undefined : commandArgs(card.command)
@@ -552,7 +574,6 @@ export const approvalView = (card: ApprovalCard, brand: string): ApprovalView =>
   const description = typeof args?.description === 'string' ? args.description : ''
   const meaning = bash ? (cut ? cutMeaning(command) : commandMeaning(command, description)) : null
   const bare = card.tool ? bareTool(card.tool) : ''
-  const local = !card.plan && !preview && !bash
   const ownMessage =
     !card.plan && !bash && isMessageTool(bare) ? stringArg(args, MESSAGE_KEYS) : null
   const message = ownMessage?.value ?? preview?.message
@@ -566,9 +587,19 @@ export const approvalView = (card: ApprovalCard, brand: string): ApprovalView =>
   const destructive: keyof typeof DESTRUCTIVE_BUTTONS | null =
     meaning?.danger === true
       ? 'command'
-      : local && !buttons.danger && isDestructiveTool(card.tool)
+      : !card.plan &&
+          !bash &&
+          !buttons.danger &&
+          buttons.allowLabel === 'Allow' &&
+          (preview ? preview.destructive === true : isDestructiveTool(card.tool))
         ? 'tool'
         : null
+  const maskedArgs = args ? maskSecrets(args) : undefined
+  const split =
+    !card.plan && !cut && !bash && !showsContent(preview) && !ownMessage && isRecord(maskedArgs)
+      ? splitReadable(maskedArgs)
+      : null
+  const texts = split?.texts ?? []
   const facts =
     card.plan || cut
       ? []
@@ -576,20 +607,27 @@ export const approvalView = (card: ApprovalCard, brand: string): ApprovalView =>
         ? argFacts(card.command, ['command', 'description'])
         : preview
           ? []
-          : argFacts(card.command, ownMessage ? [ownMessage.key] : [])
+          : argFacts(card.command, [
+              ...(ownMessage ? [ownMessage.key] : []),
+              ...texts.map(([name]) => name),
+            ])
   const code = card.plan
     ? ''
     : bash
       ? maskSecretText(command.trim())
-      : preview || facts.length === 0
-        ? commandText(card.command)
-        : ''
+      : texts.length > 0 && split
+        ? facts.length === 0 && Object.keys(split.rest).length > 0
+          ? restText(card.command, split.rest)
+          : ''
+        : preview || facts.length === 0
+          ? commandText(card.command)
+          : ''
   return {
     question: questionFor(card, brand, preview, args, meaning),
     consequence: meaning?.consequence,
     ...buttons,
     ...(verbButtons ? { allowLabel: verbButtons[0], denyLabel: verbButtons[1] } : {}),
-    ...(destructive ? DESTRUCTIVE_BUTTONS[destructive] : {}),
+    ...(destructive ? destructiveButtons(destructive, preview) : {}),
     danger: buttons.danger || destructive !== null,
     warnings: [...(cut ? [cutNotice(bash)] : []), ...(preview?.warnings ?? [])],
     refusal: preview?.refusal,
@@ -600,6 +638,8 @@ export const approvalView = (card: ApprovalCard, brand: string): ApprovalView =>
     codeOpen: meaning?.open === true,
     cut,
     message,
+    texts,
+    exact: texts.length > 0 ? commandText(card.command) : '',
     detailsLabel: detailsLabel(message, bash, preview?.kind),
   }
 }

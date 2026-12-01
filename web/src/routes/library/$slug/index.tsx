@@ -3,9 +3,15 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { detailBackFor } from '../../../bootstrap'
 import { humanError } from '../../../api/errorMessages'
-import { chatHref, ConfirmAction, DetailPage, type OverflowMenuItem } from '../../../patterns'
+import {
+  chatHref,
+  ConfirmAction,
+  DetailPage,
+  LoadFailed,
+  type OverflowMenuItem,
+} from '../../../patterns'
 import { StateView } from '../../../patterns/StateView'
-import { toast } from '../../../patterns/toast'
+import { flashToast, toast } from '../../../patterns/toast'
 import { FilePreviewDialog } from '../../../features/chat/FilePreviewDialog'
 import { ShareDialog } from '../../../features/share-dialog/ShareDialog'
 import { collectionApi } from '../../../features/library-collection/api'
@@ -36,6 +42,7 @@ import {
   uploadedMessage,
   type UploadTarget,
 } from '../../../features/library-collection/words'
+import { brandNames } from '../../../brand'
 
 const FALLBACK_BACK = { href: '/library', label: 'Library' }
 
@@ -63,11 +70,12 @@ export const Route = createFileRoute('/library/$slug/')({
 function CollectionRoute() {
   const { slug } = Route.useParams()
   const search = Route.useSearch()
+  const selectedFolder = search.folder?.replace(/^\/+|\/+$/g, '') || undefined
   const navigate = useNavigate()
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => collectionApi(api), [api])
   const queryClient = useQueryClient()
-  const brand = bootstrap.instance.brand_short || bootstrap.instance.brand || 'Agnes'
+  const brand = brandNames(bootstrap.instance).short
   const canChat = bootstrap.user.can_chat === true
 
   const queryKey = [
@@ -80,7 +88,11 @@ function CollectionRoute() {
   ]
   const query = useQuery({
     queryKey,
-    queryFn: () => client.page(slug, search),
+    queryFn: () => client.page(slug, { ...search, folder: selectedFolder }),
+    select: (page) =>
+      search.folder && page.opens_as_file
+        ? { ...page, opens_as_file: false, is_folder: true }
+        : page,
     placeholderData: (previous, previousQuery) =>
       previousQuery?.queryKey[1] === slug ? previous : undefined,
   })
@@ -156,6 +168,7 @@ function CollectionRoute() {
   const removeCollection = useMutation({
     mutationFn: (id: string) => client.remove(id),
     onSuccess: () => {
+      flashToast('Collection deleted.')
       window.location.assign('/library')
     },
     onError: (error: Error) => {
@@ -194,7 +207,7 @@ function CollectionRoute() {
   const canUpload = (p: CollectionPage) => p.can_edit && !p.source_managed_by
   const [replacing, setReplacing] = useState<UploadTarget | null>(null)
   const uploadFolder = (p: CollectionPage): string =>
-    search.q || search.status ? (search.folder ?? '') : (p.folder ?? '')
+    search.q || search.status ? (selectedFolder ?? '') : (p.folder ?? '')
   const startUpload = async (p: CollectionPage, files: File[]): Promise<void> => {
     const folder = uploadFolder(p)
     const place = folder ? folderName(folder) : pageTitle(p)
@@ -231,7 +244,7 @@ function CollectionRoute() {
     <DetailPage<CollectionPage>
       query={shown}
       header={(p) => ({
-        eyebrow: 'Collection',
+        eyebrow: p.is_folder ? 'Folder' : 'Collection',
         title: pageTitle(p),
         subtitle: p.description ? (
           <>
@@ -257,7 +270,7 @@ function CollectionRoute() {
             <FilesBody
               page={p}
               q={search.q}
-              searchedFrom={search.q && search.folder ? folderName(search.folder) : undefined}
+              searchedFrom={search.q && selectedFolder ? folderName(selectedFolder) : undefined}
               dropTarget={uploadFolder(p) ? folderName(uploadFolder(p)) : pageTitle(p)}
               client={client}
               queryKey={queryKey}
@@ -279,7 +292,7 @@ function CollectionRoute() {
       aside={(p) => asideSections(p, { onShare: () => setSharing(true) })}
       stickyAside
       loading="Loading collection…"
-      failed={<StateView state="failed" message="Failed to load this collection." />}
+      failed={<LoadFailed what="this collection" query={query} />}
       notFound={<StateView state="not_found" message="This collection no longer exists." />}
     >
       {page && preview && (

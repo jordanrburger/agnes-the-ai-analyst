@@ -1,11 +1,18 @@
 import { useMatch, useRouterState } from '@tanstack/react-router'
 import { readBootstrap } from './bootstrap'
 import routeKinds from 'virtual:route-skeleton-kinds'
+import {
+  AgentsPageSkeleton,
+  headerMetaFor,
+  openFromLocation,
+  rememberedListRows,
+  rememberedPanelClosed,
+} from './features/agents-list/skeletons'
 import { PageSkeleton, type PageSkeletonProps } from './patterns/PageSkeleton'
 
 type RouteKind = (typeof routeKinds)[string]
 
-const SKELETON: Record<RouteKind | 'home-classic', PageSkeletonProps> = {
+const SKELETON: Record<Exclude<RouteKind, 'agents'> | 'home-classic', PageSkeletonProps> = {
   page: { kind: 'page' },
   index: { kind: 'index' },
   detail: { kind: 'detail' },
@@ -23,10 +30,12 @@ const SKELETON: Record<RouteKind | 'home-classic', PageSkeletonProps> = {
 const routePath = (fullPath: string) =>
   fullPath.length > 1 ? fullPath.replace(/\/$/, '') : fullPath
 
-const skeletonFor = (fullPath: string, pathname: string, focus: boolean): PageSkeletonProps => {
-  const kind = routeKinds[routePath(fullPath)] ?? routeKinds[routePath(pathname)]
+const kindOf = (fullPath: string, pathname: string): RouteKind | undefined =>
+  routeKinds[routePath(fullPath)] ?? routeKinds[routePath(pathname)]
+
+const skeletonFor = (kind: RouteKind | undefined, focus: boolean): PageSkeletonProps => {
   if (kind === 'home' && !focus) return SKELETON['home-classic']
-  return kind ? SKELETON[kind] : SKELETON.page
+  return kind && kind !== 'agents' ? SKELETON[kind] : SKELETON.page
 }
 
 const served =
@@ -52,5 +61,15 @@ function homeFocus(): boolean {
 export function RoutePending() {
   const match = useMatch({ strict: false })
   const pathname = useRouterState({ select: (state) => state.location.pathname })
-  return <PageSkeleton {...skeletonFor(match.fullPath, pathname, homeFocus())} />
+  const kind = kindOf(match.fullPath, pathname)
+  if (kind === 'agents')
+    return (
+      <AgentsPageSkeleton
+        rows={rememberedListRows()}
+        panelClosed={rememberedPanelClosed()}
+        meta={headerMetaFor(openFromLocation())}
+        open={openFromLocation() !== null}
+      />
+    )
+  return <PageSkeleton {...skeletonFor(kind, homeFocus())} />
 }

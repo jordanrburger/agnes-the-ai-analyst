@@ -288,7 +288,9 @@ def run_personal_signal_pass(
     user_turns = [
         (i, typed_text(record.messages[i].content))
         for i in indices
-        if record.messages[i].role == "user" and not record.messages[i].by_other_person
+        if record.messages[i].role == "user"
+        and not record.messages[i].by_other_person
+        and not record.messages[i].by_agent
     ]
     user_turns = [(i, text) for i, text in user_turns if text.strip()]
     excerpt = "\n".join(f"[t{i}] user: {text}" for i, text in user_turns)

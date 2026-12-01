@@ -183,7 +183,7 @@ _HOP_BY_HOP = {
 # the `access_token` session cookie (same reasoning, plus it may now carry
 # `Domain=.<parent>` in subdomain mode — see `session_cookie_domain()` — so
 # it would otherwise ride straight into a container we don't control).
-_CREDENTIAL_HEADERS = {"authorization", "cookie"}
+_CREDENTIAL_HEADERS = {"authorization", "cookie", "x-storageapi-token"}
 
 _AGNES_COOKIE_NAMES = frozenset({"access_token", "web_csrf"})
 _AGNES_MAIN_HOST_COOKIE_NAMES = _AGNES_COOKIE_NAMES | {"session"}
@@ -1153,7 +1153,7 @@ async def proxy_app(slug: str, path: str, request: Request, conn=Depends(_get_db
             response = await _proxy(request, slug, path, viewer_headers)
             _record_open_if_tracked(request, row, user, via_preview, response, path)
             return response
-        except (httpx.ConnectError, httpx.ConnectTimeout):
+        except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
             # A refused connection is not proof the app is broken, and this
             # is a latch: nothing clears `error` except a redeploy, because
             # the `state == "error"` branch below only reports the stored
@@ -1213,7 +1213,7 @@ async def proxy_app(slug: str, path: str, request: Request, conn=Depends(_get_db
                         data_apps_repo(), row["id"], detail, reason_code="container_unreachable"
                     )
                 )
-            raise HTTPException(status_code=502, detail="container_unreachable")
+            raise HTTPException(status_code=502, detail="container_unreachable") from exc
 
     if state == "sleeping":
         await _trigger_wake(row)

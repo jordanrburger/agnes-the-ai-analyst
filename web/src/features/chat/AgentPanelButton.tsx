@@ -7,7 +7,7 @@ export const AgentPanelButton = ({ open, onClick }: { open: boolean; onClick: ()
   <Button
     data-agent-panel-toggle=""
     variant="invisible"
-    size="small"
+    size="icon-sm"
     aria-label="Agent panel"
     aria-expanded={open}
     onClick={onClick}

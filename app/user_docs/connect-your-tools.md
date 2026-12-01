@@ -155,11 +155,11 @@ turned on. The main groups:
   answers use the official definition rather than a guess (see
   [Metrics, definitions and the glossary](/documentation/metrics-and-definitions)).
 - **Knowledge:** search company memory and the files in your Library.
-- **Skills:** the skills and plugins available to you, including the full
-  instructions for each one. When skill reading is turned on, your assistant
-  can read one skill's full instructions, in parts, and is told to load the
-  matching skill before it starts a task. Only a skill's instructions come
-  through, not its other files.
+- **Skills:** find the skills available to you by name or keyword. When skill
+  reading is turned on, your assistant reads one skill's full instructions, in
+  parts, and is told to load the matching skill before it starts a task;
+  otherwise the instructions come with the list. Only a skill's instructions
+  come through, not its other files.
 - **Your stack:** browse and add items to your stack, the same as in the
   [Library](/library) and [Plugins](/plugins).
 - **Help:** search and read this documentation, so you can ask your assistant
@@ -210,19 +210,19 @@ Google account, connect yours once. See
 - **A Cowork setup bundle** is exchanged for a token named
   "Agnes Cowork (bundle a1b2c3d4)" when Cowork setup reaches {{ brand }},
   where `a1b2c3d4` is the prefix of the bundle's "Agnes Cowork Setup
-  (auto-generated)" token. When setup cannot reach {{ brand }}, it uses the
-  "Agnes Cowork Setup (auto-generated)" token instead, and the bundle can
-  still be exchanged by anyone who holds it until it expires, 24 hours after
-  it was generated. Revoking the "Agnes Cowork Setup (auto-generated)" token
+  (auto-generated)" token. New bundles show this prefix in `README.txt`.
+  When setup cannot reach {{ brand }}, it uses the "Agnes Cowork Setup
+  (auto-generated)" token instead, and anyone who holds the bundle can
+  still exchange it until it expires, 24 hours after it was generated. Revoking the "Agnes Cowork Setup (auto-generated)" token
   under **Personal access tokens** stops neither the exchange nor the
   "Agnes Cowork (bundle a1b2c3d4)" token. If a bundle leaked:
-  1. Stop the bundle: with one of your tokens, call
-     `GET /api/user/setup-tokens`, take the `id` that starts with `a1b2c3d4`
-     once its dashes are removed, and call
-     `DELETE /api/user/setup-tokens/<id>`. This also revokes the "Agnes
-     Cowork Setup (auto-generated)" token. If the bundle is not in the list,
-     it was already exchanged or has expired, which does not mean its tokens
-     are revoked.
+  1. In [API & CLI](/settings/api), under **Cowork setup bundles**, find the
+     bundle by its prefix and choose **Revoke** from its actions menu. In the CLI, run
+     `agnes auth token setup-bundle list`, then
+     `agnes auth token setup-bundle revoke <id>` with the full ID. Revoking
+     the bundle also revokes its "Agnes Cowork Setup (auto-generated)" token.
+     If the bundle is missing from the list, check **Personal access tokens**
+     for any tokens that still work.
   2. Under **Personal access tokens**, revoke the "Agnes Cowork Setup
      (auto-generated)" token and the "Agnes Cowork (bundle a1b2c3d4)"
      token, if there is one.

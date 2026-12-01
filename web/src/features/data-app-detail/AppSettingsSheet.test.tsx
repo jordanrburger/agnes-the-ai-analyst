@@ -8,7 +8,7 @@ import {
   useRouter,
   useRouterState,
 } from '@tanstack/react-router'
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import { useState } from 'react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
@@ -125,6 +125,67 @@ describe('AppSettingsSheet', () => {
         name: 'Add a description so people and agents can find this app',
       }),
     ).toBeTruthy()
+  })
+})
+
+describe('AppSettingsSheet About', () => {
+  it('puts each access answer next to the action that changes it', async () => {
+    const openShare = vi.fn()
+    const props = renderSheet({ section: 'about', openShare })
+    const sees = await screen.findByRole('region', { name: 'Who sees what' })
+    expect(within(sees).getByText('Who can open it')).toBeTruthy()
+    await userEvent.click(within(sees).getByRole('button', { name: 'Change sharing' }))
+    expect(openShare).toHaveBeenCalled()
+    await userEvent.click(
+      within(sees).getByRole('button', { name: 'See everyone in People & access' }),
+    )
+    expect(props.onSection).toHaveBeenCalledWith('access')
+    await userEvent.click(
+      within(sees).getByRole('button', { name: 'Change who the data is read as' }),
+    )
+    expect(props.onSection).toHaveBeenCalledWith('data')
+  })
+
+  it('says a stopped app is stopped once, with Start in the same note', async () => {
+    const onStart = vi.fn()
+    renderSheet({ section: 'about', app: { ...APP, state: 'stopped' }, onStart })
+    expect(await screen.findByText(/Nobody can open it until it is started again/)).toBeTruthy()
+    expect(screen.queryByText(/CFO Daily OS is stopped/)).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Start' }))
+    expect(onStart).toHaveBeenCalled()
+  })
+
+  it('keeps the status and check line for an app that runs elsewhere', async () => {
+    renderSheet({
+      section: 'about',
+      app: { ...APP, kind: 'linked', state: 'linked', state_label: 'linked' },
+    })
+    expect(await screen.findByText('OK — it runs elsewhere; nothing to check here.')).toBeTruthy()
+    expect(screen.getByText('Linked')).toBeTruthy()
+  })
+
+  it('points a failed app at its logs', async () => {
+    const props = renderSheet({
+      section: 'about',
+      app: { ...APP, state: 'error', state_detail: 'Build failed: npm ci exited with code 1' },
+    })
+    expect(await screen.findByText('Build failed: npm ci exited with code 1')).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'View logs' }))
+    expect(props.onOps).toHaveBeenCalledWith('logs')
+  })
+
+  it('gives someone who only views the app the answers without the actions', async () => {
+    renderSheet({
+      section: 'about',
+      canManage: false,
+      isOwner: false,
+      app: { ...APP, my_role: 'viewer', can_edit: false },
+    })
+    const sees = await screen.findByRole('region', { name: 'Who sees what' })
+    expect(screen.getByRole('region', { name: 'About this app' })).toBeTruthy()
+    expect(within(sees).queryByRole('button')).toBeNull()
+    expect(within(sees).queryByText('Who can change it')).toBeNull()
+    expect(within(sees).getByText(/under the app owner's grants/)).toBeTruthy()
   })
 })
 

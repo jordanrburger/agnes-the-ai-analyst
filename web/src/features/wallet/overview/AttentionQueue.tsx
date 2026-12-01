@@ -301,6 +301,7 @@ function useNoticeActions(overview: WalletOverview, canChat: boolean) {
     onError: (e: Error) => setError(e.message),
   })
   const resolve = useMutation({
+    meta: { success: 'Notice resolved.' },
     mutationFn: ({ notice, note }: { notice: NoticeItem; note: string }) =>
       client.resolve(notice.notice_id, note),
     onSuccess: () => setResolving(null),

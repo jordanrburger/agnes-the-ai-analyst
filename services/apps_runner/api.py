@@ -24,22 +24,16 @@ logger = logging.getLogger(__name__)
 
 @contextlib.asynccontextmanager
 async def _lifespan(_app: FastAPI):
-    """Run the kai-sandbox gateway's reconcile + deadline reaper for the life of
-    the process — only when a deployment configured the gateway (a key is
-    set); the `/apps/*` and `/sandboxes/*` halves need no background work.
-    Imported lazily: the gateway module is mounted at the bottom of this file
-    and reaches back into it for the Docker seam."""
-    from services.apps_runner import kai_sandbox_gateway as _gw
+    """Run the render and preview reconcile loops for the life of the process."""
     from services.apps_runner import preview_api as _preview
     from services.apps_runner import render_api as _render
 
-    task = asyncio.create_task(_gw.background_loop()) if _gw.enabled() else None
     render_task = asyncio.create_task(_render.reconcile_loop())
     preview_task = asyncio.create_task(_preview.reconcile_loop())
     try:
         yield
     finally:
-        for running in (task, render_task, preview_task):
+        for running in (render_task, preview_task):
             if running is not None:
                 running.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
@@ -799,7 +793,7 @@ def job_status(slug: str, run_id: str, x_runner_token: str | None = Header(defau
         return {"container": "absent", "exit_code": None, "oom_killed": False}
     state = (getattr(c, "attrs", None) or {}).get("State") or {}
     status = str(state.get("Status") or c.status or "")
-    if status in ("running", "paused", "restarting", "removing"):
+    if status in ("created", "running", "paused", "restarting", "removing"):
         return {"container": "running", "exit_code": None, "oom_killed": False}
     code = state.get("ExitCode") if status in ("exited", "dead") else None
     return {
@@ -877,14 +871,3 @@ app.include_router(_render_router)
 from services.apps_runner.preview_api import router as _preview_router
 
 app.include_router(_preview_router)
-
-# The E2B-wire-compatible gateway the kai-agent turn engine's `keboola` sandbox
-# backend talks to (`/e2b/*`): the engine's e2b SDK creates, connects to and
-# drives sandboxes that are plain Docker containers of the sandbox image on
-# this host. Mounted as a sub-application because its control plane also lives
-# under `/sandboxes` and its data plane is a catch-all; the engine is pointed
-# at `http://apps-runner:8600/e2b`. Auth is its own (`X-API-KEY`, the shared
-# gateway key), not `X-Runner-Token`. See kai_sandbox_gateway.py.
-from services.apps_runner.kai_sandbox_gateway import gateway_app as _kai_gateway_app
-
-app.mount("/e2b", _kai_gateway_app)

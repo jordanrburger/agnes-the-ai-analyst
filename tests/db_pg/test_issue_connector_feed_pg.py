@@ -114,7 +114,7 @@ def test_a_tracker_push_reaches_the_feed_and_a_connectors_own_comment_does_not(e
     assert comment["data"]["body"] == "Fixed" and comment["data"]["files"] == 0
     assert comment["data"]["author"] == {"kind": "support", "name": "Sam", "agnes_user_id": None}
     assert status["data"]["from"] == "open" and status["data"]["to"] == "resolved"
-    assert status["data"]["by"] == {"name": "Support tracker", "kind": "support"}
+    assert status["data"]["by"] == {"name": "Support tracker", "kind": "support", "reporter": False}
 
     show = f"/api/admin/issue-connectors/{env['connector']['id']}"
     assert env["client"].get(show, headers=env["admin"]).json()["unacked_events"] == 2
@@ -275,13 +275,24 @@ def test_responder_changed_carries_the_responder_and_the_move_but_no_reason_or_a
     assert events[0]["data"]["move"] == "triage"
 
 
-def test_a_staff_resolve_names_the_resolver(env):
+def test_a_staff_resolve_names_the_resolver_and_whether_they_filed_it(env):
+    client = env["client"]
+    path = f"/api/admin/issue-connectors/{env['connector']['id']}"
+    assert client.patch(path, json={"match_email_domains": ["test.com"]}, headers=env["admin"]).status_code == 200
     issue_id = _file(env)
+    own = {"thread_ref": "T2", "message_id": "M2", "poster": {"user_id": "U2", "name": "Ad", "email": "admin@test.com"}}
+    r = client.post(f"{API}/reports", json={**own, "body": "Mine"}, headers=env["token"])
+    assert r.status_code == 201, r.text
+    own_id = r.json()["report"]["id"]
     cursor = _head(env)
-    done = env["client"].post(f"/api/admin/issues/{issue_id}/resolve", json={}, headers=env["admin"])
-    assert done.status_code == 200, done.text
-    [status] = [e for e in _read(env, cursor)[0] if e["type"] == "status.changed"]
-    assert status["data"]["by"] == {"name": "Admin", "kind": "staff"}
+    for resolved in (issue_id, own_id):
+        done = client.post(f"/api/admin/issues/{resolved}/resolve", json={}, headers=env["admin"])
+        assert done.status_code == 200, done.text
+    by = {e["report"]["id"]: e["data"]["by"] for e in _read(env, cursor)[0] if e["type"] == "status.changed"}
+    assert by == {
+        issue_id: {"name": "Admin", "kind": "staff", "reporter": False},
+        own_id: {"name": "Admin", "kind": "staff", "reporter": True},
+    }
 
 
 def test_a_restricted_report_contributes_nothing(env):

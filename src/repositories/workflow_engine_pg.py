@@ -10,15 +10,17 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
+from src.repositories.jobs_pg import WOKEN_WHILE_RUNNING
 from src.repositories.workflow_event_webhooks_pg import EVENT_FINISHED, EVENT_STARTED, enqueue_run_event_in
 from src.workflows.engine import telemetry
-from src.workflows.errors import SWITCH_OFF_ERROR, WorkflowError, new_id
+from src.workflows.errors import FEATURE_DISABLED, SWITCH_OFF_ERROR, WorkflowError, new_id
 from src.workflows.fence import Fence, assert_fence
 from src.workflows.locks import chain_gates, chain_problem, lock_root, run_chain_ids
 
 TERMINAL = ("rejected", "failed", "cancelled", "succeeded")
 OPEN_RUN_STATES = ("queued", "running", "waiting_for_approval", "blocked", "outcome_unknown")
 WATCHED_STATES = ("failed", "blocked", "outcome_unknown")
+RUN_JOB_PREFIX = "workflow-run:"
 CHANGED_WATCH_ITEM = (
     "(workflow_watch_items.outcome <> EXCLUDED.outcome OR workflow_watch_items.seen_error <> EXCLUDED.seen_error "
     "OR (workflow_watch_items.handled_at IS NOT NULL "
@@ -503,10 +505,11 @@ class WorkflowEnginePgRepository:
         with self._engine.begin() as conn:
             result = conn.execute(
                 sa.text(
-                    "UPDATE jobs SET run_after = NULL WHERE idempotency_key = :key AND status = 'queued' "
-                    "AND run_after IS NOT NULL"
+                    "UPDATE jobs SET run_after = CASE WHEN status = 'queued' THEN NULL ELSE :woken END "
+                    "WHERE idempotency_key = :key "
+                    "AND ((status = 'queued' AND run_after IS NOT NULL) OR status = 'running')"
                 ),
-                {"key": idempotency_key},
+                {"key": idempotency_key, "woken": WOKEN_WHILE_RUNNING},
             )
         return bool(result.rowcount)
 
@@ -523,9 +526,11 @@ class WorkflowEnginePgRepository:
                             "EXISTS (SELECT 1 FROM workflow_invocations i JOIN workflow_step_runs s "
                             "ON s.id = i.step_run_id WHERE i.root_run_id = r.id "
                             "AND i.state IN ('succeeded', 'failed') AND s.finished_at IS NULL)) "
+                            "AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.idempotency_key = :job_prefix || r.id "
+                            "AND j.status IN ('queued', 'running')) "
                             "ORDER BY r.id LIMIT :limit"
                         ),
-                        {"states": list(OPEN_RUN_STATES), "limit": page, "after": after},
+                        {"states": list(OPEN_RUN_STATES), "limit": page, "after": after, "job_prefix": RUN_JOB_PREFIX},
                     )
                     .scalars()
                     .all()
@@ -600,9 +605,10 @@ class WorkflowEnginePgRepository:
                 conn.execute(
                     sa.text(
                         "SELECT a.id AS activation_id, a.artifact_id, a.activated_at, a.owner_user_id, "
-                        "v.definition->'trigger'->>'schedule' AS schedule, v.definition->'budget'->>'usd' AS budget_usd, "
-                        "(SELECT MAX(r.finished_at) FROM workflow_runs r WHERE r.artifact_id = a.artifact_id "
-                        "AND r.parent_run_id IS NULL AND r.mode = 'live') AS last_finished_at "
+                        "v.definition->'trigger'->>'schedule' AS schedule, "
+                        "v.definition->'trigger'->>'timezone' AS timezone, v.definition->'budget'->>'usd' AS budget_usd, "
+                        "(SELECT h.last_finished_at FROM workflow_run_history h "
+                        "WHERE h.artifact_id = a.artifact_id) AS last_finished_at, a.skipped_slot_at "
                         "FROM workflow_activations a "
                         "JOIN workflows w ON w.artifact_id = a.artifact_id "
                         "JOIN users u ON u.id = w.owner_user_id AND u.active IS NOT FALSE "
@@ -645,6 +651,114 @@ class WorkflowEnginePgRepository:
                     {"root": root_run_id},
                 )
             )
+
+    def begin_tick(self, root_run_id: str, *, fence: Fence | None) -> int:
+        with self._engine.begin() as conn:
+            lock_root(conn, root_run_id)
+            assert_fence(conn, fence)
+            lost = conn.execute(
+                sa.text(
+                    "UPDATE workflow_runs SET lost_ticks = lost_ticks + "
+                    "CASE WHEN tick_started_at IS NULL THEN 0 ELSE 1 END, tick_started_at = CURRENT_TIMESTAMP "
+                    "WHERE id = :id AND parent_run_id IS NULL AND state <> ALL(CAST(:terminal AS VARCHAR[])) "
+                    "RETURNING lost_ticks"
+                ),
+                {"id": root_run_id, "terminal": list(TERMINAL)},
+            ).scalar()
+        return int(lost or 0)
+
+    def end_tick(self, root_run_id: str, *, completed: bool, fence: Fence | None) -> None:
+        with self._engine.begin() as conn:
+            lock_root(conn, root_run_id)
+            assert_fence(conn, fence)
+            conn.execute(
+                sa.text(
+                    "UPDATE workflow_runs SET tick_started_at = NULL, "
+                    "lost_ticks = CASE WHEN CAST(:completed AS BOOLEAN) THEN 0 ELSE lost_ticks END WHERE id = :id"
+                ),
+                {"id": root_run_id, "completed": completed},
+            )
+
+    def open_run_stats(self) -> dict[str, Any]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT state, COUNT(*) AS runs, "
+                        "MIN(CASE WHEN state = 'blocked' THEN COALESCE(blocked_since, created_at) "
+                        "ELSE created_at END) AS oldest "
+                        "FROM workflow_runs WHERE parent_run_id IS NULL AND mode = 'live' "
+                        "AND state = ANY(CAST(:states AS VARCHAR[])) GROUP BY state"
+                    ),
+                    {"states": list(OPEN_RUN_STATES)},
+                )
+                .mappings()
+                .all()
+            )
+            unknown = conn.execute(
+                sa.text(
+                    "SELECT COUNT(*) FROM workflow_invocations i JOIN workflow_runs r ON r.id = i.run_id "
+                    "WHERE i.state = 'outcome_unknown' AND r.mode = 'live'"
+                )
+            ).scalar()
+        return {"runs": [dict(row) for row in rows], "unknown_outcomes": int(unknown or 0)}
+
+    def open_roots_for(self, artifact_id: str) -> list[str]:
+        with self._engine.connect() as conn:
+            return list(
+                conn.execute(
+                    sa.text(
+                        "SELECT id FROM workflow_runs WHERE artifact_id = :a AND parent_run_id IS NULL "
+                        "AND state = ANY(CAST(:states AS VARCHAR[]))"
+                    ),
+                    {"a": artifact_id, "states": list(OPEN_RUN_STATES)},
+                )
+                .scalars()
+                .all()
+            )
+
+    def wake_switched_off(self) -> int:
+        with self._engine.begin() as conn:
+            return conn.execute(
+                sa.text(
+                    "UPDATE jobs SET run_after = NULL WHERE status = 'queued' AND run_after IS NOT NULL "
+                    "AND idempotency_key IN (SELECT :job_prefix || r.id FROM workflow_runs r "
+                    "WHERE r.parent_run_id IS NULL AND r.state = 'blocked' AND r.error_code = :code)"
+                ),
+                {"job_prefix": RUN_JOB_PREFIX, "code": FEATURE_DISABLED},
+            ).rowcount
+
+    def record_skipped_slot(self, activation_id: str, slot: datetime, reason: str) -> bool:
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text(
+                    "UPDATE workflow_activations SET skipped_slot_at = :slot, skipped_slot_reason = :reason, "
+                    "skipped_slots = skipped_slots + 1 WHERE id = :id "
+                    "AND (skipped_slot_at IS NULL OR skipped_slot_at < :slot)"
+                ),
+                {"id": activation_id, "slot": slot, "reason": reason},
+            )
+        return bool(result.rowcount)
+
+    def run_job(self, root_run_id: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        "SELECT status, run_after, attempts, max_attempts, error, created_at, started_at "
+                        "FROM jobs WHERE idempotency_key = :key AND status IN ('queued', 'running')"
+                    ),
+                    {"key": RUN_JOB_PREFIX + root_run_id},
+                )
+                .mappings()
+                .first()
+            )
+        if row is None:
+            return None
+        job = dict(row)
+        due = job.pop("run_after")
+        job["due_at"] = None if job["status"] == "running" or due == WOKEN_WHILE_RUNNING else due
+        return job
 
     def open_reservations(self, root_run_id: str) -> list[str]:
         with self._engine.connect() as conn:
@@ -897,7 +1011,18 @@ class WorkflowEnginePgRepository:
                     "started_at = CASE WHEN CAST(:to AS VARCHAR) = 'running' THEN COALESCE(started_at, CURRENT_TIMESTAMP) "
                     "ELSE started_at END, "
                     "finished_at = CASE WHEN CAST(:to AS VARCHAR) = ANY(CAST(:terminal AS VARCHAR[])) "
-                    "THEN CURRENT_TIMESTAMP ELSE finished_at END "
+                    "THEN CURRENT_TIMESTAMP ELSE finished_at END, "
+                    "blocked_since = CASE WHEN CAST(:to AS VARCHAR) = 'blocked' THEN CASE WHEN blocked_since IS NOT NULL "
+                    "AND blocked_code IS NOT DISTINCT FROM CAST(:code AS VARCHAR) THEN blocked_since "
+                    "ELSE CURRENT_TIMESTAMP END "
+                    "WHEN CAST(:to AS VARCHAR) = 'running' AND state = 'blocked' THEN blocked_since ELSE NULL END, "
+                    "blocked_code = CASE WHEN CAST(:to AS VARCHAR) = 'blocked' THEN CAST(:code AS VARCHAR) "
+                    "WHEN CAST(:to AS VARCHAR) = 'running' AND state = 'blocked' THEN blocked_code ELSE NULL END, "
+                    "previous_success_at = CASE WHEN CAST(:to AS VARCHAR) = 'running' AND started_at IS NULL "
+                    "THEN (SELECT h.last_succeeded_at FROM workflow_run_history h "
+                    "WHERE h.artifact_id = workflow_runs.artifact_id) ELSE previous_success_at END, "
+                    "previous_success_recorded = previous_success_recorded "
+                    "OR (CAST(:to AS VARCHAR) = 'running' AND started_at IS NULL) "
                     "WHERE id = :id AND state = ANY(CAST(:from AS VARCHAR[])) "
                     "AND (CAST(:to AS VARCHAR) NOT IN ('running', 'succeeded', 'failed', 'rejected') "
                     "OR cancel_requested_at IS NULL)"

@@ -240,6 +240,7 @@ class MCPOAuthClient(BaseModel):
 
 class MCPToolCreated(BaseModel):
     tool_id: str
+    exposed_name: str
 
 
 _DISPLAY_NAME_MAX = 120
@@ -434,7 +435,7 @@ class CreateToolRequest(BaseModel):
     tool_id: str | None = None  # auto-generated when omitted
     source_id: str
     original_name: str
-    exposed_name: str
+    exposed_name: str | None = None
     mode: str
     table_id: str | None = None
     input_schema: dict[str, Any] | None = None
@@ -1396,10 +1397,10 @@ async def create_mcp_source(
             )
             break
         except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc))
-        except (duckdb.ConstraintException, sa_exc.IntegrityError):
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except (duckdb.ConstraintException, sa_exc.IntegrityError) as err:
             if not derived_from or attempt == attempts - 1:
-                raise HTTPException(status_code=409, detail="name_exists")
+                raise HTTPException(status_code=409, detail="name_exists") from err
             name = _identifier_from_display_name(derived_from, lambda n: repo.get_by_name(n) is not None)
     mcp_source_health.record_creator(source_id, "user", user["id"])
     # TCRD-236: a freshly registered source defaults to visible-to-everyone —
@@ -1660,7 +1661,7 @@ async def update_mcp_source(
             scope=merged["scope"],
         )
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     # #1154: the source's own url is dialed with a credential attached on EVERY
     # forward, so it earns the same configuration-time check the OAuth
@@ -1804,8 +1805,8 @@ async def update_mcp_source(
     try:
         repo.upsert(**merged)
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
-    except (duckdb.ConstraintException, sa_exc.IntegrityError):
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except (duckdb.ConstraintException, sa_exc.IntegrityError) as err:
         # The pre-check above rules this out for everything except a rename
         # racing a concurrent one, so it is the last narrow window where the
         # purge has already run. Both backends must land on the same 409 —
@@ -1813,7 +1814,7 @@ async def update_mcp_source(
         # IntegrityError, which fell through to a 500 and, now that the purge
         # runs first, would have reported an internal error for a request that
         # had already dropped the source's credentials (Devin Review on #1124).
-        raise HTTPException(status_code=409, detail="name_exists")
+        raise HTTPException(status_code=409, detail="name_exists") from err
     mcp_source_health.reset_for(source_id, previous=existing)
     fresh = repo.get(source_id)
     from src import mcp_source_instructions
@@ -2055,7 +2056,7 @@ async def register_oauth_client(
     import httpx
 
     from connectors.mcp.client import exc_summary as _exc_summary
-    from connectors.mcp.google_oauth import published_scopes, sign_in_client_for
+    from connectors.mcp.google_oauth import AgentClientRequired, published_scopes, require_agent_client
     from connectors.mcp.oauth_client import (
         ManualClientRequired,
         OAuthDiscoveryError,
@@ -2113,8 +2114,8 @@ async def register_oauth_client(
             # stored row pointed at a cancelled registration and every user
             # silently lost access (Devin Review on #1124). A failed revoke
             # merely leaves a dangling upstream registration (harmless).
-            sign_in_client = sign_in_client_for(src["url"], as_metadata, resource_meta, scopes)
-            registered = sign_in_client or await register_dynamic_client(
+            require_agent_client(src["url"], as_metadata)
+            registered = await register_dynamic_client(
                 as_metadata,
                 redirect_uri=redirect_uri,
                 scopes=scopes,
@@ -2141,6 +2142,7 @@ async def register_oauth_client(
             "message": f"oauth_discovery_failed: {_exc_summary(exc)}",
             "redirect_uri": redirect_uri,
             "manual_client": isinstance(exc, ManualClientRequired),
+            "agent_client": isinstance(exc, AgentClientRequired),
         }
         if as_metadata:
             for key in ("authorization_endpoint", "token_endpoint", "issuer"):
@@ -2150,14 +2152,14 @@ async def register_oauth_client(
         suggested_scopes = published_scopes(resource_meta) if resource_meta else None
         if suggested_scopes:
             detail["scopes"] = suggested_scopes
-        raise HTTPException(status_code=502, detail=detail)
+        raise HTTPException(status_code=502, detail=detail) from exc
     except SSRFRejected as exc:
         # The discovery target (or an endpoint it advertised) resolved to a
         # blocked address — an admin-actionable configuration problem, not an
         # internal error (Devin Review on #1124).
-        raise HTTPException(status_code=400, detail=f"oauth_endpoint_rejected: {_exc_summary(exc)}")
+        raise HTTPException(status_code=400, detail=f"oauth_endpoint_rejected: {_exc_summary(exc)}") from exc
     except httpx.HTTPError as exc:
-        raise HTTPException(status_code=502, detail=f"oauth_discovery_failed: {_exc_summary(exc)}")
+        raise HTTPException(status_code=502, detail=f"oauth_discovery_failed: {_exc_summary(exc)}") from exc
 
     # Same "keep what's on file" rule the manual PUT carries, for the same
     # reason: a write of this row must not drop a field just because the
@@ -2280,7 +2282,7 @@ async def register_oauth_client(
         "mcp_oauth.client_register",
         f"mcp_source:{source_id}",
         {
-            "method": "google_sign_in_client" if sign_in_client else "dcr",
+            "method": "dcr",
             "issuer": registered.issuer,
             "client_id": registered.client_id,
             "re_registered": bool(existing),
@@ -2563,7 +2565,7 @@ async def preview_introspect_mcp_source(
     except Exception as exc:
         summary = redact_secret(_exc_summary(exc), payload.secret_value)
         logger.warning("preview introspect failed: %s", summary)
-        raise HTTPException(status_code=502, detail=f"introspect_failed: {summary}")
+        raise HTTPException(status_code=502, detail=f"introspect_failed: {summary}") from exc
     return {"tools": tools}
 
 
@@ -2599,7 +2601,7 @@ async def introspect_mcp_source(
         tools = await mcp_extractor.introspect_source_async(src, caller_user_id=caller_user_id)
     except Exception as exc:
         logger.exception("introspect failed for source %s", source_id)
-        raise HTTPException(status_code=502, detail=f"introspect_failed: {_exc_summary(exc)}")
+        raise HTTPException(status_code=502, detail=f"introspect_failed: {_exc_summary(exc)}") from exc
     _audit(
         conn,
         user["id"],
@@ -2639,7 +2641,7 @@ async def classify_mcp_source(
         tool_infos = await _list_tools_async(src, caller_user_id=caller_user_id)
     except Exception as exc:
         logger.exception("classify (list_tools) failed for source %s", source_id)
-        raise HTTPException(status_code=502, detail=f"introspect_failed: {_exc_summary(exc)}")
+        raise HTTPException(status_code=502, detail=f"introspect_failed: {_exc_summary(exc)}") from exc
     proposals = mcp_classifier.classify_all(tool_infos, live_only=_is_oauth_source(src))
     # The upstream's own `readOnlyHint`, per tool (None = it said nothing):
     # a registering client maps it onto `tool_registry.mutating` exactly as
@@ -2815,10 +2817,10 @@ async def materialize_mcp_source(
         )
     except ValueError as exc:
         # source disabled / not found / no list-of-dicts in response, etc.
-        raise HTTPException(status_code=400, detail=str(exc))
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
         logger.exception("materialize failed for source %s", source_id)
-        raise HTTPException(status_code=500, detail=f"materialize_failed: {exc}")
+        raise HTTPException(status_code=500, detail=f"materialize_failed: {exc}") from exc
     # Linked data apps: project the lister's FRESHLY materialized table into
     # the data_apps registry as grantable `linked` rows. Two gates, both from
     # `result["tables"]` (what this run actually wrote) rather than mere table
@@ -2909,8 +2911,26 @@ def _refuse_reserved_tool_name(exposed_name: str | None) -> None:
         raise HTTPException(status_code=409, detail="tool_name_reserved")
 
 
+def _refuse_uncallable_passthrough_name(mode: str, exposed_name: str) -> None:
+    from src.mcp_tool_shape import passthrough_name_problem
+
+    if mode == PASSTHROUGH and (problem := passthrough_name_problem(exposed_name)):
+        raise HTTPException(status_code=400, detail=problem)
+
+
+def _exposed_name_for_new_tool(payload: CreateToolRequest, source: dict) -> str:
+    if payload.exposed_name is not None:
+        _refuse_uncallable_passthrough_name(payload.mode, payload.exposed_name)
+        return payload.exposed_name
+    if payload.mode != PASSTHROUGH:
+        raise HTTPException(status_code=400, detail="exposed_name is required for a materialize tool")
+    from app.services.mcp_member_access import free_passthrough_name
+
+    return free_passthrough_name(str(source.get("name") or payload.source_id), payload.original_name)
+
+
 @router.post("/mcp-tools", status_code=201, response_model=MCPToolCreated)
-async def create_mcp_tool(
+def create_mcp_tool(
     payload: CreateToolRequest,
     user: dict = Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
@@ -2927,18 +2947,19 @@ async def create_mcp_tool(
     src = src_repo.get(payload.source_id)
     if not src:
         raise HTTPException(status_code=404, detail="mcp_source_not_found")
-    _refuse_reserved_tool_name(payload.exposed_name)
+    exposed_name = _exposed_name_for_new_tool(payload, src)
+    _refuse_reserved_tool_name(exposed_name)
     _refuse_materialize_on_oauth_source(src, payload.mode)
     tool_id = payload.tool_id or str(uuid.uuid4())
     repo = tool_registry_repo()
     if repo.get(tool_id) is not None:
         raise HTTPException(status_code=409, detail="tool_id_exists")
     try:
-        repo.upsert(
+        inserted = repo.create(
             tool_id=tool_id,
             source_id=payload.source_id,
             original_name=payload.original_name,
-            exposed_name=payload.exposed_name,
+            exposed_name=exposed_name,
             mode=payload.mode,
             table_id=payload.table_id,
             input_schema=payload.input_schema,
@@ -2950,10 +2971,12 @@ async def create_mcp_tool(
             enabled=payload.enabled,
         )
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     except (duckdb.ConstraintException, sa_exc.IntegrityError) as exc:
         logger.warning("mcp tool create rejected by a database constraint: %s", exc)
         raise HTTPException(status_code=409, detail="mcp_tool_conflict") from exc
+    if not inserted:
+        raise HTTPException(status_code=409, detail="tool_id_exists")
     from app.services.mcp_member_access import grant_new_tool
 
     grant_new_tool(payload.source_id, tool_id)
@@ -2964,11 +2987,11 @@ async def create_mcp_tool(
         f"mcp_tool:{tool_id}",
         {
             "source_id": payload.source_id,
-            "exposed_name": payload.exposed_name,
+            "exposed_name": exposed_name,
             "mode": payload.mode,
         },
     )
-    return {"tool_id": tool_id}
+    return {"tool_id": tool_id, "exposed_name": exposed_name}
 
 
 @router.get("/mcp-tools", response_model=list[MCPToolSummary])
@@ -3042,6 +3065,8 @@ async def update_mcp_tool(
         merged["admin_read_only"] = not merged["mutating"]
     if merged["exposed_name"] != existing.get("exposed_name"):
         _refuse_reserved_tool_name(merged["exposed_name"])
+    if merged["exposed_name"] != existing.get("exposed_name") or merged["mode"] != existing.get("mode"):
+        _refuse_uncallable_passthrough_name(merged["mode"], merged["exposed_name"])
     if (
         merged["mode"] != existing.get("mode")
         or merged["source_id"] != existing.get("source_id")
@@ -3054,7 +3079,7 @@ async def update_mcp_tool(
     try:
         repo.upsert(**merged)
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     except (duckdb.ConstraintException, sa_exc.IntegrityError) as exc:
         logger.warning("mcp tool update rejected by a database constraint: %s", exc)
         raise HTTPException(status_code=409, detail="mcp_tool_conflict") from exc

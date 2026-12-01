@@ -451,7 +451,7 @@ def markdown(result: dict[str, Any]) -> str:
         "",
         f"Answerer `{result['answerer_model']}`; judge `{result['judge_model']}`.",
         (
-            "Engine models in relays and end-to-end answers, counted per session (the kai engine's `LLM_MODEL_NAME`, "
+            "Engine models in relays and end-to-end answers, counted per session (the answering model, "
             f"read back from each session's `llm_calls` rows when the report is written): "
             f"{json.dumps(result.get('engine_models') or {})}."
         ),

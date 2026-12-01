@@ -1691,6 +1691,60 @@ class TestReap:
             conn.close()
         assert row["state"] == "running"
 
+    def test_reap_idle_counts_idle_time_from_the_newer_of_request_and_deploy(self, admin_client, fake_runner, api_env):
+        from src.db import get_system_db
+        from src.repositories.data_apps import DataAppsRepository
+
+        conn = get_system_db()
+        try:
+            repo = DataAppsRepository(conn)
+            for slug, request_sql, deploy_sql in (
+                ("unopened", "NULL", "now() - INTERVAL 2 HOUR"),
+                ("redeployed", "now() - INTERVAL 2 HOUR", "now()"),
+            ):
+                app_id = repo.create(slug=slug, name=slug, owner_user_id="owner1", idle_timeout_s=300)
+                repo.set_state(app_id, "running")
+                conn.execute(
+                    f"UPDATE data_apps SET last_request_at = {request_sql}, last_deploy_at = {deploy_sql} WHERE id = ?",
+                    [app_id],
+                )
+        finally:
+            conn.close()
+
+        r = admin_client.post("/api/data-apps/reap-idle")
+        assert r.status_code == 200
+        assert r.json()["reaped"] == ["unopened"]
+
+    def test_reap_idle_frees_an_app_paused_longer_than_the_instance_allows(self, admin_client, fake_runner, api_env):
+        from app.api.data_apps import PAUSE_RELEASED_DETAIL
+        from src.db import get_system_db
+        from src.repositories.data_apps import DataAppsRepository
+
+        conn = get_system_db()
+        try:
+            repo = DataAppsRepository(conn)
+            for slug, mode, hours in (("old", "pause", 5), ("recent", "pause", 1), ("recreated", "recreate", 5)):
+                app_id = repo.create(slug=slug, name=slug, owner_user_id="owner1", sleep_mode=mode)
+                repo.set_state(app_id, "sleeping")
+                conn.execute(
+                    f"UPDATE data_apps SET updated_at = now() - INTERVAL {hours} HOUR WHERE id = ?",
+                    [app_id],
+                )
+        finally:
+            conn.close()
+        fake_runner._status = {"container": "paused", "ready": False}
+
+        body = admin_client.post("/api/data-apps/reap-idle").json()
+        assert (body["released"], fake_runner.stop_calls) == (["old"], [("old", "recreate")])
+        assert admin_client.post("/api/data-apps/reap-idle").json()["released"] == []
+
+        conn = get_system_db()
+        try:
+            row = DataAppsRepository(conn).get_by_slug("old")
+        finally:
+            conn.close()
+        assert (row["state"], row["state_detail"]) == ("sleeping", PAUSE_RELEASED_DETAIL)
+
     def test_reap_idle_recovers_stale_deploying_app_when_runner_ready(
         self, admin_client, fake_runner, stale_deploying_app
     ):
@@ -3342,7 +3396,6 @@ class TestIsChatSessionCredential:
 
         token = create_access_token("owner1", "owner@test.local", typ="session", extra_claims={"scope": "chat"})
         assert is_chat_session_credential(_request_with({"Authorization": f"Bearer {token}"})) is True
-
 
     def test_agent_session_token(self, e2e_env):
         from app.auth.access import mint_agent_session_jwt

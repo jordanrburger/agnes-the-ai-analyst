@@ -492,7 +492,8 @@ describe('MyIssuesPage follow-up ticket', () => {
     expect(await within(panel).findByLabelText('Add a comment')).toBeInTheDocument()
     expect(within(panel).queryByText('Replies closed')).toBeNull()
     expect(within(panel).queryByText(/This report is closed/)).toBeNull()
-    expect(screen.getByText(/#42 · follows EXT-9 · Reported/)).toBeInTheDocument()
+    expect(screen.getByText('#42 · EXT-42 Export button does nothing')).toBeInTheDocument()
+    expect(screen.getByText(/^follows EXT-9 · Reported/)).toBeInTheDocument()
   })
 })
 

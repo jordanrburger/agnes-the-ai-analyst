@@ -1,6 +1,7 @@
 import { useRouter } from '@tanstack/react-router'
 import { AppLink } from '../../patterns/AppLink'
-import { Button, ButtonInline, DropdownMenu, TooltipProvider } from '@keboola/design'
+import { Button, ButtonInline, TooltipProvider } from '@keboola/design'
+import { DropdownMenu } from '../../patterns/DropdownMenu'
 import { toast } from '../../patterns/toast'
 import { copyTitledLink } from '../../patterns/useCopy'
 import { dialogOpener } from '../../patterns/DialogShell'
@@ -137,7 +138,7 @@ import { NewSheetDialog } from '../artifact-sheet/NewSheetDialog'
 import { NewSpaceDialog } from './NewSpaceDialog'
 import { WatchChannelDialog } from './WatchChannelDialog'
 import { ShareDialog } from '../share-dialog/ShareDialog'
-import { CollaboratorsEditor } from '../data-app-detail/collaborators'
+import { DataAppShareDialog } from '../data-app-detail/DataAppShareDialog'
 import { SHARING_QUERY_KEYS } from '../data-app-detail/keys'
 import { ArtifactQuickLook } from './ArtifactQuickLook'
 import { watchChannelApi } from './watchChannelApi'
@@ -250,9 +251,7 @@ function appsSelectionNote(rows: readonly ArtifactRowData[], appsChecked: number
 
 function withoutAppFacets(selection: FacetSelection): FacetSelection {
   const kinds = (selection.kind ?? []).filter((kind) => kind !== APP)
-  const rest = Object.entries(selection).filter(
-    ([key]) => key !== 'kind' && key !== 'hosting' && key !== 'type',
-  )
+  const rest = Object.entries(selection).filter(([key]) => key !== 'kind' && key !== 'hosting')
   return Object.fromEntries(kinds.length > 0 ? [...rest, ['kind', kinds]] : rest)
 }
 
@@ -2591,12 +2590,8 @@ export function ArtifactsFiltersPage({
               <SystemsList
                 design={designSystemRows}
                 content={contentSystemRows}
-                designState={
-                  designSystems.isError ? 'failed' : designSystems.isPending ? 'loading' : 'ready'
-                }
-                contentState={
-                  contentSystems.isError ? 'failed' : contentSystems.isPending ? 'loading' : 'ready'
-                }
+                designQuery={designSystems}
+                contentQuery={contentSystems}
                 searching={Boolean(search.q)}
                 canAddStarters={offerStarters}
                 selected={selectedSystem}
@@ -2858,24 +2853,15 @@ export function ArtifactsFiltersPage({
           />
         )}
         {shareTarget?.app && (
-          <ShareDialog
+          <DataAppShareDialog
             api={client}
-            request={{
-              resourceType: 'data_app',
-              resourceId: shareTarget.app.slug,
-              title: shareTarget.app.name,
-              linkUrl:
-                viewer && canOpenApp(shareTarget.app)
-                  ? new URL(shareTarget.app.url, window.location.origin).toString()
-                  : null,
-            }}
-            onClose={() => setShareTarget(null)}
-            onDeclinesSeen={() => undefined}
-            extra={
-              shareTarget.app.is_draft ? undefined : (
-                <CollaboratorsEditor api={client} slug={shareTarget.app.slug} />
-              )
+            app={shareTarget.app}
+            linkUrl={
+              viewer && canOpenApp(shareTarget.app)
+                ? new URL(shareTarget.app.url, window.location.origin).toString()
+                : null
             }
+            onClose={() => setShareTarget(null)}
             onSaved={() => {
               const slug = shareTarget.app?.slug ?? ''
               setShareTarget(null)

@@ -55,7 +55,6 @@ function paintAll(root: ParentNode): void {
   root.querySelectorAll<HTMLElement>(SELECTOR).forEach(paint)
 }
 
-paintAll(document)
 const pending = new Set<HTMLElement>()
 let scheduled = false
 function flush(): void {
@@ -65,29 +64,37 @@ function flush(): void {
   }
   pending.clear()
 }
-new MutationObserver((records) => {
-  for (const record of records) {
-    if (record.type === 'attributes' && record.target instanceof HTMLElement)
-      pending.add(record.target)
-    record.addedNodes.forEach((node) => {
-      if (node instanceof HTMLElement) pending.add(node)
-    })
-  }
-  if (pending.size > 0 && !scheduled) {
-    scheduled = true
-    requestAnimationFrame(flush)
-  }
-}).observe(document.documentElement, {
-  childList: true,
-  subtree: true,
-  attributes: true,
-  attributeFilter: [
-    'data-agent-avatar',
-    'data-agent-avatar-kind',
-    'data-agent-avatar-state',
-    'data-agent-avatar-face',
-  ],
-})
-document.addEventListener('agnes:agent-looks', () => paintAll(document))
-document.addEventListener('agnes:agent-looks-stale', () => void refreshLooks(true))
-document.documentElement.dataset.agentAvatars = 'ready'
+
+let installed = false
+
+export function installAgentAvatars(): void {
+  if (installed) return
+  installed = true
+  paintAll(document)
+  new MutationObserver((records) => {
+    for (const record of records) {
+      if (record.type === 'attributes' && record.target instanceof HTMLElement)
+        pending.add(record.target)
+      record.addedNodes.forEach((node) => {
+        if (node instanceof HTMLElement) pending.add(node)
+      })
+    }
+    if (pending.size > 0 && !scheduled) {
+      scheduled = true
+      requestAnimationFrame(flush)
+    }
+  }).observe(document.documentElement, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: [
+      'data-agent-avatar',
+      'data-agent-avatar-kind',
+      'data-agent-avatar-state',
+      'data-agent-avatar-face',
+    ],
+  })
+  document.addEventListener('agnes:agent-looks', () => paintAll(document))
+  document.addEventListener('agnes:agent-looks-stale', () => void refreshLooks(true))
+  document.documentElement.dataset.agentAvatars = 'ready'
+}

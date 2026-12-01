@@ -10,6 +10,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import urlsplit
 
+from src.artifacts import search_mirror
 from src.artifacts.errors import ArtifactError, NotFound, StorageFailed
 from src.artifacts.refs import ArtifactRefError, parse_artifact_ref
 from src.artifacts.search_models import (
@@ -49,6 +50,8 @@ MAX_PAGE_TEXT_CHARS = 400_000
 MAX_PAGE_SECTIONS = 200
 PAGE_READ_CHUNK_BYTES = 1 << 16
 OUTLINE_UNAVAILABLE = "outline_unavailable"
+_search_index_rests: dict[str, float] = {}
+_templates_seen: dict[str, tuple[float, ...]] = {}
 
 SNIPPET_START = ""
 SNIPPET_STOP = ""
@@ -542,6 +545,24 @@ def repair_vector_column() -> None:
             log.exception("artifacts: building the section vector index failed")
 
 
+def ensure_search_vector_indexes() -> None:
+    from app.switches import switch_value
+    from src.repositories import search_index_repo
+
+    if not switch_value("artifact_search_index"):
+        return
+    for fingerprint in dict.fromkeys(filter(None, (_current_fingerprint(), _current_target_fingerprint()))):
+        if time.monotonic() < _search_index_rests.get(fingerprint, 0.0):
+            continue
+        try:
+            built = search_index_repo().ensure_vector_index(fingerprint)
+        except Exception:
+            built = False
+            log.exception("artifacts: building the search index of %s failed", fingerprint)
+        if not built:
+            _search_index_rests[fingerprint] = time.monotonic() + search_mirror.BUILD_REQUEST_SECONDS
+
+
 def _write_sections(
     artifact_id: str,
     number: int,
@@ -659,18 +680,20 @@ def _sweep_target(svc: Any, config: EmbeddingsConfig) -> tuple[int, int]:
     return done, errors
 
 
-def _drop_old_vectors() -> None:
+def _drop_old_vectors() -> bool:
     from src.ingest.embeddings import serving_model_key, target_model_key, transition_enabled
 
     if semantic_indexing() is None or not transition_enabled():
-        return
+        return False
     serving = serving_model_key()
     if serving != target_model_key():
-        return
+        return False
+    budget = SWEEP_BATCH * 50
     try:
-        _sections_repo().drop_other_fingerprints(builtin_config_for(serving).fingerprint, SWEEP_BATCH * 50)
+        return _sections_repo().drop_other_fingerprints(builtin_config_for(serving).fingerprint, budget) >= budget
     except Exception:
         log.exception("artifacts: removing the vectors of the previous model failed")
+        return False
 
 
 def _sweep_sections(svc: Any, config: EmbeddingsConfig) -> tuple[int, int]:
@@ -750,9 +773,13 @@ def run_index_job(payload: dict) -> dict:
             except Exception:
                 errors += 1
                 log.exception("artifacts: indexing %s failed", one)
+    mirror_full = False
     if exhausted:
         repair_vector_column()
+        mirror_full = sync_search_index(svc, payload.get("mirror_after")) >= SWEEP_BATCH
+        ensure_search_vector_indexes()
     config = semantic_indexing() if exhausted else None
+    more = bool(indexed) if not exhausted else mirror_full
     if config is not None:
         sectioned, section_errors = _sweep_sections(svc, config)
         errors += section_errors
@@ -763,22 +790,41 @@ def run_index_job(payload: dict) -> dict:
             targeted, target_errors = _sweep_target(svc, target)
             errors += target_errors
             indexed += targeted
-        _drop_old_vectors()
-        if not sectioned and not targeted:
+        retiring = _drop_old_vectors()
+        more = more or bool(sectioned or targeted) or retiring
+        if not more:
             _detect_templates(config)
-            return {"status": "swept", "artifacts": len(attempted), "errors": errors}
-    elif exhausted:
+    if not more:
         return {"status": "swept", "artifacts": len(attempted), "errors": errors}
-    if indexed:
-        enqueue_index(continuation=True, rest_seconds=_sweep_rest(semantic_indexing(), time.monotonic() - started))
-    return {"status": "swept", "artifacts": len(attempted), "errors": errors, "continued": bool(indexed)}
+    enqueue_index(continuation=True, rest_seconds=_sweep_rest(semantic_indexing(), time.monotonic() - started))
+    return {"status": "swept", "artifacts": len(attempted), "errors": errors, "continued": True}
+
+
+def sync_search_index(svc: Any, after: str | None = None) -> int:
+    from src.repositories import artifact_search_sections_repo
+
+    try:
+        repo = artifact_search_sections_repo()
+        return repo.sync_search_index(repo.artifacts_out_of_sync_with_search_index(SWEEP_BATCH, after))
+    except Exception:
+        log.exception("artifacts: syncing the search index failed")
+        return 0
 
 
 def _detect_templates(config: EmbeddingsConfig) -> None:
     from src.artifacts import templates
 
     try:
-        templates.detect(config)
+        signature = (
+            *_sections_repo().template_signature(config.fingerprint),
+            templates.nearby_template_min_artifacts(),
+            templates.nearby_template_similarity(),
+        )
+        if _templates_seen.get(config.fingerprint) == signature:
+            return
+        outcome = templates.detect(config)
+        if outcome.get("status") == "done" and not outcome.get("errors"):
+            _templates_seen[config.fingerprint] = signature
     except Exception:
         log.exception("artifacts: template detection failed")
 
@@ -791,7 +837,12 @@ def enqueue_page_index(artifact_id: str) -> None:
 
 
 def enqueue_index(
-    artifact_id: str | None = None, *, continuation: bool = False, strict: bool = False, rest_seconds: float = 0.0
+    artifact_id: str | None = None,
+    *,
+    continuation: bool = False,
+    strict: bool = False,
+    rest_seconds: float = 0.0,
+    mirror_after: str | None = None,
 ) -> None:
     try:
         from src.artifacts.ids import prefixed
@@ -804,6 +855,8 @@ def enqueue_index(
         else:
             key = "artifacts-index:sweep"
         payload = {"artifact_id": artifact_id} if artifact_id else {}
+        if mirror_after is not None and not artifact_id:
+            payload["mirror_after"] = mirror_after
         jobs_repo().enqueue(
             "artifacts-index",
             payload,

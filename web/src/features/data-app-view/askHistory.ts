@@ -2,6 +2,7 @@ export interface AskChat {
   id: string
   title: string
   agentId?: string | null
+  when?: string | null
 }
 
 const MAX_TITLE = 60
@@ -11,6 +12,7 @@ interface SavedRow {
   id: string
   title?: string | null
   agent_id?: string | null
+  last_message_at?: string | null
 }
 
 const CONTEXT_PREFIX =
@@ -36,6 +38,7 @@ export function askChatList(
     id: row.id,
     title: titleOf(row.title),
     agentId: row.agent_id ?? null,
+    ...(row.last_message_at ? { when: row.last_message_at } : {}),
   }))
   const unsaved = seen
     .filter((chat) => !rows.some((row) => row.id === chat.id))

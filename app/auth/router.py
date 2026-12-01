@@ -107,9 +107,9 @@ async def create_token(
 
     try:
         user, any_hash = _row_verifying_password(repo, email, body.password)
-    except Exception:
+    except Exception as exc:
         logger.exception("Unexpected error during password verification")
-        raise HTTPException(status_code=500, detail="Internal server error")
+        raise HTTPException(status_code=500, detail="Internal server error") from exc
     if user is None:
         if any_hash:
             canonical = repo.get_by_email_ci(email)

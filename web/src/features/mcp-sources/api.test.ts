@@ -184,6 +184,7 @@ describe('oauthDiscoveryDetail', () => {
       issuer: 'https://as',
       redirectUri: 'https://agnes/cb',
       scopes: '',
+      agentClient: false,
     })
   })
 

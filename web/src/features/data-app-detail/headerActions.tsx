@@ -1,4 +1,4 @@
-import { Checkbox, Link, TextInput } from '@keboola/design'
+import { Checkbox, TextInput } from '@keboola/design'
 import { IconButton } from '../../patterns/IconButton'
 import { AppLink } from '../../patterns/AppLink'
 import { startLastWorking } from './lastWorking'
@@ -10,16 +10,17 @@ import { humanError } from '../../api/errorMessages'
 import { toast } from '../../patterns/toast'
 import { copyText } from '../../patterns/useCopy'
 import { ConfirmAction, type OverflowMenuItem } from '../../patterns'
-import { ShareDialog } from '../share-dialog/ShareDialog'
+import { DataAppShareDialog } from './DataAppShareDialog'
 import { dataAppDetailApi } from './api'
-import { CollaboratorsEditor } from './collaborators'
 import { DeleteAppChoiceDialog } from './DeleteAppChoiceDialog'
 import { DETAIL_QUERY_KEY, LOGS_QUERY_KEY, SHARING_QUERY_KEYS, TABLES_QUERY_KEY } from './keys'
 import { canOpenApp, needsStandaloneOpen } from '../artifacts-filters/appRows'
 import { useLookNext } from '../../patterns/look'
 import type { DataAppDetail } from './types'
 import { DeployConfirm } from './DeployConfirm'
+import { refreshDeployedState } from './refreshDeployedState'
 import { pluralize } from '../../patterns/pluralize'
+import { TEXT_LINK } from '../../patterns/textLink'
 
 export interface DataAppHeaderActions {
   primaryAction?: ReactNode
@@ -36,6 +37,8 @@ export type DataAppActionTarget = Pick<
   | 'can_author'
   | 'my_role'
   | 'name'
+  | 'owner_email'
+  | 'owner_name'
   | 'parent_slug'
   | 'reachable'
   | 'slug'
@@ -93,7 +96,7 @@ export function useDataAppHeaderActions(
     onSuccess: () => {
       setConfirmingDeploy(false)
       toast('Deployed', 'success')
-      return invalidate()
+      return Promise.all([invalidate(), refreshDeployedState(queryClient, slug)])
     },
     onError: (e: unknown) => toast.error(errMessage(e)),
   })
@@ -161,7 +164,9 @@ export function useDataAppHeaderActions(
   const openButton = (variant: 'primary' | 'secondary') =>
     canOpenApp(app) ? (
       <IconButton asChild variant={variant} label="Open the app in a new tab">
-        <Link href={app.url}>Open ↗</Link>
+        <AppLink href={app.url} external className={TEXT_LINK}>
+          Open
+        </AppLink>
       </IconButton>
     ) : undefined
   const secondaryAction = openButton('secondary')
@@ -258,18 +263,13 @@ export function useDataAppHeaderActions(
   const trashFlow = trashEnabled && !app.is_draft
   const shareItem: OverflowMenuItem = { label: 'Share…', onSelect: () => setSharing(true) }
   const shareDialog = sharing ? (
-    <ShareDialog
+    <DataAppShareDialog
       api={api}
-      request={{
-        resourceType: 'data_app',
-        resourceId: app.slug,
-        title: app.name,
-        linkUrl:
-          shareLink && canOpenApp(app) ? new URL(app.url, window.location.origin).toString() : null,
-      }}
+      app={app}
+      linkUrl={
+        shareLink && canOpenApp(app) ? new URL(app.url, window.location.origin).toString() : null
+      }
       onClose={() => setSharing(false)}
-      onDeclinesSeen={() => undefined}
-      extra={app.is_draft ? undefined : <CollaboratorsEditor api={api} slug={app.slug} />}
       onSaved={() => {
         setSharing(false)
         void invalidate()

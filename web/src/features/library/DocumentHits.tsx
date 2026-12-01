@@ -17,6 +17,11 @@ const fileDetails = (document: FoundDocument) =>
     ? `/library/${encodeURIComponent(document.collectionSlug)}/f/${encodeURIComponent(document.fileId)}`
     : null
 
+const formatsPhrase = (formats: readonly string[]) => {
+  const names = formats.map((format) => format.toUpperCase())
+  return names.length > 1 ? `${names.slice(0, -1).join(', ')} or ${names.at(-1)}` : (names[0] ?? '')
+}
+
 const QUERY_MAX = 2000
 const WAIT_MS = 350
 const SHOWN_HITS = 20
@@ -54,11 +59,16 @@ const useSheetPane = (): DocumentPane => {
   return { document: shown?.document ?? null, id: shown?.id ?? null, open, close }
 }
 
+export interface SearchNarrowing {
+  formats?: readonly string[]
+}
+
 export const searchDocuments = async (
   api: ApiClient,
   q: string,
   collectionId: string | undefined,
   signal?: AbortSignal,
+  narrow: SearchNarrowing = {},
 ): Promise<DocumentSearchResponse> => {
   try {
     const value = await unwrap(
@@ -69,6 +79,9 @@ export const searchDocuments = async (
             k: SHOWN_HITS,
             body_only: true,
             ...(collectionId ? { corpus_id: collectionId } : {}),
+            ...(narrow.formats?.length
+              ? { format: narrow.formats.map((format) => format.toLowerCase()) }
+              : {}),
           },
         },
         signal,
@@ -92,8 +105,13 @@ export const DocumentHits = ({
   detailsHref,
   showCollection = false,
   minTerm = 2,
+  formats,
 }: {
-  search: (q: string, signal: AbortSignal) => Promise<DocumentSearchResponse>
+  search: (
+    q: string,
+    signal: AbortSignal,
+    narrow: SearchNarrowing,
+  ) => Promise<DocumentSearchResponse>
   q: string
   title: string
   emptyText: string
@@ -102,6 +120,7 @@ export const DocumentHits = ({
   detailsHref?: (document: FoundDocument) => string | null
   showCollection?: boolean
   minTerm?: number
+  formats?: readonly string[]
 }) => {
   const term = useSettled(q.trim())
   const anchor = useId()
@@ -109,8 +128,13 @@ export const DocumentHits = ({
   const [whole, setWhole] = useState<PreviewTarget | null>(null)
   const tooLong = Array.from(term).length > QUERY_MAX
   const query = useQuery({
-    queryKey: ['documents-search', collectionId ?? 'all', term],
-    queryFn: ({ signal }) => runSearch(term, signal),
+    queryKey: [
+      'documents-search',
+      collectionId ?? 'all',
+      term,
+      [...(formats ?? [])].sort().join(','),
+    ],
+    queryFn: ({ signal }) => runSearch(term, signal, { formats }),
     enabled: term.length >= minTerm && !tooLong,
     retry: false,
     staleTime: 5_000,
@@ -118,7 +142,10 @@ export const DocumentHits = ({
   })
   const search = useMemo(() => {
     if (!query.data) return null
-    const args = { query: term, ...(collectionId ? { collection_id: collectionId } : {}) }
+    const args = {
+      query: term,
+      ...(collectionId ? { collection_id: collectionId } : {}),
+    }
     const found = documentSearchFromResponse(args, query.data)
     if (!found || found.outcome) return found
     const documents = found.documents.filter(
@@ -155,7 +182,11 @@ export const DocumentHits = ({
             anchor={anchor}
           />
         ) : (
-          <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">{emptyText}</p>
+          <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
+            {formats?.length
+              ? `No ${formatsPhrase(formats)} file you can open mentions “${term}” inside.`
+              : emptyText}
+          </p>
         )}
       </div>
       <DocumentPreviewPanel

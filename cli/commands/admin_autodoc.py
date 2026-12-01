@@ -106,7 +106,7 @@ def autodoc_tables(
         extractor = _build_extractor()
     except ValueError as e:
         typer.echo(f"Error: {e}", err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from e
 
     described = 0
     skipped = 0

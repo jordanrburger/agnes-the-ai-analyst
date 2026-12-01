@@ -1,13 +1,18 @@
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { SCANNED, PRINCIPLE, silentMutations } from './ux-detectors/mutation-feedback'
+import {
+  MUTATION_CALL,
+  SCANNED,
+  PRINCIPLE,
+  silentMutations,
+} from './ux-detectors/mutation-feedback'
 
 const SRC = join(__dirname, '..')
 
 const EXEMPTIONS = join(SRC, '..', 'ux-exemptions.json')
 
-const DEBT_CEILING = 74
+const DEBT_CEILING = 0
 
 interface Exemption {
   kind: string
@@ -32,7 +37,7 @@ function offendingFiles(): Map<string, number[]> {
   for (const dir of SCANNED)
     for (const file of sourceFiles(join(SRC, dir))) {
       const source = readFileSync(file, 'utf8')
-      if (!source.includes('useMutation(')) continue
+      if (!MUTATION_CALL.test(source)) continue
       const lines = silentMutations(source, file.endsWith('.tsx'))
       if (lines.length > 0) found.set(relative(SRC, file).split('\\').join('/'), lines)
     }

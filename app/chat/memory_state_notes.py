@@ -17,20 +17,20 @@ _CONTENT_MAX = 300
 State = tuple[str, int, str, bool]
 
 
-def chat_note_states(messages: list[Any], *, engine: bool) -> dict[str, tuple[State, str | None]]:
+def chat_note_states(messages: list[Any]) -> dict[str, tuple[State, str | None]]:
     notes: dict[str, tuple[State, str | None]] = {}
     for message in messages:
         for part in getattr(message, "parts", None) or []:
-            written = _written_note(part, engine=engine)
+            written = _written_note(part)
             if written is not None and written[0] not in notes:
                 notes[written[0]] = written[1]
     return notes
 
 
-def _written_note(part: Any, *, engine: bool) -> tuple[str, tuple[State, str | None]] | None:
+def _written_note(part: Any) -> tuple[str, tuple[State, str | None]] | None:
     if not isinstance(part, dict) or part.get("type") != "tool" or part.get("is_error") is True:
         return None
-    if bare_tool_name(part.get("tool"), engine=engine) != "remember":
+    if bare_tool_name(part.get("tool")) != "remember":
         return None
     result = tool_result_object(part.get("result"))
     if not isinstance(result, dict) or result.get("ok") is not True:

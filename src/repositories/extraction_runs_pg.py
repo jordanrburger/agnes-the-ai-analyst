@@ -38,6 +38,9 @@ INTERRUPTED = "interrupted"
 FAILED = "failed"
 STATUSES = (RUNNING, DONE, INTERRUPTED, FAILED)
 PARTIAL_SHARD_RERUN_KEY = "partial_shard_rerun"
+HISTORY_KEEP_NEWEST = 20
+HISTORY_KEEP_COMPLETED = 10
+HISTORY_STATEMENT_TIMEOUT_MS = 30_000
 
 #: JSONB columns — decoded back to dicts on read so a caller never has to
 #: care whether the driver handed back a string or a mapping.
@@ -71,6 +74,97 @@ _REPORT_LIST_PROJECTION = "(report - 'failed_items' - 'skipped_items') AS report
 #: Task 8). A CHILD row's own ``shards_total`` is always ``NULL`` by
 #: construction (a shard is never itself sharded), so this costs nothing on
 #: :meth:`children_for`'s use of the same column list.
+_INTEGER = "'^[0-9]{1,15}$'"
+_DECIMAL = "'^[0-9]{1,12}([.][0-9]{1,8})?$'"
+_USAGE_OBJECT = "CASE WHEN jsonb_typeof(usage) = 'object' THEN usage ELSE '{}'::jsonb END"
+
+
+def _usage_sum(key: str, cast: str, pattern: str) -> str:
+    return (
+        f"COALESCE(SUM((SELECT COALESCE(SUM(CAST(stage.value ->> '{key}' AS {cast})), 0) "
+        f"FROM jsonb_each({_USAGE_OBJECT}) AS stage "
+        f"WHERE jsonb_typeof(stage.value) = 'object' AND stage.value ->> '{key}' ~ {pattern})), 0)"
+    )
+
+
+def _covering_filter(scope_sql: str) -> str:
+    return (
+        "status = 'done' AND parent_run_id IS NULL "
+        f"AND NOT COALESCE(CAST(report->>'{PARTIAL_SHARD_RERUN_KEY}' AS boolean), false) "
+        "AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements("
+        "CASE WHEN jsonb_typeof(report->'scope_errors') = 'array' THEN report->'scope_errors' ELSE '[]'::jsonb END"
+        f") AS scope_error WHERE scope_error->>'scope' = {scope_sql})"
+    )
+
+
+_HISTORY_KEEPERS = (
+    "SELECT id FROM ("
+    "(SELECT id FROM extraction_runs WHERE connection_id = :cid AND parent_run_id IS NULL "
+    "ORDER BY started_at DESC LIMIT :newest) "
+    "UNION (SELECT id FROM extraction_runs WHERE connection_id = :cid AND parent_run_id IS NULL "
+    "AND status IN ('done', 'interrupted') ORDER BY started_at DESC LIMIT :completed) "
+    "UNION (SELECT id FROM extraction_runs WHERE connection_id = :cid AND parent_run_id IS NULL "
+    "ORDER BY started_at LIMIT 1) "
+    "UNION (SELECT id FROM extraction_runs WHERE connection_id = :cid AND parent_run_id IS NULL "
+    "AND started_at < :before AND status = 'failed' ORDER BY started_at DESC LIMIT 1) "
+    "UNION (SELECT id FROM extraction_runs WHERE connection_id = :cid AND parent_run_id IS NULL "
+    "AND started_at < :before AND status IN ('done', 'interrupted', 'failed') AND finished_at IS NOT NULL "
+    "ORDER BY finished_at DESC LIMIT 1) "
+    "UNION (SELECT id FROM extraction_runs WHERE connection_id = :cid AND parent_run_id IS NULL "
+    "AND started_at < :before AND status = 'done' AND finished_at IS NOT NULL ORDER BY finished_at LIMIT 1) "
+    ") AS keepers"
+)
+
+_HISTORY_COVERING = (
+    "SELECT id FROM extraction_runs WHERE connection_id = :cid AND started_at < :before "
+    f"AND {_covering_filter(':scope')} ORDER BY started_at DESC LIMIT 1"
+)
+
+_HISTORY_CONNECTIONS = (
+    "WITH RECURSIVE ids AS ("
+    "(SELECT connection_id FROM extraction_runs ORDER BY connection_id LIMIT 1) "
+    "UNION ALL "
+    "SELECT (SELECT connection_id FROM extraction_runs WHERE connection_id > ids.connection_id "
+    "ORDER BY connection_id LIMIT 1) FROM ids WHERE ids.connection_id IS NOT NULL) "
+    "SELECT connection_id FROM ids WHERE connection_id IS NOT NULL"
+)
+
+_HISTORY_HAS_OLD = (
+    "SELECT EXISTS (SELECT 1 FROM extraction_runs WHERE connection_id = :cid AND started_at < :before "
+    "AND status <> 'running')"
+)
+
+_DAY_COUNTERS = ("runs", "files_seen", "files_done", "input_tokens", "output_tokens", "estimated_cost_usd")
+_DAY_ADD = "ON CONFLICT (day, connection_id, status, phase, top_level) DO UPDATE SET " + ", ".join(
+    f"{name} = extraction_run_days.{name} + EXCLUDED.{name}" for name in _DAY_COUNTERS
+)
+
+_DAYS_REPOINT = (
+    "INSERT INTO extraction_run_days (day, connection_id, status, phase, top_level, "
+    f"{', '.join(_DAY_COUNTERS)}) "
+    "SELECT day, CAST(:to_id AS text), status, phase, top_level, "
+    f"{', '.join(_DAY_COUNTERS)} FROM extraction_run_days WHERE connection_id = :from_id {_DAY_ADD}"
+)
+
+_HISTORY_PRUNE_BATCH = (
+    "WITH doomed AS ("
+    "SELECT id, status, phase, parent_run_id, started_at, files_seen, files_done, usage FROM extraction_runs "
+    "WHERE connection_id = :cid AND started_at < :before AND status <> 'running' "
+    "AND id <> ALL(:keep) AND (parent_run_id IS NULL OR parent_run_id <> ALL(:keep)) "
+    "ORDER BY started_at LIMIT :limit FOR UPDATE SKIP LOCKED), "
+    "summed AS ("
+    "INSERT INTO extraction_run_days (day, connection_id, status, phase, top_level, runs, files_seen, files_done, "
+    "input_tokens, output_tokens, estimated_cost_usd) "
+    "SELECT CAST((started_at AT TIME ZONE 'UTC') AS date), CAST(:cid AS text), status, COALESCE(phase, ''), "
+    "parent_run_id IS NULL, count(*), SUM(files_seen), SUM(files_done), "
+    f"{_usage_sum('input_tokens', 'bigint', _INTEGER)}, {_usage_sum('output_tokens', 'bigint', _INTEGER)}, "
+    f"{_usage_sum('estimated_cost_usd', 'numeric', _DECIMAL)} "
+    "FROM doomed GROUP BY 1, 2, 3, 4, 5 "
+    f"{_DAY_ADD} "
+    "RETURNING 1) "
+    "DELETE FROM extraction_runs WHERE id IN (SELECT id FROM doomed)"
+)
+
 _RUN_LIST_COLUMNS = (
     "id, connection_id, job_id, status, phase, started_at, finished_at, checkpoint_at, "
     "files_seen, files_done, enumeration_done, " + _REPORT_LIST_PROJECTION + ", progress, usage, skips, error, "
@@ -658,7 +752,17 @@ class ExtractionRunsPgRepository:
                     sa.text("UPDATE extraction_runs SET connection_id = :to_id, progress = :progress WHERE id = :id"),
                     {"to_id": to_connection_id, "progress": json.dumps(progress), "id": row["id"]},
                 )
+            if from_connection_id != to_connection_id:
+                ids = {"from_id": from_connection_id, "to_id": to_connection_id}
+                conn.execute(sa.text(_DAYS_REPOINT), ids)
+                conn.execute(sa.text("DELETE FROM extraction_run_days WHERE connection_id = :from_id"), ids)
         return len(rows)
+
+    def repoint_connections(self, from_connection_ids: List[str], to_connection_id: str) -> Dict[str, int]:
+        return {
+            source: self.repoint_connection(from_connection_id=source, to_connection_id=to_connection_id)
+            for source in from_connection_ids
+        }
 
     def last_failed(self, connection_id: str) -> Optional[Dict[str, Any]]:
         """The newest TOP-LEVEL run that ended in ``failed`` (``parent_run_id
@@ -804,17 +908,10 @@ class ExtractionRunsPgRepository:
             return conn.execute(
                 sa.text(
                     "SELECT started_at FROM extraction_runs "
-                    "WHERE connection_id = :cid AND status = :done AND parent_run_id IS NULL "
-                    "AND NOT COALESCE((report->>:partial)::boolean, false) "
-                    "AND NOT EXISTS ("
-                    "  SELECT 1 FROM jsonb_array_elements("
-                    "    CASE WHEN jsonb_typeof(report->'scope_errors') = 'array' "
-                    "    THEN report->'scope_errors' ELSE '[]'::jsonb END"
-                    "  ) AS scope_error WHERE scope_error->>'scope' = :scope"
-                    ") "
+                    f"WHERE connection_id = :cid AND {_covering_filter(':scope')} "
                     "ORDER BY started_at DESC LIMIT 1"
                 ),
-                {"cid": connection_id, "done": DONE, "partial": PARTIAL_SHARD_RERUN_KEY, "scope": source_scope_id},
+                {"cid": connection_id, "scope": source_scope_id},
             ).scalar_one_or_none()
 
     def last_completed(self, connection_id: str) -> Optional[Dict[str, Any]]:
@@ -839,3 +936,54 @@ class ExtractionRunsPgRepository:
                 .first()
             )
         return _decode_row(dict(row)) if row else None
+
+    def history_connections(self) -> List[str]:
+        with self._engine.connect() as conn:
+            return [str(r[0]) for r in conn.execute(sa.text(_HISTORY_CONNECTIONS)).all()]
+
+    def has_history_before(self, connection_id: str, before: datetime) -> bool:
+        with self._engine.connect() as conn:
+            return bool(conn.execute(sa.text(_HISTORY_HAS_OLD), {"cid": connection_id, "before": before}).scalar())
+
+    def history_keepers(self, connection_id: str, *, before: datetime, scope_ids: List[str]) -> List[str]:
+        with self._engine.begin() as conn:
+            conn.execute(sa.text(f"SET LOCAL statement_timeout = {HISTORY_STATEMENT_TIMEOUT_MS}"))
+            rows = conn.execute(
+                sa.text(_HISTORY_KEEPERS),
+                {
+                    "cid": connection_id,
+                    "newest": HISTORY_KEEP_NEWEST,
+                    "completed": HISTORY_KEEP_COMPLETED,
+                    "before": before,
+                },
+            ).all()
+            keep = [str(r[0]) for r in rows]
+            for scope_id in scope_ids:
+                covering = conn.execute(
+                    sa.text(_HISTORY_COVERING), {"cid": connection_id, "before": before, "scope": scope_id}
+                ).scalar_one_or_none()
+                if covering is not None:
+                    keep.append(str(covering))
+        return keep
+
+    def prune_history_batch(self, connection_id: str, *, before: datetime, keep: List[str], limit: int) -> int:
+        with self._engine.begin() as conn:
+            conn.execute(sa.text(f"SET LOCAL statement_timeout = {HISTORY_STATEMENT_TIMEOUT_MS}"))
+            return conn.execute(
+                sa.text(_HISTORY_PRUNE_BATCH),
+                {"cid": connection_id, "before": before, "keep": list(keep), "limit": int(limit)},
+            ).rowcount
+
+    def pruned_runs(
+        self, connection_id: str, *, since: Optional[datetime] = None, until: Optional[datetime] = None
+    ) -> int:
+        sql = "SELECT COALESCE(SUM(runs), 0) FROM extraction_run_days WHERE connection_id = :cid"
+        params: Dict[str, Any] = {"cid": connection_id}
+        if since is not None:
+            sql += " AND day >= CAST(CAST(:since AS timestamptz) AT TIME ZONE 'UTC' AS date)"
+            params["since"] = since
+        if until is not None:
+            sql += " AND day < CAST(:until AS timestamptz) AT TIME ZONE 'UTC'"
+            params["until"] = until
+        with self._engine.connect() as conn:
+            return int(conn.execute(sa.text(sql), params).scalar() or 0)

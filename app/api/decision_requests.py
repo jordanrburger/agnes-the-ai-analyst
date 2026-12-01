@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from datetime import date, datetime
 from typing import Any, Literal
 
@@ -16,12 +17,15 @@ from app.auth.dependencies import get_current_user, require_person_credential
 from app.auth.session_binding import request_chat_session_id
 from app.cursor import MAX_OFFSET
 from src.audit_helpers import client_kind_from_user, identity_for_audit, log_safe
+from src.company_decisions import memory_conflicts
 from src.company_decisions import requests as service
 from src.company_decisions.errors import DecisionError
 from src.company_decisions.rights import holds_person_credential
 from src.company_decisions.routing import owners_for
 from src.repositories import company_decisions_repo, decision_requests_repo, users_repo
 from src.repositories.decision_requests_pg import DRAFT, OPEN
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(
     prefix="/api/decision-requests", tags=["decisions"], dependencies=[Depends(require_company_decisions)]
@@ -77,8 +81,9 @@ class DecisionRequestDecideIn(BaseModel):
 
     @model_validator(mode="after")
     def _record_or_link(self) -> DecisionRequestDecideIn:
-        stated = bool((self.statement or "").strip()) or self.memory_conflict_choice is not None
-        recording = bool((self.title or "").strip()) and stated
+        conflict = self.memory_conflict_choice is not None
+        stated = bool((self.statement or "").strip()) or conflict
+        recording = (bool((self.title or "").strip()) or (conflict and not self.link_decision_id)) and stated
         if bool(self.link_decision_id) == recording:
             raise ValueError("give either link_decision_id, or a title and statement for a new decision")
         return self
@@ -87,6 +92,24 @@ class DecisionRequestDecideIn(BaseModel):
 class DecisionRequestCloseIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     note: str = Field(min_length=1, max_length=1000)
+
+
+class MemoryConflictSideOut(BaseModel):
+    choice: Literal["new", "current"]
+    label: str
+    statement: str
+    said_by: list[str]
+    said_at: str | None
+    item_id: str | None = None
+    url: str | None = None
+    also: list[str] = Field(default_factory=list)
+
+
+class MemoryConflictOut(BaseModel):
+    subject: str
+    question: str
+    current: MemoryConflictSideOut
+    new: MemoryConflictSideOut
 
 
 class DecisionRequestOut(BaseModel):
@@ -126,6 +149,11 @@ class DecisionRequestOut(BaseModel):
         "`context`; such requests list first for the Decision Owners while business-owner routing is on.",
     )
     passed_at: datetime | None = None
+    conflict: MemoryConflictOut | None = Field(
+        None,
+        description="For a contradiction in the Brain (origin `memory_conflict`), read one at a time: the statement "
+        "the Brain holds now and the new one, each with who said it and when.",
+    )
 
 
 class DecisionRequestListOut(BaseModel):
@@ -189,8 +217,7 @@ def _outs(caller: service.Caller, rows: list[dict[str, Any]]) -> list[DecisionRe
     out: list[DecisionRequestOut] = []
     for row in rows:
         hidden = not service.can_see(caller, row, {caller.person_id} if row["id"] in voted else set())
-        if hidden:
-            row = service.redacted(row)
+        row = service.redacted(row) if hidden else memory_conflicts.present(row)
         decision = decisions.get(row["decision_id"]) if row.get("decision_id") else None
         mine = caller.person_id is not None and caller.person_id == row["requested_by"]
         fields = {k: row[k] for k in DecisionRequestOut.model_fields if k in row}
@@ -290,7 +317,16 @@ def get_decision_request(
 ) -> DecisionRequestOut:
     """Read one decision request. A request you cannot see answers 404."""
     caller = _caller(request, user)
-    return _out(caller, _run(service.get_request, caller, request_id))
+    row = _run(service.get_request, caller, request_id)
+    out = _out(caller, row)
+    if out.origin_ref is None:
+        return out
+    try:
+        found = memory_conflicts.sides(row, user)
+    except Exception:
+        logger.warning("decision request %s: conflict sides unavailable", request_id, exc_info=True)
+        found = None
+    return out if found is None else out.model_copy(update={"conflict": MemoryConflictOut.model_validate(found)})
 
 
 @router.post("/{request_id}/confirmation", response_model=DecisionRequestFiledOut)
@@ -375,10 +411,11 @@ def decide_decision_request(
     """Answer a request with a company decision: record a new one, or link an active one (`link_decision_id`).
 
     A decision recorded for another decider stays pending, and the request stays open until they confirm it.
-    A request that comes from a conflict in corporate memory also needs `memory_conflict_choice`: `new` applies the
-    newer statement to corporate memory, `current` keeps the item and rejects the change. The decision's statement is
-    the chosen one (leave `statement` out, or give the same text). Such a request is decided by its decider
-    themselves with a new decision, never recorded on someone else's behalf or answered by a linked decision.
+    A request that comes from a contradiction in the Brain also needs `memory_conflict_choice`: `new` makes the new
+    statement replace what the Brain says now, `current` keeps it and rejects the change. The decision's statement is
+    the chosen one (leave `statement` out, or give the same text), and its title is the subject when `title` is left
+    out. Such a request is decided by its decider themselves with a new decision, never recorded on someone else's
+    behalf or answered by a linked decision.
     """
     caller = _caller(request, user)
     payload = body.model_dump(exclude_none=True)

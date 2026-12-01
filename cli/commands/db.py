@@ -271,5 +271,5 @@ def repair(
             f"Repair failed: {e}\nIs the app still running? DuckDB is single-writer — stop the app and retry.",
             err=True,
         )
-        raise typer.Exit(1)
+        raise typer.Exit(1) from e
     typer.echo(f"Rebuilt {db_path}. Corrupt original preserved at {broken}.")

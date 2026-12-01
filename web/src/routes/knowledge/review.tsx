@@ -13,6 +13,7 @@ import {
 } from '../../features/knowledge/reviewItems'
 import { StackedStatus, statusColumn, type ColumnMark } from '../../features/knowledge/columns'
 import { knowledgeHeader } from '../../features/knowledge/tabs'
+import { useUrlSearchTerm } from '../../patterns/listState'
 
 export const Route = createFileRoute('/knowledge/review')({
   component: ReviewRoute,
@@ -79,7 +80,7 @@ function ReviewRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const navigate = Route.useNavigate()
   const { items, pending } = useReviewItems()
-  const [q, setQ] = useState('')
+  const { term: q, setTerm: setQ } = useUrlSearchTerm()
   const [selection, setSelection] = useState<FacetSelection>({})
   const [grouping, setGrouping] = useState(GROUPINGS[0]!.id)
 

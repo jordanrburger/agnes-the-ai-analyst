@@ -5,9 +5,12 @@ import argparse
 import json
 import statistics
 import sys
-from collections import defaultdict
+import time
+from collections import Counter, defaultdict
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -41,12 +44,13 @@ from scripts.dev import impacted_tests
 
 DEFAULT_WINDOW_DAYS = 28
 DEFAULT_EVENTS = ("schedule", "workflow_dispatch", "push", "merge_group", "workflow_run")
-DEFAULT_MAX_RUNS = 400
 DEFAULT_MISSES_SHOWN = 15
 DEFAULT_COVERAGE_DEFECT_RUNS = 200
 DEFAULT_COVERAGE_GREEN_SAMPLE = 60
 DEFAULT_SHARED_BREAKAGE_HOURS = 24
+RESULTS_LOOKBACK = timedelta(days=1)
 PLACEHOLDER_SHA = "0" * 40
+QUEUE_EVENT = "merge_group"
 SERIES_EVENTS = frozenset({"schedule", "workflow_dispatch", "push", "workflow_run"})
 RERUN_EVIDENCE = frozenset({RERUN_PASS, SAME_COMMIT_MIXED})
 CLASS_FLAKY = "flaky"
@@ -67,10 +71,25 @@ class Run:
     recorded_at: str
     failing: set[str]
     pr_number: str = ""
+    run_attempt: str = ""
 
 
 def attempt_number(attempt: Attempt) -> int:
     return int(attempt.run_attempt) if attempt.run_attempt.isdigit() else 0
+
+
+def within_window(by_test: dict[str, list[Result]], index: RunIndex, since: datetime) -> dict[str, list[Result]]:
+    kept: dict[str, list[Result]] = {}
+    for test_id, rows in by_test.items():
+        inside = [
+            row
+            for row in rows
+            if row.attempt in index.attempts
+            or ((moment := recorded_moment(row.recorded_at)) is not None and moment >= since)
+        ]
+        if inside:
+            kept[test_id] = inside
+    return kept
 
 
 def collect_runs(by_test: dict[str, list[Result]], index: RunIndex, events: frozenset[str]) -> list[Run]:
@@ -94,6 +113,7 @@ def collect_runs(by_test: dict[str, list[Result]], index: RunIndex, events: froz
             attempt.recorded_at,
             set(),
             attempt.pr_number,
+            attempt.run_attempt,
         )
         for attempt in latest.values()
     }
@@ -196,7 +216,81 @@ def classify_miss(
                 }
     if run.run_id in complete_runs:
         return {"class": CLASS_REAL_GAP, "evidence": "failed in a complete run with no rerun or base failure"}
-    return {"class": CLASS_UNKNOWN, "evidence": "the run's job record is incomplete"}
+    for row in by_test.get(test, []):
+        if (
+            row.run_id == run.run_id
+            and row.run_attempt == run.run_attempt
+            and row.failed
+            and index.recorded_shard(row.attempt, row.job, row.shard)
+        ):
+            return {
+                "class": CLASS_REAL_GAP,
+                "evidence": (
+                    f"failed in {row.job} shard {row.shard}, which recorded its results, "
+                    "with no rerun or base failure; the run stopped before every shard reported"
+                ),
+            }
+    return {"class": CLASS_UNKNOWN, "evidence": "the failing shard left no run record"}
+
+
+def pr_code_by_attempt(index: RunIndex, pr_numbers: set[str]) -> dict[tuple[str, str], str]:
+    attempts = [attempt for attempt in index.attempts.values() if attempt.pr_number in pr_numbers and attempt.head_sha]
+    queued = {attempt.head_sha for attempt in attempts if attempt.event == QUEUE_EVENT}
+    fetch_missing_commits(queued)
+    present = sorted(sha for sha in queued if has_commit(sha))
+    pr_heads: dict[str, str] = {}
+    if present:
+        listing = impacted_tests.run_git("rev-list", "--no-walk=unsorted", "--parents", *present, cwd=REPO)
+        for line in listing.splitlines():
+            sha, *parents = line.split()
+            if len(parents) == 2:
+                pr_heads[sha] = parents[1]
+    codes: dict[tuple[str, str], str] = {}
+    for attempt in attempts:
+        code = pr_heads.get(attempt.head_sha, "") if attempt.event == QUEUE_EVENT else attempt.head_sha
+        if code:
+            codes[attempt.key] = code
+    return codes
+
+
+def passed_on_same_code(
+    runs: list[Run],
+    counted: dict[str, set[str]],
+    index: RunIndex,
+    by_test: dict[str, list[Result]],
+    codes: dict[tuple[str, str], str],
+) -> dict[str, set[str]]:
+    failed_in: dict[tuple[str, str], set[str]] = defaultdict(set)
+    for test, rows in by_test.items():
+        for row in rows:
+            if row.failed:
+                failed_in[row.attempt].add(test)
+    by_pr: dict[str, list[Attempt]] = defaultdict(list)
+    for attempt in index.complete:
+        if attempt.event == QUEUE_EVENT and attempt.pr_number and attempt.key in codes:
+            by_pr[attempt.pr_number].append(attempt)
+    found: dict[str, set[str]] = {}
+    for run in runs:
+        key = (run.run_id, run.run_attempt)
+        tests = counted.get(run.run_id, set())
+        code = codes.get(key)
+        found[run.run_id] = set()
+        if not tests or not code:
+            continue
+        for other in by_pr[run.pr_number]:
+            if other.key == key or codes[other.key] != code:
+                continue
+            ran = set().union(
+                *(
+                    index.files_run.get((other.run_id, other.run_attempt, job, shard), set())
+                    for job, shard in other.jobs - other.empty_jobs
+                )
+            )
+            broken_files = {source_file(test) for test in failed_in[other.key]}
+            found[run.run_id] |= {
+                test for test in tests if source_file(test) in ran and source_file(test) not in broken_files
+            }
+    return found
 
 
 def fill_bases(runs: list[Run]) -> None:
@@ -230,11 +324,49 @@ def replay_one(job: tuple[str, str, list[str]]) -> dict[str, Any]:
     return {"run_id": run_id, "scope": scope, "selected": sorted(set(selected)), "share": share, "reason": reason}
 
 
+def test_file_contents() -> dict[str, bytes]:
+    listed = impacted_tests.run_git(
+        "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "tests/", "connectors/", cwd=REPO
+    )
+    contents: dict[str, bytes] = {}
+    for rel in dict.fromkeys(listed.split("\0")):
+        if not rel or not impacted_tests.is_test_path(rel):
+            continue
+        try:
+            contents[rel] = (REPO / rel).read_bytes()
+        except OSError:
+            continue
+    return contents
+
+
+def grep_in(contents: dict[str, bytes]) -> Callable[[Path, str], set[str]]:
+    def grep(_repo: Path, token: str) -> set[str]:
+        needle = token.encode()
+        return {rel for rel, body in contents.items() if needle in body}
+
+    return grep
+
+
+def grep_from_memory() -> None:
+    setattr(impacted_tests, "grep_one_token", grep_in(test_file_contents()))
+
+
+@contextmanager
+def grep_in_memory_for_replay() -> Iterator[None]:
+    original = impacted_tests.grep_one_token
+    grep_from_memory()
+    try:
+        yield
+    finally:
+        setattr(impacted_tests, "grep_one_token", original)
+
+
 def replay(jobs: list[tuple[str, str, list[str]]], workers: int) -> list[dict[str, Any]]:
-    if workers <= 1:
-        return [replay_one(job) for job in jobs]
-    with ProcessPoolExecutor(max_workers=workers) as pool:
-        return list(pool.map(replay_one, jobs, chunksize=4))
+    with grep_in_memory_for_replay():
+        if workers <= 1:
+            return [replay_one(job) for job in jobs]
+        with ProcessPoolExecutor(max_workers=workers, initializer=grep_from_memory) as pool:
+            return list(pool.map(replay_one, jobs, chunksize=4))
 
 
 COVERAGE_ERRORS = (RuntimeError, OSError, ValueError)
@@ -310,10 +442,11 @@ def fetch_missing_commits(shas: set[str]) -> int:
 
 
 def replay_coverage(jobs: list[tuple[str, str, str, str]], workers: int) -> list[dict[str, Any]]:
-    if workers <= 1:
-        return [coverage_one(job) for job in jobs]
-    with ProcessPoolExecutor(max_workers=workers) as pool:
-        return list(pool.map(coverage_one, jobs, chunksize=4))
+    with grep_in_memory_for_replay():
+        if workers <= 1:
+            return [coverage_one(job) for job in jobs]
+        with ProcessPoolExecutor(max_workers=workers, initializer=grep_from_memory) as pool:
+            return list(pool.map(coverage_one, jobs, chunksize=4))
 
 
 def percentile(values: list[float], fraction: float) -> float:
@@ -384,9 +517,10 @@ def pr_groups(replayed: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
         if not missed:
             continue
         group = groups.setdefault(
-            pr_key(row, position), {"pr": row.get("pr_number") or None, "run_ids": [], "tests": {}}
+            pr_key(row, position), {"pr": row.get("pr_number") or None, "run_ids": [], "tests": {}, "last": 0}
         )
         group["run_ids"].append(row.get("run_id", ""))
+        group["last"] = position
         for test in missed:
             found = row.get("classification", {}).get(test, UNKNOWN_CLASSIFICATION)
             known = group["tests"].get(test)
@@ -411,9 +545,10 @@ def miss_prs(replayed: list[dict[str, Any]], shown: int) -> list[dict[str, Any]]
                 "class": group_class(group),
                 "missed_count": len(tests),
                 "missed": [{"test": test, **group["tests"][test]} for test in tests[:5]],
+                "last": group["last"],
             }
         )
-    rows.sort(key=lambda row: (-CLASS_SEVERITY[row["class"]], row["key"]))
+    rows.sort(key=lambda row: (-CLASS_SEVERITY[row["class"]], -row.pop("last")))
     return rows[:shown]
 
 
@@ -432,7 +567,7 @@ def misses(replayed: list[dict[str, Any]], shown: int) -> list[dict[str, Any]]:
                     "missed_count": len(missed),
                 }
             )
-    return rows[:shown]
+    return rows[::-1][:shown]
 
 
 def spread(items: list[Any], count: int) -> list[Any]:
@@ -483,11 +618,23 @@ def coverage_complete(section: dict[str, Any]) -> bool:
         section["runs_evaluated"] > 0
         and section["defect_runs_with_errors"] == 0
         and (section["defect_runs"] == 0 or section["defect_runs_evaluated"] > 0)
+        and not section.get("defect_runs_over_cap")
     )
 
 
 def percent(value: float | None) -> str:
     return "n/a" if value is None else f"{value:.1%}"
+
+
+def window_line(window: dict[str, Any]) -> str:
+    events = ", ".join(f"{count} {event}" for event, count in window["runs_by_event"].items()) or "none"
+    line = (
+        f"Window from {window['since'] or 'n/a'}: runs recorded {window['first_run_at'] or 'n/a'} "
+        f"to {window['last_run_at'] or 'n/a'}, {window['runs_recorded']} runs ({events})"
+    )
+    if window["runs_left_out_by_cap"]:
+        line += f", {window['runs_left_out_by_cap']} oldest left out by --max-runs"
+    return line
 
 
 def pr_miss_lines(summary: dict[str, Any], prs: list[dict[str, Any]], title: str) -> list[str]:
@@ -517,12 +664,15 @@ def render_markdown(report: dict[str, Any]) -> str:
     lines = [
         f"### Selection recall, last {report['window_days']} days",
         "",
+        window_line(report["window"]) + ".",
+        "",
         (
             f"Replayed {total['runs_replayed']} full-result runs through the selector on this checkout "
             f"(skipped: {report['skipped']}). Failures of quarantined, flaky-scored and rerun-flaky tests, "
             f"failures already present in the previous run, and failures shared by at least "
             f"{report['shared_breakage_prs']} pull requests that did not change the test's file within "
-            f"{report['shared_breakage_hours']} hours are not counted "
+            f"{report['shared_breakage_hours']} hours, and failures of a test whose file ran without a failure "
+            f"in another run of the same pull request's code are not counted "
             f"({report['excluded_failures']})."
         ),
         "",
@@ -558,13 +708,19 @@ def render_markdown(report: dict[str, Any]) -> str:
             (
                 f"Evaluated: every run with a real defect plus {section['green_runs_sampled']} sampled green runs "
                 f"(cap {section['green_sample_cap']}); not evaluated: {section['runs_not_evaluated']}; "
-                f"failed to evaluate: {section['evaluation_errors']} ({section['defect_runs_with_errors']} with a real defect)."
+                f"failed to evaluate: {section['evaluation_errors']} ({section['defect_runs_with_errors']} with a real defect); "
+                f"runs with a real defect left out by the cap of {section['defect_run_cap']}: "
+                f"{section['defect_runs_over_cap']}."
             ),
             "",
             "| Selector on the same runs | Runs with real failures | Change-level recall | Test-level recall | Median size |",
             "| --- | --- | --- | --- | --- |",
         ]
-        for label, row in [("coverage", section["overall"]), ("current", section["current_selector_on_same_runs"])]:
+        for label, row in [
+            ("coverage", section["overall"]),
+            *((f"coverage, {event}", summary) for event, summary in sorted(section["by_event"].items())),
+            ("current", section["current_selector_on_same_runs"]),
+        ]:
             lines.append(
                 f"| {label} | {row['runs_with_real_failures']} | {percent(row['change_level_recall'])} "
                 f"| {percent(row['test_level_recall'])} | {percent(row['selection_share_median'])} |"
@@ -582,6 +738,12 @@ def render_markdown(report: dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def log_phase(name: str, started: float, items: int) -> float:
+    now = time.monotonic()
+    print(f"shadow_recall: {name}: {now - started:.0f} s, {items} items", file=sys.stderr, flush=True)
+    return now
+
+
 def build_report(
     runs: list[Run],
     changed: dict[str, set[str]],
@@ -590,7 +752,7 @@ def build_report(
     index: RunIndex,
     window_days: int,
     workers: int,
-    max_runs: int,
+    max_runs: int | None,
     shown: int,
     coverage_map: Path | None = None,
     evaluate_coverage: bool = False,
@@ -599,14 +761,19 @@ def build_report(
     source_label: str = "keboola",
     shared_breakage_prs: int = DEFAULT_MULTI_CULPRITS,
     shared_breakage_hours: int = DEFAULT_SHARED_BREAKAGE_HOURS,
+    since: datetime | None = None,
+    pr_codes: dict[tuple[str, str], str] | None = None,
 ) -> dict[str, Any]:
+    started = time.monotonic()
     failures = new_failures(runs)
     shared = shared_breakage(runs, failures, changed, shared_breakage_prs, timedelta(hours=shared_breakage_hours))
+    started = log_phase("new failures and shared breakage", started, len(runs))
     fill_bases(runs)
     skipped: dict[str, int] = defaultdict(int)
     jobs: list[tuple[str, str, list[str]]] = []
     kept: list[Run] = []
-    for run in runs[-max_runs:]:
+    considered = runs if max_runs is None else runs[len(runs) - min(len(runs), max_runs) :]
+    for run in considered:
         paths = sorted(changed.get(run.run_id, ()))
         if not paths and run.base_sha and run.head_sha:
             paths = git_changed(run.base_sha, run.head_sha) or []
@@ -615,8 +782,16 @@ def build_report(
             continue
         jobs.append((run.run_id, run.head_sha, paths))
         kept.append(run)
+    started = log_phase("changed files", started, len(jobs))
     outputs = replay(jobs, workers)
-    excluded_counts = {"quarantined_or_flaky": 0, "carried_over": 0, "shared_breakage": 0, "test_file_gone": 0}
+    started = log_phase("impacted replay", started, len(jobs))
+    excluded_counts = {
+        "quarantined_or_flaky": 0,
+        "carried_over": 0,
+        "shared_breakage": 0,
+        "test_file_gone": 0,
+        "passed_on_same_code": 0,
+    }
     counted_by_run: dict[str, set[str]] = {}
     failing_at: dict[str, set[str]] = defaultdict(set)
     for run in runs:
@@ -643,6 +818,12 @@ def build_report(
             else:
                 counted.add(test)
         counted_by_run[run.run_id] = counted
+    same_code = passed_on_same_code(kept, counted_by_run, index, by_test, pr_codes or {})
+    for run in kept:
+        cleared = counted_by_run[run.run_id] & same_code[run.run_id]
+        excluded_counts["passed_on_same_code"] += len(cleared)
+        counted = counted_by_run[run.run_id] - cleared
+        counted_by_run[run.run_id] = counted
         classified[run.run_id] = {
             test: classify_miss(
                 test,
@@ -657,12 +838,15 @@ def build_report(
             )
             for test in counted
         }
+    started = log_phase("miss classification", started, len(kept))
     coverage_outputs: dict[str, dict[str, Any]] = {}
     sampled_green = 0
+    defect_runs_over_cap = 0
     if evaluate_coverage:
         evaluable = [run for run in kept if run.base_sha and run.head_sha]
         defect_runs = [run for run in evaluable if counted_by_run[run.run_id]]
-        defect_runs = defect_runs[len(defect_runs) - min(len(defect_runs), coverage_max_defect_runs) :]
+        defect_runs_over_cap = max(0, len(defect_runs) - coverage_max_defect_runs)
+        defect_runs = defect_runs[defect_runs_over_cap:]
         green_runs = spread([run for run in evaluable if not counted_by_run[run.run_id]], coverage_green_sample)
         sampled_green = len(green_runs)
         chosen = {run.run_id for run in defect_runs + green_runs}
@@ -672,7 +856,9 @@ def build_report(
             if run.run_id in chosen
         ]
         fetch_missing_commits({sha for job in coverage_jobs for sha in job[1:3]})
+        started = log_phase("fetch missing commits", started, len(coverage_jobs))
         coverage_outputs = {out["run_id"]: out for out in replay_coverage(coverage_jobs, workers)}
+        started = log_phase("coverage replay", started, len(coverage_jobs))
     replayed = []
     for run, output in zip(kept, outputs, strict=True):
         counted = counted_by_run[run.run_id]
@@ -704,11 +890,13 @@ def build_report(
             "green_runs_sampled": sampled_green,
             "green_sample_cap": coverage_green_sample,
             "defect_run_cap": coverage_max_defect_runs,
+            "defect_runs_over_cap": defect_runs_over_cap,
             **side_by_side(replayed, shown),
         }
     return {
         "generated_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "window_days": window_days,
+        "window": window_of(runs, considered, since),
         "shared_breakage_prs": shared_breakage_prs,
         "shared_breakage_hours": shared_breakage_hours,
         "skipped": dict(skipped),
@@ -720,6 +908,17 @@ def build_report(
         "missed_run_ids": missed_run_ids(replayed),
         "source": source_label,
         "coverage_selector": coverage_section,
+    }
+
+
+def window_of(runs: list[Run], considered: list[Run], since: datetime | None) -> dict[str, Any]:
+    return {
+        "since": since.strftime("%Y-%m-%dT%H:%M:%SZ") if since else None,
+        "first_run_at": runs[0].recorded_at if runs else None,
+        "last_run_at": runs[-1].recorded_at if runs else None,
+        "runs_recorded": len(runs),
+        "runs_left_out_by_cap": len(runs) - len(considered),
+        "runs_by_event": dict(sorted(Counter(run.event for run in runs).items())),
     }
 
 
@@ -742,7 +941,9 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Replay the current selector over recorded full-result CI runs.")
     parser.add_argument("--days", type=int, default=DEFAULT_WINDOW_DAYS)
     parser.add_argument("--events", default=",".join(DEFAULT_EVENTS))
-    parser.add_argument("--max-runs", type=int, default=DEFAULT_MAX_RUNS)
+    parser.add_argument(
+        "--max-runs", type=int, help="replay only the newest N runs of the window; the whole window without it"
+    )
     parser.add_argument("--jobs", type=int, default=4)
     parser.add_argument("--misses", type=int, default=DEFAULT_MISSES_SHOWN)
     parser.add_argument("--quarantine", type=Path, default=REPO / "tests" / "quarantine.json")
@@ -788,9 +989,12 @@ def main(argv: list[str] | None = None) -> int:
     if source is None:
         return 0
     since = window_start(args.days)
-    by_test = load_results(source, since)
+    started = time.monotonic()
+    by_test = load_results(source, since - RESULTS_LOOKBACK)
     changed = load_changed(source, since)
     index = load_runs(source, since)
+    by_test = within_window(by_test, index, since)
+    started = log_phase("load test data", started, len(by_test))
     if args.flaky_report and args.flaky_report.is_file():
         flaky_ids = set(json.loads(args.flaky_report.read_text(encoding="utf-8"))["flaky_test_ids"])
     else:
@@ -798,6 +1002,9 @@ def main(argv: list[str] | None = None) -> int:
         flaky_ids = {item.test_id for item in candidates(scored, DEFAULT_MIN_EVENTS, DEFAULT_MIN_SCORE)}
     flaky_ids |= rerun_flaky(by_test, changed, index, DEFAULT_MIN_EVENTS)
     runs = collect_runs(by_test, index, frozenset(args.events.split(",")))
+    started = log_phase("flaky scoring and run collection", started, len(runs))
+    pr_codes = pr_code_by_attempt(index, {run.pr_number for run in runs if run.failing and run.pr_number})
+    log_phase("pull request code of each attempt", started, len(pr_codes))
     report = build_report(
         runs,
         changed,
@@ -815,12 +1022,15 @@ def main(argv: list[str] | None = None) -> int:
         "csv export" if args.from_dir else "keboola",
         args.shared_breakage_prs,
         args.shared_breakage_hours,
+        since,
+        pr_codes,
     )
     args.json.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     args.markdown.write_text(render_markdown(report), encoding="utf-8")
     overall = report["overall"]
     print(
-        f"{overall['runs_replayed']} runs replayed, change-level recall {percent(overall['change_level_recall'])}, "
+        f"{window_line(report['window'])}; {overall['runs_replayed']} runs replayed, "
+        f"change-level recall {percent(overall['change_level_recall'])}, "
         f"test-level recall {percent(overall['test_level_recall'])}, report in {args.json}"
     )
     return 0

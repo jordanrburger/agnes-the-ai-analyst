@@ -33,6 +33,8 @@ def issues(raw: dict[str, Any]) -> list[tuple[str, str]]:
 def _admin_or_schedule(trigger: Any) -> bool:
     if trigger is None or trigger == "manual":
         return True
+    if isinstance(trigger, dict) and set(trigger) == {"schedule", "timezone"}:
+        return True
     if not isinstance(trigger, dict) or len(trigger) != 1:
         return False
     kind, value = next(iter(trigger.items()))

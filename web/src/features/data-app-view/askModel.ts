@@ -1,4 +1,5 @@
 import type { AskContext } from '../../patterns/askContext'
+import type { DecisionCard } from '../chat/model'
 import { ROOT_TAB } from './model'
 
 export interface AskTab {
@@ -18,7 +19,8 @@ export interface AskAvailabilityInput {
   canManage?: boolean
 }
 
-export const askPlaceholder = (brand: string): string => `Ask ${brand} about this app…`
+export const askPlaceholder = (brand: string, about?: string | null): string =>
+  `Ask ${brand} about ${about || 'this app'}…`
 
 export function appAskContext(slug: string, appName: string, tab: AskTab | null): AskContext {
   const named = tab && tab.id !== ROOT_TAB ? tab : null
@@ -31,6 +33,10 @@ export function appAskContext(slug: string, appName: string, tab: AskTab | null)
 
 export function askTabId(tab: AskTab | null): string | null {
   return tab && tab.id !== ROOT_TAB ? tab.id : null
+}
+
+export function askedTab(tab: AskTab | null, pageKnown: boolean): AskTab | null {
+  return pageKnown ? tab : null
 }
 
 export function askAvailability({
@@ -80,13 +86,39 @@ export function askAvailability({
   }
 }
 
-const FOLLOW_UPS: readonly string[] = [
-  'What is driving that?',
-  'Break that down by entity',
-  'What should I do about it?',
-  'How does that compare to last period?',
-]
+export type Waiting = 'question' | 'approval' | null
 
-export function followUpSuggestion(answered: number): string {
-  return FOLLOW_UPS[Math.max(0, answered - 1) % FOLLOW_UPS.length] ?? FOLLOW_UPS[0]!
+export function waitingOn(cards: readonly DecisionCard[]): Waiting {
+  const open = cards.filter((card) => card.decision === null)
+  if (open.some((card) => card.kind === 'question')) return 'question'
+  return open.length > 0 ? 'approval' : null
+}
+
+export function typedAnswer(
+  cards: readonly DecisionCard[],
+  text: string,
+): { requestId: string; answers: Record<string, string> } | null {
+  const card = cards.find((one) => one.kind === 'question' && one.decision === null)
+  if (!card || card.kind !== 'question' || card.questions.length !== 1 || !text.trim()) return null
+  return { requestId: card.requestId, answers: { [card.questions[0]!.question]: text.trim() } }
+}
+
+export function canTypeAnswer(cards: readonly DecisionCard[]): boolean {
+  return typedAnswer(cards, '-') !== null
+}
+
+export const WAITING_PLACEHOLDER: Record<Exclude<Waiting, null>, string> = {
+  question: 'Answer the question above, or type your own answer…',
+  approval: 'Waiting for your OK above…',
+}
+
+export const QUESTIONS_PLACEHOLDER = 'Answer the questions above…'
+
+export function starterQuestions(appName: string, tabs: readonly AskTab[]): string[] {
+  const pages = tabs.filter((tab) => tab.id !== ROOT_TAB).slice(0, 2)
+  return [
+    `What needs my attention in ${appName} today?`,
+    ...pages.map((tab) => `What changed on ${tab.label} this week?`),
+    'Summarise what this page shows',
+  ].slice(0, 3)
 }

@@ -2,6 +2,7 @@ import { Select, Switch, TextInput, Textarea } from '@keboola/design'
 import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../../api/client'
+import { KEYS as DETAIL_KEYS } from '../../artifact-detail/api'
 import { SettingRow } from '../../../patterns/SettingRow'
 import { toast } from '../../../patterns/toast'
 
@@ -25,7 +26,10 @@ export function useArtifactSave(api: ApiClient, id: string) {
     if (error || !response.ok) throw new Error(errorText(error, 'The setting couldn’t be saved.'))
     if (onSaved) onSaved()
     else toast.success('Saved')
-    await queryClient.invalidateQueries({ queryKey: ['artifact-viewer', id] })
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['artifact-viewer', id] }),
+      queryClient.invalidateQueries({ queryKey: DETAIL_KEYS.contentsPages(id) }),
+    ])
   }
 }
 

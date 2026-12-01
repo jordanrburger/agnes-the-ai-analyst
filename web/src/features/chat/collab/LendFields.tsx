@@ -1,4 +1,4 @@
-import { Checkbox, Label, Textarea } from '@keboola/design'
+import { Checkbox, FormGroup, Label, Textarea } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
 import { Note, StateView } from '../../../patterns'
 import { collabKeys, type CollabClient, type HarnessScope } from './collabApi'
@@ -105,14 +105,16 @@ export const GuardRailsField = ({
   id,
   value,
   disabled,
+  error,
   onChange,
 }: {
   id: string
   value: string
   disabled: boolean
+  error?: string
   onChange: (value: string) => void
 }) => (
-  <div className="tw:flex tw:flex-col tw:gap-1">
+  <FormGroup state={error ? 'error' : 'default'}>
     <Label htmlFor={id}>Your guard rails</Label>
     <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
       In your own words, what the session may use your things for, and what never. Every use is
@@ -125,7 +127,8 @@ export const GuardRailsField = ({
       onValueChange={onChange}
       disabled={disabled}
     />
-  </div>
+    {error && <FormGroup.Error role="alert">{error}</FormGroup.Error>}
+  </FormGroup>
 )
 
 export const ConsentTick = ({

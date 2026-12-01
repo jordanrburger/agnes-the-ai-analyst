@@ -63,7 +63,7 @@ All paths exist at commit `9010741966`:
 |---|---|---|---|
 | Instance URL and a browser sign-in | — | ask your admin | — |
 | Agent profiles (`agent_profiles`) | Available (on) | an operator kill switch, not editable in `/admin/server-config` | every `/api/v1/agents*` call: `403 {"kind": "agent_profiles_disabled"}` |
-| Cloud chat (`chat.enabled`) | Admin turns on | admin, `/admin/server-config`; takes effect after a restart. The chat provider (`kai-agent` by default, or `docker`) and an AI provider key are set up by your operator | `503 chat_disabled` |
+| Cloud chat (`chat.enabled`) | Admin turns on | admin, `/admin/server-config`; takes effect after a restart. The chat provider (`docker`) and an AI provider key are set up by your operator | `503 chat_disabled` |
 | A Cloud chat grant | none by default (admins pass) | admin grants resource `chat` / `chat` to one of your groups at `/admin/access` | `403 chat_access_denied` |
 | Postgres app state | default for new Docker installs | operator | the answer still comes back, but no run is recorded (`run_id` absent, `/runs` unavailable) |
 | A full-surface personal access token | — | `/settings/api` → **Personal access tokens**; the token is shown once | `401` |
@@ -137,7 +137,7 @@ caption: Everything enters through one image over HTTPS: analysts with a PAT, br
 ```diagram
 title: What runs beside Agnes
 kind: context
-nodes: Agnes (Caddy, api, gateway, worker, scheduler); Chat runtime (kai-agent turn engine (E2B-backed sandbox) or Docker); Postgres (app state); Redis (coordination); Extracts + analytics DuckDB/DuckLake; Object store (S3-compatible)
+nodes: Agnes (Caddy, api, gateway, worker, scheduler); Chat runtime (Docker sandboxes); Postgres (app state); Redis (coordination); Extracts + analytics DuckDB/DuckLake; Object store (S3-compatible)
 edges: Agnes (Caddy, api, gateway, worker, scheduler) -> Chat runtime: spawn per session; Chat runtime -> Agnes (Caddy, api, gateway, worker, scheduler): broker, tickets only; Agnes (Caddy, api, gateway, worker, scheduler) -> Postgres: app state (SQL); Agnes (Caddy, api, gateway, worker, scheduler) -> Redis: leases, pub/sub, tickets; Agnes (Caddy, api, gateway, worker, scheduler) -> Extracts + analytics: rebuild views; Agnes (Caddy, api, gateway, worker, scheduler) -> Object store: parquet mirror, artifact blobs
 caption: The sandbox reaches the outside world only through the broker.
 ```
@@ -272,7 +272,7 @@ Producers call `app/notifications.py::publish_notification(user, payload)`. It p
 
 ## 6. Agent runtime
 
-**Status.** Agent profiles: **Available** (`agent_profiles` defaults on; an operator kill switch, not editable in `/admin/server-config`). Cloud chat itself: **Admin turns on** (`chat.enabled` defaults off; the default provider is `kai-agent`); running an agent needs it. Inbound triggers: **Admin turns on** (`agents.inbound_triggers.enabled`; set up by your operator, not editable in `/admin/server-config`).
+**Status.** Agent profiles: **Available** (`agent_profiles` defaults on; an operator kill switch, not editable in `/admin/server-config`). Cloud chat itself: **Admin turns on** (`chat.enabled` defaults off; the provider is `docker`); running an agent needs it. Inbound triggers: **Admin turns on** (`agents.inbound_triggers.enabled`; set up by your operator, not editable in `/admin/server-config`).
 
 ### Agent profiles
 
@@ -312,7 +312,7 @@ caption: The browser never talks to the sandbox; the sandbox never holds a crede
 6. Frames get monotonic sequence numbers and go into `chat-out:{id}`; a reconnect with `last_seq` receives the gap or a full refresh.
 7. After `done`: assistant message persisted, usage drained into session cost, artifacts harvested (clients fetch them; there is no artifact event in the stream).
 
-Providers (`chat.provider`): `kai-agent` (default; an external turn engine, `app/chat/kai_engine_provider.py`) or `docker` (`app/chat/docker_provider.py` with the in-sandbox `app/chat/runner.py`).
+Provider (`chat.provider`): `docker` (`app/chat/docker_provider.py` with the in-sandbox `app/chat/runner.py`), the only one; `kai-agent` was removed and is refused at boot.
 
 ### Broker and credential flow
 
@@ -350,7 +350,6 @@ There is **no message bus** between agents. Agents coordinate through these expl
 
 | Mechanism | Entry | Who it runs as |
 |---|---|---|
-| **Delegation** (mid-turn, depth 1) | in-sandbox tool `delegate_to_agent` → `POST /api/v1/agents/{slug}/delegate` `{"message": "..."}` → `ChatManager.handle_delegation` | the **original caller**, never either agent's owner |
 | **Agent API** | `POST /api/v1/agents/{slug}/responses`, AG-UI sessions | the API caller (user PAT) or the agent itself (agent PAT, own agent only) |
 | **Triggers** | `POST /api/v1/triggers/{trigger_id}/fire` (signed; verifiers `agnes`, `github`, `linear`) | the agent's owner |
 | **Schedules** | `/api/v1/agents/{slug}/schedules`, swept by the scheduler via `POST /api/v1/agents/run-due` | the agent's owner |
@@ -359,48 +358,6 @@ There is **no message bus** between agents. Agents coordinate through these expl
 | **Notifications** | `publish_notification` → `notify:{user}` | — (to people, not agents) |
 
 Shared state (artifacts and their comments and decisions, corporate memory, data-app tables) is the asynchronous medium between them.
-
-```diagram
-title: Agent delegation
-kind: sequence
-nodes: Caller (user); Agent A session; Sandbox A; Delegation endpoint; ChatManager; Agent B child session
-edges: Caller (user) -> Agent A session: message; Sandbox A -> Delegation endpoint: delegate_to_agent(slug=B, message); Delegation endpoint -> ChatManager: handle_delegation(caller identity); ChatManager -> Agent B child session: create_session(user=caller, agent=B, depth=1); Agent B child session -> ChatManager: answer; ChatManager -> Sandbox A: {status: ok|denied|degraded, answer}; Agent A session -> Caller (user): final answer
-caption: B runs with B's scope intersected with the caller's grants; row-level policies bind to the caller; a child cannot delegate again.
-```
-
-Delegation guards: one delegation per turn, a child session cannot delegate (`delegation_depth`), the target must be an agent the caller may run (owned or granted through `ResourceType.AGENT`), budget and concurrency caps apply, and the call returns a status instead of raising. It is a sandbox-internal RPC by design: there is no CLI or MCP "delegate" command.
-
-An agent PAT may call only its own agent: using it against another agent's `/responses` returns `403 agent_pat_wrong_agent`. Agent PATs are limited to `/api/v1/agents/`, `/api/v1/sessions/`, `/api/v1/jobs/` and a few wallet routes (`app/auth/pat_resolver.py`).
-
-### When an unattended run needs a person
-
-A run started by the agent API (one-shot or AG-UI session), a schedule, a trigger or a watch has `Surface.API`: no client that can show an approve/deny card is ever attached. `ChatManager._resolve_if_unattended` (`app/chat/manager.py`) answers such requests at once instead of waiting:
-
-- **Approval request (`approval_request`).** If the agent's owner pre-approved the tool, the card is answered `allow`. Pre-approvals: `GET|PUT /api/v1/agents/{agent_id}/tool-approvals` (setting them needs an interactive session and the owner), CLI `agnes agent approvals list|set`, keys `tool:<id>`, `source:<id>`, `agnes:<tool>` (`app/chat/tool_approvals.py`). A pre-approval skips only the card; grants, mutating checks and the connection scope still apply. Plan approvals and artifact conversations are never auto-approved. Otherwise the request is denied with the decision `unattended`, the agent is told the action needs a person and that it should ask the caller to do it or to use a chat session, and an audit row `chat.approval_decision` is written. The turn goes on.
-- **Question (`question_request`).** Answered `unattended` at once, with no answer; the agent continues without one. No run parks waiting for a reply today (`needs_input` is not written).
-- **Outcome.** A run that would close `succeeded` after one or more auto-denials closes `needs_attention` instead, with `attention_reason` naming the count and the first denied tool. A run that already failed keeps `failed`.
-
-**Where it surfaces.** On the run record for every trigger kind. Only for **schedule** runs that nobody started by hand (not Run now) and whose schedule still exists, a `failed` or `needs_attention` run also reaches the owner: the rail attention badge, the **Needs you** filter and panel on `/agents/schedules`, `GET /api/v1/agent-runs/attention` (`agnes agent runs --attention`), and one desktop notification for the first asking run of that schedule (`app/services/agent_attention_notify.py`). Dismiss (`POST /api/v1/agent-runs/attention/acknowledge` or `…/runs/{run_id}/acknowledge`) or a later successful run of the schedule clears it. Trigger, watch and API runs are not in the badge and send no notification: read their run history, or subscribe an outbound webhook to `job.completed` / `job.failed`.
-
-**Attended surfaces are different.** In web chat or Slack the request stays pending for up to `chat.approval_timeout_seconds` (default 300 s), so a browser that attaches in time (for example through Slack's "Continue on web") can answer it. On timeout the agent is told the person stepped away and ends its turn.
-
-## 7. Integration surfaces
-
-| Surface | Entry file(s) | Auth | Minimal call |
-|---|---|---|---|
-| REST | routers in `app/api/`, registered in `app/main.py`; reference at `/docs`, `docs/api-reference.md` | PAT (`Authorization: Bearer`) or session cookie + CSRF | `curl -H "Authorization: Bearer $PAT" https://<your-agnes>/api/v2/catalog` |
-| Query | `app/api/query.py` | PAT | `curl -X POST -H "Authorization: Bearer $PAT" -H 'Content-Type: application/json' -d '{"sql":"SELECT 1","limit":10}' https://<your-agnes>/api/query` |
-| MCP (Streamable HTTP) | `app/api/mcp_streamable.py`, tools in `app/api/mcp/foundation_tools.py` | OAuth 2.1 + PKCE, or a PAT as bearer | connector URL `https://<your-agnes>/api/mcp/http`; tools `catalog`, `schema`, `describe`, `query`, `whoami` |
-| MCP (SSE) | `app/api/mcp_http.py` | PAT | `https://<your-agnes>/api/mcp/sse` with `Authorization: Bearer $PAT` |
-| CLI | `cli/main.py`, `cli/commands/` | PAT (`AGNES_SERVER`, `AGNES_TOKEN`) | `agnes catalog`, `agnes query "SELECT …"`, `agnes pull` |
-| Agent API | `app/api/agent_runtime.py` | user PAT or agent PAT | `curl -X POST -H "Authorization: Bearer $PAT" -H 'Content-Type: application/json' -d '{"input":"Summarize Q3","timeout_s":120}' https://<your-agnes>/api/v1/agents/<slug>/responses` |
-| AG-UI SSE | `app/api/agent_sessions.py`, `app/api/agent_sse.py` | user PAT or agent PAT | see below |
-| Webhooks in | `app/api/agent_triggers.py`, `app/api/jira_webhooks.py`, `app/api/slack.py` | signature per sender | `POST /api/v1/triggers/{trigger_id}/fire` |
-| Webhooks out | `app/api/agent_webhooks.py`, `app/api/artifacts.py`, `app/chat/webhook_delivery.py` | HMAC header to the receiver | `POST /api/v1/agents/{slug}/webhooks`, `POST /api/artifacts/{id}/webhooks` |
-| Connectors | `connectors/<name>/extractor.py` | upstream credential | produce `extract.duckdb` + `_meta` |
-| Marketplace | `app/marketplace_server/` | PAT | `GET /marketplace.zip`, `/marketplace.git/*` |
-| Artifacts | `app/api/artifacts.py`, `app/api/artifacts_reader.py`, `app/web/static/artifacts/agnes-artifact.js` | PAT / reader link | `agnes artifact create --html page.html --title "…"` |
-| Data apps | `app/api/data_apps*.py`, `services/apps_runner/` | PAT; viewer identity headers | `agnes app create`, `PUT /api/data-apps/{slug}/tables/{table}` |
 
 **Tokens.** Create a PAT at `/settings/api` → **Personal access tokens**, or with `POST /auth/tokens` (`app/api/tokens.py`; interactive session only; the token is returned once). `agnes auth token create --name ci --ttl 90d --raw` (max 365 days) calls the same route, so it works only where the CLI holds an interactive session; a PAT gets `403 interactive_session_required`. A PAT has a surface: `all` (the default for tokens you create) or `stack` (what `agnes auth login` stores). Session-only routes include token creation and the agent operations marked so in section 6; check the route's dependency before assuming a PAT works.
 

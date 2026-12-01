@@ -117,9 +117,22 @@ class TestDeclaration:
     def test_duplicate_names_and_bad_tab_path(self):
         two = {"views": [{"name": "a", "sql": "SELECT 1"}, {"name": "a", "sql": "SELECT 2"}]}
         assert _code(json.dumps(two)) == "view_name_duplicate"
-        for path in ("//evil.example", "/%2e%2e/admin", "/a/%2E%2e%2fb", "/a/../b", "/a?x=1", "/a#top"):
+        for path in (
+            "//evil.example",
+            "/%2e%2e/admin",
+            "/a/%2E%2e%2fb",
+            "/a/../b",
+            "/a#top",
+            "/a?x=1#top",
+            "/a?x=%23",
+            "/a?x=1?y",
+            "/a?x=a b",
+            "?x=1",
+        ):
             tab = {"views": [], "tabs": [{"id": "t", "label": "T", "path": path}]}
             assert _code(json.dumps(tab)) == "tab_invalid", path
+        lens = {"views": [], "tabs": [{"id": "t", "label": "T", "path": "/app/financials?lens=income"}]}
+        assert views.parse_views_file(json.dumps(lens)).tabs[0].path == "/app/financials?lens=income"
 
 
 def _actions_file(**override) -> str:
@@ -151,6 +164,11 @@ class TestActionDeclaration:
         assert declaration.identity_headers == (("x-user-code", "{email}"), ("x-user-role", "AGENT"))
         assert "path" not in action.public()
 
+    def test_an_app_can_declare_more_than_twenty_actions(self):
+        actions = [{"name": f"act-{i}", "description": "Do it.", "method": "POST", "path": f"/api/a{i}"} for i in range(60)]
+        declaration = parse_views_file(_actions_file(actions=actions))
+        assert len(declaration.actions) == 60
+
     @pytest.mark.parametrize(
         ("override", "code"),
         [
@@ -159,7 +177,11 @@ class TestActionDeclaration:
             ({"identity_headers": {"authorization": "x"}}, "identity_header_name_invalid"),
             ({"identity_headers": {"x-user": "{password}"}}, "identity_header_value_invalid"),
             ({"identity_headers": {"x-user": "r\u00f4le {email}"}}, "identity_header_value_invalid"),
-            ({"actions": [{"name": "a", "description": "d", "method": "GET", "path": "/x"}]}, "action_method_invalid"),
+            (
+                {"actions": [{"name": "a", "description": "d", "method": "GET", "path": "/x"}]},
+                "action_get_requires_read_only",
+            ),
+            ({"actions": [{"name": "a", "description": "d", "method": "HEAD", "path": "/x"}]}, "action_method_invalid"),
             ({"actions": [{"name": "a", "description": "d", "path": "/a/../b"}]}, "action_path_invalid"),
             ({"actions": [{"name": "a", "description": "d", "path": "//evil.example"}]}, "action_path_invalid"),
             ({"actions": [{"name": "a", "description": "d", "path": "/a/{x}"}]}, "action_path_undeclared_parameter"),
@@ -789,7 +811,10 @@ class TestAgentAccessRoutes:
         assert refused.status_code == 422
         from src import repositories
 
-        agents = {"finance": {"id": "ag-finance", "slug": "finance"}, "ag-finance": {"id": "ag-finance", "slug": "finance"}}
+        agents = {
+            "finance": {"id": "ag-finance", "slug": "finance"},
+            "ag-finance": {"id": "ag-finance", "slug": "finance"},
+        }
         monkeypatch.setattr(
             repositories,
             "agents_repo",
@@ -859,6 +884,93 @@ class TestAgentAccessRoutes:
         assert claims["via"] == "agent_action"
         assert json.loads(seen["body"]) == {"amount": 12.5}
 
+    def test_a_read_only_get_action_answers_rows_as_a_table(self, api, monkeypatch):
+        _switch(monkeypatch, True)
+        from src.repositories import data_apps_repo
+
+        app = data_apps_repo().get_by_slug("demo")
+        data_apps_repo().update(app["id"], service_token_id="tok")
+        data_apps_repo().set_state(app["id"], "running")
+        api.manifest[0] = _actions_file(
+            actions=[
+                {
+                    "name": "kpis",
+                    "description": "Live KPIs",
+                    "method": "GET",
+                    "path": "/api/kpis",
+                    "read_only": True,
+                    "parameters": [{"name": "entity", "type": "string"}],
+                }
+            ]
+        )
+        seen: dict = {}
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen.update(method=request.method, url=str(request.url))
+            return httpx.Response(200, json={"rows": [{"entity": "A", "kpi": 1}, {"entity": "B", "kpi": 2}]})
+
+        monkeypatch.setattr(
+            views_service, "_action_client", lambda: httpx.Client(transport=httpx.MockTransport(handler))
+        )
+        h = _auth("u1", "owner@test.com")
+        _open(api, h)
+        r = api.post(
+            "/api/data-apps/demo/actions/kpis/call",
+            json={"parameters": {"entity": "A"}, "require_read_only": True},
+            headers=h,
+        )
+        assert r.status_code == 200, r.text
+        out = r.json()
+        assert seen["method"] == "GET" and seen["url"].endswith("/api/kpis?entity=A")
+        assert out["table"] == {
+            "columns": ["entity", "kpi"],
+            "rows": [["A", 1], ["B", 2]],
+            "row_count": 2,
+            "truncated": False,
+        }
+
+    def test_a_paged_read_goes_to_the_app_every_time_and_nothing_is_stored(self, api, monkeypatch, tmp_path):
+        _switch(monkeypatch, True)
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        from src.repositories import data_apps_repo
+
+        app = data_apps_repo().get_by_slug("demo")
+        data_apps_repo().update(app["id"], service_token_id="tok")
+        data_apps_repo().set_state(app["id"], "running")
+        api.manifest[0] = _actions_file(
+            actions=[
+                {
+                    "name": "entities",
+                    "description": "Entities, paged",
+                    "method": "GET",
+                    "path": "/api/entities",
+                    "read_only": True,
+                    "parameters": [{"name": "offset", "type": "number"}, {"name": "limit", "type": "number"}],
+                }
+            ]
+        )
+        calls: list[dict] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            q = dict(request.url.params)
+            calls.append(q)
+            offset, limit = int(q["offset"]), int(q["limit"])
+            rows = [{"n": i, "g": "a" if i % 2 else "b"} for i in range(offset, min(offset + limit, 10))]
+            return httpx.Response(200, json={"rows": rows})
+
+        monkeypatch.setattr(
+            views_service, "_action_client", lambda: httpx.Client(transport=httpx.MockTransport(handler))
+        )
+        h = _auth("u1", "owner@test.com")
+        _open(api, h)
+        call = {"parameters": {"offset": 4, "limit": 4}, "require_read_only": True}
+        first = api.post("/api/data-apps/demo/actions/entities/call", json=call, headers=h).json()
+        assert first["table"]["row_count"] == 4 and first["table"]["columns"] == ["n", "g"]
+        assert "snapshot" not in first
+        api.post("/api/data-apps/demo/actions/entities/call", json=call, headers=h)
+        assert len(calls) == 2
+        assert not (tmp_path / "app_snapshots").exists()
+
     def test_a_name_with_an_accent_is_percent_encoded_in_the_headers(self, api, monkeypatch):
         _switch(monkeypatch, True)
         from src.repositories import data_apps_repo, users_repo
@@ -909,6 +1021,7 @@ class TestAgentAccessRoutes:
             headers=h,
         )
         assert r.status_code == 409 and r.json()["detail"]["error"] == "app_waking"
+        assert r.json()["detail"]["retry_after_seconds"] == 30 and "asleep" in r.json()["detail"]["message"]
         assert r.headers["retry-after"] == "30"
         assert woken == ["demo"]
         from src.repositories import audit_repo
@@ -919,6 +1032,51 @@ class TestAgentAccessRoutes:
         params = json.loads(params) if isinstance(params, str) else params
         assert params["refusal"] == "app_waking" and params["action"] == "post-entry"
         assert rows[0]["result"] == "denied" and "parameters" not in params
+
+    def test_an_app_that_is_still_starting_answers_app_starting_with_the_retry_hint(self, api, monkeypatch):
+        _switch(monkeypatch, True)
+        from src.repositories import data_apps_repo
+
+        app = data_apps_repo().get_by_slug("demo")
+        data_apps_repo().set_state(app["id"], "deploying")
+        api.manifest[0] = _actions_file()
+        woken: list[str] = []
+
+        async def wake(row):
+            woken.append(row["slug"])
+
+        monkeypatch.setattr("app.api.data_apps_proxy._trigger_wake", wake)
+        monkeypatch.setattr("app.api.data_apps.settle_readiness", lambda row: ("deploying", False))
+        h = _auth("u1", "owner@test.com")
+        _open(api, h)
+        r = api.post(
+            "/api/data-apps/demo/actions/post-entry/call",
+            json={"parameters": {"account": "A", "amount": 1}},
+            headers=h,
+        )
+        detail = r.json()["detail"]
+        assert r.status_code == 409 and detail["error"] == "app_starting"
+        assert detail["retry_after_seconds"] == 30 and "30 seconds" in detail["message"]
+        assert r.headers["retry-after"] == "30"
+        assert woken == []
+
+    def test_a_stopped_app_says_the_owner_has_to_start_it_and_not_to_retry(self, api, monkeypatch):
+        _switch(monkeypatch, True)
+        from src.repositories import data_apps_repo
+
+        app = data_apps_repo().get_by_slug("demo")
+        data_apps_repo().set_state(app["id"], "stopped")
+        api.manifest[0] = _actions_file()
+        h = _auth("u1", "owner@test.com")
+        _open(api, h)
+        r = api.post(
+            "/api/data-apps/demo/actions/post-entry/call",
+            json={"parameters": {"account": "A", "amount": 1}},
+            headers=h,
+        )
+        detail = r.json()["detail"]
+        assert r.status_code == 409 and detail["error"] == "app_not_running"
+        assert "do not retry" in detail["message"]
 
     def test_an_app_being_stopped_or_deployed_is_not_flipped_to_running(self, api, monkeypatch):
         _switch(monkeypatch, True)
@@ -937,7 +1095,7 @@ class TestAgentAccessRoutes:
             json={"parameters": {"account": "A", "amount": 1}},
             headers=h,
         )
-        assert r.status_code == 409 and r.json()["detail"]["error"] == "app_waking"
+        assert r.status_code == 409 and r.json()["detail"]["error"] == "app_starting"
         assert settled == []
 
     def test_a_woken_app_that_is_ready_answers_the_same_call(self, api, monkeypatch):

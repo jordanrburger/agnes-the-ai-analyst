@@ -197,6 +197,8 @@ ADMIN_CHECKS_WITHOUT_PRIVATE_CONTENT: dict[str, str] = {
     "app/api/data_apps.py:_require_admin_for_sleep_setting": "idle timeout and sleep mode of an app the caller already edits, no content returned",
     "app/api/data_apps.py:_collaborator_subject": "data identity of an app the caller already edits",
     "app/api/data_apps.py:list_data_apps": "rows are filtered by can_view_data_app",
+    "app/api/data_apps.py:opens_in_admin": "only says whether an app the caller may open has its page under Admin; "
+    "grants nothing and returns no content",
     "app/api/data_apps.py:create_data_app": "quota for the caller's own app",
     "app/api/data_apps.py:_refuse_taken_slug": "answers only that a slug is taken, no content returned",
     "app/api/data_apps.py:_trash_visible_to": "decides who sees a trashed app's row; admin_reach is the elevation-aware check",

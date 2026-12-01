@@ -5,6 +5,7 @@ import { sentenceWord, type StatusTone } from '../../patterns/statusWords'
 
 export type ScheduleProposal = components['schemas']['ScheduleProposalOut']
 export type ConfirmedProposal = components['schemas']['ConfirmScheduleProposalOut']
+export type UndoneProposal = components['schemas']['UndoScheduleProposalOut']
 
 export function scheduleProposalsApi(api: ApiClient) {
   const path = (id: string) => ({ params: { path: { proposal_id: id } } })
@@ -15,6 +16,8 @@ export function scheduleProposalsApi(api: ApiClient) {
       unwrap(api.POST('/api/v1/schedule-proposals/{proposal_id}/confirm', path(id))),
     decline: (id: string): Promise<ScheduleProposal> =>
       unwrap(api.POST('/api/v1/schedule-proposals/{proposal_id}/decline', path(id))),
+    undo: (id: string): Promise<UndoneProposal> =>
+      unwrap(api.POST('/api/v1/schedule-proposals/{proposal_id}/undo', path(id))),
   }
 }
 
@@ -35,6 +38,7 @@ export const ACTIONS: Record<
   {
     noun: string
     heading: string
+    done: string
     button: string
     applied: string
     toast: string
@@ -44,6 +48,7 @@ export const ACTIONS: Record<
   create: {
     noun: 'New schedule',
     heading: 'proposes a new schedule',
+    done: 'created a schedule',
     button: 'Create schedule',
     applied: 'Created',
     toast: 'Schedule created.',
@@ -52,6 +57,7 @@ export const ACTIONS: Record<
   update: {
     noun: 'Change schedule',
     heading: 'proposes a change to a schedule',
+    done: 'changed a schedule',
     button: 'Apply change',
     applied: 'Changed',
     toast: 'Schedule changed.',
@@ -60,6 +66,7 @@ export const ACTIONS: Record<
   pause: {
     noun: 'Pause schedule',
     heading: 'proposes to pause a schedule',
+    done: 'paused a schedule',
     button: 'Pause',
     applied: 'Paused',
     toast: 'Schedule paused.',
@@ -68,6 +75,7 @@ export const ACTIONS: Record<
   resume: {
     noun: 'Resume schedule',
     heading: 'proposes to resume a schedule',
+    done: 'resumed a schedule',
     button: 'Resume',
     applied: 'Resumed',
     toast: 'Schedule resumed.',
@@ -76,6 +84,7 @@ export const ACTIONS: Record<
   delete: {
     noun: 'Delete schedule',
     heading: 'proposes to delete a schedule',
+    done: 'deleted a schedule',
     button: 'Delete schedule',
     applied: 'Deleted',
     toast: 'Schedule deleted.',
@@ -88,6 +97,16 @@ export const actionOf = (proposal: Pick<ScheduleProposal, 'action'>): ProposalAc
 
 export const isActionable = (proposal: Pick<ScheduleProposal, 'status' | 'stale'>): boolean =>
   proposal.status === 'pending' && !proposal.stale
+
+export const isUndoable = (proposal: Pick<ScheduleProposal, 'status' | 'undoable'>): boolean =>
+  proposal.status === 'applied' && proposal.undoable === true
+
+export const proposalHeading = (
+  proposal: Pick<ScheduleProposal, 'action' | 'agent_name' | 'applied_in_turn'>,
+): string => {
+  const action = ACTIONS[actionOf(proposal)]
+  return `${proposal.agent_name ?? 'Your agent'} ${proposal.applied_in_turn ? action.done : action.heading}`
+}
 
 export function agentSchedulesPath(proposal: Pick<ScheduleProposal, 'agent_id' | 'schedule_id'>) {
   const query = new URLSearchParams({ view: 'scheduled', open: proposal.agent_id })
@@ -103,6 +122,7 @@ const STATUS: Record<string, { label: string; tone: StatusTone }> = {
   declined: { label: 'Declined', tone: 'stopped' },
   expired: { label: 'Expired', tone: 'stopped' },
   superseded: { label: 'Superseded', tone: 'stopped' },
+  undone: { label: 'Undone', tone: 'stopped' },
 }
 
 export function proposalStatusBadge(

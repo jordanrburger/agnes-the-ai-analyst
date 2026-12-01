@@ -101,9 +101,11 @@ answers worse, and the crawl takes longer.
 - **Slow files.** One file may take 5 minutes plus 20 seconds per MB to
   convert, up to 30 minutes, and then counts as failed. Change the base in
   **Per-file conversion time** (`extraction.crawler.item_timeout_s`).
-- **Scans.** A scanned PDF has no text unless scan OCR is on
-  (`extraction.scan_ocr.enabled`, off by default because it sends each page
-  to the AI model).
+- **Scans.** A scanned PDF is read by scan OCR
+  (`extraction.scan_ocr.enabled`, on by default when a model credential is
+  configured; it sends each page of a
+  PDF without a text layer to the AI model, so set it to `false` to keep
+  pages on the instance).
 
 ## Which read model to choose
 

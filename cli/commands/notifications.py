@@ -191,17 +191,20 @@ def notifications_delete(
 @notifications_app.command("count")
 def notifications_count(
     json: bool = typer.Option(
-        False, "--json", help="Emit {count, needs_you, needs_you_new, needs_you_badge, updates_unread, source}"
+        False,
+        "--json",
+        help="Emit {count, needs_you, needs_you_new, needs_you_badge, needs_fixing, updates_unread, source}",
     ),
 ) -> None:
     """What the bell counts: work waiting on you, how much of it is new, and unread updates.
 
     ``count`` is every unread notification still waiting to be handled;
-    ``needs_you`` is the work still waiting on you, read or not, and
-    ``needs_you_new`` how many items of it arrived or came back since you last
+    ``needs_you`` is the work waiting on you by name, read or not, one per row,
+    and ``needs_you_new`` how many items of it arrived or came back since you last
     ran ``agnes notifications seen``; ``needs_you_badge`` is the same without
-    the roll-up rows of admin queues; ``updates_unread`` counts unread items that
-    ask nothing of you. Server-only: the inbox is server app-state and is
+    roll-up rows; ``needs_fixing`` is shared admin work (admin queues, service
+    problems), one per queue, never part of ``needs_you``; ``updates_unread``
+    counts unread items that ask nothing of you. Server-only: the inbox is server app-state and is
     never pulled locally.
     """
     resp = api_get("/api/notifications/unread-count")
@@ -212,6 +215,8 @@ def notifications_count(
         typer.echo(json_lib.dumps({**data, "source": "server"}, indent=2))
         return
     typer.echo(f"Needs you: {data.get('needs_you', 0)} ({data.get('needs_you_new', 0)} new)")
+    if data.get("needs_fixing"):
+        typer.echo(f"Needs fixing (shared admin work, not counted above): {data['needs_fixing']}")
     typer.echo(f"Unread updates: {data.get('updates_unread', 0)}")
     typer.echo(f"Unread in total: {data.get('count', 0)}")
     typer.echo("source: server")

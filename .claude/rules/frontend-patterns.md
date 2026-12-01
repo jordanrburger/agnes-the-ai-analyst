@@ -48,7 +48,7 @@ only its first few items behind "Show N more", or whose items open from a
 one-line summary to their detail (what `<details>` would do in HTML), is
 `CollapsibleList` from the barrel, placed in a section body. A vertical list that picks one item beside its detail (the
 chosen item filled, opening its description; arrow keys move the choice) is
-`ChoiceList` from the barrel. A table whose
+`ChoiceList` from the barrel. A control that sets when something runs on its own (an agent's routine, a workflow's start) is `CadenceEditor` from `patterns/CadenceEditor`: the feature maps its own schedule text to the `Cadence` model (`patterns/cadence.ts`) and back, writes the preview and the Custom help, and never builds a schedule picker of its own (review only; no guard). A table whose
 rows are edited in place and saved together (a mode per row, a name, a
 schedule only some rows use) is `EditableRows` from the barrel: `choice`
 (a few options as a toggle group), `select` (a filterable option list, whose
@@ -76,7 +76,7 @@ and `guard`, passed once as the archetype's children, keeps the leave warning.
 A `FormPage` section whose content is another pattern rather than fields (an
 `EditableRows` table saved as one draft) passes `body(onDirtyChange)` instead of
 `fields`: the section keeps its card, title and `intro`, the pattern owns its own
-submit, and the `onDirtyChange` it is handed feeds the page's leave warning. A single field whose control is another pattern (rows that build one value saved with the section's other fields) is a `kind: 'custom'` field instead: its `render({ value, onChange })` keeps the value a string the form saves; never use it for a single control a declared kind already covers.
+submit, and the `onDirtyChange` it is handed feeds the page's leave warning. A single field whose control is another pattern (rows that build one value saved with the section's other fields) is a `kind: 'custom'` field instead: its `render({ value, onChange })` keeps the value a string the form saves; never use it for a single control a declared kind already covers. Picking one of a few options that each need a sentence or more to read (two statements to choose between) is `kind: 'choice'`: the design system's radio cards with a `body` and `meta` per option, `layout: 'columns'` to put two side by side, and `required` checked at the field; a short option list stays `select`.
 Import
 `ProseView` from `patterns/ProseView`, not the barrel, for the same reason as
 `FormPage`. Its renderer is exported from the same module as `ProseBlock`:
@@ -176,8 +176,8 @@ A new pattern or an extension comes with its own story and a row in the
 catalogue (`web/src/patterns/README.md`). Decision D47 records this ladder. The catalogue row is enforced by
 `web/src/patterns/catalogue-coverage.test.ts`, the story by
 `web/src/patterns/stories-coverage.test.ts` and published at
-<https://agnes-patterns.vercel.app> (`docs/frontend-spa.md` → *Patterns
-Storybook*). Changing an
+<https://agnes-patterns.vercel.app> (`docs/frontend-spa.md` → _Patterns
+Storybook_). Changing an
 existing archetype re-verifies every page already built on it in the same
 change, since every consumer shares the one implementation.
 
@@ -201,6 +201,10 @@ The full reasoning is D30 and D31 in `frontend-decisions.md`; the short form:
 - **Query results** (sample rows, a preview of what someone sees) are `ResultTable`: arbitrary columns, cells a policy or edit changed marked with the primary dot and named for screen readers; never a hand-built table or a `<pre>` of rows.
 - **No machine values.** Cron, ids, slugs and ISO times go through a formatter and show raw only on hover; times are in the reader's clock.
 
+## Menus open on release
+
+A dropdown menu is `OverflowMenu`, or `DropdownMenu` from `web/src/patterns/DropdownMenu` when the menu is not a list of actions (a picker, a status switch). Never `DropdownMenu` from `@keboola/design`: its trigger opens on a touch press, which iPhone Safari closes again when the finger lifts, while the pattern's opens a tap on release and keeps the mouse press and the keyboard. `web/src/patterns/dropdown-imports-guard.test.ts` enforces it.
+
 ## Filters come from the patterns
 
 A list's filters go in `IndexPage`'s `filter` slot (or `IndexSection`'s
@@ -213,6 +217,9 @@ chips row yet, so a list that needs one grows `IndexPage` as a pattern change
 instead of placing the chips itself. A feature does not build its own filter bar, and a
 design-system `Select` is not a list filter. The filter bars already in
 `web/src/features/` predate this rule; do not copy them.
+A named facet can set `valueInTitle` to keep repeated labels readable by
+putting raw values in the hover title and accessible description. With two
+or more options, the search field can match the value as well as its label.
 
 ## Design-system components, not page CSS
 
@@ -266,7 +273,15 @@ box, an oversized empty state, a default-blue link or a heading glued to the
 text under it is a pattern defect — fix it in `web/src/patterns/patterns.css`
 so every page gets it. `web/gates/layout.spec.ts` (`pnpm --dir web
 gates:layout`) fails on all four on every React page (`docs/frontend-spa.md` →
-*Spacing and frames*, `heading-typography` in `.claude/rules/ux-principles.md`).
+_Spacing and frames_, `heading-typography` in `.claude/rules/ux-principles.md`).
+
+## A user page and its admin twin render one shared list
+
+When a user page and an admin page list the same records (Apps and Admin › Apps, Workflows and Admin › Service workflows), both render one list built once in the feature folder: a component that is an `IndexPage` root (`WorkflowsList`), or a hook that returns `{ props, search, body }` for a route-owned `IndexPage` (`useAppsList`). Register the pair in `web/src/build-plugins/shared-lists.ts` (`SHARED_LISTS`: `name`, `kind`, `export`, `module`, `user`, `admin`); that one table is the registry the archetype guard and the route-archetype build plugin read.
+
+What differs between the two pages goes through slots, never an `if admin` or a boolean switch inside the list: `title` and `subtitle`, `views` (items with their `href` and `keep`, supplied by the route), `extraFacets`, `extraColumns`, `primaryAction`, row and panel actions (`rowMenu`, `panel`), `messages` (`empty`, and `off` or `disabled`), and extra sections or dialogs. The layout, search, filters, sort and selection live in the URL search of the route, the same way on both pages. A new twin pair builds the list once and registers it before the second page exists.
+
+`web/src/patterns/archetype-guard.test.ts` enforces it: each registered route imports the shared list and renders it as its root, renders no list-building element or call of its own (`ArtifactCard`, `DisplayMenu`, `ViewTabs`, `FacetFilter`, `SearchBox`, `IndexBody`, `columns`, `useQuery`), a route that imports a shared list must be registered, an admin page whose user counterpart is registered must be too, and no unregistered route renders the list card.
 
 ## Bespoke is rare
 

@@ -362,11 +362,15 @@ def test_proxy_strips_caller_credentials(client_granted, fake_runner, respx_upst
     here) must never reach the proxied data-app container. Distinct from
     the hop-by-hop test above: these aren't protocol headers, they're the
     caller's own auth material."""
-    r = client_granted.get("/apps/s/hello", headers={"cookie": "access_token=whatever; other=1"})
+    r = client_granted.get(
+        "/apps/s/hello",
+        headers={"cookie": "access_token=whatever; other=1", "x-storageapi-token": "sapi-secret"},
+    )
     assert r.status_code == 200
     sent = respx_upstream.calls[0].request.headers
     assert "authorization" not in sent
     assert "cookie" not in sent
+    assert "x-storageapi-token" not in sent
 
 
 def test_proxy_keeps_app_cookies_on_the_app_host(client_granted, fake_runner, running_app, proxy_env, monkeypatch):

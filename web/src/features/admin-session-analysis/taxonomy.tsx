@@ -19,6 +19,7 @@ import {
   ResourceName,
   SidePanel,
   SidePanelSection,
+  LoadFailed,
   StateView,
   TitleCell,
   Timestamp,
@@ -697,7 +698,7 @@ export function ChangesList({
   onOpen: (nodeId: string) => void
 }) {
   if (query.isPending) return <StateView state="loading" message="Loading what changed…" />
-  if (query.isError) return <StateView state="failed" message="Could not load what changed." />
+  if (query.isError) return <LoadFailed what="what changed" query={query} />
   const names = eventNames(query.data)
   const items = foldCreations(query.data).filter((event) =>
     matchesAllTerms([eventTitle(index, event, names), actorText(event)].join(' '), term),
@@ -1196,7 +1197,7 @@ function NodeHistory({
       {query.isPending ? (
         <StateView state="loading" message="Loading the history…" />
       ) : query.isError ? (
-        <StateView state="failed" message="Could not load the history." />
+        <LoadFailed what="the history" query={query} />
       ) : query.data.length === 0 || !index ? (
         <StateView state="empty" message="No changes recorded yet." />
       ) : (
@@ -1294,10 +1295,7 @@ export function NodePanel({
       {detail.isPending && !node ? (
         <StateView state="loading" message="Loading the detail…" />
       ) : detail.isError && !node ? (
-        <StateView
-          state="failed"
-          message="Could not load the detail. Close it and select the row again."
-        />
+        <LoadFailed what="the detail" query={detail} />
       ) : node ? (
         <>
           <SidePanelSection
@@ -1338,10 +1336,7 @@ export function NodePanel({
           ) : (
             <SidePanelSection title="Conversations">
               {detail.isError ? (
-                <StateView
-                  state="failed"
-                  message="Could not load the conversations. Close the panel and select the row again."
-                />
+                <LoadFailed what="the conversations" query={detail} />
               ) : (
                 <StateView state="loading" message="Loading the conversations…" />
               )}

@@ -91,7 +91,7 @@ export function MerchantsPanel({ client, canControl, search, onSearch }: Merchan
   })
 
   const update = useMutation({
-    meta: { errorShownInline: true },
+    meta: { success: { inPlace: true }, errorShownInline: true },
     mutationFn: ({ merchant, body }: { merchant: Merchant; body: MerchantStatusBody }) =>
       client.setStatus(merchant.id, body),
     onSuccess: (result) => {

@@ -7,6 +7,7 @@ import {
 } from '../../../features/cli-auth/api'
 import { Note, pluralize, StateView } from '../../../patterns'
 import { FormPage, type FormSection } from '../../../patterns/FormPage'
+import { brandNames } from '../../../brand'
 
 export const Route = createFileRoute('/cli/auth/start')({
   component: CliAuthStartRoute,
@@ -16,7 +17,7 @@ function CliAuthStartRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const search = Route.useSearch()
   const client = useMemo(() => cliAuthApi(api), [api])
-  const brand = bootstrap.instance.brand || 'Agnes'
+  const brand = brandNames(bootstrap.instance).full
   const parsed = parseLoopbackRequest(search)
   const elevateMinutes = parsed.kind === 'ready' ? parsed.request.elevate_minutes : undefined
   const asksElevation = (search as Record<string, unknown>).elevate !== undefined
@@ -168,7 +169,7 @@ function CliAuthStartRoute() {
           />
         ) : (
           <StateView
-            state="failed"
+            state="not_found"
             size="page"
             titleAs="h1"
             title={clientCopy.title}

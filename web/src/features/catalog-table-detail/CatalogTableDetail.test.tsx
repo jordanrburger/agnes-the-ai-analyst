@@ -115,9 +115,9 @@ describe('CatalogTableDetail — loading and error states', () => {
     expect(await screen.findByText('This table no longer exists.')).toBeInTheDocument()
   })
 
-  it('renders failed for any other error status', async () => {
+  it('renders no access for a 403', async () => {
     mount(PATH, failWith(403))
-    expect(await screen.findByText('Failed to load this table.')).toBeInTheDocument()
+    expect(await screen.findByText("You don't have access to this table.")).toBeInTheDocument()
   })
 })
 
@@ -389,11 +389,13 @@ describe('CatalogTableDetail — Preview data', () => {
     expect(screen.queryByRole('link', { name: 'Connect' })).not.toBeInTheDocument()
   })
 
-  it('falls back to the HTTP status when the error detail carries no text', async () => {
+  it('falls back to a readable server reason when the error detail carries no text', async () => {
     mount(PATH, ok(table()))
     await screen.findByRole('heading', { name: 'orders' })
     handlers.set('GET /api/v2/sample/tbl1', () => json({ detail: { code: 7 } }, 500))
     fireEvent.click(screen.getByRole('button', { name: 'Preview data' }))
-    expect(await screen.findByText(/HTTP 500|Internal Server Error/)).toBeInTheDocument()
+    expect(
+      await screen.findByText(/Couldn't load the sample\. Something went wrong on the server\./),
+    ).toBeInTheDocument()
   })
 })

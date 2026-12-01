@@ -1160,6 +1160,11 @@ def test_a_schedule_never_overlaps_its_own_open_run(svc):
     first_slot = activation["activated_at"] + timedelta(minutes=16)
     assert jobs.start_due_schedules(first_slot) == 1
     assert jobs.start_due_schedules(first_slot + timedelta(minutes=15)) == 0
+    assert jobs.start_due_schedules(first_slot + timedelta(minutes=16)) == 0
+    from src.repositories import workflow_activations_repo
+
+    skipped = workflow_activations_repo().get(activation["id"])
+    assert skipped["skipped_slots"] == 1 and skipped["skipped_slot_reason"] == "open_run"
 
 
 def test_inspect_and_cancel_never_trust_a_read_only_agent(svc, monkeypatch):
@@ -1174,6 +1179,39 @@ def test_inspect_and_cancel_never_trust_a_read_only_agent(svc, monkeypatch):
         engine_runs.inspect_run(user=principal, caller_user_id=OWNER, run_id=root)
     with pytest.raises(engine_runs.RunRefused):
         engine_runs.cancel_run(user=principal, caller_user_id=OWNER, run_id=root)
+
+
+def test_each_step_names_its_agent_text_fields_from_its_own_runs_definition(svc):
+    from src.repositories import workflows_repo
+    from src.workflows.engine import runs as engine_runs
+
+    child_text = """
+workflow: text-child
+goal: "g"
+trigger: {manual: true}
+bindings:
+  reviewer: {agent: reviewer}
+do:
+  - draft: {agent: $bindings.reviewer, task: "i", output_schema: {page: any, n: int}}
+"""
+    child, _ = _save(svc, child_text)
+    digest = workflows_repo().get_version(child["artifact_id"], 1)["digest"]
+    parent_text = f"""
+workflow: text-parent
+goal: "g"
+trigger: {{manual: true}}
+bindings:
+  reviewer: {{agent: reviewer}}
+do:
+  - sub: {{workflow: "{child["artifact_id"]}", digest: "{digest}"}}
+  - draft: {{agent: $bindings.reviewer, task: "d", output_schema: {{page: string, n: int}}}}
+"""
+    _, activation = _save(svc, parent_text)
+    root = _root(activation)
+    assert _drive(root, Scripted(outputs={"draft": {"page": "# Brief\n\n- one", "n": 2}})).state == "succeeded"
+    shown = engine_runs.inspect_run(user={"id": OWNER}, caller_user_id=OWNER, run_id=root)
+    fields = {(s["run_id"] == root, s["step_path"]): s["agent_text_fields"] for s in shown["steps"]}
+    assert fields == {(True, "sub"): None, (True, "draft"): ["page"], (False, "draft"): []}
 
 
 def test_a_whole_tree_inspection_needs_editor_rights_on_every_workflow_in_it(svc, monkeypatch):
@@ -2119,3 +2157,196 @@ do:
     assert _drive(root, scripted).state == "failed"
     assert _steps(root)["sub"]["state"] == "failed"
     assert "done" not in [name for name, _ in scripted.delivered]
+
+
+def _notify_invocation(root: str) -> dict:
+    from src.repositories import workflow_engine_repo
+
+    return next(
+        i for i in workflow_engine_repo().invocations_for_root(root) if i["contract_name"] == "slack.post_message"
+    )
+
+
+def test_a_failure_while_recording_a_send_leaves_a_write_a_person_can_settle(svc, monkeypatch):
+    import src.repositories.workflow_engine_pg as engine_pg
+    from src.repositories import workflow_dispatch_repo, workflow_engine_repo
+
+    _, activation = _save(svc, BASIC)
+    root = _root(activation)
+    original = engine_pg.finish_step_in
+
+    def refused(conn, step_run_id, state, decision, output):
+        if (output or {}).get("ref") == "ref-notify":
+            raise ValueError("unsupported Unicode escape sequence")
+        return original(conn, step_run_id, state, decision, output)
+
+    monkeypatch.setattr(engine_pg, "finish_step_in", refused)
+    result = _drive(root, _scripted())
+    assert result.done and _state(root) == "failed"
+    assert workflow_engine_repo().inflight_attempts(root) == []
+    notify = _notify_invocation(root)
+    assert notify["state"] == "outcome_unknown" and notify["attempts"][-1]["state"] == "unknown"
+    receipt = notify["receipts"][-1]
+    assert workflow_dispatch_repo().reconcile(receipt["id"], "reconciled_accepted", actor_user_id=OWNER, note=None)
+
+
+def test_a_send_that_was_certainly_not_sent_is_retried_and_never_counts_toward_a_pause(svc):
+    from src.repositories import workflow_runs_repo, workflow_watch_repo
+
+    _, activation = _save(svc, BASIC)
+    clock = Clock()
+    started = clock.now
+    busy = SendResult("not_sent", error="the connector is busy")
+    root = _root(activation)
+    assert _drive(root, _scripted(sends={"notify": [busy, busy]}), clock=clock).state == "succeeded"
+    assert clock.now - started >= timedelta(minutes=6)
+    assert [a["state"] for a in _notify_invocation(root)["attempts"]] == ["not_sent", "not_sent", "accepted"]
+    assert _steps(root)["notify"]["attempts"] == 1
+
+    again = _root(activation)
+    assert _drive(again, _scripted(sends={"notify": [busy] * 4}), clock=clock).state == "failed"
+    run = workflow_runs_repo().get(again)
+    assert run["error_code"] == "not_sent" and "tried 4 times" in run["error"]
+    assert len(_notify_invocation(again)["attempts"]) == 4
+    assert workflow_watch_repo().pause_on_failure_streak(activation["artifact_id"], 1) is None
+
+
+def test_a_run_blocked_past_the_limit_fails_and_is_checked_less_often_meanwhile(svc):
+    from src.repositories import workflow_runs_repo
+
+    _, activation = _save(svc, BASIC)
+    root = _root(activation)
+    clock = Clock()
+    scripted = _scripted(denied={"notify": "consent revoked"})
+    first = _tick(root, scripted, clock=clock)
+    assert not first.done and _state(root) == "blocked"
+    assert first.wake <= clock.now + timedelta(seconds=61)
+    clock.now += timedelta(hours=3)
+    later = _tick(root, scripted, clock=clock)
+    assert _state(root) == "blocked" and later.wake >= clock.now + timedelta(minutes=15)
+    clock.now += timedelta(hours=22)
+    final = _tick(root, scripted, clock=clock)
+    assert final.done and final.state == "failed"
+    run = workflow_runs_repo().get(root)
+    assert run["error_code"] == "blocked_too_long" and "consent revoked" in run["error"]
+
+
+def test_a_block_for_another_reason_starts_the_clock_again(svc):
+    from src.repositories import workflow_runs_repo
+
+    _, activation = _save(svc, BASIC)
+    root = _root(activation)
+    clock = Clock()
+    denied = _scripted(denied={"notify": "consent revoked"})
+    _tick(root, denied, clock=clock)
+    first = workflow_runs_repo().get(root)
+    assert first["blocked_code"] == "not_authorized"
+    clock.now += timedelta(hours=25)
+    unanswered = _scripted()
+    unanswered.authorize = None
+    result = _tick(root, unanswered, clock=clock)
+    assert not result.done and _state(root) == "blocked"
+    later = workflow_runs_repo().get(root)
+    assert later["blocked_code"] == "authority_unavailable" and later["blocked_since"] > first["blocked_since"]
+
+
+def test_a_run_whose_ticks_keep_stopping_the_worker_fails_after_three(svc):
+    from src.repositories import workflow_runs_repo
+
+    _, activation = _save(svc, BASIC)
+    root = _root(activation)
+    crashing = _scripted(steps={"assess": [SimulatedCrash() for _ in range(3)]})
+    for _ in range(3):
+        with pytest.raises(SimulatedCrash):
+            _tick(root, crashing)
+    result = _tick(root, crashing)
+    assert result.done and result.state == "failed"
+    assert workflow_runs_repo().get(root)["error_code"] == "ticks_lost"
+
+
+def test_a_nested_workflow_activated_at_another_version_fails_the_step_instead_of_blocking(svc):
+    import types
+
+    child, _ = _save(
+        svc,
+        """
+workflow: child-moved
+goal: "g"
+trigger: {manual: true}
+bindings:
+  reviewer: {agent: reviewer}
+do:
+  - inner: {agent: $bindings.reviewer, task: "i", output_schema: {n: int}}
+""",
+    )
+    from src.repositories import workflows_repo
+
+    digest = workflows_repo().get_version(child["artifact_id"], 1)["digest"]
+    _, activation = _save(
+        svc,
+        f"""
+workflow: parent-moved
+goal: "g"
+trigger: {{manual: true}}
+do:
+  - sub: {{workflow: "{child["artifact_id"]}", digest: "{digest}"}}
+""",
+    )
+    root = _root(activation)
+    moved = types.SimpleNamespace(get_active=lambda artifact_id: {"id": "x", "definition_digest": "sha256:other"})
+    result = _tick(root, Scripted(), activations=moved)
+    assert result.done and result.state == "failed"
+    assert _steps(root)["sub"]["decision"]["error_code"] == "nested_version_moved"
+
+
+def test_the_sweep_queues_only_runs_without_a_job_and_a_wake_during_a_tick_is_kept(svc):
+    from src.repositories import jobs_repo, workflow_engine_repo
+    from src.workflows.engine import jobs
+
+    _, activation = _save(svc, BASIC)
+    root = _root(activation)
+    engine = workflow_engine_repo()
+    assert root in engine.open_roots()
+    jobs.kick_run(root)
+    assert root not in engine.open_roots()
+    repo = jobs_repo()
+    others = []
+    while True:
+        job = repo.claim_next(kinds=["workflow-run"], worker_id="test", lease_seconds=60)
+        assert job is not None
+        if job["idempotency_key"] == jobs.job_key(root):
+            break
+        others.append(job)
+    for other in others:
+        repo.defer(other["id"], other["lease_token"], datetime.now(UTC))
+    jobs.kick_run(root)
+    assert repo.defer(job["id"], job["lease_token"], datetime.now(UTC) + timedelta(minutes=15))
+    assert repo.get(job["id"])["run_after"] is None
+
+
+def test_a_run_stores_its_previous_success_when_it_starts(svc, pg_engine):
+    from src.repositories import workflow_runs_repo
+
+    _, activation = _save(svc, BASIC)
+    first = _root(activation)
+    assert _drive(first, _scripted(problem=False)).state == "succeeded"
+    finished = workflow_runs_repo().get(first)["finished_at"]
+    with pg_engine.connect() as conn:
+        kept = conn.execute(
+            sa.text("SELECT last_succeeded_at FROM workflow_run_history WHERE artifact_id = :a"),
+            {"a": activation["artifact_id"]},
+        ).scalar()
+    assert kept == finished
+    second = _root(activation)
+    assert _drive(second, _scripted(problem=False)).state == "succeeded"
+    run = workflow_runs_repo().get(second)
+    assert run["previous_success_recorded"] and run["previous_success_at"] == finished
+
+
+def test_a_run_waiting_for_a_person_is_checked_again_after_fifteen_minutes(svc):
+    _, activation = _save(svc, BASIC)
+    root = _root(activation)
+    clock = Clock()
+    waiting = _tick(root, _scripted(), clock=clock, gate=ScriptedGate(states={"notify": ApprovalState("pending")}))
+    assert not waiting.done and _state(root) == "waiting_for_approval"
+    assert waiting.wake >= clock.now + timedelta(minutes=15)

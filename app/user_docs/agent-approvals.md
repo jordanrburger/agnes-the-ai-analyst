@@ -31,6 +31,8 @@ Some actions always ask, whatever you choose:
 - sharing something with everyone, or making it public,
 - removing the password from a public link,
 - sending or scheduling a Slack message through a Slack connection,
+- sending, forwarding or replying to an email, or creating a filter (a filter can forward mail on
+  its own), through a Gmail connection,
 - plans the agent wants you to approve before it starts.
 
 Only a person answers a card. An agent, or a script it runs, cannot answer its own cards: the card
@@ -57,6 +59,9 @@ changes your choice for that agent only, and **Use my default** goes back to you
 While you are on **Always ask**, an approval card in a chat also offers **Allow and switch to Everything
 except critical**. It allows that action and switches you to **Everything except critical** in one click (for
 that agent only, in a chat with an agent). Cards for the actions that always ask do not offer it.
+
+The work you started continues as yours after you answer a card: once you are on **Everything except
+critical**, the rest of that answer runs without further cards, except for the actions that always ask.
 
 ## A different choice for one agent
 

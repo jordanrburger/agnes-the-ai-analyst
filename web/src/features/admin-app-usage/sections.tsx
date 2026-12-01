@@ -9,6 +9,7 @@ import {
 } from '../../patterns'
 import { formatCount } from '../admin-adoption/sections'
 import { APP_USAGE_WINDOWS, type AppUsageRow, type AppUsageWindow } from './api'
+import { appDetailPage } from '../data-app-detail/paths'
 
 const WINDOW_LABELS: Record<AppUsageWindow, { label: string; title: string }> = {
   '1': { label: 'Today', title: 'Today, since midnight UTC' },
@@ -31,7 +32,7 @@ export const APP_USAGE_COLUMNS: Column<AppUsageRow>[] = [
     id: 'app',
     header: 'App',
     cell: (row) => (
-      <TitleCell href={`/apps/detail/${row.slug}`} title={row.name} description={row.slug} />
+      <TitleCell href={appDetailPage(row.slug, true)} title={row.name} description={row.slug} />
     ),
   },
   { id: 'owner', header: 'Owner', cell: (row) => row.owner_email },

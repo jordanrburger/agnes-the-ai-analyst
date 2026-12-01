@@ -87,6 +87,19 @@ export function rememberedView(): KnowledgeView {
   }
 }
 
+export const LINK_SEARCH = {
+  related: 'related_q',
+  references: 'references_q',
+  referencedBy: 'referenced_by_q',
+} as const
+
+export function initialView(search: Record<string, unknown>): KnowledgeView {
+  const linkSearched = Object.values(LINK_SEARCH).some(
+    (param) => typeof search[param] === 'string' && String(search[param]).trim() !== '',
+  )
+  return linkSearched ? 'list' : rememberedView()
+}
+
 export function rememberView(view: KnowledgeView): void {
   try {
     window.localStorage.setItem(VIEW_KEY, view)

@@ -554,14 +554,9 @@ function llmBody(sub: StoreSubmissionAdminItem): ReactNode {
   }
   if (llm.error) {
     return (
-      <StateView
-        state="failed"
-        message={
-          <>
-            <strong>Error:</strong> {llm.error}
-          </>
-        }
-      />
+      <Note tone="danger" heading="The LLM review failed">
+        {llm.error}
+      </Note>
     )
   }
   const findings = indexed(llm.findings)
@@ -572,17 +567,11 @@ function llmBody(sub: StoreSubmissionAdminItem): ReactNode {
       {findings.length === 0 &&
         qualityIssues.length === 0 &&
         (sub.status === 'blocked_llm' || sub.status === 'review_error' ? (
-          <StateView
-            state="failed"
-            message={
-              <>
-                <strong>Blocked but no findings recorded.</strong> This is usually a transient LLM
-                non-determinism: the reviewer returned a fail verdict without enumerating the
-                offending items. Click <em>Rescan</em> to re-run the pipeline, or <em>Override</em>{' '}
-                with a written reason if you've verified the bundle offline.
-              </>
-            }
-          />
+          <Note tone="danger" heading="Blocked but no findings recorded">
+            This is usually a transient LLM non-determinism: the reviewer returned a fail verdict
+            without enumerating the offending items. Click <em>Rescan</em> to re-run the pipeline,
+            or <em>Override</em> with a written reason if you've verified the bundle offline.
+          </Note>
         ) : (
           <StateView state="empty" message="No findings — model verdict was clean." />
         ))}

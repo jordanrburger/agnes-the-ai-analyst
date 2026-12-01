@@ -47,7 +47,7 @@ export function WalletHeaderActions({ overview }: { overview: WalletOverview | u
   const frozen = overview?.status === 'frozen'
   const exposure = useWalletExposure(open)
   const transition = useMutation({
-    meta: { errorShownInline: true },
+    meta: { success: { inPlace: true }, errorShownInline: true },
     mutationFn: (reason: string) => (frozen ? client.unfreeze(reason) : client.freeze(reason)),
     onSuccess: (data) => {
       setOpen(false)

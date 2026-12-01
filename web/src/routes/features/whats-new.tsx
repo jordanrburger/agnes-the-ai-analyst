@@ -1,7 +1,7 @@
 import { AppLink } from '../../patterns/AppLink'
 import { createFileRoute } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo } from 'react'
 import {
   ChartTile,
   CollapsibleList,
@@ -34,6 +34,7 @@ import {
 } from '../../features/agnes-features/timeline'
 import type { FeatureNews, FeatureNewsEntry } from '../../features/agnes-features/types'
 import { pluralize } from '../../patterns/pluralize'
+import { useUrlSearchTerm } from '../../patterns/listState'
 
 export const Route = createFileRoute('/features/whats-new')({
   validateSearch: validateTimelineSearch,
@@ -44,7 +45,6 @@ const PATH = '/features/whats-new'
 const HIGHLIGHTS = 'Only highlights'
 const ADMIN = 'Include'
 const NORMAL_PREVIEW = 5
-const SEARCH_DEBOUNCE_MS = 250
 const RANGE_PICKER_PRESETS = [
   { label: 'Last 7 days', days: 7 },
   { label: 'Last 30 days', days: 30 },
@@ -74,27 +74,11 @@ function WhatsNewTimelineRoute() {
     queryFn: () => client.news(),
   })
   const today = useMemo(() => new Date(), [])
-  const [term, setTerm] = useState(search.q ?? '')
+  const { term, setTerm } = useUrlSearchTerm()
 
   useEffect(() => {
     document.title = `What's new — ${bootstrap.instance.brand}`
   }, [bootstrap.instance.brand])
-
-  useEffect(() => {
-    setTerm(search.q ?? '')
-  }, [search.q])
-
-  useEffect(() => {
-    if (term === (search.q ?? '')) return
-    const timer = window.setTimeout(() => {
-      void navigate({
-        resetScroll: false,
-        replace: true,
-        search: (prev) => ({ ...prev, q: term.trim() === '' ? undefined : term.trim() }),
-      })
-    }, SEARCH_DEBOUNCE_MS)
-    return () => window.clearTimeout(timer)
-  }, [term, search.q, navigate])
 
   const entries = useMemo(() => news.data?.entries ?? [], [news.data])
   const themes = useMemo(() => news.data?.themes ?? [], [news.data])

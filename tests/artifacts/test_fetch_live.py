@@ -17,6 +17,7 @@ from app.services.passthrough_call import (
     FORBIDDEN,
     NEEDS_CONNECTION,
     OK,
+    THROTTLED,
     UNAVAILABLE,
     UPSTREAM_ERROR,
     PassthroughContext,
@@ -334,6 +335,62 @@ def test_a_transient_failure_carries_the_last_rows_forward_with_their_original_t
     snapshot = live.snapshot(pub, "open_issues", viewer=VIEWER)
     assert snapshot["stale"] is True and snapshot["refreshed_at"] == first["refreshed_at"]
     assert snapshot["run_date"] == first["run_date"]
+
+
+def _items(*ids: int) -> PassthroughOutcome:
+    data = {"items": [{"id": i} for i in ids], "incomplete_results": False}
+    text = json.dumps(data)
+    return PassthroughOutcome(OK, "ok", source_id="src-gh", text=text, data=data, response_bytes=len(text))
+
+
+def test_a_query_over_fetches_that_outgrows_its_cap_fails_and_drops_its_last_rows(
+    live, svc, repos, upstream, monkeypatch
+):
+    bundle = copy.deepcopy(BUNDLE)
+    bundle["queries"][0] = {
+        "name": "open_issues",
+        "sql": "SELECT id FROM issues ORDER BY id",
+        "over": "fetches",
+        "max_rows": 1,
+    }
+    pub = _artifact(svc, repos, mode="viewer", queries=bundle)
+    upstream.answer = _items(900001)
+    assert _refresh(live, pub)["open_issues"]["rows"] == [[900001]]
+    _due_now(live, monkeypatch)
+    upstream.answer = _items(900001, 900002)
+
+    again = _refresh(live, pub)["open_issues"]
+
+    assert again["rows"] == [] and again["error_code"] == "row_cap_exceeded"
+    assert "more than 1 rows" in again["error"]
+    snapshot = live.snapshot(pub, "open_issues", viewer=VIEWER)
+    assert snapshot["rows"] == [] and snapshot["error_code"] == "row_cap_exceeded"
+    assert live.snapshot(pub, "revenue", viewer=VIEWER)["rows"] == [[1]]
+
+
+def _throttled_once(upstream, monkeypatch, retry_after):
+    from src.artifacts import mcp_fetch
+
+    monkeypatch.setattr(mcp_fetch, "MIN_RETRY_WAIT_S", 0.01)
+    ok = upstream.answer
+    upstream.answer = PassthroughOutcome(
+        THROTTLED, "upstream_rate_limited", "slow down", retry_after=retry_after, source_id="src-gh"
+    )
+    upstream.on_call = lambda: setattr(upstream, "answer", ok) if len(upstream.calls) == 2 else None
+
+
+def test_a_throttled_fetch_is_repeated_after_a_wait_that_ends_before_the_deadline(live, pub, upstream, monkeypatch):
+    _throttled_once(upstream, monkeypatch, 0.01)
+    fetched = _refresh(live, pub)["open_issues"]
+    assert fetched["completeness"]["fetches"]["issues"] == {"complete": True, "pages": 1, "rows": 2, "reason": None}
+    assert len(upstream.calls) == 2
+
+
+@pytest.mark.parametrize("retry_after", [None, 3600.0])
+def test_a_throttled_fetch_fails_the_refresh_at_once_when_no_wait_fits(live, pub, upstream, monkeypatch, retry_after):
+    _throttled_once(upstream, monkeypatch, retry_after)
+    assert _refresh(live, pub)["open_issues"]["error"]
+    assert len(upstream.calls) == 1
 
 
 def test_an_exhausted_budget_is_transient_and_says_so(live, pub, upstream, monkeypatch):

@@ -124,6 +124,7 @@ function sortRows(
 }
 
 export const FOR_YOU = 'For you'
+export const NEEDS_FIXING = 'Needs fixing'
 
 const queueLabel = (queue: string, rows: readonly NotificationItem[]): string =>
   rows.map(namedQueueTitle).find((title) => title !== null) ?? QUEUE_GROUP_LABELS[queue] ?? queue
@@ -138,7 +139,9 @@ function sectionGroups(sorted: NotificationItem[], display: InboxDisplay): Inbox
     (item) =>
       isQueueItem(item) || (isBacklog(item) && backlogs.get(backlogQueue(item) ?? '') === item),
   )
-  const others = sorted.filter((item) => !queued.includes(item))
+  const rest = sorted.filter((item) => !queued.includes(item))
+  const others = rest.filter((item) => !item.upkeep)
+  const fixing = rest.filter((item) => item.upkeep)
   const queues: string[] = []
   queued.forEach((item) => {
     const queue = isBacklog(item) ? backlogQueue(item) : item.target_type
@@ -153,9 +156,15 @@ function sectionGroups(sorted: NotificationItem[], display: InboxDisplay): Inbox
   queues.sort((a, b) => newest(a).localeCompare(newest(b)) * direction)
   const groups: InboxGroup[] = []
   if (others.length > 0) groups.push({ key: 'for-you', label: FOR_YOU, rows: others })
+  if (fixing.length > 0) groups.push({ key: 'needs-fixing', label: NEEDS_FIXING, rows: fixing })
   queues.forEach((queue) => {
     const rows = queued.filter((item) => !isBacklog(item) && item.target_type === queue)
-    groups.push({ key: queue, label: queueLabel(queue, rows), rows, backlog: backlogs.get(queue) })
+    groups.push({
+      key: queue,
+      label: `${NEEDS_FIXING} · ${queueLabel(queue, rows)}`,
+      rows,
+      backlog: backlogs.get(queue),
+    })
   })
   return groups
 }

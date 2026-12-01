@@ -60,7 +60,11 @@ into the job's own text.
 
 **Schedules.** Only the ones the job implies: "every Monday at 8" is a
 schedule, "when I ask" is not. Never a schedule the owner did not ask for
-and the job does not imply. Right after `create_agent_from_conversation`,
+and the job does not imply. A schedule only once every service its job
+needs works: while one waits for the owner's sign-in or access, show its
+`connection_offer` card, leave the schedule out, say in one plain sentence
+that you add it once they sign in, and add it when they come back
+(`agent_settings_update` refuses it as `connections_not_ready` anyway). Right after `create_agent_from_conversation`,
 add them with `agent_settings_update(agent_id=<the new agent>,
 schedules=[...])`, the full list, each `{name, schedule_local, prompt,
 enabled}`. The cadence in the owner's local time, as `daily HH:MM`,

@@ -68,7 +68,7 @@ def opening_text(name: str, *, ask_job: bool, language: str = "en", greeting: st
 
 
 def _owner_language(agent: dict[str, Any]) -> str:
-    from src.agent_exchanges.language import detect, person_language
+    from src.person_language import detect, person_language
 
     own = detect([str(agent.get("greeting") or ""), _job(agent)])
     return own or person_language(str(agent.get("owner_user_id") or "") or None)
@@ -90,9 +90,8 @@ def ready_greeting(agent: dict[str, Any]) -> str:
 
 
 def seed_opening(agent: dict[str, Any], conversation_id: str) -> None:
-    from app.chat.types import DuplicateClientMessage
     from src.agent_chat_setup.switch import opens_ready
-    from src.repositories import chat_message_repo
+    from src.repositories import agent_conversation_repo
 
     greeting = str(agent.get("greeting") or "").strip()
     if opens_ready():
@@ -111,15 +110,7 @@ def seed_opening(agent: dict[str, Any], conversation_id: str) -> None:
         client_msg_id = f"agent-greeting-{agent['id']}"
     if not text:
         return
-    try:
-        chat_message_repo().append_message(
-            session_id=conversation_id,
-            role="assistant",
-            content=text,
-            client_msg_id=client_msg_id,
-        )
-    except DuplicateClientMessage:
-        return
+    agent_conversation_repo().append_opening(session_id=conversation_id, content=text, client_msg_id=client_msg_id)
 
 
 SETUP_WITHDRAWN = (

@@ -15,6 +15,7 @@ import {
 import { conversationApi, DONE_TOPICS_KEY } from '../agent-conversation/api'
 import type { TopicItem } from '../agent-conversation/model'
 import { useLookNext } from '../../patterns/look'
+import { useUrlSearchTerm } from '../../patterns/listState'
 
 export const topicHref = (agentId: string, sessionId: string) =>
   `/agents?${new URLSearchParams({ open: agentId, session: sessionId })}`
@@ -101,7 +102,11 @@ export function TopicTree({
     queryFn: () => conversationApi.doneTopics(agentId),
     retry: false,
   })
-  const [term, setTerm] = useState('')
+  const { term, setTerm } = useUrlSearchTerm('topics_q', {
+    count: done.isPending
+      ? undefined
+      : topics.filter((t) => !t.closed_at).length + (done.data?.length ?? 0),
+  })
   const allOpen = topics.filter((t) => !t.closed_at)
   const allDone = done.data ?? []
   const [hiddenFor, setHiddenFor] = useState<string | null>(null)
@@ -111,7 +116,8 @@ export function TopicTree({
   const doneTopics = allDone.filter(hit)
   const viewingDone = !!sessionId && allDone.some((t) => t.session_id === sessionId)
   const searchable =
-    !!needle || allOpen.length + (showDone ? allDone.length : 0) > QUICK_FILTER_THRESHOLD
+    (!!needle && allOpen.length + allDone.length > 0) ||
+    allOpen.length + (showDone ? allDone.length : 0) > QUICK_FILTER_THRESHOLD
   const expanded = showDone || (!!needle && doneTopics.length > 0 && hiddenFor !== needle)
   useEffect(() => {
     if (viewingDone) setShowDone(true)
@@ -127,7 +133,10 @@ export function TopicTree({
     </div>
   ) : null
   const emptyNode =
-    needle && open.length === 0 && doneTopics.length === 0 ? (
+    needle &&
+    allOpen.length + allDone.length > 0 &&
+    open.length === 0 &&
+    doneTopics.length === 0 ? (
       <p className="agents-topics__empty">No topics match</p>
     ) : null
   const topicRow = (t: TopicItem) => (

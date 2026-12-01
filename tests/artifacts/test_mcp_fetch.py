@@ -11,7 +11,7 @@ from decimal import Decimal
 import pytest
 
 from app.api.mcp_policy import CallerAuthority
-from app.services.passthrough_call import Attribution, PassthroughContext, PassthroughOutcome
+from app.services.passthrough_call import UPSTREAM_ERROR, Attribution, PassthroughContext, PassthroughOutcome
 from connectors.mcp.client import ToolCallResult
 from src.artifacts.mcp_fetch import (
     FetchLimits,
@@ -693,7 +693,7 @@ def test_values_come_back_typed_for_insertion():
     ]
     row = {"n": "42", "f": 1, "b": True, "d": "2026-03-01", "t": "2026-03-01T10:00:00Z", "j": {"a": [1]}, "s": None}
     result = _run([_fetch(columns=columns)], Upstream(_ok({"items": [row]}))).fetches["issues"]
-    assert result.rows == ((42, 1.0, True, date(2026, 3, 1), datetime(2026, 3, 1, 10, 0), '{"a":[1]}', None),)
+    assert result.rows == ((42, 1.0, True, date(2026, 3, 1), datetime(2026, 3, 1, 10, 0), '{"a":[1]}', None),)  # noqa: DTZ001
 
 
 def test_dedupe_keeps_the_first_row_per_key():
@@ -846,6 +846,41 @@ def test_admission_is_checked_before_every_page():
     assert (result.kind, result.reason) == ("forbidden", "tool_not_allowlisted")
     assert result.rows == ()
     assert len(upstream.calls) == 1
+
+
+def test_a_refresh_that_stops_while_a_page_waits_for_its_slot_makes_no_further_call():
+    from src.artifacts.mcp_fetch import while_proceeding
+
+    going = {"on": True}
+    queued = threading.Event()
+    admitted: list[str] = []
+
+    def admit(fetch):
+        admitted.append(fetch["name"])
+        if len(admitted) == 2:
+            queued.set()
+
+    async def upstream(tool_id, arguments, ctx, before_dispatch=None):
+        await asyncio.to_thread(queued.wait, 5)
+        going["on"] = False
+        return _ok({"items": [{"id": 1}]})
+
+    calls: list[str] = []
+
+    async def counted(tool_id, arguments, ctx, before_dispatch=None):
+        calls.append(tool_id)
+        return await upstream(tool_id, arguments, ctx, before_dispatch)
+
+    fetches = [_fetch(name="a"), _fetch(name="b", arguments={"q": "repo:y"})]
+    run = _run(
+        fetches,
+        counted,
+        admit=while_proceeding(admit, lambda: going["on"]),
+        limits=FetchLimits(concurrency=4, page_concurrency=1),
+    )
+    assert len(calls) == 1 and sorted(admitted) == ["a", "b"]
+    kinds = sorted((result.kind, result.reason if result.kind != "ok" else "") for result in run.fetches.values())
+    assert kinds == [("ok", ""), ("unavailable", "refresh_stopped")]
 
 
 def test_an_admission_error_with_an_unavailable_code_is_unavailable():
@@ -1552,3 +1587,133 @@ def test_answers_past_the_byte_budget_or_in_an_unshared_scope_are_not_shared():
     asyncio.run(scenario())
     assert [call[1] for call in calls] == [{"page": 1}, {"page": 2}, {"page": 2}, {"page": 1}]
     assert len(dispatch._calls) == 1
+
+
+def _cursor_transport(pages: int = 3, fail_on: int | None = None):
+    sent: list[dict] = []
+
+    async def transport(source, tool_name, arguments=None, **kwargs):
+        sent.append(dict(arguments or {}))
+        if len(sent) == fail_on:
+            raise ConnectionError("upstream reset")
+        page = int(str((arguments or {}).get("after") or "1@0").split("@")[0])
+        more = page < pages
+        data = {"items": [{"id": page}], "next": f"{page + 1}@{len(sent)}" if more else None, "more": more}
+        return ToolCallResult(text="{}", data=data, is_error=False)
+
+    return transport, sent
+
+
+def _passthrough(transport, audit: list, gated: list):
+    async def call(tool_id, arguments, ctx, before_dispatch=None):
+        gated.append(dict(arguments))
+        held = await before_dispatch() if before_dispatch is not None else None
+        if held is not None:
+            return held
+        forward = run_dispatch.active().forwarding(transport)
+        try:
+            result = await forward(
+                CRM,
+                tool_id,
+                arguments=dict(arguments),
+                caller_user_id=ctx.authority.user_id,
+                reader_credential_only=True,
+                max_text_bytes=ctx.max_response_bytes,
+            )
+        except Exception as exc:
+            return PassthroughOutcome(UPSTREAM_ERROR, "upstream_error", str(exc))
+        audit.append(dict(arguments))
+        return _ok(result.data)
+
+    return call
+
+
+def _entry(dispatch, fetches, transport, allowance: int | None = None):
+    audit: list = []
+    charged: list = []
+    gated: list = []
+
+    def budget(key, cap):
+        if allowance is not None and len(charged) >= allowance:
+            return False
+        charged.append(key)
+        return True
+
+    token = run_dispatch._ACTIVE.set(dispatch)
+    try:
+        with run_dispatch.reused() as reused:
+            run = _run(fetches, _passthrough(transport, audit, gated), budget=budget)
+    finally:
+        run_dispatch._ACTIVE.reset(token)
+    return run, audit, charged, reused, gated
+
+
+def _walking(identity=_signed_in):
+    return SharedDispatch(identity, source=lambda _tool_id: CRM)
+
+
+def test_two_entries_walking_the_same_cursor_fetch_read_the_upstream_once_and_each_audit_their_pages():
+    transport, sent = _cursor_transport(3)
+    dispatch = _walking()
+    first, first_audit, first_charged, first_reused, _gated = _entry(dispatch, [_cursor_fetch()], transport)
+    second, second_audit, second_charged, second_reused, _gated = _entry(
+        dispatch, [_cursor_fetch(name="other")], transport
+    )
+    assert len(sent) == 3
+    assert first.fetches["issues"].complete
+    assert second.fetches["other"].rows == first.fetches["issues"].rows == ((1, None), (2, None), (3, None))
+    assert second_audit == first_audit and len(first_audit) == 3
+    assert len(first_charged) == len(second_charged) == 3
+    assert (len(first_reused), len(second_reused)) == (0, 3)
+
+
+def test_a_follower_of_a_failed_walk_walks_alone_from_page_one_with_its_own_cursors():
+    transport, sent = _cursor_transport(3, fail_on=2)
+    dispatch = _walking()
+    run = _entry(dispatch, [_cursor_fetch(), _cursor_fetch(name="twin")], transport)[0]
+    assert run.fetches["issues"].kind == UPSTREAM_ERROR
+    assert run.fetches["twin"].rows == ((1, None), (2, None), (3, None))
+    assert [call.get("after") for call in sent] == [None, "2@1", None, "2@3", "3@4"]
+
+
+def test_a_cursor_walk_under_another_credential_is_walked_again():
+    transport, sent = _cursor_transport(3)
+    credential = {"u1": "oauth-token-1"}
+    dispatch = _walking(lambda _source, user_id: credential.get(user_id))
+    first = _entry(dispatch, [_cursor_fetch()], transport)[0]
+    credential["u1"] = "oauth-token-2"
+    second = _entry(dispatch, [_cursor_fetch()], transport)[0]
+    assert len(sent) == 6
+    assert [call.get("after") for call in sent[3:]] == [None, "2@4", "3@5"]
+    assert second.fetches["issues"].rows == first.fetches["issues"].rows
+
+
+def test_an_incomplete_cursor_walk_is_not_shared():
+    transport, sent = _cursor_transport(3)
+    dispatch = _walking()
+    first = _entry(dispatch, [_cursor_fetch(max_pages=2)], transport)[0]
+    _entry(dispatch, [_cursor_fetch(max_pages=2)], transport)
+    assert (first.fetches["issues"].complete, first.fetches["issues"].reason) == (False, "page_cap")
+    assert len(sent) == 4 and not dispatch._walks and dispatch._stored == 0
+
+
+def test_a_rejected_replay_reaches_no_gate_charges_no_budget_and_writes_no_audit_row():
+    transport, sent = _cursor_transport(3)
+    credential = {"u1": "oauth-token-1"}
+    dispatch = _walking(lambda _source, user_id: credential.get(user_id))
+    _entry(dispatch, [_cursor_fetch()], transport)
+    credential["u1"] = "oauth-token-2"
+    run, audit, charged, _reused, gated = _entry(dispatch, [_cursor_fetch()], transport, allowance=3)
+    assert run.fetches["issues"].kind == "ok" and run.fetches["issues"].complete
+    assert len(sent) == 6 and len(charged) == 3 and len(audit) == 3 and len(gated) == 3
+
+
+def test_walk_keys_tell_whether_every_input_is_a_cursor_walk():
+    from src.artifacts.mcp_fetch import walk_keys
+
+    run_date = date(2026, 11, 29)
+    keys, only_walks = walk_keys([_cursor_fetch(), _cursor_fetch(name="other")], run_date)
+    assert len(keys) == 1 and only_walks is True
+    keys, only_walks = walk_keys([_cursor_fetch(), _fetch(name="single")], run_date)
+    assert len(keys) == 1 and only_walks is False
+    assert walk_keys([_fetch()], run_date) == (frozenset(), False)

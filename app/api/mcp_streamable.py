@@ -145,12 +145,10 @@ def _headers() -> dict[str, str]:
 
 
 def _transport_label() -> str:
-    from app.auth.mcp_oauth import KAI_BROKER_CLIENT_ID, NATIVE_SANDBOX_BROKER_CLIENT_ID
+    from app.auth.mcp_oauth import NATIVE_SANDBOX_BROKER_CLIENT_ID
 
     access = get_access_token()
     client_id = getattr(access, "client_id", None)
-    if client_id == KAI_BROKER_CLIENT_ID:
-        return "kai"
     if client_id == NATIVE_SANDBOX_BROKER_CLIENT_ID:
         return "native"
     if is_edge_client(client_id):
@@ -279,23 +277,23 @@ def _current_chat_session_id() -> str | None:
     access = get_access_token()
     if access is None or not access.token:
         return None
-    from app.auth.jwt import verify_token
+    try:
+        from app.auth.jwt import verify_token
 
-    session_id = (verify_token(access.token) or {}).get("chat_session_id")
+        session_id = (verify_token(access.token) or {}).get("chat_session_id")
+    except Exception:
+        logger.debug("Streamable MCP: chat session resolution failed", exc_info=True)
+        return None
     return session_id if isinstance(session_id, str) and session_id else None
 
 
 def _current_chat_turn_id() -> str | None:
-    access = get_access_token()
-    if access is None or not access.token:
+    session_id = _current_chat_session_id()
+    if session_id is None:
         return None
     try:
-        from app.auth.jwt import verify_token
         from app.chat.session_status import read_executing_turn
 
-        session_id = (verify_token(access.token) or {}).get("chat_session_id")
-        if not isinstance(session_id, str) or not session_id:
-            return None
         return read_executing_turn(session_id)
     except Exception:
         logger.debug("Streamable MCP: chat turn resolution failed", exc_info=True)
@@ -307,8 +305,7 @@ def _current_caller_agent_id() -> str | None:
     vault — ``None`` for every ordinary MCP client.
 
     Only a token minted server-side for a chat session carries a
-    ``chat_session_id`` claim: the kai engine bridge (``/api/kai/mcp``) mints
-    one for a passthrough agent's owner. Resolution goes through the one
+    ``chat_session_id`` claim: the broker mints one for a passthrough agent's owner. Resolution goes through the one
     shared helper (``app.api.mcp_policy.credential_agent_id``) the REST
     passthrough uses, which also requires the token's subject to own the
     session's agent.
@@ -394,13 +391,13 @@ def _caller_has_shared_notes() -> bool:
     return caller_has_shared_notes(access.token)
 
 
-def _caller_in_artifact_chat() -> bool:
+def _caller_in_chat_session() -> bool:
     access = get_access_token()
     if access is None or not access.token:
         return False
-    from app.chat.artifact_delegation_guard import token_is_artifact_conversation
+    from app.chat.artifact_delegation_guard import token_is_chat_session_without_agent_ask
 
-    return token_is_artifact_conversation(access.token)
+    return token_is_chat_session_without_agent_ask(access.token)
 
 
 def _oauth_client_registration_options() -> ClientRegistrationOptions:
@@ -1076,7 +1073,7 @@ def _register_dynamic_tools(mcp: MCPServer) -> None:
             caller_id_fn=_current_caller_id,
             caller_agent_fn=_current_caller_agent_id,
             caller_may_remember_fn=_caller_may_remember,
-            caller_in_artifact_chat_fn=_caller_in_artifact_chat,
+            caller_in_artifact_chat_fn=_caller_in_chat_session,
             admin_closed_fn=_admin_gate_closed,
             passthrough_caller_fn=_current_passthrough_caller,
             caller_graph_disabled_fn=_caller_graph_disabled,
@@ -1098,6 +1095,17 @@ def _register_dynamic_tools(mcp: MCPServer) -> None:
     mcp.middleware.append(_mark_always_loaded_tools)
 
 
+def _requested_surface(ctx: Any) -> str | None:
+    from app.chat import tool_search
+
+    try:
+        headers = ctx.request.headers
+    except Exception:
+        return None
+    value = headers.get(tool_search.SURFACE_HEADER) if headers is not None else None
+    return value.strip().lower() if isinstance(value, str) else None
+
+
 async def _mark_always_loaded_tools(ctx: Any, call_next: Callable[[Any], Any]) -> Any:
     result = await call_next(ctx)
     if getattr(ctx, "method", None) != "tools/list" or _transport_label() != "native":
@@ -1105,10 +1113,9 @@ async def _mark_always_loaded_tools(ctx: Any, call_next: Callable[[Any], Any]) -
     from app.chat import tool_search
 
     try:
-        if not await asyncio.to_thread(tool_search.tool_search_enabled):
-            return result
-        names = await asyncio.to_thread(tool_search.always_loaded_tool_names)
-        return tool_search.mark_always_loaded(result, names)
+        names = await asyncio.to_thread(tool_search.always_loaded_tool_names, _current_chat_session_id())
+        marked = tool_search.mark_always_loaded(result, names)
+        return tool_search.narrow_to_surface(marked, names, _requested_surface(ctx))
     except Exception:
         logger.exception("Streamable MCP: always-loaded tool marking failed; listing tools unmarked")
         return result

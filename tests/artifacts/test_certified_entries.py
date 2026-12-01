@@ -613,3 +613,172 @@ def test_rows_of_an_active_followed_certification_stay_while_governance_is_off(
             {"id": followed["id"]},
         )
     assert live.snapshot(pub, "big")["rows"] == []
+
+
+DATED_SQL = "SELECT SUM(amount) AS total FROM subs WHERE day >= $date_from AND day < $date_to AND day <= $as_of"
+DATED_PARAMETERS = [
+    {"name": "date_from", "type": "date"},
+    {"name": "date_to", "type": "date"},
+    {"name": "as_of", "type": "date"},
+]
+
+
+def _on(monkeypatch, day: str) -> None:
+    from datetime import date
+
+    monkeypatch.setattr("src.artifacts.reader_params.today", lambda: date.fromisoformat(day))
+
+
+def _dated_sql(date_from: str, date_to: str, as_of: str) -> str:
+    return (
+        DATED_SQL.replace("$date_from", f"DATE '{date_from}'")
+        .replace("$date_to", f"DATE '{date_to}'")
+        .replace("$as_of", f"DATE '{as_of}'")
+    )
+
+
+def test_relative_date_forms_resolve_against_the_given_utc_day():
+    from datetime import date
+
+    from src.artifacts.reader_params import resolve_relative
+
+    day = date(2026, 11, 24)
+    forms = [
+        "today",
+        {"months_ago": 12},
+        {"months_ago": 0},
+        {"months_ago": -1},
+        {"year_start": 0},
+        {"year_start": 1},
+        {"year_start": -1},
+        {"year_start": -2},
+        {"month_end_ago": 1},
+        {"month_end_ago": 0},
+        {"month_end_ago": 9},
+    ]
+    assert [resolve_relative(form, "d", day) for form in forms] == [
+        "2026-11-24",
+        "2025-11-01",
+        "2026-11-01",
+        "2026-12-01",
+        "2026-01-01",
+        "2025-01-01",
+        "2027-01-01",
+        "2028-01-01",
+        "2026-10-31",
+        "2026-11-30",
+        "2026-02-28",
+    ]
+
+
+def test_a_sql_entry_resolves_months_ago_with_the_shared_resolver(monkeypatch):
+    from types import SimpleNamespace
+
+    from src.artifacts import reader_params
+
+    _on(monkeypatch, "2026-11-24")
+    query = SimpleNamespace(
+        sql="SELECT 1 FROM t WHERE d >= $from AND d < $to",
+        parameters=[
+            {"name": "from", "type": "date", "min": {"months_ago": 24}, "default": {"months_ago": 12}},
+            {"name": "to", "type": "date", "min": {"months_ago": 24}, "default": {"months_ago": 0}},
+        ],
+    )
+    bound = reader_params.bind_entry(query)
+    assert "DATE '2025-11-01'" in bound.sql and "DATE '2026-11-01'" in bound.sql
+    picked = reader_params.bind_entry(query, reader_params.decode({"from": {"year_start": 0}}))
+    assert "DATE '2026-01-01'" in picked.sql
+
+
+def test_a_certified_entry_stores_relative_dates_as_written_and_moves_with_the_utc_day(
+    svc, repos, certified, live, runner, store, monkeypatch
+):
+    certified["recertify"](DATED_SQL, DATED_PARAMETERS)
+    _on(monkeypatch, "2026-11-24")
+    written = {"date_from": {"months_ago": 12}, "date_to": {"months_ago": 0}, "as_of": "today"}
+    entry = {"name": "big", "certified_query": SLUG, "params": written}
+    pub = _artifact(svc, repos, mode="shared", queries=[entry])
+    version = repos["pub"].get_version(pub["id"], 1)
+    assert json.loads(store.objects[version["queries_key"]])["queries"][0]["params"] == written
+
+    first = _dated_sql("2025-11-01", "2026-11-01", "2026-11-24")
+    runner.results[first] = FakeResult(columns=["total"], rows=[[1]])
+    live.refresh_shared(pub, actor_user_id="u1")
+    assert runner.calls[-1]["sql"] == first
+    assert live.snapshot(pub, "big")["rows"] == [[1]]
+    evidence = repos["data"].get(pub["id"], "big")["evidence"]
+    assert evidence["params_stored"] == written
+    assert evidence["params_echo"] == {"date_from": "2025-11-01", "date_to": "2026-11-01", "as_of": "2026-11-24"}
+
+    query = live.manifest(pub).get("big")
+    found = {"result_id": repos["data"].get(pub["id"], "big")["result_id"]}
+    proof = live.certified_binding(pub, "big", found, VIEWER)
+    assert live.certified_denial(pub, query, VIEWER, proof) is None
+
+    _on(monkeypatch, "2026-12-02")
+    assert live.certified_denial(pub, query, VIEWER, proof) is not None
+    moved = live.snapshot(pub, "big")
+    assert moved["rows"] == [] and moved["verification"]["reason"] == "dates_moved"
+    assert live.auto_refresh_candidates(pub) == ["big"]
+
+    assert live.next_allowed_at(pub) is None
+    second = _dated_sql("2025-12-01", "2026-12-01", "2026-12-02")
+    runner.results[second] = FakeResult(columns=["total"], rows=[[2]])
+    live.refresh_shared(pub, actor_user_id="u1")
+    assert runner.calls[-1]["sql"] == second
+    assert live.snapshot(pub, "big")["rows"] == [[2]]
+
+
+@pytest.mark.parametrize(
+    ("params", "named"),
+    [
+        ({"date_from": {"months_ago": 1201}, "date_to": "today", "as_of": "today"}, "date_from"),
+        ({"date_from": "today", "date_to": {"weeks_ago": 1}, "as_of": "today"}, "date_to"),
+        ({"date_from": "today", "date_to": "today", "as_of": {"year_start": True}}, "as_of"),
+    ],
+)
+def test_a_malformed_relative_date_is_refused_at_publish_naming_the_parameter(
+    svc, repos, certified, monkeypatch, params, named
+):
+    certified["recertify"](DATED_SQL, DATED_PARAMETERS)
+    _on(monkeypatch, "2026-11-24")
+    with pytest.raises(ArtifactError) as raised:
+        _artifact(svc, repos, mode="shared", queries=[{"name": "big", "certified_query": SLUG, "params": params}])
+    assert raised.value.status == 422 and f"'{named}'" in raised.value.findings[0]["error"]
+
+
+def test_a_relative_date_on_a_parameter_that_is_not_a_date_is_refused_at_publish(svc, repos, certified):
+    certified["certify"]()
+    with pytest.raises(ArtifactError) as raised:
+        _artifact(svc, repos, mode="shared", queries=[{**ENTRY, "params": {"n": {"days_ago": 1}}}])
+    assert raised.value.status == 422 and "'n'" in raised.value.findings[0]["error"]
+
+
+def test_certification_and_the_run_endpoint_keep_literal_dates_only():
+    with pytest.raises(binder.CertifiedQueryError):
+        binder.coerce_value("date", "today", "as_of")
+    with pytest.raises(binder.CertifiedQueryError):
+        binder.coerce_value("date", {"months_ago": 0}, "as_of")
+
+
+def test_a_viewer_result_of_moved_dates_is_a_miss(svc, repos, certified, live, runner, monkeypatch):
+    certified["recertify"](DATED_SQL, DATED_PARAMETERS)
+    _on(monkeypatch, "2026-11-24")
+    params = {"date_from": {"months_ago": 1}, "date_to": {"months_ago": 0}, "as_of": "today"}
+    pub = _artifact(svc, repos, mode="viewer", queries=[{"name": "big", "certified_query": SLUG, "params": params}])
+    live.refresh_viewer(pub, viewer=VIEWER)
+    assert live.snapshot(pub, "big", viewer=VIEWER) is not None
+    _on(monkeypatch, "2026-11-25")
+    assert live.snapshot(pub, "big", viewer=VIEWER) is None
+
+
+def test_the_cli_sends_a_relative_date_param_as_an_object():
+    from cli.commands.artifact import _filters_body
+
+    raw = ["from=date:months_ago:12", "to=date:year_start:-1", "as_of=today", "label=months_ago:1"]
+    assert _filters_body(None, None, None, raw)["params"] == {
+        "from": {"months_ago": 12},
+        "to": {"year_start": -1},
+        "as_of": "today",
+        "label": "months_ago:1",
+    }

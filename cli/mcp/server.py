@@ -341,11 +341,18 @@ def collection_get(collection_id: str, limit: int = 25, offset: int = 0, q: str 
 
 
 @tool(read_only=True)
-def collections_search(query: str, k: int = 10, collection_id: str = "", path_prefix: str = "") -> dict:
+def collections_search(
+    query: str, k: int = 10, collection_id: str = "", path_prefix: str = "", formats: list[str] | None = None
+) -> dict:
     """Hybrid search across your accessible file Collections (RBAC-filtered). Matching is whole word, there is no wildcard, and file names are a fallback, consulted only when no passage explains the question better — so an empty result is a wording miss far more often than an access problem; read the response's ``hint`` before concluding anything from it.
 
     Returns ranked chunks with citations (``filename``, ``ordinal``, ``text``,
     ``score``). Optionally restrict to one collection via ``collection_id``.
+    Each hit also carries ``page`` (the passage's page, when the index knows
+    it), ``modified_at`` and ``modified_by`` (when the source system, e.g.
+    SharePoint, last changed the file and who did), each ``null`` when
+    unknown. An uploaded file has no source, so its ``modified_at`` and
+    ``modified_by`` are always ``null``.
 
     The response's ``retrieval`` field says how results were ranked:
     ``hybrid`` (lexical + semantic) or ``lexical_only`` — the degraded mode
@@ -427,12 +434,16 @@ def collections_search(query: str, k: int = 10, collection_id: str = "", path_pr
         collection_id: Optional ``col_...`` id to restrict the search.
         path_prefix: Optional folder path prefix to restrict the search
             (e.g. ``"00_Customers/Acme/"``). Empty string means no filter.
+        formats: Optional file formats (extensions without the dot, e.g.
+            ``["pdf", "docx"]``) to restrict the search to. Empty means no filter.
     """
     params: dict = {"q": query, "k": k}
     if collection_id:
         params["corpus_id"] = collection_id
     if path_prefix:
         params["path_prefix"] = path_prefix
+    if formats:
+        params["format"] = list(formats)
     try:
         return compact_search_results(api_get_json("/api/collections/search", **params), "collections_search")
     except V2ClientError as exc:
@@ -1122,12 +1133,14 @@ def report_issue(
 
 
 @tool(read_only=True)
-def list_my_issues(status: str = issue_status_filter.DEFAULT, limit: int = 50) -> dict:
+def list_my_issues(status: str = issue_status_filter.DEFAULT, limit: int = 50, q: str = "") -> dict:
     """List your own issue reports.
 
     status: active (not resolved, the default) | open | awaiting_customer |
     resolved | all. ``awaiting_customer`` is set by the support tracker or
     staff and means the reporter is the one being waited on.
+    q: only reports whose title or message holds every word, ignoring case
+    and accents; ``#N`` also matches report N.
 
     Same tool as the server's `list_my_issues`.
     """
@@ -1137,7 +1150,8 @@ def list_my_issues(status: str = issue_status_filter.DEFAULT, limit: int = 50) -
     # refuses a token the caller never chose, and only that token is retried.
     for token in (status, issue_status_filter.FALLBACK):
         try:
-            return api_get_json("/api/issues/mine", status=token, limit=limit, headers=_ISSUE_HEADERS)
+            search = {"q": q.strip()} if q.strip() else {}
+            return api_get_json("/api/issues/mine", status=token, limit=limit, headers=_ISSUE_HEADERS, **search)
         except V2ClientError as exc:
             retryable = token == issue_status_filter.DEFAULT and issue_status_filter.refuses_the_token(
                 exc.status_code, exc.body
@@ -1234,9 +1248,12 @@ def data_apps_list(
               every app, with ``visible_as_admin`` on the ones only
               an admin sees), ``"mine"`` (you own or collaborate on),
               ``"shared"`` (reachable through a grant only) or
-              ``"instance"`` (every app, admins only; same as ``all`` for an admin).
+              ``"instance"`` (every app, service apps included, admins only).
               An app that runs as a service account (a Service app) carries
-              ``service_account``.
+              ``service_account``. Outside ``"instance"`` a service app is
+              listed only to people it is shared with (a group they are in or
+              everyone), not to its owner, collaborators or admins for that
+              alone; ``agnes admin apps usage --service`` lists them all.
         label: Optional one of YOUR private labels (see ``data_app_label``); only apps carrying it.
         trashed: List the apps in trash instead (yours; an admin sees all); each carries ``trashed_at``.
 
@@ -1717,7 +1734,11 @@ def data_app_action_call(slug: str, action: str, parameters: dict | None = None)
             typed (``string``, ``number``, ``date``). Omit when the action declares none.
 
     Returns ``{app, action, acting_as: {kind, label}, status_code, ok, body, truncated,
-    untrusted_data, notice}``. Mirrors ``POST /api/data-apps/{slug}/actions/{action}/call``
+    untrusted_data, notice}``. A sleeping app is started by the call; while it is not up the call
+    answers ``app_waking`` (it was asleep) or ``app_starting`` (it was already starting) with
+    ``retry_after_seconds`` 30: tell the person, then call the same action again after about 30
+    seconds, and keep doing so while it answers those; ``app_not_running`` means the owner has to
+    start it, do not retry. Mirrors ``POST /api/data-apps/{slug}/actions/{action}/call``
     and ``agnes app actions call``.
     """
     try:
@@ -1800,7 +1821,7 @@ def data_app_action_read(slug: str, action: str, parameters: dict | None = None)
         action: A ``read_only`` action name from ``data_app_agent_info``.
         parameters: The action's parameters as an object. Omit when it declares none.
 
-    Returns the same object as ``data_app_action_call``. Mirrors
+    Returns the same object as ``data_app_action_call``; a sleeping or starting app answers ``app_waking`` / ``app_starting`` and you retry after 30 seconds as described there. Mirrors
     ``POST /api/data-apps/{slug}/actions/{action}/call`` with ``require_read_only`` and
     ``agnes app actions call --read-only``.
     """
@@ -2682,6 +2703,7 @@ def data_app_set_settings(
     slug: str,
     idle_timeout_s: int | None = None,
     sleep_mode: Literal["recreate", "pause"] | None = None,
+    stop_paused_after_s: int | Literal["default"] | None = None,
     files_cache_ttl_s: int | None = None,
     criticality: Literal[1, 2, 3] | None = None,
     size: Literal["xsmall", "small", "medium", "large"] | None = None,
@@ -2709,6 +2731,10 @@ def data_app_set_settings(
         slug:              The app's slug.
         idle_timeout_s:    Seconds idle before the app sleeps.
         sleep_mode:        ``"recreate"`` or ``"pause"``.
+        stop_paused_after_s: Seconds a paused app keeps its memory before its container is
+                           removed (60-172800, ``0`` keeps it paused); ``"default"`` returns it to
+                           the instance's ``sleep_limits.stop_paused_after_s``. An owner may set at
+                           most that (``stop_paused_after_above_limit``). Postgres app-state only.
         files_cache_ttl_s: Seconds browsers may cache files served from this
                            app's Files feature (0-86400; 0 disables caching).
                            Postgres app-state only.
@@ -2738,6 +2764,8 @@ def data_app_set_settings(
         }.items()
         if value is not None
     }
+    if stop_paused_after_s is not None:
+        payload["stop_paused_after_s"] = None if stop_paused_after_s == "default" else stop_paused_after_s
     try:
         return api_patch_json(f"/api/data-apps/{_app_segment(slug, 'slug')}", payload)
     except V2ClientError as exc:
@@ -3083,8 +3111,10 @@ def data_app_job_runs(slug: str, job: str, run_id: str | None = None, limit: int
         limit:  Max runs listed, newest first (default 20, max 50).
 
     Returns ``{"data": [{"id", "job", "status", "started_at", "finished_at", "exit_code", "summary",
-    "triggered_by", "triggered_by_email", "deployment_id", "timeout_s"}], "has_more", "next_cursor"}``; status
-    is ``running``, ``succeeded``, ``failed``, ``timed_out`` or ``lost``. Mirrors
+    "triggered_by", "triggered_by_email", "started_by", "started_by_workflow", "deployment_id", "timeout_s"}],
+    "has_more", "next_cursor"}``; status is ``running``, ``succeeded``, ``failed``, ``timed_out`` or ``lost``.
+    ``started_by`` says who started it in words (``Workflow <name>`` when you may open that workflow's run, else
+    ``A workflow``); ``started_by_workflow`` names that run only for a reader who may open it. Mirrors
     ``GET /api/data-apps/{slug}/jobs/{name}/runs[/{run_id}]`` and ``agnes app jobs runs`` / ``show``.
     """
     base = f"/api/data-apps/{_app_segment(slug, 'slug')}/jobs/{_app_segment(job, 'job')}/runs"
@@ -3487,9 +3517,10 @@ def run() -> None:
         registered = _registered_tools()
         for name in builtin_tool_names:
             registered.pop(name, None)
-        from cli.mcp import step_web
+        from cli.mcp import step_data, step_web
 
         step_web.register(mcp)
+        step_data.register(mcp)
     else:
         install_client_record(mcp)
     mcp.run()

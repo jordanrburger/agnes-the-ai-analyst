@@ -1,6 +1,7 @@
 import { RowActions, StatusMark } from '../../patterns'
 import { BuilderItem } from '../../patterns/BuilderShell'
-import { scheduleCadenceText, zoneWords } from './cadence'
+import { zoneWords } from '../../patterns/cadence'
+import { scheduleCadenceText } from './cadence'
 import { LastRun } from './LastRun'
 import { dispatchBadge, type AgentSchedule } from './schedules'
 import type { BuilderSchedules } from './useBuilderSchedules'

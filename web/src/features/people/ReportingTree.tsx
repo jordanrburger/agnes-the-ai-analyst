@@ -164,7 +164,7 @@ export function ReportingTree({
   const membership = layer?.membership
   const chartTree = useMemo(
     () =>
-      toChartTree(tree, you, isOpen, {
+      toChartTree(tree, you, {
         group,
         accessGroups,
         unit,
@@ -172,7 +172,7 @@ export function ReportingTree({
         onOpenPerson: opener,
         onOpenAgent: agentOpener,
       }),
-    [tree, you, isOpen, group, accessGroups, unit, membership, hovered, opener, agentOpener],
+    [tree, you, group, accessGroups, unit, membership, hovered, opener, agentOpener],
   )
   const stubs = useMemo(() => {
     if (full) return undefined
@@ -369,16 +369,6 @@ export function ReportingTree({
 
   return framed(
     <>
-      <ReportingChartControls
-        startLabel={startLabel}
-        from={Boolean(from)}
-        up={
-          from && above ? { name: personName(above), onUp: () => onFrom(above.email) } : undefined
-        }
-        onTop={goTop}
-        onExpandAll={expandAll}
-        onCollapseAll={collapseAll}
-      />
       {notice}
       <OrgChart
         label="Org chart"
@@ -406,6 +396,20 @@ export function ReportingTree({
         exportAgentsLabel={includeAgents ? 'Agents' : undefined}
         exportKey={layer ? groupsExportKey(layer) : undefined}
         summary={line}
+        controls={
+          <ReportingChartControls
+            startLabel={startLabel}
+            from={Boolean(from)}
+            up={
+              from && above
+                ? { name: personName(above), onUp: () => onFrom(above.email) }
+                : undefined
+            }
+            onTop={goTop}
+            onExpandAll={expandAll}
+            onCollapseAll={collapseAll}
+          />
+        }
         selected={selected}
         lensOn={lensOn(lens) || Boolean(layer)}
         fit={lensOn(lens)}

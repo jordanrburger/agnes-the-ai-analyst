@@ -33,7 +33,7 @@ def test_partition_key_year():
 def test_partition_key_accepts_datetime():
     from connectors.keboola.partitioned import partition_key_for
 
-    assert partition_key_for(datetime(2026, 5, 7, 12, 30), "day") == "2026_05_07"
+    assert partition_key_for(datetime(2026, 5, 7, 12, 30), "day") == "2026_05_07"  # noqa: DTZ001
 
 
 def test_partition_key_accepts_pandas_timestamp():

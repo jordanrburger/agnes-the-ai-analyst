@@ -36,11 +36,6 @@ from app.chat.profiles import (
 
 logger = logging.getLogger(__name__)
 
-#: Where ``ChatManager.create_session`` shares a profiled session's slug and
-#: its create-time context (``{"profile", "context"}``, JSON) with every other
-#: process: a second gateway attaching the session, and the api process that
-#: packs the ``kai-agent`` workspace (``GET /api/kai/workspace``). Spawn-time
-#: only, expires with the manager's TTL.
 PROFILE_KV_PREFIX = "chat:profile:"
 
 #: Longest artifact title the chat's "Discussing: <title> (vN)" line carries
@@ -418,13 +413,9 @@ def resolve_session_profile(
     """The static profile ``session`` runs under — its persona with the
     session's own context appended — or ``None`` for an unprofiled session.
 
-    The single resolution BOTH delivery paths use: the native providers'
-    spawn (``ChatManager._spawn_live``, which materializes the result into the
-    session directory) and the ``kai-agent`` workspace tarball
-    (``app/api/kai.py::_build_workspace_archive``), which that engine reads
-    instead of any directory. They used to disagree — the tarball never
-    consulted the profile at all, so every Studio, builder and Discuss session
-    ran as a plain chat there.
+    The resolution the native providers' spawn uses
+    (``ChatManager._spawn_live``, which materializes the result into the
+    session directory).
 
     Sources, first hit wins: the caller's in-process hints (``slug`` /
     ``context`` — the creating gateway's own dictionaries), then the shared

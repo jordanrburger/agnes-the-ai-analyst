@@ -35,7 +35,7 @@ def describe(
             )
         else:
             typer.echo(f"Error: describe failed: {e}", err=True)
-        raise typer.Exit(5 if e.status_code >= 500 else 8 if e.status_code == 403 else 2)
+        raise typer.Exit(5 if e.status_code >= 500 else 8 if e.status_code == 403 else 2) from e
 
     # Table access policies (§10): `sample.row_scope` is present when this
     # table's rows are filtered by an access policy -- disclose it the same

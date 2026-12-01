@@ -25,6 +25,7 @@ MAX_NAME_CHARS = 100
 MAX_NAMESPACE_CHARS = 100
 
 PLACEHOLDER = {"person": "unassigned", "agent": "unassigned"}
+AGENT_OUTPUT = {"answer": "string"}
 
 _RESERVED_NAMES = frozenset({"bindings", "run", "item", "choice", "output"})
 
@@ -675,7 +676,15 @@ class _Converter:
         else:
             pad = self.unique(f"pass_{label}"[:32])
             self.binding_info[binding]["used_by"].append(pad)
-            case["do"] = [{pad: {"agent": f"$bindings.{binding}", "task": "The condition held; confirm and continue."}}]
+            case["do"] = [
+                {
+                    pad: {
+                        "agent": f"$bindings.{binding}",
+                        "task": "The condition held; confirm and continue.",
+                        "output_schema": dict(AGENT_OUTPUT),
+                    }
+                }
+            ]
             cases = [case, {"default": "end"}]
             self.end_count += 1
             reason = (
@@ -795,7 +804,11 @@ class _Converter:
         if tag in _AUTOMATED_TASKS:
             binding = self.binding("agent", lane, step, hints)
             extra = "The BPMN script body is not carried over." if tag == "scriptTask" else ""
-            body: dict[str, Any] = {"agent": f"$bindings.{binding}", "task": self.task_text(node, extra) or step}
+            body: dict[str, Any] = {
+                "agent": f"$bindings.{binding}",
+                "task": self.task_text(node, extra) or step,
+                "output_schema": dict(AGENT_OUTPUT),
+            }
             reason: str | None
             became = f"agent step {step!r} (placeholder; the designer chooses an agent or replaces it with a call)"
             reason = {
@@ -1060,6 +1073,7 @@ class _Converter:
                         pad: {
                             "agent": f"$bindings.{agent_binding}",
                             "task": f"Nothing to do on the path '{label}'; confirm and continue.",
+                            "output_schema": dict(AGENT_OUTPUT),
                         }
                     }
                 ]

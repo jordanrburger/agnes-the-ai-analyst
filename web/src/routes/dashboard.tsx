@@ -24,6 +24,7 @@ import { leavesShell } from '../routePattern'
 import { LandingPage } from '../patterns/LandingPage'
 import { formatTimestamp } from '../patterns/timeFormat'
 import { toast } from '../patterns/toast'
+import { brandNames } from '../brand'
 
 export const Route = createFileRoute('/dashboard')({
   validateSearch: (search: Record<string, unknown>) => ({
@@ -111,7 +112,7 @@ function DashboardRoute() {
     },
     [layout, update],
   )
-  const brand = bootstrap.instance.brand_short || bootstrap.instance.brand || 'Agnes'
+  const brand = brandNames(bootstrap.instance).short
   const now = new Date()
   const first = firstName(bootstrap.user.name)
   const onTrack =

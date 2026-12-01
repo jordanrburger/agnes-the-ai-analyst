@@ -180,7 +180,7 @@ export function CatalogPanel({
         entry={phase.entry}
         groups={groups.data}
         isPending={groups.isPending}
-        failed={groups.isError}
+        failed={groups.isError ? groups : undefined}
         selected={flow.selectedGroups}
         onChange={flow.setSelectedGroups}
         allowWrites={flow.allowWrites}
@@ -224,13 +224,7 @@ export function CatalogPanel({
   } else if (phase.kind === 'result') {
     title = phase.title
     subtitle = undefined
-    body = (
-      <ResultStep
-        entry={phase.entry}
-        lines={phase.lines}
-        signInRedirectUri={phase.signInRedirectUri}
-      />
-    )
+    body = <ResultStep entry={phase.entry} lines={phase.lines} />
     footer = (
       <Actions>
         <Button asChild variant="secondary">

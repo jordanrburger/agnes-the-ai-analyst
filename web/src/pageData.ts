@@ -1,5 +1,6 @@
 import type { ApiClient } from './api/client'
 import { currentIdentity, responseMatchesIdentity } from './api/identityChange'
+import { sessionFetch } from './api/sessionExpiry'
 import { type Bootstrap, BootstrapSchema, routeEntryFor } from './bootstrap'
 
 type PageFields = Partial<Bootstrap>
@@ -29,9 +30,25 @@ const preparedArtifactSettings = new WeakMap<
   }
 >()
 
-async function artifactsSettings(api: ApiClient, identity?: string): Promise<PageFields> {
+declare global {
+  interface Window {
+    __agnesArtifactSettings?: {
+      identity: string
+      url: string
+      at: number
+      response: Promise<Response | null>
+    }
+  }
+}
+
+async function artifactsSettings(
+  api: ApiClient,
+  identity?: string,
+  early?: (request: Request) => Promise<Response>,
+): Promise<PageFields> {
   const result = await api.GET('/api/page-data/artifacts', {
     cache: identity ? 'no-store' : undefined,
+    fetch: early,
   })
   if (!result.response.ok || (identity && !responseMatchesIdentity(result.response, identity)))
     return {}
@@ -56,7 +73,23 @@ export function prepareArtifactSettings(api: ApiClient, identity: string): Promi
   return result
 }
 
+function adoptEarlyArtifactSettings(api: ApiClient): void {
+  const early = typeof window !== 'undefined' ? window.__agnesArtifactSettings : undefined
+  if (!early) return
+  delete window.__agnesArtifactSettings
+  if (!early.identity || currentIdentity() !== early.identity) return
+  const result = artifactsSettings(api, early.identity, async (request) => {
+    if (request.url === early.url && !request.headers.has('Authorization')) {
+      const response = await early.response
+      if (response) return response
+    }
+    return sessionFetch(request)
+  }).catch(() => ({}))
+  preparedArtifactSettings.set(api, { identity: early.identity, startedAt: early.at, result })
+}
+
 async function loadArtifactSettings(api: ApiClient): Promise<PageFields> {
+  adoptEarlyArtifactSettings(api)
   const identity = currentIdentity()
   const prepared = freshArtifactSettings(api, identity)
   preparedArtifactSettings.delete(api)

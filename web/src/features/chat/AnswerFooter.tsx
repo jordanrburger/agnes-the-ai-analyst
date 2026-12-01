@@ -1,10 +1,12 @@
 import { AnswerActions, Button, type AnswerVote } from '@keboola/design'
-import { Copy, Ellipsis, FilePlus, Info, Pin, Zap } from '@keboola/design/icons'
+import { Copy, Ellipsis, FilePlus, Info, Pin, RotateCcw, Zap } from '@keboola/design/icons'
 import { useState } from 'react'
 import { ChatAnswerActions, OverflowMenu, Timestamp, useLookNext } from '../../patterns'
+import { IconButton } from '../../patterns/IconButton'
 import { toast } from '../../patterns/toast'
 import { copyText as copyToClipboard } from '../../patterns/useCopy'
 import { handAnswerToArtifact, handQuestionToAgentBuilder } from './answerHandoff'
+import { useBubbleActions } from './bubbleActions'
 import type { BadAnswer, SendBadAnswer } from './badAnswer'
 import { QuickFeedbackCard } from './QuickFeedbackCard'
 import { PIN_COPY } from './pinHome'
@@ -45,6 +47,7 @@ export const AnswerFooter = ({
   focusComposer?: () => void
 }) => {
   const next = useLookNext()
+  const bubbles = useBubbleActions()
   const [vote, setVote] = useState<AnswerVote | null>(null)
   const [askingWhy, setAskingWhy] = useState(false)
   const [sendingWhy, setSendingWhy] = useState(false)
@@ -62,13 +65,18 @@ export const AnswerFooter = ({
       () => undefined,
     )
   }
+  const reactedDown = bubbles !== null && turnId !== undefined && bubbles.downTurn === turnId
+  const stopAsking = () => {
+    setAskingWhy(false)
+    if (reactedDown) bubbles.clearDown()
+  }
   const sendWhy = (detail: BadAnswer) => {
     if (!turnId || !onBadAnswer) return
     setSendingWhy(true)
     onBadAnswer(turnId, question, detail).then(
       () => {
         setSendingWhy(false)
-        setAskingWhy(false)
+        stopAsking()
         focusComposer?.()
       },
       () => setSendingWhy(false),
@@ -128,7 +136,47 @@ export const AnswerFooter = ({
         },
       ]
     : []
-  const actions = (
+  const menu = next && extras.length > 0 && (
+    <OverflowMenu
+      label="More actions"
+      tooltip="More"
+      items={[...extras]
+        .sort((a, b) => MENU_ORDER.indexOf(a.id) - MENU_ORDER.indexOf(b.id))
+        .map((item) => ({ label: item.label, onSelect: item.onSelect }))}
+      trigger={
+        <Button variant="invisible" size="icon-xs" aria-label="More actions">
+          <Ellipsis aria-hidden />
+        </Button>
+      }
+    />
+  )
+  const reacted = bubbles !== null && (
+    <ChatAnswerActions time={createdAt ? <Timestamp value={createdAt} /> : undefined}>
+      {[...copyAction, ...(next ? [] : extras)].map((item) => (
+        <IconButton
+          key={item.id}
+          label={item.label}
+          variant="invisible"
+          size="icon-xs"
+          onClick={item.onSelect}
+        >
+          {item.icon}
+        </IconButton>
+      ))}
+      {onAskAgain && (
+        <IconButton
+          label="Ask the same question again"
+          variant="invisible"
+          size="icon-xs"
+          onClick={onAskAgain}
+        >
+          <RotateCcw aria-hidden />
+        </IconButton>
+      )}
+      {menu}
+    </ChatAnswerActions>
+  )
+  const actions = reacted || (
     <ChatAnswerActions time={createdAt ? <Timestamp value={createdAt} /> : undefined}>
       <AnswerActions
         groupDivider={next || undefined}
@@ -147,23 +195,10 @@ export const AnswerFooter = ({
         onRegenerate={onAskAgain}
         regenerateLabel="Ask the same question again"
       />
-      {next && extras.length > 0 && (
-        <OverflowMenu
-          label="More actions"
-          tooltip="More"
-          items={[...extras]
-            .sort((a, b) => MENU_ORDER.indexOf(a.id) - MENU_ORDER.indexOf(b.id))
-            .map((item) => ({ label: item.label, onSelect: item.onSelect }))}
-          trigger={
-            <Button variant="invisible" size="icon-xs" aria-label="More actions">
-              <Ellipsis aria-hidden />
-            </Button>
-          }
-        />
-      )}
+      {menu}
     </ChatAnswerActions>
   )
-  if (!askingWhy) return actions
+  if (!askingWhy && !(reactedDown && onBadAnswer)) return actions
   return (
     <div className="tw:flex tw:flex-col tw:gap-3">
       {actions}
@@ -172,7 +207,7 @@ export const AnswerFooter = ({
         canFix={canFix}
         onSend={sendWhy}
         onClose={() => {
-          setAskingWhy(false)
+          stopAsking()
           focusComposer?.()
         }}
       />

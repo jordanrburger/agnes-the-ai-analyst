@@ -40,9 +40,11 @@ page link; the note says which): say in one sentence that it is shown, do not
 call `package_access_offer` and do not repeat its link. When requests are not
 set up, never say they can request access or offer it as a next step: tell them
 to ask the people who manage the data. Without that card give the package page link from
-`request_access_packages`; with no package at all, say the table is not shared
+`request_access_packages`; when it is an empty list, say the table is not shared
 with them through any data package they can see and they should ask the people
-who manage the data. For a source refusal (403), look at what it prints: when it
+who manage the data; when the entry has no `request_access_packages` (or the
+`[restricted]` line has no `packages`), say only that it is restricted for them,
+with no claim about packages. For a source refusal (403), look at what it prints: when it
 gives a package page link, call `package_access_offer` in a web chat, and
 anywhere else give that link; when it gives no package page link, do not call
 the tool: say the table is restricted for them and they should ask the people
@@ -51,7 +53,9 @@ can see. The `[restricted]` line `agnes query` prints on stderr feeds that card;
 do not repeat it.
 
 For a question about the data quality of a package or table, use its stored
-quality report first: `describe` (or `agnes schema --json` / `agnes describe --json`: the plain output
+quality report first. `agnes catalog --json` (MCP `catalog`) shows only the mark, `quality`, on a table
+of a package with a report (the table's mark, the package score, grade and `measured_at`); for the
+summary and top recommendations call `describe` on a table of that package: `describe` (or `agnes schema --json`: the plain output
 leaves `quality` out) carries `quality` for a
 table in a package with a report (the table's mark, the package score, grade,
 summary, `measured_at`, the first 3 `recommendations` and the counts

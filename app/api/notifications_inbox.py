@@ -12,8 +12,16 @@ from pydantic import BaseModel
 
 from app.auth.dependencies import require_session_or_user_pat
 from app.middleware.frame_embedding import frame_url_for
-from app.notifications import NEEDS_YOU_KINDS, admin_signal_count, agent_attention_count, inbox_reason, needs_you
-from app.services.admin_queue_notify import ROLLED_UP_QUEUE_KEYS, keep_acronyms
+from app.notifications import (
+    NEEDS_YOU_KINDS,
+    UPKEEP_KINDS,
+    admin_signal_count,
+    agent_attention_count,
+    inbox_reason,
+    is_upkeep,
+    needs_you,
+)
+from app.services.admin_queue_notify import keep_acronyms
 from src.request_memo import memoized, request_memo
 from src.store_naming import humanize_name
 
@@ -44,6 +52,7 @@ class NotificationItem(BaseModel):
     resolution: str | None = None
     resolved_by_you: bool = False
     needs_you: bool = False
+    upkeep: bool = False
     deadline: datetime | None = None
 
 
@@ -57,6 +66,7 @@ class UnreadCount(BaseModel):
     needs_you: int = 0
     needs_you_new: int = 0
     needs_you_badge: int = 0
+    needs_fixing: int = 0
     needs_you_new_as_of: int | None = None
     updates_unread: int = 0
     agents_need_you: int | None = None
@@ -92,8 +102,8 @@ def _decode_cursor(cursor: str) -> tuple[datetime, str]:
         padded = cursor + "=" * (-len(cursor) % 4)
         stamp, _, notification_id = base64.urlsafe_b64decode(padded.encode()).decode().partition("|")
         created_at = datetime.fromisoformat(stamp)
-    except (ValueError, binascii.Error, UnicodeDecodeError):
-        raise HTTPException(status_code=400, detail="invalid_cursor")
+    except (ValueError, binascii.Error, UnicodeDecodeError) as exc:
+        raise HTTPException(status_code=400, detail="invalid_cursor") from exc
     if not notification_id or created_at.tzinfo is None:
         raise HTTPException(status_code=400, detail="invalid_cursor")
     return created_at, notification_id
@@ -216,6 +226,7 @@ def _item(
         resolution=resolution,
         resolved_by_you=by_you,
         needs_you=needs_you(row),
+        upkeep=is_upkeep(row),
         deadline=row.get("expires_at"),
     )
 
@@ -281,22 +292,25 @@ def _cached_admin_signals(user: dict) -> int | None:
 def unread_count(user: dict = Depends(_caller), repo: Any = Depends(_repo)) -> UnreadCount:
     """What the bell shows.
 
-    ``count`` is every unread, unhandled notification. ``needs_you`` is how
-    many things still wait on you, read or not, an admin queue's roll-up row counting as its whole backlog,
-    and ``needs_you_new`` how many items arrived or came back since you last called ``POST /seen``, such a row
-    counting as one. ``needs_you_badge`` is ``needs_you_new`` without the roll-up rows, for an app icon.
-    ``updates_unread`` counts unread items that ask nothing of you. ``agents_need_you`` and, for an admin,
-    ``admin_signals`` are the agent runs and admin checks waiting on you; Home adds both to
-    ``needs_you``. ``admin_signals`` is left out until the admin checks have been worked out once,
-    so this poll never runs them itself. ``needs_you_new_as_of`` is the database statement time in
-    epoch milliseconds of the read that counted ``needs_you_new`` and ``needs_you_badge``, so a client can drop an older count.
+    ``count`` is every unread, unhandled notification. ``needs_you`` is how many things wait on you by name,
+    read or not, one per row. Shared workspace upkeep (admin queues, service problems; ``upkeep`` on the item)
+    stays listed in Needs you but never counts here: ``needs_fixing`` counts it instead, one per queue.
+    ``needs_you_new`` is how many of your own items arrived or came back since you last called ``POST /seen``,
+    and ``needs_you_badge`` the same without roll-up rows, for an app icon. ``updates_unread`` counts unread
+    items that ask nothing of you. ``agents_need_you`` is the agent runs waiting on you; Home adds it to
+    ``needs_you``. ``admin_signals``, for an admin, is the admin checks with something to fix: workspace
+    upkeep, never added to ``needs_you``. It is left out until the admin checks have been worked out once,
+    so this poll never runs them itself. ``needs_you_new_as_of`` is the database statement time in epoch
+    milliseconds of the read that counted ``needs_you_new`` and ``needs_you_badge``, so a client can drop an
+    older count.
     """
-    counts = repo.counts(user["id"], sorted(NEEDS_YOU_KINDS), sorted(ROLLED_UP_QUEUE_KEYS))
+    counts = repo.counts(user["id"], sorted(NEEDS_YOU_KINDS), sorted(UPKEEP_KINDS))
     return UnreadCount(
         count=counts["unread"],
         needs_you=counts["needs_you"],
         needs_you_new=counts["needs_you_new"],
         needs_you_badge=counts["needs_you_badge"],
+        needs_fixing=counts["needs_fixing"],
         needs_you_new_as_of=counts["needs_you_new_as_of"],
         updates_unread=counts["updates_unread"],
         agents_need_you=agent_attention_count(user["id"]),

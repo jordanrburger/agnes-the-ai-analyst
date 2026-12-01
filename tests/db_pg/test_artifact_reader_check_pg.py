@@ -187,6 +187,7 @@ def test_the_reader_host_decides_per_person_and_renewal_too(world):
         ("data/revenue", "GET"),
         ("data/jobs/j1", "GET"),
         ("data/refresh", "POST"),
+        ("data/refresh/r1", "GET"),
         ("data/token", "POST"),
         ("data/asked/runs/none", "GET"),
     ):
@@ -338,72 +339,6 @@ def test_every_person_behind_a_principal_must_be_covered(world):
     assert [(reader, _refusal(world, reader)) for reader, _ in expected] == expected
 
 
-def _bind_task(session_id: str, agent_id: str, person: str, subject: str, task_id: str) -> None:
-    from src.repositories import agent_handoffs_repo
-
-    ids = {"t": task_id, "r": f"r-{task_id}", "a": agent_id, "o": person, "c": session_id, "s": subject}
-    with agent_handoffs_repo()._engine.begin() as conn:
-        conn.execute(
-            sa.text(
-                "INSERT INTO agent_tasks (id, agent_id, owner_user_id, subject_id, subject_label, topic_session_id, "
-                "origin_prompt) VALUES (:t, :a, :o, :s, 'l', :c, 'p')"
-            ),
-            ids,
-        )
-        conn.execute(
-            sa.text(
-                "INSERT INTO agent_runs (id, agent_id, owner_user_id, trigger_kind, prompt, session_id, status, "
-                "started_at) VALUES (:r, :a, :o, 'task', 'p', :c, 'running', now())"
-            ),
-            ids,
-        )
-        conn.execute(sa.text("INSERT INTO agent_task_runs (run_id, task_id, generation) VALUES (:r, :t, 1)"), ids)
-
-
-def _handed_off(person: str, from_agent: str, parent: str) -> str:
-    from src.repositories import agent_handoffs_repo
-
-    to_agent = _agent_row(person)
-    child = _session(person, to_agent)
-    with agent_handoffs_repo()._engine.begin() as conn:
-        row = agent_handoffs_repo().insert_on(
-            conn,
-            owner_user_id=person,
-            from_agent_id=from_agent,
-            to_agent_id=to_agent,
-            origin="chat",
-            goal="g",
-            parent_session_id=parent,
-            topic_session_id=parent,
-            chain_agent_ids=[from_agent, to_agent],
-        )
-    _bind_task(child, to_agent, person, f"handoff:{row['id']}", f"t-{row['id']}")
-    return child
-
-
-def _answering(person: str, agent_id: str, asker: str) -> str:
-    from src.repositories import agent_exchanges_repo, chat_channel_repo
-
-    session_id = _session(person, agent_id)
-    channel = chat_channel_repo().create_channel(
-        name=session_id, description="", agent_id=agent_id, created_by_user_id=person, scope_items=[]
-    )
-    thread = chat_channel_repo().create_thread(channel["id"], title="t", started_by_user_id=person, max_open=9)
-    repo = agent_exchanges_repo()
-    exchange = repo.insert_exchange(
-        channel_id=channel["id"],
-        thread_id=thread["id"],
-        asker_agent_id=_agent_row(asker),
-        asker_user_id=asker,
-        answerer_agent_id=agent_id,
-        answerer_user_id=person,
-        question="q",
-    )
-    _bind_task(session_id, agent_id, person, f"agent-thread:{thread['id']}", f"t-{exchange['id']}")
-    repo.update(exchange["id"], answer_task_id=f"t-{exchange['id']}")
-    return session_id
-
-
 def test_everyone_behind_the_conversation_must_be_covered(world):
     carols, daves, bobs = _agent_row(CAROL), _agent_row(DAVE), _agent_row(BOB)
     via_carol = _session(BOB, daves, _session(BOB, carols))
@@ -429,11 +364,6 @@ def test_everyone_behind_the_conversation_must_be_covered(world):
         (chat(_session(BOB, daves, "no-such-parent")), "reader"),
         (chat("gone"), "reader"),
         (chat(long_chain), "reader"),
-        (chat(_answering(BOB, bobs, DAVE)), None),
-        (chat(_answering(BOB, bobs, CAROL)), "reader"),
-        (chat(_handed_off(BOB, daves, _session(BOB, daves))), None),
-        (chat(_handed_off(BOB, carols, _session(BOB, carols))), "reader"),
-        (chat(_handed_off(BOB, daves, _session(BOB, daves, _session(BOB, carols)))), "reader"),
     ]
     assert [_refusal(world, reader) for reader, _ in expected] == [reason for _, reason in expected]
     _switch(False)

@@ -17,6 +17,8 @@ agent) — token issuance requires all four scope modes to be `'selected'`.
 
 from __future__ import annotations
 
+import functools
+
 import contextlib
 import hashlib
 import json
@@ -92,6 +94,7 @@ from src.agent_tool_preflight import run_start_toolset, tools_unavailable_to_cal
 from src.audit_helpers import log_safe
 from src.corporate_memory.explicit_capture import SuggestRefused, suggest_memory_note
 from src.corporate_memory.notebook import notebook_reader, notebook_scope
+from src.llm_pricing import answer_model, largest_answer_usd, model_label
 from src.corporate_memory.scope import MemoryReader
 from src.corporate_memory.scope_moves import ScopeMoveRefused, move
 from src.corporate_memory.scope_moves import promote as scope_promote
@@ -1561,6 +1564,8 @@ def _agent_picker_rows(user: dict) -> list[dict[str, Any]]:
                 "mine": mine,
                 "initials": agent_initials(r.get("name") or ""),
                 "model": r.get("model") or None,
+                "answer_max_usd": largest_answer_usd(answer_model(r.get("model"))),
+                "answer_model": model_label(answer_model(r.get("model"))),
                 "voice_enabled": str(r["id"]) in voice_enabled_ids,
             }
             if not mine:
@@ -2928,14 +2933,29 @@ async def delete_agent(
     row = _load_agent(agent_id, user, conn, require_owner=True)
     refuse_undeletable(row)
     computer = await run_in_threadpool(_own_computer, row, user)
-    if computer is not None:
-        from app.api.computers import release_idle_conversations
-
-        await release_idle_conversations(computer["id"], str(row["id"]))
     await run_in_threadpool(delete_agent_profile, row, user)
+    from src.repositories import chat_session_repo
+
+    await end_runners(str(row["id"]), await run_in_threadpool(chat_session_repo))
     from src.computers import service as computers_service
 
     await run_in_threadpool(computers_service.retire_for_deleted_agent, str(row["id"]), computer)
+
+
+async def end_runners(agent_id: str, repo: Any) -> None:
+    from app.api.chat import forward_kill_to_owner
+    from app.chat.manager import AGENT_DELETED_KILL_REASON, end_agent_runners, get_current_chat_manager
+
+    unconfirmed = await end_agent_runners(
+        agent_id,
+        repo=repo,
+        forward_kill=functools.partial(forward_kill_to_owner, reason=AGENT_DELETED_KILL_REASON, confirm=True),
+        manager=get_current_chat_manager(),
+    )
+    if unconfirmed:
+        logger.warning(
+            "agent %s deleted; the gateways holding %s did not confirm stopping them in time", agent_id, unconfirmed
+        )
 
 
 @contextmanager
@@ -3077,6 +3097,9 @@ def _cascade_delete_agent_resources(agent_id: str) -> None:
     """
     _unbind_agent_prompt(agent_id)
     withdraw_pending_shares(ResourceType.AGENT.value, agent_id)
+    from src.agent_flags import close_for_agent
+
+    close_for_agent(agent_id)
     webhook_count = len(agent_webhooks_repo().list_for_agent(agent_id))
     if webhook_count:
         agent_webhooks_repo().delete_for_agent(agent_id)

@@ -128,7 +128,7 @@ export function PublishDialog({
       if (errorCode(error) === 'base_not_head' && parentId === null)
         onBehind(errorBody(error).base_deleted === true)
     },
-    meta: { errorShownInline: true },
+    meta: { success: { inPlace: true }, errorShownInline: true },
   })
 
   const code = publish.isError ? errorCode(publish.error) : ''

@@ -1,8 +1,17 @@
 import { describe, expect, it } from 'vitest'
-import { activationConsequences, otherChangesText, stepChangeText } from './activationCopy'
+import { clockWords } from '../../patterns/cadence'
+import { SETTLED_TONES } from '../../patterns/statusWords'
+import type { WorkflowConsent } from './types'
+import {
+  activationConsequences,
+  activationHeadline,
+  otherChangesText,
+  stepChangeText,
+} from './activationCopy'
 import {
   canResume,
   consentRequestsFor,
+  consentStatus,
   countSteps,
   fieldOriginFacts,
   originText,
@@ -103,6 +112,24 @@ describe('step explanations', () => {
     expect(ask.details[1]!.text).toContain('petr@keboola.com')
     expect(ask.details[2]!.text).toContain('Needs you')
     expect(ask.details[3]!.text).toBe('verdict: yes or no; note (optional)')
+  })
+
+  it('says a step for whoever started the run falls back to the owner or the named person', () => {
+    const asked = (body: Record<string, unknown>) =>
+      summarizeSteps({
+        workflow: 'w',
+        goal: 'g',
+        bindings: { desk: { person: 'desk@example.com' } },
+        do: [{ pick: { human: '$run.starter', task: 'Fox or Jetta?', ...body } }],
+      } as never)[0]!
+    const plain = asked({})
+    expect(plain.text).toBe('Asks whoever started the run a question and waits for the answer')
+    expect(plain.details[1]!.text).toBe(
+      'Whoever started the run, as an Agnes user; a run nobody started goes to the owner',
+    )
+    expect(asked({ fallback: '$bindings.desk' }).details[1]!.text).toContain(
+      'goes to desk@example.com',
+    )
   })
 
   it('shows the SQL of a data query and the search of a collection search', () => {
@@ -386,18 +413,25 @@ describe.each([
   ['cron 0 7 30 * *', 'on the schedule 0 7 30 * * (UTC)'],
   ['cron */60 * * * *', 'every hour'],
   ['cron */1 * * * *', 'every minute'],
-  ['cron 0 7 * * *', 'every day at 07:00 UTC'],
-  ['cron 30 9 * * 1', 'every Monday at 09:30 UTC'],
-  ['cron 0 0 * * 0', 'every Sunday at 00:00 UTC'],
-  ['cron 0 8 * * 1-5', 'every weekday (Mon-Fri) at 08:00 UTC'],
-  ['cron 0 6 15 * *', 'on day 15 of every month at 06:00 UTC'],
+  ['cron 0 7 * * *', `every day at ${clockWords('07:00')}, UTC`],
+  ['cron 30 9 * * 1', `Mondays at ${clockWords('09:30')}, UTC`],
+  ['cron 0 0 * * 0', `Sundays at ${clockWords('00:00')}, UTC`],
+  ['cron 0 8 * * 1-5', `weekdays at ${clockWords('08:00')}, UTC`],
+  ['cron 0 6 15 * *', `monthly on the 15th at ${clockWords('06:00')}, UTC`],
+  ['cron 00 7 * * *', 'every day at 07:00 UTC'],
   ['cron */15 * * * *', 'every 15 minutes'],
+  ['cron 0,15,30,45 * * * *', 'every 15 minutes'],
+  ['cron 5,35 * * * *', 'every 30 minutes from minute 5'],
+  ['cron 0,20,45 * * * *', 'on the schedule 0,20,45 * * * * (UTC)'],
+  ['cron 0 */2 * * *', 'every 2 hours'],
+  ['cron 30 */6 * * *', 'every 6 hours at minute 30'],
   ['cron 20 * * * *', 'every hour at minute 20'],
   ['cron */40 * * * *', 'on the schedule */40 * * * * (UTC)'],
   ['cron */0 * * * *', 'on the schedule */0 * * * * (UTC)'],
   ['cron 0 7 * * 7', 'on the schedule 0 7 * * 7 (UTC)'],
   ['cron 0 7 * * MON', 'on the schedule 0 7 * * MON (UTC)'],
-  ['cron 0 7 * * 1,3', 'on the schedule 0 7 * * 1,3 (UTC)'],
+  ['cron 0 7 * * 1,3', `Mondays and Wednesdays at ${clockWords('07:00')}, UTC`],
+  ['cron 0 7 * * 3,1', 'on the schedule 0 7 * * 3,1 (UTC)'],
   ['cron 60 7 * * *', 'on the schedule 60 7 * * * (UTC)'],
   ['cron 0 24 * * *', 'on the schedule 0 24 * * * (UTC)'],
   ['cron 0 7 29 * *', 'on the schedule 0 7 29 * * (UTC)'],
@@ -416,16 +450,41 @@ describe.each([
 describe('triggerText for schedules', () => {
   it('starts the line with Runs', () => {
     expect(triggerText({ trigger: { schedule: 'cron 0 7 * * 1' } } as never)).toBe(
-      'Runs every Monday at 07:00 UTC',
+      `Runs Mondays at ${clockWords('07:00')}, UTC`,
     )
+    expect(
+      triggerText({
+        trigger: { schedule: 'cron 0 7 * * 1-5', timezone: 'America/New_York' },
+      } as never),
+    ).toBe(`Runs weekdays at ${clockWords('07:00')}, America/New York time`)
     expect(triggerText({ trigger: { schedule: 'every 15m' } } as never)).toBe(
       'Runs every 15 minutes (counted from activation)',
     )
   })
 
-  it('names the target version schedule in the activation consequence', () => {
-    const lines = activationConsequences(null, { trigger: { schedule: 'cron 0 7 * * 1' } }, null)
-    expect(lines).toContain('Scheduled runs (every Monday at 07:00 UTC) will use this version.')
+  it('names the target version schedule and its steps in the activation headline', () => {
+    const target = { trigger: { schedule: 'cron 0 7 * * 1' }, do: [{ brief: { agent: 'a' } }] }
+    expect(activationHeadline({ returning: false, instance: false, target })).toBe(
+      `This version will run with your rights: 1 step, Mondays at ${clockWords('07:00')} (UTC) and when you press Run now. A later version has to be activated again.`,
+    )
+  })
+})
+
+describe('activationHeadline', () => {
+  it('counts nested steps and says how the version starts', () => {
+    expect(activationHeadline({ returning: false, instance: false, target: DEFINITION_V2 })).toBe(
+      'This version will run with your rights: 4 steps, every 3 hours (counted from activation) and when you press Run now. A later version has to be activated again.',
+    )
+  })
+
+  it('names the form start, the instance limit and a return without the later-version line', () => {
+    const target = { trigger: { form: {} }, do: [{ ask: { human: 'x' } }] }
+    expect(activationHeadline({ returning: true, instance: true, target })).toBe(
+      'Newer versions stay saved. This earlier version will run as Agnes: 1 step, when someone fills in its form. It may only start its granted job.',
+    )
+    expect(activationHeadline({ returning: false, instance: false, target: undefined })).toBe(
+      'This version will run with your rights. A later version has to be activated again.',
+    )
   })
 })
 
@@ -438,6 +497,16 @@ describe.each([
 ])('stepChangeText %j', (item, expected) => {
   it('says what happened to the step in plain words', () => {
     expect(stepChangeText(item)).toBe(expected)
+  })
+})
+
+describe('stepChangeText with titles', () => {
+  it('names the step by its title', () => {
+    const titles = new Map([['ap_match', 'AP match: catch invoice errors']])
+    expect(stepChangeText({ name: 'ap_match', change: 'added' }, titles)).toBe(
+      'New step: AP match: catch invoice errors',
+    )
+    expect(stepChangeText({ name: 'brief', change: 'changed' }, titles)).toBe('Changed step: Brief')
   })
 })
 
@@ -454,14 +523,7 @@ const HOOKED = { trigger: { webhook: true } }
 const MANUAL = { trigger: { manual: true } }
 
 describe.each([
-  [
-    'nothing active, schedule',
-    null,
-    SCHEDULED,
-    null,
-    [/Scheduled runs \(every 3 hours, counted from activation\) will use this version/],
-    [/Runs of version/],
-  ],
+  ['nothing active, schedule', null, SCHEDULED, null, [], [/Runs of version/, /Scheduled runs/]],
   [
     'nothing active, webhook',
     null,
@@ -476,8 +538,8 @@ describe.each([
     2,
     SCHEDULED,
     HOOKED,
-    [/Runs of version 2/, /webhook will no longer start/, /Scheduled runs \(/],
-    [/schedule of version/],
+    [/Runs of version 2/, /webhook will no longer start/],
+    [/schedule of version/, /Scheduled runs/],
   ],
   [
     'active schedule to manual',
@@ -492,13 +554,23 @@ describe.each([
     2,
     SCHEDULED,
     SCHEDULED,
-    [/Runs of version 2/, /Scheduled runs \(/],
-    [/no longer start/],
+    [/Runs of version 2/],
+    [/no longer start/, /Scheduled runs/],
   ],
 ])('activationConsequences: %s', (_name, active, target, was, present, absent) => {
   it('lists only what applies', () => {
     const lines = activationConsequences(active, target, was)
     for (const pattern of present) expect(lines.some((line) => pattern.test(line))).toBe(true)
     for (const pattern of absent) expect(lines.some((line) => pattern.test(line))).toBe(false)
+  })
+})
+
+describe('consentStatus', () => {
+  const consent = (patch: Partial<WorkflowConsent>) =>
+    ({ revoked_at: null, live: true, reactivation_required: false, ...patch }) as WorkflowConsent
+  it('treats a given consent as settled and keeps a withdrawn or expired one marked', () => {
+    expect(SETTLED_TONES.has(consentStatus(consent({})).tone)).toBe(true)
+    expect(SETTLED_TONES.has(consentStatus(consent({ revoked_at: '2026-11-01' })).tone)).toBe(false)
+    expect(SETTLED_TONES.has(consentStatus(consent({ live: false })).tone)).toBe(false)
   })
 })

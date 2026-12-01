@@ -32,6 +32,7 @@ import { VIEWER_KEYS } from './api'
 import { reviewHref } from './arrival'
 import { languageName } from './bridge'
 import { humanError, placeErrors } from '../../api/errorMessages'
+import { unwrap } from '../../api/errors'
 import { guestDiscussionNote, originallyLabel } from '../artifact-detail/comments'
 import { AddImageButton, useCommentImages } from '../artifact-detail/CommentImageDrop'
 import { CommentText } from '../artifact-detail/CommentText'
@@ -124,17 +125,17 @@ export function commentsApi(api: ApiClient, id: string) {
   const path = { artifact_id: id }
   return {
     list: async (status: Filter, allPages = false) => {
-      const { data, error, response } = await api.GET('/api/artifacts/{artifact_id}/comments', {
-        params: {
-          path,
-          query: {
-            ...(status === 'all' ? {} : { status }),
-            ...(allPages ? { all_pages: true } : {}),
+      return unwrap<Comments>(
+        api.GET('/api/artifacts/{artifact_id}/comments', {
+          params: {
+            path,
+            query: {
+              ...(status === 'all' ? {} : { status }),
+              ...(allPages ? { all_pages: true } : {}),
+            },
           },
-        },
-      } as never)
-      if (error || !response.ok) throw new Error('Comments couldn’t be loaded.')
-      return data as unknown as Comments
+        } as never),
+      )
     },
     setStatus: async (threadId: string, body: Record<string, unknown>) => {
       const { error, response } = await api.PATCH(
@@ -177,8 +178,15 @@ export function commentsApi(api: ApiClient, id: string) {
   }
 }
 
+export function commentsQuery(api: ApiClient, id: string, allPages: boolean) {
+  return {
+    queryKey: [...VIEWER_KEYS.threads(id), 'panel', 'all', allPages] as const,
+    queryFn: () => commentsApi(api, id).list('all', allPages),
+  }
+}
+
 const UNPUBLISHED_QUOTE =
-  'Readers don’t have this text yet, so a comment can’t point at it. Publish first, or comment on the whole page.'
+  'This exact text isn’t in the published version, so a comment can’t point at it. Select a shorter passage or comment on the whole page. If you just edited it, publish first.'
 
 function detailText(error: unknown): string | null {
   const detail = (error as { detail?: unknown } | undefined)?.detail
@@ -207,6 +215,8 @@ export interface CommentsContext {
   extraActions?: (t: Thread) => ReactNode
   emptyHint?: string
   pages?: Readonly<Record<string, string>>
+  allPages?: boolean
+  pagesPending?: boolean
   imagesEnabled?: boolean
 }
 
@@ -235,11 +245,10 @@ export function useComments(ctx: CommentsContext) {
   const [offer, setOffer] = useState<Passage | null>(null)
   const client = commentsApi(ctx.api, ctx.id)
   const queryClient = useQueryClient()
-  const allPages = Object.keys(ctx.pages ?? {}).length > 0
+  const allPages = ctx.allPages ?? Object.keys(ctx.pages ?? {}).length > 0
   const query = useQuery({
-    queryKey: [...VIEWER_KEYS.threads(ctx.id), 'panel', 'all', allPages],
-    queryFn: () => client.list('all', allPages),
-    enabled: !!ctx.id,
+    ...commentsQuery(ctx.api, ctx.id, allPages),
+    enabled: !!ctx.id && (ctx.allPages !== undefined || !ctx.pagesPending),
   })
   const counts = query.data?.counts
   const threads = useMemo(() => query.data?.data ?? [], [query.data])
@@ -301,23 +310,19 @@ export function useComments(ctx: CommentsContext) {
     setReveal(id)
   }, [])
   const [passage, setPassageNow] = useState<Passage | null>(null)
-  const [quiet, setQuiet] = useState(false)
   const [focusTick, setFocusTick] = useState(0)
   const setPassage = useCallback((next: Passage | null) => {
-    setQuiet(false)
     setFocusTick((n) => n + 1)
     setPassageNow(next)
   }, [])
   const select = (next: Passage) => {
     if (!draft.trim() && !title.trim()) {
-      setQuiet(true)
-      setPassageNow(next)
+      setPassage(next)
       setOffer(null)
     } else setOffer(samePassage(next, passage) ? null : next)
   }
   return {
     passage,
-    quiet,
     focusTick,
     setPassage,
     select,
@@ -382,8 +387,9 @@ export function CommentsBody({
   const { query, filter, remove, threads, visible, selection, reveal, setReveal, showAll, places } =
     state
   const unsorted = useRef<string | null>(null)
+  const loading = query.isPending || !!ctx.pagesPending
   useEffect(() => {
-    if (!reveal) return
+    if (!reveal || loading) return
     if (!visible.some((t) => t.id === reveal)) {
       if (threads.some((t) => t.id === reveal)) showAll()
       return
@@ -393,7 +399,7 @@ export function CommentsBody({
     setReveal(null)
     unsorted.current = places ? null : reveal
     bringIntoView(node)
-  }, [reveal, visible, threads, showAll, setReveal, places])
+  }, [reveal, loading, visible, threads, showAll, setReveal, places])
   useEffect(() => {
     const id = unsorted.current
     if (!places || !id) return
@@ -431,7 +437,7 @@ export function CommentsBody({
           }}
         />
       )}
-      {query.isPending ? (
+      {loading ? (
         <StateView state="loading" message="Loading comments…" />
       ) : query.isError ? (
         <StateView
@@ -952,7 +958,7 @@ export function CommentComposer({
         <Textarea
           id={bodyId}
           key={`${passage ? passage.exact : 'page'}:${state.focusTick}`}
-          autoFocus={passage !== null && !state.quiet}
+          autoFocus={passage !== null}
           minRows={expanded ? 3 : 2}
           value={body}
           placeholder={passage ? 'Comment on this passage…' : `${whole}…`}

@@ -41,9 +41,7 @@ logger = logging.getLogger(__name__)
 AGNES_MCP_SERVER = "agnes"
 FOUNDATION_MCP_SERVER = "agnes-foundation"
 
-#: The server name the kai engine's sandbox registers the host (Agnes) MCP
-#: under (``packages/kai-agent-sandbox/src/tools.ts::HOST_MCP_SERVER_NAME``).
-KAI_HOST_MCP_SERVER = "host"
+HOST_MCP_SERVER = "host"
 
 GRANT_KINDS = ("tool", "source", "agnes")
 
@@ -89,8 +87,8 @@ def approvable_agnes_tool_names(engine: bool = False) -> frozenset[str]:
       asks for every tool outside ``_READ_ONLY_AGNES_MCP_TOOLS`` (pinned equal
       to that server's ``readOnlyHint`` annotations by
       ``tests/test_chat_approval_gate.py``);
-    - kai engine: ``/api/kai/mcp`` serves the HTTP foundation surface, and the
-      engine asks only for a tool whose ``readOnlyHint`` is not true.
+    - in-process tools runtime: the HTTP foundation surface, where only a tool
+      whose ``readOnlyHint`` is not true asks.
 
     Any failure to enumerate a surface is the empty set — nothing is
     approvable, so every card falls through to the unattended deny.
@@ -217,7 +215,7 @@ def tool_approval_keys_for_frame(tool_name: Any, agent_id: str | None, *, engine
     most specific first — ``[]`` when the name maps to nothing or to more
     than one thing.
 
-    ``engine`` selects the kai engine's naming (``mcp__host__<name>``);
+    ``engine`` selects the in-process runtime's naming (``mcp__host__<name>``);
     otherwise only the native ``mcp__agnes__…`` shapes count. The server
     segment is always checked, so a same-named tool on another MCP server
     never inherits an approval.
@@ -231,7 +229,7 @@ def tool_approval_keys_for_frame(tool_name: Any, agent_id: str | None, *, engine
     passthrough: dict[str, dict[str, Any]] = {}
     foundation: str | None = None
     if engine:
-        if server != KAI_HOST_MCP_SERVER:
+        if server != HOST_MCP_SERVER:
             return []
         if _is_foundation_namespace_name(rest):
             if rest in approvable_agnes_tool_names(True):

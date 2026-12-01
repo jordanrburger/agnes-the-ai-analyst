@@ -292,7 +292,7 @@ def _validated_schedules(
         try:
             cadence = _cadence_of(item, stored.get(name), (zone, shown), now, kept_zone)
         except ScheduleNotConvertible as exc:
-            raise _err(400, "invalid_schedule", f"schedule '{name}': {exc}")
+            raise _err(400, "invalid_schedule", f"schedule '{name}': {exc}") from exc
         items.append(
             {
                 "name": name,
@@ -494,7 +494,12 @@ def patch_own_settings(payload: OwnSettingsPatch, principal: tuple[str, str, str
     if proposal is not None:
         return proposal
     require_live_chat(principal[0])
+    held = _schedule_rows(agent["id"]) if schedules is not None else []
     _apply_keeping_undo(agent, owner_id, fields, schedules, now, reason="update")
+    if schedules is not None:
+        from app.chat.schedule_home import home_changed_schedules
+
+        home_changed_schedules(agent, principal[0], held, schedules)
     changed = sorted(
         {"instructions" if k == "system_prompt" else k for k in fields}
         | ({"schedules"} if schedules is not None else set())

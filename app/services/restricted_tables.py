@@ -177,16 +177,17 @@ def _with_urls(packages: list[dict]) -> list[dict]:
 
 
 def policy_restricted_tables(table_ids: Iterable[str], user: Any, conn: Any = None) -> list[dict]:
-    if not access_requests_enabled():
-        return []
+    enabled = access_requests_enabled()
     ids = list(dict.fromkeys(str(t) for t in table_ids))
     found: list[tuple[str, dict]] = []
     for tid in ids:
         restriction = table_restriction(tid, user)
-        if restriction is not None:
+        if restriction is not None and (enabled or restriction["state"] == NO_ACCESS):
             found.append((tid, restriction))
     if not found:
         return []
+    if not enabled:
+        return [{"table": tid, "restricted_by": "policy", "state": NO_ACCESS} for tid, _ in found]
     from app.services.package_access_requests import OFF, destination
 
     packages = reader_packages_of_tables(user, [tid for tid, _ in found], conn)

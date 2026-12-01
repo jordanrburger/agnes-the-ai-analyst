@@ -1,8 +1,7 @@
 import { z } from 'zod'
 import type { ApiClient } from '../../api/client'
-import { ApiError, errorDetail } from '../../api/errors'
+import { ApiError } from '../../api/errors'
 import type { components } from '../../api/schema'
-import { handoffsApi } from '../agent-handoffs/api'
 import type { UploadRow } from './attachments'
 import type { BadAnswerReason } from './badAnswer'
 import type { Citation, CitationOutcome } from './citation'
@@ -29,6 +28,7 @@ export type AdminChangeView = components['schemas']['AdminChangeView']
 export type AdminChangeDecision = components['schemas']['AdminChangeDecisionResponse']
 export type OutsideContent = components['schemas']['OutsideContentState']
 export type OutsideContentCleared = components['schemas']['OutsideContentCleared']
+export type BubbleReactions = components['schemas']['BubbleReactions']
 
 export interface HistoryPage {
   messages: HistoryMessage[]
@@ -101,12 +101,7 @@ const call = async <T>(
 ): Promise<T> => {
   const { data, error, response } = await p
   if (error !== undefined || !response.ok || data === undefined) {
-    throw new ApiError(
-      `${response.status} ${response.statusText || errorDetail(error, response)}`.trim(),
-      response.status,
-      [],
-      error,
-    )
+    throw new ApiError(`HTTP ${response.status}`, response.status, [], error)
   }
   return data
 }
@@ -122,7 +117,6 @@ export const readsNewestFirst = (row: SessionRow | undefined) =>
 export const chatApi = (api: ApiClient) => {
   const path = (chatId: string) => ({ chat_id: chatId })
   return {
-    handoffs: handoffsApi(api),
     messages: async (chatId: string, newestFirst = false): Promise<HistoryPage> =>
       pageOf(
         await call(
@@ -356,12 +350,6 @@ export const chatApi = (api: ApiClient) => {
           },
         }),
       ),
-    followUp: async (chatId: string): Promise<string | null> =>
-      (
-        await call(
-          api.GET('/api/chat/sessions/{chat_id}/follow-up', { params: { path: path(chatId) } }),
-        )
-      ).suggestion ?? null,
     prepare: async (chatId: string): Promise<void> => {
       await call(
         api.POST('/api/chat/sessions/{chat_id}/prepare', { params: { path: path(chatId) } }),
@@ -382,6 +370,24 @@ export const chatApi = (api: ApiClient) => {
             verdict,
             ...(comment ? { comment } : {}),
             ...(reasons.length > 0 ? { reasons: [...reasons] } : {}),
+          },
+        }),
+      )
+    },
+    reactions: (chatId: string): Promise<BubbleReactions> =>
+      call(api.GET('/api/chat/sessions/{chat_id}/reactions', { params: { path: path(chatId) } })),
+    setReaction: async (
+      chatId: string,
+      reaction: { turnId: string; anchor: string; emoji: string | null; excerpt: string },
+    ): Promise<void> => {
+      await call(
+        api.PUT('/api/chat/sessions/{chat_id}/reactions', {
+          params: { path: path(chatId) },
+          body: {
+            turn_id: reaction.turnId,
+            anchor: reaction.anchor,
+            emoji: reaction.emoji,
+            excerpt: reaction.excerpt,
           },
         }),
       )

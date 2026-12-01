@@ -673,3 +673,83 @@ def test_reopening_or_addressing_cannot_outlive_the_revision_it_needs(state_back
             actor=OWNER, artifact_id=aid, thread_id=other["id"], status="addressed", addressed_in_version=1
         )
     assert svc.comments.get_thread(other["id"])["status"] == "open"
+
+
+def test_comment_counts_match_the_comment_list_for_every_caller_and_page_scope(
+    state_backend, seeded_app_both, monkeypatch
+):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    from datetime import UTC, datetime, timedelta
+
+    from src.artifacts.guests import GuestPrincipal
+    from tests.db_pg.test_artifacts_api_pg import _shared_with_reader
+
+    c, owner = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    pub, reader = _shared_with_reader(c, owner, "# Q3\n\nIntro.")
+    aid = pub["id"]
+    shown = c.post(f"/api/artifacts/{aid}/pages", json={"title": "Shown", "markdown": "Shown"}, headers=owner).json()[
+        "id"
+    ]
+    gone = c.post(f"/api/artifacts/{aid}/pages", json={"title": "Gone", "markdown": "Gone"}, headers=owner).json()["id"]
+    for tok, page in ((owner, None), (owner, shown), (owner, gone), (reader, None), (reader, shown), (reader, gone)):
+        made = _comment(c, tok, aid, **({} if page is None else {"page_id": page}))
+        assert made.status_code == 201, made.text
+    dismissed = _comment(c, owner, aid).json()["id"]
+    assert (
+        c.patch(f"/api/artifacts/{aid}/comments/{dismissed}", json={"status": "dismissed"}, headers=owner).status_code
+        == 200
+    )
+    _sql(
+        "INSERT INTO artifact_guests (id, artifact_id, email_canonical, display_name, level, expires_at) "
+        "VALUES ('g1', :id, 'guest@example.com', 'Guest', 'contribute', now() + interval '1 day')",
+        id=aid,
+    )
+    for page in (None, shown):
+        moved = _comment(c, owner, aid, **({} if page is None else {"page_id": page})).json()["id"]
+        _sql(
+            "UPDATE artifact_comment_threads SET author_user_id = NULL, author_guest_id = 'g1' WHERE id = :id",
+            id=moved,
+        )
+    assert c.delete(f"/api/artifacts/{aid}/pages/{gone}", headers=owner).status_code == 204
+
+    guest = GuestPrincipal(
+        guest_id="g1",
+        artifact_id=aid,
+        email="guest@example.com",
+        display_name="Guest",
+        level="contribute",
+        expires_at=datetime.now(UTC) + timedelta(days=1),
+        session_id="s1",
+        generation=1,
+    )
+    actors = {
+        "owner": OWNER,
+        "reader": {"id": "reader1"},
+        "guest": {"guest": guest, "level": "contribute"},
+        "anonymous": {},
+    }
+    svc = _service()
+    seen: dict[tuple[bool, str, str], int] = {}
+    for visible in (True, False):
+        _sql("UPDATE artifacts SET comments_visible = :v WHERE id = :id", v=visible, id=aid)
+        for name, actor in actors.items():
+            for label, scope in (("all", {"all_pages": True}), ("home", {}), ("shown", {"page_id": shown})):
+                counts = svc.comment_counts(actor=actor, artifact_id=aid, **scope)
+                assert counts == svc.list_comments(actor=actor, artifact_id=aid, **scope)["counts"], (visible, name)
+                seen[(visible, name, label)] = counts["open"]
+            if name in ("reader", "guest"):
+                with pytest.raises(NotFound):
+                    svc.comment_counts(actor=actor, artifact_id=aid, page_id=gone)
+                with pytest.raises(NotFound):
+                    svc.list_comments(actor=actor, artifact_id=aid, page_id=gone)
+    assert seen[(True, "owner", "all")] == seen[(False, "owner", "all")] == 6
+    assert seen[(True, "reader", "all")] == 6
+    assert seen[(False, "reader", "all")] == 2
+    assert seen[(False, "guest", "all")] == 2
+    assert seen[(False, "guest", "shown")] == 1
+    assert seen[(False, "anonymous", "all")] == 0
+    assert (
+        svc.comment_counts(actor=OWNER, artifact_id=aid, page_id=gone)
+        == svc.list_comments(actor=OWNER, artifact_id=aid, page_id=gone)["counts"]
+    )

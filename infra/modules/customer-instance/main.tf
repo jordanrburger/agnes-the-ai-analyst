@@ -77,10 +77,6 @@ locals {
   # skips the empty string, so an explicit datadog_env still wins.
   datadog_env = coalesce(var.datadog_env, var.gcp_project_id)
 
-  # A secret already granted through runtime_secret_env / _multiline /
-  # runtime_secrets (or to the dispatcher / kai-agent) is subtracted for the
-  # reason the kai-agent set documents: two identical (project, secret, role,
-  # member) bindings make the second apply fail with "already exists".
   datadog_secrets = var.enable_datadog ? setsubtract(
     toset(compact([var.datadog_api_key_secret])),
     setunion(
@@ -233,18 +229,9 @@ locals {
     var.dispatcher_vertex_sa_secret,
   ])) : toset([])
 
-  # Opt-in embedded kai-agent turn engine: same shape as the dispatcher —
-  # per-VM flag, module-wide config, secretAccessor only when some instance
-  # actually enables it. Secrets already granted through runtime_secret_env
-  # OR runtime_secrets are subtracted: a caller reusing one of the app's own
-  # secrets for the engine would otherwise declare the same (project, secret,
-  # role, member) IAM binding twice and the second apply errors with
-  # "already exists" — the same duplicate-binding trap
-  # oauth_secret_name_template documents.
-  kai_agent_any_enabled = anytrue([for inst in local.all_instances : inst.kai_agent_enabled])
-  kai_agent_secrets = local.kai_agent_any_enabled ? setsubtract(toset(compact([
+  kai_agent_secrets = setsubtract(toset(compact([
     var.kai_agent_jwt_secret,
-  ])), setunion(toset(keys(var.runtime_secret_env)), toset(keys(var.runtime_secret_env_multiline)), toset(var.runtime_secrets), local.dispatcher_secrets, local.per_instance_oauth_secrets)) : toset([])
+  ])), setunion(toset(keys(var.runtime_secret_env)), toset(keys(var.runtime_secret_env_multiline)), toset(var.runtime_secrets), local.dispatcher_secrets, local.per_instance_oauth_secrets))
 
   # What each VM's startup script receives as `runtime_secret_env`: the
   # module-wide map plus the instance's own, the latter winning.
@@ -394,6 +381,9 @@ locals {
   # first-boot-seed handoff as studio_enabled above — module-wide, one value
   # for every VM, mirroring its historical `var.data_source` env behavior.
   instance_data_source_map = var.data_source != "" ? { type = var.data_source } : {}
+  instance_features_seed = {
+    better_search = true
+  }
   # Assemble the top-level YAML map, dropping empty sub-blocks: `instance:` gets
   # the scalar branding keys plus custom_scripts (verbatim); `theme:` gets the
   # set colours; `studio:` gets the toggle above; `data_source:` gets the
@@ -437,7 +427,8 @@ locals {
       } : {},
       length(local.instance_theme_colors[inst.name]) > 0 ? { theme = local.instance_theme_colors[inst.name] } : {},
       length(local.instance_studio_map) > 0 ? { studio = local.instance_studio_map } : {},
-      length(local.instance_data_source_map) > 0 ? { data_source = local.instance_data_source_map } : {}
+      length(local.instance_data_source_map) > 0 ? { data_source = local.instance_data_source_map } : {},
+      { features = local.instance_features_seed }
     )
   }
   instance_branding_b64 = {
@@ -937,6 +928,27 @@ resource "google_compute_disk" "data" {
 
 # Attach daily backup policy to data disks (boot disks are ephemeral,
 # app code lives in the image so no need to snapshot them)
+resource "google_compute_disk" "computers" {
+  for_each = { for inst in local.all_instances : inst.name => inst if inst.computers_disk_gb > 0 }
+
+  name    = "${each.value.name}-computers"
+  project = var.gcp_project_id
+  zone    = var.zone
+  size    = each.value.computers_disk_gb
+  type    = "pd-balanced"
+
+  lifecycle {
+    prevent_destroy = true
+  }
+
+  labels = merge(var.extra_labels, {
+    app      = "agnes"
+    customer = var.customer_name
+    role     = each.value.role
+    managed  = "terraform"
+  })
+}
+
 resource "google_compute_disk_resource_policy_attachment" "data_backup" {
   for_each = { for inst in local.all_instances : inst.name => inst }
 
@@ -1053,6 +1065,14 @@ resource "google_compute_instance" "vm" {
     device_name = "data"
   }
 
+  dynamic "attached_disk" {
+    for_each = each.value.computers_disk_gb > 0 ? [google_compute_disk.computers[each.key].self_link] : []
+    content {
+      source      = attached_disk.value
+      device_name = "agnes-computers"
+    }
+  }
+
   network_interface {
     network = "default"
     access_config {
@@ -1093,11 +1113,6 @@ resource "google_compute_instance" "vm" {
     # (D1, 2026-08): they ride the `instance_branding_b64` first-boot seed
     # blob below instead of an always-wins `.env` line — see
     # `instance_brand_scalars` above.
-    # Web-chat provider pin (AGNES_CHAT_PROVIDER) — "" writes no env line and
-    # the instance follows instance.yaml / the app default. Unlike theme
-    # above, this ONE stays an env line: it pins deployment-
-    # provisioned backing (the kai-agent sidecar / apps-runner), not a pure
-    # presentation choice, so it is out of scope for the D1 handoff.
     chat_provider = each.value.chat_provider
     # Vendor-neutral branding for the FIRST-boot instance.yaml (logo/brand/
     # theme colours/custom_scripts), pre-rendered to a base64'd YAML fragment —
@@ -1141,65 +1156,35 @@ resource "google_compute_instance" "vm" {
     data_apps_subdomain_base = each.value.data_apps_subdomain_base
     data_apps_runtime_image  = var.data_apps_runtime_image
     # Artifacts: "" host renders no .env lines (feature off on this VM).
-    artifacts_host                = local.artifacts_host_by_vm[each.value.name]
-    artifacts_bucket              = var.artifacts_enabled ? try(google_storage_bucket.artifacts[0].name, "") : ""
-    artifacts_prefix              = "agnes/artifacts/${each.value.name}"
-    artifacts_store_backend       = var.artifacts_store_backend
-    enable_watchdog               = var.enable_watchdog
-    cloud_logging_logs_active     = local.cloud_logging_logs_active
-    alert_webhook_url             = var.alert_webhook_url
-    watchdog_files_b64            = local.watchdog_files_b64
-    ops_agent_config_b64          = local.ops_agent_config_b64
-    enable_datadog                = var.enable_datadog
-    datadog_api_key_secret        = var.datadog_api_key_secret
-    datadog_agent_version         = var.datadog_agent_version
-    datadog_files_b64             = local.datadog_files_b64[each.value.name]
-    otel_collector_enabled        = each.value.otel_collector_enabled
-    otel_collector_config_b64     = local.otel_collector_config_b64[each.value.name]
-    otel_collector_version        = local.otel_collector_version
-    otel_collector_deb_sha256     = local.otel_collector_deb_sha256
-    otel_collector_token_secret   = var.otel_collector.token_secret
-    dispatcher_enabled            = each.value.dispatcher_enabled
-    dispatcher_image              = var.dispatcher_image
-    dispatcher_key_secret         = var.dispatcher_key_secret
-    dispatcher_vertex_sa_secret   = var.dispatcher_vertex_sa_secret
-    dispatcher_policies_b64       = base64encode(var.dispatcher_policies)
-    kai_agent_enabled             = each.value.kai_agent_enabled
-    kai_agent_mem_limit           = each.value.kai_agent_mem_limit
-    kai_agent_cpus                = each.value.kai_agent_cpus
-    kai_agent_pg_mem_limit        = each.value.kai_agent_pg_mem_limit
-    kai_agent_broker_mcp_enabled  = each.value.kai_agent_broker_mcp_enabled
-    kai_agent_broker_otlp_enabled = each.value.kai_agent_broker_otlp_enabled
-    # Per-VM sandbox backend for the engine ("e2b" | "docker") + the image the
-    # docker backend runs; validated together in the precondition below.
-    kai_sandbox_backend = each.value.kai_sandbox_backend
-    kai_sandbox_image   = var.kai_sandbox_image
-    # The gateway follows the backend unless pinned explicitly — a VM rolling
-    # its DEFAULT back to e2b keeps the gateway (and every chat already on it)
-    # by setting kai_sandbox_gateway_enabled = true alongside.
-    kai_sandbox_gateway_enabled = each.value.kai_sandbox_gateway_enabled == null ? each.value.kai_sandbox_backend == "docker" : each.value.kai_sandbox_gateway_enabled
-    # Pre-started spares the gateway keeps ready. A TF field and not an .env
-    # hand-edit for the reason kai_agent_mem_limit is one: the startup script
-    # rewrites .env from scratch on every boot, so a hand-set value would
-    # silently drop back to 0 at the next one.
-    kai_sandbox_warm_pool = each.value.kai_sandbox_warm_pool
-    deployment_env        = each.value.deployment_env != "" ? each.value.deployment_env : each.value.name
-    # Per-VM override first, module-wide pin otherwise (see the instance
-    # object's kai_agent_image field).
-    kai_agent_image             = each.value.kai_agent_image != "" ? each.value.kai_agent_image : var.kai_agent_image
-    kai_agent_jwt_secret        = var.kai_agent_jwt_secret
-    kai_agent_model             = var.kai_agent_model
-    kai_agent_utility_model     = var.kai_agent_utility_model
+    artifacts_host              = local.artifacts_host_by_vm[each.value.name]
+    artifacts_bucket            = var.artifacts_enabled ? try(google_storage_bucket.artifacts[0].name, "") : ""
+    artifacts_prefix            = "agnes/artifacts/${each.value.name}"
+    artifacts_store_backend     = var.artifacts_store_backend
+    enable_watchdog             = var.enable_watchdog
+    cloud_logging_logs_active   = local.cloud_logging_logs_active
+    alert_webhook_url           = var.alert_webhook_url
+    watchdog_files_b64          = local.watchdog_files_b64
+    ops_agent_config_b64        = local.ops_agent_config_b64
+    enable_datadog              = var.enable_datadog
+    datadog_api_key_secret      = var.datadog_api_key_secret
+    datadog_agent_version       = var.datadog_agent_version
+    datadog_files_b64           = local.datadog_files_b64[each.value.name]
+    otel_collector_enabled      = each.value.otel_collector_enabled
+    otel_collector_config_b64   = local.otel_collector_config_b64[each.value.name]
+    otel_collector_version      = local.otel_collector_version
+    otel_collector_deb_sha256   = local.otel_collector_deb_sha256
+    otel_collector_token_secret = var.otel_collector.token_secret
+    dispatcher_enabled          = each.value.dispatcher_enabled
+    dispatcher_image            = var.dispatcher_image
+    dispatcher_key_secret       = var.dispatcher_key_secret
+    dispatcher_vertex_sa_secret = var.dispatcher_vertex_sa_secret
+    dispatcher_policies_b64     = base64encode(var.dispatcher_policies)
+    deployment_env              = each.value.deployment_env != "" ? each.value.deployment_env : each.value.name
     extraction_worker_enabled   = each.value.extraction_worker_enabled
     extraction_worker_image     = var.extraction_worker_image
     extraction_worker_mem_limit = each.value.extraction_worker_mem_limit
     extraction_worker_cpus      = each.value.extraction_worker_cpus
     extraction_worker_replicas  = each.value.extraction_worker_replicas
-    # Rendered to KEY=VALUE lines, base64'd like dispatcher_policies so no
-    # value can break the template or the shell heredoc quoting.
-    kai_agent_env_b64 = base64encode(join("\n", [
-      for k, v in var.kai_agent_env : "${k}=${v}"
-    ]))
   })
 
   service_account {
@@ -1261,66 +1246,6 @@ resource "google_compute_instance" "vm" {
     precondition {
       condition     = local.container_logs_destination != "cloud_logging" || var.enable_gcp_logging
       error_message = "container_logs_destination = \"cloud_logging\" requires enable_gcp_logging = true — that variable is what grants the VM service account roles/logging.logWriter and installs the Ops Agent."
-    }
-
-    # Same plan-time catch for the kai-agent engine: an enabled VM without
-    # the module-wide config would fail loudly halfway through boot — and an
-    # enabled VM whose kai_agent_env is missing the keys the engine's own
-    # env validation requires (HOST_AGENT_IDENTITY always; the
-    # ANTHROPIC_UPSTREAM_* pair when CLOUD_LLM_PROVIDER=anthropic) would
-    # plan and apply cleanly and then crash-loop at runtime — the same
-    # silent-fallback class the dispatcher's policies check exists to catch.
-    precondition {
-      condition = !each.value.kai_agent_enabled || (
-        (each.value.kai_agent_image != "" || var.kai_agent_image != "") &&
-        var.kai_agent_jwt_secret != "" &&
-        contains(keys(var.kai_agent_env), "HOST_AGENT_IDENTITY") &&
-        contains(keys(var.kai_agent_env), "CLOUD_LLM_PROVIDER") &&
-        (lookup(var.kai_agent_env, "CLOUD_LLM_PROVIDER", "") != "anthropic" || (
-          contains(keys(var.kai_agent_env), "ANTHROPIC_UPSTREAM_URL") &&
-          contains(keys(var.kai_agent_env), "ANTHROPIC_UPSTREAM_API_KEY")
-        ))
-      )
-      error_message = "kai_agent_enabled=true on instance ${each.value.name} requires an engine image (the instance's own kai_agent_image or the module's), plus kai_agent_jwt_secret on the module, plus kai_agent_env carrying HOST_AGENT_IDENTITY and CLOUD_LLM_PROVIDER (and the ANTHROPIC_UPSTREAM_URL/ANTHROPIC_UPSTREAM_API_KEY pair when the provider is anthropic) — the engine's env validation refuses to boot without them."
-    }
-
-    # The docker sandbox backend has two halves that only work together: the
-    # engine env that selects it and the sidecar that serves it. Both are
-    # rendered by the startup script off these values, so catch a VM that
-    # selects the backend with nothing to run (no engine, or no image) at
-    # plan time rather than as a 503 on the first chat.
-    precondition {
-      condition     = contains(["e2b", "docker"], each.value.kai_sandbox_backend)
-      error_message = "kai_sandbox_backend on instance ${each.value.name} must be \"e2b\" or \"docker\"."
-    }
-
-    precondition {
-      condition = !coalesce(each.value.kai_sandbox_gateway_enabled, each.value.kai_sandbox_backend == "docker") || (
-        each.value.kai_agent_enabled && var.kai_sandbox_image != ""
-      )
-      error_message = "the kai sandbox gateway on instance ${each.value.name} (kai_sandbox_backend = \"docker\", or kai_sandbox_gateway_enabled = true) requires kai_agent_enabled = true on the same VM and kai_sandbox_image on the module — the sidecar gateway would have no image to run and the engine nothing to point at."
-    }
-
-    precondition {
-      condition     = !(each.value.kai_sandbox_backend == "docker" && each.value.kai_sandbox_gateway_enabled == false)
-      error_message = "kai_sandbox_backend = \"docker\" on instance ${each.value.name} cannot be combined with kai_sandbox_gateway_enabled = false — new chats would be sent to a gateway this VM does not run."
-    }
-
-    # A pool nothing reads is a memory ceiling an operator believes they set.
-    precondition {
-      condition = each.value.kai_sandbox_warm_pool == 0 || coalesce(
-        each.value.kai_sandbox_gateway_enabled, each.value.kai_sandbox_backend == "docker"
-      )
-      error_message = "kai_sandbox_warm_pool on instance ${each.value.name} needs the local sandbox gateway (kai_sandbox_backend = \"docker\", or kai_sandbox_gateway_enabled = true) — without it nothing reads the setting and no spare is ever started."
-    }
-
-    # 64 is the gateway's own ceiling (`_env_float(..., maximum=64)`), and it
-    # falls back to the DEFAULT when a value is out of range — so 100 would not
-    # clamp to 64, it would silently turn the pool off. Refuse it here, where
-    # the operator can still see why.
-    precondition {
-      condition     = each.value.kai_sandbox_warm_pool >= 0 && each.value.kai_sandbox_warm_pool <= 64 && floor(each.value.kai_sandbox_warm_pool) == each.value.kai_sandbox_warm_pool
-      error_message = "kai_sandbox_warm_pool on instance ${each.value.name} must be a whole number of containers between zero and 64 — the gateway reads anything outside that range as 0 and runs no pool at all."
     }
 
     # Two secrets may not target one env var on the same VM. The plain and

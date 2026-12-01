@@ -413,7 +413,9 @@ the same shape. Then finish the setup yourself by tool call: publish,
 `data_app_agent_access_set(slug, enabled=true)` (the owner approves the card),
 `data_app_agent_access_sync(slug)`, and `data_app_agent_info(slug)` until it
 answers `ready`. A failed sync lists its `problems`: fix them, deploy, sync
-again. Never ask the person to click anything for it.
+again. Repeat the sync and the `ready` check after every later deploy of an
+app with agent access on, whether or not `views.json` changed. Never ask the
+person to click anything for it.
 
 ## 14. After it works: alerts, query cache, cost
 
@@ -463,6 +465,7 @@ read `references/signals.md` before writing any of it.
 - `references/caching.md` — caching `runQuery` results (TTL, owner identity
   only, refresh), replacing the Keboola-specific caching guide.
 - `references/promote-flow.md` — the exact draft→prod git sequence.
+- `references/agent-reads.md` — letting agents read the app's own data live, without a copy in the catalog.
 - `references/jobs.md` — the `agnes-config/jobs.json` format, what a job's
   container gets, and how its runs are recorded.
 - `references/agent-views.md` — the `agnes-config/views.json` template and rules
@@ -470,3 +473,5 @@ read `references/signals.md` before writing any of it.
 - `references/signals.md` — telling people what needs them: kinds in
   `agnes-config/views.json`, reporting open signals from a scheduled job,
   the optional read-only source action, and how people choose what they see.
+- `references/app-roles.md` — roles inside the app: the server passes the signed `X-Agnes-Viewer` header, the app maps
+  the viewer to its own roles and checks them on the server.

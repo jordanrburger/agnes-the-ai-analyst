@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 from collections.abc import Iterator
 
 import pytest
@@ -1067,3 +1068,54 @@ def test_a_crash_respawn_that_finds_the_turn_settled_ends_it_for_the_client(admi
         await manager.shutdown(budget_s=2)
 
     _run_routed(provider, run)
+
+
+def test_early_socket_admission_quotes_the_replied_bubble_and_keeps_only_its_hash(admission_service, tmp_path):
+    from dataclasses import replace
+
+    from app.api.chat import _admit_on_socket, _RefusalBudget
+    from app.chat.reply_context import split
+    from tests.chat_fakes import FakeWS
+    from tests.test_chat_durable_turns import VerifyingProvider, _manager
+
+    repo, _config, _settings = admission_service
+    manager = _manager(tmp_path, VerifyingProvider(), repo)
+    manager._config = replace(manager._config, harness="copilot")
+    chat = repo.create_session(user_email="owner@example.com", surface=Surface.WEB)
+    repo.append_message(session_id=chat.id, role="assistant", content="Revenue grew 8 %.", turn_id="t-answer")
+    quote = "Revenue grew 8 %. " * 400
+
+    async def run():
+        sender = FakeWS()
+        await manager.attach(chat.id, sender)
+        frame = {
+            "type": "user_msg",
+            "text": "Why so little?",
+            "client_msg_id": "reply-submit",
+            "admission_protocol": 1,
+            "reply_to": {"turn_id": "t-answer", "text": quote},
+        }
+        try:
+            await _admit_on_socket(
+                sender, manager, repo, chat.id, chat.user_email, frame, advertised=True, budget=_RefusalBudget()
+            )
+            assert any(item["type"] == "user_message_ack" for item in sender.sent)
+            saved = repo.get_message_by_client_msg_id(chat.id, "reply-submit")
+            assert saved is not None
+            payload, question = split(saved.content)
+            assert question == "Why so little?"
+            assert payload["turn_id"] == "t-answer" and payload["text"].startswith("Revenue grew 8 %.")
+            assert len(payload["text"]) <= 1000
+            with db_pg.get_engine().connect() as conn:
+                dispatch = conn.execute(
+                    sa.text("SELECT admission_payload -> 'dispatch' FROM chat_turns WHERE chat_id = :c"),
+                    {"c": chat.id},
+                ).scalar_one()
+            assert dispatch["reply_to"] == {
+                "turn_id": "t-answer",
+                "text_sha256": hashlib.sha256(payload["text"].encode("utf-8")).hexdigest(),
+            }
+        finally:
+            await manager.shutdown(budget_s=2)
+
+    asyncio.run(run())

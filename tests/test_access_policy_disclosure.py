@@ -212,12 +212,16 @@ class TestReaderMaskedColumns:
 
 
 class TestRestrictedMarkerSwitch:
-    def test_marker_is_empty_while_the_switch_is_off(self, monkeypatch):
+    def test_switch_off_keeps_only_the_minimal_no_access_marker(self, monkeypatch):
         from app.services import restricted_tables
 
         _set_access_requests_switch(monkeypatch, False)
-        monkeypatch.setattr(restricted_tables, "table_restriction", lambda *a: pytest.fail("must not resolve"))
-        assert restricted_tables.policy_restricted_tables(["orders"], {"id": "u1"}) == []
+        states = {"orders": "no_access", "budgets": "partial"}
+        monkeypatch.setattr(
+            restricted_tables, "table_restriction", lambda tid, *a: {"state": states[tid], "hidden_columns": ["x"]}
+        )
+        got = restricted_tables.policy_restricted_tables(["orders", "budgets"], {"id": "u1"})
+        assert got == [{"table": "orders", "restricted_by": "policy", "state": "no_access"}]
 
 
 class TestRestrictedLine:
@@ -549,7 +553,49 @@ class TestV2SampleNoAccess:
         assert r.json()["rows"] == []
         assert [e["state"] for e in scope["restricted_tables"]] == ["no_access"]
         assert "card" not in scope["restricted_tables"][0]
-        assert scope["restricted_tables"][0]["request_access_packages"] == []
+        assert "request_access_packages" not in scope["restricted_tables"][0]
+
+    def test_query_switch_off_reports_no_access_but_not_a_filtered_table(self, policied_orders, monkeypatch):
+        _set_access_requests_switch(monkeypatch, False)
+        c = policied_orders["client"]
+        self._set_policy(self.NO_ROWS_POLICY)
+        blocked = c.post(
+            "/api/query",
+            json={"sql": "SELECT COUNT(*) AS n FROM orders"},
+            headers=_auth(policied_orders["team_a_token"]),
+        )
+        assert blocked.status_code == 200, blocked.text
+        scope = blocked.json()["row_scope"]
+        entry = scope["restricted_tables"][0]
+        assert entry == {"table": "orders", "restricted_by": "policy", "state": "no_access"}
+        dry = c.post(
+            "/api/query",
+            json={"sql": "SELECT COUNT(*) AS n FROM orders", "dry_run": True},
+            headers=_auth(policied_orders["team_a_token"]),
+        )
+        assert dry.status_code == 200, dry.text
+        assert dry.json()["row_scope"]["restricted_tables"] == [entry]
+        self._set_policy("SELECT * FROM orders WHERE list_contains($user_groups, 'TeamA')")
+        filtered = c.post(
+            "/api/query",
+            json={"sql": "SELECT COUNT(*) AS n FROM orders"},
+            headers=_auth(policied_orders["team_a_token"]),
+        )
+        assert filtered.status_code == 200, filtered.text
+        assert "restricted_tables" not in filtered.json()["row_scope"]
+
+    def test_table_detail_omits_the_row_count_for_a_no_access_reader(self, policied_orders):
+        from src.repositories import sync_state_repo
+
+        sync_state_repo().update_sync("orders", rows=5, file_size_bytes=2048, hash="h")
+        self._set_policy(self.NO_ROWS_POLICY)
+        c = policied_orders["client"]
+        blocked = c.get("/api/catalog/tables/orders", headers=_auth(policied_orders["team_a_token"]))
+        assert blocked.status_code == 200, blocked.text
+        assert blocked.json()["rows"] is None and blocked.json()["size_bytes"] is None
+        assert blocked.json()["restriction"]["state"] == "no_access"
+        admin = c.get("/api/catalog/tables/orders", headers=_auth(policied_orders["admin_token"])).json()
+        assert admin["rows"] == 5 and admin["restriction"] is None
 
     def test_partial_table_still_returns_its_rows(self, policied_orders):
         self._set_policy(self.MASKED_POLICY)

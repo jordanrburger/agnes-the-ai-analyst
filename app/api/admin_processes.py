@@ -137,9 +137,10 @@ def request_restart(
 ) -> Any:
     """Ask every process serving ``target`` to restart itself.
 
-    Answers at once; each targeted process restarts within about ten
-    seconds (the scheduler within one tick) through its normal graceful
-    shutdown. ``429 restart_cooldown`` when the same target was requested in
+    Answers at once; the targeted processes restart one at a time through
+    their normal graceful shutdown, each once the previous one is ready
+    again or after five minutes if it is not (the scheduler within one
+    tick). ``429 restart_cooldown`` when the same target was requested in
     the last two minutes.
     """
     if body.lane is not None and body.target != TARGET_WORKER:

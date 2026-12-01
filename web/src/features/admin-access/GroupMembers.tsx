@@ -5,14 +5,15 @@ import {
   ConfirmAction,
   IndexBody,
   ListSearch,
+  LoadFailed,
   Note,
   PersonPicker,
   ResourceName,
-  StateView,
   matchesAllTerms,
   type Column,
   type PersonOption,
 } from '../../patterns'
+import { useUrlSearchTerm } from '../../patterns/listState'
 import { rawDetail } from '../../api/errors'
 import { toast } from '../../patterns/toast'
 import { outsideDomainRefusal } from '../admin-users/refusals'
@@ -47,7 +48,10 @@ export function GroupMembers({
     queryFn: () => client.members(group.id),
     enabled: !group.is_everyone,
   })
-  const [term, setTerm] = useState('')
+  const { term, setTerm } = useUrlSearchTerm('members_q', {
+    pin: { open: group.id },
+    count: members.isSuccess ? members.data.length : undefined,
+  })
   const [adding, setAdding] = useState<{ email: string; invite: boolean } | null>(null)
   const [removing, setRemoving] = useState<GroupMember | null>(null)
   const [outside, setOutside] = useState<{ email: string; message: string } | null>(null)
@@ -215,7 +219,7 @@ export function GroupMembers({
           people in that directory; what this group can use is still yours to set below.
         </Note>
       )}
-      {rows.length > 6 && (
+      {(rows.length > 6 || (term !== '' && rows.length > 0)) && (
         <ListSearch
           count={rows.length}
           noun={{ one: 'member', other: 'members' }}
@@ -224,10 +228,7 @@ export function GroupMembers({
         />
       )}
       {members.isError ? (
-        <StateView
-          state="failed"
-          message={`Could not load the members: ${errorText(members.error)}`}
-        />
+        <LoadFailed what="the members" query={members} />
       ) : (
         <IndexBody<GroupMember>
           columns={columns}

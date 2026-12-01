@@ -9,6 +9,9 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
+from src.artifacts import search_mirror
+from src.search.index_mirror import mirror_enabled, mirror_safely
+
 
 @dataclass(frozen=True)
 class SectionRow:
@@ -159,6 +162,18 @@ class ArtifactSearchSectionsPgRepository:
             ).all()
         return [r[0] for r in rows]
 
+    def template_signature(self, fingerprint: str) -> tuple[int, int]:
+        with self._engine.connect() as conn:
+            count, keys = conn.execute(
+                sa.text(
+                    "SELECT count(*), COALESCE(sum(hashtextextended("
+                    "artifact_id || '|' || page_id || '|' || ordinal || '|' || generation, 0)::numeric), 0) "
+                    "FROM artifact_search_sections WHERE model_fingerprint = :fp AND embedding IS NOT NULL"
+                ),
+                {"fp": fingerprint},
+            ).one()
+        return int(count), int(keys)
+
     @contextmanager
     def template_lock(self) -> Iterator[bool]:
         with self._engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
@@ -247,25 +262,37 @@ class ArtifactSearchSectionsPgRepository:
     ) -> int:
         if not artifact_ids:
             return 0
-        with self._engine.begin() as conn:
-            _bound(conn, timeout_ms)
-            return conn.execute(
-                sa.text(
-                    "UPDATE artifact_search_sections t SET template = v.flag "
-                    "FROM unnest(CAST(:ids AS varchar[]), CAST(:pages AS varchar[]), CAST(:ordinals AS int[]), "
-                    "CAST(:generations AS bigint[]), CAST(:flags AS boolean[])) "
-                    "AS v(artifact_id, page_id, ordinal, generation, flag) "
-                    "WHERE t.artifact_id = v.artifact_id AND t.page_id = v.page_id AND t.ordinal = v.ordinal "
-                    "AND t.generation = v.generation AND t.template <> v.flag"
-                ),
-                {
-                    "ids": list(artifact_ids),
-                    "pages": list(page_ids),
-                    "ordinals": [int(o) for o in ordinals],
-                    "generations": [int(g) for g in generations],
-                    "flags": [bool(f) for f in flags],
-                },
-            ).rowcount
+        grouped: dict[str, list[int]] = {}
+        for position, artifact_id in enumerate(artifact_ids):
+            grouped.setdefault(artifact_id, []).append(position)
+        changed = 0
+        for artifact_id in sorted(grouped):
+            positions = grouped[artifact_id]
+            with self._engine.begin() as conn:
+                _bound(conn, timeout_ms)
+                if not self._lock(conn, artifact_id):
+                    continue
+                updated = conn.execute(
+                    sa.text(
+                        "UPDATE artifact_search_sections t SET template = v.flag "
+                        "FROM unnest(CAST(:ids AS varchar[]), CAST(:pages AS varchar[]), CAST(:ordinals AS int[]), "
+                        "CAST(:generations AS bigint[]), CAST(:flags AS boolean[])) "
+                        "AS v(artifact_id, page_id, ordinal, generation, flag) "
+                        "WHERE t.artifact_id = v.artifact_id AND t.page_id = v.page_id AND t.ordinal = v.ordinal "
+                        "AND t.generation = v.generation AND t.template <> v.flag"
+                    ),
+                    {
+                        "ids": [artifact_ids[i] for i in positions],
+                        "pages": [page_ids[i] for i in positions],
+                        "ordinals": [int(ordinals[i]) for i in positions],
+                        "generations": [int(generations[i]) for i in positions],
+                        "flags": [bool(flags[i]) for i in positions],
+                    },
+                ).rowcount
+                if updated:
+                    self._mirror(conn, [artifact_id], with_vectors=False)
+            changed += updated
+        return changed
 
     def generations(self, timeout_ms: int = 0) -> dict[str, tuple[int, int]]:
         with self._engine.connect() as conn:
@@ -366,6 +393,7 @@ class ArtifactSearchSectionsPgRepository:
                 except sa.exc.DBAPIError:
                     return False
             conn.execute(sa.text("DELETE FROM artifact_search_sections"))
+            mirror_safely(conn, "the artifact sections", lambda: search_mirror.delete_all(conn))
             conn.execute(
                 sa.text("ALTER TABLE artifact_search_sections ALTER COLUMN embedding TYPE vector USING NULL::vector")
             )
@@ -532,6 +560,7 @@ class ArtifactSearchSectionsPgRepository:
                     ),
                     rows,
                 )
+            self._mirror(conn, [artifact_id])
         return True
 
     def delete(self, artifact_id: str, *, generation: int) -> bool:
@@ -549,6 +578,7 @@ class ArtifactSearchSectionsPgRepository:
                 ),
                 {"id": artifact_id, "gen": generation},
             )
+            self._mirror(conn, [artifact_id])
         return True
 
     def mark_stale(self, artifact_id: str, *, generation: int) -> bool:
@@ -588,6 +618,7 @@ class ArtifactSearchSectionsPgRepository:
                     ),
                     {"id": artifact_id, "gen": generation, "stamp": cleared},
                 )
+            self._mirror(conn, [artifact_id])
         return True
 
     def has_missing_embeddings(self, model: str) -> bool:
@@ -603,22 +634,69 @@ class ArtifactSearchSectionsPgRepository:
 
         with self._engine.connect() as conn:
             rows = conn.execute(
-                sa.text(
-                    "SELECT DISTINCT model_fingerprint FROM artifact_search_sections "
-                    "WHERE embedding IS NOT NULL AND model_fingerprint LIKE '%|builtin|%'"
-                )
+                sa.text("SELECT DISTINCT model_fingerprint FROM artifact_search_sections WHERE embedding IS NOT NULL")
             ).all()
         return {key for key in (builtin_key_of_fingerprint(r[0]) for r in rows) if key}
 
     def drop_other_fingerprints(self, keep_fingerprint: str, limit: int) -> int:
-        with self._engine.begin() as conn:
-            return conn.execute(
-                sa.text(
-                    "DELETE FROM artifact_search_sections WHERE ctid IN (SELECT ctid FROM artifact_search_sections "
-                    "WHERE model_fingerprint NOT IN ('', :fp) LIMIT :limit)"
-                ),
-                {"fp": keep_fingerprint, "limit": int(limit)},
-            ).rowcount
+        with self._engine.connect() as conn:
+            candidates = list(
+                conn.execute(
+                    sa.text(
+                        "SELECT DISTINCT artifact_id FROM (SELECT artifact_id FROM artifact_search_sections "
+                        "WHERE model_fingerprint NOT IN ('', :fp) LIMIT :limit) c ORDER BY artifact_id"
+                    ),
+                    {"fp": keep_fingerprint, "limit": int(limit)},
+                ).scalars()
+            )
+        dropped = 0
+        for artifact_id in candidates:
+            if dropped >= limit:
+                break
+            with self._engine.begin() as conn:
+                if not self._lock(conn, artifact_id):
+                    continue
+                removed = conn.execute(
+                    sa.text(
+                        "DELETE FROM artifact_search_sections WHERE ctid IN ("
+                        "SELECT ctid FROM artifact_search_sections "
+                        "WHERE artifact_id = :id AND model_fingerprint NOT IN ('', :fp) LIMIT :left)"
+                    ),
+                    {"id": artifact_id, "fp": keep_fingerprint, "left": int(limit) - dropped},
+                ).rowcount
+                if removed:
+                    self._mirror(conn, [artifact_id])
+            dropped += removed
+        return dropped
+
+    def _mirror(self, conn: sa.Connection, artifact_ids: Sequence[str], *, with_vectors: bool = True) -> None:
+        mirror_safely(
+            conn, "the artifact sections", lambda: self._sync_locked(conn, artifact_ids, with_vectors=with_vectors)
+        )
+
+    @staticmethod
+    def _sync_locked(conn: sa.Connection, artifact_ids: Sequence[str], *, with_vectors: bool = True) -> None:
+        for artifact_id in artifact_ids:
+            conn.execute(sa.text(_ARTIFACT_LOCK), {"id": artifact_id})
+        search_mirror.sync_artifacts(conn, artifact_ids, with_vectors=with_vectors)
+
+    def sync_search_index(self, artifact_ids: Sequence[str]) -> int:
+        if not mirror_enabled():
+            return 0
+        for artifact_id in artifact_ids:
+            with self._engine.begin() as conn:
+                self._sync_locked(conn, [artifact_id])
+        return len(artifact_ids)
+
+    def artifacts_out_of_sync_with_search_index(self, limit: int, after: str | None = None) -> list[str]:
+        if not mirror_enabled():
+            return []
+        return search_mirror.artifacts_out_of_sync(self._engine, limit, after)
+
+    def search_index_drift_window(self) -> str | None:
+        if not mirror_enabled():
+            return None
+        return search_mirror.drift_window(self._engine)
 
     def stale_ids(
         self, fingerprint: str, limit: int, exclude: Collection[str] = (), *, pages: bool = False

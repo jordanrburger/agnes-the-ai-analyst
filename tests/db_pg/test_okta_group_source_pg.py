@@ -217,11 +217,12 @@ def test_group_mode_creates_listed_groups_without_members_only_when_switched_on(
 
     group_org.group_names["00gC"] = "grp_sales_ops"
     group_org.group_members["00gC"] = []
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: False if name == "okta_groups_upfront" else real(name))
     _refresh(alice)
     assert user_groups_repo().get_by_name("okta:00gC") is None
 
-    real = switches.switch_value
-    monkeypatch.setattr(switches, "switch_value", lambda name: name == "okta_groups_upfront" or real(name))
+    monkeypatch.setattr(switches, "switch_value", real)
     _refresh(alice)
     ops = user_groups_repo().get_by_name("okta:00gC")
     assert (ops["description"], ops["created_by"]) == ("grp_sales_ops", "system:okta-sync")

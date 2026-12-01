@@ -223,7 +223,7 @@ def activity_timeline(
             limit=limit,
         )
     except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=str(e)) from e
 
     # Enrich rows with users.email + users.name so the UI can render a
     # readable label (`name <email>`) instead of an opaque UUID. One small

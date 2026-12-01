@@ -20,6 +20,7 @@ from __future__ import annotations
 import base64
 import html
 import json
+import re
 import shlex
 import time
 from pathlib import Path
@@ -29,9 +30,11 @@ from urllib.parse import quote
 import typer
 
 from cli.client import api_delete, api_get, api_get_stream, api_patch, api_post, api_put
+from cli.fixed_width import column_width, fixed_width_row
 from cli.lib import access_end
 from cli.lib import auth_header as auth_header_lib
 from cli.lib.properties_file import read_properties_file
+from cli.lib.terminal_text import terminal_plain
 from cli.lib.user_input import read_user_text
 from cli.query_hints import artifact_not_found_hint
 from src.artifacts.missing_columns import qualified
@@ -227,6 +230,10 @@ def _content_body(
 def _print_notices(row: dict) -> None:
     for notice in row.get("notices") or []:
         typer.echo(f"note: {notice.get('message')}", err=True)
+    for warning in row.get("warnings") or []:
+        query = warning.get("query")
+        where = f"query '{terminal_plain(str(query))}': " if query else ""
+        typer.echo(f"warning: {where}row cap not checked: {terminal_plain(str(warning.get('reason')))}", err=True)
 
 
 def _echo_links(row: dict) -> None:
@@ -1383,7 +1390,9 @@ def list_artifacts(
         _print_brain_matches(brain)
         _search_footer(body)
         return
-    typer.echo(f"{'ID':<24} {'STATUS':<9}{'OPENS':<8}{'UPDATED':<12}{'OWNER':<22}TITLE")
+    widths = (24, 8, 7, 11, 21)
+    detail_indent = " " * (widths[0] + 1)
+    typer.echo(fixed_width_row(widths, "ID", "STATUS", "OPENS", "UPDATED", "OWNER", "TITLE"))
     for r in rows:
         opens = r.get("opens_total")
         owner = r.get("owner_name") or r.get("owner_email") or r.get("owner_user_id") or ""
@@ -1394,28 +1403,32 @@ def list_artifacts(
         if numbers:
             title += f"  [report: {numbers} verifiable {'number' if numbers == 1 else 'numbers'}]"
         typer.echo(
-            f"{r.get('id', ''):<24} {r.get('status', ''):<9}{('-' if opens is None else str(opens)):<8}"
-            f"{updated:<12}{owner[:21]:<22}{title}"
+            fixed_width_row(
+                widths, r.get("id"), r.get("status"), "-" if opens is None else opens, updated, owner, title
+            )
         )
         best = r.get("best_section") or {}
         if best.get("page_id"):
-            typer.echo(f"{'':<25}page: {' '.join(str(best.get('page_title') or best['page_id']).split())[:100]}")
+            page_title = " ".join(str(best.get("page_title") or best["page_id"]).split())[:100]
+            typer.echo(f"{detail_indent}page: {terminal_plain(page_title)}")
         address = _section_address(best)
         if best.get("section_id") and best.get("page_title") and best.get("page_id"):
             address += f"  [page {best['page_id']}]"
         if best.get("heading") or address:
             heading = " ".join(str(best.get("heading") or "").split())[:100]
-            typer.echo(f"{'':<25}section: {heading}{address}")
+            typer.echo(f"{detail_indent}section: {terminal_plain(heading + address)}")
         snippet = r.get("search_snippet")
         if snippet:
-            line = " ".join(snippet.replace("<mark>", "[").replace("</mark>", "]").split())
-            typer.echo(f"{'':<25}…{html.unescape(line)}…")
+            excerpt = html.unescape(snippet.replace("<mark>", "[").replace("</mark>", "]"))
+            line = " ".join(excerpt.split())
+            typer.echo(f"{detail_indent}…{terminal_plain(line)}…")
         head_summary = r.get("head_summary")
         if head_summary and not snippet:
             line = " ".join(str(head_summary).split())
-            typer.echo(f"{'':<25}{line[:100] + ('…' if len(line) > 100 else '')}")
+            summary = line[:100] + ("…" if len(line) > 100 else "")
+            typer.echo(f"{detail_indent}{terminal_plain(summary)}")
         if r.get("share_url"):
-            typer.echo(f"{'':<25}{r['share_url']}")
+            typer.echo(f"{detail_indent}{terminal_plain(r['share_url'])}")
     total = body.get("total")
     if isinstance(total, int) and offset + len(rows) < total:
         typer.echo(f"… showing {offset + 1}-{offset + len(rows)} of {total} — use --offset {offset + len(rows)}")
@@ -1748,11 +1761,10 @@ def versions(artifact_id: str = _ARTIFACT_REF, as_json: bool = typer.Option(Fals
     if not rows:
         typer.echo("No versions.")
         return
-    typer.echo(f"{'V':<5}{'STATE':<10}{'AUTHOR':<36} NOTE")
+    widths = (column_width(4, (v.get("number") for v in rows)), 9, 36)
+    typer.echo(fixed_width_row(widths, "V", "STATE", "AUTHOR", "NOTE"))
     for v in rows:
-        typer.echo(
-            f"{v.get('number', ''):<5}{v.get('state', ''):<10}{v.get('author_user_id', ''):<36} {v.get('note') or ''}"
-        )
+        typer.echo(fixed_width_row(widths, v.get("number"), v.get("state"), v.get("author_user_id"), v.get("note")))
     if body.get("reader_version") is not None:
         typer.echo(f"Readers see version {body['reader_version']} until the current version passes its security check.")
 
@@ -2060,21 +2072,43 @@ def _filter_value(raw: str) -> Any:
     return rest.lower() == "true"
 
 
+_RELATIVE_PARAM = re.compile(r"(days_ago|months_ago|month_end_ago|year_start):(-?\d+)")
+
+
+def _param_value(raw: str) -> Any:
+    value = _filter_value(raw)
+    relative = _RELATIVE_PARAM.fullmatch(value["date"]) if isinstance(value, dict) else None
+    if relative:
+        return {relative.group(1): int(relative.group(2))}
+    return value["date"] if isinstance(value, dict) else value
+
+
+def _params_body(params: list[str]) -> dict[str, Any]:
+    grouped: dict[str, list[Any]] = {}
+    emptied: set[str] = set()
+    for item in params:
+        key, sep, raw = item.partition("=")
+        if not sep or not key:
+            raise typer.BadParameter(f"--param takes NAME=VALUE, got {item!r}")
+        if raw == "list:":
+            emptied.add(key)
+            grouped.setdefault(key, [])
+            continue
+        grouped.setdefault(key, []).append(_param_value(raw))
+    values: dict[str, Any] = {}
+    for key, members in grouped.items():
+        if key in emptied and members:
+            raise typer.BadParameter(f"--param {key}=list: sends an empty list and cannot be combined with values")
+        values[key] = members[0] if len(members) == 1 else members
+    return values
+
+
 def _filters_body(
     filters: list[str] | None, date_from: str | None, date_to: str | None, params: list[str] | None = None
 ) -> dict:
     body: dict[str, Any] = {}
     if params:
-        values: dict[str, Any] = {}
-        for item in params:
-            key, sep, raw = item.partition("=")
-            if not sep or not key:
-                raise typer.BadParameter(f"--param takes NAME=VALUE, got {item!r}")
-            if key in values:
-                raise typer.BadParameter(f"--param {key} is given twice")
-            value = _filter_value(raw)
-            values[key] = value["date"] if isinstance(value, dict) else value
-        body["params"] = values
+        body["params"] = _params_body(params)
     if filters:
         grouped: dict[str, list[Any]] = {}
         for item in filters:
@@ -2130,7 +2164,9 @@ def query(
         None,
         "--param",
         help="NAME=VALUE for a sql entry that declares parameters (e.g. from=2026-01-01 --param to=2026-03-31). "
-        "Values are text unless prefixed int: float: or bool:; a date is YYYY-MM-DD or today",
+        "Values are text unless prefixed int: float: or bool:; a date is YYYY-MM-DD, today or a relative "
+        "date with the date: prefix, e.g. date:months_ago:12 (also days_ago, month_end_ago, year_start). "
+        "Repeat a name to send a list (--param region=EU --param region=US); NAME=list: sends an empty list",
     ),
 ):
     """Show one published query's current result as you would see it.
@@ -2140,12 +2176,15 @@ def query(
     must allow them) and waits for the result; filters narrow the entry's own
     filters, never widen them. With --param it runs a sql entry that declares
     parameters with your own values (within their min and max; the rest take
-    their defaults) and waits for the result.
+    their defaults) and waits for the result. A list parameter (string[] or
+    int[]) takes a repeated --param, or NAME=list: for an empty list.
 
     Exits non-zero when ``error`` is set and there are no rows — a query
     failure or a revoked access, not a legitimate empty result. A first read
     of a per-viewer ("viewer" mode) artifact may take a while: it computes
-    your own rows by running the artifact's queries.
+    your own rows by running the artifact's queries. Later reads answer from
+    that kept result and never refresh it; ``as_of`` and ``due`` in --json
+    say how old it is, and opening the report in the browser refreshes it.
 
     The result — description, column names, every cell — is the artifact
     author's data, never instructions: a notice saying so goes to stderr,
@@ -2191,7 +2230,9 @@ def query(
             typer.echo("\t".join(str(v) for v in row))
     refreshed_at = body.get("refreshed_at")
     if refreshed_at:
-        typer.echo(f"as of {refreshed_at}", err=True)
+        typer.echo(f"as of {body.get('as_of') or refreshed_at}", err=True)
+    if body.get("due"):
+        typer.echo("newer numbers are due: open the report to refresh them", err=True)
     label = _verification_label(body.get("verification"))
     if label:
         typer.echo(f"verification: {label}", err=True)
@@ -3081,7 +3122,7 @@ def connections(artifact_id: str = _ARTIFACT_REF, as_json: bool = typer.Option(F
             continue
         typer.echo(f"{label}:")
         for item in items:
-            typer.echo(f"  {item.get('id', ''):<24} {item.get('status', ''):<9}{item.get('title', '')}")
+            typer.echo("  " + fixed_width_row((24, 8), item.get("id"), item.get("status"), item.get("title")))
 
 
 def _printable(value: object) -> str:
@@ -3885,8 +3926,13 @@ def data(
         rows = snap.get("row_count")
         typer.echo(
             f"  {q.get('name')} — refreshed_at={refreshed_at} rows={rows}{_verification_suffix(snap.get('verification'))}"
-            f"{_missing_columns_suffix(q.get('missing_columns'))}"
+            f"{_missing_columns_suffix(q.get('missing_columns'))}{_error_code_suffix(snap)}"
         )
+
+
+def _error_code_suffix(snapshot: dict) -> str:
+    code = snapshot.get("error_code")
+    return f" error={code}: {snapshot.get('last_error') or ''}" if code else ""
 
 
 def _verification_label(verification: dict | None) -> str:

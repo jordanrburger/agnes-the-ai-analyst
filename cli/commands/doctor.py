@@ -652,19 +652,6 @@ def _render_markdown(bundle: dict) -> str:
             lines.append("- secrets: " + ", ".join(f"{name} from {src}" for name, src in sorted(sources.items())))
     lines.append("")
 
-    sandboxes = server.get("kai_sandboxes")
-    if sandboxes:
-        lines += ["### Local chat sandboxes", ""]
-        if "running" in sandboxes:
-            limit = sandboxes.get("max_total") or "none"
-            lines.append(
-                f"- [{_status_mark(sandboxes.get('status'))}] {sandboxes.get('running')} running, "
-                f"{sandboxes.get('paused')} paused, {sandboxes.get('stopped', 0)} stopped (limit {limit})"
-            )
-        else:
-            lines.append(f"- [{_status_mark(sandboxes.get('status'))}] {sandboxes.get('detail', 'not reported')}")
-        lines.append("")
-
     secrets = server.get("secrets", {})
     lines += ["### Secrets (presence only — values are never collected)", ""]
     if isinstance(secrets, dict) and secrets and "status" not in secrets:
@@ -713,7 +700,7 @@ def doctor(
         path.write_text(rendered, encoding="utf-8")
     except OSError as e:
         typer.echo(f"Could not write bundle to {path}: {e}", err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from e
 
     server_note = (
         "server section included"

@@ -6,7 +6,7 @@ import { TASK_KEY } from '../../features/workflows/keys'
 import { TaskAnswerForm } from '../../features/workflows/TaskAnswerForm'
 import { useAnswerTask } from '../../features/workflows/useAnswerTask'
 import type { WorkflowTask } from '../../features/workflows/types'
-import { DetailPage, Note, StateView } from '../../patterns'
+import { DetailPage, LoadFailed, Note, StateView } from '../../patterns'
 
 export const Route = createFileRoute('/workflow-tasks/$task_id')({
   component: WorkflowTaskRoute,
@@ -61,7 +61,7 @@ function WorkflowTaskRoute() {
         },
       ]}
       loading="Loading question…"
-      failed={<StateView state="failed" message="Failed to load this question. Try again." />}
+      failed={<LoadFailed what="this question" query={query} />}
       notFound={
         <StateView
           state="not_found"

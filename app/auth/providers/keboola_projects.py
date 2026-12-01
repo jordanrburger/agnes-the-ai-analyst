@@ -79,7 +79,7 @@ def _validated_oauth_host() -> str:
     try:
         _validate_url_not_private(host, "auth.keboola.oauth_host")
     except HTTPException as exc:
-        raise KeboolaProjectApiError("not_configured", str(exc.detail))
+        raise KeboolaProjectApiError("not_configured", str(exc.detail)) from exc
     return host
 
 
@@ -94,7 +94,7 @@ def _fetch_introspect(access_token: str) -> Dict[str, Any]:
         )
     except httpx.HTTPError as exc:
         logger.warning("Keboola token introspect call failed: %s", type(exc).__name__)
-        raise KeboolaProjectApiError("introspect_failed", "Could not reach the Keboola OAuth host to discover projects")
+        raise KeboolaProjectApiError("introspect_failed", "Could not reach the Keboola OAuth host to discover projects") from exc
     if resp.status_code in (400, 401, 403):
         raise KeboolaProjectApiError("invalid_token", "Keboola rejected the access token at introspect")
     if resp.status_code != 200:
@@ -102,8 +102,8 @@ def _fetch_introspect(access_token: str) -> Dict[str, Any]:
         raise KeboolaProjectApiError("introspect_failed", f"Keboola introspect returned HTTP {resp.status_code}")
     try:
         return resp.json()
-    except ValueError:
-        raise KeboolaProjectApiError("introspect_failed", "Keboola introspect returned a non-JSON response")
+    except ValueError as err:
+        raise KeboolaProjectApiError("introspect_failed", "Keboola introspect returned a non-JSON response") from err
 
 
 def _fetch_pat_exchange(access_token: str, body: Dict[str, Any]) -> Dict[str, Any]:
@@ -122,7 +122,7 @@ def _fetch_pat_exchange(access_token: str, body: Dict[str, Any]) -> Dict[str, An
             logger.warning("Keboola PAT exchange call failed: %s", type(exc).__name__)
             raise KeboolaProjectApiError(
                 "pat_exchange_failed", "Could not reach the Keboola OAuth host to mint a project token"
-            )
+            ) from exc
         last_status = resp.status_code
         if resp.status_code in (404, 405):
             continue
@@ -135,8 +135,8 @@ def _fetch_pat_exchange(access_token: str, body: Dict[str, Any]) -> Dict[str, An
             )
         try:
             return resp.json()
-        except ValueError:
-            raise KeboolaProjectApiError("pat_exchange_failed", "Keboola PAT exchange returned a non-JSON response")
+        except ValueError as err:
+            raise KeboolaProjectApiError("pat_exchange_failed", "Keboola PAT exchange returned a non-JSON response") from err
     raise KeboolaProjectApiError(
         "pat_exchange_failed", f"Keboola PAT exchange endpoint not available (HTTP {last_status})"
     )

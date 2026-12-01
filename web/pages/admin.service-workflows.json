@@ -1,0 +1,13 @@
+{
+  "path": "/admin/service-workflows",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Service workflows",
+    "chrome": "admin",
+    "admin": true
+  },
+  "gate": {}
+}

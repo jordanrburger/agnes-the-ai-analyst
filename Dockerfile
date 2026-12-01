@@ -115,13 +115,10 @@ COPY --chown=agnes:agnes . .
 #   shift if /app structure refactors. Stable contract for `docker cp`
 #   consumers.
 RUN mkdir -p /opt/agnes-host/static /opt/agnes-host/scripts/ops && \
-    cp -R /app/scripts/ops/native_runtime /opt/agnes-host/native_runtime && \
     cp /app/scripts/ops/agnes-compose-file.sh \
        /app/scripts/ops/agnes-chat-sandbox-image.sh \
        /app/scripts/ops/agnes-native-runtime-bundle.py \
-       /app/scripts/ops/agnes-chat-runtime-reconcile.py \
        /app/scripts/ops/agnes-metadata-harden.sh \
-       /app/scripts/ops/agnes-kai-e2b-key-sync.sh \
        /app/scripts/ops/agnes-computers-host.sh \
        /opt/agnes-host/scripts/ops/ && \
     cp /app/scripts/ops/agnes-auto-upgrade.sh \
@@ -142,7 +139,6 @@ RUN mkdir -p /opt/agnes-host/static /opt/agnes-host/scripts/ops && \
     cp /app/static/maintenance.html /opt/agnes-host/static/ && \
     chmod 0755 /opt/agnes-host/agnes-auto-upgrade.sh \
               /opt/agnes-host/scripts/ops/agnes-chat-sandbox-image.sh \
-              /opt/agnes-host/scripts/ops/agnes-kai-e2b-key-sync.sh \
               /opt/agnes-host/scripts/ops/agnes-computers-host.sh \
               /opt/agnes-host/agnes-tls-rotate.sh \
               /opt/agnes-host/agnes-state-applier.sh \

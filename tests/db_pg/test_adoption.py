@@ -312,6 +312,75 @@ def test_adoption_top_users(seeded_app_both):
         assert "user_id" in x and "username" in x and "last_active" in x
 
 
+def test_adoption_top_users_returns_everyone_past_100(seeded_app_both):
+    from src.repositories import usage_repo, users_repo
+
+    repo = usage_repo()
+    people = 105
+    for i in range(people):
+        users_repo().create(id=f"p{i}", email=f"p{i}@test.com", name=f"P {i}")
+        repo.upsert_summary(
+            _summary(
+                session_file=f"p{i}/s.jsonl",
+                username=f"p{i}",
+                user_id=f"p{i}",
+                active_seconds=10 * (i + 1),
+                user_messages=i + 1,
+                input_tokens=1000 + i,
+                output_tokens=7,
+            ),
+            processor_version=1,
+        )
+    client, admin = seeded_app_both["client"], _h(seeded_app_both["admin_token"])
+
+    r = client.get("/api/admin/adoption/top-users?window=30d&limit=2000", headers=admin)
+    assert r.status_code == 200, r.text
+    rows = r.json()["rows"]
+    assert [x["user_id"] for x in rows] == [f"p{i}" for i in reversed(range(people))]
+    for row in rows[100:]:
+        kpis = client.get(f"/api/admin/adoption/users/{row['user_id']}/kpis?window=30d", headers=admin).json()
+        assert (row["tokens"], row["prompts"]) == (kpis["tokens"], kpis["prompts"])
+    assert client.get("/api/admin/adoption/top-users?window=30d", headers=admin).json()["rows"] == rows[:10]
+    assert client.get("/api/admin/adoption/top-users?limit=2001", headers=admin).status_code == 422
+
+
+def test_adoption_top_users_folds_username_only_sessions_into_the_person(seeded_app_both):
+    from src.repositories import usage_repo
+
+    repo = usage_repo()
+    repo.upsert_summary(
+        _summary(
+            session_file="analyst/linked.jsonl",
+            username="analyst",
+            user_id="analyst1",
+            active_seconds=1800,
+            user_messages=4,
+            input_tokens=1000,
+            output_tokens=100,
+        ),
+        processor_version=1,
+    )
+    repo.upsert_summary(
+        _summary(
+            session_file="analyst/legacy.jsonl",
+            username="analyst",
+            active_seconds=1800,
+            user_messages=3,
+            input_tokens=200,
+            output_tokens=20,
+        ),
+        processor_version=1,
+    )
+    client, admin = seeded_app_both["client"], _h(seeded_app_both["admin_token"])
+
+    rows = client.get("/api/admin/adoption/top-users?window=7d", headers=admin).json()["rows"]
+    kpis = client.get("/api/admin/adoption/users/analyst1/kpis?window=7d", headers=admin).json()
+    assert [(r["user_id"], r["username"]) for r in rows] == [("analyst1", "analyst")]
+    assert (rows[0]["tokens"], rows[0]["prompts"], rows[0]["active_hours"]) == (1320, 7, 1.0)
+    assert (rows[0]["tokens"], rows[0]["prompts"]) == (kpis["tokens"], kpis["prompts"])
+    assert rows[0]["cost_usd"] == kpis["cost_usd"]
+
+
 def test_adoption_top_users_enriched_from_users_table(seeded_app_both):
     """Rows carry the real users-table identity (name/email/registered) so
     the UI renders the same person as /admin/users. Resolution is by
@@ -382,6 +451,12 @@ def test_adoption_marks_people_without_a_telemetry_token(seeded_app_both, monkey
     assert marks() == ({"analyst": False, "ghost": None}, False)
     access_token_repo().revoke("tel1")
     assert marks() == ({"analyst": True, "ghost": None}, True)
+    past = datetime.now(timezone.utc) - timedelta(days=1)
+    access_token_repo().create(
+        id="tel2", user_id="analyst1", name="old", token_hash="h2", prefix="p2", scopes="telemetry", expires_at=past
+    )
+    access_token_repo().create(id="gen1", user_id="analyst1", name="cli", token_hash="h3", prefix="p3")
+    assert marks() == ({"analyst": True, "ghost": None}, True)
 
 
 def test_adoption_top_users_local_part_fallback(seeded_app_both):
@@ -421,6 +496,7 @@ def test_adoption_top_users_local_part_fallback(seeded_app_both):
     # Unique local-part "analyst" → resolves to analyst@test.com.
     assert rows["analyst"]["registered"] is True
     assert rows["analyst"]["email"] == "analyst@test.com"
+    assert (rows["analyst"]["user_id"], rows["analyst"]["cost_usd"]) == ("analyst1", None)
     # Ambiguous local-part "dup" → left unresolved.
     assert rows["dup"]["registered"] is False
     assert rows["dup"]["email"] is None
@@ -448,13 +524,13 @@ def test_adoption_top_skills(seeded_app_both):
 
 
 def _seed_for_analyst(repo) -> None:
-    """Seed under both the user_id (analyst1) and derived username
-    (analyst, the email local-part) the per-user query matches on."""
+    when = _when()
     repo.upsert_summary(
         _summary(
-            session_file="analyst/s9.jsonl",
-            username="analyst",
+            session_file="renamed/s9.jsonl",
+            username="renamed",
             user_id="analyst1",
+            started_at=when,
             active_seconds=7200,
             wall_seconds=9000,
             user_messages=20,
@@ -466,15 +542,56 @@ def _seed_for_analyst(repo) -> None:
         ),
         processor_version=1,
     )
+    repo.upsert_summary(
+        _summary(
+            session_file="analyst/legacy.jsonl",
+            username="analyst",
+            started_at=when,
+            active_seconds=1800,
+            user_messages=2,
+            tool_calls=3,
+            input_tokens=400,
+            output_tokens=50,
+            primary_model="claude-haiku",
+        ),
+        processor_version=1,
+    )
+    repo.upsert_summary(
+        _summary(
+            session_file="analyst/former.jsonl",
+            username="analyst",
+            user_id="former-analyst",
+            started_at=when,
+            active_seconds=3600,
+            user_messages=15,
+            tool_calls=12,
+            input_tokens=1000,
+            primary_model="claude-former",
+        ),
+        processor_version=1,
+    )
     repo.upsert_events(
         [
-            _event(username="analyst", user_id="analyst1", tool_name="Bash", skill_name="grpn:foo"),
-            _event(username="analyst", user_id="analyst1", tool_name="Bash"),
-            _event(username="analyst", user_id="analyst1", tool_name="Edit"),
+            _event(
+                username="renamed",
+                user_id="analyst1",
+                tool_name="Bash",
+                skill_name="grpn:foo",
+                occurred_at=when,
+            ),
+            _event(username="renamed", user_id="analyst1", tool_name="Bash", occurred_at=when),
+            _event(username="renamed", user_id="analyst1", tool_name="Edit", occurred_at=when),
+            _event(username="analyst", tool_name="Legacy", skill_name="grpn:legacy", occurred_at=when),
+            _event(
+                username="analyst",
+                user_id="former-analyst",
+                tool_name="Former",
+                skill_name="grpn:former",
+                occurred_at=when,
+            ),
         ],
         processor_version=1,
     )
-
 
 def test_adoption_user_kpis(seeded_app_both):
     from src.repositories import usage_repo
@@ -489,16 +606,17 @@ def test_adoption_user_kpis(seeded_app_both):
     b = r.json()
     assert b["user_id"] == "analyst1"
     assert b["email"] == "analyst@test.com"
-    assert b["active_hours"] == 2.0  # 7200s
-    assert b["sessions"] == 1
-    assert b["prompts"] == 20
-    # ALL calls: 50 native + 8 MCP + 2 subagent.
-    assert b["tool_calls"] == 60
+    assert b["active_hours"] == 2.5
+    assert b["sessions"] == 2
+    assert b["prompts"] == 22
+    assert b["tool_calls"] == 63
     assert b["tool_errors"] == 3
-    assert b["distinct_tools"] == 2  # Bash + Edit
-    assert b["distinct_skills"] == 1  # grpn:foo
+    assert b["distinct_tools"] == 3
+    assert b["distinct_skills"] == 2
     assert b["active_days"] == 1
-    assert b["models"][0]["model"] == "claude-opus"
+    assert b["cost_unpriced_sessions"] == 1
+    assert b["cost_unpriced_tokens"] == 450
+    assert {model["model"]: model["count"] for model in b["models"]} == {"claude-opus": 1, "claude-haiku": 1}
 
 
 def test_adoption_user_series_and_top(seeded_app_both):
@@ -511,13 +629,25 @@ def test_adoption_user_series_and_top(seeded_app_both):
     assert s.status_code == 200, s.text
     days = s.json()["days"]
     assert len(days) == 30
-    for d in days:
-        assert "tool_calls" in d and "skill_invocations" in d
+    assert sum(day["sessions"] for day in days) == 2
+    assert sum(day["prompts"] for day in days) == 22
+    assert sum(day["tool_calls"] for day in days) == 63
+    assert sum(day["skill_invocations"] for day in days) == 2
 
     tools = client.get("/api/admin/adoption/users/analyst1/top-tools?window=7d", headers=hdr)
     assert tools.status_code == 200, tools.text
-    by = {x["tool_name"]: x["invocations"] for x in tools.json()["rows"]}
-    assert by["Bash"] == 2 and by["Edit"] == 1
+    assert {row["tool_name"]: row["invocations"] for row in tools.json()["rows"]} == {
+        "Bash": 2,
+        "Edit": 1,
+        "Legacy": 1,
+    }
+
+    skills = client.get("/api/admin/adoption/users/analyst1/top-skills?window=7d", headers=hdr)
+    assert skills.status_code == 200, skills.text
+    assert {row["skill_name"]: row["invocations"] for row in skills.json()["rows"]} == {
+        "grpn:foo": 1,
+        "grpn:legacy": 1,
+    }
 
 
 def test_adoption_user_unknown_id_404(seeded_app_both):
@@ -534,3 +664,164 @@ def test_adoption_user_forbids_non_admin(seeded_app_both):
         headers=_h(seeded_app_both["analyst_token"]),
     )
     assert r.status_code == 403, r.text
+
+
+def _at(days_ago: int) -> datetime:
+    today = datetime.now(timezone.utc).date()
+    return datetime.combine(today - timedelta(days=days_ago), datetime.min.time(), timezone.utc) + timedelta(hours=12)
+
+
+def _day(days_ago: int) -> str:
+    return (datetime.now(timezone.utc).date() - timedelta(days=days_ago)).isoformat()
+
+
+_REPORT_FIELDS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "tokens", "prompts")
+
+
+def test_adoption_usage_matches_top_users_and_kpis(seeded_app_both):
+    import pytest
+
+    from src.repositories import usage_repo, users_repo
+
+    repo = usage_repo()
+    for uid, name in (("u1", "ana"), ("u2", "ben"), ("u3", "cy")):
+        users_repo().create(id=uid, email=f"{name}@test.com", name=name.title())
+    sessions = (
+        ("ana/a.jsonl", "ana", "u1", 2, 1000, 100, 4),
+        ("ana/legacy.jsonl", "ana", None, 3, 200, 20, 3),
+        ("ben/b.jsonl", "ben", "u2", 10, 300, 30, 2),
+        ("ben/c.jsonl", "ben", "u2", 1, 50, 5, 1),
+        ("cy/legacy.jsonl", "cy", None, 4, 80, 8, 1),
+    )
+    for session_file, username, user_id, days_ago, input_tokens, output_tokens, prompts in sessions:
+        repo.upsert_summary(
+            _summary(
+                session_file=session_file,
+                username=username,
+                user_id=user_id,
+                started_at=_at(days_ago),
+                active_seconds=60,
+                user_messages=prompts,
+                input_tokens=input_tokens,
+                output_tokens=output_tokens,
+            ),
+            processor_version=1,
+        )
+    client, admin = seeded_app_both["client"], _h(seeded_app_both["admin_token"])
+
+    for window, days in (("7d", 7), ("30d", 30)):
+        since = _day(days - 1)
+        report = client.get(f"/api/admin/adoption/usage?since={since}", headers=admin)
+        assert report.status_code == 200, report.text
+        people = {r["user_id"]: r for r in report.json()["rows"]}
+        top = client.get(f"/api/admin/adoption/top-users?window={window}&limit=2000", headers=admin).json()["rows"]
+        assert set(people) == {r["user_id"] for r in top}
+        for row in top:
+            mine = people[row["user_id"]]
+            kpis = client.get(f"/api/admin/adoption/users/{row['user_id']}/kpis?window={window}", headers=admin).json()
+            expected = (row["tokens"], row["prompts"], row["sessions"], row["cost_usd"])
+            assert (mine["tokens"], mine["prompts"], mine["sessions"], mine["cost_usd"]) == expected
+            assert (kpis["tokens"], kpis["prompts"], kpis["sessions"]) == expected[:3]
+            assert kpis["cost_usd"] == (0.0 if expected[3] is None else expected[3])
+            assert mine["tokens"] == sum(mine[f] for f in _REPORT_FIELDS[:4])
+        days_rows = client.get(f"/api/admin/adoption/usage?since={since}&by=day", headers=admin).json()["rows"]
+        for uid, mine in people.items():
+            theirs = [r for r in days_rows if r["user_id"] == uid]
+            for field in (*_REPORT_FIELDS, "sessions"):
+                assert sum(r[field] for r in theirs) == mine[field], (window, uid, field)
+            assert sum(r["cost_usd"] or 0 for r in theirs) == pytest.approx(mine["cost_usd"] or 0, abs=1e-5)
+    assert people["u1"]["tokens"] == 1320 and people["u1"]["sessions"] == 2
+    assert (people["u3"]["tokens"], people["u3"]["cost_usd"]) == (88, None)
+
+
+def test_adoption_usage_attributes_sessions_at_the_range_edges(state_backend, seeded_app_both):
+    from src.repositories import usage_repo, usage_turns_repo
+
+    repo = usage_repo()
+    repo.upsert_summary(
+        _summary(
+            session_file="plain/b.jsonl",
+            username="plain",
+            user_id="p1",
+            started_at=_at(3),
+            input_tokens=50,
+            user_messages=2,
+        )
+        | {"ended_at": _at(1)},
+        processor_version=1,
+    )
+    repo.upsert_summary(
+        _summary(session_file="plain/c.jsonl", username="plain", user_id="p1", started_at=_at(1), input_tokens=70),
+        processor_version=1,
+    )
+    turns = ((7, 100), (4, 200), (3, 300), (1, 400))
+    repo.upsert_summary(
+        _summary(
+            session_file="span/a.jsonl",
+            username="span",
+            user_id="s1",
+            started_at=_at(7),
+            input_tokens=sum(tokens for _, tokens in turns),
+            user_messages=len(turns),
+        )
+        | {"ended_at": _at(1)},
+        processor_version=1,
+    )
+    if state_backend == "pg":
+        usage_turns_repo().insert_batch(
+            {
+                "session_file": "span/a.jsonl",
+                "session_id": "a.jsonl",
+                "user_id": "s1",
+                "turn_uuid": f"t{days_ago}",
+                "model": "claude-x",
+                "input_tokens": tokens,
+                "occurred_at": _at(days_ago),
+                "prompts": 1,
+            }
+            for days_ago, tokens in turns
+        )
+    client, admin = seeded_app_both["client"], _h(seeded_app_both["admin_token"])
+    query = f"/api/admin/adoption/usage?since={_day(5)}&until={_day(2)}"
+
+    body = client.get(query + "&by=day", headers=admin).json()
+    assert (body["since"], body["until"], body["by"]) == (_day(5), _day(2), "day")
+    days = [(r["user_id"], r["day"], r["tokens"], r["prompts"], r["sessions"]) for r in body["rows"]]
+    plain = [("p1", _day(3), 50, 2, 1)]
+    spanning = [("s1", _day(4), 200, 1, 0), ("s1", _day(3), 300, 1, 0)]
+    assert sorted(days) == sorted(plain + spanning if state_backend == "pg" else plain)
+    first = client.get(query + "&by=day&limit=1", headers=admin).json()
+    assert (first["next_cursor"] is None) == (len(days) == 1)
+    if first["next_cursor"]:
+        rest = client.get(query + f"&by=day&after={first['next_cursor']}", headers=admin).json()
+        assert (first["rows"] + rest["rows"], rest["next_cursor"]) == (body["rows"], None)
+        assert client.get(query + f"&after={first['next_cursor']}", headers=admin).status_code == 422
+    people = {r["user_id"]: r["tokens"] for r in client.get(query, headers=admin).json()["rows"]}
+    assert people == ({"p1": 50, "s1": 500} if state_backend == "pg" else {"p1": 50})
+
+
+def test_adoption_usage_rejects_bad_ranges(seeded_app_both, monkeypatch):
+    import threading
+
+    from app.api import admin_adoption
+
+    client, admin = seeded_app_both["client"], _h(seeded_app_both["admin_token"])
+    assert client.get(f"/api/admin/adoption/usage?since={_day(1)}&until={_day(2)}", headers=admin).status_code == 422
+    assert client.get(f"/api/admin/adoption/usage?since={_day(1)}&until={_day(-1)}", headers=admin).status_code == 422
+    assert client.get("/api/admin/adoption/usage?since=2026-13-01", headers=admin).status_code == 422
+    assert client.get(f"/api/admin/adoption/usage?since={_day(91)}", headers=admin).status_code == 200
+    assert client.get(f"/api/admin/adoption/usage?since={_day(92)}", headers=admin).status_code == 422
+    assert client.get(f"/api/admin/adoption/usage?since={_day(1)}&after=x", headers=admin).status_code == 422
+    monkeypatch.setattr(admin_adoption, "_USAGE_BUILDS", threading.BoundedSemaphore(1))
+    admin_adoption._USAGE_BUILDS.acquire()
+    assert client.get(f"/api/admin/adoption/usage?since={_day(1)}", headers=admin).status_code == 429
+    analyst = _h(seeded_app_both["analyst_token"])
+    assert client.get(f"/api/admin/adoption/usage?since={_day(1)}", headers=analyst).status_code == 403
+    monkeypatch.setattr(admin_adoption, "_USAGE_BUILDS", threading.BoundedSemaphore(1))
+    switch = {"sections": {"features": {"adoption_usage_export": False}}}
+    assert client.post("/api/admin/server-config", json=switch, headers=admin).status_code == 200
+    off = client.get(f"/api/admin/adoption/usage?since={_day(1)}", headers=admin)
+    assert (off.status_code, off.json()["detail"]["error"]) == (404, "adoption_usage_export_disabled")
+    switch["sections"]["features"]["adoption_usage_export"] = True
+    assert client.post("/api/admin/server-config", json=switch, headers=admin).status_code == 200
+    assert client.get(f"/api/admin/adoption/usage?since={_day(1)}", headers=admin).status_code == 200

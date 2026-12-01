@@ -59,6 +59,8 @@ SYSTEM_PLUGIN_MIGRATION = "system_plugin_migration"
 
 SYSTEM_SEED = "system_seed"
 
+SYSTEM_PACKAGE_SEED = "system_package_seed"
+
 GRANT_SOURCES: Dict[str, GrantSource] = {
     ACCESS_PAGE: GrantSource(
         key=ACCESS_PAGE,
@@ -192,13 +194,21 @@ GRANT_SOURCES: Dict[str, GrantSource] = {
         revocable=True,
         reason="A one-time default so Everyone can use chat. Change it here.",
     ),
-    SYSTEM_SEED: GrantSource(
-        key=SYSTEM_SEED,
-        label="Seeded by Agnes",
+    SYSTEM_PACKAGE_SEED: GrantSource(
+        key=SYSTEM_PACKAGE_SEED,
+        label="Seeded by the system",
         surface="Access",
         href="",
         revocable=True,
-        reason="Written once when Agnes created this system group. Revoking it here sticks.",
+        reason="Written once when this instance created this system Data Package. Revoking it here sticks.",
+    ),
+    SYSTEM_SEED: GrantSource(
+        key=SYSTEM_SEED,
+        label="Seeded by the system",
+        surface="Access",
+        href="",
+        revocable=True,
+        reason="Written once when this instance created this system group. Revoking it here sticks.",
     ),
     "semantic_drafter_access": GrantSource(
         key="semantic_drafter_access",

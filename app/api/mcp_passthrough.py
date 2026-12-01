@@ -308,6 +308,12 @@ def _agents_refusal(tool: dict[str, Any], authority: CallerAuthority, group_ids:
     return None
 
 
+def callable_passthrough_tools(user: Any) -> list[tuple[dict[str, Any], bool]]:
+    authority = caller_authority(user)
+    group_ids = list(tool_grant_group_ids(authority.user_id)) if authority.user_id and not authority.is_admin else []
+    return [(tool, _may_call(tool, authority, group_ids)) for tool in _visible_passthrough_tools(authority)]
+
+
 def visible_passthrough_sources(user: Any) -> list[dict[str, Any]]:
     from app.switches import switch_value
 

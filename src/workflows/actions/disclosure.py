@@ -109,6 +109,21 @@ def _reply_input(step_bodies: Mapping[str, Any], body: Mapping[str, Any]) -> dic
     return {"from": [*(given.get("to") or []), *(given.get("cc") or [])]}
 
 
+def agent_data_sources(body: Mapping[str, Any], bindings: Mapping[str, Any]) -> list[dict[str, Any]]:
+    data = body.get("data")
+    if not isinstance(data, Mapping):
+        return []
+    out: list[dict[str, Any]] = []
+    for table in data.get("tables") or []:
+        out.append({"kind": "agnes_table", "value": table if isinstance(table, str) else None})
+    for raw in data.get("collections") or []:
+        match = _REF.match(raw) if isinstance(raw, str) else None
+        bound = bindings.get(match.group(1)) if match is not None else None
+        value = bound.get("collection") if isinstance(bound, Mapping) else None
+        out.append({"kind": "collection", "value": value if isinstance(value, str) else None})
+    return out
+
+
 def read_sources_of(definition: Mapping[str, Any]) -> list[dict[str, Any]]:
     raw_bindings = definition.get("bindings")
     bindings: Mapping[str, Any] = raw_bindings if isinstance(raw_bindings, Mapping) else {}
@@ -120,6 +135,7 @@ def read_sources_of(definition: Mapping[str, Any]) -> list[dict[str, Any]]:
             hosts = (body.get("profile") or {}).get("egress_allow") if isinstance(body.get("profile"), dict) else None
             for host in hosts if isinstance(hosts, list) else []:
                 out.append({"kind": web_sources.SOURCE_KIND, "value": host if isinstance(host, str) else None})
+            out.extend(agent_data_sources(body, bindings))
         names = [body.get("call") or body.get("action")] if ("call" in body or "action" in body) else []
         names += list(body.get("tools") or []) if isinstance(body.get("tools"), list) else []
         for tool in names:

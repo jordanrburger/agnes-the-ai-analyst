@@ -7,6 +7,8 @@ export const PRINCIPLE = 'mutation-feedback'
 
 export const TOAST = /^(toast|\w*Toast)$/
 
+export const MUTATION_CALL = /\buseMutation\s*[<(]/
+
 export const NOT_SUCCESS = new Set(['error', 'warning'])
 
 export function property(
@@ -71,7 +73,7 @@ export function silentMutations(source: string, jsx = true): number[] {
 
 export function findings(source: string, file: string): { line: number; what: string }[] {
   void file
-  return (
-    source.includes('useMutation(') ? silentMutations(source, file.endsWith('.tsx')) : []
-  ).map((line) => ({ line, what: 'a mutation that declares no success feedback' }))
+  return (MUTATION_CALL.test(source) ? silentMutations(source, file.endsWith('.tsx')) : []).map(
+    (line) => ({ line, what: 'a mutation that declares no success feedback' }),
+  )
 }

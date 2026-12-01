@@ -85,9 +85,9 @@ start a plain chat with {{ brand }}.
 
 An open agent keeps its actions in its header. If it is yours, **Share…** sits next
 to **More actions**, which holds **Edit agent**, **Save as template…**,
-**Duplicate** and **Delete…**. The side panel's
-**About** tab shows what the agent does, its instructions, owner, schedules, what
-it works with and who it is shared with.
+**Duplicate** and **Delete…**. The side panel beside its chat shows what the
+agent does, its instructions, what it works with, its activity, its outputs and
+its schedules (see [The agent panel](#the-agent-panel)).
 
 **Duplicate** in an agent's **More actions** menu makes your own copy with the same
 role, instructions, tone and greeting, plus the data you can access. An agent set to
@@ -289,32 +289,45 @@ agnes agent instruction-artifact <slug> --clear          # back to the typed ins
   **Run now** tests it once without moving its next run.
 
 - **Ask your agent for one:** in a web chat with your own agent, say what
-  you want and when, for example "warn me every working day at 9:00". The
-  agent writes a proposal in your time zone and gives you a link. Open it to
-  see the exact cadence, the next run times and the full prompt, then press
-  **Create schedule**, or **Decline**. Where the chat card is switched on, the
-  same terms appear in a card under the agent's reply and you press the
-  buttons there. The proposal page links back to the conversation. Nothing is scheduled until you press
-  Create, only you can do it, and a proposal expires after a day. The agent
-  must be ready (not a draft or paused), and proposals work in a web chat
-  only, not in Slack or Teams. Your time zone is the one in your personal
-  agent settings, else the instance default.
+  you want and when, for example "warn me every working day at 9:00". Where
+  the chat card is switched on and your approval level for that agent is
+  **Everything** or **Everything except critical**, the schedule is created at
+  once in your time zone and a card under the agent's reply shows it (the
+  cadence, the next runs and the full prompt) with **Undo**. Undo deletes it
+  again; only you can press it, in your browser. At **Always ask** the agent
+  writes a proposal instead: the card (or, without the chat card, a link to the
+  proposal page) shows the same terms, and nothing is scheduled until you press
+  **Create schedule**, or **Decline**. A proposal expires after a day. The
+  agent must be ready (not a draft or paused), and this works in a web chat
+  only, not in Slack, Teams or a scheduled run. Your time zone is the one in
+  your personal agent settings, else the instance default. In a chat with the
+  default assistant (a new chat, not one of your named agents) you can ask the
+  same way, for example "send me the actual ARR every morning". Each run of
+  that schedule then shows as a run card in the chat where you asked for it,
+  and a later change to it from another chat moves its next runs there. If you
+  delete that chat for good, the next run opens a new chat named after the
+  schedule and its runs show up there.
 
 - **Ask your agent to change them:** where the chat card is switched on, say
   in plain words what you want about the agent's schedules: "move the morning
   report to 8:16", "pause the weekly digest", "resume it", "delete the Friday
   check", "run it in Prague time". The agent looks at the agent's schedules
-  first; if your words could mean several, it asks you once which one, then
-  puts one card under its reply. The card says what it will do (Change
-  schedule, Pause, Resume or Delete), shows each changed field as before and
-  after, and the next runs after the change. Press **Apply change**, **Pause**,
-  **Resume** or **Delete schedule**, or **Decline**; the list on the Agents
-  page updates by itself. Nothing changes until you press the button. If the
-  schedule was edited after the card appeared, or the agent proposed again for
-  the same schedule, the card says so and has no buttons: ask the agent again.
-  A deleted schedule stops future runs; a run already queued or running
-  finishes and the run history stays. Pausing and deleting also work while the
-  agent is paused.
+  first; if your words could mean several, it asks you once which one. At
+  **Everything** or **Everything except critical** the change is made at once
+  and the card under its reply says what was done (Changed, Paused, Resumed or
+  Deleted) with each changed field as before and after, and **Undo**. Undo
+  puts the earlier terms back, resumes what was paused, pauses what was
+  resumed, or brings a deleted schedule back as a new schedule (its earlier
+  run history stays with the deleted one). If the schedule was changed again
+  after that, Undo changes nothing and says so; change it on the Agents page
+  instead. At **Always ask** the card is a proposal: press **Apply change**,
+  **Pause**, **Resume** or **Delete schedule**, or **Decline**, and nothing
+  changes until you press the button. If the schedule was edited after a
+  proposal appeared, or the agent proposed again for the same schedule, the
+  card says so and has no buttons: ask the agent again. The list on the Agents
+  page updates by itself. A deleted schedule stops future runs; a run already
+  queued or running finishes and the run history stays. Pausing and deleting
+  also work while the agent is paused.
 
 **Results in your conversation.** When automatic scheduled results are enabled,
 a successful check saves its final answer in your main conversation with the
@@ -363,34 +376,31 @@ Mark it as handled with the × beside it. In the panel's **Schedules** list a ru
 that waits for a tool approval reads **Needs you** with **Allow the tool** or
 **See why**.
 
-**Run details** on a card opens the run in the **Runs** tab of the agent's
-panel, with what happened and its full conversation. **Continue in chat**
-there opens that run's conversation in chat, so you can pick it up where it
-stopped and reach the files it saved under **Files**. With the Agents and
-Inbox workflow switched on, a run's report stays in the chat instead: a long
-one is folded until you choose **Show full report**, and the line at the top
-of the card (the schedule and the time) opens that run's row in the **Runs**
-tab, with how it went, how long it took and its transcript. Clicking a run in
-that list takes the chat to its report. The same tab lists the agent's
-schedules, each with **Run now** to test it once without moving its
-next run, and the agent's run history, which you can filter by schedule.
-
-Where your admin has switched on agent work in the main chat, the side panel
-of your own agent starts closed and has only **Files** and **About**: **Run
-details** on a card takes you to that run's report in the chat, and **Manage**
-next to the schedules in **About** opens the agent's schedule settings. Run
-history stays under **History** on the agent's schedules. An agent shared with
-you keeps its **Runs** tab, the list of your own runs of it.
+**Run details** on a card opens the run in the agent's panel, with what
+happened and its full conversation. **Continue in chat** there opens that
+run's conversation in chat, so you can pick it up where it stopped and reach
+the files it saved under **Outputs**. The panel's **Activity** card lists the
+agent's recent runs, and its **Schedule** card lists the schedules, each with
+**Run now** to test it once without moving its next run.
 
 A run that reaches its run budget stops there: the conversation says the
 run budget was reached, and the run is recorded as failed for that reason, so
 it is never filed as a generic engine error. Raising the budget is the fix.
-On the Kai engine, an agent that has used up its monthly token cap is
-refused the same way: a new run fails at once, before the AI is asked
-anything, and says the monthly token budget is used up; raising the cap or
-waiting for the next month is the fix. A cap of 0 is always used up, so every
-run is refused until the cap is raised or removed. On the built-in Docker runner such a
-run also fails quickly, but as a general error.
+Each answer the agent asks for is cut to what is left of its run budget,
+counting the exact size of what the agent sends when the budget is tight, so a
+run stops within its budget instead of overshooting it with one long answer;
+when not even a short answer fits, the next call is refused. When some of the
+agent's runs stopped at a budget in the last 7 days, **Execution** says how
+many under **Run budget**, with **Raise budget**: it shows the limits that
+apply, what one answer of the agent's model can cost at most, and quick picks
+of 1, 2 and 5 USD. The new run budget applies at once to the agent's chats and
+schedules and to the next runs of every workflow that uses it, active ones
+included; a step that is already running keeps the budget it started with. An
+amount above what your admin allows cannot be saved.
+An agent that has used up its monthly token cap is refused too: a new run
+fails quickly, before the AI is asked anything, but as a general error.
+Raising the cap or waiting for the next month is the fix. A cap of 0 is always
+used up, so every run is refused until the cap is raised or removed.
 
 A later successful run clears a schedule's earlier failures on its own, and
 its card then reads "fixed by the next run". The failed runs stay in the
@@ -425,7 +435,8 @@ An agent's tools from connected services (passthrough tools) depend on who is
 running it: your groups' grants, whether the connection signs in with your own
 account, and whether you have connected it. [Agents](/agents) shows a
 **Tools for you** section for each agent, and `agnes agent tools <agent>`
-prints the same list. Every tool is one of:
+prints the same list. Use `--json` to see tool and connection names
+shortened with an ellipsis in the table. Every tool is one of:
 
 - **available** — the agent can use it for you;
 - **limited** — it is offered but a call may be refused, for example because
@@ -595,7 +606,7 @@ never the same as "everything is available".
 A run started by an inbound trigger or by an artifact watch works from text that
 someone else wrote. It can read with your access and report to you, but
 approvals made in advance and approval levels never apply to it: it cannot change
-settings, create schedules or agents, hand work to another agent, write memory,
+settings, create schedules or agents, write memory,
 use web access or tools of outside servers, or spend from a wallet. If a task it
 opened continues in a later run, that run is held to the same limits. It never
 runs in the agent's computer: it runs in an ordinary sandbox, so it cannot use
@@ -653,16 +664,17 @@ or `--each-person <connection>`.
 ## The simple agents list
 
 Where your administrator has switched on the simple agents list, the list on
-[Agents](/agents) starts with Agnes, on her own above the others with a star
+[Agents](/agents) starts with {{ brand }}, on her own above the others with a star
 on her picture, because she is your default agent. Opening her shows your one lasting
 conversation with her in the middle of the page; it stays there and never
 shows among **Chats**. Below her are your other agents in one list, ordered by
-the newest message from you or another agent, or the newest finished run: an
-agent that just received work, such as a handoff, moves up under Agnes.
+the newest message from you or another agent, its opening message, or the
+newest finished run: an agent that just received work, such as a handoff, or
+that {{ brand }} just created for you, moves up under {{ brand }}.
 Changing an agent's settings doesn't move it. Each row shows the agent's
 picture, name and a one-line preview of its last message. A dot and a bold
-name mean it posted something you haven't read yet; opening the agent clears
-it. A separate mark shows when it needs you: a question, a failed run or one
+name mean it posted something you haven't read yet, including the greeting of
+an agent {{ brand }} created for you; opening the agent clears it. A separate mark shows when it needs you: a question, a failed run or one
 running too long. The **⋯** menu, or a right-click on the row, has **Mark as
 unread** (**Mark as read** while it is unread) and, on your own agents,
 **Rename** and **Delete**. **+** asks for a name, and Enter creates the agent
@@ -683,11 +695,10 @@ only your list: the agent stays shared with you, its link still works and you
 can still reach it in chat, Slack or the CLI; writing to it again does not
 bring it back, only **Add** does.
 
-## The compact agent panel
+## The agent panel
 
-Where your administrator has switched on the compact agent panel, the panel
-beside an agent's chat on [Agents](/agents) is narrower and made of small
-cards. A card shows only once it has something in it:
+The panel beside an agent's chat on [Agents](/agents) is a narrow column of
+small cards. A card shows only once it has something in it:
 
 - **About**: open from the start. **What I do** (one line on what it is
   for), its instructions and **Asks before**: which of its actions wait for
@@ -706,10 +717,34 @@ cards. A card shows only once it has something in it:
   panel; **Runs** takes you back.
 - **In progress**: work handed between this agent and your other agents that
   is still running or waiting for you.
-- **Outputs**: files from this conversation and from the agent's runs.
-- **Schedule**: when the agent runs on its own, with **Manage schedules**.
+- **Outputs**: files from this conversation and from the agent's runs. An
+  image from this conversation shows a small preview; click a file to open
+  it.
+- **Schedule**: when the agent runs on its own. For your own agent, each
+  schedule's **⋯** menu has **Run now** (also for a paused schedule: it runs
+  once and stays paused), **Pause** or **Resume** and **Delete…** (it asks
+  first). With more than six schedules a search box finds one. Your default
+  agent gets the same card where it is listed on Agents (the simple agents
+  list with lasting conversations); **Manage schedules** and **Edit…** open
+  the agent builder, which the default agent does not have.
 - **Spending**: for the person who funds it, the agent's Spending Mandate and
   how much of it the agent has spent this period.
+- **Place** and **Responsibilities**: where [People](/people) is on, who the
+  agent answers to, its backup and what it answers for. The agent's owner
+  changes them here.
+- **Admin tools**: for an admin, on their own agent. Turn it on and the agent
+  can read and change what needs admin rights, with your admin rights, in your
+  own conversations with it; some changes ask you on a card first. Nobody else
+  who talks to the agent gets them. Your default agent starts with admin tools
+  on, every other agent with them off. Only an agent with access to all your
+  data, connections, memory and plugins can have them; on a narrowed agent the
+  card says so. The change reaches an open conversation with your next
+  message, and an agent without admin tools tells you where to turn them on
+  when you ask it for an admin task.
+
+A run that is still going has **Stop** in its details, for the agent's owner
+when the instance allows stopping runs; it asks first and the run ends at its
+next safe point.
 
 Click a card's title to fold it; it stays folded the next time, and a folded
 card shows a short summary beside its title, such as when the agent runs. The
@@ -1228,8 +1263,8 @@ uploaded files; `agent_session_files` and `agnes agent files` list everything.
 ### Extra egress hosts
 
 `agnes agent profile set <slug> --egress-host <host>` asks for an extra network
-host the agent's sandbox may reach (kai engine on E2B only, DNS names, no IP
-addresses). Two different things are involved: your request, and the instance
+host a workflow step of the agent may reach (DNS names, no IP addresses). The agent's chat takes its network
+policy from the instance, so an extra host does not reach it. Two different things are involved: your request, and the instance
 ceiling `agents.execution.allowed_egress_hosts`, which the operator sets in
 `instance.yaml`. It is not editable in [Instance settings](/admin/server-config)
 today. A request outside the ceiling is refused, and the message tells you
@@ -1243,8 +1278,13 @@ a warning; the entry is still kept.
 
 An agent can be limited to exactly the tools it needs and to fixed values for
 arguments like a destination channel. Report actions do not need a policy: they
-open an ordinary chat with the agent. Only the agent's owner or an admin sets
-this:
+open an ordinary chat with the agent. A saved policy limits the agent's connection
+tools to the listed ones everywhere (chats, schedules and report actions), not
+only in report actions, so any other connection tool it can reach today stops
+being available; built-in tools are not affected. The builder names the tools
+that read data you would lose before you save, and the command line lists them
+after saving.
+Only the agent's owner or an admin sets this:
 
 ```bash
 agnes agent action-policy <slug>                                   # show the policy
@@ -1260,19 +1300,15 @@ with the account of the person who started it, so that person has to have
 connected the service under Settings › Connections first; you are asked to connect or
 reconnect it if not. This needs the Postgres backend.
 
-## Handing a request to another agent
+## Sharing Rules
 
-During a live conversation an agent can pass one sub-request to another agent
-you are allowed to run. Tell it which agent by name; it finds the agent among
-the ones you own or that were shared with you, and asks you which one you mean
-when the name fits several. Once a conversation has read data only you can see,
-it can hand requests only to your own agents. Delegation goes one hop only: the agent that receives
-the request cannot hand it on again, and this limit holds across server
-restarts. Conversations started through the agent API before this release
-cannot delegate; start a new conversation to delegate. With the Copilot engine
-enabled, delegation works the same way and asks for your approval the same way.
-In a team channel the agent cannot delegate on either engine, because there it
-can only read the channel's data.
+Sharing Rules are what you allow your agents to share when another person's agent sends them a message. Nobody's agent can message yours until you allow it. Tell your assistant in a chat, for example: "Answer other people's agents for me. You may share when I am free and what I eat. Never share anything about salaries or hiring." It keeps three things:
+
+- **Who may ask**: everyone on this instance, or only the people you name.
+- **Your Sharing Rules**: what it may share and what never, in your own words.
+- **Which of your other agents it may consult**, for example your executive assistant for your calendar. When you name none, it may consult any of your agents.
+
+Another agent's message reaches yours as described in [Agents messaging other agents](/documentation/messaging-agents). Say "stop answering other agents" to switch it off. From the command line, `agnes agent exchange rules show|set|off` manages the same settings, and `agnes agent exchange colleagues <name>` finds a colleague and says whether their agent takes messages. With the API it is `GET`, `PUT` and `DELETE /api/v1/me/agent-exchange-policy`.
 
 ## Tips
 

@@ -1,5 +1,6 @@
 import { useMemo } from 'react'
 import { IssueImage, type Components } from './IssueMarkdown'
+import { AppLink } from '../../patterns/AppLink'
 
 export const REMOVED_NOTE = 'Removed by support'
 
@@ -59,18 +60,14 @@ export function useAttachmentPlaceholders(
     const labels = new Map<string, string>(JSON.parse(key) as [string, string][])
     if (labels.size === 0) return undefined
     return {
-      a({ children, href, node: _node, ...rest }) {
+      a({ children, href, node: _node, target: _target, ...rest }) {
         const label = placeholderLabel(href, issueId, labels)
         if (label !== null) return <em className="iss-file-placeholder">{label}</em>
-        const isExternal = !!href && /^https?:\/\//.test(href)
+        if (!href) return <>{children}</>
         return (
-          <a
-            href={href}
-            {...(isExternal ? { target: '_blank', rel: 'noopener noreferrer' } : null)}
-            {...rest}
-          >
+          <AppLink href={href} external={/^https?:\/\//.test(href)} {...rest}>
             {children}
-          </a>
+          </AppLink>
         )
       },
       img(props) {

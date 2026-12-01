@@ -15,6 +15,25 @@ body:has(.view-as-banner) .viewer-page {
   --viewer-page-offset: 45px;
 }
 
+body:has(.viewer-page[data-page-scroll]) {
+  overflow: visible;
+}
+
+.viewer-page[data-page-scroll] {
+  height: auto;
+  min-height: calc(100dvh - var(--app-header-height, 0px) - var(--viewer-page-offset, 0px));
+}
+
+.viewer-page[data-page-scroll] > .record-bar {
+  position: sticky;
+  top: var(--app-header-height, 0px);
+  z-index: 4;
+}
+
+.viewer-page[data-page-scroll] .viewer-page__status {
+  position: fixed;
+}
+
 .viewer-page__tab-count {
   color: var(--ds-text-muted);
   font-weight: var(--fw-400, 400);

@@ -4,6 +4,7 @@ import { useId, useState } from 'react'
 import { humanError } from '../../api/errorMessages'
 import { AppLink } from '../../patterns/AppLink'
 import { DialogShell } from '../../patterns/DialogShell'
+import { toast } from '../../patterns/toast'
 import {
   REASON_MAX,
   type PackageAccessClient,
@@ -49,7 +50,7 @@ export function RequestAccessDialog({
   const send = useMutation({
     mutationFn: () => client.create(slug, packageLevel ? [] : picked, reason),
     meta: {
-      success: destination === 'url' ? 'Request form opened' : 'Request sent',
+      success: destination === 'url' ? { inPlace: true } : 'Request sent',
       errorShownInline: true,
     },
     onSuccess: (created) => {
@@ -62,6 +63,7 @@ export function RequestAccessDialog({
       const tab = window.open(created.url, '_blank')
       if (tab) {
         tab.opener = null
+        toast.success('Request form opened')
         return onClose()
       }
       setOpened(created)

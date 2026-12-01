@@ -914,3 +914,25 @@ def test_overview_reads_the_chain_balance_before_the_database_snapshot(env, chai
     chain.balances[ADDR.lower()] = 20 * USD
     env["client"].get(f"{API}/overview", headers=env["fin"])
     assert seen and "balance_at" in seen[0]
+
+
+def test_search_narrows_purchases_mandates_and_notices_for_readers_only(env):
+    weather = _signed(env, purpose="Počasí v Praze hourly")
+    _signed(env, purpose="stock prices")
+    c, fin = env["client"], env["fin"]
+    hits = _page(env, q="praze POCASI")
+    assert [p["id"] for p in hits["purchases"]] == [weather["id"]] and hits["total"] == 1
+    assert hits["applied_filters"]["q"] == "praze POCASI"
+    assert _page(env, q="owner@test.com m.example")["total"] == 2
+    cursor = _page(env, q="owner", limit=1)["next_cursor"]
+    reused = c.get(f"{API}/finance/purchases", headers=fin, params={"q": "stock", "limit": 1, "cursor": cursor})
+    assert reused.status_code == 422 and reused.json()["detail"]["code"] == "invalid_cursor"
+    mandates = c.get(f"{API}/finance/mandates", headers=fin, params={"q": "RESEARCH owner"}).json()
+    assert [m["id"] for m in mandates["mandates"]] == [env["mandate"]["id"]]
+    assert c.get(f"{API}/finance/mandates", headers=fin, params={"q": "research nobody"}).json()["total"] == 0
+    env["repo"].enqueue_notice("n1", "wallet.topup", {"grant": "wallet"}, {"amount_atomic": USD})
+    env["repo"].enqueue_notice("n2", "wallet.scan_halted", {"grant": "wallet"}, {"wallet_id": "w", "reason": "gap"})
+    notices = c.get(f"{API}/notices", headers=fin, params={"q": "arrived TOPPED"}).json()["notices"]
+    assert [n["kind"] for n in notices] == ["wallet.topup"]
+    for path in ("finance/purchases", "finance/mandates", "notices"):
+        assert c.get(f"{API}/{path}", headers=env["owner"], params={"q": "owner"}).status_code == 403

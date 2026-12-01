@@ -18,6 +18,5 @@ export const answerShows = (
   ) ||
   (message.files?.length ?? 0) > 0 ||
   message.agentQuestion !== undefined ||
-  message.agentHandoff?.permission != null ||
   notesOf(message).length > 0 ||
   message.parts.some((part) => hasDataAppNote(part, paneErrored))

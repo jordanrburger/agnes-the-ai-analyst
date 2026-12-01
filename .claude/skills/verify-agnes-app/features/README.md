@@ -51,8 +51,8 @@ handles, routes, commands and required state.
   the CLI and on `/agents`.
 - [Server configuration](./server-config.md) — change a live setting in
   `/admin/server-config` and read it back from the history.
-- [Web chat](./web-chat.md) — the chat page, its onboarding rail, and a real
-  turn against the scripted stub engine.
+- [Web chat](./web-chat.md) — the chat page and its onboarding rail; a real
+  turn needs the docker provider and an LLM key.
 - [Data apps](./data-apps.md) — link and create apps, share them, collect
   rows into an app-owned table; deploying needs the runner and fails locally.
 - [Library](./library.md) — list what your agents can draw on and add or

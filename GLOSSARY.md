@@ -269,6 +269,9 @@ _Avoid_: Supported versions, spec versions
 A named set of Documents a caller can be granted access to; the unit the Knowledge Graph's evidence is scoped by.
 _Avoid_: Corpus, file corpus
 
+**Library Folder**:
+A Collection in Library → Files that people can open to manage its Documents. A folder created there stays a folder when it holds a single Document or becomes empty.
+
 **Collection Access Level**:
 What a Grant on a Collection lets its Group do: **Reader** finds, opens, searches and downloads its Documents and may ask for a Folder Reindex; **Editor** may also upload, replace, move, delete and re-ingest them. A Grant starts as Reader. The Collection's owner and admins always hold both, and a Grant to everyone can only be Reader.
 _Avoid_: Permission level, role, tier (an Audience Tier decides which version of a Claim a reader sees, not what they may change)
@@ -673,8 +676,12 @@ _Avoid_: Thumbnail (that is the live preview of the page, not an image), preview
 Where an instance keeps the files of every Artifact: an S3-compatible bucket, a Google Cloud Storage bucket or a directory on the server's disk. Its access keys, when it needs any, are its object store credentials: an admin sets them and Agnes never shows them again.
 _Avoid_: Store (the community marketplace), artifact storage, blob store
 
+**Row cap**:
+The most rows one live-data query of an Artifact may return: the instance's per-query allowance, or the query's own lower limit. A query whose result would have more rows fails with an error and shows none of them; a result of exactly the cap is complete. Never partial rows: a top list asks the query itself for only its first rows.
+_Avoid_: Truncated result, capped result
+
 **Verified number**:
-A live number in an Artifact that comes from an Approved Metric, was computed by Agnes from the contract the approver signed, and read data Agnes can trace and that is still within the approval's maximum age. Anything else is *unverified* (the author's own SQL, a remote table, a truncated result) or *lapsed* (the approval was revoked or the metric changed, or the data is too old). It is judged on every read, and the document's own script cannot vouch for it: the trusted *Check numbers* page does.
+A live number in an Artifact that comes from an Approved Metric, was computed by Agnes from the contract the approver signed, and read data Agnes can trace and that is still within the approval's maximum age. Anything else is *unverified* (the author's own SQL, a remote table, a query over its *Row cap*, which shows no number at all) or *lapsed* (the approval was revoked or the metric changed, or the data is too old). It is judged on every read, and the document's own script cannot vouch for it: the trusted *Check numbers* page does.
 _Avoid_: Certified number, trusted number, validated number
 
 **Verifiable number**:
@@ -702,7 +709,7 @@ A reader's own execution of an Artifact query entry with values the reader chose
 _Avoid_: Drill-down, ad-hoc query, slicer
 
 **Reader parameter**:
-A typed value, such as the From and To dates of a period, that an Artifact author declares on a query of their own SQL, with a default and bounds, and a reader picks in the report. Each choice is a Filtered run of that query; the published numbers use the defaults, and the result stays unverified because the SQL is the author's.
+A typed value, such as the From and To dates of a period or a list of accounts, that an Artifact author declares on a query of their own SQL, with a default and bounds, and a reader picks in the report. A list parameter holds several values as a set; an empty list means all only where the SQL guards for it. Each choice is a Filtered run of that query; the published numbers use the defaults, and the result stays unverified because the SQL is the author's.
 _Avoid_: Variable, prompt, input field
 
 **Execution scope**:
@@ -723,7 +730,7 @@ _Avoid_: Input hash, row hash, checksum, snapshot
 
 **Fetch completeness**:
 Whether the numbers computed from a reader's Artifact fetches cover everything the tool would return: incomplete when a fetch stopped at its page limit or the tool said its own answer was incomplete. Incomplete numbers are still shown, marked as possibly undercounted. When a fetch fails, the previous numbers stay, marked as from an earlier refresh, unless the failure is a refused connection or access, which removes them.
-_Avoid_: Partial data, truncated (which means a query's row cap)
+_Avoid_: Partial data, truncated (a query over its *Row cap* is an error, not partial data)
 
 **Fetch key column**:
 The column of an Artifact fetch that holds each entry's name when the tool answers with one entry per name, such as one per month or per region, instead of a list of rows: every entry becomes one row, and its name is that row's value in this column. A fetch without one reads its rows from a list.
@@ -1103,6 +1110,10 @@ _Avoid_: Topic Page, Area, wiki page, article, Topic (a business concept in Brai
 The small marker in the margin of a Brain Page next to a sentence. Clicking it opens a card with who said it and when; the words themselves show only to Domain Owners of the item's domain and admins, and the link to the conversation only to people who may open it.
 _Avoid_: Footnote, citation, Sources table
 
+**From the Brain line**:
+The line under a web chat answer that used a Brain Page: "From the Brain", the page's title as a link and, while the fact the answer used was taught or last changed in the last 30 days, "taught by" the person who last changed it and how long ago. One line per page, at most three. It shows only when the answer linked the page, cited a fact on it, or named it after opening it, never because the page was loaded at the start of the conversation.
+_Avoid_: citation, Brain badge, answer source
+
 **Suggested Change**:
 How an open Improvement Proposal on a sentence of a Brain Page is shown: beside the page, with the current and the suggested text and its checks, only to the people who may decide it (the item's Domain Owners and admins), who accept or reject it there. It is not page content for other readers, and it is the same proposal that waits on the Review page, not a second object. A person's comment on a sentence, or text they put forward with Suggest text, becomes one after the improvement agent and the checks have looked at it.
 _Avoid_: Suggestion (the word names no decision), pending edit, draft statement
@@ -1117,7 +1128,7 @@ What Agnes keeps between conversations, in one store. Every memory item has a Me
 
 **Company Memory**:
 The organization's shared knowledge about how to read its data — rules, caveats, known pitfalls — curated and reviewed, and given to every agent that may use it.
-Brain lists it as Company memory, and Settings › My memory shows each person the part they get.
+Brain lists it as Company memory, and Settings › My memory shows each person the part they get. Where a person settles a contradiction, what it holds is shown as **In the Brain now** beside the **New statement**, and the question reads "Which is right about <subject>?", never naming company or corporate memory. Once settled, the page shows the statement that was chosen as **Picked** when it is no longer what the Brain says, what the Brain says as **In the Brain now**, and a new statement that was turned down as **Not kept**.
 _Avoid_: Corporate memory, Learned, knowledge base (alone), shared memory, memory (alone)
 
 **Memory Signal**:
@@ -1141,11 +1152,11 @@ An organizational Memory Item that an open Improvement Proposal says was never t
 _Avoid_: Contested, conflicted, Attribute Conflict (a different thing in the fact graph)
 
 **Memory Scope**:
-Who a memory item is kept for and delivered to: everyone, one group, one person, an agent for everyone who runs it, or an agent for one person who runs it. A group is named by its id, so renaming the group changes nothing. Domains are a separate axis: a scope says who, a domain says about what. The admin pages show the result of both as **Reaches** (Everyone, the groups, or Admins only), next to the item's **Domain**. In the approve dialog the organization-wide scope reads **No extra limit**, because the item's domains still limit who it reaches; **Reaches** there shows the result before approval.
+Who a memory item is kept for and delivered to: everyone, one group, one person, an agent for everyone who runs it, or an agent for one person who runs it. A group is named by its id, so renaming the group changes nothing. Domains are a separate axis: a scope says who, a domain says about what. The admin pages show the result of both as **Reaches** (Everyone, the groups, or Admins only), next to the item's **Domain**. In the approve dialog **Reaches** shows the result before approval, and the scope changes only after **Change who it reaches**: the organization-wide scope reads **Everyone who receives its domains** while the item has domains, because they still limit who it reaches, and **Everyone** otherwise.
 _Avoid_: Audience (the field's old name), visibility, share
 
 **Audience Hint**:
-Who the signal pass judged a lesson to concern: `org-wide` (anyone in the organization), `team` (one team, group or project) or `personal` (only the person who taught it). It is advice for the reviewer, not a Memory Scope: on its own it never decides who an item reaches. While the `memory_team_hint_scope` switch is on, a new proposal hinted `team` is proposed for its author's one group (a group not everyone belongs to), or, when the author is in several, to the one of them granted the proposal's memory domain, waiting for a person to choose when no single group fits; only a person can widen it. Under automatic approval an admin chooses which hints may apply without a person; `personal` never does.
+Who the signal pass judged a lesson to concern: `org-wide` (anyone in the organization), `team` (one team, group or project) or `personal` (only the person who taught it). It is advice for the reviewer, not a Memory Scope: on its own it never decides who an item reaches. Admin pages show it only when it adds something, as one line under **Reaches** ("From 1 person in 1 conversation" when one person's knowledge would reach everyone, "Kept to Finance, as one team's knowledge"), never as a label of its own. While the `memory_team_hint_scope` switch is on, a new proposal hinted `team` is proposed for its author's one group (a group not everyone belongs to), or, when the author is in several, to the one of them granted the proposal's memory domain, waiting for a person to choose when no single group fits; only a person can widen it. Under automatic approval an admin chooses which hints may apply without a person; `personal` never does.
 _Avoid_: Audience (alone), audience tier, scope
 
 **Improvement Proposal**:
@@ -1245,7 +1256,7 @@ A conversation the person started with memory off: it loads none of their Memory
 _Avoid_: Incognito chat, private chat (it is saved like any other), temporary chat
 
 **Private Conversation**:
-A conversation whose only reader is one person and whose output reaches only them: their own chat, Slack direct message or call with their own key, with nobody else joining, sharing or driving it. Only a Private Conversation receives the person's Memory Notes, and only with their default agent or an agent they own. A conversation one agent delegated to another is private only when every conversation above it is private to the same person, on agents they own. Not a Conversation without memory, which loads no notes at all.
+A conversation whose only reader is one person and whose output reaches only them: their own chat, Slack direct message or call with their own key, with nobody else joining, sharing or driving it. Only a Private Conversation receives the person's Memory Notes, and only with their default agent or an agent they own. A conversation one agent opened in another agent is private only when every conversation above it is private to the same person, on agents they own. Not a Conversation without memory, which loads no notes at all.
 _Avoid_: solo session, personal chat, private chat
 
 **Past Conversation Search**:
@@ -1253,7 +1264,7 @@ The agent's keyword search over a person's own earlier plain web chats, used whe
 _Avoid_: Chat history (the list of conversations), session search (the admin search over sessions), recall, memory (alone)
 
 **Standing Instruction**:
-A lasting preference a person gives one agent ("from now on answer in Czech"), kept for that person and that agent and followed in every run of that agent for them: their chats, their schedules and Run now, a delegation made on their behalf, and a Personal agent's Wakes. The agent records it the moment the person says it in a chat they type themselves, as the person's own words, and tells the person what it kept; it is never taken from a document, a tool result or an unattended run. Each person's are private to them, so in a shared chat or a Slack thread an agent follows only the ones its owner shared. An agent's owner may share one of their own with everyone who uses the agent; sharing fixes its wording at that moment. Rules a person gave their Personal agent are Standing Instructions. Not a Memory Note (what the agent keeps for itself about the person's work, which the agent's owner may read) and not an Instruction Artifact (what defines the agent). Exists only where standing instructions are turned on.
+A lasting preference a person gives one agent ("from now on answer in Czech"), kept for that person and that agent and followed in every run of that agent for them: their chats, their schedules and Run now, a conversation one of their agents opened in another on their behalf, and a Personal agent's Wakes. The agent records it the moment the person says it in a chat they type themselves, as the person's own words, and tells the person what it kept; it is never taken from a document, a tool result or an unattended run. Each person's are private to them, so in a shared chat or a Slack thread an agent follows only the ones its owner shared. An agent's owner may share one of their own with everyone who uses the agent; sharing fixes its wording at that moment. Rules a person gave their Personal agent are Standing Instructions. Not a Memory Note (what the agent keeps for itself about the person's work, which the agent's owner may read) and not an Instruction Artifact (what defines the agent). Exists only where standing instructions are turned on.
 _Avoid_: Agent instructions (those define the agent, see Instruction Artifact), rule (the earlier Personal agent word), preference, system prompt, memory (that is Memory Note)
 
 ## Personal Knowledge
@@ -1427,7 +1438,7 @@ An account a program uses instead of a person, such as a nightly sync or a CI jo
 _Avoid_: Bot account, machine user, technical user, API user, robot
 
 **Service app**:
-An App an admin bound to a Service account: its code reads with that account's grants instead of its owner's, and it keeps running when its owner leaves. Only an admin binds an App to an account or moves it back to its owner or to each viewer; deactivating the account stops it reading data. It stays a hosted App and carries a Service app mark, and only an admin shares it with a group or with everyone, after confirming, because everyone who opens it sees what the account may see.
+An App an admin bound to a Service account: its code reads with that account's grants instead of its owner's, and it keeps running when its owner leaves. Only an admin binds an App to an account or moves it back to its owner or to each viewer; deactivating the account stops it reading data. It is infrastructure, managed in Admin: a person's list of Apps shows it only when it is shared with them, with a group they are in or with everyone, not because they own it, collaborate on it or are an admin. Where it is listed it stays a hosted App and carries a Service app mark, and only an admin shares it with a group or with everyone, after confirming, because everyone who opens it sees what the account may see.
 _Avoid_: Bot app, system app, headless app, app account
 
 **Service Discovery**:
@@ -1589,6 +1600,10 @@ _Avoid_: duplicate session, combined session
 **Client OS**:
 The operating system a coding-agent client reports with its telemetry (`os.type`: `darwin`, `linux` or `windows`), kept on the session so sessions from one kind of machine can be told apart.
 _Avoid_: platform, device
+
+**Claude account**:
+The Claude account a Claude Code session ran under, kept on the session as `claude_account`: `enterprise_org` (the company's Claude Enterprise organization, named in `session_telemetry.enterprise_organization_ids`), `other_account` (any other Claude organization, such as a personal subscription), or `no_account` (an API key, Bedrock or Vertex). An empty value means the session is not labelled: it arrived before the label existed, came as an upload, ran in another tool, its client was signed in but reported no organization, or no Enterprise organization is set.
+_Avoid_: license type, seat type, plan
 
 **Folder Fingerprint**:
 A hash of the path of the folder a coding-agent session runs in, sent with its telemetry or computed from an uploaded transcript's working directory, so Projects can count folders without storing the path. Pseudonymous: a guessable path can be hashed and matched.
@@ -1800,6 +1815,10 @@ _Avoid_: Owner alert, metric digest
 ## Access
 
 Who may reach what in Agnes, and where the groups that decide it come from.
+
+**Deleted user**:
+A person whose Agnes account has been removed. Records that still refer to that account show **Deleted user** in place of the person's name.
+_Avoid_: Account gone, former user
 
 **Grant**:
 Giving a Group access to one resource, such as an agent, a table or a skill. The Access page's action for it is *Grant access*. A share an owner asked for stays a waiting share until an admin grants it.
@@ -2126,7 +2145,7 @@ An MCP Source whose tools run with each person's own credential instead of one s
 _Avoid_: personal source, user-scoped connection
 
 **Connection access request**:
-A person's request to the admins to use an MCP Source an admin limited to other groups, filed with one click from a card in a chat. Every admin gets it in the Inbox; approving adds the person to the group `Connection: <name> (<source id>)`, which the approval adds to the source's member access, and the person gets a notice that links back to the chat to connect it. A chat works without the person's admin rights, so an admin needs one too and can approve their own from the same card.
+A person's request to the admins to use an MCP Source an admin limited to other groups, filed with one click from a card in a chat. Every admin gets it in the Inbox; approving adds the person to the group `Connection: <name> (<source id>)`, which the approval adds to the source's member access, and the person gets a notice that links back to the chat to connect it. A chat works without the person's admin rights, so an admin needs one too and can approve their own from the same card. A source whose member access or tools are not set up cannot be requested by an admin: their card says it is not shared with them and leads to its setup.
 _Avoid_: Access request (that one is for an Artifact), grant request, permission request
 
 **MCP Source instructions**:
@@ -2169,6 +2188,14 @@ The conversations a person has with Agnes on the web, in Slack or Telegram, and 
 How a chat answer with one headline number is shown: the answer in one sentence, the number as a tile with its period and its change against a comparison, and what it is based on (the metric, the period, the filters, marking a filter Agnes chose rather than the question). The agent declares the card in its sources block; an answer without one, or with a table, a breakdown or several numbers, is shown as ordinary text. Exists only where the answer card is turned on.
 _Avoid_: KPI card, answer tile, business mode
 
+**Reaction**:
+An emoji a person puts on one bubble of an agent's message in a web chat, from a fixed set. When the conversation is idle, a new reaction starts a short turn: the agent does what it offered when the reaction says yes, and otherwise stays silent. Reactions it has not seen yet, and taken-back ones, reach it at the start of its next turn. A 👍 or 👎 also records the answer's rating.
+_Avoid_: Like, vote, thumbs (for the reaction itself)
+
+**Reply**:
+A person's message that quotes one bubble of an agent's earlier message, so the agent reads it as an answer to that bubble rather than to its latest message.
+_Avoid_: Quote (the Knowledge Graph's word), thread reply, follow-up
+
 **Chat card**:
 An approval or a question an agent raises in a conversation that waits for a person. Its outcome is what closed it: a person's answer, a timeout, a cancellation or the end of the conversation.
 _Avoid_: Prompt, request (alone)
@@ -2186,12 +2213,12 @@ The isolated container an agent works in during one chat: its shell, its files a
 _Avoid_: VM, workspace (the workspace is the template a sandbox starts from), container (as the user-facing name)
 
 **Chat Admin Rights**:
-The admin rights a chat acts with, which can be fewer than its person's: an admin's chat acts without them unless the instance lets it use them. A chat without them says the person is an admin and the chat is not acting as one, never that the person is not an admin.
+The admin rights a chat acts with, which can be fewer than its person's: an admin's chat acts without them unless Admin Tools are on for that conversation. A chat without them says the person is an admin and the chat is not acting as one, never that the person is not an admin.
 _Avoid_: admin chat, chat role, chat is admin
 
-**Admin Reads in Chat**:
-Letting a person's own web chat read with their admin rights, through its tools and its command line alike, while it still changes nothing as an admin. It covers only a conversation the person has themselves in the web app, never a shared, delegated, agent or channel conversation. An instance turns it on; it is off by default.
-_Avoid_: admin chat mode, chat god mode, read-only admin chat
+**Admin Tools**:
+An admin's choice, per agent, to let their own web conversations with one of their agents act with their admin rights: read admin lists and settings through its tools and its command line, and make admin changes, each allowed, asked on a card or refused by the admin change policy. It applies to that admin only, never to anyone else who talks to the agent, and only an agent they own that is not narrowed can have it. A person's default agent starts with it on, every other agent off; it is turned on and off on the agent panel's Admin tools card. A shared, delegated or channel conversation never has it.
+_Avoid_: admin mode (that is Admin elevation), admin chat, chat god mode, admin reads in chat (the retired name)
 
 **Foreground Executor**:
 The execution environment handling the interactive part of a Private Conversation while separately admitted Background Runs can continue. Its readiness and verified shutdown are tracked independently of those runs.
@@ -2209,6 +2236,10 @@ _Avoid_: chat quota, free memory, sandbox count
 Why an agent run ended, as one word from a closed list (`completed`, `background_wait`, `context_exhausted`, `max_turns`, `budget_exhausted`, `error`, `cancelled`, `unknown`, and a few more). It is worked out when the run is read, from what the server and the engine reported. `completed` means the engine's turn finished normally, or the run handed back its task's result, and says nothing about whether the task succeeded; a task run that asked a question reads `waiting_for_input`; `unknown` means the engine gave no clear sign of how it ended.
 _Avoid_: Stop reason (that is the engine's own field, one input to the end reason), exit code, result
 
+**Run Budget**:
+The most one run of an agent may spend, in USD, set in the agent's Execution section within the ceiling an admin allows. A chat is one run across its messages. Each answer the agent asks for is cut to what is left, and the next call is refused once not even a short answer fits, so a run stops at about its budget. A new value applies at once to chats and to the next runs of every Workflow that uses the agent, active ones included, without a new activation; a step already running keeps the budget it started with, and a borrowed copy of an agent keeps the budget it was lent with.
+_Avoid_: Spend limit, cost cap, monthly budget (that is the monthly token cap)
+
 **Compaction**:
 The engine shortening a long conversation to stay inside the model's context window. A run records how many it went through; the count is unknown only for a run recorded before this existed or on an instance without Postgres app-state, which is different from zero.
 _Avoid_: Summarization, truncation, context reset
@@ -2218,12 +2249,8 @@ How much a model is asked to think before answering, selected for the kind of wo
 _Avoid_: thinking budget, intelligence level
 
 **Clear Context**:
-Sending exactly `/clear` in a conversation. The message is not given to the agent: the conversation's sandbox restarts and a "Context cleared" divider is stored in the transcript, and from then on the agent is given only the messages after the last divider. Web chat hides the messages above the divider until the person chooses Show earlier messages; nothing is deleted, and the conversation keeps its title and stays the same conversation.
+Sending exactly `/clear` in a conversation. The message is not given to the agent: the conversation's sandbox restarts and a "Context cleared" divider is stored in the transcript, and from then on the agent is given only the messages after the last divider. Web chat hides the messages above the divider until the person chooses Show earlier messages; nothing is deleted, and the conversation keeps its title and stays the same conversation. In the workflow designer it is called **Start over**, a button in its header, and it works there whatever the `chat_clear_command` switch says; a designer conversation that reaches its length limit clears itself the same way, and its divider says so.
 _Avoid_: New chat (that is a separate conversation), compaction (the engine shortening a conversation on its own), reset, delete history
-
-**PDF Conversion**:
-The background step that renders an upload the chat agent cannot read (a Word, PowerPoint, OpenDocument or RTF file) to a PDF stored next to the original, so the text of that PDF can reach the agent in a following message. The original is never changed, a document whose markup is over the size limit, or that links to a resource outside itself, is refused rather than converted, and the attachment shows its state: converting, converted, failed, not converted or unavailable.
-_Avoid_: Export, re-encoding, upload processing
 
 **Queued Turn**:
 A person's saved question waiting for its agent to start work, kept even if the person disconnects. It can be stopped before work starts; starting later still requires the person's current access and allowances.
@@ -2279,7 +2306,7 @@ _Avoid_: Background agent, bot, assistant (Agnes calls the thing a person talks 
 
 **Agent Runtime**:
 Where an agent's unattended runs (agent API calls, schedules, triggers, delegations) execute, chosen per agent by its owner: sandbox, the default, starts a Chat Sandbox per run; tools only runs it inside Agnes with just the Agnes tools the agent reaches, under the same authority, approvals, limits and records. Conversations always use a Chat Sandbox, and tools only exists only where the in-process LLM runtime is on.
-_Avoid_: Engine (the kai engine and the native runner are engines), sandbox mode, provider (a sandbox provider runs sandboxes), headless mode
+_Avoid_: Engine (the native runner and the Copilot engine are engines), sandbox mode, provider (a sandbox provider runs sandboxes), headless mode
 
 **Run Review**:
 A check of an agent run's answer by a stronger model before it is delivered. The reviewer sees the task, every tool result and the proposed answer, and approves it or sends it back once with its reasons. Its model is set for the whole instance (a model route for it wins), never taken from the agent's own model. An agent's owner turns it on per agent for runs nobody waits for (`background`) or for every run (`always`), on agents running on tools only; Shadow Runs use it too. A reviewer that fails or runs out of time never holds the answer back: it is delivered unreviewed.
@@ -2298,7 +2325,7 @@ A repeating run of one agent: a name, a cadence and a saved prompt. It runs as t
 _Avoid_: Routine, job (a job is one unit of background work), cron (that is one way to write a cadence), automation
 
 **Schedule Proposal**:
-A change to an agent's schedules that the agent writes down for its owner after the owner asked for it in a web chat with that agent: create a schedule (its name, the cadence in the owner's local time, the time zone and the prompt), change one, pause it, resume it or delete it, shown as before and after. It does nothing by itself. The owner sees it on a card under the agent's reply (or a link to the same page) and the change happens only when the owner presses the card's button in their own browser; a proposal that is declined, replaced by a newer one for the same schedule, out of date because the schedule changed meanwhile, or left for a day is not applied. Only the agent's owner can propose, and only while typing to the agent themselves; a scheduled, triggered, delegated or Slack run cannot.
+A change to an agent's schedules that the agent writes down for its owner after the owner asked for it in a web chat with that agent: create a schedule (its name, the cadence in the owner's local time, the time zone and the prompt), change one, pause it, resume it or delete it, shown as before and after. At the owner's approval level *Everything* or *Everything except critical* it is applied at once and the card under the agent's reply shows it with an Undo the owner presses in their own browser. At *Always ask* it does nothing by itself: the owner sees it on a card under the agent's reply (or a link to the same page) and the change happens only when the owner presses the card's button in their own browser; a proposal that is declined, replaced by a newer one for the same schedule, out of date because the schedule changed meanwhile, or left for a day is not applied. Only the agent's owner can propose, and only while typing to the agent themselves; a scheduled, triggered, delegated or Slack run cannot.
 _Avoid_: Draft schedule (a draft is an agent still being written), pending schedule, request (a request is an access request or an Agent Question), suggestion
 
 **Settings Change**:
@@ -2315,7 +2342,11 @@ _Avoid_: Job (a job is one unit of background work), run (a run is one execution
 
 **Agent Contact**:
 A person an agent's owner has allowed the agent to ask questions. A contact must be able to run the agent, and adding one records the owner's agreement that the agent may share what it worked on with that person: they see each question and what the agent says it already tried, and nothing else of the owner's data. Only the owner manages the list. Exists only where the autonomous agent switch is on. One contact may be marked as the agent's Backup.
-_Avoid_: Approver, reviewer, collaborator (a person an artifact is shared with), assignee, delegate (that is an agent another agent hands a sub-request to)
+_Avoid_: Approver, reviewer, collaborator (a person an artifact is shared with), assignee, delegate
+
+**Agent flag**:
+Something an agent puts in front of the person who must act on it: a finding, something wrong it found (a payment that looks like a duplicate invoice, with what it proposes), or an action, something a person should do. It names the accounting document and the report and line it concerns when the agent knows them, and links to the run that raised it. It goes to the agent's owner, a person in a group the agent is shared with, or such a group, never anyone else, and stays in their Inbox under Needs you until the agent sees it is gone and resolves it; the agent's own key for it updates or reopens the same flag. Not an Agent Task (the work an agent does for one subject), not a Topic Finding about an agent (the instance's own observation of an agent's success), and not an App signal (which a hosted app reports).
+_Avoid_: Agent finding (that is a Topic Finding about one agent), task, to-do, alert, notification (the Inbox item that carries it)
 
 **Accountable person**:
 The person who answers for an agent: its owner. Every place an agent appears in the structure names them, and escalation from the agent goes to them, then to the agent's Backup, then to their own manager. An agent has an accountable person, never a manager, and nobody reports to an agent.
@@ -2338,7 +2369,7 @@ One entry of the log that says who joined, left, moved unit, changed manager or 
 _Avoid_: Audit entry, history, event
 
 **Handover**:
-An Agent Question to an agent's owner that stays unanswered for the Handover time (4 working hours unless an admin set `people.handover_after_hours`) moves to the agent's Backup, then to the owner's manager, then up the line, until someone answers or the question expires. Each person it reaches gets the question as a card in their chat and an inbox item that says why; everyone it was handed to may answer, the first answer counts, and who answered is recorded. Approval questions of an Agent Exchange are not handed over. Exists only where the People section is on.
+An Agent Question to an agent's owner that stays unanswered for the Handover time (4 working hours unless an admin set `people.handover_after_hours`) moves to the agent's Backup, then to the owner's manager, then up the line, until someone answers or the question expires. Each person it reaches gets the question as a card in their chat and an inbox item that says why; everyone it was handed to may answer, the first answer counts, and who answered is recorded. Exists only where the People section is on.
 _Avoid_: Escalation (that is a Decision Request or the line shown on a person card), reassignment, transfer (an admin moving a departed person's agents), delegation
 
 **Agent Question**:
@@ -2357,26 +2388,13 @@ _Avoid_: Channel grant, channel access, channel permissions
 One lasting conversation inside a Chat Channel for one matter, with a title and its own history, open until its matter is done and reopenable. The interface calls it a "team topic" and lists them as "Team topics"; marking one done affects everyone in the channel. Every member reads every thread, people talk to each other freely in it, and the agent answers only when it is @mentioned. Each member has their own read position in it, and it counts as unread for them only while they can open it.
 _Avoid_: Topic (an Agent Topic is private to one person), room, post, session (a session is one chat's runtime)
 
-**Agent Channel**:
-A Chat Channel of exactly two people where their agents ask each other things for them, one Channel Thread per matter. It is created by the first question between the two and reused for every later one, in either direction, and both people read it and can write in it. The answering agent answers by itself, or asks its owner first when it must. Exists only where agent exchanges are turned on.
-The interface prefixes its name with *A2A* and lists it under an *Agent channels* label.
-_Avoid_: Agent chat, team channel (a Chat Channel with one shared agent), delegation (a private sub-request under the caller's identity)
-
 **Sharing Rules**:
-What a person allows their answering agent to share when another person's agent asks: their own words, together with who may ask and which of their other agents it may consult. Without them nobody's agent can ask that person. They guide the answer; every answer waits for the person's OK unless the person lets the agent answer alone, and then it still asks them first when it must. Exists only where agent exchanges are turned on.
+What a person allows their agents to share when another person's agent sends them a message: their own words, together with who may message them and which of their other agents the answering agent may consult. Without them nobody's agent can message that person. They guide the answer; every answer waits for the person's OK unless the person lets the agent answer alone, and then it still asks them first when it must.
 _Avoid_: Privacy settings, permissions (those are grants), standing instructions (preferences for how an agent works for its own owner)
 
-**Agent Handoff**:
-Work one agent hands to another agent of the same owner to do in the background, while it carries on. The other agent does it as a task, as the owner, and its result comes back into the conversation where the work was handed off. Only the owner can start one, and work handed to an agent cannot be handed on. Exists only where agent handoffs are turned on.
-_Avoid_: Delegation (a synchronous sub-request answered within the same reply), Agent Exchange (between two people's agents)
-
-**Handoff Chain**:
-The agents one piece of handed-off work passed through, in order, shown as one line such as "Pipeline Watch → Deal Desk → Finance Desk". An agent in it hands on only to agents of its own owner, except that the person's own agent may also hand to an agent shared with them, and the person may use each one; the person allows each pair of agents once, a handoff back to an agent already in the chain is refused, and Stop stops every agent in it. Exists only where agent chains are turned on.
-_Avoid_: Delegation chain, agent pipeline, workflow (a Workflow is a different thing)
-
-**Handoff Permission**:
-One person's standing yes for one agent to hand work to one other agent, in that direction only, such as "Pipeline Watch may hand off to Deal Desk". The receiving agent has the same owner as the handing one or, when the handing agent is the person's own, is an agent shared with them. An unattended run hands off only where a Handoff Permission exists, and otherwise waits for the person to allow it. The person sees, allows ahead of time and takes back each one under "Hands off to" on the agent's page. It belongs to that person alone and is dropped when either agent gets a new owner.
-_Avoid_: Handoff grant, trust (a grant is a group's access to a resource), allowlist
+**Agent Message**:
+A message one agent sends to another agent's conversation with `message_agent`. It arrives like a message from a person, marked as coming from that agent, and is answered the same way: the receiving agent replies with `message_agent`. Sending never waits; the reply, if any, arrives later as a new message in the sender's conversation. An Agent Message to a colleague's agent runs in the colleague's conversation and under their Sharing Rules.
+_Avoid_: Handoff, delegation (the old synchronous kind), agent exchange, ping
 
 **Thread Footprint**:
 The data a Channel Thread's answers may have been built from; a member reads the thread only while they can read all of it. In this version it is the whole Channel Scope.
@@ -2515,7 +2533,7 @@ A Workflow owned by the Agnes system identity rather than by a person; admins op
 _Avoid_: Instance workflow, system workflow, admin workflow, global workflow
 
 **Built-in job**:
-A job Agnes runs on its own schedule to keep the instance working, such as data refresh, knowledge packaging, the memory loop or a nightly prune: one row of the scheduler, set by the server's configuration, not by a person. Admins see each one read-only on the Service workflows tab with its schedule, last run and last failure; a failing one that watches its own outcome also reports a Service problem notification. It is not a Service Workflow, which admins create and operate.
+A job Agnes runs on its own schedule to keep the instance working, such as data refresh, knowledge packaging, the memory loop or a nightly prune: one row of the scheduler, set by the server's configuration, not by a person. Admins see each one read-only on the Admin › Service workflows page with its schedule, last run and last failure; a failing one that watches its own outcome also reports a Service problem notification. It is not a Service Workflow, which admins create and operate.
 _Avoid_: Internal job, scheduler row, system job, cron job
 
 **Transient Error**:
@@ -2551,7 +2569,7 @@ One saved, immutable form of a Workflow's definition, identified by its digest. 
 _Avoid_: Revision, draft, release
 
 **Workflow Binding**:
-A named link in a Workflow's definition to something outside it that its steps use: an agent, a person or a role, a channel, a project, an issue, an Artifact, a collection, a web domain or a connection. Steps refer to it as `$bindings.<name>`, so changing the binding changes it for every step that uses it, and a destination of an action may only be a binding of a kind its contract allows.
+A named link in a Workflow's definition to something outside it that its steps use: an agent, a person or a role, a channel, a project, an issue, an Artifact, a collection, a web domain or a connection. Steps refer to it as `$bindings.<name>`, so changing the binding changes it for every step that uses it, and a destination of an action may only be a binding of a kind its contract allows. The diagram editor lists a workflow's bindings under **Used values** in its Workflow settings, each with how many steps use it.
 _Avoid_: Variable, parameter, placeholder, input
 
 **Workflow Activation**:
@@ -2564,6 +2582,10 @@ The reason the owner gives when activating a Workflow Version, including when re
 **Workflow Run**:
 One execution of an activated Workflow Version, started by hand, by a schedule or as a Nested Workflow. _(not built yet)_
 _Avoid_: Job, execution, instance
+
+**Run Starter**:
+The person who started a Workflow Run: they pressed Run or submitted its Workflow Form, and a Nested Workflow's run keeps the Run Starter of the run above it. A run started by a schedule, a Webhook Trigger or an Event Start has none. A person step may ask the Run Starter, with a named person or role, or the owner, answering a run nobody started; the Run Starter never approves the run's actions unless they own the Workflow.
+_Avoid_: Initiator (in user-facing text), requester, submitter (unless the run came from a form)
 
 **Workflow Replay**:
 A Test run of the active Workflow Version over an earlier run's input and event time. It copies what the earlier run received, simulates every write, does not touch the live record of events already seen, and links back to the run it replayed. Distinct from running a Workflow again from a step, which reuses saved step results.
@@ -2605,8 +2627,12 @@ The reviewed description of one outside action a call step may use: whether it r
 _Avoid_: Connector, integration, tool schema
 
 **Workflow Data Read**:
-A call step that gives a Workflow Step Agnes's own data: one fixed query over catalog tables, or a search over one bound Collection. It runs with the Workflow's owner's access, the tables and the Collection are fixed at activation, and the result reaches an agent step only as its input. An agent step never calls it as a tool.
+A call step that gives a Workflow Step Agnes's own data: one fixed query over catalog tables, or a search over one bound Collection. It runs with the Workflow's owner's access, the tables and the Collection are fixed at activation, and the result reaches a later step as its input. An agent step never calls it as a tool; it reads data itself only through its Agent Step Data.
 _Avoid_: Data tool, data access step
+
+**Agent Step Data**:
+The registered tables and Collections an agent step of a Workflow names (`data` on the step, shown as Agnes data in the step panel), which its agent queries, searches and reads itself, as the Workflow's owner and only those. They are pinned at activation and acknowledged per destination like a Workflow Data Read. A run of the step may run at most its Queries (`budget.queries`, 20 when not set) and read at most its Rows (`budget.rows`, 5,000), both part of its Step Budget, and every query is kept in the run, shown as Data the agent read. Not in a Service Workflow yet.
+_Avoid_: Data tools, table access, agent queries
 
 **Web Domain**:
 A host a Workflow may read public pages from, fixed as a `web_domain` binding (`example.com`; each host is listed on its own, there are no wildcards) and pinned when the Workflow is activated. A step names which of them it may use.
@@ -2630,6 +2656,10 @@ _Avoid_: Lint, preflight
 **Readiness Check**:
 The check, without a model, that everything an activated Workflow depends on exists and may be used: agents, connections, consents, channels and permissions. It must be green, and every disclosure acknowledged, before the owner can activate. Its `readiness_state` summarises the result as needs attention (a check blocks activation), ready to activate (nothing blocks it) or active and all performed checks pass (the checked version is the active one, its authority is current and every disclosure was acknowledged at activation).
 _Avoid_: Health check, preflight
+
+**Disclosure Acknowledgement**:
+The owner's confirmation, when activating a Workflow, that data its steps read may reach one place it writes to (a Slack channel, an artifact, an email recipient). There is one per destination, listing by readable name every table, Collection, web page or other source whose data may land there, and it covers exactly those sources: a source added to that destination later needs a new one. It is recorded as one entry per source and destination, which a write checks before it runs. Shown as "Where data goes" in the activation dialog: one summary of the sources and of the places their data may reach, with who can open each place, and one confirmation that gives the acknowledgement for every destination at once.
+_Avoid_: Disclosure pair (for what the owner ticks), consent
 
 **Run Card**:
 A card the agent shows in the web chat that offers to start one Workflow Run: the workflow's title, the active Workflow Version, its goal in one line, its form fields and its budget cap, with Run and Test run. The person's own click starts the run with their own rights; the agent never starts it. One card starts one live run, and it expires after a day. In Slack, Teams or Telegram the agent gives a link to the workflow's page instead.
@@ -2679,9 +2709,17 @@ _Avoid_: Sub-workflow, child flow
 The sandbox template and limits an agent step asks for. It can only narrow what the agent already has: omitted values are inherited, numbers take the smaller, hosts only shrink, and the template must be one an admin allows.
 _Avoid_: Step sandbox, step config
 
+**Step Budget**:
+The most one agent step of a Workflow may spend, in USD (`budget.usd` on the step, shown as Budget for this step); 5 USD when it is not set. The step is bound by the smallest of its own budget, its agent's current Run Budget and the admin ceiling, and its whole bound must fit the Workflow's budget per run. A step that stops there fails with `step_budget_reached` ("It reached its budget."). A new step budget is a new Workflow Version and counts once it is activated.
+_Avoid_: Step cap, step limit
+
 **Outcome Unknown**:
-The state of an outside action whose result Agnes cannot tell: the request may or may not have been accepted. Nothing is sent again by itself; a person or a reconciliation decides. _(not built yet)_
+The state of an outside action whose result Agnes cannot tell: the request may or may not have been accepted. Nothing is sent again by itself; a person or a reconciliation decides.
 _Avoid_: Timeout, failed (these state something known)
+
+**Not Sent**:
+An attempt of a Workflow action that Agnes knows never left the instance, because the mail relay or the connection could not take it, and whose cause can pass. It is tried again after 1, 5 and 15 minutes, does not use up the step's attempts and does not count toward pausing the Workflow. Distinct from Outcome Unknown, where the action may have gone out, and from a person marking a send as not sent, which is final.
+_Avoid_: Failed send, bounced
 
 **Designer Agent**:
 The agent that writes a Workflow from a conversation, a template or another process description, for a person to review. It never activates what it writes.
@@ -2710,6 +2748,14 @@ _Avoid_: Grant, override, extra quota
 **Connector Activity**:
 The tool calls a person makes through a Claude connector, counted on the Adoption page. A call counts when it arrives from a public address or from a Claude web or desktop client; the in-product chat's own tool calls are not counted.
 _Avoid_: Connector usage, MCP traffic
+
+**Activity Center**:
+The page at `/me/activity`, also reached as "Your activity" in the user menu: a person's own usage, plus the sections an instance adds to it, such as the leaderboard and Claude Enterprise (seat) usage. Admin pages grouped under the same name are separate pages.
+_Avoid_: usage dashboard, stats page
+
+**Claude Enterprise (seat)**:
+Usage that people have on their seats in the organization's Claude Enterprise plan, as Anthropic reports it per UTC day, person and product. It is a source of its own, never added to usage Agnes measures from session telemetry.
+_Avoid_: enterprise usage (without Claude), subscription usage, licence telemetry
 
 **Other (leaderboard team)**:
 The one row of the Activity center leaderboard's Teams panel that counts together the people of every team with fewer than 5 Agnes accounts, people in no team or not in the Directory included, leaving out anyone a listed team already counts. A group or Unit literally named Other is folded into it rather than listed on its own. It is left out while it holds fewer than 5 people, so no team total singles anyone out. It is a bucket of the leaderboard, not a group or a Unit.
@@ -2772,7 +2818,7 @@ One of three named steps, light, standard and heavy, that an admin points at a m
 _Avoid_: model policy, model mapping, tier policy
 
 **Model Route**:
-The choice of model for one kind of server-side AI call, named by its workload and optionally its purpose, and given as a Model Tier or a model id. It may carry a second, stronger model that a failed structured answer is rerun on once (its cascade), and fallbacks: models, tried in order, that a call moves to when the route's own model is unreachable, rate-limited, out of quota or failing at the provider. An automatically routed agent task can request a different Model Tier for its next call while continuing the same turn; the server decides the permitted model and an explicit agent model takes precedence. A fixed lightweight conversation keeps the same model while answering and does not accept tier changes inside that answer.
+The choice of model for one kind of server-side AI call, named by its workload and optionally its purpose, and given as a Model Tier or a model id. It may carry a second, stronger model that a failed structured answer is rerun on once (its cascade), and fallbacks: models, tried in order, that a call moves to when the route's own model is unreachable, rate-limited, out of quota or failing at the provider. An automatically routed agent task can request a different Model Tier for its next call while continuing the same turn; the server decides the permitted model and an explicit agent model takes precedence.
 _Avoid_: model policy, model mapping, tier policy
 
 **Model Choice**:

@@ -125,9 +125,16 @@ def _get_group_id_by_name(name: str, conn: Optional[duckdb.DuckDBPyConnection] =
 
         row = UserGroupsRepository(conn).get_by_name(name)
     else:
+        from src import refresh_auth_cache
         from src.request_memo import memoized
 
-        row = memoized(("group_by_name", name), lambda: user_groups_repo().get_by_name(name))
+        repo = user_groups_repo()
+        row = memoized(
+            ("group_by_name", name),
+            lambda: refresh_auth_cache.group_by_name(repo, name),
+            tables=("user_group",),
+            on=repo,
+        )
     return row["id"] if row else None
 
 
@@ -152,9 +159,16 @@ def _user_group_ids(user_id: str, conn: Optional[duckdb.DuckDBPyConnection] = No
 
         groups = set(UserGroupMembersRepository(conn).list_groups_for_user(user_id))
     else:
+        from src import refresh_auth_cache
         from src.request_memo import memoized
 
-        groups = memoized(("group_ids", user_id), lambda: set(user_group_members_repo().list_groups_for_user(user_id)))
+        members = user_group_members_repo()
+        groups = memoized(
+            ("group_ids", user_id),
+            lambda: refresh_auth_cache.group_ids(members, user_id),
+            tables=("user_group",),
+            on=members,
+        )
     return groups - _capped_out_groups(user_id, conn)
 
 
@@ -186,9 +200,13 @@ def _reaches_everyone_scope(user_id: str, conn: Optional[duckdb.DuckDBPyConnecti
         # drops the argument. Skip the lookup rather than spend a query on a
         # value nothing reads.
         return True
+    from src import refresh_auth_cache
     from src.request_memo import memoized
 
-    row = memoized(("user_row", user_id), lambda: users_repo().get_by_id(user_id))
+    repo = users_repo()
+    row = memoized(
+        ("user_row", user_id), lambda: refresh_auth_cache.user_row(repo, user_id), tables=("users",), on=repo
+    )
     return reaches_everyone_from_row(row)
 
 
@@ -214,13 +232,17 @@ def everyone_tool_group_id() -> str | None:
 
 
 def everyone_tool_group_for(user_id: str) -> str | None:
+    from src import refresh_auth_cache
     from src.repositories import users_repo
     from src.request_memo import memoized
 
     carrier = everyone_tool_group_id()
     if carrier is None:
         return None
-    row = memoized(("user_row", user_id), lambda: users_repo().get_by_id(user_id))
+    repo = users_repo()
+    row = memoized(
+        ("user_row", user_id), lambda: refresh_auth_cache.user_row(repo, user_id), tables=("users",), on=repo
+    )
     return carrier if row and reaches_everyone_from_row(row) else None
 
 
@@ -470,15 +492,18 @@ def _memoized_has_grant(
     from src.repositories import resource_grants_repo
     from src.request_memo import memoized_read
 
+    repo = resource_grants_repo()
     return memoized_read(
         ("has_grant", frozenset(group_ids), resource_type, resource_id, include_everyone, access_level),
-        lambda: resource_grants_repo().has_grant(
+        lambda: repo.has_grant(
             list(group_ids),
             resource_type,
             resource_id,
             include_everyone=include_everyone,
             access_level=access_level,
         ),
+        tables=("resource_grants", "user_group"),
+        on=repo,
     )
 
 
@@ -551,20 +576,27 @@ def _allowed_ids_for_user(
             include_everyone=include_everyone,
         )
     elif conn is None and use_pg() and request_memo.active():
+        grants = resource_grants_repo()
         all_rows = request_memo.memoized(
             ("grants_for_user", user_id),
-            lambda: resource_grants_repo().list_for_groups(
+            lambda: grants.list_for_groups(
                 list(group_ids),
                 None,
                 include_everyone=include_everyone,
             ),
+            tables=("resource_grants", "user_group", "users"),
+            on=grants,
         )
         rows = [r for r in all_rows if r["resource_type"] == resource_type]
     else:
-        rows = resource_grants_repo().list_for_groups(
-            list(group_ids),
-            resource_type,
-            include_everyone=include_everyone,
+        from src import refresh_auth_cache
+
+        grants = resource_grants_repo()
+        rows = refresh_auth_cache.refresh_cached(
+            ("resource_grants.list_for_groups", frozenset(group_ids), resource_type, include_everyone),
+            lambda: grants.list_for_groups(list(group_ids), resource_type, include_everyone=include_everyone),
+            principal=user_id,
+            on=grants,
         )
     return frozenset(r["resource_id"] for r in rows)
 
@@ -1008,7 +1040,7 @@ def wallet_can_manage_notices(user) -> bool:
 def _any_wallet_exists(repo) -> bool:
     from src.request_memo import memoized_read
 
-    return memoized_read(("any_wallet_exists",), repo.any_wallet_exists)
+    return memoized_read(("any_wallet_exists",), repo.any_wallet_exists, on=repo)
 
 
 def wallet_page_visible(user: dict | None) -> bool:
@@ -1180,7 +1212,7 @@ def require_resource_access(
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                 detail=(f"require_resource_access: path_template {path_template!r} references missing path_param {e}"),
-            )
+            ) from e
         if isinstance(user, PRINCIPAL_TYPES):
             # Restricted principal (co-session or agent-session): the live
             # intersection is the sole authority — no admin short-circuit,
@@ -1474,7 +1506,7 @@ def require_collection_access(path_template: str):
                 detail=(
                     f"require_collection_access: path_template {path_template!r} references missing path_param {e}"
                 ),
-            )
+            ) from e
         if is_anchor_collection(resource_id):
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="collection_not_found")
         if isinstance(user, PRINCIPAL_TYPES):

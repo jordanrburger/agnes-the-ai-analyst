@@ -869,11 +869,10 @@ def repo_and_files(request, tmp_path, monkeypatch):
     if request.param == "duckdb":
         repo, conn = _make_duckdb_repo(tmp_path)
 
-        def add_file(file_id: str, filename: str, path: str) -> None:
+        def add_file(file_id: str, filename: str, path: str, file_type: str | None = "md") -> None:
             conn.execute(
-                "INSERT INTO corpus_files (id, corpus_id, filename, path, sha256, file_type) "
-                "VALUES (?, ?, ?, ?, ?, 'md')",
-                [file_id, CORPUS_ID, filename, path, file_id],
+                "INSERT INTO corpus_files (id, corpus_id, filename, path, sha256, file_type) VALUES (?, ?, ?, ?, ?, ?)",
+                [file_id, CORPUS_ID, filename, path, file_id, file_type],
             )
 
         yield repo, add_file
@@ -885,15 +884,15 @@ def repo_and_files(request, tmp_path, monkeypatch):
 
         engine = db_pg.get_engine()
 
-        def add_file(file_id: str, filename: str, path: str) -> None:
+        def add_file(file_id: str, filename: str, path: str, file_type: str | None = "md") -> None:
             with engine.begin() as c:
                 c.execute(
                     sa.text(
                         "INSERT INTO corpus_files "
                         "(id, corpus_id, filename, path, sha256, file_type) "
-                        "VALUES (:id, :cid, :fn, :p, :sha, 'md')"
+                        "VALUES (:id, :cid, :fn, :p, :sha, :ft)"
                     ),
-                    {"id": file_id, "cid": CORPUS_ID, "fn": filename, "p": path, "sha": file_id},
+                    {"id": file_id, "cid": CORPUS_ID, "fn": filename, "p": path, "sha": file_id, "ft": file_type},
                 )
 
         yield repo, add_file
@@ -1007,6 +1006,39 @@ def test_search_candidates_path_prefix_narrows_to_one_folder(repo_and_files):
     )
 
     assert [r["file_id"] for r in rows] == ["cf_riv"]
+
+
+def test_search_candidates_and_filename_formats_narrow_by_extension(repo_and_files):
+    repo, add_file = repo_and_files
+    add_file("cf_pdf", "brief.pdf", "a/brief.pdf", "pdf")
+    add_file("cf_up", "brief-two.PDF", "b/brief-two.PDF", None)
+    add_file("cf_doc", "brief.docx", "a/brief.docx", ".DOCX")
+    add_file("cf_tricky", "brief.pdf.md", "a/brief.pdf.md", None)
+    add_file("cf_scan", "Brief scan", "a/Brief scan", "pdf")
+    repo.add_many(
+        [
+            {"corpus_id": CORPUS_ID, "file_id": fid, "ordinal": 0, "text": "statement of work scope"}
+            for fid in ("cf_pdf", "cf_up", "cf_doc", "cf_tricky", "cf_scan")
+        ]
+    )
+    scope = collection_scope([CORPUS_ID])
+
+    def ids(rows):
+        return sorted(r["file_id"] for r in rows)
+
+    q = "statement of work scope"
+    assert ids(repo.search_candidates(scope, q, limit=10, formats=["pdf"])) == ["cf_pdf", "cf_scan", "cf_up"]
+    assert ids(repo.search_candidates(scope, q, limit=10, formats=["PDF", "docx"])) == [
+        "cf_doc",
+        "cf_pdf",
+        "cf_scan",
+        "cf_up",
+    ]
+    assert ids(repo.search_candidates(scope, q, limit=10, formats=["pdf"], path_prefix="a/")) == ["cf_pdf", "cf_scan"]
+    assert len(repo.search_candidates(scope, q, limit=10, formats=[])) == 5
+    assert ids(repo.search_candidates(scope, "statement zzznomatch", limit=10, formats=["docx"])) == ["cf_doc"]
+    assert ids(repo.search_by_filename(scope, ["brief"], limit=10, formats=["pdf"])) == ["cf_pdf", "cf_scan", "cf_up"]
+    assert ids(repo.search_by_filename(scope, ["brief"], limit=10, formats=["md"], path_prefix="a/")) == ["cf_tricky"]
 
 
 def test_search_candidates_path_prefix_matches_literally(repo_and_files):
@@ -1252,3 +1284,21 @@ def test_document_mode_scope_hides_sharepoint_origin_files_from_every_chunk_and_
     only_col_a = collection_scope([CORPUS_ID], sp_enforced=True)
     names = {r["id"] for r in files.match_filenames(only_col_a, ["doc"], extra_file_ids=["cf_sp", "cf_up"], limit=10)}
     assert names == {FILE_ID, "cf_up"}
+
+
+def test_missing_pages_are_listed_by_file_and_filled_once(repo):
+    repo.add_many(
+        [
+            {"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": 0, "text": "has a page", "page": 1},
+            {"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": 1, "text": "no page yet"},
+        ]
+    )
+
+    assert repo.list_files_missing_pages(after_file_id=None, limit=10) == [FILE_ID]
+    assert repo.list_files_missing_pages(after_file_id=FILE_ID, limit=10) == []
+    chunks = repo.list_chunk_pages(FILE_ID)
+    assert [(c["ordinal"], c["text"], c["page"]) for c in chunks] == [(0, "has a page", 1), (1, "no page yet", None)]
+
+    assert repo.set_missing_pages({c["id"]: 7 for c in chunks}) == 1
+    assert [c["page"] for c in repo.list_chunk_pages(FILE_ID)] == [1, 7]
+    assert repo.list_files_missing_pages(after_file_id=None, limit=10) == []

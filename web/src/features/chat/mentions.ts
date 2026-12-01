@@ -1,8 +1,7 @@
 import type { PromptCommand } from '@keboola/design'
 import type { components } from '../../api/schema'
-import { matchesAllTerms } from '../../patterns/quickFilter'
 
-export type MentionKind = 'table' | 'artifact' | 'person' | 'agent'
+export type MentionKind = 'table' | 'artifact' | 'person'
 
 export interface MentionItem {
   kind: MentionKind
@@ -14,10 +13,7 @@ const KIND_WORD: Readonly<Record<MentionKind, string>> = {
   table: 'Table',
   artifact: 'Artifact',
   person: 'Person',
-  agent: 'Agent',
 }
-
-export const HAND_TO_AGENT_HINT = 'Hand the rest of the message to this agent'
 
 const PER_KIND = 40
 
@@ -53,30 +49,16 @@ export const personMentions = (
     .filter((u) => u.email && !u.email.endsWith('@system.local'))
     .map((u) => ({ kind: 'person', id: u.email, label: u.name || u.email }))
 
-export const agentMentions = (
-  rows: readonly {
-    id: string
-    name?: string | null
-    slug?: string | null
-    is_default?: boolean | null
-  }[],
-  self: string | null = null,
-): MentionItem[] =>
-  rows
-    .filter((a) => a.id && !a.is_default && a.id !== self)
-    .map((a) => ({ kind: 'agent', id: a.slug || a.id, label: a.name || a.slug || a.id }))
-
 const fold = (text: string) => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
 
 const matches = (item: MentionItem, needle: string) => {
   if (!needle || item.kind === 'artifact' || item.kind === 'person') return true
-  if (item.kind === 'agent') return matchesAllTerms([item.label, item.id], needle)
   return fold(item.label).includes(needle) || fold(item.id).includes(needle)
 }
 
 export const mentionCommands = (items: readonly MentionItem[], query = ''): PromptCommand[] => {
   const needle = fold(query.trim())
-  const counts: Record<MentionKind, number> = { table: 0, artifact: 0, person: 0, agent: 0 }
+  const counts: Record<MentionKind, number> = { table: 0, artifact: 0, person: 0 }
   return items.flatMap((item) => {
     if (!matches(item, needle)) return []
     if (counts[item.kind] >= PER_KIND) return []
@@ -85,8 +67,7 @@ export const mentionCommands = (items: readonly MentionItem[], query = ''): Prom
       {
         label: item.label,
         value: mentionToken(item),
-        description:
-          item.kind === 'person' ? item.id : item.kind === 'agent' ? HAND_TO_AGENT_HINT : undefined,
+        description: item.kind === 'person' ? item.id : undefined,
         group: item.kind,
       },
     ]
@@ -94,6 +75,4 @@ export const mentionCommands = (items: readonly MentionItem[], query = ''): Prom
 }
 
 export const mentionGroupHeading = (group: string) =>
-  group === 'table' || group === 'artifact' || group === 'person' || group === 'agent'
-    ? `${KIND_WORD[group]}s`
-    : group
+  group === 'table' || group === 'artifact' || group === 'person' ? `${KIND_WORD[group]}s` : group

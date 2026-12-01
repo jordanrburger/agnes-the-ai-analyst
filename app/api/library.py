@@ -5,7 +5,7 @@ The serializer below is the ONE place that decides what leaves the server
 (spec §2.3): `build_library_model` already splits every row into a
 `LibraryRowModel(wire, page)` pair (`app/library_model.py`, Task 1) — `wire`
 holds exactly the ten spec fields and `page` the template-only vocabulary
-(search blobs, stack endpoints, facet keys) that `library.html` needs and a
+(stack endpoints, facet keys) that the Library page needs and a
 PAT/CLI caller must never see. Emitting `row.wire` verbatim, rather than
 re-projecting the row from scratch, is what keeps this an allowlist by
 construction: a new template-only field on `page` cannot leak here merely
@@ -64,6 +64,7 @@ from app.library_page import (
     project_page_row,
     show_unverified_trust,
 )
+from src.collection_kinds import library_origin
 from src.sharepoint_access.scope import ReadScope
 
 logger = logging.getLogger(__name__)
@@ -811,7 +812,7 @@ def get_library_folder_files(
         child = _library_child_row(
             f,
             col,
-            origin=col.get("origin") or "uploaded",
+            origin=library_origin(col),
             owner_label=facts["owner_label"],
             ownership=facts["ownership"],
             owner_key="me" if facts["owned"] else (col.get("created_by") or ""),

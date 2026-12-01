@@ -5,9 +5,9 @@ import { DialogShell, QUICK_FILTER_THRESHOLD, StateView, matchesAllTerms } from 
 import { formatTimestamp } from '../../patterns'
 import type { SessionRow } from './api'
 import type { UploadRow } from './attachments'
+import { FileThumb } from './FileThumb'
 import { requestErrorCopy } from './errorCopy'
 import type { ComposerAttachments } from './useComposerAttachments'
-import { ConversionMark } from './ConversionMark'
 import type { UploadsApi } from './uploadsApi'
 
 const originOf = (row: UploadRow, sessions: readonly SessionRow[]) => {
@@ -21,6 +21,11 @@ const metaOf = (row: UploadRow, chatId: string | null, sessions: readonly Sessio
   const when = row.created_at ? formatTimestamp(row.created_at) : ''
   return `From ${originOf(row, sessions)}${when ? ` · ${when}` : ''}`
 }
+
+const sourceChats = (row: UploadRow) =>
+  row.owner_chat_id && row.visible_chat_ids.includes(row.owner_chat_id)
+    ? [row.owner_chat_id, ...row.visible_chat_ids.filter((id) => id !== row.owner_chat_id)]
+    : row.visible_chat_ids
 
 export const PreviousUploadsDialog = ({
   uploads,
@@ -97,13 +102,19 @@ export const PreviousUploadsDialog = ({
         {rows.map((row) => {
           const already = chatId !== null && row.visible_chat_ids.includes(chatId)
           return (
-            <li key={row.id} className="tw:flex tw:items-center tw:justify-between tw:gap-3">
-              <span className="tw:flex tw:min-w-0 tw:flex-col">
-                <span className="tw:flex tw:items-center tw:gap-2">
-                  <span className="tw:truncate" title={row.filename}>
-                    {row.filename}
-                  </span>
-                  <ConversionMark status={row.conversion} />
+            <li key={row.id} className="tw:flex tw:items-center tw:gap-3">
+              <span className="tw:flex tw:h-12 tw:w-16 tw:shrink-0 tw:items-center tw:justify-center">
+                <FileThumb
+                  chatIds={sourceChats(row)}
+                  path={`uploads/${row.filename}`}
+                  name={row.filename}
+                  size="picker"
+                  expandable
+                />
+              </span>
+              <span className="tw:flex tw:min-w-0 tw:flex-1 tw:flex-col">
+                <span className="tw:truncate" title={row.filename}>
+                  {row.filename}
                 </span>
                 <span className="tw:text-xs tw:text-muted-foreground">
                   {metaOf(row, chatId, sessions)}

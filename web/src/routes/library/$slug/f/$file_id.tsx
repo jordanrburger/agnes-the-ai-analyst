@@ -7,11 +7,12 @@ import {
   chatHref,
   ConfirmAction,
   DetailPage,
+  LoadFailed,
   Note,
   type OverflowMenuItem,
 } from '../../../../patterns'
 import { StateView } from '../../../../patterns/StateView'
-import { toast } from '../../../../patterns/toast'
+import { flashToast, toast } from '../../../../patterns/toast'
 import { copyText, publishedText } from '../../../../patterns/useCopy'
 import { FilePreviewDialog } from '../../../../features/chat/FilePreviewDialog'
 import { ShareDialog } from '../../../../features/share-dialog/ShareDialog'
@@ -37,6 +38,7 @@ import {
   pageTitle,
   shareDialogNote,
 } from '../../../../features/library-file/words'
+import { brandNames } from '../../../../brand'
 
 const FALLBACK_BACK = { href: '/library?section=files', label: 'Library' }
 
@@ -54,7 +56,7 @@ function FileRoute() {
   const navigate = useNavigate()
   const client = useMemo(() => fileApi(api), [api])
   const collections = useMemo(() => collectionApi(api), [api])
-  const brand = bootstrap.instance.brand_short || bootstrap.instance.brand || 'Agnes'
+  const brand = brandNames(bootstrap.instance).short
   const canChat = bootstrap.user.can_chat === true
 
   const query = useQuery({
@@ -89,6 +91,7 @@ function FileRoute() {
         ? collections.remove(file.collection_id)
         : client.remove(file.collection_id, file.id),
     onSuccess: (_data, file) => {
+      flashToast(file.collection_single ? 'Collection deleted.' : 'File deleted.')
       window.location.assign(
         file.collection_single
           ? '/library'
@@ -153,6 +156,9 @@ function FileRoute() {
   }
 
   const menu = (file: FilePage): OverflowMenuItem[] => [
+    ...(file.collection_single && file.via_collection
+      ? [{ label: 'Open containing folder', href: collectionHref(file, '/') }]
+      : []),
     ...(file.source_url
       ? [{ label: 'Open in source', href: file.source_url, external: true }]
       : []),
@@ -237,7 +243,7 @@ function FileRoute() {
       }
       stickyAside
       loading="Loading file…"
-      failed={<StateView state="failed" message="Failed to load this file." />}
+      failed={<LoadFailed what="this file" query={query} />}
       notFound={<StateView state="not_found" message="This file no longer exists." />}
     >
       {page && previewing && (

@@ -142,11 +142,6 @@ def test_operator_settings_sit_in_the_operator_area():
     assert FIELDS["features.agent_run_cancel"]["area"] in operator_areas
 
 
-def test_only_when_folds_by_a_switch_in_another_area():
-    assert FIELDS["chat.pdf_conversion.timeout_s"]["area"] != FIELDS["features.chat_pdf_conversion"]["area"]
-    assert only_when("chat.pdf_conversion.timeout_s") == {"key": "features.chat_pdf_conversion", "values": [True]}
-
-
 def test_settings_cards_carry_a_link(seeded_app):
     body = seeded_app["client"].get(SETTINGS_URL, headers=_auth(seeded_app)).json()
     assert [c["card_id"] for c in body["cards"]] == [c["card_id"] for c in CARDS if card_shown(c["card_id"])]

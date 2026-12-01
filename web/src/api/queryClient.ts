@@ -13,18 +13,6 @@ declare module '@tanstack/react-query' {
   }
 }
 
-function successToastsOn(): boolean {
-  if (typeof document === 'undefined') return false
-  try {
-    const text = document.getElementById('agnes-bootstrap')?.textContent
-    if (!text) return false
-    const parsed = JSON.parse(text) as { switches?: { mutation_success_toast?: unknown } }
-    return parsed.switches?.mutation_success_toast === true
-  } catch {
-    return false
-  }
-}
-
 const UNAVAILABLE_RETRIES = 12
 
 const PROXY_RESTART_CODE = 'server_upgrading'
@@ -61,7 +49,10 @@ export function reloadQueriesWhenServerIsBack(client: QueryClient): () => void {
   })
 }
 
-export function createQueryClient(): QueryClient {
+export const restartingMutationCopy = (brand: string) =>
+  `That didn't go through because ${brand} isn't answering right now. Try again in a minute.`
+
+export function createQueryClient(brand = 'Agnes'): QueryClient {
   return new QueryClient({
     defaultOptions: {
       queries: {
@@ -75,10 +66,14 @@ export function createQueryClient(): QueryClient {
       onSuccess: (data, _variables, _context, mutation) => {
         const success = mutation.meta?.success
         const said = typeof success === 'function' ? success(data) : success
-        if (typeof said === 'string' && successToastsOn()) toast.success(said)
+        if (typeof said === 'string') toast.success(said)
       },
       onError: (error, _variables, _context, mutation) => {
         if (mutation.options.onError || mutation.meta?.errorShownInline) return
+        if (serverUnavailable(error)) {
+          toast.warning(restartingMutationCopy(brand), { id: 'server-unavailable' })
+          return
+        }
         toast.error(
           humanError(error),
           error instanceof ApiError

@@ -1,26 +1,16 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
-import { Button, ButtonInline } from '@keboola/design'
-import {
-  AppLink,
-  FactList,
-  Note,
-  SideNav,
-  SidePanel,
-  SidePanelSection,
-  Timestamp,
-} from '../../patterns'
+import { Button } from '@keboola/design'
+import { AppLink, FactList, SideNav, SidePanel, SidePanelSection, Timestamp } from '../../patterns'
 import { ExternalCode } from '../data-app-code/CodeSection'
 import { codePageHref } from '../data-app-code/FullScreenLink'
 import { opsTabsFor, type AppOpsTab } from './AppOperations'
 import { shortSha, STATE_LABEL } from './deploymentFormat'
 import { DescriptionDialog } from './DescriptionDialog'
-import { DescriptionLine } from './DescriptionLine'
 import { useFormSections } from '../../patterns/FormPage'
 import { LeaveGuard, type GuardedLocation } from '../../patterns/leaveGuard'
-import { StatusMark } from '../../patterns/StatusMark'
-import { appFacts, appState } from './present'
-import { asideSections, mainSections } from './sections'
+import { mainSections } from './sections'
+import { AppAbout } from './AppAbout'
 import type { DataAppDetail } from './types'
 
 export const APP_SHEET_SECTIONS = [
@@ -28,6 +18,7 @@ export const APP_SHEET_SECTIONS = [
   'access',
   'data',
   'agents',
+  'menu',
   'deploys',
   'variables',
   'runtime',
@@ -43,6 +34,7 @@ const GROUPS: { id: AppSheetSection; label: string; ids: string[] }[] = [
   { id: 'access', label: 'Access', ids: ['access'] },
   { id: 'data', label: 'Data', ids: ['identity', 'data-tables', 'files'] },
   { id: 'agents', label: 'Agents', ids: ['agents'] },
+  { id: 'menu', label: 'Left menu', ids: ['app-menu'] },
   { id: 'deploys', label: 'Operations', ids: [] },
   { id: 'variables', label: 'Variables & secrets', ids: ['environment'] },
   { id: 'runtime', label: 'Runtime', ids: ['settings'] },
@@ -137,17 +129,6 @@ export function AppSettingsSheet({
   })
   const opsTabs = opsTabsFor(app)
   const hosted = app.kind === 'hosted'
-  const aside = asideSections(app, {
-    api,
-    canManage,
-    isAdmin,
-    isOwner,
-    instanceName,
-    openShare,
-    onIdentity: () => select('data'),
-    onAccess: () =>
-      groups.some((group) => group.id === 'access') ? select('access') : openShare?.(),
-  })
   const groups = GROUPS.map((group) => ({
     ...group,
     label: group.id === 'deploys' && !canManage ? 'Code' : group.label,
@@ -158,7 +139,6 @@ export function AppSettingsSheet({
   )
   const target: AppSheetSection = section === 'usage' || section === 'code' ? 'deploys' : section
   const shown = groups.find((group) => group.id === target) ?? groups[0]
-  const state = appState(app)
   const select = (next: string) => {
     if (next === shown?.id) return
     onSection(next as AppSheetSection)
@@ -166,31 +146,23 @@ export function AppSettingsSheet({
   const title = canManage ? 'Settings' : 'Details'
 
   const about: ReactNode = (
-    <>
-      <SidePanelSection title={app.name} end={<StatusMark tone={state.tone} label={state.label} />}>
-        <div className="tw:text-sm">
-          <DescriptionLine
-            app={app}
-            canEdit={canManage && hosted && !app.is_draft}
-            onEdit={() => setEditingDescription(true)}
-          />
-        </div>
-        {canManage && onStart && app.state === 'stopped' && app.deployed_sha && (
-          <Note tone="neutral">
-            {`${app.name} is stopped. Start brings back the version that was live. `}
-            <ButtonInline type="button" color="link" disabled={starting} onClick={onStart}>
-              {starting ? 'Starting…' : 'Start'}
-            </ButtonInline>
-          </Note>
-        )}
-        <FactList facts={appFacts(app)} />
-      </SidePanelSection>
-      {aside.map((block) => (
-        <SidePanelSection key={block.id} title={block.title}>
-          {block.body}
-        </SidePanelSection>
-      ))}
-    </>
+    <AppAbout
+      api={api}
+      app={app}
+      canManage={canManage}
+      isAdmin={isAdmin}
+      isOwner={isOwner}
+      instanceName={instanceName}
+      openShare={openShare}
+      onIdentity={() => select('data')}
+      onAccess={() =>
+        groups.some((group) => group.id === 'access') ? select('access') : openShare?.()
+      }
+      onEditDescription={() => setEditingDescription(true)}
+      onStart={onStart}
+      starting={starting}
+      onLogs={canManage && hosted ? () => onOps('logs') : undefined}
+    />
   )
 
   const opsButton = (tab: AppOpsTab, label: string, primary = false) => (

@@ -25,6 +25,7 @@ export interface Facet<T> {
   onMatchChange?: (match: FacetMatch) => void
   matchLabel?: string
   display?: (value: string) => string
+  valueInTitle?: boolean
 }
 
 export type FacetMatch = 'any' | 'all'
@@ -63,6 +64,7 @@ export function facetDisplay<T>(
 ): (value: string) => string {
   const text = facet.display
   if (!text) return (v) => v
+  if (facet.valueInTitle) return text
   const uses = new Map<string, number>()
   for (const v of new Set(among)) uses.set(text(v), (uses.get(text(v)) ?? 0) + 1)
   return (v) => {

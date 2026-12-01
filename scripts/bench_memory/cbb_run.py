@@ -122,7 +122,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--answer-model",
         default=None,
-        help="the model the engine must answer with; default: the one stack.sh up --engine-model recorded",
+        help="the model the engine must answer with; default: the one recorded for the instance",
     )
     parser.add_argument("--report-only", action="store_true", help="rewrite the report from the run directory")
     return parser
@@ -333,7 +333,7 @@ def _require_fresh(driver: Any) -> None:
     if driver.items() or driver.proposals():
         raise SystemExit(
             "this instance already holds memory items or proposals; start each run on a fresh instance "
-            "(scripts/bench_memory/stack.sh reset)"
+            "(reset the instance)"
         )
 
 
@@ -557,7 +557,7 @@ def engine_model(instance_dir: Path, requested: str | None, state: RunState, rep
     recorded_file = instance_dir / "engine.model"
     recorded = recorded_file.read_text().strip() if recorded_file.exists() else ""
     if not recorded:
-        raise SystemExit("the engine's model is not recorded; restart the stack with stack.sh up --engine-model <id>")
+        raise SystemExit("the engine's model is not recorded; restart the stack with the model recorded")
     if requested and requested != recorded:
         raise SystemExit(
             f"the engine answers with {recorded}, not {requested}; restart it with --engine-model {requested}"
@@ -608,7 +608,7 @@ def build_context(args: argparse.Namespace) -> Context:
         state.judge_model = args.judge_model
     token_file = args.instance_dir / "pat"
     if not token_file.exists() and not args.report_only:
-        raise SystemExit("no admin token; run scripts/bench_memory/stack.sh up first")
+        raise SystemExit("no admin token; start the bench stack first")
     driver = Driver(args.base_url, token_file.read_text().strip() if token_file.exists() else "", args.instance_dir)
     ledger = cost.install()
     return Context(

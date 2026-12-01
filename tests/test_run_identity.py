@@ -9,7 +9,6 @@ pytest.importorskip("mcp", reason="mcp SDK not installed")
 from app.auth import admin_gate
 from app.auth.run_identity import (
     DOCKER_BROKER,
-    KAI_ENGINE,
     NATIVE_FOUNDATION,
     AgentRunIdentityError,
     RunShape,
@@ -37,6 +36,10 @@ def _agent(owner_id: str, **modes) -> dict:
     return agents_repo().get_by_id(agent_id)
 
 
+def _open_gate_shape(agent, user_id):
+    return RunShape(agent_session=run_shape(agent, user_id, DOCKER_BROKER).agent_session, admin_gate_closed=False)
+
+
 def _admin_owner() -> str:
     owner_id = f"adm_{uuid.uuid4().hex[:8]}"
     users_repo().create(id=owner_id, email=f"{owner_id}@test.com", name="Admin Owner")
@@ -50,22 +53,22 @@ def test_an_agent_narrowing_any_axis_runs_as_an_agent_session(axis):
     agent = {"id": "a", "owner_user_id": "u1"} | {
         f"{name}_mode": "selected" if name == axis else "all" for name in ("tables", "plugins", "connections", "memory")
     }
-    assert run_shape(agent, "u1", KAI_ENGINE).agent_session is True
+    assert run_shape(agent, "u1", DOCKER_BROKER).agent_session is True
 
 
 def test_somebody_other_than_the_owner_runs_as_an_agent_session():
     agent = {"id": "a", "owner_user_id": "u1"} | {
         f"{axis}_mode": "all" for axis in ("tables", "plugins", "connections", "memory")
     }
-    assert run_shape(agent, "u2", KAI_ENGINE).agent_session is True
+    assert run_shape(agent, "u2", DOCKER_BROKER).agent_session is True
 
 
 def test_no_agent_is_never_an_agent_session():
-    assert run_shape(None, "u1", KAI_ENGINE).agent_session is False
+    assert run_shape(None, "u1", DOCKER_BROKER).agent_session is False
 
 
 @pytest.mark.parametrize(
-    ("transport", "closed"), [(KAI_ENGINE, False), (DOCKER_BROKER, True), (NATIVE_FOUNDATION, True)]
+    ("transport", "closed"), [(DOCKER_BROKER, True), (NATIVE_FOUNDATION, True)]
 )
 def test_the_admin_gate_follows_the_transport(transport, closed):
     assert run_shape(None, "u1", transport).admin_gate_closed is closed
@@ -100,7 +103,7 @@ def test_an_isolated_gate_state_is_restored_when_the_computation_raises():
 def test_an_admin_owner_of_a_passthrough_default_agent_keeps_the_admin_authority(seeded_app):
     owner_id = _admin_owner()
     agent = _agent(owner_id, is_default=True)
-    authority = diagnostic_authority(agent, owner_id, run_shape(agent, owner_id, KAI_ENGINE))
+    authority = diagnostic_authority(agent, owner_id, _open_gate_shape(agent, owner_id))
     assert authority.is_admin is True and authority.restricted is False
 
 
@@ -109,7 +112,7 @@ def test_inspecting_your_own_agent_while_your_request_is_gate_closed_still_answe
     agent = _agent(owner_id, is_default=True)
     token = admin_gate.close_for_request(owner_id)
     try:
-        authority = diagnostic_authority(agent, owner_id, run_shape(agent, owner_id, KAI_ENGINE))
+        authority = diagnostic_authority(agent, owner_id, _open_gate_shape(agent, owner_id))
         assert authority.is_admin is True
         assert admin_gate.is_admin_closed_subject(owner_id) is True
     finally:
@@ -128,21 +131,21 @@ def test_the_gate_closed_shape_hides_the_admin_authority_without_closing_the_cal
 def test_an_admin_owner_of_a_narrowed_default_agent_is_restricted(seeded_app):
     owner_id = _admin_owner()
     agent = _agent(owner_id, is_default=True, connections_mode="selected")
-    authority = diagnostic_authority(agent, owner_id, run_shape(agent, owner_id, KAI_ENGINE))
+    authority = diagnostic_authority(agent, owner_id, _open_gate_shape(agent, owner_id))
     assert authority.is_admin is False and authority.restricted is True
 
 
 def test_an_admin_owner_of_a_non_default_agent_is_restricted(seeded_app):
     owner_id = _admin_owner()
     agent = _agent(owner_id)
-    authority = diagnostic_authority(agent, owner_id, run_shape(agent, owner_id, KAI_ENGINE))
+    authority = diagnostic_authority(agent, owner_id, _open_gate_shape(agent, owner_id))
     assert authority.is_admin is False and authority.restricted is True and authority.agent_id == agent["id"]
 
 
 def test_a_colleague_runs_on_the_owners_authority_and_is_the_driver(seeded_app):
     owner_id = _admin_owner()
     agent = _agent(owner_id, is_default=True)
-    authority = diagnostic_authority(agent, "analyst1", run_shape(agent, "analyst1", KAI_ENGINE))
+    authority = diagnostic_authority(agent, "analyst1", _open_gate_shape(agent, "analyst1"))
     assert authority.user_id == owner_id
     assert authority.is_admin is False and authority.restricted is True
     assert authority.driven_by_non_owner is True and authority.driver_user_id == "analyst1"
@@ -153,7 +156,7 @@ def test_a_deactivated_owner_has_no_authority_to_lend(seeded_app):
     agent = _agent(owner_id)
     users_repo().update(owner_id, active=False)
     with pytest.raises(AgentRunIdentityError) as raised:
-        diagnostic_authority(agent, "analyst1", run_shape(agent, "analyst1", KAI_ENGINE))
+        diagnostic_authority(agent, "analyst1", _open_gate_shape(agent, "analyst1"))
     assert raised.value.code == "agent_owner_deactivated"
 
 

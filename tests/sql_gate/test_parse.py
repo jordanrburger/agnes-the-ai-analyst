@@ -262,3 +262,24 @@ def test_a_connection_that_stays_broken_is_refused_not_raised(monkeypatch):
 def test_empty_statement_is_refused_as_empty(sql):
     refusal = parse_sql(sql, max_bytes=BIG)
     assert isinstance(refusal, Refusal) and (refusal.code, refusal.status) == ("sql_empty", 400)
+
+
+def test_a_repeated_statement_is_parsed_once_and_refusals_are_parsed_again(monkeypatch):
+    from src.sql_gate import parse as gate_parse
+
+    seen: list[str] = []
+    real = gate_parse._serialize
+    monkeypatch.setattr(gate_parse, "_serialize", lambda sql: seen.append(sql) or real(sql))
+
+    first = parse_sql("SELECT a FROM cached_t", max_bytes=BIG)
+    again = parse_sql("SELECT a FROM cached_t", max_bytes=BIG)
+    assert isinstance(first, ParsedSql) and again == first
+    assert all_base_table_names("SELECT a FROM cached_t", max_bytes=BIG) == {"cached_t"}
+    assert seen.count("SELECT a FROM cached_t") == 1
+    too_long = parse_sql("SELECT a FROM cached_t", max_bytes=8)
+    assert isinstance(too_long, Refusal) and too_long.code == "sql_too_long_to_inspect"
+
+    assert isinstance(parse_sql("SELECT * FROM (", max_bytes=BIG), Refusal)
+    once = seen.count("SELECT * FROM (")
+    assert isinstance(parse_sql("SELECT * FROM (", max_bytes=BIG), Refusal)
+    assert seen.count("SELECT * FROM (") == 2 * once

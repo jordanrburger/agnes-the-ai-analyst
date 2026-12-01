@@ -64,6 +64,7 @@ from connectors.bigquery.access import BqAccess, get_bq_access
 from connectors.databricks.client import validate_workspace_host
 from connectors.jira import config as jira_config
 from connectors.sharepoint.facts_pass_limits import DEFAULT_DAILY_SPEND_CAP_USD
+from src.ingest.scan_ocr import DEFAULT_DAILY_SPEND_CAP_USD as DEFAULT_SCAN_OCR_DAILY_SPEND_CAP_USD
 from connectors.snowflake.settings import (
     SF_PRIVATE_KEY_ENV,
     SF_PRIVATE_KEY_PASSPHRASE_ENV,
@@ -194,8 +195,8 @@ def _validate_url_not_private(url: str, field_name: str = "url") -> None:
     """
     try:
         parsed = _urlparse(url)
-    except Exception:
-        raise HTTPException(status_code=400, detail=f"Invalid {field_name}: not a valid URL")
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid {field_name}: not a valid URL") from exc
     host = parsed.hostname or ""
     if not host:
         raise HTTPException(status_code=400, detail=f"Invalid {field_name}: missing hostname")
@@ -223,11 +224,11 @@ def _validate_url_not_private(url: str, field_name: str = "url") -> None:
     # Resolve hostname to IP addresses and check each one
     try:
         addrinfos = _socket.getaddrinfo(host, None, proto=_socket.IPPROTO_TCP)
-    except Exception:
+    except Exception as exc:
         raise HTTPException(
             status_code=400,
             detail=f"Invalid {field_name}: could not resolve hostname",
-        )
+        ) from exc
 
     for family, _type, _proto, _canonname, sockaddr in addrinfos:
         ip_str = sockaddr[0]
@@ -2421,7 +2422,6 @@ _MAX_SETTING_NESTING = 12
 
 def _bounded_number_rules() -> dict[tuple[str, ...], tuple[type, float, float | None]]:
     from app.api.cli_auth import MAX_RESCOPE_ANCESTORS_CEILING
-    from app.chat.pdf_conversion import MAX_TIMEOUT_S as PDF_CONVERSION_MAX_TIMEOUT_S
     from app.instance_config import (
         AGENT_FINDINGS_FLOAT_BOUNDS,
         AGENT_FINDINGS_INT_BOUNDS,
@@ -2537,13 +2537,11 @@ def _bounded_number_rules() -> dict[tuple[str, ...], tuple[type, float, float | 
         rules[("push", key)] = (int, 1, None)
     rules[("access_policies", "native_preview_max_personas")] = (int, 1, None)
     rules[("access_policies", "native_preview_max_bytes")] = (int, 0, None)
-    for key in ("max_input_bytes", "max_output_bytes", "max_pending_per_user"):
-        rules[("chat", "pdf_conversion", key)] = (int, 1, None)
-    rules[("chat", "pdf_conversion", "timeout_s")] = (int, 1, PDF_CONVERSION_MAX_TIMEOUT_S)
     for key in ("max_file_bytes", "max_total_bytes", "max_entries"):
         rules[("chat", "marketplace_delivery", key)] = (int, 1, None)
     rules[("extraction", "scan_ocr", "max_pages")] = (int, 1, SCAN_OCR_MAX_PAGES_CEILING)
     rules[("extraction", "scan_ocr", "concurrency")] = (int, 1, SCAN_OCR_MAX_CONCURRENCY)
+    rules[("extraction", "scan_ocr", "daily_spend_cap_usd")] = (float, 0, None)
     rules[("extraction", "scan_ocr", "triage", "preview_pages")] = (int, 1, None)
     for key in ("min_pages", "max_pages_for_preview"):
         rules[("extraction", "scan_ocr", "triage", key)] = (int, 0, None)
@@ -2607,42 +2605,6 @@ def _validate_select_switches_in_patch(sections: dict[str, dict[str, Any]]) -> N
                 status_code=422,
                 detail=f"{'.'.join(switch.config_keys)} must be one of {', '.join(switch.options)}, got {node!r}",
             )
-
-
-def _chat_admin_writes_flag(config: dict) -> bool:
-    from app.instance_config import coerce_flag_value
-
-    features = config.get("features")
-    return isinstance(features, dict) and coerce_flag_value(features.get("chat_admin_writes"), False)
-
-
-def _same_origin_apps_flag(config: dict) -> bool:
-    from app.instance_config import coerce_flag_value
-    from app.switches import get_switch
-
-    switch = get_switch("data_apps_allow_same_origin")
-    raw = os.environ.get(switch.env_var) if switch.env_var else None
-    if raw is None:
-        section = config.get("data_apps")
-        raw = section.get("allow_same_origin") if isinstance(section, dict) else None
-    return switch.default if raw is None else coerce_flag_value(raw, switch.default)
-
-
-def _validate_chat_admin_writes(before: dict, prospective: dict) -> None:
-    if not (_chat_admin_writes_flag(prospective) and _same_origin_apps_flag(prospective)):
-        return
-    if _chat_admin_writes_flag(before) and _same_origin_apps_flag(before):
-        return
-    raise HTTPException(
-        status_code=422,
-        detail={
-            "error": "chat_admin_writes_same_origin_apps",
-            "message": (
-                "Admin changes from a chat cannot be turned on while data apps run on the main origin "
-                "(data_apps.allow_same_origin). Turn that off first."
-            ),
-        },
-    )
 
 
 _CHAT_PROTECTED_REFUSAL = "This cannot be done from a chat. Make the change yourself in the web app."
@@ -2902,8 +2864,11 @@ _ARTIFACTS_EDITABLE_LIMITS_KEYS: frozenset[str] = frozenset(
         "max_filtered_cache_bytes_per_artifact",
         "max_viewer_cache_bytes_per_reader",
         "viewer_results_per_query",
+        "viewer_result_retention_s",
         "max_rows_per_query",
+        "max_parameters_per_query",
         "max_result_bytes",
+        "publish_row_check_s",
         "action_approval_ttl_seconds",
         "action_call_max_bytes",
         "max_working_copies_per_user",
@@ -2996,6 +2961,8 @@ _ARTIFACTS_WORKING_COPY_LIMIT_RANGES: dict[str, tuple[int, int]] = {
 _ARTIFACTS_VIEWER_QUERY_CONCURRENCY_RANGES: dict[str, tuple[int, int]] = {
     "viewer_query_concurrency_per_reader": (1, 16),
     "viewer_query_concurrency_total": (1, 64),
+    "viewer_result_retention_s": (0, 2592000),
+    "publish_row_check_s": (1, 20),
 }
 
 _ARTIFACTS_MAX_RESULT_BYTES_RANGE: tuple[int, int] = (65536, 33554432)
@@ -3298,6 +3265,20 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
             raise HTTPException(
                 status_code=422,
                 detail=f"artifacts.limits.max_rows_per_query must be an integer from 1 to {HARD_MAX_ROWS}",
+            )
+        from src.semantic.certified_query import HARD_MAX_PARAMETERS
+
+        parameters = limits.get("max_parameters_per_query")
+        if parameters is not None and (
+            isinstance(parameters, bool)
+            or not isinstance(parameters, int)
+            or not 1 <= parameters <= HARD_MAX_PARAMETERS
+        ):
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"artifacts.limits.max_parameters_per_query must be an integer from 1 to {HARD_MAX_PARAMETERS}"
+                ),
             )
         low, high = _ARTIFACTS_MAX_RESULT_BYTES_RANGE
         result_bytes = limits.get("max_result_bytes")
@@ -3926,6 +3907,7 @@ def _validate_data_apps_section(sections: dict[str, dict[str, Any]]) -> None:
         "trash_retention_days": (0, 3650),
         "max_apps_per_user": (1, 1000),
         "max_idle_timeout_s": (60, 172800),
+        "stop_paused_after_s": (0, 172800),
     }
     allowed_top = {"object_store", "alerts", *bounds, *_DATA_APPS_FILE_LIMIT_KEYS}
     unknown = sorted(k for k in patch if k not in allowed_top)
@@ -3937,7 +3919,7 @@ def _validate_data_apps_section(sections: dict[str, dict[str, Any]]) -> None:
                 "data_apps.deploy_wait_seconds, data_apps.query_cache_seconds, data_apps.credential_refresh_days, "
                 "data_apps.credential_expiry_warning_days, data_apps.files_max_*, data_apps.deployments_keep, "
                 "data_apps.trash_retention_days, data_apps.max_apps_per_user, data_apps.max_idle_timeout_s, "
-                "data_apps.host_memory_reserve_bytes and data_apps.alerts.* are. "
+                "data_apps.stop_paused_after_s, data_apps.host_memory_reserve_bytes and data_apps.alerts.* are. "
                 "The rest of data_apps is set in instance.yaml or by the deployment."
             ),
         )
@@ -4569,6 +4551,7 @@ def _resolve_support_defaults(fields: dict[str, Any]) -> None:
     support["retry_interval"]["default"] = support_config.retry_interval_seconds()
     support["inbound"]["default"] = switch_value("support_inbound")
     support["pull_interval"]["default"] = support_config.pull_interval_seconds()
+    support["session_analysis_reports"]["default"] = switch_value("support_session_analysis_reports")
 
 
 def _apply_support_env_overrides(sections: dict[str, Any]) -> None:
@@ -5421,6 +5404,7 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     "support",
     "issue_triage",
     "issue_answer_first",
+    "agent_messages",
     "jira",
     "group_sources",
     "mcp_edge_identity",
@@ -5459,8 +5443,6 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     "agent_conversations",
     "autonomous_agent",
     "chat_channels",
-    "agent_exchanges",
-    "agent_handoffs",
     "standing_instructions",
     "search",
     "service_accounts",
@@ -5485,6 +5467,7 @@ _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
         "data_apps.alerts.* (owner alert cooldown and test cap), "
         "data_apps.max_apps_per_user (apps one person may own), "
         "data_apps.max_idle_timeout_s (the longest idle timeout an owner may choose), "
+        "data_apps.stop_paused_after_s (how long a paused app keeps its memory), "
         "data_apps.host_memory_reserve_bytes (shared container admission reserve) "
         "and data_apps.deploy_wait_seconds; the data_apps and data_apps.allow_same_origin "
         "switches stay locked and _validate_data_apps_section refuses everything else"
@@ -5503,8 +5486,11 @@ _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
         "artifacts.limits.form_response_max_bytes (form answer size cap), the three "
         "artifacts.limits.max_filtered_* caps on reader-filtered runs, "
         "artifacts.limits.viewer_results_per_query, artifacts.limits.max_viewer_cache_bytes_per_reader, "
-        "artifacts.limits.max_rows_per_query "
+        "artifacts.limits.viewer_result_retention_s, "
+        "artifacts.limits.max_rows_per_query, "
+        "artifacts.limits.max_parameters_per_query "
         "and artifacts.limits.max_result_bytes (live-data query caps) and "
+        "artifacts.limits.publish_row_check_s (the publish row check deadline) and "
         "artifacts.limits.max_working_copies_per_user and artifacts.limits.max_working_copy_bytes "
         "(web editor working-copy caps) and artifacts.limits.max_transfer_bytes and artifacts.limits.max_transfer_manifest_bytes (the size caps of an artifact ZIP export) and artifacts.limits.max_concurrent_imports (how many artifact ZIP imports run at once) and "
         "artifacts.limits.max_pages_per_new_document (the page cap of a new document) and "
@@ -5534,8 +5520,6 @@ _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
     ),
 }
 
-_SECTIONS_REFUSING_LOCKED_SWITCHES: tuple[str, ...] = ("agents",)
-
 #: The leaves of each partially editable section that this editor shows and
 #: exports. Everything else in the section stays on disk (a save deep-merges)
 #: but is never sent to the form or into an export: the form posts back every
@@ -5561,6 +5545,7 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("trash_retention_days",),
         ("max_apps_per_user",),
         ("max_idle_timeout_s",),
+        ("stop_paused_after_s",),
         ("alerts", "cooldown_minutes"),
         ("alerts", "tests_per_hour"),
         ("deploy_wait_seconds",),
@@ -5594,8 +5579,11 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("limits", "max_filtered_cache_bytes_per_artifact"),
         ("limits", "max_viewer_cache_bytes_per_reader"),
         ("limits", "viewer_results_per_query"),
+        ("limits", "viewer_result_retention_s"),
         ("limits", "max_rows_per_query"),
+        ("limits", "max_parameters_per_query"),
         ("limits", "max_result_bytes"),
+        ("limits", "publish_row_check_s"),
         ("limits", "max_working_copies_per_user"),
         ("limits", "max_working_copy_bytes"),
         ("limits", "max_transfer_bytes"),
@@ -5831,8 +5819,6 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "agent_conversations": "live",
     "autonomous_agent": "live",
     "chat_channels": "live",
-    "agent_exchanges": "live",
-    "agent_handoffs": "live",
     "computers": "live",
     "standing_instructions": "live",
     "search": "live",
@@ -5875,6 +5861,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "data_source": "restart",  # cross-process: THIS process reads it live (resolved per call; reset_cache() explicitly clears connectors.bigquery.access.get_bq_access's cache), but reset_cache() drops only the in-process overlay — under a role-split deployment (api/gateway/worker as separate processes, a documented mode) the scheduler and workers keep extracting against the pre-save coordinates until they are bounced, so a connection-settings save must not be reported as fully live; same reasoning as telegram above. NARROWED scope since D2.2/D2.3: this classification covers writes to THIS yaml overlay only — the Add-data wizard's Snowflake/Databricks panes (and every Keboola/BigQuery connection edit) now write the `source_connections` ROW instead (PUT/POST /api/admin/source-connections*), which every process reads live straight off the DB with no cache to bounce, so those saves carry no restart notice at all. A hand-edited `data_source.snowflake.*`/`data_source.databricks.*` yaml block is IGNORED (not merely stale) once a row of that type exists — connections_seed.py's own deprecation-warning pattern, not this restart flag — but still reachable (and still genuinely restart-classified) on an un-migrated instance with no row yet, or for a source this section still owns end-to-end (keboola's stack_url predates the registry too, though its own CRUD long since moved to source_connections as well).
     "issue_triage": "live",
     "issue_answer_first": "live",
+    "agent_messages": "live",
     "support": "live",  # `intake_url` and `cutover_at` are read per send by the API and the worker (app/support_config.py::_setting -> get_value, no cache), and the scheduler re-derives its `support-sync` retry row and cadence (`support.retry_interval`) every minute (services/scheduler/__main__.py::reconcile_tick, #2855), so a save applies within a minute with no restart. An AGNES_SUPPORT_* environment override still needs a restart, but it locks the field read-only in the editor.
     "product_events": "live",
     "ops_export": "live",
@@ -5894,13 +5881,9 @@ _KEY_EFFECT: dict[tuple[str, ...], str] = {
     ("chat", "copilot"): "live",
     ("chat", "slack_recheck_seconds"): "live",
     ("chat", "companion_copy_stale_after_seconds"): "live",
-    ("chat", "sidecar_max_parts"): "live",
-    ("chat", "sidecar_continuation_streak_cap"): "live",
-    ("chat", "sidecar_progress_ttl_hours"): "live",
     ("chat", "replay_stream_ttl_hours"): "live",
     ("chat", "tool_search_always_load"): "live",
     ("chat", "marketplace_delivery"): "live",
-    ("chat", "pdf_conversion"): "live",
     ("chat", "llm", "gateway", "base_url"): "live",
     ("chat", "llm", "gateway", "provider"): "live",
     ("auth", "sso", "group_sync_enabled"): "live",
@@ -6160,6 +6143,18 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "`agnes onboard` and `agnes update` turn session telemetry on with a personal token and "
                 "turn it back on when it was switched off; `GET /api/me` reports `telemetry.required`. "
                 "Group names, case-insensitive; empty or absent means nobody. Read on every call."
+            ),
+        },
+        "enterprise_organization_ids": {
+            "kind": "array",
+            "item_kind": "string",
+            "default": None,
+            "hint": (
+                "Claude organization ids that count as this company's Claude Enterprise organization. A Claude "
+                "Code session whose telemetry carries one of them is labelled enterprise_org, one carrying "
+                "another id other_account, one carrying none no_account (an API key, Bedrock or Vertex). Read "
+                "when a session is projected: sessions already projected keep their label until they are "
+                "projected again. Empty or absent means no session is labelled enterprise_org or other_account."
             ),
         },
         "purge_lock_timeout_seconds": {
@@ -6489,7 +6484,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": None,
             "hint": (
                 "Extra foundation MCP tool names (for example `artifact_create`) that stay loaded for "
-                "the chat sandbox agent when tool search is on, on top of the built-in everyday set. "
+                "the chat agent, on top of the built-in always-loaded set; every other tool is found with tool search. "
                 "Read on every tool listing."
             ),
         },
@@ -6542,36 +6537,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "— restart the app process after saving."
             ),
         },
-        "sidecar_max_parts": {
-            "kind": "int",
-            "default": _chat_config_default("sidecar_max_parts"),
-            "hint": (
-                "Chunked delivery of an oversized document's extracted text to a "
-                "running kai-agent sandbox: parts per document before the "
-                "remainder is reported undeliverable. Trades completeness "
-                "against the LLM-billed turns a pathological upload can drive."
-            ),
-        },
-        "sidecar_continuation_streak_cap": {
-            "kind": "int",
-            "default": _chat_config_default("sidecar_continuation_streak_cap"),
-            "hint": (
-                "Consecutive automatic chunked-delivery continuation turns that "
-                "made no delivery progress (a stuck extraction, a coordination "
-                "outage) before the chain gives up and waits for the next real "
-                "message. A turn that DOES advance a cursor resets this counter, "
-                "so it never limits a document's own part count — see "
-                "sidecar_max_parts."
-            ),
-        },
-        "sidecar_progress_ttl_hours": {
-            "kind": "int",
-            "default": _chat_config_default("sidecar_progress_ttl_hours"),
-            "hint": (
-                "How long an in-flight chunked-delivery cursor survives with no "
-                "further progress before it is treated as abandoned."
-            ),
-        },
         "replay_stream_ttl_hours": {
             "kind": "int",
             "default": _chat_config_default("replay_stream_ttl_hours"),
@@ -6604,36 +6569,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 },
             },
         },
-        "pdf_conversion": {
-            "kind": "object",
-            "hint": (
-                "Fallback for an upload the chat agent cannot read: Word, PowerPoint, OpenDocument and RTF "
-                "files are rendered to a PDF next to the original, whose text then reaches the agent. "
-                "The original is never changed. Read per call; a save applies without a restart."
-            ),
-            "fields": {
-                "max_input_bytes": {
-                    "kind": "int",
-                    "default": 48 * 1024 * 1024,
-                    "hint": "Largest upload, in bytes, that is converted. Larger files are refused.",
-                },
-                "timeout_s": {
-                    "kind": "int",
-                    "default": 120,
-                    "hint": "Seconds one conversion may run before it is stopped and reported as failed.",
-                },
-                "max_output_bytes": {
-                    "kind": "int",
-                    "default": 64 * 1024 * 1024,
-                    "hint": "Largest generated PDF, in bytes, that is kept.",
-                },
-                "max_pending_per_user": {
-                    "kind": "int",
-                    "default": 3,
-                    "hint": "Conversions one person may have waiting or running at once; further files wait for a later message.",
-                },
-            },
-        },
         "companion_copy_stale_after_seconds": {
             "kind": "int",
             "default": 1800,
@@ -6662,38 +6597,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "— and a value below 1 is refused here (turning chat off is "
                 "chat.enabled). On the docker provider the host-wide "
                 "chat.docker_max_total_sandboxes ceiling still applies on top."
-            ),
-        },
-        "kai_max_total_sandboxes": {
-            "kind": "int",
-            "default": _chat_config_default("kai_max_total_sandboxes"),
-            "hint": (
-                "Instance-wide ceiling on the sandboxes the local sandbox gateway "
-                "(chat.provider kai-agent on the docker sandbox backend) keeps on "
-                "this host, running and paused together; each can hold up to its "
-                "memory limit (1 GB by default) even while paused. Creating one "
-                "past the ceiling removes the least-recently-paused sandbox "
-                "first, and its files with it; a running sandbox is never "
-                "removed, so when all of them are running the new chat is "
-                "refused. Lowering it trims the surplus within seconds. 0 "
-                "disables the ceiling. Read by the apps-runner sidecar on every "
-                "pass, so a save applies without a restart. Has no effect on the "
-                "E2B backend or the docker provider "
-                "(chat.docker_max_total_sandboxes)."
-            ),
-        },
-        "kai_stop_paused_after_s": {
-            "kind": "int",
-            "default": _chat_config_default("kai_stop_paused_after_s"),
-            "hint": (
-                "Seconds a paused sandbox of the local sandbox gateway stays "
-                "paused before it is stopped. A paused sandbox keeps its memory; "
-                "a stopped one releases it and keeps its files, and the chat's "
-                "next turn starts it again (a container start, about a second, "
-                "instead of an unpause). Default 3600. 0 keeps sandboxes paused "
-                "until they are removed. Read by the apps-runner sidecar on every "
-                "pass, so a save applies without a restart. Has no effect on the "
-                "E2B backend or the docker provider."
             ),
         },
     },
@@ -6936,6 +6839,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "min 60, default 300. Read by the scheduler every minute."
             ),
         },
+        "session_analysis_reports": {
+            "kind": "select",
+            "options": ["auto", "send", "withhold"],
+            "default": _switch_default_path(("support", "session_analysis_reports"), "auto"),
+            "hint": (
+                "Whether the reports session analysis files without conversation links go to the support "
+                "tracker. auto: withheld while super admin mode is on, sent otherwise. send: like a person's "
+                "report. withhold: never. Read on every send."
+            ),
+        },
     },
     "issue_triage": {
         "model": {
@@ -7119,7 +7032,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "What an admin's own web chat does for creating, changing, starting and stopping hosted data apps. allow: runs the change at "
                 "once and shows it. ask: holds it for the person to approve on a card. deny: refuses it. "
-                "Applies only while features.chat_admin_writes is on. Read on every request."
+                "Read on every request."
             ),
         },
         "tables": {
@@ -7129,7 +7042,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "What an admin's own web chat does for editing table descriptions and metadata, and syncing tables. allow: runs the change at "
                 "once and shows it. ask: holds it for the person to approve on a card. deny: refuses it. "
-                "Applies only while features.chat_admin_writes is on. Read on every request."
+                "Read on every request."
             ),
         },
         "jobs_routine": {
@@ -7139,7 +7052,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "What an admin's own web chat does for starting and re-running routine background jobs. allow: runs the change at "
                 "once and shows it. ask: holds it for the person to approve on a card. deny: refuses it. "
-                "Applies only while features.chat_admin_writes is on. Read on every request."
+                "Read on every request."
             ),
         },
         "knowledge": {
@@ -7149,7 +7062,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "What an admin's own web chat does for corporate memory items, reviews and standing instructions. allow: runs the change at "
                 "once and shows it. ask: holds it for the person to approve on a card. deny: refuses it. "
-                "Applies only while features.chat_admin_writes is on. Read on every request."
+                "Read on every request."
             ),
         },
         "semantic": {
@@ -7159,7 +7072,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "What an admin's own web chat does for semantic models, certified queries and semantic checks. allow: runs the change at "
                 "once and shows it. ask: holds it for the person to approve on a card. deny: refuses it. "
-                "Applies only while features.chat_admin_writes is on. Read on every request."
+                "Read on every request."
             ),
         },
         "other_peoples_content": {
@@ -7169,7 +7082,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "What an admin's own web chat does for changing content that belongs to other people. allow: runs the change at "
                 "once and shows it. ask: holds it for the person to approve on a card. deny: refuses it. "
-                "Applies only while features.chat_admin_writes is on. Read on every request."
+                "Read on every request."
             ),
         },
         "ownership_transfers": {
@@ -7179,7 +7092,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "What an admin's own web chat does for handing the ownership of a resource to another person. allow: runs the change at "
                 "once and shows it. ask: holds it for the person to approve on a card. deny: refuses it. "
-                "Applies only while features.chat_admin_writes is on. Read on every request."
+                "Read on every request."
             ),
         },
         "authority_graph": {
@@ -7189,7 +7102,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "What an admin's own web chat does for groups, memberships, grants and access policies. allow: runs the change at "
                 "once and shows it. ask: holds it for the person to approve on a card. deny: refuses it. "
-                "Applies only while features.chat_admin_writes is on. Read on every request."
+                "Read on every request."
             ),
         },
         "accounts": {
@@ -7199,7 +7112,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "What an admin's own web chat does for creating, changing, deactivating and merging people and accounts. allow: runs the change at "
                 "once and shows it. ask: holds it for the person to approve on a card. deny: refuses it. "
-                "Applies only while features.chat_admin_writes is on. Read on every request."
+                "Read on every request."
             ),
         },
         "secrets_and_sign_in": {
@@ -7209,7 +7122,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "What an admin's own web chat does for vault secrets, tokens and sign-in configuration. allow: runs the change at "
                 "once and shows it. ask: holds it for the person to approve on a card. deny: refuses it. "
-                "Applies only while features.chat_admin_writes is on. Read on every request."
+                "Read on every request."
             ),
         },
         "instance_config": {
@@ -7219,7 +7132,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "What an admin's own web chat does for instance settings, connectors, sources and schedules. allow: runs the change at "
                 "once and shows it. ask: holds it for the person to approve on a card. deny: refuses it. "
-                "Applies only while features.chat_admin_writes is on. Read on every request."
+                "Read on every request."
             ),
         },
         "audit_trail": {
@@ -7229,7 +7142,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "What an admin's own web chat does for retention and handling of the audit trail. allow: runs the change at "
                 "once and shows it. ask: holds it for the person to approve on a card. deny: refuses it. "
-                "Applies only while features.chat_admin_writes is on. Read on every request."
+                "Read on every request."
             ),
         },
         "deletes_and_purges": {
@@ -7239,7 +7152,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "What an admin's own web chat does for deleting or purging data, and destructive maintenance. allow: runs the change at "
                 "once and shows it. ask: holds it for the person to approve on a card. deny: refuses it. "
-                "Applies only while features.chat_admin_writes is on. Read on every request."
+                "Read on every request."
             ),
         },
         "other_admin": {
@@ -7249,7 +7162,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "What an admin's own web chat does for every other admin write that has no category of its own. allow: runs the change at "
                 "once and shows it. ask: holds it for the person to approve on a card. deny: refuses it. "
-                "Applies only while features.chat_admin_writes is on. Read on every request."
+                "Read on every request."
             ),
         },
     },
@@ -7573,6 +7486,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "its setting. Read on every change, so a save applies without a restart."
             ),
         },
+        "stop_paused_after_s": {
+            "kind": "int",
+            "default": 14400,
+            "hint": (
+                "Seconds a paused app keeps its memory before its container is removed to free it (0-172800; "
+                "14400 is four hours, 0 keeps paused apps paused). Its next visit starts it again, as in "
+                "recreate mode. An owner may set a shorter time on an app, an admin any time. Read by every "
+                "idle sweep, so a save applies without a restart."
+            ),
+        },
     },
     "observability": {
         "otlp": {
@@ -7655,36 +7578,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "int",
             "default": 30,
             "hint": (
-                "Most days ahead an agent may pause its own task with task_wait, and longest a task may wait for a "
-                "reply from another person's agent or for work it handed off. Read on every call."
+                "Most days ahead an agent may pause its own task with task_wait, and longest a task may wait. Read on every call."
             ),
-        },
-    },
-    "agent_exchanges": {
-        "max_turns_per_thread": {
-            "kind": "int",
-            "default": 6,
-            "hint": "Questions one agent may ask in one thread of an Agent Channel. Read on every call.",
-        },
-        "max_per_day": {
-            "kind": "int",
-            "default": 30,
-            "hint": "Questions one agent may ask other people's agents in 24 hours. Read on every call.",
-        },
-        "max_consults_per_run": {
-            "kind": "int",
-            "default": 3,
-            "hint": "Other agents of its owner an answering agent may consult in one run. Read on every call.",
-        },
-        "wait_days": {
-            "kind": "int",
-            "default": 3,
-            "hint": "Days the asking agent keeps watching the thread and posting status notes before it gives up on a reply. Read on every call.",
-        },
-        "checkin_minutes": {
-            "kind": "int",
-            "default": 30,
-            "hint": "Minutes after a question until the asking agent first tells its owner how it stands in their conversation; each later note waits twice as long, at most 8 hours, until the reply lands or wait_days pass. Read on every call.",
         },
     },
     "search": {
@@ -7722,7 +7617,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "hint": (
                         "Address of an OpenAI-compatible embeddings endpoint, for example "
                         "http://models.internal:8000/v1/embeddings. Its host must be in the deployment's "
-                        "AGNES_LLM_BASE_URL_HOST_ALLOWLIST. Empty, with the model also empty, uses the model built into the image. Read on every call."
+                        "AGNES_LLM_BASE_URL_HOST_ALLOWLIST. Empty, with the model also empty, uses the model built into the image. Removing it, or pointing it elsewhere, keeps the stored vectors while the model, its vector length and its revision stay the same. Read on every call."
                     ),
                 },
                 "model": {
@@ -8120,28 +8015,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": "Address of the computers runner sidecar. Read on every call.",
         },
     },
-    "agent_handoffs": {
-        "max_open": {
-            "kind": "int",
-            "default": 3,
-            "hint": "Handoffs one agent may have open at once (work it handed to its owner's other agents that has not finished). Read on every call.",
-        },
-        "max_per_day": {
-            "kind": "int",
-            "default": 20,
-            "hint": "Handoffs one agent may start in 24 hours. Read on every call.",
-        },
-        "wait_hours": {
-            "kind": "int",
-            "default": 12,
-            "hint": "Hours a task that handed work off waits for the result before it continues without it. Read on every call.",
-        },
-        "max_chain": {
-            "kind": "int",
-            "default": 5,
-            "hint": "How many agents one chain of handed-off work may pass through, the first included (at least 2). Used when `agent_handoff_chains` is on. Read on every call.",
-        },
-    },
     "chat_channels": {
         "max_members": {
             "kind": "int",
@@ -8289,7 +8162,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": True,
             "hint": (
                 "On by default. The most recent rows (recent LLM calls, sessions, audit errors, signals, "
-                "proposals, memory items and checks) go along with the aggregates; off sends aggregates only."
+                "proposals, memory items and checks) go along with the aggregates; off leaves them out and "
+                "still sends the daily totals and instance snapshots."
             ),
         },
         "include_product_events": {
@@ -8725,6 +8599,33 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Clamped to 1-720; default 72. Read each time an approval is opened."
             ),
         },
+        "blocked_run_max_minutes": {
+            "kind": "int",
+            "default": 1440,
+            "hint": (
+                "Minutes a live workflow run may stay blocked (for example by a changed agent, a revoked "
+                "authority or a switched-off connection) before it fails, so the workflow's schedule runs "
+                "again. A paused workflow and runs waiting for a person are not counted. Clamped to "
+                "1-43200; default 1440 (24 hours). Read on every check of a blocked run."
+            ),
+        },
+        "person_wait_recheck_minutes": {
+            "kind": "int",
+            "default": 15,
+            "hint": (
+                "Minutes between safety checks of a workflow run that waits for a person's approval or task. "
+                "A decision or an answer wakes the run at once; this check only catches a missed wake or an "
+                "expiry. Clamped to 1-60; default 15. Read each time a run starts waiting."
+            ),
+        },
+        "run_slots": {
+            "kind": "int",
+            "default": 2,
+            "hint": (
+                "Workflow runs one worker process ticks at the same time, on the workflow lane of its own. "
+                "Clamped to 1-16; default 2. Read on every poll, so a change applies without a restart."
+            ),
+        },
         "email_reply_address_template": {
             "kind": "string",
             "default": "",
@@ -8939,6 +8840,17 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "jobs-prune job deletes them, while the jobs_retention switch is on. Queued and running "
                 "jobs and agent runs are never deleted. 0 = keep forever. Read fresh on every run, so a "
                 "save applies at the next run without a restart."
+            ),
+        },
+        "extraction_runs_days": {
+            "kind": "int",
+            "default": 90,
+            "hint": (
+                "How many days to keep the detail of every extraction run (SharePoint crawls and their shards) "
+                "before the hourly extraction-runs-prune job deletes it and keeps one summary row per day, "
+                "connection, status and phase (runs, files, tokens, estimated cost). The newest runs of each "
+                "connection are always kept. 0 = keep everything. Read fresh on every run, so a save applies at "
+                "the next run without a restart."
             ),
         },
         "web_journeys_days": {
@@ -9452,6 +9364,19 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "Recent per-reader results of each query that stay inspectable by id (1 to 50). Read per call."
                     ),
                 },
+                "viewer_result_retention_s": {
+                    "kind": "int",
+                    "default": 259200,
+                    "hint": (
+                        "Seconds a reader's own last good result of a certified query with MCP inputs or of a "
+                        "catalog query stays available to that reader while a newer one is fetched (0 to 2592000; "
+                        "never shorter than two refresh cadences). A catalog result over a table with a row policy "
+                        "for that reader, or in a passthrough artifact, keeps two cadences. At 0, a certified "
+                        "result with MCP inputs is dropped after a failed refresh, a catalog result is kept after a "
+                        "failed refresh for up to two cadences as before, and numbers from an earlier day are not "
+                        "shown but computed again. Read per refresh."
+                    ),
+                },
                 "max_working_copies_per_user": {
                     "kind": "int",
                     "default": 100,
@@ -9761,12 +9686,32 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "its own max_rows gets this many; a declared max_rows is clamped to it. Read per call."
                     ),
                 },
+                "max_parameters_per_query": {
+                    "kind": "int",
+                    "default": 20,
+                    "hint": (
+                        "Most reader parameters one live-data SQL query of an artifact may declare (1 to 100). "
+                        "Checked when an author publishes queries; already published artifacts keep working "
+                        "after it is lowered. Read per call."
+                    ),
+                },
                 "max_result_bytes": {
                     "kind": "int",
                     "default": 5242880,
                     "hint": (
                         "Largest stored live-data result, in bytes (65536 to 33554432). A larger result is "
                         "refused as result_too_large. Read per call."
+                    ),
+                },
+                "publish_row_check_s": {
+                    "kind": "int",
+                    "default": 20,
+                    "hint": (
+                        "Seconds a publish of a shared-data artifact may spend running its new or changed queries "
+                        "once to check their row cap (1 to 20), so a publish still answers within the CLI's 30 "
+                        "second and MCP's 60 second request timeouts. "
+                        "A query the check cannot finish in time is published with a row_check_unavailable "
+                        "warning. Read per call."
                     ),
                 },
                 "max_refreshes_per_day": {
@@ -9828,6 +9773,25 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     ),
                 },
             },
+        },
+    },
+    "agent_messages": {
+        "max_per_hour": {
+            "kind": "int",
+            "default": 20,
+            "hint": (
+                "Loop guard for message_agent: the most messages from other agents one conversation accepts per "
+                "rolling hour. Over it, the sending agent is told to stop and ask its person. Default 20."
+            ),
+        },
+        "max_depth": {
+            "kind": "int",
+            "default": 4,
+            "hint": (
+                "Loop guard for message_agent: how many conversations deep a chain of agents messaging agents may "
+                "open new conversations. A reply into a conversation that already exists is never cut by this. "
+                "Default 4."
+            ),
         },
     },
     "session_analysis": {
@@ -11441,6 +11405,29 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 },
             },
         },
+        "scan_ocr": {
+            "kind": "object",
+            "hint": "Reading PDFs that have no text layer with the vision model.",
+            "fields": {
+                "enabled": {
+                    "kind": "bool",
+                    "default": _flag_default_path(("extraction", "scan_ocr", "enabled"), True),
+                    "hint": (
+                        "On by default where a model credential exists. Turning this off sends no scanned page to "
+                        "the model provider. Read on every file; no restart required."
+                    ),
+                },
+                "daily_spend_cap_usd": {
+                    "kind": "float",
+                    "default": DEFAULT_SCAN_OCR_DAILY_SPEND_CAP_USD,
+                    "hint": (
+                        "Most scan OCR may spend in one UTC day, in US dollars. At the cap scanned documents wait "
+                        "until 00:00 UTC; 0 stops scan OCR. Needs the Postgres app-state backend: on DuckDB an unset amount "
+                        "leaves scan OCR uncapped and an amount set stops it. Read on every check."
+                    ),
+                },
+            },
+        },
         "schedule": {
             "kind": "string",
             "default": "",
@@ -12107,15 +12094,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "nothing from any provider; rows already stored stay stored. Needs a Postgres-backed instance."
             ),
         },
-        "library_upload_scan_ocr": {
-            "kind": "bool",
-            "default": _flag_default("features", "library_upload_scan_ocr", False),
-            "hint": (
-                "Read a PDF uploaded to a collection that has no text layer with scan OCR, with the same "
-                "settings, triage and cost gate as a SharePoint crawl. Needs extraction.scan_ocr.enabled. OFF "
-                "rejects such a PDF as a scan."
-            ),
-        },
         "everyone_plugins_automatic": {
             "kind": "bool",
             "default": _flag_default("features", "everyone_plugins_automatic", False),
@@ -12289,34 +12267,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "routes and refuses new turns; nothing is deleted."
             ),
         },
-        "agent_exchanges_enabled": {
-            "kind": "bool",
-            "default": _flag_default("features", "agent_exchanges_enabled", False),
-            "hint": (
-                "Questions between people's agents in Agent Channels: only a person who set Sharing Rules can be "
-                "asked, and every reply waits for that person's OK unless they chose otherwise. Needs Chat Channels "
-                "and autonomous agents. OFF answers 404 agent_exchanges_disabled and hides the tools. Read on every "
-                "request."
-            ),
-        },
-        "agent_handoffs_enabled": {
-            "kind": "bool",
-            "default": _flag_default("features", "agent_handoffs_enabled", False),
-            "hint": (
-                "An agent hands work to another agent of the same owner and gets the result back where it handed "
-                "it off. Needs autonomous agents. OFF answers 404 agent_handoffs_disabled and hides the tools. "
-                "Read on every request."
-            ),
-        },
-        "agent_handoff_chains": {
-            "kind": "bool",
-            "default": _flag_default("features", "agent_handoff_chains", False),
-            "hint": (
-                "Agents pass work along in chains: an agent hands work to any agent the person uses and that agent "
-                "may hand part of it on; the person allows each pair once and can stop a whole chain. Needs agent "
-                "handoffs. OFF answers 404 agent_handoff_chains_disabled. Read on every request."
-            ),
-        },
         "agent_topics_enabled": {
             "kind": "bool",
             "default": _flag_default("features", "agent_topics_enabled", False),
@@ -12345,6 +12295,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "agents' conversations included, shows as Waiting until the agent takes it at the next safe "
                 "point, and the agent answers the earlier and the new messages in one reply. OFF: every "
                 "message gets its own answer, one after another."
+            ),
+        },
+        "chat_reaction_turns": {
+            "kind": "bool",
+            "default": _flag_default("features", "chat_reaction_turns", True),
+            "hint": (
+                "A reaction starts a short agent turn: an emoji reaction in the web chat, while the agent is not "
+                "busy, lets it act at once (a 👍 on its offer is a yes); other reactions get no reply. Each turn "
+                "is billed like a message. OFF: the agent sees reactions only at the start of its next turn."
             ),
         },
         "autonomous_agent_enabled": {
@@ -12527,6 +12486,17 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "keeps serving whatever was already recorded."
             ),
         },
+        "request_read_memo": {
+            "kind": "bool",
+            "default": _flag_default("features", "request_read_memo", True),
+            "hint": (
+                "Per-request read memo for GET and HEAD requests. ON (default): rows a request "
+                "reads several times hit the database once, and a write in the same request makes "
+                "the next read go to the database again. OFF: every read goes to the database — "
+                "a kill switch in case a request ever shows a stale row. Read at the start of "
+                "every request."
+            ),
+        },
         "onboarding_enabled": {
             "kind": "bool",
             "default": _flag_default("features", "onboarding_enabled", True),
@@ -12567,16 +12537,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "stdio server only. Codex is unaffected by this switch. The CLI "
                 "learns the value from the X-Agnes-Accepts header on its next "
                 "agnes update."
-            ),
-        },
-        "chat_tool_search": {
-            "kind": "bool",
-            "default": _flag_default("features", "chat_tool_search", False),
-            "hint": (
-                "Chat sandbox agents load most MCP tool definitions on demand through tool search, "
-                "so each model call carries fewer input tokens; the data tools and everyday tools "
-                "stay loaded. OFF by default: every tool definition is sent on every call. New "
-                "sessions pick it up; running ones keep their mode."
             ),
         },
         "facts_exclude_paths": {
@@ -12753,14 +12713,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "unmarked. OFF: the coloured state badges."
             ),
         },
-        "mutation_success_toast": {
-            "kind": "bool",
-            "default": _flag_default("features", "mutation_success_toast", False),
-            "hint": (
-                "An action whose success the page declares (saving a session annotation, starting a "
-                "cache warmup) confirms with a short success message. OFF: no message, as before."
-            ),
-        },
         "keboola_precision_notice": {
             "kind": "bool",
             "default": _flag_default("features", "keboola_precision_notice", False),
@@ -12776,22 +12728,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "The streamable MCP endpoint trusts a signed identity assertion from an identity-aware edge proxy "
                 "(configured in the mcp_edge_identity section) and serves that caller the tools of its account, "
                 "narrowed by the tool allowlist. OFF by default. Takes effect on the next request."
-            ),
-        },
-        "inline_agent_output": {
-            "kind": "bool",
-            "default": _flag_default("features", "inline_agent_output", False),
-            "hint": (
-                "Agent work in the main chat: your own agent's side panel on the Agents page opens closed with no "
-                "Runs tab, and run details show in the chat. OFF by default. Takes effect on the next page load."
-            ),
-        },
-        "compact_agent_panel": {
-            "kind": "bool",
-            "default": _flag_default("features", "compact_agent_panel", False),
-            "hint": (
-                "Compact agent panel: a narrow, hideable column of small collapsible cards beside the agent's chat; "
-                "settings save as you leave the field, with Undo. OFF by default. Takes effect on the next page load."
             ),
         },
         "simple_agents_list": {
@@ -12880,7 +12816,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("features", "agent_surface_parity", False),
             "hint": (
-                "Manage agents from the CLI and Claude too: handoffs, approval level, settings changes and "
+                "Manage agents from the CLI and Claude too: approval level, settings changes and "
                 "connection access requests. OFF by default. Takes effect on the next request."
             ),
         },
@@ -12890,22 +12826,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Quick choices: chat question and approval cards take the keyboard while open (number keys choose, "
                 "Enter continues, Esc skips or denies). OFF by default. Takes effect on the next page load."
-            ),
-        },
-        "plain_approval_cards": {
-            "kind": "bool",
-            "default": _flag_default("features", "plain_approval_cards", False),
-            "hint": (
-                "Plain-language approval cards: every approval card says in one sentence what the agent wants to do, "
-                "for every tool. OFF by default. Takes effect on the next approval card."
-            ),
-        },
-        "settings_card_outcomes": {
-            "kind": "bool",
-            "default": _flag_default("features", "settings_card_outcomes", False),
-            "hint": (
-                "Agents learn whether their settings cards were applied, declined or expired, and can withdraw a "
-                "card they proposed by mistake. OFF by default. Takes effect on the next chat turn."
             ),
         },
         "semantic_drafter_access": {
@@ -13018,15 +12938,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Agent findings: the daily Topic Findings job also lists named agents whose conversations keep "
                 "failing across Topics, and whether each qualifies for an Instruction Proposal. Needs Topic "
                 "Findings on. OFF by default. Takes effect on the next daily run and page load."
-            ),
-        },
-        "review_status_column": {
-            "kind": "bool",
-            "default": _flag_default("features", "review_status_column", False),
-            "hint": (
-                "The Review list shows one Status per proposal, worked out for the person viewing, and lists "
-                "what they can decide now first. ON by default. Off: separate Check and Next step columns, newest "
-                "first. Takes effect on the next page load."
             ),
         },
         "mcp_skill_read": {
@@ -13467,13 +13378,13 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("features", "chat_data_overview", False),
             "hint": (
-                "Chat on the kai-agent provider starts each conversation with a "
+                "Chat starts each conversation with a "
                 "data overview in its workspace (.claude/rules/agnes_data.md: the "
                 "caller's tables ordered by their own query history, columns for "
                 "the ones they use, metric SQL) plus the semantic-model files, and "
                 "the agent is told to plan from them instead of calling catalog "
                 "and schema first. OFF by default. Takes effect for conversations "
-                "started after the change; no effect on the docker provider."
+                "started after the change."
             ),
         },
         "chat_durable_turns": {
@@ -13490,7 +13401,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("features", "chat_user_memory", True),
             "hint": (
-                "Web chat on the kai-agent provider remembers its user between "
+                "Web chat remembers its user between "
                 "conversations: the agent saves a note automatically, the user can "
                 "undo or edit it, and saved notes load into that user's own later "
                 "conversations, never a shared one or one started without memory. "
@@ -13569,17 +13480,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "What people teach a named agent in its conversations also waits as a note in that "
                 "agent's notebook for its owner. OFF by default. Requires corporate memory and agent profiles."
-            ),
-        },
-        "chat_pdf_conversion": {
-            "kind": "bool",
-            "default": _flag_default("features", "chat_pdf_conversion", True),
-            "hint": (
-                "Fallback for an upload the chat agent cannot read: Word, PowerPoint, "
-                "OpenDocument and RTF files are rendered to a PDF next to the original, "
-                "whose text then reaches the agent. ON by default. Turning it off leaves "
-                "unreadable uploads with the plain export-as-PDF advice. The limits live "
-                "under chat.pdf_conversion."
             ),
         },
     },
@@ -15594,6 +15494,10 @@ def _feature_flags_inventory() -> list[dict[str, Any]]:
             # reports "off/default" while the running instance has the flag
             # on via ``experience: redesign``.
             default_val = preset_flag_default(flag.name) if flag.name in PRESET_COUPLED_FLAGS else flag.default
+            if flag.name == "scan_ocr" and not _flag_source(flag):
+                from src.ingest.scan_ocr import scan_ocr_enabled
+
+                default_val = scan_ocr_enabled()
             effective = feature_enabled_with_legacy(*flag.config_keys, env_var=flag.env_var, default=default_val)
             source = _flag_source(flag)
             if not source:
@@ -15912,6 +15816,14 @@ async def get_server_config_history(
 
 
 _RETIRED_CONFIG_KEYS: dict[tuple[str, ...], str] = {
+    ("features", "settings_card_outcomes"): (
+        "it is ignored; agents always learn what happened to the settings cards they proposed and can withdraw "
+        "a card proposed by mistake. Send null to remove a leftover value."
+    ),
+    ("features", "plain_approval_cards"): (
+        "it is ignored; every approval card says in one plain sentence what the agent wants to do. "
+        "Send null to remove a leftover value."
+    ),
     ("features", "claude_enterprise_analytics"): (
         "it is ignored; Claude Enterprise usage sync is always available and needs no switch. "
         "Send null to remove a leftover value."
@@ -16356,11 +16268,7 @@ def update_server_config(
             status_code=400,
             detail=f"unknown section(s): {', '.join(unknown)}. Editable: {', '.join(_EDITABLE_SECTIONS)}",
         )
-    _refuse_locked_switch_sections(
-        request.sections,
-        sorted(set(request.sections) & set(_SECTIONS_REFUSING_LOCKED_SWITCHES)),
-        touched_only=True,
-    )
+    _refuse_locked_switch_sections(request.sections, sorted(request.sections), touched_only=True)
 
     # Danger-zone gate. The UI shows a confirmation dialog before posting
     # with confirm_danger=true; an API caller (CLI/script) has to pass it
@@ -16549,7 +16457,6 @@ def update_server_config(
         _validate_directory_sources(before, prospective)
         _validate_chat_gateway(before, prospective)
         _validate_chat_main(before, prospective)
-        _validate_chat_admin_writes(before, prospective)
         _validate_chat_llm_route(before, prospective)
         _validate_chat_claude(before, prospective)
         subprocessors_acknowledged = _gate_new_subprocessors(
@@ -17146,7 +17053,7 @@ class RegisterTableRequest(BaseModel):
         try:
             return parse_filters(v)
         except InvalidFilterError as e:
-            raise ValueError(str(e))
+            raise ValueError(str(e)) from e
 
     @model_validator(mode="after")
     def _check_strategy_invariants(self):
@@ -17289,7 +17196,7 @@ def _verify_keboola_source_table(request: "RegisterTableRequest") -> list[str]:
             raise HTTPException(
                 status_code=422,
                 detail=f"Keboola table '{table_id}' was not found in the project; check the bucket and table name.",
-            )
+            ) from exc
         return [f"Keboola table '{table_id}' could not be verified (HTTP {exc.status}); registered anyway."]
     except Exception as exc:
         logger.warning("keboola source-table check for %s failed: %s", table_id, type(exc).__name__)
@@ -18469,7 +18376,7 @@ class UpdateTableRequest(BaseModel):
         try:
             return parse_filters(v)
         except InvalidFilterError as e:
-            raise ValueError(str(e))
+            raise ValueError(str(e)) from e
 
     @model_validator(mode="after")
     def _check_mode_query_coherence(self):
@@ -18665,7 +18572,7 @@ async def discover_tables(
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Discovery failed: {e}")
+        raise HTTPException(status_code=500, detail=f"Discovery failed: {e}") from e
 
 
 def _discover_bigquery(dataset: str | None) -> dict[str, Any]:
@@ -18688,7 +18595,7 @@ def _discover_bigquery(dataset: str | None) -> dict[str, Any]:
         raise HTTPException(
             status_code=BqAccessError.HTTP_STATUS.get(e.kind, 500),
             detail={"error": e.message, "kind": e.kind, "details": e.details},
-        )
+        ) from e
 
     try:
         if dataset is None:
@@ -18731,12 +18638,12 @@ def _discover_bigquery(dataset: str | None) -> dict[str, Any]:
         # so wrap in HTTPException to keep the JSON-shape contract.
         try:
             err = translate_bq_error(e, bq.projects, bad_request_status="upstream_error")
-        except Exception:
-            raise HTTPException(status_code=502, detail=f"BQ discovery failed: {e}")
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=f"BQ discovery failed: {e}") from exc
         raise HTTPException(
             status_code=BqAccessError.HTTP_STATUS.get(err.kind, 502),
             detail={"error": err.message, "kind": err.kind, "details": err.details},
-        )
+        ) from e
 
 
 # Bound automatic dashboard reads across tabs without changing the contract
@@ -19679,7 +19586,7 @@ def register_table(
         try:
             parse_bq_fqn(request.bq_fqn)
         except ValueError as e:
-            raise HTTPException(status_code=422, detail=str(e))
+            raise HTTPException(status_code=422, detail=str(e)) from e
 
     # §3.2 (table access policies design doc) — the physical-source twin.
     # Must run against the fully-normalized request (after the BQ coercion
@@ -19751,7 +19658,7 @@ def register_table(
             raise HTTPException(
                 status_code=500,
                 detail={"reason": "access_policy_revision_purge_failed", "table": table_id},
-            )
+            ) from e
 
         repo.register(
             id=table_id,
@@ -21529,7 +21436,7 @@ def apply_table_update(
                     try:
                         parse_bq_fqn(merged["bq_fqn"])
                     except ValueError as e:
-                        raise HTTPException(status_code=422, detail=str(e))
+                        raise HTTPException(status_code=422, detail=str(e)) from e
             else:
                 # Non-BQ row carrying bq_fqn is nonsensical — reject the same
                 # way register-table does.
@@ -22232,14 +22139,14 @@ def _policy_preview_native(row: dict, user: dict, bq: BqAccess, policy_sql: str,
             referenced=referenced,
             sample_limit=_POLICY_PREVIEW_SAMPLE_LIMIT,
         )
-    except PolicyError:
+    except PolicyError as err:
         raise HTTPException(
             status_code=422,
             detail=(
                 "policy_preview_transpile_failed: this policy body does not transpile to "
                 "bigquery SQL, which is what a live read of this remote table actually runs"
             ),
-        )
+        ) from err
     except NativePreviewRefused as exc:
         raise HTTPException(status_code=422, detail=f"{exc.reason}: {exc.detail}") from exc
 
@@ -22796,7 +22703,7 @@ def preview_table_policy(
 
         try:
             transpiled_sql = transpile_policy_sql(policy_sql, table_id=table_id, dialect=preview_dialect)
-        except PolicyError:
+        except PolicyError as err:
             # Fail-soft (§16: no engine detail leaked): a CANDIDATE body on
             # a currently-remote table is already caught earlier by
             # `validate_policy_sql`'s `for_remote` transpile check above, so
@@ -22812,7 +22719,7 @@ def preview_table_policy(
                     f"policy_preview_transpile_failed: this policy body does not transpile to "
                     f"{preview_dialect} SQL, which is what a live read of this remote table actually runs"
                 ),
-            )
+            ) from err
         transpiled = {"dialect": preview_dialect, "relation_sql": transpiled_sql}
 
     # Persona resolution -- exactly one of as_user / as_groups was required
@@ -23488,14 +23395,14 @@ def preview_table_policy_matrix(
 
         try:
             transpiled_sql = transpile_policy_sql(policy_sql, table_id=table_id, dialect=preview_dialect)
-        except PolicyError:
+        except PolicyError as err:
             raise HTTPException(
                 status_code=422,
                 detail=(
                     f"policy_preview_transpile_failed: this policy body does not transpile to "
                     f"{preview_dialect} SQL, which is what a live read of this remote table actually runs"
                 ),
-            )
+            ) from err
         transpiled = {"dialect": preview_dialect, "relation_sql": transpiled_sql}
 
     mapping_warning = _policy_preview_mapping_warning(policy_sql, table_id=table_id, table_name=row.get("name"))
@@ -24439,7 +24346,7 @@ def unregister_table(
             raise HTTPException(
                 status_code=500,
                 detail={"reason": "access_policy_revision_purge_failed", "table": table_id},
-            )
+            ) from e
 
         cascade = repo.unregister(table_id)
 
@@ -24646,7 +24553,7 @@ def configure_instance(
             client.test_connection()
         except Exception as e:
             logger.error("Keboola connection validation failed: %s", e)
-            raise HTTPException(status_code=400, detail="Keboola connection failed. Check your token and URL.")
+            raise HTTPException(status_code=400, detail="Keboola connection failed. Check your token and URL.") from e
 
     elif request.data_source == "bigquery":
         if not request.bigquery_project:
@@ -25268,7 +25175,7 @@ def discover_and_register(
         )
         return result
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Discovery and registration failed: {e}")
+        raise HTTPException(status_code=500, detail=f"Discovery and registration failed: {e}") from e
 
 
 # ---------------------------------------------------------------------------
@@ -25523,28 +25430,9 @@ def run_knowledge_packaging(
     enqueue. Returns 409 with the in-flight ``job_id`` when a run is
     already ``'queued'``/``'running'`` (the scheduler's own cadence can
     legitimately outpace a slow pass — this is expected, not an error to
-    page on). Returns 501 (typed ``requires_worker_role``) when this
-    process has no worker role: enqueueing here would leave the job
-    ``'queued'`` forever with nothing to claim it — see
-    ``docs/observability.md`` -> "Knowledge packaging" for the operator
-    fix (give a process ``AGNES_ROLE`` including ``worker`` — the default
-    ``all`` role already does).
+    page on).
     """
-    from app.roles import Role, role_enabled
     from src.repositories import jobs_repo
-
-    if not role_enabled(Role.WORKER):
-        raise HTTPException(
-            status_code=501,
-            detail={
-                "error": "requires_worker_role",
-                "message": (
-                    "knowledge packaging needs the worker role — this process has no "
-                    "worker loop to claim the job. Run it on (or add) a process whose "
-                    "AGNES_ROLE includes 'worker' (the default 'all' role already does)."
-                ),
-            },
-        )
 
     job = jobs_repo().enqueue("knowledge-packaging", {}, idempotency_key="knowledge-packaging")
     already_in_progress = job["deduped"]
@@ -25938,7 +25826,7 @@ async def admin_list_store_submissions(
         # can show the operator a meaningful message instead of 500.
         msg = str(e)
         if msg.startswith("invalid_sort_key"):
-            raise HTTPException(status_code=400, detail="invalid_sort_key")
+            raise HTTPException(status_code=400, detail="invalid_sort_key") from e
         raise
     return {
         "items": items,
@@ -25973,6 +25861,7 @@ class ModerationVerificationRequestsResponse(BaseModel):
 @router.get("/store/verification-requests", response_model=ModerationVerificationRequestsResponse)
 async def admin_list_verification_requests(
     limit: int = 200,
+    q: str | None = Query(None, max_length=200),
     user: dict = Depends(require_admin),
 ):
     """Store entities with ``verification_state='requested'`` — the
@@ -25985,7 +25874,8 @@ async def admin_list_verification_requests(
 
     ``enabled=false`` (``store.verification_enabled`` off) returns an empty
     queue rather than 404/501 — verification is a data-shape switch, not a
-    backend requirement.
+    backend requirement. ``q`` keeps the entities whose title, name,
+    description or owner holds every word, ignoring case and accents.
     """
     from app.instance_config import get_store_verification_enabled
 
@@ -25994,7 +25884,7 @@ async def admin_list_verification_requests(
     if not enabled:
         return ModerationVerificationRequestsResponse(enabled=False, items=[], total=0, limit=limit)
 
-    items, total = store_entities_repo().list(verification_state=["requested"], limit=limit)
+    items, total = store_entities_repo().list(verification_state=["requested"], limit=limit, q=q)
     return ModerationVerificationRequestsResponse(
         enabled=True,
         items=[ModerationVerificationRequestItem(**e) for e in items],
@@ -26373,14 +26263,14 @@ async def admin_override_store_submission(
 def _claim_review_slot(submission_id: str) -> str:
     try:
         token = review_marker.mark_scheduled(submission_id)
-    except CoordinationUnavailable:
+    except CoordinationUnavailable as exc:
         raise HTTPException(
             status_code=503,
             detail={
                 "code": "review_state_unavailable",
                 "hint": "Cannot tell whether a review is already running for this submission. Try again shortly.",
             },
-        )
+        ) from exc
     if token is None:
         raise HTTPException(
             status_code=409,

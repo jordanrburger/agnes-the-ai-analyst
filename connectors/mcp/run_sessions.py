@@ -6,6 +6,8 @@ from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass, field
 from typing import Any
 
+from src import mcp_call_timings
+
 CLOSE_TIMEOUT_S = 5.0
 FAILURE_GRACE_S = 1.0
 
@@ -62,6 +64,7 @@ class RunSessions:
         self._drop_other_credentials(slot, credential)
         key = (slot, credential)
         entry = self._take_idle(key)
+        mcp_call_timings.flag("session_new", int(entry is None))
         if entry is None:
             entry = await self._open(slot, credential, opener, probe)
         entry.relay.current = probe

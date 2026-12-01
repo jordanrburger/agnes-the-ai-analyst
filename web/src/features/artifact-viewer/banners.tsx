@@ -11,6 +11,8 @@ export interface BannerInput {
   head: number | null
   showingNote?: string | null
   onBackToCurrent: () => void
+  versionShut?: boolean
+  onDismissVersion?: () => void
   published?: { version: number; by?: string | null; onShow: () => void } | null
   changes: Changes | null
   highlight: boolean
@@ -170,6 +172,7 @@ function versionItem(input: BannerInput): NoteItem | null {
   }
   const viewingOld = input.showing !== null && input.head !== null && input.showing !== input.head
   if (viewingOld) {
+    if (input.versionShut) return null
     return {
       id: 'older',
       tone: 'neutral',
@@ -180,6 +183,7 @@ function versionItem(input: BannerInput): NoteItem | null {
         label: `Compare with v${input.head}`,
         onClick: () => input.showing !== null && input.onCompareOlder(input.showing),
       },
+      onDismiss: input.onDismissVersion,
     }
   }
   const changes = input.changes

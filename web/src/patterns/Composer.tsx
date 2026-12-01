@@ -1,4 +1,4 @@
-import { DropdownMenu } from '@keboola/design'
+import { DropdownMenu } from './DropdownMenu'
 import { ArrowUp, FileSpreadsheet, FileText, Plus, Square, X } from '@keboola/design/icons'
 import {
   forwardRef,

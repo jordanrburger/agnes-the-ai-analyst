@@ -1,10 +1,15 @@
-import type { ReactNode } from 'react'
+import { Button } from '@keboola/design'
+import { useState, type ReactNode } from 'react'
 import {
   AppLink,
   CollapsibleList,
+  FactList,
   Note,
   ScoreBadge,
   ScoreBar,
+  ScoreRing,
+  SidePanel,
+  SidePanelSection,
   Timestamp,
   type PageHeaderFact,
   type ScoreTone,
@@ -105,13 +110,17 @@ function itemText(item: QualityItem): string {
   return item.tag ? `${value} · ${item.tag}` : value
 }
 
-function Components({ report }: { report: QualityReport }) {
+function Breakdown({ report }: { report: QualityReport }) {
   const parts = report.components ?? []
   if (parts.length === 0) return null
   return (
-    <div className="tw:flex tw:flex-col tw:gap-3">
-      {parts.map((c, i) => (
-        <div key={i} className="tw:flex tw:flex-col tw:gap-2">
+    <CollapsibleList
+      label={`${report.source.name} breakdown`}
+      initialCount={parts.length}
+      wrap
+      items={parts.map((c, i) => ({
+        id: `part-${i}`,
+        summary: (
           <ScoreBar
             label={componentLabel(c)}
             score={partScore(c.value, c.max)}
@@ -119,19 +128,21 @@ function Components({ report }: { report: QualityReport }) {
             note={c.note}
             tone={report.grade.tone as ScoreTone}
           />
-          {(c.items ?? []).length > 0 ? (
-            <dl className="tw:m-0 tw:grid tw:grid-cols-[1fr_auto] tw:gap-x-4 tw:gap-y-1 tw:text-sm">
-              {(c.items ?? []).map((item, j) => (
-                <div key={j} className="tw:contents">
-                  <dt className="tw:text-muted-foreground">{item.label}</dt>
-                  <dd className="tw:m-0 tw:text-right tw:tabular-nums">{itemText(item)}</dd>
-                </div>
-              ))}
-            </dl>
-          ) : null}
-        </div>
-      ))}
-    </div>
+        ),
+        detail:
+          (c.items ?? []).length > 0 ? (
+            <FactList
+              layout="columns"
+              label={`${c.label} items`}
+              facts={(c.items ?? []).map((item, j) => ({
+                key: `item-${j}`,
+                label: item.label,
+                value: itemText(item),
+              }))}
+            />
+          ) : undefined,
+      }))}
+    />
   )
 }
 
@@ -142,23 +153,7 @@ function Report({ report }: { report: QualityReport }) {
   const facts = report.facts ?? []
   return (
     <div className="tw:flex tw:flex-col tw:gap-4">
-      <div className="tw:flex tw:flex-col tw:gap-1">
-        <div className="tw:flex tw:items-baseline tw:gap-2">
-          {report.score ? (
-            <span className="tw:text-2xl tw:font-semibold tw:tabular-nums">
-              {formatNumber(report.score.value, { digits: 1 })}
-              <span className="tw:text-sm tw:font-normal tw:text-muted-foreground">
-                {' '}
-                / {formatNumber(report.score.max)}
-              </span>
-            </span>
-          ) : null}
-          <span className="tw:font-medium">{report.grade.label}</span>
-          <span className="tw:text-sm tw:text-muted-foreground">{report.source.name}</span>
-        </div>
-        {report.summary ? <p className="tw:m-0">{report.summary}</p> : null}
-      </div>
-      <Components report={report} />
+      {report.summary ? <p className="tw:m-0">{report.summary}</p> : null}
       {notice ? (
         <Note tone={noticeTone(notice.severity)} heading={notice.label}>
           {notice.text ?? ''}
@@ -171,8 +166,7 @@ function Report({ report }: { report: QualityReport }) {
         </Note>
       ) : null}
       {recommendations.length > 0 ? (
-        <section className="tw:flex tw:flex-col tw:gap-1">
-          <h3 className="tw:m-0 tw:text-sm tw:font-semibold">Recommendations</h3>
+        <SidePanelSection title="Recommendations">
           <CollapsibleList
             label={`${report.source.name} recommendations`}
             initialCount={3}
@@ -188,11 +182,10 @@ function Report({ report }: { report: QualityReport }) {
               ),
             }))}
           />
-        </section>
+        </SidePanelSection>
       ) : null}
       {findings.length > 0 ? (
-        <section className="tw:flex tw:flex-col tw:gap-1">
-          <h3 className="tw:m-0 tw:text-sm tw:font-semibold">Findings</h3>
+        <SidePanelSection title="Findings">
           <CollapsibleList
             label={`${report.source.name} findings`}
             initialCount={3}
@@ -202,29 +195,60 @@ function Report({ report }: { report: QualityReport }) {
               summary: <ExternalLink href={f.link}>{f.text}</ExternalLink>,
             }))}
           />
-        </section>
+        </SidePanelSection>
+      ) : null}
+      {(report.components ?? []).length > 0 ? (
+        <SidePanelSection title="Breakdown">
+          <Breakdown report={report} />
+        </SidePanelSection>
       ) : null}
       {facts.length > 0 ? (
-        <dl className="tw:m-0 tw:grid tw:grid-cols-[1fr_auto] tw:gap-x-4 tw:gap-y-1 tw:text-sm">
-          {facts.map((f, i) => (
-            <div key={i} className="tw:contents">
-              <dt className="tw:text-muted-foreground">{f.label}</dt>
-              <dd className="tw:m-0 tw:text-right">{f.value}</dd>
-            </div>
-          ))}
-        </dl>
+        <FactList
+          layout="columns"
+          label={`${report.source.name} facts`}
+          facts={facts.map((f, i) => ({ key: `fact-${i}`, label: f.label, value: f.value }))}
+        />
       ) : null}
       <p className="tw:m-0 tw:text-xs tw:text-muted-foreground">
         <Timestamp value={report.measured_at} />
         {report.version ? ` · ${report.version}` : ''}
-        {report.source.url ? (
-          <>
-            {' · '}
-            <ExternalLink href={report.source.url}>{report.source.name}</ExternalLink>
-          </>
-        ) : null}
       </p>
     </div>
+  )
+}
+
+function QualityBadge({ report }: { report: QualityReport }) {
+  const [open, setOpen] = useState(false)
+  const grade = { label: report.grade.label, tone: report.grade.tone as ScoreTone }
+  return (
+    <>
+      <ScoreBadge
+        name={report.source.name}
+        score={report.score}
+        grade={grade}
+        provisional={report.provisional}
+        summary={<Summary report={report} />}
+        onOpen={() => setOpen(true)}
+      />
+      <SidePanel
+        open={open}
+        onOpenChange={setOpen}
+        title={report.source.name}
+        subtitle={qualityLine(report.score, report.grade, report.provisional)}
+        lead={<ScoreRing score={report.score} tone={grade.tone} provisional={report.provisional} />}
+        footer={
+          report.source.url ? (
+            <Button asChild variant="secondary">
+              <AppLink href={report.source.url} external>
+                {report.source.name}
+              </AppLink>
+            </Button>
+          ) : undefined
+        }
+      >
+        <Report report={report} />
+      </SidePanel>
+    </>
   )
 }
 
@@ -233,20 +257,7 @@ export function qualityFact(pkg: DataPackageDetail): PageHeaderFact | null {
   if (!report) {
     return pkg.quality_reports_shown ? { label: 'Quality', value: 'Not scored yet' } : null
   }
-  return {
-    label: report.source.name,
-    value: (
-      <ScoreBadge
-        name={report.source.name}
-        score={report.score}
-        grade={{ label: report.grade.label, tone: report.grade.tone as ScoreTone }}
-        provisional={report.provisional}
-        summary={<Summary report={report} />}
-      >
-        <Report report={report} />
-      </ScoreBadge>
-    ),
-  }
+  return { label: report.source.name, value: <QualityBadge report={report} /> }
 }
 
 function tableEntry(pkg: DataPackageDetail, tableId: string) {

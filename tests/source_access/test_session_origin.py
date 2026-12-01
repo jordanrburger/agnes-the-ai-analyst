@@ -239,52 +239,10 @@ def test_run_one_shot_forwards_the_origin():
     assert created[0]["origin"] == "agent_pat"
 
 
-@pytest.mark.parametrize("parent_origin", ["agent_pat", "session"])
-def test_a_delegated_child_inherits_the_parent_origin(delegation_manager, e2e_env, sessions, parent_origin):
-    from tests.test_agent_delegation import (
-        _drive_one_child_to_answer,
-        _register_a_live_session,
-        _seed_agent,
-        _seed_user,
-    )
-
-    mgr = delegation_manager
-    _seed_user("caller@test.com", "caller1")
-    _seed_agent(agent_id=str(uuid.uuid4()), owner_id="caller1", slug="b-agent")
-    a_live = _register_a_live_session(mgr, "chat_a", "caller@test.com")
-    sessions["chat_a"] = _session(parent_origin)
-
-    created: list[dict] = []
-    original = mgr.create_session
-
-    async def _recording(**kwargs):
-        created.append(kwargs)
-        return await original(**kwargs)
-
-    mgr.create_session = _recording
-
-    async def _run():
-        task = asyncio.create_task(
-            mgr.handle_delegation(
-                a_live.chat_id,
-                target_slug="b-agent",
-                message="hello",
-                caller_user_id="caller1",
-                caller_email="caller@test.com",
-            )
-        )
-        await _drive_one_child_to_answer(mgr, a_live.chat_id, "hi")
-        return await task
-
-    result = asyncio.run(_run())
-    assert result["status"] == "ok", result
-    assert created[0]["origin"] == parent_origin
-
-
-def test_slack_sessions_default_to_the_slack_origin(delegation_manager, e2e_env):
+def test_slack_sessions_default_to_the_slack_origin(chat_manager, e2e_env):
     from app.chat.types import Surface
 
-    mgr = delegation_manager
+    mgr = chat_manager
     created: list[dict] = []
     original = mgr._repo.create_session
 
@@ -648,7 +606,7 @@ def env(tmp_path, monkeypatch, shared_app):
 
 
 @pytest.fixture
-def delegation_manager(e2e_env, tmp_path):
+def chat_manager(e2e_env, tmp_path):
     from unittest.mock import AsyncMock, MagicMock
 
     from app.chat.config import ChatConfig
@@ -656,14 +614,25 @@ def delegation_manager(e2e_env, tmp_path):
     from app.chat.persistence import ChatRepository
     from src.db import get_system_db
     from tests.chat_fakes import FakeHandle
-    from tests.test_agent_delegation import _make_workdir_mgr
+    from app.chat.workdir import WorkdirManager
 
     repo = ChatRepository(get_system_db())
+    bundled = tmp_path / "bundled"
+    bundled.mkdir()
+    (bundled / "CLAUDE.md").write_text("d")
     provider = MagicMock()
     provider.spawn = AsyncMock(side_effect=lambda **kwargs: FakeHandle())
     return ChatManager(
         provider=provider,
-        workdir_mgr=_make_workdir_mgr(tmp_path, repo),
+        workdir_mgr=WorkdirManager(
+            data_dir=tmp_path / "data",
+            repo=repo,
+            bundled_template_dir=bundled,
+            server_url="https://example",
+            agnes_version="0.55.0",
+            get_marketplace_sha=lambda: "sha-1",
+            get_template_status=lambda: None,
+        ),
         repo=repo,
         config=ChatConfig(enabled=True, concurrency_per_user=5, provider="docker"),
     )

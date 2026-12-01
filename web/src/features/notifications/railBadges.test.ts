@@ -41,12 +41,12 @@ describe('rail badges', () => {
       updates_unread: true,
       label: 'Inbox — 5 need you, 1 unread update',
     })
-    act(() => syncRailBadge({ ...counts(3, 1, 0), agents_need_you: 2, admin_signals: 1 }))
-    expect(result.current).toEqual({
-      needs_you: 6,
+    act(() => syncRailBadge({ ...counts(3, 1, 0), agents_need_you: 2, admin_signals: 7 }))
+    expect(result.current, 'admin checks never reach the badge').toEqual({
+      needs_you: 5,
       needs_you_new: true,
       updates_unread: false,
-      label: 'Inbox — 6 need you, 1 new',
+      label: 'Inbox — 5 need you, 1 new',
     })
   })
 })

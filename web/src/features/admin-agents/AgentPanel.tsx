@@ -9,6 +9,7 @@ import {
   ResourceGroup,
   SidePanel,
   StatusMark,
+  LoadFailed,
   StateView,
   Timestamp,
   type ResourceKind,
@@ -20,10 +21,9 @@ import { SHARING_FIELD, SHARING_PENDING } from '../../patterns/sharing'
 import type { KindGlyphName } from '../../patterns/KindGlyph'
 import { actsAsWords, reachLine, reachWords, type ReachAccess } from '../agents-list/reachWords'
 import { adminAgentStatus, agentName } from './columns'
-import { PendingBlock, firstName, ownerLabel } from './PendingBlock'
+import { PendingBlock, ownerLabel, ownerShortName } from './PendingBlock'
 import type { AdminAgentRow, AdminAgentShare, AgentShareEvent, AgentShareHistory } from './types'
 import { pluralize } from '../../patterns/pluralize'
-import { humanError } from '../../api/errorMessages'
 
 export function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -43,7 +43,7 @@ const OPEN_AREAS = [
 
 export function reachSummary(row: AdminAgentRow): ReactNode {
   const { reach } = row
-  const owner = firstName(row.owner_name)
+  const owner = ownerShortName(row)
   if (reach.kind === 'all') return `Everything ${owner} can reach`
   const open = OPEN_AREAS.filter(([field]) => reach[field] === 'all').map(([, label]) => label)
   const parts: string[] = []
@@ -118,7 +118,7 @@ const REACH_GROUPS: {
 
 export function ReachGroups({ row }: { row: AdminAgentRow }) {
   const { reach } = row
-  const owner = firstName(row.owner_name)
+  const owner = ownerShortName(row)
   if (reach.kind === 'all') return <p className="tw:m-0">Everything {owner} can reach</p>
   const items = reach.items ?? []
   const groups = REACH_GROUPS.map((g) => {
@@ -272,13 +272,7 @@ export function History({
   exclude?: (event: AgentShareEvent) => boolean
 }) {
   if (query.isPending) return <StateView state="loading" message="Loading history…" />
-  if (query.isError)
-    return (
-      <StateView
-        state="failed"
-        message={`Could not load the history: ${humanError(query.error)}`}
-      />
-    )
+  if (query.isError) return <LoadFailed what="the history" query={query} />
   // Oldest first, so it reads as a story; an ask sorts before its decision when they tie.
   const rank = (e: AgentShareEvent) => (e.kind === 'requested' ? 0 : 1)
   const events = query.data.events
@@ -333,7 +327,7 @@ function LastFailure({ row, viewerId }: { row: AdminAgentRow; viewerId?: string 
             Open the run
           </AppLink>
         ) : (
-          `Only ${firstName(row.owner_name)} can open its runs.`
+          `Only ${ownerShortName(row)} can open its runs.`
         )}
       </small>
     </Section>
@@ -366,7 +360,12 @@ export function AgentPanel({ row, brand, history, viewerId, onClose }: AgentPane
       title={row ? agentName(row, brand) : ''}
       subtitle={
         row
-          ? [`Owned by ${owner}`, adminAgentStatus(row)?.label].filter(Boolean).join(' · ')
+          ? [
+              row.owner_state === 'unknown' ? owner : `Owned by ${owner}`,
+              adminAgentStatus(row)?.label,
+            ]
+              .filter(Boolean)
+              .join(' · ')
           : undefined
       }
       footer={
@@ -404,7 +403,7 @@ export function AgentPanel({ row, brand, history, viewerId, onClose }: AgentPane
             {!row.shares_known ? (
               <small>Could not be read.</small>
             ) : row.shares.length === 0 ? (
-              <small>Only {firstName(row.owner_name)} for now.</small>
+              <small>Only {ownerShortName(row)} for now.</small>
             ) : (
               <ul className="tw:m-0 tw:flex tw:list-none tw:flex-col tw:gap-2 tw:p-0">
                 {row.shares.map((s) => (
@@ -414,7 +413,10 @@ export function AgentPanel({ row, brand, history, viewerId, onClose }: AgentPane
             )}
           </Section>
           <Section title="History">
-            <History query={history} ownerName={firstName(row.owner_name)} />
+            <History
+              query={history}
+              ownerName={row.owner_state === 'missing' ? owner : ownerShortName(row)}
+            />
           </Section>
         </div>
       )}

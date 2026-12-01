@@ -11,20 +11,20 @@ _TITLE_MAX = 120
 _WRITE_TOOLS = {"artifact_create": "id", "artifact_update": "artifact_id"}
 
 
-def chat_artifact_ids(messages: list[Any], *, engine: bool) -> list[str]:
+def chat_artifact_ids(messages: list[Any]) -> list[str]:
     ids: list[str] = []
     for message in messages:
         for part in getattr(message, "parts", None) or []:
-            artifact_id = _written_artifact_id(part, engine=engine)
+            artifact_id = _written_artifact_id(part)
             if artifact_id and artifact_id not in ids:
                 ids.append(artifact_id)
     return ids
 
 
-def _written_artifact_id(part: Any, *, engine: bool) -> str | None:
+def _written_artifact_id(part: Any) -> str | None:
     if not isinstance(part, dict) or part.get("type") != "tool" or part.get("is_error") is True:
         return None
-    key = _WRITE_TOOLS.get(bare_tool_name(part.get("tool"), engine=engine) or "")
+    key = _WRITE_TOOLS.get(bare_tool_name(part.get("tool")) or "")
     if key is None:
         return None
     result = tool_result_object(part.get("result"))

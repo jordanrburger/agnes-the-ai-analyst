@@ -591,6 +591,14 @@ def test_a_finished_job_reports_its_exit_and_output_and_rm_removes_it_with_its_c
     assert absent["container"] == "absent"
 
 
+def test_a_job_container_created_but_not_yet_started_reports_running(client):
+    c, fake, _ = client
+    name = f"agnes-dataapp-sales_job-{JOB_RUN}"
+    fake.by_name[name] = FakeContainer(name, status="created", attrs={"State": {"Status": "created", "ExitCode": 0}})
+    status = c.get(f"/apps/sales/jobs/{JOB_RUN}/status", headers=RUNNER_TOKEN).json()
+    assert (status["container"], status["exit_code"]) == ("running", None)
+
+
 def test_docker_client_gets_a_pull_sized_timeout(monkeypatch):
     """docker-py defaults every daemon call to a 60 s HTTP timeout.
 

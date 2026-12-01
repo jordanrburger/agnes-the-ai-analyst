@@ -129,10 +129,12 @@ Coordination + readiness metrics (task 3):
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
 import socket
-from collections.abc import Mapping
+import time
+from collections.abc import Iterator, Mapping
 from datetime import datetime, timezone
 from typing import Any
 
@@ -452,7 +454,7 @@ def record_ducklake_snapshot_age(age_seconds: float) -> None:
 
 _CHAT_START_BUCKETS = (0.5, 1, 2, 3, 4, 5, 6, 8, 10, 13, 16, 20, 25, 30, 45, 60, 120, float("inf"))
 
-_CHAT_ENGINES = frozenset({"kai", "runner"})
+_CHAT_ENGINES = frozenset({"runner"})
 
 _CHAT_TURNS = frozenset({"first", "subsequent"})
 
@@ -467,7 +469,7 @@ chat_first_token_seconds = Histogram(
 chat_model_start_seconds = Histogram(
     "agnes_chat_model_start_seconds",
     "Seconds from a chat turn being opened to the model starting to think. "
-    "Reported only by engines that emit a thinking activity frame (kai).",
+    "Reported only when the runner emits a thinking activity frame.",
     ["engine", "surface", "turn", "role"],
     buckets=_CHAT_START_BUCKETS,
     registry=REGISTRY,
@@ -901,6 +903,27 @@ search_model_calls_total = Counter(
     registry=REGISTRY,
 )
 
+artifact_live_phase_seconds = Histogram(
+    "agnes_artifact_live_phase_seconds",
+    "Time one step of answering an artifact's live-data state took, by step, recorded only when the step "
+    "ran. manifest covers viewer_cache, entitlement and fetch_gate.",
+    ["phase", "role"],
+    registry=REGISTRY,
+)
+
+_ARTIFACT_LIVE_PHASES = (
+    "version",
+    "audience",
+    "hold",
+    "manifest",
+    "viewer_cache",
+    "entitlement",
+    "fetch_gate",
+    "approvals",
+    "refresh_state",
+    "frame",
+)
+
 _SEARCH_MODES = ("semantic", "degraded")
 _SEARCH_MODEL_ENDPOINTS = ("embeddings", "reranker")
 _SEARCH_MODEL_RESULTS = ("ok", "error", "timeout", "paused")
@@ -963,3 +986,135 @@ class _ArtifactPreviewQueueCollector:
 
 
 REGISTRY.register(_ArtifactPreviewQueueCollector())
+
+
+_WORKFLOW_TICK_BUCKETS = (0.1, 0.5, 1, 2, 5, 10, 30, 60, 120, 300, float("inf"))
+
+_WORKFLOW_TICK_RESULTS = frozenset({"done", "waiting", "abandoned", "error"})
+
+_WORKFLOW_OPEN_STATES = ("queued", "running", "waiting_for_approval", "blocked", "outcome_unknown")
+
+workflow_tick_duration_seconds = Histogram(
+    "agnes_workflow_tick_duration_seconds",
+    "Seconds one tick of a workflow run took, by result: done (the run ended), waiting (it sleeps until its "
+    "next wake), abandoned (the worker lost its lease) or error (the tick raised).",
+    ["result", "role"],
+    buckets=_WORKFLOW_TICK_BUCKETS,
+    registry=REGISTRY,
+)
+
+workflow_sweep_duration_seconds = Gauge(
+    "agnes_workflow_sweep_duration_seconds",
+    "Seconds the last workflow sweep took in this process (start due schedules, expire approvals and tasks, "
+    "queue open runs that lost their job). The sweep runs every minute, so a value near 60 means it no longer "
+    "keeps up.",
+    ["role", "replica"],
+    registry=REGISTRY,
+)
+
+
+def record_workflow_tick(result: str, seconds: float) -> None:
+    try:
+        workflow_tick_duration_seconds.labels(
+            result=result if result in _WORKFLOW_TICK_RESULTS else "error", role=role_label()
+        ).observe(seconds)
+    except Exception:
+        logger.exception("metrics: record_workflow_tick failed (non-fatal)")
+
+
+def record_workflow_sweep(seconds: float) -> None:
+    try:
+        workflow_sweep_duration_seconds.labels(role=role_label(), replica=_REPLICA_ID).set(seconds)
+    except Exception:
+        logger.exception("metrics: record_workflow_sweep failed (non-fatal)")
+
+
+class _WorkflowRunsCollector:
+    def collect(self):
+        try:
+            from src.repositories import use_pg
+
+            if not use_pg():
+                return
+            from src.repositories import workflow_engine_repo
+
+            stats = workflow_engine_repo().open_run_stats()
+        except Exception:
+            logger.exception("metrics: workflow runs collector failed (non-fatal)")
+            _bump_collector_error("workflow_runs")
+            return
+        now = datetime.now(timezone.utc)
+        found = {row["state"]: row for row in stats["runs"]}
+        open_runs = GaugeMetricFamily(
+            "agnes_workflow_runs_open",
+            "Live workflow runs that have not ended, by state, sampled at scrape time. Global value: use max(), "
+            "never sum().",
+            labels=["state"],
+        )
+        oldest = GaugeMetricFamily(
+            "agnes_workflow_runs_oldest_open_age_seconds",
+            "Age in seconds of the oldest live workflow run in each open state, 0 when none: from when it was "
+            "created, and for blocked runs from when they became blocked. Global value: use max().",
+            labels=["state"],
+        )
+        for state in _WORKFLOW_OPEN_STATES:
+            row = found.get(state) or {}
+            open_runs.add_metric([state], float(row.get("runs") or 0))
+            started = row.get("oldest")
+            if isinstance(started, datetime):
+                if started.tzinfo is None:
+                    started = started.replace(tzinfo=timezone.utc)
+                oldest.add_metric([state], max((now - started).total_seconds(), 0.0))
+            else:
+                oldest.add_metric([state], 0.0)
+        yield open_runs
+        yield oldest
+        unknown = GaugeMetricFamily(
+            "agnes_workflow_outcomes_unknown",
+            "Writes of live workflow runs whose outcome is not known and waits for a person to settle it, "
+            "sampled at scrape time. Global value: use max().",
+        )
+        unknown.add_metric([], float(stats["unknown_outcomes"]))
+        yield unknown
+
+
+REGISTRY.register(_WorkflowRunsCollector())
+
+
+_WORKFLOW_SKIP_REASONS = frozenset({"paused", "inactive", "open_run", "other"})
+
+workflow_schedule_slots_skipped_total = Counter(
+    "agnes_workflow_schedule_slots_skipped_total",
+    "Scheduled workflow slots the sweep did not start, by reason: paused (the workflow is paused), inactive "
+    "(no active version) or open_run (the previous run is still open). Each slot counts once.",
+    ["reason", "role", "replica"],
+    registry=REGISTRY,
+)
+
+
+def record_workflow_skipped_slot(reason: str) -> None:
+    try:
+        workflow_schedule_slots_skipped_total.labels(
+            reason=reason if reason in _WORKFLOW_SKIP_REASONS else "other", role=role_label(), replica=_REPLICA_ID
+        ).inc()
+    except Exception:
+        logger.exception("metrics: record_workflow_skipped_slot failed (non-fatal)")
+
+
+def record_artifact_live_phase(phase: str, seconds: float) -> None:
+    try:
+        artifact_live_phase_seconds.labels(
+            phase=phase if phase in _ARTIFACT_LIVE_PHASES else "other",
+            role=role_label(),
+        ).observe(seconds)
+    except Exception:
+        logger.exception("metrics: failed to record an artifact live-data phase")
+
+
+@contextlib.contextmanager
+def artifact_live_phase(phase: str) -> Iterator[None]:
+    started = time.perf_counter()
+    try:
+        yield
+    finally:
+        record_artifact_live_phase(phase, time.perf_counter() - started)

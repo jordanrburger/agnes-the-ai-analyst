@@ -580,34 +580,6 @@ class TestPostServerConfigChatSection:
         assert resp.status_code == 422, resp.text
 
 
-class TestPostServerConfigKaiSandboxCap:
-    def test_the_saved_cap_is_what_the_sidecar_reads_and_is_declared_in_the_panel(
-        self, seeded_app, tmp_path, monkeypatch
-    ):
-        monkeypatch.setenv("DATA_DIR", str(tmp_path))
-        monkeypatch.setenv("STATE_DIR", str(tmp_path / "state"))
-        (tmp_path / "state").mkdir(parents=True, exist_ok=True)
-        c = seeded_app["client"]
-        token = seeded_app["admin_token"]
-
-        resp = c.post(
-            "/api/admin/server-config",
-            json={"sections": {"chat": {"kai_max_total_sandboxes": 7}}},
-            headers=_auth(token),
-        )
-        assert resp.status_code == 200, resp.text
-
-        from services.apps_runner import kai_sandbox_gateway as gw
-
-        gw.reset_state()
-        assert gw._max_total_sandboxes() == 7
-        gw.reset_state()
-
-        listing = c.get("/api/admin/server-config", headers=_auth(token)).json()
-        assert listing["known_fields"]["chat"]["kai_max_total_sandboxes"]["kind"] == "int"
-        assert listing["known_fields"]["chat"]["kai_max_total_sandboxes"]["default"] == gw.DEFAULT_MAX_TOTAL_SANDBOXES
-
-
 class TestPostServerConfigCollectionsAnyTermCap:
     def test_the_cap_saved_through_the_settings_is_listed_stored_and_read_by_the_search(
         self, seeded_app, tmp_path, monkeypatch
@@ -2275,36 +2247,11 @@ def _chat_admin_save(seeded_app, sections, headers=None):
     )
 
 
-def test_admin_writes_from_chat_refuse_to_turn_on_with_same_origin_apps(seeded_app, monkeypatch):
-    monkeypatch.setenv("AGNES_DATA_APPS_ALLOW_SAME_ORIGIN", "true")
-    refused = _chat_admin_save(seeded_app, {"features": {"chat_admin_writes": True}})
-    assert refused.status_code == 422
-    assert refused.json()["detail"]["error"] == "chat_admin_writes_same_origin_apps"
-
-
-def test_admin_writes_from_chat_validate_the_saved_same_origin_value(monkeypatch):
-    from fastapi import HTTPException
-
-    from app.api.admin import _validate_chat_admin_writes
-
-    monkeypatch.delenv("AGNES_DATA_APPS_ALLOW_SAME_ORIGIN", raising=False)
-    writes_on = {"features": {"chat_admin_writes": True}}
-    _validate_chat_admin_writes(
-        {"data_apps": {"allow_same_origin": True}}, {**writes_on, "data_apps": {"allow_same_origin": False}}
-    )
-    with pytest.raises(HTTPException) as refused:
-        _validate_chat_admin_writes(
-            {"data_apps": {"allow_same_origin": False}}, {**writes_on, "data_apps": {"allow_same_origin": True}}
-        )
-    assert refused.value.detail["error"] == "chat_admin_writes_same_origin_apps"
-
-
 @pytest.mark.parametrize(
     "patch",
     [
         {"chat_admin_policy": {"accounts": "allow"}},
         {"chat_admin_trust": {"trusted_connectors": ["x"]}},
-        {"features": {"chat_admin_reads": True}},
         {"chat": {"broker_admin_reads": True}},
         {"auth": {"allowed_domain": "evil.example"}},
     ],

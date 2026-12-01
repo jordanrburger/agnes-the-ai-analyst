@@ -84,13 +84,9 @@ def default_guard_rails(title: str) -> str:
 
 def sharing_rules_of(user_id: str) -> str | None:
     try:
-        from src.agent_exchanges.settings import enabled
+        from src.repositories import sharing_rules_repo
 
-        if not enabled():
-            return None
-        from src.repositories import agent_exchanges_repo
-
-        policy = agent_exchanges_repo().policy_get(user_id) or {}
+        policy = sharing_rules_repo().policy_get(user_id) or {}
     except Exception:
         logger.warning("sharing rules unreadable for a guard rail draft", exc_info=True)
         return None
@@ -220,14 +216,6 @@ def _import_rows(messages: list[Any], *, owner_id: str, agent_id: str) -> list[d
         elif role == "assistant":
             rows.append({"author_kind": AUTHOR_AGENT, "agent_id": agent_id, "body": body})
     return rows
-
-
-def _engine_tools() -> bool:
-    from app.chat.manager import get_current_chat_manager
-
-    manager = get_current_chat_manager()
-    provider = getattr(manager, "_provider", None)
-    return getattr(provider, "provides_own_credentials", False) is True
 
 
 def _session_agent(conversation: Any, user: dict) -> dict:
@@ -583,7 +571,7 @@ def promote(
     if artifact:
         from app.chat.artifact_state_notes import chat_artifact_ids
 
-        if conversation is None or artifact not in chat_artifact_ids(messages, engine=_engine_tools()):
+        if conversation is None or artifact not in chat_artifact_ids(messages):
             raise CollaborativeError(422, "artifact_not_in_conversation", artifact_id=artifact)
         _require_artifact_editable(artifact, user)
     agent = _session_agent(conversation, user)

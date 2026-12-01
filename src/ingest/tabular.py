@@ -347,6 +347,7 @@ def ingest_tabular_detailed(
     *,
     filename: str = "",
     registered_by: str = "ingest",
+    rebuild: bool = True,
 ) -> TabularIngest:
     ext = (file_type or "").lower().lstrip(".")
     if not ext and "." in storage_path:
@@ -355,7 +356,7 @@ def ingest_tabular_detailed(
     sheets = _xlsx_sheet_names(storage_path) if ext in _XLSX_EXTS else []
     if len(sheets) < 2:
         table_id = ingest_tabular(
-            corpus_id, file_id, storage_path, file_type, filename=filename, registered_by=registered_by
+            corpus_id, file_id, storage_path, file_type, filename=filename, registered_by=registered_by, rebuild=rebuild
         )
         return TabularIngest(
             table_ids=[table_id], columns_read_as_text=getattr(table_id, "columns_read_as_text", False)
@@ -404,8 +405,9 @@ def ingest_tabular_detailed(
         if unreadable_error is not None:
             raise unreadable_error
         raise EmptyExtraction(f"every sheet of {filename!r} is empty")
-    _rebuild_source(f"collection_{corpus_id}")
-    _invalidate_catalog(table_ids)
+    if rebuild:
+        _rebuild_source(f"collection_{corpus_id}")
+        _invalidate_catalog(table_ids)
     return TabularIngest(
         table_ids=table_ids,
         skipped=skipped,

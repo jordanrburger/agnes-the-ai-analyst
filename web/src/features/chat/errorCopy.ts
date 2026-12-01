@@ -8,8 +8,11 @@ export const MODEL_BUSY_COPY =
 export const answerBrokeCopy = (brand: string) =>
   `${brand} couldn't finish this answer. Nothing is wrong on your side, so you can ask again.`
 
+export const chatLimitReached = (cap: number | null) =>
+  `You've reached the limit of ${cap ? `${pluralize(cap, 'chat')} running` : 'chats running'} at once.`
+
 export const chatLimitCopy = (cap: number | null) =>
-  `You've reached the limit of ${cap ? `${pluralize(cap, 'chat')} running` : 'chats running'} at once. Your question is back in the box.`
+  `${chatLimitReached(cap)} Your question is back in the box.`
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -24,6 +27,7 @@ export const chatLimitOf = (error: unknown): number | null => {
 const say = (brand: string) => ({
   restarting: `${brand} is restarting… Your conversation is saved. It will continue as soon as it is back.`,
   restarted: `${brand} is back. Your conversation is saved.`,
+  updated: `${brand} has been updated. Reload to use the new version. Your conversation is saved.`,
   conversationCap:
     'You already have the maximum number of conversations running. ' +
     'Wait for one to finish, or delete it, then try again.',
@@ -124,6 +128,7 @@ const NOT_RETRYABLE =
 export const RESTARTING_NOTICE_ID = 'restarting'
 
 export const restartedCopy = (brand: string) => say(brand).restarted
+export const updatedCopy = (brand: string) => say(brand).updated
 
 export const chatErrorRetryable = (kind: string) =>
   kind.trim() !== 'server_restarting' && !NOT_RETRYABLE.test(kind.trim())

@@ -20,6 +20,7 @@ import {
   type NoteItem,
   PanelSteps,
   SidePanelSection,
+  LoadFailed,
   StateView,
   type PanelStep,
 } from '../../patterns'
@@ -731,10 +732,7 @@ export function SharePointPanel({ open, onOpenChange, client, entry }: SharePoin
     body: connections.isPending ? (
       <StateView state="loading" message="Loading SharePoint connections…" />
     ) : connections.isError ? (
-      <StateView
-        state="failed"
-        message={`Could not load the SharePoint connections: ${detailOf(connections.error)}. Close and try again.`}
-      />
+      <LoadFailed what="the SharePoint connections" query={connections} />
     ) : (
       <ConnectBody
         form={form}
@@ -788,10 +786,7 @@ export function SharePointPanel({ open, onOpenChange, client, entry }: SharePoin
         {scopes.isPending ? (
           <StateView state="loading" message="Loading confirmed scopes…" />
         ) : scopes.isError ? (
-          <StateView
-            state="failed"
-            message={`Could not load the confirmed scopes: ${detailOf(scopes.error)}`}
-          />
+          <LoadFailed what="the confirmed scopes" query={scopes} />
         ) : (
           <ScopeRows
             scopes={scopeList}
@@ -857,7 +852,7 @@ export function SharePointPanel({ open, onOpenChange, client, entry }: SharePoin
         />
       </>
     ) : (
-      <StateView state="failed" message="Connect SharePoint first." />
+      <StateView state="empty" message="Go back and connect SharePoint first." />
     ),
     submitLabel: 'Continue to share',
   }
@@ -878,10 +873,7 @@ export function SharePointPanel({ open, onOpenChange, client, entry }: SharePoin
       scopes.isPending || groups.isPending ? (
         <StateView state="loading" message="Loading scopes and groups…" />
       ) : scopes.isError || groups.isError ? (
-        <StateView
-          state="failed"
-          message={`Could not load the share preview: ${detailOf(scopes.error ?? groups.error)}`}
-        />
+        <LoadFailed what="the share preview" query={scopes.isError ? scopes : groups} />
       ) : scopeList.length === 0 ? (
         <Note tone="neutral">
           No scopes are confirmed yet. Go back to Scope and pick at least one.

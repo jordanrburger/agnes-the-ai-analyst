@@ -25,6 +25,7 @@ import {
   isReadOnlyKind,
   RESTARTING_NOTICE_ID,
   restartedCopy,
+  updatedCopy,
 } from './errorCopy'
 import type {
   AdminChangeDecisionCard,
@@ -80,6 +81,7 @@ export type TranscriptAction =
   | { type: 'prepend'; messages: readonly HistoryMessage[]; brand: string }
   | { type: 'restoreUnsent'; submits: readonly { clientMsgId: string; text: string }[] }
   | { type: 'dropNotice'; id: string }
+  | { type: 'newVersion'; brand: string; reload: () => void }
   | {
       type: 'decisionSending'
       requestId: string
@@ -231,6 +233,7 @@ export const historyToMessage = (row: HistoryMessage): ChatMessage | null => {
     parts: [...calls, ...text, ...stored],
     createdAt: row.created_at ?? undefined,
     senderEmail: row.sender_email ?? undefined,
+    senderAgent: row.sender_agent ?? undefined,
     clientMsgId: row.client_msg_id ?? undefined,
     producerRunId: producerRunId(row),
     steering:
@@ -242,7 +245,6 @@ export const historyToMessage = (row: HistoryMessage): ChatMessage | null => {
     turnId: row.turn_id ?? undefined,
     ...(requestedStop(row) ? { stopRequested: true } : {}),
     agentQuestion: row.role === 'assistant' ? (row.agent_question ?? undefined) : undefined,
-    agentHandoff: row.role === 'assistant' ? (row.agent_handoff ?? undefined) : undefined,
     files: row.role === 'assistant' && row.files?.length ? row.files : undefined,
     sources: row.role === 'assistant' ? (row.sources ?? undefined) : undefined,
     standing:
@@ -292,7 +294,8 @@ const interruptionNotice = (row: HistoryMessage, brand: string): ChatNotice | nu
             : (row.content ?? '').trim()
               ? 'This answer was interrupted before it finished.'
               : `This answer was interrupted before ${brand} wrote anything — ask again to retry.`
-  return { id, tone: 'warn', text }
+  const reask = reason !== 'human_input_timeout' && reason !== 'turn_paused'
+  return { id, tone: 'warn', text, ...(reask ? { reask } : {}) }
 }
 
 const noticeItem = (notice: ChatNotice): TranscriptItem => ({ kind: 'notice', notice })
@@ -302,15 +305,25 @@ const isClearedRow = (row: HistoryMessage) =>
 
 const clearedItem = (cleared: ContextCleared): TranscriptItem => ({ kind: 'cleared', cleared })
 
+const clearReason = (row: HistoryMessage) =>
+  (row.parts ?? []).some(
+    (part) => part.type === 'context_cleared' && part.reason === 'length_limit',
+  )
+    ? ('length_limit' as const)
+    : undefined
+
 const historyItems = (row: HistoryMessage, brand: string): TranscriptItem[] => {
-  if (isClearedRow(row))
+  if (isClearedRow(row)) {
+    const reason = clearReason(row)
     return [
       clearedItem({
         id: row.id,
         createdAt: row.created_at ?? undefined,
         clientMsgId: row.client_msg_id ?? undefined,
+        ...(reason ? { reason } : {}),
       }),
     ]
+  }
   const message = historyToMessage(row)
   const note = row.role === 'assistant' ? interruptionNotice(row, brand) : null
   const contentIsFallback = (row.parts ?? []).length === 0
@@ -409,6 +422,7 @@ const withOpenAssistant = (
       role: 'assistant',
       parts: [],
       streaming: true,
+      arrivedLive: true,
       turnId: seed.turnId,
       createdAt: seed.createdAt,
     }
@@ -978,6 +992,19 @@ const finalise = (message: ChatMessage, frame: AssistantMessageFrame): ChatMessa
   }
 }
 
+const silentAnswer = (items: readonly TranscriptItem[], frame: AssistantMessageFrame): boolean => {
+  if (
+    frame.content.trim() ||
+    frame.parts?.length ||
+    frame.tool_calls?.length ||
+    frame.interrupted_reason ||
+    frame.interrupted_message
+  )
+    return false
+  const open = items[openAssistantIndex(items)]
+  return open === undefined || (open.kind === 'message' && open.message.parts.length === 0)
+}
+
 const onAssistantMessage = (state: TranscriptState, frame: AssistantMessageFrame, now: number) => {
   if (openAssistantIndex(state.items) === -1) {
     const index = lastAnswerIndex(state.items)
@@ -1045,14 +1072,32 @@ const knownMessage = (items: readonly TranscriptItem[], id: string | null | unde
 
 const onContextCleared = (state: TranscriptState, frame: ContextClearedFrame): TranscriptState => {
   const id = frame.message_id ?? frame.id ?? `cleared-${state.items.length}`
-  if (knownMessage(state.items, id)) return state
-  const items = frame.client_msg_id
-    ? mapMessages(
-        state.items,
-        (m) => m.role === 'user' && m.clientMsgId === frame.client_msg_id,
-        () => null,
-      )
-    : [...state.items]
+  if (frame.reason) {
+    if (knownMessage(state.items, id)) return state
+    const divider = clearedItem({
+      id,
+      createdAt: frame.created_at ?? undefined,
+      reason: frame.reason,
+    })
+    const sending = state.items.findIndex(
+      (item) =>
+        item.kind === 'message' && item.message.role === 'user' && !item.message.persistedId,
+    )
+    const items =
+      sending === -1
+        ? [...state.items, divider]
+        : [...state.items.slice(0, sending), divider, ...state.items.slice(sending)]
+    return { ...state, items }
+  }
+  const items = mapMessages(
+    state.items,
+    (m) =>
+      m.role === 'user' &&
+      ((!!frame.client_msg_id && m.clientMsgId === frame.client_msg_id) || m.persistedId === id),
+    () => null,
+  )
+  if (knownMessage(items, id))
+    return items.length === state.items.length ? state : { ...state, items }
   return endTurn(state, [
     ...closeOpenAssistant(items),
     clearedItem({
@@ -1212,7 +1257,7 @@ const onError = (state: TranscriptState, frame: ErrorFrame, now: number, brand: 
 
 const restartedItems = (items: readonly TranscriptItem[], brand: string): TranscriptItem[] =>
   items.map((it) =>
-    it.kind === 'notice' && it.notice.id === RESTARTING_NOTICE_ID
+    it.kind === 'notice' && it.notice.id === RESTARTING_NOTICE_ID && !it.notice.action
       ? noticeItem({
           id: RESTARTING_NOTICE_ID,
           tone: 'info',
@@ -1279,10 +1324,25 @@ const onFrame = (
         })),
       }
     case 'activity':
+      if (frame.kind === 'reaction' && !frame.emoji)
+        return state.activity?.kind === 'reaction'
+          ? {
+              ...state,
+              activity: null,
+              turnInFlight:
+                state.activeTurnId !== undefined ||
+                (state.queuedTurnIds?.length ?? 0) > 0 ||
+                hasSending(state),
+            }
+          : state
       return {
         ...state,
         turnInFlight: true,
-        activity: { kind: frame.kind, tool: frame.tool ?? null },
+        activity:
+          state.activity?.kind === 'reaction' &&
+          (frame.kind === 'thinking' || frame.kind === 'starting')
+            ? state.activity
+            : { kind: frame.kind, tool: frame.tool ?? null, emoji: frame.emoji ?? null },
       }
     case 'tool_call':
       return {
@@ -1297,6 +1357,13 @@ const onFrame = (
     case 'assistant_message':
       if (openAssistantIndex(state.items) === -1 && answeredTurn(state.items, frame.turn_id))
         return state
+      if (silentAnswer(state.items, frame))
+        return {
+          ...state,
+          activity: null,
+          items: dropOpenAssistant(state.items),
+          artifacts: Array.isArray(frame.artifacts) ? frame.artifacts : state.artifacts,
+        }
       return {
         ...state,
         activity: null,
@@ -1640,7 +1707,7 @@ const onFrame = (
           ((frame.client_msg_id && i.message.clientMsgId === frame.client_msg_id) ||
             (frame.message_id && i.message.persistedId === frame.message_id)),
       )
-      if (known) return state
+      if (known || knownMessage(state.items, frame.message_id)) return state
       return {
         ...state,
         items: [
@@ -1652,6 +1719,7 @@ const onFrame = (
             role: 'user',
             parts: [{ type: 'text', text: frame.content }],
             senderEmail: frame.sender_email ?? undefined,
+            senderAgent: frame.sender_agent ?? undefined,
             createdAt: new Date(now).toISOString(),
           }),
         ],
@@ -2192,6 +2260,21 @@ export const transcriptReducer = (
         sending: action.sending,
         ...(card.kind === 'approval' && action.submitted ? { submitted: action.submitted } : {}),
       }))
+    case 'newVersion':
+      return {
+        ...state,
+        items: state.items.map((it) =>
+          it.kind === 'notice' && it.notice.id === RESTARTING_NOTICE_ID
+            ? noticeItem({
+                id: RESTARTING_NOTICE_ID,
+                tone: 'info',
+                text: updatedCopy(action.brand),
+                retry: false,
+                action: { label: 'Reload', run: action.reload },
+              })
+            : it,
+        ),
+      }
     case 'dropNotice':
       return {
         ...state,

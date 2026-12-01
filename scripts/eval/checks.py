@@ -641,7 +641,7 @@ def connect(
     token_file = instance_dir / "pat"
     if not token_file.exists():
         raise CheckRefused(
-            f"no admin token at {token_file}; start the bench stack first (scripts/bench_memory/stack.sh)"
+            f"no admin token at {token_file}; start the bench stack first"
         )
     token = token_file.read_text().strip()
     driver = Driver(base_url, token, instance_dir)

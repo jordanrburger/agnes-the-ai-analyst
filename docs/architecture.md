@@ -306,6 +306,16 @@ dispatch on the configured [analytics backend](#analytics-data-plane-legacy-vs-d
 Convenience wrapper that calls `rebuild()` in full (partial rebuild is not possible because
 `analytics.duckdb` is written fresh from scratch each time). Used after Jira webhooks.
 
+A collection upload or reingest does not call it per file. The table file is written without a rebuild and
+stays `processing` with `awaiting_rebuild` in its detail; one rebuild of the collection then covers every file
+waiting on it and marks each `indexed` once its view answers (`src/ingest/collection_rebuild.py`). With a
+separate worker that rebuild is the `collections-rebuild` job, keyed per collection and queued 10 s ahead so a
+burst folds into one queued job; a request that lands while it runs queues one follow-up. In a single process it
+runs after the request's ingests, one at a time per collection. While the burst is ingesting or its rebuild is
+queued or running, a waiting file is not read as a crashed ingest however long it waits; once neither holds, the
+usual 15-minute rule lets a reingest or re-upload recover the file, and any later rebuild of the collection
+finishes it. A waiting file cannot be moved to another collection while its rebuild is live (409 `file_indexing`).
+
 On the `ducklake` backend the equivalent call is genuinely incremental instead —
 see below.
 
@@ -803,7 +813,6 @@ Docker Compose service.
 | `apps_runner` | `apps` | Always-on sidecar | Hosted data-apps runner — the only process holding the Docker socket (`services/apps_runner/`); see *Hosted Data Apps*. |
 | `computers_runner` | `computers` | Always-on sidecar | Drives the host's Incus socket to create, start, hibernate, reset and remove the owner Computers that agent runs execute in, and relays their sessions, files and screen to the app (`services/computers_runner/`); see [`computers.md`](computers.md). |
 | `egress_proxy` | `chat-docker-egress` | Always-on | Allowlisting egress proxy for chat sandboxes (`services/egress_proxy/`); the app refuses to spawn a Docker sandbox without it when `chat.docker_egress_proxy_url` is set. |
-| `kai_engine_stub` | `kai-stub` | Always-on (dev only) | Local stand-in for the chat engine so the chat UI can be exercised without real credentials. |
 | `slack_bot` | in-process | Started by the FastAPI app | Slack chat surface (Socket Mode client, events, interactivity, identity binding) — a library package imported by `app/main.py`, not a separate compose service. |
 | `teams_bot` | in-process | Served by the FastAPI app | Microsoft Teams bot: Bot Framework request-signature verification (`sigverify.py`), the `teams.*` settings (`config.py`) and the vault-held app password (`secrets.py`, set through `/api/admin/teams-secrets`), and the Teams Account Link (`binding.py`: one-time hashed codes and the Postgres-only `teams_identities` / `teams_binding_codes` tables, confirmed through `/api/teams/bind` and the `/teams/bind` page), and the messaging endpoint `/api/teams/messages` (`events.py`: Bot Framework token plus `serviceurl` claim check, ack-then-async; 1:1 chats, plus @mentions in a channel or group chat enabled by a `teams_channel` grant, on a `teams_thread` session mapped in the Postgres-only `teams_threads` table; `sender.py`: client-credentials token, replies only to the Teams connector host). It sends an unlinked person a binding link; a linked person's 1:1 message runs a chat turn on a `teams_dm` session (one active session per person; `new` archives it): `events.py` opens or reuses it and sends the message, and `sink.py` (`TeamsSinkBridge`) posts the answer back to the Teams chat, in chunks, with a typing indicator. On another gateway the message carries a `reply_origin` (`app/chat/reply_origins.py`) so the owner builds the same sink. |
 | `session_pipeline` / `session_processors` | (driven by scheduler / worker) | per job | Shared session-ingestion runner + per-corpus processors (verification, facets, …) behind `POST /api/admin/run-session-processor`. |
@@ -1718,9 +1727,11 @@ and the private ranges whatever the allowlist says, which is what keeps the
 rest of the deployment out of reach.
 
 **Egress is HTTP and HTTPS — a platform constraint, not an
-oversight.** The proxy speaks `CONNECT` and absolute-form HTTP; a raw TCP
-client does not use `HTTP_PROXY` and the bridge offers no other route, so a
-database driver or an SMTP send is outside what a hosted app can do. What a
+oversight.** The proxy speaks `CONNECT` and absolute-form HTTP, and only to
+ports 443 and 80 (`EGRESS_ALLOW_PORTS=80,443`); a raw TCP client does not use
+`HTTP_PROXY`, the bridge offers no other route, and a client that tunnels
+through `CONNECT` to another port is refused, so a database driver or an SMTP
+send is outside what a hosted app can do. What a
 hosted app is for is the data Agnes already holds, reached over
 `AGNES_INTERNAL_URL`, and the warehouses worth reaching directly (BigQuery,
 Snowflake, Databricks) all speak REST. Carrying arbitrary TCP would mean a
@@ -1740,7 +1751,10 @@ unpaused and keeps the container it had. A VM replacement takes every
 container with it, so nothing survives it to keep the old bridge; an in-place
 upgrade restarts compose services only, so an app still running (or paused)
 there stays on `agnes-apps` until something recreates it (AGN-001 /
-TEAG-138).
+TEAG-138). Such a container does not use `dataapps-egress-proxy`, so neither
+its host rules nor `EGRESS_ALLOW_PORTS` apply to it. A job runs in a container
+of its own, created for each run on `agnes-dataapps-internal`, so it always
+goes through the proxy.
 
 The host firewall below predates that and still applies to `agnes-apps`, where
 those older containers live. On a cloud VM their reach includes the instance
@@ -1960,7 +1974,15 @@ description: `agnes-config/views.json` read at the app's deployed version (`depl
 - Frame protocol of `/apps/view/{slug}` (`web/src/features/data-app-view/`): the app posts
   `agnes:ask` and `agnes:ready` to the page, the page posts `agnes:theme` and
   `agnes:command` (`{id, target, kind, parameters}`) to the app with the app's origin as target
-  origin. The app answers `agnes:command-result` (`{id, ok, message, result}`); the page accepts it
+  origin. When the app's pages are in a left-menu section, the page posts `agnes:menu
+  {shown}` so the app can hide its own sidebar; the app posts `agnes:location {tab, title,
+  period, company}` whenever it shows another page, and the page follows it (highlight, `?tab=`
+  replaced, header, Ask context), accepting it only from the framed window and origin. An app
+  whose `agnes:ready` carries `navigate: true` gets `agnes:navigate {tab, path}` when the person
+  picks another page in Agnes and should show it with `history.replaceState` (Agnes already
+  added the history entry) and answer with `agnes:location`; without an answer for that tab
+  within 1.5 seconds, or for an app that doesn't opt in, Agnes reloads the frame at the page's
+  path. The app answers `agnes:command-result` (`{id, ok, message, result}`); the page accepts it
   only from the framed window and origin, and reports a frame silent for 12 seconds as failed. A
   destructive target first shows an Allow / Decline bar; the app's own confirmation dialogs stay a
   human step.
@@ -2101,7 +2123,16 @@ sets one.
 
 `PATCH /{slug}` carries the post-create settings, planned by
 `_plan_runtime_settings` before any write. `idle_timeout_s` and `sleep_mode` are
-read live by the reaper and the wake path; `criticality` (1 to 3, default 3, Postgres-only, revision `0509`) is read live by the autoscaling pass (`src/data_apps/autoscaling_run.py`, scheduled when the `data_app_autoscaling` switch is on) and decides how readily it grows the app; `files_cache_ttl_s` is read live by
+read live by the reaper and the wake path; `stop_paused_after_s` (nullable,
+Postgres-only, revision `0684`; null means `data_apps.stop_paused_after_s`,
+default 14400) is read live by the reaper's last stage, which removes the
+container of a `pause`-mode app asleep longer than that, so a paused app does
+not hold its memory until the next host restart. The sleep is timed from
+`asleep_since` (nullable, Postgres-only, revision `0685`), which `set_state`
+writes when a row turns `sleeping` and clears when it leaves that state, so
+editing a sleeping app does not restart it; a row without it, on DuckDB or
+asleep since before the upgrade, falls back to `updated_at`; the wake path already redeploys an app
+whose container is gone (`_REDEPLOY_ON_RESUME`); `criticality` (1 to 3, default 3, Postgres-only, revision `0509`) is read live by the autoscaling pass (`src/data_apps/autoscaling_run.py`, scheduled when the `data_app_autoscaling` switch is on) and decides how readily it grows the app; `files_cache_ttl_s` is read live by
 the app's own `/_files/*` route (`src/data_apps/files.py::serving_headers`)
 to set `Cache-Control` and is Postgres-only (A3, revision `0336`) like `size`
 below, so a DuckDB app-state backend refuses the write typed `501` and a row
@@ -2223,7 +2254,7 @@ stay readable to their caller until retention ends.
 **Requirements.** Postgres app state and the apps-runner sidecar (compose
 profile `apps`) with Docker socket access and Docker's default `bridge`
 network. Without them a render fails with a clear `error` and nothing else is
-affected. Not available for the external (kai) chat engine's sandboxes. Logs
+affected. Logs
 never contain the target URL, grant tokens or page content.
 
 ### Preview service
@@ -2352,7 +2383,7 @@ connection), not sharding within one.
 Each lane slot repeats `claim_next()` (highest `priority` first, then the
 oldest `created_at`; the levels are named in `src/job_priority.py`: 20 for an
 artifact's security check, which a reader is waiting for; 15 when a person or a
-live chat waits now (`artifacts-filtered-run`, `chat-upload-pdf-convert`,
+live chat waits now (`artifacts-filtered-run`,
 `artifacts-import-finalize`, `agent-job-deliveries` woken by a finished
 background run, `workflow-phone-call-result`, `voice-call-post`); 10 when a person
 started a run that may be long (`artifacts-refresh`, `artifacts-import`,
@@ -2380,7 +2411,9 @@ unset defaulting to heavy+light+agent+ingest (the extraction lane is opt-in; see
 below). The `ingest` lane (8 slots) runs no jobs: it drains the telemetry inbox
 (`otlp_inbox`) with its own capacity, so session telemetry processing never
 queues behind the light lane (`app/worker/otlp_inbox_drain.py`). A process that lists lanes explicitly and omits `agent` never runs
-`agent_response` jobs. Mirrors `AGNES_ROLE`'s
+`agent_response` jobs. A process that runs `light` also spawns the implicit `workflow` lane, which runs only
+`workflow-run` jobs with `workflows.run_slots` slots (default 2, read on every poll); it is not an
+`AGNES_WORKER_LANES` token, the same way `interactive` comes with `extraction`. Mirrors `AGNES_ROLE`'s
 env-var convention, including failing loudly on an unknown token.
 
 **Kinds registry** (`app/worker/kinds.py::register_all_kinds()`,
@@ -2635,7 +2668,7 @@ load-bearing.
 
 | Concern | Where | Contract |
 |---|---|---|
-| Convert to markdown | `src/ingest/convert.py`, `pdf_structure.py`, `scan_ocr.py` | bytes + filename → markdown; knows nothing about the source. Office formats of a Collections upload go through the same call (`src/ingest/text_extract.py`); an uploaded PDF is read there by Docling or pypdf, and one with no text layer reaches `scan_ocr.transcribe_upload_scan` from `src/ingest/runner.py` only with the `library_upload_scan_ocr` switch and `extraction.scan_ocr.enabled` on |
+| Convert to markdown | `src/ingest/convert.py`, `pdf_structure.py`, `scan_ocr.py` | bytes + filename → markdown; knows nothing about the source. Office formats of a Collections upload go through the same call (`src/ingest/text_extract.py`); an uploaded PDF is read there by Docling or pypdf, and one with no text layer reaches `scan_ocr.transcribe_upload_scan` from `src/ingest/runner.py` when scan OCR is on (`extraction.scan_ocr.enabled`, by default where a model credential exists) |
 | Document to text and vectors | `src/ingest/document.py` | `SourceDocument` (text or a file, plus its type) → `extract_document` → `ExtractResult`, and `embed_chunks` → one vector per chunk, in slices with a hook run before each; knows no source and no collection, so an adapter that has a document from anywhere (a Markdown or HTML page, an Office file) calls these and stores the result itself. `src/ingest/runner.py` calls the same pieces for a collection file |
 | Anonymize | `src/anonymization*.py` | markdown → redacted markdown, fail-closed; per-scope flag decided by the caller |
 | Ingest | `POST /api/collections/{id}/files` internals, `corpus_files` repos | collection + stable_id + markdown; source-neutral idempotence |

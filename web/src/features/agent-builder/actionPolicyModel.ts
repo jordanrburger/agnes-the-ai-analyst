@@ -231,6 +231,26 @@ export const policySummary = (view: PolicyView | null, failed: boolean): string 
   return n ? pluralize(n, 'tool') : 'Off'
 }
 
+export interface PolicyLoss {
+  keptCount: number
+  lostCount: number
+  lostNames: string[]
+}
+
+export function policyLoss(view: PolicyView, saved: Record<string, unknown>): PolicyLoss | null {
+  const keptCount = Object.values(view.on).filter(Boolean).length
+  if (!keptCount) return null
+  const limited = Object.keys(saved).length > 0
+  const lost = view.models.filter(
+    (model) =>
+      !model.tool.mutating &&
+      !view.on[model.tool.tool_id] &&
+      (!limited || model.tool.tool_id in saved),
+  )
+  if (!lost.length) return null
+  return { keptCount, lostCount: lost.length, lostNames: lost.map((model) => model.tool.name) }
+}
+
 export function updateModel(
   view: PolicyView,
   toolId: string,

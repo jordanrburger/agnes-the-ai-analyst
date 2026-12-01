@@ -117,6 +117,10 @@
     try { parent.postMessage(message, ORIGIN); } catch (err) { /* detached */ }
   }
 
+  var fitView = null;
+  function viewTop() { return fitView ? fitView.top : 0; }
+  function viewBottom() { return fitView ? fitView.bottom : window.innerHeight; }
+
   /* The rendered document as one string, plus the text nodes that built it.
      Recomputed on demand: wrapping a quote in <mark> keeps the text identical
      but rearranges the nodes. */
@@ -576,6 +580,10 @@
       if (!lang) { lang = holders[h].getAttribute("lang"); }
     }
     if (!twins.length) { return tagCrossed(crossed, source); }
+    var span = document.createRange();
+    span.setStartBefore(marks[0]);
+    span.setEndAfter(marks[marks.length - 1]);
+    var quote = span.toString();
     var flat = flatten();
     var ranges = [];
     for (var t = 0; t < twins.length; t++) {
@@ -587,6 +595,12 @@
         end = flat.parts[j].end;
       }
       if (start < 0 || end <= start || end - start > MAX_TWIN) { return false; }
+      var same = sameQuoteIn(flat.text.slice(start, end), quote, twins[t].getAttribute("lang"));
+      if (same && !shownWithin(flat, start + same.start, start + same.end, twins[t])) { same = null; }
+      if (same) {
+        end = start + same.end;
+        start += same.start;
+      }
       ranges.push([start, end]);
     }
     var made = false;
@@ -602,6 +616,62 @@
       }
     }
     return true;
+  }
+
+  function wordEdges(text, lang) {
+    if (!window.Intl || !Intl.Segmenter) { return null; }
+    var edges = {};
+    var segments;
+    try {
+      segments = new Intl.Segmenter(lang || undefined, { granularity: "word" }).segment(text);
+    } catch (err) {
+      segments = new Intl.Segmenter(undefined, { granularity: "word" }).segment(text);
+    }
+    for (var it = segments[Symbol.iterator](), step = it.next(); !step.done; step = it.next()) {
+      edges[step.value.index] = true;
+      edges[step.value.index + step.value.segment.length] = true;
+    }
+    return edges;
+  }
+
+  function wordChar(ch) {
+    return !!ch && /[\p{L}\p{N}\p{M}]/u.test(ch);
+  }
+
+  function wholeWords(text, needle, at, end, edges) {
+    if (edges) { return !!edges[at] && !!edges[end]; }
+    if (wordChar(needle.charAt(0)) && wordChar(text.charAt(at - 1))) { return false; }
+    return !(wordChar(needle.charAt(needle.length - 1)) && wordChar(text.charAt(end)));
+  }
+
+  function shownWithin(flat, start, end, holder) {
+    var holderVisibility = window.getComputedStyle(holder).visibility;
+    for (var i = 0; i < flat.parts.length; i++) {
+      var part = flat.parts[i];
+      if (part.end <= start || part.start >= end) { continue; }
+      var parent = part.node.parentNode;
+      if (inSvg(parent) && !svgTextHolder(parent)) { return false; }
+      for (var el = parent; el && el !== holder; el = el.parentElement) {
+        if (el.hidden) { return false; }
+        var style = window.getComputedStyle(el);
+        if (style.display === "none" || style.visibility !== holderVisibility) { return false; }
+      }
+    }
+    return true;
+  }
+
+  function sameQuoteIn(text, quote, lang) {
+    var needle = quote.replace(/^\s+|\s+$/g, "");
+    if (!needle) { return null; }
+    var edges = text.indexOf(needle) >= 0 ? wordEdges(text, lang) : null;
+    var found = null;
+    for (var at = text.indexOf(needle); at >= 0; at = text.indexOf(needle, at + 1)) {
+      var end = at + needle.length;
+      if (!wholeWords(text, needle, at, end, edges)) { continue; }
+      if (found) { return null; }
+      found = { start: at, end: end };
+    }
+    return found;
   }
 
   function translations() {
@@ -1158,7 +1228,7 @@
       "box-shadow:0 0 0 1px rgba(var(--pub-ink),.08),0 6px 18px rgba(var(--pub-shade),.18);";
     document.documentElement.appendChild(bar);
     var room = 40 + (quickKeys.length ? quickKeys.length * 30 + 16 : 0);
-    var opensUp = rect.bottom + 8 + room > window.innerHeight && rect.top - room > 4;
+    var opensUp = rect.bottom + 8 + room > viewBottom() && rect.top - room > viewTop() + 4;
     if (editAt) {
       bar.appendChild(chipAction(chipButton("Edit text", "Edit the selected text"), function () {
         hideChip();
@@ -1368,13 +1438,43 @@
     try {
       y = window.pageYOffset || (document.documentElement || {}).scrollTop || 0;
     } catch (err) { y = 0; }
-    post({ type: "pub-scroll", y: Number(y) || 0 });
+    var message = { type: "pub-scroll", y: Number(y) || 0 };
+    if (releaseNext) { message.settled = true; releaseNext = false; }
+    post(onPage(message));
   }
   window.addEventListener("scroll", function () {
     if (scrollTimer !== null) { return; }
     scrollTimer = bpLive && window.requestAnimationFrame ?
       window.requestAnimationFrame(reportScroll) : window.setTimeout(reportScroll, SCROLL_THROTTLE_MS);
   }, true);
+
+  var SETTLE_MS = 3000;
+  var SETTLE_STEP_MS = 100;
+  var SETTLE_STOPPERS = ["wheel", "touchstart", "keydown", "pointerdown", "hashchange"];
+  var stopSettling = function () {};
+  var releaseNext = false;
+  function scrollToSettled(y) {
+    stopSettling();
+    releaseNext = false;
+    var until = Date.now() + SETTLE_MS;
+    var timer = null;
+    function stop(timedOut) {
+      if (timer === null) { return; }
+      window.clearInterval(timer);
+      timer = null;
+      SETTLE_STOPPERS.forEach(function (name) { window.removeEventListener(name, stop, true); });
+      stopSettling = function () {};
+      releaseNext = timedOut !== true;
+    }
+    function step() {
+      if (Date.now() > until) { stop(true); return; }
+      if (Math.abs((window.pageYOffset || 0) - y) >= 2) { window.scrollTo(0, y); }
+    }
+    window.scrollTo(0, y);
+    SETTLE_STOPPERS.forEach(function (name) { window.addEventListener(name, stop, true); });
+    stopSettling = stop;
+    timer = window.setInterval(step, SETTLE_STEP_MS);
+  }
 
   var BP_SID = /^bs_[0-9a-f]{16}$/;
   var BP_MAX = 2000;
@@ -1630,6 +1730,7 @@
        nothing — unlike the reverse direction, which the parent validates. */
     var data = event.data;
     if (!data || typeof data !== "object") { return; }
+    if (data.type === "pub-anchor" || data.type === "pub-top" || data.type === "pub-reveal") { stopSettling(); }
     if (data.type === "pub-anchors") {
       lastAnchors = data.anchors || [];
       if (editing) { anchorsWaiting = true; } else { applyAnchors(lastAnchors); }
@@ -1638,6 +1739,12 @@
       preselectPassage(data);
     }
     if (data.type === "pub-reveal" && typeof data.tid === "string") { reveal(data.tid); }
+    if (data.type === "pub-fit" && event.source === window.parent && event.origin === ORIGIN) {
+      var wasFit = fitView !== null;
+      fitView = data.on === true && isFinite(data.top) && isFinite(data.bottom) ?
+        { top: Number(data.top), bottom: Number(data.bottom) } : null;
+      if (!wasFit && fitView && lastReveal && Date.now() - lastReveal.at < REVEAL_REPLAY_MS) { reveal(lastReveal.tid); }
+    }
     if (data.type === "pub-config" && event.source === window.parent && event.origin === ORIGIN) {
       mayComment = data.comment === true;
       commentChanged = data.commentChanged !== false;
@@ -1677,7 +1784,8 @@
     }
     if (data.type === "pub-scroll-to" && event.source === window.parent && event.origin === ORIGIN &&
         typeof data.y === "number" && isFinite(data.y)) {
-      window.scrollTo(0, Math.max(0, data.y));
+      if (data.settle === true) { scrollToSettled(Math.max(0, data.y)); }
+      else { stopSettling(); window.scrollTo(0, Math.max(0, data.y)); }
     }
     if (data.type === "pub-active") { markActive(typeof data.tid === "string" ? data.tid : ""); }
     if (data.type === "pub-bp-report" && event.source === window.parent && event.origin === ORIGIN) {
@@ -1836,7 +1944,7 @@
   }
 
   function inViewport(box) {
-    return box.top >= 0 && box.bottom <= window.innerHeight && box.left >= 0 && box.right <= window.innerWidth;
+    return box.top >= viewTop() && box.bottom <= viewBottom() && box.left >= 0 && box.right <= window.innerWidth;
   }
 
   function scrollBehavior() {
@@ -1863,14 +1971,17 @@
     if (!box) { return; }
     var boxes = clipBoxes(entries.map(function (e) { return e.from; }));
     if (inViewport(box) && !clipped(entries, boxes)) { return; }
-    var fits = box.bottom - box.top <= window.innerHeight;
+    var fits = box.bottom - box.top <= viewBottom() - viewTop();
     var target = fits ? nearestMiddle(entries, box) : entries[0].target;
     if (!target || !target.scrollIntoView) { return; }
     target.scrollIntoView({ block: fits ? "center" : "start", inline: "nearest", behavior: scrollBehavior() });
   }
 
   var revealTimer = null;
+  var lastReveal = null;
+  var REVEAL_REPLAY_MS = 3000;
   function reveal(tid) {
+    lastReveal = { tid: tid, at: Date.now() };
     var marks = document.querySelectorAll(MARKS);
     var hits = [];
     for (var i = 0; i < marks.length; i++) {
@@ -2217,8 +2328,8 @@
     note.textContent = text;
     note.style.cssText = noteStyle(warn);
     var width = document.documentElement.clientWidth;
-    var below = rect.bottom + 6 + 44 <= window.innerHeight;
-    note.style.top = ((below ? rect.bottom + 6 : Math.max(4, rect.top - 6 - 40)) + window.scrollY) + "px";
+    var below = rect.bottom + 6 + 44 <= viewBottom();
+    note.style.top = ((below ? rect.bottom + 6 : Math.max(viewTop() + 4, rect.top - 6 - 40)) + window.scrollY) + "px";
     note.style.left = Math.max(8, Math.min(rect.left + window.scrollX, window.scrollX + width - 328)) + "px";
     if (sticky) {
       note.textContent = text + " ×";
@@ -2370,13 +2481,14 @@
     var seen = [];
     var walker = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_TEXT, null);
     var node;
-    var height = window.innerHeight;
+    var floor = viewTop();
+    var height = viewBottom();
     while ((node = walker.nextNode()) && peekBoxes.length < 250) {
       if (!(node.nodeValue || "").trim()) { continue; }
       var parent = node.parentElement;
       if (!parent) { continue; }
       var top = parent.getBoundingClientRect();
-      if (top.bottom < 0 || top.top > height) { continue; }
+      if (top.bottom < floor || top.top > height) { continue; }
       var found = eligible(node);
       if (!found) { continue; }
       var block = (parent.closest && parent.closest(PEEK_BLOCKS)) || found.run.parent;
@@ -2740,7 +2852,7 @@
     while ((node = walker.nextNode())) {
       if (!(node.nodeValue || "").trim() || !eligible(node)) { continue; }
       var box = node.parentElement ? node.parentElement.getBoundingClientRect() : null;
-      if (box && box.bottom > 0 && box.top < window.innerHeight) { return node; }
+      if (box && box.bottom > viewTop() && box.top < viewBottom()) { return node; }
     }
     return null;
   }
@@ -2786,7 +2898,7 @@
     var width = el.offsetWidth || 260;
     var height = el.offsetHeight || 36;
     var vw = document.documentElement.clientWidth;
-    var below = rect.bottom + 8 + height <= window.innerHeight || rect.top - height - 8 < 0;
+    var below = rect.bottom + 8 + height <= viewBottom() || rect.top - height - 8 < viewTop();
     el.style.top = ((below ? rect.bottom + 8 : rect.top - height - 8) + window.scrollY) + "px";
     el.style.left = (Math.max(12, Math.min(rect.left, vw - width - 12)) + window.scrollX) + "px";
   }

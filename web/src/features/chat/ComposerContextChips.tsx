@@ -6,6 +6,13 @@ export const ComposerContextChips = ({ context }: { context: ComposerContextStat
   const chip = context.selection ? describeSelection(context.selection) : null
   return (
     <div className="tw:flex tw:flex-col tw:items-start tw:gap-1">
+      {context.reply && (
+        <ContextChip
+          label={`Replying to ${context.reply.author}`}
+          excerpt={context.reply.text}
+          onRemove={() => context.setReply(null)}
+        />
+      )}
       {chip && (
         <ContextChip
           label={chip.label}

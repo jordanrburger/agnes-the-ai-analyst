@@ -5,6 +5,7 @@ import json
 from dataclasses import dataclass
 from typing import Any, Literal
 
+from src.workflows import presets as preset_files
 from src.workflows import web_sources
 from src.workflows.dsl import EditorIcon
 
@@ -31,6 +32,7 @@ class InputField:
     required: bool = True
     destination: bool = False
     schema: str = "string"
+    markdown: bool = False
 
 
 @dataclass(frozen=True)
@@ -127,7 +129,7 @@ _SERVICES: dict[str, tuple[str, EditorIcon, str]] = {
     "data": ("Agnes data", "data", "Query tables, find who to contact, search collections"),
     "connections": ("Connections", "connection", "Call a tool of a connected system"),
     "email": ("Email", "email", "Send an email, read the replies"),
-    "slack": ("Slack", "slack", "Post a message"),
+    "slack": ("Slack", "slack", "Read and post messages"),
     "jira": ("Jira", "jira", "Create an issue"),
     "linear": ("Linear", "linear", "Read issues and comments, comment"),
     "artifacts": ("Artifacts", "artifact", "Publish a new version"),
@@ -154,7 +156,6 @@ def action_groups(names: list[str]) -> list[dict[str, Any]]:
 
 
 _ABOUT: dict[str, tuple[str, str]] = {
-    "linear.read_issues": ("linear", "Lists the issues of a Linear project, or only those changed since a time."),
     "linear.read_comments": ("linear", "Lists the comments in a Linear project, or only those added since a time."),
     "linear.create_comment": ("linear", "Adds a comment to one Linear issue."),
     "slack.post_message": ("slack", "Posts a message in a Slack channel."),
@@ -217,7 +218,6 @@ _INPUT_TEXT: dict[str, tuple[str, str]] = {
 }
 
 _CONTRACT_INPUT_TEXT: dict[tuple[str, str], tuple[str, str]] = {
-    ("linear.read_issues", "project"): ("Linear project", "The Linear project to read."),
     ("linear.read_comments", "project"): ("Linear project", "The Linear project whose comments are read."),
     ("jira.create_issue", "project"): ("Jira project", "The Jira project the issue is created in."),
     ("linear.create_comment", "body"): ("Comment", "The comment's text; it may use values from earlier steps."),
@@ -280,27 +280,6 @@ _LINEAR_COMMENTS = {
         }
     },
     "required": ["comments"],
-}
-
-_LINEAR_ISSUES = {
-    "type": "object",
-    "properties": {
-        "issues": {
-            "type": "array",
-            "items": {
-                "type": "object",
-                "properties": {
-                    "id": {"type": "string"},
-                    "identifier": {"type": "string"},
-                    "title": {"type": "string"},
-                    "state": {"type": "string"},
-                    "revision": {"type": "string"},
-                },
-                "required": ["id", "title"],
-            },
-        }
-    },
-    "required": ["issues"],
 }
 
 _QUERY_RESULT = {
@@ -413,20 +392,6 @@ _ACK = {
 
 _CONTRACTS: tuple[ActionContract, ...] = (
     ActionContract(
-        name="linear.read_issues",
-        title="Read Linear issues",
-        provider="linear",
-        effect="read",
-        credential_source="owner_connection",
-        retry="safe",
-        destinations=(DestinationField("project", ("linear_project",)),),
-        inputs=(InputField("project", destination=True), InputField("since", required=False)),
-        output_schema=_LINEAR_ISSUES,
-        source_label="linear_project",
-        mcp_tool="list_issues",
-        mcp_destination_args=(("project", "project"),),
-    ),
-    ActionContract(
         name="linear.read_comments",
         title="Read Linear comments",
         provider="linear",
@@ -505,7 +470,7 @@ _CONTRACTS: tuple[ActionContract, ...] = (
         destinations=(DestinationField("artifact", ("artifact",)),),
         inputs=(
             InputField("artifact", destination=True),
-            InputField("markdown"),
+            InputField("markdown", markdown=True),
             InputField("note", required=False),
         ),
         output_schema={
@@ -780,7 +745,53 @@ _SWITCHED_CONTRACTS: tuple[ActionContract, ...] = (
     ),
 )
 
-REGISTRY: dict[str, ActionContract] = {c.name: c for c in (*_CONTRACTS, *_SWITCHED_CONTRACTS)}
+
+def preset_contract(preset: preset_files.Preset) -> ActionContract:
+    destinations = tuple(i for i in preset.inputs if i.destination is not None)
+    return ActionContract(
+        name=preset.name,
+        title=preset.title,
+        provider=preset.provider,
+        effect="read",
+        credential_source="owner_connection",
+        retry="safe",
+        destinations=tuple(
+            DestinationField(i.name, (str(i.destination),), allow_literal=i.allow_literal) for i in destinations
+        ),
+        inputs=tuple(
+            InputField(i.name, required=i.required, destination=i.destination is not None, schema=i.type)
+            for i in preset.inputs
+        ),
+        output_schema=preset_files.output_schema(preset),
+        source_label=preset.source,
+        mcp_tool=preset.tool,
+        mcp_destination_args=tuple((i.name, i.argument) for i in destinations),
+        mcp_forbidden_args=preset.forbidden_arguments,
+        earlier_fingerprints=preset.earlier_fingerprints,
+    )
+
+
+def _register_presets(presets: tuple[preset_files.Preset, ...]) -> tuple[ActionContract, ...]:
+    taken = {c.name for c in (*_CONTRACTS, *_SWITCHED_CONTRACTS)}
+    for preset in presets:
+        if preset.name in taken:
+            raise preset_files.PresetError(f"{preset.name}: an action of that name exists already")
+        if preset.service not in _SERVICES:
+            raise preset_files.PresetError(f"{preset.name}: {preset.service!r} is not a service")
+        taken.add(preset.name)
+        _ABOUT[preset.name] = (preset.service, preset.description)
+        for field in preset.inputs:
+            if field.label is not None and field.help is not None:
+                _CONTRACT_INPUT_TEXT[(preset.name, field.name)] = (field.label, field.help)
+            elif field.name not in _INPUT_TEXT:
+                raise preset_files.PresetError(f"{preset.name}: input {field.name!r} needs a label and help")
+    return tuple(preset_contract(p) for p in presets)
+
+
+PRESETS: dict[str, preset_files.Preset] = {p.name: p for p in preset_files.load()}
+_PRESET_CONTRACTS = _register_presets(tuple(PRESETS.values()))
+
+REGISTRY: dict[str, ActionContract] = {c.name: c for c in (*_PRESET_CONTRACTS, *_CONTRACTS, *_SWITCHED_CONTRACTS)}
 
 
 def switch_on(contract: ActionContract) -> bool:
@@ -809,8 +820,13 @@ def available_contract(name: str) -> ActionContract | None:
     return get_contract(name)
 
 
+def markdown_inputs(name: str | None) -> list[str]:
+    contract = REGISTRY.get(name or "")
+    return [field.name for field in contract.inputs if field.markdown] if contract else []
+
+
 def list_contracts() -> list[ActionContract]:
-    return [c for c in (*_CONTRACTS, *_SWITCHED_CONTRACTS) if _available(c.name)]
+    return [c for c in (*_PRESET_CONTRACTS, *_CONTRACTS, *_SWITCHED_CONTRACTS) if _available(c.name)]
 
 
 def fingerprints_for(names: set[str] | list[str]) -> dict[str, str]:

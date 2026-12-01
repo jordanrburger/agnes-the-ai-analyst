@@ -11,7 +11,7 @@ from typing import Any
 import numpy as np
 import sqlalchemy as sa
 
-from src.artifacts import nearby_common_terms
+from src.artifacts import nearby_common_terms, search_mirror
 from src.artifacts.nearby_explanation import explanation
 from src.artifacts.search_models import deadline_ms, embeddings_config, nearby_min_score
 from src.artifacts.search_sections import HEADING_SEPARATOR, WINDOW_CHARS, section_body
@@ -380,7 +380,8 @@ def _ann(req: _Request, sources: list[SourceSection]) -> tuple[dict[tuple[str, s
     if not 0 < req.dimensions <= HNSW_MAX_DIMENSIONS:
         raise _Stop(UNAVAILABLE, "The embedding dimensions exceed what the vector index supports.")
     with req.bounded():
-        ready = req.repo.nearby_index_ready(req.dimensions)
+        index_model = search_mirror.serving_model(req.fingerprint, req.dimensions)
+        ready = bool(index_model) or req.repo.nearby_index_ready(req.dimensions)
     if not ready:
         raise _Stop(PENDING, "The vector index is not ready yet; try again later.")
     literals = {s.index: vector_literal(s.vector) for s in sources}
@@ -394,6 +395,7 @@ def _ann(req: _Request, sources: list[SourceSection]) -> tuple[dict[tuple[str, s
                 dimensions=req.dimensions,
                 queries=[(i, literals[i]) for i in indexes],
                 ann=ann,
+                index_model=index_model,
                 **req.common(),
             )
 
@@ -411,6 +413,7 @@ def _ann(req: _Request, sources: list[SourceSection]) -> tuple[dict[tuple[str, s
             pool=pool,
             page_level=page_level,
             threshold=NEARBY_MIN_SIMILARITY,
+            index_model=index_model,
             **req.common(),
         )
     matches: dict[tuple[str, str], list[Match]] = defaultdict(list)

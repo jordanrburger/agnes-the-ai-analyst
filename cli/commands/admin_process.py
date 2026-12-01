@@ -5,10 +5,6 @@ endpoint:
 
   - ``restart``  → ``POST /api/admin/processes/restart``
   - ``restarts`` → ``GET  /api/admin/processes/restarts``
-
-A restart is a request, not an action: each addressed process restarts
-itself within about ten seconds (the scheduler within one tick) through its
-normal graceful shutdown, and its container's restart policy starts it again.
 """
 
 from __future__ import annotations
@@ -54,7 +50,9 @@ def _fail(resp) -> None:
 def restart(
     target: str = typer.Argument(..., help="scheduler | worker | api | gateway"),
     lane: str | None = typer.Option(
-        None, "--lane", help="Only with `worker`: restart only workers running this lane (heavy|light|extraction|agent)."
+        None,
+        "--lane",
+        help="Only with `worker`: restart only workers running this lane (heavy|light|extraction|agent).",
     ),
     yes: bool = typer.Option(False, "--yes", "-y", help="Skip the confirmation prompt."),
     as_json: bool = typer.Option(False, "--json", help="Output as JSON"),
@@ -82,9 +80,13 @@ def restart(
         return
     req = body.get("request") or {}
     typer.echo(f"Restart requested (id {req.get('id')}): {target}{f' / lane {lane}' if lane else ''}.")
-    typer.echo("Each addressed process restarts within about 10s (the scheduler within one tick).")
+    typer.echo(
+        "The addressed processes restart one at a time, each once the previous one is ready again or after five minutes (the scheduler within one tick)."
+    )
     if body.get("affects_serving_process"):
-        typer.echo("The API process that answered is a target too: expect the server to be unavailable briefly.")
+        typer.echo(
+            "The API process that answered is a target too: on an instance with one API process, expect the server to be unavailable briefly."
+        )
     typer.echo("Check progress with: agnes admin process restarts")
 
 

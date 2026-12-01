@@ -73,7 +73,7 @@ description**, but you do both by tool call (below).
 - A metric's `view`, a chart's `metric` and any `tab` must name something the
   file declares, or the sync is refused.
 - Limits: 50 views, 20 parameters per view, 20 tabs, 50 metrics, 50 charts,
-  20 actions, 30 UI targets; the file is at most 256 KiB.
+  30 UI targets, no limit on actions; the file is at most 256 KiB.
 - Unknown keys inside `ui` are refused; an unrecognised top-level key is
   ignored, so a misspelt `metrics` silently declares nothing.
 
@@ -130,7 +130,9 @@ Do every step yourself; never send the person to click **Sync description**.
    the owner approves the card. Pass `allowed_agents=[...]` only when the
    person asked to limit it to some agents. From a terminal:
    `agnes app agent-access <slug> --on`.
-3. **Sync** after every deploy that changes the file:
+3. **Sync** after every deploy of an app that has agent access on, not only when
+   the file changed: a code change can change what an action returns, and the
+   sync is what makes agents see the current description.
    `data_app_agent_access_sync(slug)` (CLI: `--sync`). When it answers
    `synced: false`, fix every entry in `problems` (each names the item and
    field, for example `action_path_invalid` for an action without `path`),
@@ -140,7 +142,11 @@ Do every step yourself; never send the person to click **Sync description**.
    for the owner or an Admin, `problems` says why. `needs_description` means
    the file is missing, invalid or lacks `about` and a view or metric;
    `needs_sync` means a deploy changed it, so sync again.
-5. **Read every view once** with `data_app_view_read`: the sync checks the file,
+5. **After every later deploy**, run steps 3 and 4 again, then read one view with
+   `data_app_view_read` and one `read_only` action with `data_app_action_read`
+   (an `app_waking` or `app_starting` answer means wait about 30 seconds and call
+   again). Say in the summary line that you did, or why you could not.
+6. **Read every view once** with `data_app_view_read`: the sync checks the file,
    not whether its queries run, so a view that names a missing table or column
    fails only here. Call an action with `data_app_action_call` only when the
    person asked you to try it, because it writes through the app.

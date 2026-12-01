@@ -471,6 +471,10 @@ class UnattendedGate(WrapperToolset[None]):
                 await asyncio.to_thread(state.audit_call, name, tool_args, started, False)
                 raise ToolFailed(message)
             needs_card = needs_card and not may_run_unasked(name)
+        if needs_card and name.rsplit("__", 1)[-1] == "message_agent":
+            from app.chat.approval_policy import agent_message_needs_ok
+
+            needs_card = await asyncio.to_thread(agent_message_needs_ok, state.turn.session_id, tool_args)
         if needs_card:
             decision = await asyncio.to_thread(state.approval, name)
             state.transcript.approval(call_id, decision)

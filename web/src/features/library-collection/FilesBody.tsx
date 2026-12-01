@@ -272,7 +272,7 @@ export const FilesBody = ({
       )}
       {q && (
         <DocumentHits
-          search={(term, signal) => client.searchDocuments(page.id, term, signal)}
+          search={(term, signal, narrow) => client.searchDocuments(page.id, term, signal, narrow)}
           q={q}
           title="Found inside other files"
           emptyText={`No other file mentions “${q}”.`}

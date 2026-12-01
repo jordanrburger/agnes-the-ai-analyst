@@ -1,4 +1,4 @@
-import { useLocation, useRouteContext } from '@tanstack/react-router'
+import { useLocation, useRouteContext, useRouterState } from '@tanstack/react-router'
 import {
   useCallback,
   useEffect,
@@ -10,6 +10,9 @@ import {
 import type { Nav } from '../bootstrap'
 import { useRailBell } from '../features/notifications/railBadge'
 import { useNavPins } from '../features/nav-pins/useNavPins'
+import { useAppMenu } from '../features/app-menu/useAppMenu'
+import { appViewPath, pinsBesideSections } from '../features/app-menu/model'
+import { pinIsActive } from '../features/nav-pins/model'
 import { QuickSearch } from '../features/quick-search/QuickSearch'
 import { AppLink } from '../patterns/AppLink'
 import { AgnesIcon, type AgnesIconName } from '../patterns/icons/AgnesIcon'
@@ -19,6 +22,8 @@ import { RailHistory } from './history/RailHistory'
 import { attention, useStatusVersion } from './history/sessionStatus'
 import { RailAccount } from './RailAccount'
 import { RailPinned } from './RailPinned'
+import { RailShortcuts } from './RailShortcuts'
+import { RailAppMenu } from './RailAppMenu'
 import { RailFootCards, useRailCards, usePopover } from './RailCards'
 import {
   activeRows,
@@ -145,6 +150,22 @@ export function AppRail({ nav }: { nav: Nav }) {
     select: (context) => context.bootstrap?.switches?.agent_data_app_access === true,
   })
   const navPins = useNavPins(navPinsOn)
+  const appMenu = useAppMenu(navPinsOn)
+  const inShortcut =
+    navPinsOn &&
+    ((appMenu.data?.sections ?? []).some((section) => pathname === appViewPath(section.app_slug)) ||
+      (navPins.data?.pins ?? []).some((pin) => pinIsActive(pin, pathname, searchStr)))
+  const shortcutSections = appMenu.data?.sections ?? []
+  const shortcutPins = pinsBesideSections(navPins.data?.pins ?? [], shortcutSections)
+  const pinnedTabs = new Set(
+    shortcutPins
+      .filter((pin) => pin.kind === 'app_tab')
+      .map((pin) => `${pin.app_slug}\n${pin.tab_id ?? ''}`),
+  )
+  if (inShortcut) {
+    on.delete('apps')
+    on.delete('artifacts')
+  }
   const bellNews = can.can_notifications === true && (bell.needs_you_new || bell.updates_unread)
   const lookNext = can.look_next === true
   const askUnified = !adminMode && can.can_chat === true && can.home_dashboard === true
@@ -216,13 +237,23 @@ export function AppRail({ nav }: { nav: Nav }) {
 
   useEffect(() => {
     setNavOpen(false)
-    if (adminPage) return
+  }, [pathname, searchStr])
+
+  const shown = useRouterState({ select: (state) => state.resolvedLocation })
+  const leaving = useRouteContext({
+    from: '__root__',
+    select: (context) => context.gate?.state === 'leave',
+  })
+  const shownUrl = shown ? shown.pathname + shown.searchStr : null
+  const shownAdmin = shown ? isAdminPage(nav, railPlace(shown.pathname, shown.searchStr)) : true
+  useEffect(() => {
+    if (!shownUrl || leaving || shownAdmin) return
     try {
-      sessionStorage.setItem(LAST_APP_URL_KEY, pathname + searchStr)
+      sessionStorage.setItem(LAST_APP_URL_KEY, shownUrl)
     } catch {
       return
     }
-  }, [pathname, searchStr, adminPage])
+  }, [shownUrl, leaving, shownAdmin])
 
   useEffect(() => {
     const narrow = window.matchMedia('(max-width: 1024px)')
@@ -258,13 +289,28 @@ export function AppRail({ nav }: { nav: Nav }) {
 
   useEffect(() => {
     if (!navOpen) return
+    const shown = requestAnimationFrame(() => {
+      navRef.current
+        ?.querySelector('.rail-app-shortcuts [aria-current="page"]')
+        ?.scrollIntoView?.({ block: 'nearest' })
+    })
     const onClick = (e: MouseEvent) => {
       const target = e.target as Element | null
       if (navRef.current?.contains(target) || target?.closest('dialog')) return
       setNavOpen(false)
     }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return
+      if (document.querySelector('dialog[open]')) return
+      setNavOpen(false)
+    }
     document.addEventListener('click', onClick)
-    return () => document.removeEventListener('click', onClick)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      cancelAnimationFrame(shown)
+      document.removeEventListener('click', onClick)
+      document.removeEventListener('keydown', onKey)
+    }
   }, [navOpen])
 
   useEffect(() => {
@@ -569,6 +615,15 @@ export function AppRail({ nav }: { nav: Nav }) {
         ) : (
           <>
             <div className="rail-nav rail-nav-top">
+              {can.home_dashboard ? (
+                <Row
+                  id="nav-home"
+                  href="/dashboard"
+                  on={is('home')}
+                  icon={icon('home', is('home'))}
+                  label="Home"
+                />
+              ) : null}
               {can.can_chat ? (
                 <Row
                   id="new-chat"
@@ -591,15 +646,6 @@ export function AppRail({ nav }: { nav: Nav }) {
               {askUnified ? searchRow : null}
               {lookNext ? null : inboxRow}
               {askUnified ? null : searchRow}
-              {can.home_dashboard ? (
-                <Row
-                  id="nav-home"
-                  href="/dashboard"
-                  on={is('home')}
-                  icon={icon('home', is('home'))}
-                  label="Home"
-                />
-              ) : null}
               {lookNext ? inboxRow : null}
               {!tucked && (named || !lookNext || sectioned) ? chatsRow : null}
               {!tucked && named && can.can_agent_profiles && !sectioned ? agentsRow : null}
@@ -772,12 +818,17 @@ export function AppRail({ nav }: { nav: Nav }) {
                 </>
               ) : null}
             </div>
-            {navPinsOn && !adminMode ? (
-              <RailPinned
-                pins={navPins.data?.pins ?? []}
-                pathname={pathname}
-                searchStr={searchStr}
-              />
+            {navPinsOn && !adminMode && (shortcutSections.length > 0 || shortcutPins.length > 0) ? (
+              <RailShortcuts place={`${pathname}${searchStr}`}>
+                <RailAppMenu
+                  sections={shortcutSections}
+                  pathname={pathname}
+                  searchStr={searchStr}
+                  iconMode={iconMode && wide}
+                  pinnedTabs={pinnedTabs}
+                />
+                <RailPinned pins={shortcutPins} pathname={pathname} searchStr={searchStr} />
+              </RailShortcuts>
             ) : null}
             {history ? (
               <RailHistory

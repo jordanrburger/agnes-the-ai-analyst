@@ -1430,13 +1430,14 @@ def create_artifact(
         current={},
     )
     actor = _actor(user)
+    data_reader = _data_reader(request, user)
     data_settings = body.data_settings.fields() if body.data_settings is not None else {}
     content = None
     design_system = RefChange.from_request(body.model_fields_set, "design_system", body.design_system)
     content_system = body.content_system
     try:
         if body.parts is not None:
-            return _create_composed(body, actor, user, cfg, data_settings, svc)
+            return _create_composed(body, actor, user, cfg, data_settings, svc, data_reader)
         if body.starter:
             from src.artifacts.report_starter import resolve_artifact_starter
 
@@ -1470,6 +1471,7 @@ def create_artifact(
             properties=body.properties,
             cover=body.cover,
             data_settings=data_settings,
+            data_reader=data_reader,
         )
     except ArtifactError as exc:
         raise _translate(exc) from exc
@@ -1484,7 +1486,7 @@ def create_artifact(
             **_lock_params(body.queries),
         },
     )
-    return {**pub, "notices": publish_notices(pub, pub)}
+    return {**pub, "notices": publish_notices(pub, pub), "warnings": pub.get("warnings") or []}
 
 
 def _lock_params(queries: Any) -> dict[str, Any]:
@@ -1511,7 +1513,15 @@ def _refuse_mixed_parts(body: Any) -> None:
         )
 
 
-def _create_composed(body: ArtifactCreate, actor: dict, user: Any, cfg: dict, data_settings: dict, svc: Any) -> dict:
+def _data_reader(request: Request, user: Any) -> Any:
+    from app.artifacts.reader_auth import browser_reader
+
+    return browser_reader(request, user)
+
+
+def _create_composed(
+    body: ArtifactCreate, actor: dict, user: Any, cfg: dict, data_settings: dict, svc: Any, data_reader: Any
+) -> dict:
     from src.artifacts.composed_publish import ComposedArtifacts, require_enabled
 
     require_enabled()
@@ -1536,6 +1546,7 @@ def _create_composed(body: ArtifactCreate, actor: dict, user: Any, cfg: dict, da
         properties=body.properties,
         cover=body.cover,
         data_settings=data_settings,
+        data_reader=data_reader,
     )
     log_safe(
         user_id=human_id(user),
@@ -1550,7 +1561,7 @@ def _create_composed(body: ArtifactCreate, actor: dict, user: Any, cfg: dict, da
             **_lock_params(body.queries),
         },
     )
-    return {**pub, "notices": publish_notices(pub, pub)}
+    return {**pub, "notices": publish_notices(pub, pub), "warnings": pub.get("warnings") or []}
 
 
 # ---------------------------------------------------------------------------
@@ -1661,6 +1672,7 @@ def _viewer_context(request: Request, user: Any, pub: dict, seen: dict, level: s
     from app.artifacts import pages as artifact_pages
     from app.auth.elevation import admin_reach
     from app.instance_config import artifact_chat_enabled
+    from app.web.artifact_page_state import artifact_sharing
     from src.repositories import users_repo
     from src.source_access.principal import is_view_as
 
@@ -1707,9 +1719,26 @@ def _viewer_context(request: Request, user: Any, pub: dict, seen: dict, level: s
         "edit": _viewer_edit_entry(request, user, pub, level),
         "numbers": _viewer_numbers(seen),
         **_viewer_systems(pub, head, user),
-        "sharing": _viewer_sharing(pub, svc, pub_access.at_least(level, "manage")),
+        "sharing": artifact_sharing(
+            pub,
+            svc.repo,
+            manage=pub_access.at_least(level, "manage"),
+            public_links=artifacts_config().get("external_access") != "deny",
+        ),
         "status_bars": _viewer_status_bars(),
+        **_viewer_page_flags(pub),
     }
+
+
+def _viewer_page_flags(pub: dict) -> dict:
+    from app.artifacts.page_context import page_flags
+
+    if pub.get("status") != "trashed":
+        try:
+            return page_flags(pub)
+        except RequiresPostgresBackend:
+            pass
+    return {"knowledge_spaces_enabled": False, "space_reader_enabled": False, "is_space": False, "has_pages": False}
 
 
 def _is_brain_page(artifact: dict) -> bool:
@@ -1725,36 +1754,6 @@ def _viewer_status_bars() -> dict:
         "draft_mode": config.get("status_bars_draft_mode", "badge"),
         "expiry_warning_days": config.get("status_bars_expiry_warning_days", 14),
     }
-
-
-def _viewer_sharing(pub: dict, svc: Any, manage: bool) -> dict | None:
-    from app.auth.system_users import is_brain_artifact
-    from app.web.artifact_page_state import artifact_shared_with
-    from src.repositories import artifacts_repo
-
-    if is_brain_artifact(pub):
-        from src.brain_pages.access import brain_sharing
-
-        found = brain_sharing(str(pub["id"]))
-        return {**found, "people": 0 if manage else None} if found["level"] == "groups" else found
-    if pub_access.public_link_active(pub) and artifacts_config().get("external_access") != "deny":
-        return {"level": "public"}
-    if pub_access.everyone_column_active(pub):
-        return {"level": "everyone"}
-    try:
-        shared = [g for g in artifact_shared_with(svc.repo, pub["id"]) if not g.get("ended")]
-        groups = [g for g in shared if not g.get("is_everyone")]
-        people = sum(1 for g in artifacts_repo().user_grants_for(pub["id"]) if not g.get("ended"))
-    except RequiresPostgresBackend:
-        return None
-    except Exception:
-        log.exception("viewer sharing lookup failed for artifact=%s", pub.get("id"))
-        return None
-    if any(g.get("is_everyone") for g in shared):
-        return {"level": "everyone"}
-    if not groups and not people:
-        return {"level": "private"}
-    return {"level": "groups", "groups": [str(g["name"]) for g in groups], "people": people if manage else None}
 
 
 def _viewer_systems(pub: dict, head: dict | None, user: Any) -> dict:
@@ -2025,13 +2024,15 @@ def purge_artifact(ctx: Any = Depends(_require_owner), svc: Any = Depends(_servi
     response_model=ArtifactVersionPublished,
     response_model_exclude_unset=True,
 )
-def submit_version(body: VersionSubmit, ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -> dict:
+def submit_version(
+    body: VersionSubmit, request: Request, ctx: Any = Depends(_require_read), svc: Any = Depends(_service)
+) -> dict:
     """Publish a new live version — Editors only; the service refuses
     anyone else with a hint to send a document comment instead."""
     user, pub, level = ctx
     try:
         if body.parts is not None:
-            return _submit_composed(body, user, pub, level, svc)
+            return _submit_composed(body, user, pub, level, svc, _data_reader(request, user))
         v = svc.submit_version(
             actor=_actor(user, level=level),
             artifact_id=pub["id"],
@@ -2048,6 +2049,7 @@ def submit_version(body: VersionSubmit, ctx: Any = Depends(_require_read), svc: 
             keywords=body.keywords,
             properties=body.properties,
             require_head=body.require_head,
+            data_reader=_data_reader(request, user),
         )
     except ArtifactError as exc:
         raise _translate(exc) from exc
@@ -2064,10 +2066,11 @@ def submit_version(body: VersionSubmit, ctx: Any = Depends(_require_read), svc: 
         "head_version": fresh.get("head_version"),
         "head_pinned": fresh.get("head_mode") == "pinned",
         "notices": publish_notices(v, fresh),
+        "warnings": v.get("warnings") or [],
     }
 
 
-def _submit_composed(body: VersionSubmit, user: Any, pub: dict, level: str, svc: Any) -> dict:
+def _submit_composed(body: VersionSubmit, user: Any, pub: dict, level: str, svc: Any, data_reader: Any) -> dict:
     from src.artifacts.composed_publish import ComposedArtifacts, require_enabled
 
     require_enabled()
@@ -2087,6 +2090,7 @@ def _submit_composed(body: VersionSubmit, user: Any, pub: dict, level: str, svc:
         keywords=body.keywords,
         properties=body.properties,
         require_head=body.require_head,
+        data_reader=data_reader,
     )
     log_safe(
         user_id=human_id(user),
@@ -2101,6 +2105,7 @@ def _submit_composed(body: VersionSubmit, user: Any, pub: dict, level: str, svc:
         "head_version": fresh.get("head_version"),
         "head_pinned": fresh.get("head_mode") == "pinned",
         "notices": publish_notices(v, fresh),
+        "warnings": v.get("warnings") or [],
     }
 
 

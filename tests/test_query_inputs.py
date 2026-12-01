@@ -18,7 +18,7 @@ TYPED_VALUES = {
     "DOUBLE": 1.5,
     "BOOLEAN": True,
     "DATE": datetime.date(2026, 1, 1),
-    "TIMESTAMP": datetime.datetime(2026, 1, 1, 12, 30),
+    "TIMESTAMP": datetime.datetime(2026, 1, 1, 12, 30),  # noqa: DTZ001
     "JSON": '{"count":3}',
 }
 

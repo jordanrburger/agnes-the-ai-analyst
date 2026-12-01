@@ -37,6 +37,11 @@ def table_registry_fresh_reads() -> AbstractContextManager[None]:
     return _scoped(None)
 
 
+def ensure_table_registry_read_scope() -> AbstractContextManager[None]:
+    memo = _scope.get()
+    return _scoped({} if memo is None else memo)
+
+
 def within_read_scope(repo: Any) -> Any:
     memo = _scope.get()
     return repo if memo is None else _MemoizedRegistry(repo, memo)

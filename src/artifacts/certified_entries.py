@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 from functools import lru_cache
 from typing import Any, TypeVar
 
-from src.artifacts import provenance
+from src.artifacts import provenance, reader_params
 from src.artifacts.errors import ArtifactError
 from src.artifacts.queries import MetricRefused, Query
 from src.request_memo import memoized
@@ -26,11 +26,13 @@ PARAMETERS_INCOMPATIBLE = "parameters_incompatible"
 INPUT_NEEDS_VIEWER_MODE = "input_needs_viewer_mode"
 INPUTS_INVALID = "inputs_invalid"
 CHECK_MISSING = "check_missing"
+DATES_MOVED = "dates_moved"
+DATES_MOVED_TEXT = "the dates of this entry moved to a new day and its numbers for today are not computed yet"
 CHECK_MISMATCH = "check_mismatch"
 CHECK_ERROR = "check_error"
 CHECK_OVERDUE = "check_overdue"
 DATA_TOO_OLD = "data_too_old"
-TRUNCATED = "truncated"
+ROW_CAP_EXCEEDED = "row_cap_exceeded"
 INPUT_COLUMN_MISSING = query_inputs.INPUT_COLUMN_MISSING
 FEATURE_DISABLED = "feature_disabled"
 LOCKED_TO_EARLIER_DEFINITION = "locked_to_earlier_definition"
@@ -97,6 +99,7 @@ class Current:
     message: str | None = None
     sql: str | None = None
     values: dict[str, Any] | None = None
+    stored: dict[str, Any] | None = None
     frozen: bool = False
     locked: bool = False
     behind: bool = False
@@ -137,6 +140,7 @@ class Resolution:
     query: dict[str, Any] | None = None
     certification: dict[str, Any] | None = None
     params: dict[str, Any] | None = None
+    params_stored: dict[str, Any] | None = None
     certifier_email: str | None = None
     inputs_fetched_at: datetime | None = None
 
@@ -169,6 +173,27 @@ def _bind(definition: dict[str, Any], params: dict[str, Any], bindings: frozense
         json.dumps(params, sort_keys=True, default=str),
         bindings,
     )
+
+
+def _relative_forms(params: dict[str, Any]) -> dict[str, Any] | None:
+    stored = {name: value for name, value in params.items() if reader_params.is_relative(value)}
+    return dict(params) if stored else None
+
+
+def _resolved(definition: dict[str, Any], params: dict[str, Any]) -> dict[str, Any]:
+    dates = {spec.name for spec in binder.normalize_parameters(definition["parameters"]) if spec.type == "date"}
+    day = reader_params.today()
+    resolved: dict[str, Any] = {}
+    for name, value in params.items():
+        if name in dates:
+            resolved[name] = reader_params.resolve_relative(value, name, day)
+        elif isinstance(value, dict) and reader_params.is_relative(value):
+            raise CertifiedQueryError(
+                "invalid_parameter_value", f"parameter '{name}' is not a date, so it takes no relative date"
+            )
+        else:
+            resolved[name] = value
+    return resolved
 
 
 def pin_entry(query: Query, artifact_id: str | None = None) -> tuple[Query, str, frozenset[str]]:
@@ -213,10 +238,12 @@ def pin_entry(query: Query, artifact_id: str | None = None) -> tuple[Query, str,
             if lock is None
             else 'unlock the entry, or publish it with "lock": false',
         )
+    written = dict((query.certified or {}).get("params") or {})
     try:
-        bound = _bind(definition, (query.certified or {}).get("params") or {}, _input_bindings(definition))
+        bound = _bind(definition, _resolved(definition, written), _input_bindings(definition))
     except CertifiedQueryError as exc:
         raise MetricRefused(exc.message) from exc
+    stored = {**bound.values, **{name: value for name, value in written.items() if reader_params.is_relative(value)}}
     input_names = query_inputs.names(definition.get("inputs"))
     try:
         tables = resolve_table_dependencies(bound.sql, catalog=table_registry_repo(), skip_names=input_names)
@@ -229,7 +256,7 @@ def pin_entry(query: Query, artifact_id: str | None = None) -> tuple[Query, str,
         "reference_owner_user_id": cert["reference_owner_user_id"],
         "tables": sorted(tables),
     }
-    return replace(query, certified={"slug": slug, "params": dict(bound.values)}, pin=pin), bound.sql, input_names
+    return replace(query, certified={"slug": slug, "params": stored}, pin=pin), bound.sql, input_names
 
 
 def _overlaid(definition: dict[str, Any], lock: dict[str, Any]) -> dict[str, Any]:
@@ -285,12 +312,13 @@ def _bound_state(query: Query, definition: dict[str, Any], cert: dict[str, Any])
     except CertifiedQueryError as exc:
         text = f"{LAPSE_TEXT[INPUTS_INVALID]} ({exc.message}), so no rows are shown"
         return _lapsed(definition, INPUTS_INVALID, text)
+    written = dict((query.certified or {}).get("params") or {})
     try:
-        bound = _bind(definition, dict((query.certified or {}).get("params") or {}), bindings)
+        bound = _bind(definition, _resolved(definition, written), bindings)
     except CertifiedQueryError as exc:
         text = f"{LAPSE_TEXT[PARAMETERS_INCOMPATIBLE]} ({exc.message}), so no rows are shown"
         return _lapsed(definition, PARAMETERS_INCOMPATIBLE, text)
-    return Current(definition, cert, sql=bound.sql, values=dict(bound.values))
+    return Current(definition, cert, sql=bound.sql, values=dict(bound.values), stored=_relative_forms(written))
 
 
 def _lapsed(definition: dict[str, Any] | None, reason: str, message: str | None = None) -> Current:
@@ -310,9 +338,10 @@ def current(query: Query) -> Current:
     return scoped(("certified_current", *entry_key(query)), lambda: _resolve(query, *_known_lock(query)))
 
 
-def entry_key(query: Query) -> tuple[str | None, str, bool, str, str]:
+def entry_key(query: Query) -> tuple[str | None, str, bool, str, str, str]:
     params = json.dumps((query.certified or {}).get("params") or {}, sort_keys=True, default=str)
-    return query.artifact_id, query.name, query.lock is False, query_id(query), params
+    day = reader_params.today().isoformat()
+    return query.artifact_id, query.name, query.lock is False, query_id(query), params, day
 
 
 def fresh(query: Query) -> Current:
@@ -428,6 +457,30 @@ def matches(evidence: Any, state: Current) -> bool:
     return state.same_as({"id": evidence.get("certification_id"), "definition_hash": evidence.get("definition_hash")})
 
 
+def echo(values: Any) -> Any:
+    return json.loads(json.dumps(values, sort_keys=True, default=str))
+
+
+def dates_moved(evidence: Any, state: Current) -> bool:
+    if state.stored is None or (state.lapse is not None and not state.frozen) or not _is_certified(evidence):
+        return False
+    if evidence.get("lapsed") or evidence.get("failed"):
+        return False
+    return echo(evidence.get("params_echo")) != echo(state.values)
+
+
+def only_dates_moved(evidence: Any, state: Current) -> bool:
+    if not _is_certified(evidence) or evidence.get("lapsed") or evidence.get("failed") or state.lapse is not None:
+        return False
+    if echo(evidence.get("params_stored")) != echo(state.stored):
+        return False
+    moving = {name for name, value in (state.stored or {}).items() if reader_params.is_relative(value)}
+    recorded, now = echo(evidence.get("params_echo")) or {}, echo(state.values) or {}
+    if not isinstance(recorded, dict) or set(recorded) != set(now):
+        return False
+    return all(recorded[name] == now[name] for name in now if name not in moving)
+
+
 def servable(evidence: Any, state: Current, conn: Any = None) -> bool:
     if not state.frozen:
         return matches(evidence, state)
@@ -471,7 +524,8 @@ def carryable(query: Any, prior: Any) -> bool:
         state = fresh(query)
     except Exception:  # noqa: BLE001
         return False
-    return not state.has_inputs and servable(prior.get("evidence"), state)
+    evidence = prior.get("evidence")
+    return not state.has_inputs and servable(evidence, state) and not dates_moved(evidence, state)
 
 
 def moved(query: Query, certification: dict[str, Any] | None) -> Hold | None:
@@ -483,11 +537,15 @@ def moved(query: Query, certification: dict[str, Any] | None) -> Hold | None:
     return None
 
 
-def hold(query: Query, evidence: Any, *, mode: str | None, stored: bool = False) -> Hold | None:
-    return hold_of(current(query), evidence, mode=mode, stored=stored)
+def hold(
+    query: Query, evidence: Any, *, mode: str | None, stored: bool = False, as_recorded: bool = False
+) -> Hold | None:
+    return hold_of(current(query), evidence, mode=mode, stored=stored, as_recorded=as_recorded)
 
 
-def hold_of(state: Current, evidence: Any, *, mode: str | None, stored: bool = False) -> Hold | None:
+def hold_of(
+    state: Current, evidence: Any, *, mode: str | None, stored: bool = False, as_recorded: bool = False
+) -> Hold | None:
     if state.lapse is not None and not (state.frozen and servable(evidence, state)):
         return Hold(state.lapse, str(state.message))
     if state.has_inputs and mode == "shared":
@@ -496,6 +554,8 @@ def hold_of(state: Current, evidence: Any, *, mode: str | None, stored: bool = F
         return Hold(FEATURE_DISABLED, INPUTS_OFF_TEXT)
     if (stored or _is_certified(evidence)) and not servable(evidence, state):
         return Hold(CERTIFICATION_SUPERSEDED, LAPSE_TEXT[CERTIFICATION_SUPERSEDED])
+    if dates_moved(evidence, state) and not (as_recorded and only_dates_moved(evidence, state)):
+        return Hold(DATES_MOVED, DATES_MOVED_TEXT)
     return None
 
 
@@ -514,7 +574,9 @@ def refreshable_on_open(
     evidence = (row or {}).get("evidence") or {}
     if (row or {}).get("last_error"):
         return True
-    if _is_certified(evidence) and (evidence.get("failed") or not matches(evidence, state)):
+    if _is_certified(evidence) and (
+        evidence.get("failed") or not matches(evidence, state) or dates_moved(evidence, state)
+    ):
         return True
     if state.behind or not (state.definition or {}).get("refresh_on_open"):
         return False
@@ -560,6 +622,7 @@ def resolution_of(state: Current) -> Resolution:
         query=state.definition,
         certification=state.certification,
         params=state.values,
+        params_stored=state.stored,
         certifier_email=users_repo().get_by_ids([certified_by]).get(certified_by),
     )
 
@@ -612,6 +675,8 @@ def build_evidence(
         "unverified": unverified,
         "computed_at": now.isoformat(),
     }
+    if resolution.params_stored is not None:
+        evidence["params_stored"] = resolution.params_stored
     if resolution.inputs_fetched_at is not None:
         evidence["inputs_fetched_at"] = resolution.inputs_fetched_at.isoformat()
     return evidence
@@ -736,6 +801,8 @@ def evaluate(
     if held is not None:
         unnamed = _without_missing_columns(evidence)
         return shown("unverified" if held.reason == FEATURE_DISABLED else "lapsed", held.reason, unnamed)
+    if row.get("truncated"):
+        return shown("unverified", ROW_CAP_EXCEEDED, None, None)
     if evidence is None or evidence.get("failed"):
         return shown("unverified", provenance.PROVENANCE_UNKNOWN, None, None)
     from app.instance_config import get_metric_governance_enabled
@@ -758,8 +825,6 @@ def evaluate(
         return shown("unverified", provenance.PROVENANCE_UNKNOWN, health=view)
     if evidence.get("unverified"):
         return shown("unverified", str(evidence["unverified"]), health=view)
-    if row.get("truncated"):
-        return shown("unverified", TRUNCATED, health=view)
     expires = evidence.get("expires_at")
     if not expires:
         return shown("unverified", provenance.PROVENANCE_UNKNOWN, health=view)
@@ -783,5 +848,6 @@ def detail(evidence: Any) -> dict[str, Any] | None:
         "definition_hash": evidence.get("definition_hash"),
         "compiled_sql": evidence.get("compiled_sql"),
         "params_echo": evidence.get("params_echo"),
+        "params_stored": evidence.get("params_stored"),
         "dependencies": evidence.get("dependencies") or [],
     }

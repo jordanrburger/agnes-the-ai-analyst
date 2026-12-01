@@ -801,23 +801,33 @@ class ImprovementProposalsPgRepository:
                 found.setdefault(target_id, []).append((decision_id, status))
         return found
 
-    def open_conflicts_on(self, target_id: str, statement_norm: str, *, reader: MemoryReader) -> list[str]:
+    def open_conflicts_about(
+        self, item_ids: Sequence[str], *, reader: MemoryReader, conn: Connection | None = None
+    ) -> list[str]:
         reader.require_organisation()
+        named = sorted({str(i) for i in item_ids if i})
+        if not named:
+            return []
         proposals = self._proposals
+        listed = proposals.c.payload["conflict_item_ids"]
         stmt = (
             sa.select(proposals.c.id)
             .where(
                 proposals.c.target_kind == TARGET_KIND_MEMORY,
-                proposals.c.target_id == target_id,
-                proposals.c.action == "resolve_conflict",
                 proposals.c.status.in_(OPEN_STATUSES),
-                _normalised(proposals.c.payload["statement"].astext) == statement_norm,
+                sa.or_(
+                    sa.and_(proposals.c.action == "resolve_conflict", proposals.c.target_id.in_(named)),
+                    sa.and_(
+                        sa.func.jsonb_typeof(listed) == "array",
+                        listed.has_any(sa.cast(named, ARRAY(sa.String))),
+                    ),
+                ),
                 reader.proposal_clause(proposals),
             )
             .order_by(proposals.c.created_at, proposals.c.id)
         )
-        with self._engine.connect() as conn:
-            return [row[0] for row in conn.execute(stmt)]
+        with self._conn(conn) as c:
+            return [row[0] for row in c.execute(stmt)]
 
     def delete_evidence_for_threads(self, keys: Sequence[tuple[str, str]]) -> int:
         wanted = [(source, thread_id) for source, thread_id in dict.fromkeys(keys) if source and thread_id]
@@ -1284,9 +1294,13 @@ class ImprovementProposalsPgRepository:
         evaluations = MemoryCheckEvaluation.__table__
         status = self._latest_check(evaluations.c.status)
         reason = self._latest_check(evaluations.c.reason)
+        needs_person = proposals.c.payload[NEEDS_PERSON_KEY].astext
+        undecided = proposals.c.status.notin_((STATUS_APPLIED, STATUS_REJECTED))
         return sa.case(
             (proposals.c.target_kind != TARGET_KIND_MEMORY, "not_checked"),
             (sa.or_(proposals.c.status == STATUS_EVALUATING, status == "running"), "checking"),
+            (sa.and_(needs_person == "recheck_failed", undecided), "failed"),
+            (sa.and_(needs_person.is_not(None), undecided), "could_not_check"),
             (
                 sa.and_(
                     proposals.c.status.in_((STATUS_APPLIED, STATUS_REJECTED)),

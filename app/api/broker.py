@@ -28,8 +28,8 @@ import random
 import re
 import time
 import uuid
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timezone
-from time import monotonic_ns
 from typing import Any, Dict, Optional
 from urllib.parse import unquote, urlsplit
 
@@ -41,6 +41,7 @@ from starlette.requests import ClientDisconnect
 
 from app.api import broker_count_tokens_cache
 from app.api.broker_agent_policy import (
+    BUDGET_STOP_CAPPED,
     cached_month_total,
     check_budget,
     check_model,
@@ -49,9 +50,11 @@ from app.api.broker_agent_policy import (
     mark_budget_refused,
     parse_usage,
     parse_usage_from_edges,
+    record_budget_stop,
     run_budget_state,
     usage_accumulator,
 )
+from app.api.broker_answer_cap import MESSAGES_WIRE, AnswerUnaffordable, CappedBody, cap_body, count_payload
 from app.api.broker_vertex import (
     COUNT_TOKENS_MODEL,
     count_tokens_to_vertex,
@@ -72,16 +75,12 @@ from app.auth.jwt import create_access_token
 from app.auth.pat_resolver import ADMIN_GATE_CLOSED_CLAIM
 from app.chat.turn_context import TurnRecord, read_turn, started_no_later_than
 from app.chat.turn_usage import add_turn_timing, add_turn_usage
-from src.net import ssrf_safe_client
-from src.observability import content_policy as _content_policy
 from src.observability import otel as _otel
 from src.observability.llm_context import LlmCallContext
 from src.observability.llm_error_reason import classify_error_reason
 from src.observability.llm_record import LlmCallRecord, build_record
-from src.observability.otlp_scrub import OtlpBatchUndecodable, empty_export_response, scrub_logs, scrub_traces
 from src.agent_action_policy import is_action_mode_session
 from src.agent_scope_intersection import agent_is_passthrough
-from src.agent_exchanges import guard as exchange_guard
 from src.source_access import outside_text
 from src.audit_context import broker_replay
 from src.audit_helpers import log_safe
@@ -137,6 +136,16 @@ def _broker_admin_reads_enabled() -> bool:
     from app.instance_config import feature_enabled
 
     return feature_enabled("chat", "broker_admin_reads", env_var="AGNES_CHAT_BROKER_ADMIN_READS", default=True)
+
+
+def _admin_tools_allow(session_id: Any, session_row: Any) -> bool:
+    user_id = _replay_actor_user_id(session_id, session_row)
+    if not session_id or not user_id:
+        return False
+    from src.agent_admin_tools import session_agent_allows
+
+    session = session_row if session_row is not None else chat_session_repo().get_session(str(session_id))
+    return session is not None and session_agent_allows(session, str(user_id))
 
 
 def _admin_write_session_eligible(session_id: Any, session_row: Any) -> bool:
@@ -516,7 +525,6 @@ def require_broker_ticket(request: Request) -> Dict[str, Any]:
     thread pool — the body does a synchronous ``ticket_repo().resolve`` DB
     read that must not run on the single uvicorn event loop (Tier 1, PR #188).
     """
-    dependency_started_ns = monotonic_ns()
     auth = request.headers.get("authorization", "")
     token = auth[7:] if auth.lower().startswith("bearer ") else ""
     if not token:
@@ -570,10 +578,6 @@ def require_broker_ticket(request: Request) -> Dict[str, Any]:
         )
         note_step_refusal(row.get("session_id"), step_refusal)
         raise HTTPException(status_code=403, detail=step_refusal)
-    from app.chat.copilot_policy import FAST_CONVERSATION_SCOPE
-
-    if row.get("scope") == FAST_CONVERSATION_SCOPE:
-        request.state.copilot_broker_dependency_timing = (dependency_started_ns, monotonic_ns())
     return row
 
 
@@ -629,7 +633,8 @@ def _require_scope(row: Dict[str, Any], *scopes: str) -> None:
 
 
 _ACTION_MODE_PATH = re.compile(
-    r"^/api/mcp/passthrough/(?:tools|tools/[^/]+/call|sources/[^/]+|instructions)$",
+    r"^/api/mcp/passthrough/(?:tools|tools/[^/]+/call|sources/[^/]+|instructions)$"
+    r"|^/api/workflow-steps/data/(?:query|search|read)$",
 )
 
 
@@ -794,14 +799,6 @@ async def _replay(request: Request, row: Dict[str, Any], body: Dict[str, Any]) -
             client_kind="broker",
         )
         raise HTTPException(status_code=403, detail=outside_text.REFUSAL_CODE)
-    if await asyncio.to_thread(exchange_guard.refuses_replay, row.get("session_id"), method, match_path):
-        log_safe(
-            action="broker_exchange_answer_write_rejected",
-            params={"path": match_path, "method": method, "session_id": row.get("session_id")},
-            result="denied",
-            client_kind="broker",
-        )
-        raise HTTPException(status_code=403, detail=exchange_guard.REFUSAL_CODE)
 
     # Admin mutations are never brokered — refuse before touching identity,
     # regardless of whether the resolved identity is itself an admin. The
@@ -827,7 +824,12 @@ async def _replay(request: Request, row: Dict[str, Any], body: Dict[str, Any]) -
         raise HTTPException(status_code=403, detail="interactive_session_required")
 
     is_admin_route = match_path.startswith(_ADMIN_PATH_PREFIX) or _route_requires_admin(request.app, method, match_path)
-    admin_read_allowed = method in _ADMIN_READ_METHODS and row.get("scope") == "main" and _broker_admin_reads_enabled()
+    admin_read_allowed = (
+        method in _ADMIN_READ_METHODS
+        and row.get("scope") == "main"
+        and _broker_admin_reads_enabled()
+        and await asyncio.to_thread(_admin_tools_allow, row.get("session_id"), session_row)
+    )
     admin_write_replayable = (
         is_admin_route
         and not admin_read_allowed
@@ -938,8 +940,7 @@ def _agent_and_caller_for_ticket(
     ``caller_user_id`` (C2.4, per-caller usage attribution) is the session's
     own ``user_email`` — set SERVER-SIDE at session-creation time
     (``ChatManager.create_session`` for native chat/agent sessions,
-    ``app.api.kai._create_session_and_credential`` for the embedded turn
-    engine's ``llm``-scoped ticket) — resolved to a user id. It is never
+    ``ChatManager`` for the ``llm``-scoped ticket) — resolved to a user id. It is never
     re-derived from anything the ticket-holder (sandbox relay or engine)
     could shape, so it cannot be spoofed by the caller's own request. For a
     session running a SHARED agent (C2.3) this is the grantee actually
@@ -1080,18 +1081,6 @@ async def agnes_foundation(request: Request, row: Dict[str, Any] = Depends(requi
         )
         answers = outside_text.refusal_response(outside_refused)
         return JSONResponse(answers if len(answers) > 1 else answers[0])
-    refused = await asyncio.to_thread(
-        exchange_guard.refused_tool_calls, request.app, row.get("session_id"), await request.body()
-    )
-    if refused:
-        log_safe(
-            action="broker_exchange_answer_write_rejected",
-            params={"tools": [name for _id, name in refused if name][:10], "session_id": row.get("session_id")},
-            result="denied",
-            client_kind="broker",
-        )
-        answers = exchange_guard.refusal_response(refused)
-        return JSONResponse(answers if len(answers) > 1 else answers[0])
     from app.api import sandbox_foundation
 
     token = await asyncio.to_thread(sandbox_foundation._mint_mcp_access_token, row["session_id"], native_sandbox=True)
@@ -1181,8 +1170,6 @@ async def data_apps_git_broker(
     reason to revisit, not a reason to stream today.
     """
     _require_scope(row, "data_apps")
-    if await asyncio.to_thread(exchange_guard.refuses_session, row.get("session_id")):
-        raise HTTPException(status_code=403, detail=exchange_guard.REFUSAL_CODE)
     if await asyncio.to_thread(outside_text.session_id_is_outside_text, row.get("session_id")):
         raise HTTPException(status_code=403, detail=outside_text.REFUSAL_CODE)
 
@@ -1332,8 +1319,6 @@ async def data_apps_broker(request: Request, row: Dict[str, Any] = Depends(requi
     pure defense-in-depth against relying on "it happens to 404".
     """
     _require_scope(row, "data_apps")
-    if await asyncio.to_thread(exchange_guard.refuses_session, row.get("session_id")):
-        raise HTTPException(status_code=403, detail=exchange_guard.REFUSAL_CODE)
     if await asyncio.to_thread(outside_text.session_id_is_outside_text, row.get("session_id")):
         raise HTTPException(status_code=403, detail=outside_text.REFUSAL_CODE)
     body = await request.json()
@@ -1688,147 +1673,6 @@ async def _start_otel_completion_span(
     )
 
 
-#: The three OTLP/HTTP signal paths an SDK exports to. Exact allowlist — the
-#: relay forwards whatever path the sandbox names, so anything else is refused
-#: here and never resolved against the collector.
-_OTLP_SIGNALS = frozenset({"traces", "metrics", "logs"})
-#: One OTLP export batch is bounded by the SDK's batch processor (hundreds of
-#: KiB at the very most); anything past this is not telemetry.
-_OTLP_MAX_BODY_BYTES = 8 * 1024 * 1024
-_OTLP_TIMEOUT = httpx.Timeout(connect=10.0, read=30.0, write=30.0, pool=10.0)
-#: Inbound headers worth forwarding: the wire format and its compression. The
-#: relay already dropped the credential/hop-by-hop sets; everything else is
-#: the sandbox's business, not the collector's. ``content-encoding`` survives
-#: only when the batch is forwarded as received — a batch the content policy
-#: decoded and re-serialised leaves here uncompressed, and says so.
-_OTLP_FORWARDED_REQUEST_HEADERS = frozenset({"content-type", "content-encoding"})
-
-
-_otlp_collector = _otel.collector
-_parse_otlp_headers = _otel.parse_otlp_headers
-
-
-def _empty_otlp_success(signal: str) -> Response:
-    return Response(content=empty_export_response(signal), status_code=200, media_type="application/x-protobuf")
-
-
-@router.post("/otlp/v1/{signal}", name="otlp_proxy")
-async def otlp_proxy(signal: str, request: Request, row: Dict[str, Any] = Depends(require_broker_ticket)) -> Response:
-    """Forward one OTLP/HTTP export batch from the engine's sandbox to the
-    instance's collector, credential injected server-side.
-
-    Accepts ONLY the ``kai_otlp`` scope — the ticket ``/api/kai/tickets`` mints
-    for the relay's ``otlp`` scope on every turn; an ``llm``/``main`` ticket
-    is refused with the usual scope-mismatch audit. The collector is the
-    instance's own (``observability.otlp.endpoint`` with the ``otlp/headers``
-    vault row), reached only through the SSRF-safe client with no redirects:
-    https to a public address, unless the deployment pins the endpoint with
-    ``AGNES_CONFIG_ENDPOINT_LOCKS``, which also admits a private network
-    address (plain http only to one). Without one — the endpoint unset, unreadable or
-    refused, or the vault row unreadable or not a safe header set — the
-    batch is accepted and dropped: ``200`` with the signal's empty OTLP
-    success response, nothing sent upstream, and the route logs nothing for
-    it. Export off is a runtime setting, and the engine's turn must never
-    fail on it.
-
-    The body is the SDK's protobuf batch. It is forwarded under the
-    instance's content-export policy (``observability.content_export`` —
-    :mod:`src.observability.content_policy`), the same record the broker's
-    own completion spans obey, because the sandbox's spans carry the prompt
-    and the answer in their attributes:
-
-    - ``full`` — forwarded byte-for-byte with its compression header.
-    - ``pseudonymized`` — traces and log bodies rewritten through the
-      instance anonymizer; the batch is re-serialized uncompressed.
-    - ``off`` (the default) — the content attributes are stripped from
-      traces (the structural turn/step/tool spans still flow) and a logs
-      batch is accepted and dropped, so the exporter sees a 2xx rather than
-      retrying a decision the operator made.
-
-    Metrics carry counts, never content, and are always forwarded as sent.
-
-    **The relay fails closed on content:** under ``off`` / ``pseudonymized``
-    a batch it cannot decode is refused with ``400 otlp_batch_undecodable``,
-    never forwarded unstripped — a relay that cannot read a batch cannot
-    claim the batch is free of content.
-
-    The collector's 2xx body comes back as-is (the OTLP success response),
-    its error text never does — the status (and ``Retry-After``, which the
-    exporter's retry honours) is enough.
-    """
-    _require_scope(row, "kai_otlp")
-    if signal not in _OTLP_SIGNALS:
-        raise HTTPException(status_code=404, detail={"code": "otlp_signal_not_supported"})
-    collector = _otlp_collector()
-    if collector is None:
-        return _empty_otlp_success(signal)
-    base, operator_headers = collector.endpoint, dict(collector.headers)
-    # Refuse a declared-oversized batch before buffering it; the post-read
-    # check below still catches an undeclared or lying length.
-    declared = request.headers.get("content-length", "")
-    if declared.isdigit() and int(declared) > _OTLP_MAX_BODY_BYTES:
-        raise HTTPException(status_code=413, detail={"code": "otlp_batch_too_large"})
-    body = await request.body()
-    if len(body) > _OTLP_MAX_BODY_BYTES:
-        raise HTTPException(status_code=413, detail={"code": "otlp_batch_too_large"})
-
-    # The relay is workload `chat` by definition (spec 3.6): the engine's
-    # sandbox exports one turn's own spans, so its content obeys the same
-    # `chat` allowlist entry as the broker's own completion spans, never a
-    # different one.
-    mode = _content_policy.content_export_mode(workload="chat")
-    if mode != "off" and _otel.session_content_withheld(row.get("session_id")):
-        mode = "off"
-    encoding: Optional[str] = request.headers.get("content-encoding")
-    try:
-        if signal == "traces" and mode != "full":
-            body = scrub_traces(body, mode=mode, content_encoding=encoding)
-            encoding = None
-        elif signal == "logs" and mode != "full":
-            if mode == "off":
-                return _empty_otlp_success(signal)
-            body = scrub_logs(body, mode=mode, content_encoding=encoding) or b""
-            encoding = None
-    except OtlpBatchUndecodable as exc:
-        logger.warning("broker: refused an undecodable %s batch under content mode %s", signal, mode)
-        raise HTTPException(status_code=400, detail={"code": "otlp_batch_undecodable"}) from exc
-
-    headers = {k: v for k, v in request.headers.items() if k.lower() in _OTLP_FORWARDED_REQUEST_HEADERS}
-    headers.setdefault("content-type", "application/x-protobuf")
-    if encoding is None:
-        # The batch was decoded and re-serialised — whatever the sandbox
-        # compressed, what leaves here is plain protobuf.
-        headers = {k: v for k, v in headers.items() if k.lower() != "content-encoding"}
-    headers.update(operator_headers)
-    client_cm = ssrf_safe_client.build_async_client(
-        timeout=_OTLP_TIMEOUT, follow_redirects=False, **collector.guard_options()
-    )
-    try:
-        async with client_cm as client:
-            upstream = await client.post(f"{base}/v1/{signal}", content=body, headers=headers)
-    except ssrf_safe_client.SSRFRejected as exc:
-        logger.warning("broker: the egress guard refused the OTLP collector for a %s batch: %s", signal, exc.reason)
-        raise HTTPException(status_code=502, detail={"code": "otlp_collector_refused"}) from exc
-    except httpx.HTTPError as exc:
-        # The collector's hostname/credential is operator config; the sandbox
-        # gets a typed 502 and the operator gets the class of failure.
-        logger.warning("broker: OTLP collector unreachable for %s batch: %s", signal, type(exc).__name__)
-        raise HTTPException(status_code=502, detail={"code": "otlp_collector_unreachable"}) from exc
-    passthrough: Dict[str, str] = {}
-    retry_after = upstream.headers.get("retry-after")
-    if retry_after:
-        passthrough["retry-after"] = retry_after
-    if 200 <= upstream.status_code < 300:
-        return Response(
-            content=upstream.content,
-            status_code=upstream.status_code,
-            media_type=upstream.headers.get("content-type"),
-            headers=passthrough or None,
-        )
-    logger.warning("broker: OTLP collector answered %s for a %s batch", upstream.status_code, signal)
-    return Response(status_code=upstream.status_code, headers=passthrough or None)
-
-
 async def _routing_authority(request: Request, raw_body: bytes, chat_cfg: Any) -> tuple[dict, dict | None, str | None]:
     fresh_row = await asyncio.to_thread(require_broker_ticket, request)
     fresh_row.pop("_session", None)
@@ -1863,7 +1707,7 @@ async def _agent_policy_gate(
     session: Any,
     chat_cfg: Any,
     model_error: Optional[str],
-) -> Dict[str, str]:
+) -> tuple[Dict[str, str], Optional[tuple[float, float]]]:
     budget_ttl_s = getattr(chat_cfg, "agent_api_budget_cache_ttl_s", 60)
     budget = agent_row.get("token_budget_monthly")
     month_total: Optional[int] = None
@@ -1901,7 +1745,120 @@ async def _agent_policy_gate(
                 "x-agnes-run-spent-usd": f"{spent:.4f}",
             },
         )
-    return budget_headers
+    return budget_headers, run_state
+
+
+_COUNT_TIMEOUT_S = 5.0
+_COUNT_DROPPED_HEADERS = frozenset(
+    {"accept", "accept-encoding", "connection", "content-length", "content-type", "host", "transfer-encoding"}
+)
+
+
+def _count_request(
+    body: bytes, model: Optional[str], *, upstream_base: str, vertex_mode: bool, chat_cfg: Any
+) -> Optional[tuple[str, bytes]]:
+    try:
+        payload = json.loads(body)
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(payload, dict):
+        return None
+    counted = count_payload(payload, model)
+    if not counted.get("model"):
+        return None
+    raw = json.dumps(counted, ensure_ascii=False).encode()
+    if not vertex_mode:
+        return f"{upstream_base}/v1/messages/count_tokens", raw
+    try:
+        path, vertex_body = count_tokens_to_vertex(
+            raw, getattr(chat_cfg, "vertex_project_id", ""), getattr(chat_cfg, "vertex_region", "")
+        )
+    except ValueError:
+        return None
+    return f"{upstream_base}{path}", vertex_body
+
+
+async def _count_input_tokens(
+    client: httpx.AsyncClient, target: Optional[tuple[str, bytes]], headers: Dict[str, str]
+) -> Optional[int]:
+    if target is None:
+        return None
+    url, body = target
+    sent = {k: v for k, v in headers.items() if k.lower() not in _COUNT_DROPPED_HEADERS}
+    sent["content-type"] = "application/json"
+    try:
+        resp = await client.request("POST", url, content=body, headers=sent, timeout=_COUNT_TIMEOUT_S)
+        tokens = resp.json().get("input_tokens") if resp.status_code == 200 else None
+    except Exception:
+        logger.warning("broker: counting the input of a budgeted call failed; capping by its size", exc_info=True)
+        return None
+    if isinstance(tokens, int) and not isinstance(tokens, bool) and tokens >= 0:
+        return tokens
+    logger.warning("broker: no token count for a budgeted call (HTTP %s); capping by its size", resp.status_code)
+    return None
+
+
+def _budget_refusal(row: Dict[str, Any], run_state: tuple[float, float]) -> HTTPException:
+    budget_limit, spent = run_state
+    mark_budget_refused(row.get("session_id"), AnswerUnaffordable.code)
+    return HTTPException(
+        status_code=429,
+        detail={"code": AnswerUnaffordable.code},
+        headers={
+            "x-should-retry": "false",
+            "x-agnes-budget-refusal": AnswerUnaffordable.code,
+            "x-agnes-run-budget-usd": f"{budget_limit:.4f}",
+            "x-agnes-run-spent-usd": f"{spent:.4f}",
+        },
+    )
+
+
+async def _capped_to_run_budget(
+    row: Dict[str, Any],
+    body: bytes,
+    run_state: Optional[tuple[float, float]],
+    model: Optional[str],
+    wire: str = MESSAGES_WIRE,
+    *,
+    external_rates: bool = False,
+    count: Optional[Callable[[], Awaitable[Optional[int]]]] = None,
+) -> CappedBody:
+    if run_state is None:
+        return CappedBody(body, None)
+
+    def capped(tokens: Optional[int]) -> CappedBody:
+        return cap_body(body, run_state, model, wire, external_rates=external_rates, input_tokens=tokens)
+
+    try:
+        by_size = await asyncio.to_thread(capped, None)
+        if by_size.max_tokens is None or count is None:
+            return by_size
+    except AnswerUnaffordable:
+        if count is None:
+            raise await asyncio.to_thread(_budget_refusal, row, run_state) from None
+        by_size = None
+    exact = await count()
+    if exact is None and by_size is not None:
+        return by_size
+    try:
+        return await asyncio.to_thread(capped, exact)
+    except AnswerUnaffordable:
+        raise await asyncio.to_thread(_budget_refusal, row, run_state) from None
+
+
+async def _note_capped_stop(
+    context: Optional[LlmCallContext],
+    capped: Optional[int],
+    stop_reason: Optional[str],
+    *,
+    run_state: Optional[tuple[float, float]] = None,
+    model: Optional[str] = None,
+    usage: Optional[Dict[str, Any]] = None,
+) -> None:
+    if context is None:
+        return
+    if capped is not None and stop_reason == "max_tokens":
+        await asyncio.to_thread(record_budget_stop, context.session_id, BUDGET_STOP_CAPPED)
 
 
 @router.post("/anthropic", name="anthropic_proxy_bare")
@@ -1921,32 +1878,16 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
     (token-arbitrage PoC); all other subpaths keep the pinned Anthropic
     upstream.
 
-    Accepts `llm` alongside `main`: the embedded turn engine's egress ticket
-    (`app/api/kai.py`) is minted in that narrower scope precisely so it cannot
-    also authenticate `agnes-api`, which requires `main` and replays the whole
-    non-admin `/api/*` surface. Found by Devin Review on #1235."""
+    Accepts `llm` alongside `main`: the `llm`-scoped egress ticket is a narrower
+    scope that cannot also authenticate `agnes-api`, which requires `main` and
+    replays the whole non-admin `/api/*` surface."""
     return await _anthropic_forward(request, row, upstream_path=request.url.path[len("/api/broker/anthropic") :] or "/")
 
 
 async def _anthropic_forward(request: Request, row: dict[str, Any], *, upstream_path: str) -> Response:
     from app.chat.copilot_gateway_authority import GATEWAY_PROTOCOL_VERSION, GATEWAY_REF_PREFIX
-    from app.chat.copilot_policy import FAST_CONVERSATION_PROTOCOL_VERSION, FAST_CONVERSATION_SCOPE
 
-    _require_scope(row, "main", "llm", FAST_CONVERSATION_SCOPE)
-    fast_conversation = row.get("scope") == FAST_CONVERSATION_SCOPE
-    broker_origin_ns = monotonic_ns()
-    broker_points = []
-    if fast_conversation:
-        dependency = getattr(request.state, "copilot_broker_dependency_timing", None)
-        if isinstance(dependency, tuple) and len(dependency) == 2:
-            broker_origin_ns = dependency[0]
-            broker_points.append(("ticket_verified", dependency[1]))
-
-    def mark_broker(stage: str) -> None:
-        if fast_conversation and len(broker_points) < 48:
-            broker_points.append((stage, monotonic_ns()))
-
-    mark_broker("route_entry")
+    _require_scope(row, "main", "llm")
     if "_broker_native_session" in row:
         model_session = row["_broker_native_session"]
     else:
@@ -1956,34 +1897,9 @@ async def _anthropic_forward(request: Request, row: dict[str, Any], *, upstream_
         isinstance(model_reference, str) and model_reference.startswith(GATEWAY_REF_PREFIX)
     ):
         await asyncio.to_thread(_deny_gateway_ticket_scope, row, expected_gateway=True)
-    if model_session is not None and model_session.relay_protocol_version == 0:
-        raise HTTPException(status_code=403, detail={"code": "copilot_model_contract_pending"})
-    if fast_conversation != (
-        model_session is not None and model_session.relay_protocol_version == FAST_CONVERSATION_PROTOCOL_VERSION
-    ):
+    if model_session is not None and model_session.relay_protocol_version in (0, 4):
         raise HTTPException(status_code=403, detail={"code": "copilot_model_scope_mismatch"})
-    # An `llm` ticket belongs to the embedded kai-agent engine, and its
-    # authority is bounded by the session ROW, not only by its own TTL. This
-    # route is the one place an already-issued egress ticket can still spend the
-    # instance's LLM budget, and nothing else on the path checks the row:
-    # `_require_session_credential` gates `/api/kai/*`, so it stops a deleted
-    # conversation from minting NEW tickets while leaving an outstanding one
-    # spendable.
-    #
-    # `app/api/kai.py` used to justify that gap by pointing at the scope-blind
-    # `revoke_session` sweep that `ChatManager.kill` runs on permanent delete.
-    # That sweep is conditional: `_kill_quietly` returns early when
-    # `app.state.chat_manager is None`, which is the NORMAL state for an
-    # instance that embeds the engine without running Agnes's own sandbox chat
-    # (six branches in `app/main.py` set it, `chat.enabled` false among them).
-    # On exactly the deployment this integration targets, nothing revoked the
-    # ticket at all. Checked here instead — the fix that module already named as
-    # the honest one.
-    #
-    # Narrowed to `llm` on purpose: `main` is the native relay's scope and its
-    # traffic is the busy path, so it keeps paying nothing. Offloaded because a
-    # synchronous DB read must not run on the event loop.
-    # Found by Devin Review on this PR.
+
     llm_scope_session = None
     if row.get("scope") == "llm":
         llm_scope_session = model_session
@@ -1993,7 +1909,6 @@ async def _anthropic_forward(request: Request, row: dict[str, Any], *, upstream_
         raw_body = await request.body()
     except ClientDisconnect:
         return Response(status_code=499)
-    mark_broker("body_received")
     from src.llm_vertex_labels import is_label_header
 
     headers = {
@@ -2013,22 +1928,6 @@ async def _anthropic_forward(request: Request, row: dict[str, Any], *, upstream_
             "x-agnes-gateway-turn",
         )
     }
-    # Two halves, exactly as the MCP relay spells them out (`app/api/kai.py`):
-    # this forward never sends `content-encoding` downstream (only
-    # `_FORWARDED_RESPONSE_HEADERS` survive), so what it hands the sandbox has
-    # to be DECODED — and dropping the sandbox's own `accept-encoding` alone is
-    # a trap, because `build_request` re-adds httpx's default. Ask for
-    # `identity` so nothing between here and the provider compresses at all.
-    #
-    # The in-sandbox SDK asks for `br, gzip, deflate`, and this proxy used to
-    # forward that verbatim while httpx (no `brotli` installed, so its decoder
-    # table is gzip/deflate only) left the Brotli body untouched. Every
-    # NON-streaming completion therefore arrived as opaque bytes: the sandbox
-    # got a body it could not read, and `parse_usage` could not read it either
-    # — so a real, billed call landed in `llm_calls` as 0 tokens / $0.00, and
-    # its tokens never reached the turn counters or an agent's monthly budget.
-    # Streamed completions were never affected (SSE comes back uncompressed),
-    # which is precisely why a turn showed two honest rows and eight blind ones.
     headers["Accept-Encoding"] = "identity"
 
     # Normalized ONCE and reused for both the policy gate below and the
@@ -2053,7 +1952,6 @@ async def _anthropic_forward(request: Request, row: dict[str, Any], *, upstream_
         record_model_response,
         release_attempt,
         select_body,
-        select_fast_body,
     )
     from app.chat.types import COPILOT_ROUTING_PROTOCOL_VERSION
 
@@ -2069,17 +1967,9 @@ async def _anthropic_forward(request: Request, row: dict[str, Any], *, upstream_
 
     routing_tier = request.headers.get(TIER_HEADER)
     routing_reason = request.headers.get(REASON_HEADER)
-    if fast_conversation and (not is_messages_post or routing_tier is not None or routing_reason is not None):
-        raise HTTPException(status_code=403, detail={"code": "copilot_fast_request_invalid"})
     from app.chat.llm_main import live_config
 
     chat_cfg = await asyncio.to_thread(live_config, getattr(request.app.state, "chat_config", None))
-    # Vertex mode (chat.llm.provider: vertex): the sandbox CLI runs in native
-    # Vertex gateway mode and sends Vertex-shaped model paths; Messages-format
-    # clients (the kai-agent engine) keep sending /v1/messages and get
-    # rewritten below. Unlike anthropic mode's open forward, vertex mode is
-    # FAIL CLOSED on subpaths: anything that is neither a valid Vertex model
-    # invocation nor a known Messages endpoint is refused, never forwarded.
     vertex_mode = getattr(chat_cfg, "llm_provider", "anthropic") == "vertex"
     gateway_mode = getattr(chat_cfg, "llm_provider", "anthropic") == "gateway"
     vertex_target = parse_vertex_path(normalized_upstream_path) if vertex_mode else None
@@ -2192,6 +2082,7 @@ async def _anthropic_forward(request: Request, row: dict[str, Any], *, upstream_
     agent_row: dict[str, Any] | None = None
     caller_user_id: str | None = None
     budget_headers: dict[str, str] = {}
+    run_state: Optional[tuple[float, float]] = None
     if is_completion:
         # Off the event loop, and reusing `llm_scope_session` when the `llm`-scope
         # check above already read that row (issue #2246): this is 1-3
@@ -2210,7 +2101,7 @@ async def _anthropic_forward(request: Request, row: dict[str, Any], *, upstream_
             model_err = check_model_value(vertex_target.model, agent_row, utility_models)
         else:
             model_err = check_model(raw_body, agent_row, utility_models)
-        budget_headers = await _agent_policy_gate(
+        budget_headers, run_state = await _agent_policy_gate(
             row, agent_row, llm_scope_session or row.get("_session"), chat_cfg, model_err
         )
     if (
@@ -2238,7 +2129,6 @@ async def _anthropic_forward(request: Request, row: dict[str, Any], *, upstream_
     # for /v1/messages. Deliberately NO fallback to direct Anthropic on
     # dispatcher failure: silently bypassing the cost-routing PoC would
     # corrupt its measurements; the sandbox sees the ordinary upstream error.
-    mark_broker("policy_budget_complete")
     dispatcher_url = os.environ.get("LLM_DISPATCHER_URL", "").strip().rstrip("/")
     # Never in vertex mode: the dispatcher speaks the first-party Messages
     # API. The boot gate refuses the combination; this guard is belt-and-braces.
@@ -2289,12 +2179,6 @@ async def _anthropic_forward(request: Request, row: dict[str, Any], *, upstream_
                 pass
             raise HTTPException(status_code=502, detail="vertex credential resolution failed") from exc
         headers["Authorization"] = f"Bearer {google_token}"
-        # Vertex VALIDATES ``anthropic-beta`` and 400s the whole request on
-        # any value it does not recognize (the first-party API ignores
-        # unknowns). The kai-agent engine's SDK speaks first-party and sends
-        # betas Vertex has never heard of — filter to the values Vertex
-        # accepts (renaming where its spelling differs) and drop the rest.
-        # Header names/values carry no secrets, so the drop is loggable.
         for _beta_key in list(headers.keys()):
             if _beta_key.lower() == "anthropic-beta":
                 kept_betas, dropped_betas = sanitize_beta_header(headers.pop(_beta_key))
@@ -2373,12 +2257,6 @@ async def _anthropic_forward(request: Request, row: dict[str, Any], *, upstream_
         if not headers["x-api-key"]:
             await asyncio.to_thread(_refuse_without_claude, chat_cfg)
 
-    # Outbound path/body: identical to the inbound pair everywhere except
-    # vertex mode. A native Vertex path is REBUILT from its parsed, validated
-    # groups (never the raw string); a Messages-format call is rewritten into
-    # the Vertex shape (model body→URL, anthropic_version injected) so the
-    # kai-agent engine and other Messages clients need no change.
-    mark_broker("credential_complete")
     outbound_path = normalized_upstream_path
     outbound_body = raw_body
     if vertex_mode:
@@ -2512,13 +2390,10 @@ async def _anthropic_forward(request: Request, row: dict[str, Any], *, upstream_
             if is_completion and (routing_tier is not None or routing_reason is not None)
             else None
         )
-        if fast_conversation or background_worker is not None or automatic is not None or routing_started:
-            mark_broker("planned_authority_begin")
+        if background_worker is not None or automatic is not None or routing_started:
             fresh_row, fresh_agent, fresh_caller = await _routing_authority(request, raw_body, chat_cfg)
-            if (
-                fast_conversation
-                or background_worker is not None
-                or (automatic is not None and (fresh_agent is None or not fresh_agent.get("model")))
+            if background_worker is not None or (
+                automatic is not None and (fresh_agent is None or not fresh_agent.get("model"))
             ):
                 if not is_messages_post or vertex_target is not None:
                     raise HTTPException(status_code=403, detail={"code": "copilot_routing_body_invalid"})
@@ -2528,19 +2403,13 @@ async def _anthropic_forward(request: Request, row: dict[str, Any], *, upstream_
                     routing_tier or "",
                     routing_reason or "",
                     fresh_agent,
-                    **({"timing": mark_broker} if fast_conversation else {}),
                 )
-                mark_broker("planned_authority_complete")
                 routing_started = True
                 await release_attempt(routed_attempt)
                 active_call_id = routed_attempt.call_id
                 agent_row, caller_user_id = fresh_agent, fresh_caller
                 try:
-                    selected_body = (
-                        select_fast_body(raw_body)
-                        if fast_conversation
-                        else select_body(raw_body, routed_attempt.policy)
-                    )
+                    selected_body = select_body(raw_body, routed_attempt.policy)
                     if fresh_agent is not None and check_model_value(routed_attempt.policy.model, fresh_agent, []):
                         raise HTTPException(status_code=403, detail={"code": "model_not_allowed"})
                     outbound_body = selected_body
@@ -2572,6 +2441,19 @@ async def _anthropic_forward(request: Request, row: dict[str, Any], *, upstream_
                 except BaseException:
                     await release_attempt(routed_attempt)
                     raise
+
+        async def count_input(
+            body: bytes = outbound_body, model: Optional[str] = requested_model, sent: Dict[str, str] = headers
+        ) -> Optional[int]:
+            if use_dispatcher:
+                return None
+            target = await asyncio.to_thread(
+                _count_request, body, model, upstream_base=upstream_base, vertex_mode=vertex_mode, chat_cfg=chat_cfg
+            )
+            return await _count_input_tokens(client, target, sent)
+
+        budget_cap = await _capped_to_run_budget(row, outbound_body, run_state, requested_model, count=count_input)
+        outbound_body = budget_cap.body
         attempt_started = time.monotonic()
         record_started = attempt_started if routing_started else forward_started
         redial = False
@@ -2581,7 +2463,6 @@ async def _anthropic_forward(request: Request, row: dict[str, Any], *, upstream_
 
             async def authorize_body(planned=planned):
                 await require_native_copilot_rollout()
-                mark_broker("physical_authority_begin")
                 current_row, current_agent, _ = await _routing_authority(request, raw_body, chat_cfg)
                 authorized = await prepare_routed_attempt(
                     current_row,
@@ -2590,28 +2471,7 @@ async def _anthropic_forward(request: Request, row: dict[str, Any], *, upstream_
                     routing_reason or "",
                     current_agent,
                     expected=planned,
-                    **({"timing": mark_broker} if fast_conversation else {}),
                 )
-                mark_broker("physical_authority_complete")
-                if fast_conversation:
-                    logger.info(
-                        "chat_timing_v1 %s",
-                        json.dumps(
-                            {
-                                "kind": "copilot_broker",
-                                "chat_id": row.get("session_id"),
-                                "turn_id": authorized.turn_id,
-                                "call_id": authorized.call_id,
-                                "origin_ns": broker_origin_ns,
-                                "elapsed_ms": round((monotonic_ns() - broker_origin_ns) / 1_000_000, 3),
-                                "points_ms": [
-                                    (stage, round((at - broker_origin_ns) / 1_000_000, 3))
-                                    for stage, at in broker_points
-                                ],
-                            },
-                            separators=(",", ":"),
-                        ),
-                    )
                 return authorized
 
             routed_body = RoutedRequestBody(outbound_body, authorize_body)
@@ -3053,6 +2913,14 @@ async def _anthropic_forward(request: Request, row: dict[str, Any], *, upstream_
                         stream_ended_by="upstream" if state["exhausted"] or state["upstream_failed"] else "client",
                         bytes_forwarded=state["bytes_forwarded"],
                     )
+                    await _note_capped_stop(
+                        completion_context,
+                        budget_cap.max_tokens,
+                        summary.stop_reason,
+                        run_state=run_state,
+                        model=requested_model,
+                        usage=usage,
+                    )
                 if turn_session_id and resp.status_code == 200 and state["exhausted"]:
                     # Independent of the usage parse above (an over-long
                     # stream still took its time), but NOT of the stream
@@ -3191,6 +3059,14 @@ async def _anthropic_forward(request: Request, row: dict[str, Any], *, upstream_
             summary=summary,
             upstream_error_type=refusal,
             upstream_error_reason=refusal_reason,
+        )
+        await _note_capped_stop(
+            completion_context,
+            budget_cap.max_tokens,
+            summary.stop_reason,
+            run_state=run_state,
+            model=requested_model,
+            usage=usage,
         )
     if otel_span is not None:
         _otel.end_completion_span(

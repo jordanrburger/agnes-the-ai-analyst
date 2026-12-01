@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Callable, Sequence
 from typing import Any
 
@@ -31,33 +32,150 @@ def _clip(text: Any, limit: int) -> str:
     return collapsed if len(collapsed) <= limit else collapsed[: limit - 1] + "…"
 
 
+NEW_LABEL = "New statement"
+CURRENT_LABEL = "In the Brain now"
+NEW_IMPLIES = "The Brain changes to say this."
+CURRENT_IMPLIES = "The Brain keeps what it says now; the new statement is dropped."
+_LEGACY_QUESTION = re.compile(
+    r"^Which is right about “(?P<subject>.*)”: corporate memory, or the newer statement\?$", re.S
+)
+_LEGACY_CURRENT = "In corporate memory now: "
+
+
+def question_for(subject: str) -> str:
+    return _clip(f"Which is right about “{subject}”?", 500)
+
+
 def _readings(proposal: dict[str, Any], items: Sequence[dict[str, Any]]) -> list[dict[str, str]]:
     payload = proposal.get("payload") or {}
     readings = [
         {
-            "label": "The newer statement",
+            "label": NEW_LABEL,
             "statement": _clip(payload.get("statement"), 1000),
-            "implies": "Company memory changes to say this.",
+            "implies": NEW_IMPLIES,
+            "choice": CHOICE_NEW,
         }
     ]
     for item in items[:MAX_ITEM_READINGS]:
+        label = CURRENT_LABEL if len(items) == 1 else f"{CURRENT_LABEL}: {item.get('title') or item['id']}"
         readings.append(
             {
-                "label": _clip(f"In corporate memory now: {item.get('title') or item['id']}", 120),
+                "label": _clip(label, 120),
                 "statement": _clip(item.get("statement"), 1000),
-                "implies": "The newer statement is rejected.",
+                "implies": CURRENT_IMPLIES,
+                "choice": CHOICE_CURRENT,
             }
         )
     return readings
 
 
 def _context(count: int) -> str:
-    noun = "item" if count == 1 else "items"
+    what = "what the Brain says" if count == 1 else f"{count} statements in the Brain"
     return (
-        f"A newer statement contradicts {count} {noun} in corporate memory. Until this is decided, agents "
-        f"receive the contradicted {noun} marked as disputed. Decide which statement holds: choosing the newer "
-        "statement changes corporate memory, keeping what corporate memory says now rejects the change."
+        f"A new statement contradicts {what}. Until this is settled, agents get the Brain's version marked as "
+        "disputed. Pick the one that is right: the new statement replaces what the Brain says now, or the Brain "
+        "keeps it and the new statement is dropped."
     )
+
+
+def _present_reading(reading: dict[str, Any], count: int) -> dict[str, Any]:
+    label = str(reading.get("label") or "")
+    if label == "The newer statement":
+        return {**reading, "label": NEW_LABEL, "implies": NEW_IMPLIES, "choice": CHOICE_NEW}
+    if label.startswith(_LEGACY_CURRENT):
+        title = label[len(_LEGACY_CURRENT) :]
+        shown = CURRENT_LABEL if count == 1 else _clip(f"{CURRENT_LABEL}: {title}", 120)
+        return {**reading, "label": shown, "implies": CURRENT_IMPLIES, "choice": CHOICE_CURRENT}
+    return reading
+
+
+def present(row: dict[str, Any]) -> dict[str, Any]:
+    from src.repositories.decision_requests_pg import ORIGIN_MEMORY_CONFLICT
+
+    if row.get("origin") != ORIGIN_MEMORY_CONFLICT:
+        return row
+    legacy = _LEGACY_QUESTION.match(str(row.get("question") or ""))
+    if legacy is None:
+        return row
+    readings = list(row.get("readings") or [])
+    count = max(len(readings) - 1, 1)
+    return {
+        **row,
+        "question": question_for(legacy.group("subject")),
+        "context": _context(count),
+        "readings": [_present_reading(dict(r), count) for r in readings],
+    }
+
+
+def _names(user_ids: Sequence[str]) -> list[str]:
+    from src.repositories import users_repo
+
+    info = users_repo().get_info_by_ids(list(dict.fromkeys(i for i in user_ids if i)))
+    return [str(info[i].get("name") or "A colleague") for i in user_ids if i in info]
+
+
+def _brain_url(item_id: str, viewer: Any) -> str | None:
+    from app.instance_config import get_knowledge_enabled
+    from src.brain_pages.sync import enabled, page_url_for_item
+
+    try:
+        if enabled():
+            found = page_url_for_item(item_id, viewer)
+            if found:
+                return found
+    except Exception:
+        logger.warning("decision request: Brain page link for item %s unavailable", item_id, exc_info=True)
+    return f"/knowledge/memory?sel={item_id}" if get_knowledge_enabled() else None
+
+
+def _when(value: Any) -> str | None:
+    return value.isoformat() if hasattr(value, "isoformat") else (str(value) if value else None)
+
+
+def sides(request: dict[str, Any], viewer: Any) -> dict[str, Any] | None:
+    from src.corporate_memory.conflict_reports import other_versions
+    from src.repositories import memory_items_repo
+    from src.repositories.decision_requests_pg import ORIGIN_MEMORY_CONFLICT, OPEN
+    from src.corporate_memory.scope import MemoryReader
+
+    if request.get("origin") != ORIGIN_MEMORY_CONFLICT or request.get("status") != OPEN:
+        return None
+    try:
+        proposal, items, target = _settleable(request)
+    except DecisionError:
+        return None
+    target_id = str(target["id"])
+    payload = proposal.get("payload") or {}
+    authors = [str(proposal["created_by"])] if proposal.get("created_by") else []
+    authors += [str(p) for p in payload.get("evidence_people") or proposal.get("evidence_people") or [] if p]
+    authors += [
+        str(e["user_id"]) for e in proposal.get("evidence") or [] if e.get("user_id") and e.get("withdrawn_at") is None
+    ]
+    teachers = memory_items_repo().teachers([target_id], reader=MemoryReader.organisation())
+    others = [i for i in items if str(i["id"]) != target_id and i.get("status") == "active"]
+    subject = _clip(target.get("title") or proposal.get("subject") or request.get("question"), 300)
+    return {
+        "subject": subject,
+        "question": question_for(subject),
+        "current": {
+            "choice": CHOICE_CURRENT,
+            "label": CURRENT_LABEL,
+            "statement": str(target.get("statement") or ""),
+            "said_by": _names(sorted(teachers.get(target_id, frozenset()))),
+            "said_at": _when(target.get("updated_at") or target.get("created_at")),
+            "item_id": target_id,
+            "url": _brain_url(target_id, viewer),
+            "also": [_clip(i.get("statement"), 1000) for i in others],
+        },
+        "new": {
+            "choice": CHOICE_NEW,
+            "label": NEW_LABEL,
+            "statement": str(payload.get("statement") or ""),
+            "said_by": _names(list(dict.fromkeys(authors))),
+            "said_at": _when(proposal.get("created_at")),
+            "also": [_clip(v, 1000) for v in other_versions(payload)],
+        },
+    }
 
 
 def autopilot() -> bool:
@@ -90,7 +208,7 @@ def _row(proposal: dict[str, Any]) -> dict[str, Any] | None:
     subject = _clip(items[0].get("title") or proposal.get("subject"), 300)
     return {
         "id": new_request_id(),
-        "question": _clip(f"Which is right about “{subject}”: corporate memory, or the newer statement?", 500),
+        "question": question_for(subject),
         "question_key": question_key_for(proposal["id"]),
         "context": _context(len(items)),
         "readings": _readings(proposal, items),
@@ -104,13 +222,16 @@ def _row(proposal: dict[str, Any]) -> dict[str, Any] | None:
 
 def _fileable(proposal: dict[str, Any] | None) -> bool:
     from src.corporate_memory.conflict_owner import is_conflict
+    from src.corporate_memory.conflict_reports import SCREENED_KEY
     from src.repositories.improvement_proposals_pg import OPEN_STATUSES
 
+    payload = (proposal or {}).get("payload") or {}
     return (
         proposal is not None
         and proposal.get("status") in OPEN_STATUSES
-        and (proposal.get("payload") or {}).get("admin_only") is not True
+        and payload.get("admin_only") is not True
         and is_conflict(proposal)
+        and (bool(payload.get(SCREENED_KEY)) or not autopilot())
     )
 
 
@@ -169,37 +290,46 @@ def check_choice(request: dict[str, Any], choice: str | None) -> None:
         raise DecisionError("memory_conflict_choice_required", 422)
 
 
-def chosen_statement(request: dict[str, Any], choice: str) -> str:
+def _settleable(
+    request: dict[str, Any],
+) -> tuple[dict[str, Any], list[dict[str, Any]], dict[str, Any]]:
     from src.corporate_memory.conflict_owner import contradicted_item_ids, organisation_wide
     from src.corporate_memory.scope import MemoryReader
     from src.repositories import improvement_proposals_repo, memory_items_repo
     from src.repositories.improvement_proposals_pg import OPEN_STATUSES
 
-    proposal = improvement_proposals_repo().get(request["origin_ref"], reader=MemoryReader.organisation())
+    proposal = improvement_proposals_repo().get(request.get("origin_ref") or "", reader=MemoryReader.organisation())
     if proposal is None or proposal.get("status") not in OPEN_STATUSES:
         raise DecisionError("memory_conflict_proposal_not_open", 409)
     items_repo = memory_items_repo()
-    items = [items_repo.get(i, reader=MemoryReader.organisation()) for i in contradicted_item_ids(proposal)]
+    found = (items_repo.get(i, reader=MemoryReader.organisation()) for i in contradicted_item_ids(proposal))
+    items = [i for i in found if i is not None]
     target = items_repo.get(proposal.get("target_id") or "", reader=MemoryReader.organisation())
     if target is None or target.get("status") != "active":
         raise DecisionError("memory_conflict_target_not_active", 409)
-    if not organisation_wide(proposal, [*(i for i in items if i is not None), target]):
+    if not organisation_wide(proposal, [*items, target]):
         raise DecisionError("memory_conflict_not_organisation_wide", 409)
+    return proposal, items, target
+
+
+def chosen_statement(request: dict[str, Any], choice: str) -> tuple[str, str]:
+    proposal, _items, target = _settleable(request)
     chosen = (proposal.get("payload") or {}).get("statement") if choice == CHOICE_NEW else target.get("statement")
     statement = str(chosen or "")
     if not statement.strip():
         raise DecisionError("memory_conflict_statement_empty", 422)
-    return statement
+    return statement, _clip(target.get("title") or proposal.get("subject") or request.get("question"), 200)
 
 
 def decision_payload(request: dict[str, Any], choice: str, payload: dict[str, Any]) -> dict[str, Any]:
-    chosen = chosen_statement(request, choice)
+    chosen, subject = chosen_statement(request, choice)
     if len(chosen.strip()) > MAX_DECISION_STATEMENT:
         raise DecisionError("memory_conflict_statement_too_long", 422)
     given = " ".join(str(payload.get("statement") or "").split())
     if given and given != " ".join(chosen.split()):
         raise DecisionError("memory_conflict_statement_mismatch", 422)
-    return {**payload, "statement": chosen}
+    title = " ".join(str(payload.get("title") or "").split()) or subject
+    return {**payload, "statement": chosen, "title": title}
 
 
 def _require_item_rights(request: dict[str, Any], owned: set[str] | None, conn: Connection) -> None:

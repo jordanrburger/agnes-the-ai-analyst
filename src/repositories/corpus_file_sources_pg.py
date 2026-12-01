@@ -80,6 +80,33 @@ class CorpusFileSourcesPgRepository:
             ).all()
         return {row[0]: row[1] for row in rows}
 
+    def source_details_for_ids(self, scope: RetrievalScope, corpus_file_ids: list[str]) -> dict[str, dict[str, Any]]:
+        if not corpus_file_ids:
+            return {}
+        readable = scope.readable_file_sources("cfs")
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT cfs.corpus_file_id, cfs.source_url, cfs.source_modified_at, cfs.source_modified_by "
+                        f"FROM {readable.text} "
+                        "WHERE cfs.corpus_file_id = ANY(:ids) AND (cfs.source_url IS NOT NULL "
+                        "OR cfs.source_modified_at IS NOT NULL OR cfs.source_modified_by IS NOT NULL)"
+                    ),
+                    {**readable.params, "ids": list(corpus_file_ids)},
+                )
+                .mappings()
+                .all()
+            )
+        return {
+            str(row["corpus_file_id"]): {
+                "source_url": row["source_url"],
+                "source_modified_at": row["source_modified_at"],
+                "source_modified_by": row["source_modified_by"],
+            }
+            for row in rows
+        }
+
     def source_modified_at_for(self, corpus_file_ids: list[str]) -> dict[str, Any]:
         if not corpus_file_ids:
             return {}
@@ -122,6 +149,16 @@ class CorpusFileSourcesPgRepository:
             conn.execute(
                 sa.text("UPDATE corpus_file_sources SET source_modified_at = :at WHERE corpus_file_id = :id"),
                 {"at": modified_at, "id": corpus_file_id},
+            )
+
+    def set_source_revision(self, corpus_file_id: str, modified_at: datetime, modified_by: str | None) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "UPDATE corpus_file_sources SET source_modified_at = :at, source_modified_by = :by "
+                    "WHERE corpus_file_id = :id AND (source_modified_at IS NULL OR source_modified_at <= :at)"
+                ),
+                {"at": modified_at, "by": modified_by, "id": corpus_file_id},
             )
 
     def set_source_url(self, corpus_file_id: str, source_url: str | None) -> None:

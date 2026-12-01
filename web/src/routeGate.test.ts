@@ -139,6 +139,27 @@ describe('clientGate', () => {
     expect(await gate(boot(), '/admin/server-config/nope')).toEqual({ state: 'not_found' })
   })
 
+  it('sends an admin to the Admin page of a service app not shared with them', async () => {
+    const routes = [
+      {
+        path: '/apps/detail/{slug}',
+        spa: true,
+        entity: 'data_app',
+        redirect: 'service_app_admin_page',
+      },
+      { path: '/admin/apps/{slug}', spa: true, entity: 'data_app' },
+    ]
+    answer(200, { slug: 'sync', opens_in_admin: true })
+    expect(await gate(boot({ routes }, true), '/apps/detail/sync', '?file=a.py')).toEqual({
+      state: 'leave',
+      href: '/admin/apps/sync?file=a.py',
+    })
+    answer(200, { slug: 'sync', opens_in_admin: true })
+    expect(await gate(boot({ routes }, true), '/admin/apps/sync')).toEqual(OPEN)
+    answer(200, { slug: 'sync' })
+    expect(await gate(boot({ routes }, true), '/apps/detail/sync')).toEqual(OPEN)
+  })
+
   it('sends an agents link that opens the builder to the builder', async () => {
     expect(await gate(boot(), '/agents', '?new=1')).toEqual({
       state: 'leave',

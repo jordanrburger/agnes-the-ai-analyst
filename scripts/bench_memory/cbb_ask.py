@@ -259,7 +259,7 @@ def verify_models(
             if wrong:
                 raise WrongModel(
                     f"{row['question_id']} ({row['arm']}) was answered by {', '.join(wrong)}, not {answer_model}; "
-                    "restart the stack with stack.sh up --engine-model <id> or pass the matching --answer-model"
+                    "restart the stack with the model recorded or pass the matching --answer-model"
                 )
             checked["models"] = models
             failure = agnes.turn_failure(calls)

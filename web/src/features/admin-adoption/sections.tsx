@@ -1,13 +1,13 @@
 import { AppLink } from '../../patterns/AppLink'
 import { PersonAvatar } from '../../patterns/PersonAvatar'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
-import { useEffect, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import {
   IndexBody,
   InfoTip,
   KpiTiles,
   ListSearch,
+  LoadFailed,
   StateView,
   matchesAllTerms,
   type Column,
@@ -29,8 +29,9 @@ import {
 } from './api'
 import { formatNumber, formatUsd as dollars } from '../../patterns/numberFormat'
 import { HomeUsage } from './HomeUsage'
+import { personLabel } from '../../patterns/personLabel'
+import { loadFailureReason } from '../../api/errorMessages'
 
-const SEARCH_DELAY_MS = 250
 const PEOPLE = { one: 'person', other: 'people' }
 const SKILLS = { one: 'skill', other: 'skills' }
 const TOP_SKILLS = 10
@@ -46,15 +47,6 @@ export function formatUsd(value: number | null): string {
   if (value === 0) return '$0.00'
   if (value < 0.01) return '<$0.01'
   return dollars(value)
-}
-
-function useDebounced(value: string, delay: number): string {
-  const [debounced, setDebounced] = useState(value)
-  useEffect(() => {
-    const timer = setTimeout(() => setDebounced(value), delay)
-    return () => clearTimeout(timer)
-  }, [value, delay])
-  return debounced
 }
 
 function kpiTiles(kpis: AdoptionKpis): KpiTile[] {
@@ -111,7 +103,7 @@ function Trends({ api }: { api: ApiClient }) {
     queryFn: () => adoptionApi(api).series(),
   })
   if (query.isPending) return <StateView state="loading" message="Loading trends…" />
-  if (query.isError) return <StateView state="failed" message="Failed to load trends." />
+  if (query.isError) return <LoadFailed what="the trends" query={query} />
   return <KpiTiles label="Daily trends" tiles={trendTiles(query.data)} columns={3} />
 }
 
@@ -156,8 +148,9 @@ function SkillsTable({
         loading: 'Loading skills…',
         empty: 'No skill usage in this window.',
         nothingFound: 'No skills match.',
-        failed: 'Failed to load skills.',
+        failed: `Couldn't load the skills. ${loadFailureReason(query.error)}`,
       }}
+      onRetry={() => void query.refetch()}
     />
   )
 }
@@ -178,7 +171,11 @@ function UploadOnlyMark() {
 
 function PersonName({ row }: { row: AdoptionUserRow }) {
   if (!row.registered) {
-    return <span className="tw:text-muted-foreground">{row.username || row.user_id || '—'}</span>
+    return (
+      <span className="tw:text-muted-foreground" title={row.user_id ?? undefined}>
+        {personLabel({ id: row.user_id, name: row.user_id ? null : row.username })}
+      </span>
+    )
   }
   const email = row.email ?? ''
   const named = row.name && row.name !== email
@@ -235,7 +232,7 @@ function UsersTable({
   window: AdoptionWindow
   term: string
 }) {
-  const q = useDebounced(term.trim(), SEARCH_DELAY_MS)
+  const q = term.trim()
   const query = useQuery({
     queryKey: ['admin-adoption', 'top-users', window, q],
     queryFn: () => adoptionApi(api).topUsers(window, q),
@@ -261,8 +258,9 @@ function UsersTable({
         loading: 'Loading users…',
         empty: 'No activity in this window.',
         nothingFound: 'No users match.',
-        failed: 'Failed to load users.',
+        failed: `Couldn't load the users. ${loadFailureReason(query.error)}`,
       }}
+      onRetry={() => void query.refetch()}
     />
   )
 }
@@ -283,12 +281,14 @@ export interface AdoptionContext {
   onWindowChange: (window: AdoptionWindow) => void
   term: string
   setTerm: (term: string) => void
+  committedTerm: string
   skillTerm: string
   setSkillTerm: (term: string) => void
 }
 
 export function adoptionSections(kpis: AdoptionKpis, context: AdoptionContext): DetailSection[] {
-  const { api, window, onWindowChange, term, setTerm, skillTerm, setSkillTerm } = context
+  const { api, window, onWindowChange, term, setTerm, committedTerm, skillTerm, setSkillTerm } =
+    context
   return [
     {
       id: 'overview',
@@ -334,7 +334,7 @@ export function adoptionSections(kpis: AdoptionKpis, context: AdoptionContext): 
         kpis.active_users > 0 || term ? (
           <ListSearch count={kpis.active_users} noun={PEOPLE} value={term} onChange={setTerm} />
         ) : undefined,
-      body: <UsersTable api={api} window={window} term={term} />,
+      body: <UsersTable api={api} window={window} term={committedTerm} />,
     },
   ]
 }

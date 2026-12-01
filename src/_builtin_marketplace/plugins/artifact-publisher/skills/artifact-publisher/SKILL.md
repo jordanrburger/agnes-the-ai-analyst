@@ -790,6 +790,7 @@ the screenshots and read the findings.
 | `409 retention_full` | Document: ask first, delete enough old versions to fall below the limit, or ask an admin to raise it in Server config. Page: ask an admin to raise it in Server config. |
 | `413 too_large` | Load libraries from `/_static/` instead of inlining them; shrink embedded images; or ask an admin to raise `artifacts.limits.max_html_bytes` in Server config. |
 | `422 invalid_queries` | Fix the queries named in the findings (`artifact-live-data`). |
+| `422 row_cap_exceeded` | Shared data: the named query returns more rows than its row cap, so nothing was published. Aggregate it, add a date parameter, or write a top list as `ORDER BY … LIMIT N`, then publish again (`artifact-live-data`). |
 | `422 design_system_invalid` | Send `<id or slug>@<version>` of an existing version (`design_system_get`). |
 | `409 design_system_unavailable` | The base version's design system is gone; ask the user, then send a new one or `clear_design_system=true`. |
 | `400 invalid_content` | Send exactly one of `html`/`markdown`; `markdown_source` only with `html`. |

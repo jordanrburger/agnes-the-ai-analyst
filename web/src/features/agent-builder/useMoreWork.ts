@@ -168,6 +168,7 @@ function useActionPolicy(
     loadError: loaded.error ? policyError(loaded.error) : '',
     loading: enabled && loaded.isPending,
     dirty,
+    saved,
     busy,
     error,
     warnings,

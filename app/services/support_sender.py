@@ -64,7 +64,7 @@ import httpx
 from app import support_config
 from app.services.issue_responders import TRIAGE_CONTEXT_KEYS, triage_context
 from app.version import build_tag
-from src.issue_privacy import withheld_from_sinks
+from src.issue_privacy import withheld_from_tracker
 from src.issue_triage import held_from_tracker, key_released
 from src.models.issue_reports import (
     ATTACHMENT_ID_RE,
@@ -77,7 +77,8 @@ logger = logging.getLogger(__name__)
 
 RESTRICTED_WITHHELD = (
     "withheld: reports from session analysis or a transcript or audit log page stay inside the instance "
-    "while super admin mode is on"
+    "while super admin mode is on, and session analysis reports without conversation links follow "
+    "support.session_analysis_reports"
 )
 
 #: The contract this instance speaks outbound. Matches the receiver's own
@@ -487,7 +488,7 @@ def _screenshot_bytes(row: dict[str, Any]) -> bytes | None:
     already below the tracker's own limit, so no size check is duplicated
     here — the upload side cannot produce one too large for the far side.
     """
-    if not row.get("screenshot_path") or withheld_from_sinks(row):
+    if not row.get("screenshot_path") or withheld_from_tracker(row):
         return None
     try:
         from app.api.issues import _screenshot_dir
@@ -707,7 +708,7 @@ def post_participant(send: dict[str, Any]) -> tuple[SendResult, str | None]:
 
 
 def _deliver_participant(send: dict[str, Any]) -> bool:
-    if withheld_from_sinks(send):
+    if send["action"] != "remove" and withheld_from_tracker(send):
         return False
     repo = _repo()
     with repo.claim_participant_send(str(send["id"])) as won:
@@ -1076,6 +1077,25 @@ def _withdraw_unlinked(issue_id: str, key: str, current: dict[str, Any]) -> bool
     return True
 
 
+def _leave_tracker(row: dict[str, Any]) -> bool:
+    from src.issue_triage import REASON_TRACKER_REFUSED, decline_responder
+    from src.repositories import RequiresPostgresBackend, issue_triage_repo
+
+    try:
+        responder = decline_responder()
+        if responder is None:
+            return False
+        version = issue_triage_repo().leave_tracker(str(row["id"]), responder=responder, reason=REASON_TRACKER_REFUSED)
+    except RequiresPostgresBackend:
+        return False
+    if version is None:
+        return False
+    from app.services.issue_responders import announce_assignment
+
+    announce_assignment(row, responder, version)
+    return True
+
+
 def _deliver_report(issue_id: str) -> bool:
     """File one report if it still needs filing. Safe to call twice.
 
@@ -1101,8 +1121,9 @@ def _deliver_report(issue_id: str) -> bool:
         return False  # out of the queue until a human clears it
     if held_from_tracker(row):
         return False
-    if withheld_from_sinks(row):
-        repo.mark_external_error(issue_id, error=RESTRICTED_WITHHELD)
+    if withheld_from_tracker(row):
+        if not _leave_tracker(row):
+            repo.mark_external_error(issue_id, error=RESTRICTED_WITHHELD)
         return False
     if row.get("status") == "resolved":
         # Same exclusion `list_pending_reports` applies, repeated here
@@ -1885,6 +1906,14 @@ def deliver_comment(comment: dict[str, Any], *, deadline: float | None = None) -
     it; the write paths pass none.
     """
     return _guarded("comment", str(comment.get("id")), lambda: _deliver_comment(comment, deadline=deadline))
+
+
+def deliver_comment_by_id(comment_id: str) -> bool:
+    def _one() -> bool:
+        comment = _repo().get_comment(comment_id)
+        return comment is not None and _deliver_comment(comment)
+
+    return _guarded("comment", comment_id, _one)
 
 
 # ---------------------------------------------------------------------------

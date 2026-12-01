@@ -183,7 +183,7 @@ def cowork_plugin_zip(
                 "build_ms": round((time.monotonic() - build_start) * 1000, 1),
             },
         )
-        raise HTTPException(status_code=422, detail=str(exc))
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     build_ms = round((time.monotonic() - build_start) * 1000, 1)
     if build_ms / 1000.0 > SLOW_BUILD_THRESHOLD_SECONDS:

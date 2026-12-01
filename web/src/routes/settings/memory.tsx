@@ -31,6 +31,7 @@ import {
   ConfirmAction,
   IndexPage,
   IndexSection,
+  LoadFailed,
   Note,
   RowActions,
   StateView,
@@ -39,6 +40,7 @@ import {
 } from '../../patterns'
 import { SectionCard } from '../../patterns/SectionCard'
 import { pluralize } from '../../patterns/pluralize'
+import { brandNames } from '../../brand'
 
 const KEY = ['user-memory'] as const
 
@@ -115,11 +117,13 @@ function UserMemoriesRoute() {
     },
   })
   const add = useMutation({
+    meta: { success: { inPlace: true } },
     mutationFn: (content: string) => client.add(agentId ?? '', content),
     onSuccess: refresh,
     onError: fail,
   })
   const remove = useMutation({
+    meta: { success: 'Note deleted.' },
     mutationFn: (id: string) => client.remove(agentId ?? '', id),
     onSuccess: () => {
       setDeleting(null)
@@ -128,6 +132,7 @@ function UserMemoriesRoute() {
     onError: fail,
   })
   const setMode = useMutation({
+    meta: { success: { inPlace: true } },
     mutationFn: (mode: WriteMode) => client.setMode(agentId ?? '', mode),
     onSuccess: (_agent, mode) =>
       queryClient.setQueryData<AgentRow | null>([...KEY, 'agent', userId], (prev) =>
@@ -196,7 +201,7 @@ function UserMemoriesRoute() {
   const sections = agent.isPending ? (
     <StateView state="loading" message="Loading…" />
   ) : agent.isError ? (
-    <StateView state="failed" message={'Failed to load: ' + failureText(agent.error)} />
+    <LoadFailed what="your memory settings" query={agent} />
   ) : !agent.data ? (
     <StateView state="empty" message={NO_AGENT_TEXT} action={<StartConversationLink />} />
   ) : (
@@ -277,7 +282,7 @@ function UserMemoriesRoute() {
       header={{
         eyebrow: lookNext ? undefined : 'Settings',
         title: 'My memory',
-        subtitle: `Notes ${bootstrap.instance.brand_short || bootstrap.instance.brand} uses at the start of every conversation. Only you can see them.`,
+        subtitle: `Notes ${brandNames(bootstrap.instance).short} uses at the start of every conversation. Only you can see them.`,
       }}
       notice={
         overBudget ? (

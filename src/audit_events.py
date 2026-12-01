@@ -163,6 +163,11 @@ CATALOG: dict[str, AuditEvent] = {
         "store.submission.bundle_downloaded", "read", "A marketplace store submission's bundle was downloaded."
     ),
     "usage.ask": AuditEvent("usage.ask", "read", "A natural-language usage question was answered."),
+    "usage.claude_enterprise_view": AuditEvent(
+        "usage.claude_enterprise_view",
+        "read",
+        "Claude Enterprise usage totals were read on the Activity center, over the rows the caller may see.",
+    ),
     "usage.chat_cost": AuditEvent(
         "usage.chat_cost", "read", "Measured chat token/cost breakdown was read across users."
     ),
@@ -1440,11 +1445,6 @@ CATALOG: dict[str, AuditEvent] = {
         "teams.message", "read", "The Teams bot accepted an inbound personal chat message from a linked user."
     ),
     "slack.command": AuditEvent("slack.command", "mutation", "A Slack slash command was dispatched."),
-    "chat_upload.pdf_conversion": AuditEvent(
-        "chat_upload.pdf_conversion",
-        "mutation",
-        "A chat upload that could not be read was converted to PDF, or the conversion was refused or failed.",
-    ),
     "chat.session.create": AuditEvent("chat.session.create", "mutation", "A chat session was created."),
     "chat.session.open_in_full_chat": AuditEvent(
         "chat.session.open_in_full_chat",
@@ -1499,6 +1499,19 @@ CATALOG: dict[str, AuditEvent] = {
         "agent.question.ask",
         "mutation",
         "A running unattended agent asked one of its contacts a question about a task and went to wait for the answer.",
+    ),
+    "agent.flag.raised": AuditEvent(
+        "agent.flag.raised",
+        "mutation",
+        "A running agent raised, updated or reopened an Agent flag for its owner, a person in a group it is shared "
+        "with, or such a group. Params carry the flag id, its kind, the outcome and how many people it reached, "
+        "never its text.",
+    ),
+    "agent.flag.resolved": AuditEvent(
+        "agent.flag.resolved",
+        "mutation",
+        "A running agent resolved an Agent flag it had raised. Params carry the flag id and the outcome, never "
+        "the resolution text.",
     ),
     "agent.task.wait": AuditEvent(
         "agent.task.wait",
@@ -1578,6 +1591,11 @@ CATALOG: dict[str, AuditEvent] = {
     "agent.topic.create": AuditEvent("agent.topic.create", "mutation", "A person opened a topic with an agent."),
     "agent.topic.update": AuditEvent(
         "agent.topic.update", "mutation", "A person renamed, closed or reopened a topic with an agent."
+    ),
+    "agent.message.send": AuditEvent(
+        "agent.message.send",
+        "mutation",
+        "A running agent sent a message to another agent's conversation, to be answered asynchronously.",
     ),
     "agent.thread.post": AuditEvent(
         "agent.thread.post",
@@ -2458,7 +2476,13 @@ CATALOG: dict[str, AuditEvent] = {
     "agent_schedule_proposals.create": AuditEvent(
         "agent_schedule_proposals.create",
         "mutation",
-        "An agent proposed a recurring run in its owner's live chat; nothing is scheduled until the owner confirms it.",
+        "An agent proposed a change to its recurring runs in its owner's live web chat; it waits for the owner's "
+        "confirmation, or is applied at once when the owner's approval level allows it.",
+    ),
+    "agent_schedule_proposals.undo": AuditEvent(
+        "agent_schedule_proposals.undo",
+        "mutation",
+        "An owner undid a schedule change that their agent had applied or they had confirmed.",
     ),
     "agent_schedule_proposals.decline": AuditEvent(
         "agent_schedule_proposals.decline",
@@ -2514,6 +2538,11 @@ CATALOG: dict[str, AuditEvent] = {
     "agent.avatar.reset": AuditEvent(
         "agent.avatar.reset", "mutation", "An agent's owner cleared the hand-picked avatar so Agnes chooses it again."
     ),
+    "agent.admin_tools.update": AuditEvent(
+        "agent.admin_tools.update",
+        "mutation",
+        "An admin turned admin tools on or off for their own conversations with one of their agents.",
+    ),
     "agent.listing.update": AuditEvent(
         "agent.listing.update",
         "mutation",
@@ -2561,6 +2590,16 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "nav_pin.removed": AuditEvent(
         "nav_pin.removed", "mutation", "A person removed a pinned app or tab from their left menu."
+    ),
+    "data_app.menu_section.set": AuditEvent(
+        "data_app.menu_section.set",
+        "mutation",
+        "An admin put a hosted data app's pages into the shared left menu as a named section, or changed that section.",
+    ),
+    "data_app.menu_section.remove": AuditEvent(
+        "data_app.menu_section.remove",
+        "mutation",
+        "An admin took a hosted data app's section out of the shared left menu.",
     ),
     "home.usage.read": AuditEvent(
         "home.usage.read", "read", "An admin read an instance-wide usage number on their Home."
@@ -2617,6 +2656,9 @@ CATALOG: dict[str, AuditEvent] = {
         "chat.session.model_set", "mutation", "The model a person chose for a chat session was set or cleared."
     ),
     "chat.feedback": AuditEvent("chat.feedback", "mutation", "A user rated one chat turn (thumbs up/down)."),
+    "chat.reaction.set": AuditEvent(
+        "chat.reaction.set", "mutation", "A user reacted to one bubble of an agent's answer, or took the reaction back."
+    ),
     "chat.copresence.fork": AuditEvent(
         "chat.copresence.fork", "mutation", "A shared chat session was forked into the caller's own copy."
     ),
@@ -5395,6 +5437,21 @@ CATALOG: dict[str, AuditEvent] = {
         "read",
         "An Editor read a workflow run with its step outputs, attempts and receipts.",
     ),
+    "workflow.step_data.query": AuditEvent(
+        "workflow.step_data.query",
+        "read",
+        "The agent of a running workflow step queried the tables its step names, as the workflow's owner.",
+    ),
+    "workflow.step_data.search": AuditEvent(
+        "workflow.step_data.search",
+        "read",
+        "The agent of a running workflow step searched a collection its step names, as the workflow's owner.",
+    ),
+    "workflow.step_data.read": AuditEvent(
+        "workflow.step_data.read",
+        "read",
+        "The agent of a running workflow step read a file of a collection its step names, as the workflow's owner.",
+    ),
     "workflow.version.create": AuditEvent(
         "workflow.version.create",
         "mutation",
@@ -6256,6 +6313,12 @@ CATALOG: dict[str, AuditEvent] = {
         "adoption.user_detail",
         "read",
         "An admin read one person's adoption detail (daily trend, skills or tools they used).",
+    ),
+    "adoption.usage_report": AuditEvent(
+        "adoption.usage_report",
+        "read",
+        "An admin read every person's tokens, prompts, sessions and cost for a date range "
+        "(params name the range and grouping).",
     ),
     "identity.protected": AuditEvent(
         "identity.protected",

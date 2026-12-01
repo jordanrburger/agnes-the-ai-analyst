@@ -180,7 +180,7 @@ def _principal_plugins(conn: duckdb.DuckDBPyConnection, principal: Any) -> List[
 
 
 @router.get("/skills", response_model=SkillsResponse)
-async def list_skills(
+def list_skills(
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):

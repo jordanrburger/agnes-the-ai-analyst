@@ -26,7 +26,7 @@ Agents receive only **binding** decisions: the active ones in the memory domains
 
 Binding decisions reach an agent in two ways, and both show only the active decisions in the memory domains you receive.
 
-**A rules file.** `agnes pull` writes the decisions to `.claude/rules/km_decisions.md` in your workspace, next to the company memory rules. Web chat sessions and the Kai engine get the same file when a session starts. The file opens with a statement that the decisions are binding: agents follow them, cite the decision's id when they rely on one, and do not let memory notes or documents override them. If something contradicts a decision, the agent follows the decision and points out the conflict, and when a question needs a decision nobody has made, it says so instead of deciding. Do not edit the file; the next pull rewrites it.
+**A rules file.** `agnes pull` writes the decisions to `.claude/rules/km_decisions.md` in your workspace, next to the company memory rules. Web chat sessions get the same file when a session starts. The file opens with a statement that the decisions are binding: agents follow them, cite the decision's id when they rely on one, and do not let memory notes or documents override them. If something contradicts a decision, the agent follows the decision and points out the conflict, and when a question needs a decision nobody has made, it says so instead of deciding. Do not edit the file; the next pull rewrites it.
 
 **A size budget.** The file stays within a token budget, 4000 tokens by default, which an admin changes with `company_decisions.bundle_token_budget` on [Instance settings](/admin/server-config) (between 500 and 50000; it applies to the next pull or chat session, no restart). Decisions recorded in the last 30 days come first, then the ones agents have looked up most often, then the newest. Each full entry gives the title, the statement, who decided it and when, the memory domain (or "Organization-wide"), the id, and a mark when its review is overdue. The rationale is not included; an agent that needs it fetches the decision with `decision_get`. Decisions that no longer fit in full are listed by title and id under "More decisions: fetch with decision_get", and the file ends with a count of any decisions it could not list.
 
@@ -76,7 +76,7 @@ When something needs a decision nobody has made, ask for one with a decision req
 - **Who gets it.** The people with decision rights on the domain get an Inbox notice. When the domain has none, or the request has no domain, the admins get it and the request is marked as having no decision owner.
 - **Asking again.** If an open request already asks the same question, ignoring case and spacing, your request adds your vote to it instead of opening another.
 - **Agents.** An agent that hits an unsettled question can only draft a request. A draft reaches no one: only you see it, in your Inbox, until you confirm it. Confirming opens it, or adds your vote to an open request for the same question.
-- **From a contradiction in company memory.** When a newer statement contradicts a memory item and its author does not own that knowledge, {{ brand }} opens a request for the item's decision owners, or the admins when it has none, with both statements as the competing answers. Deciding it needs one more choice, which statement memory keeps (`--keep new` or `--keep current` from the command line), and that statement becomes the decision, and the decision owner records a new decision themselves, never on someone else's behalf and never by linking one that exists. See [Knowledge and memory](/documentation/corporate-memory).
+- **From a contradiction in the Brain.** When a new statement contradicts one the Brain holds and its author does not own that knowledge, {{ brand }} opens a request for the item's decision owners, or the admins when it has none. It asks one question, "Which is right about <subject>?", and the decide page shows the two statements side by side: **In the Brain now**, with who taught it, when it last changed and a link to its Brain page, and the new one, with who said it and when. You pick the one that is right and confirm, optionally saying why; that statement becomes the decision, titled with the subject, and you record it yourself, never on someone else's behalf and never by linking a decision that exists. From the command line it is `--keep current` or `--keep new`. See [Knowledge and memory](/documentation/corporate-memory).
 - **From an open knowledge question.** On the [Improvement](/admin/improvement/questions) page's Open questions list, admins choose **Request a decision** on a question (or run `agnes decision-request file --open-question <question id>`). The request takes the question's wording and the domain set on the question, if any. Once it is decided, the question and every wording grouped with it move to the Decided view and link to its decision.
 
 A decision owner answers a request in one of three ways:
@@ -113,15 +113,22 @@ and **Not sure**, **Ask someone** and **Not me**.
   in Agnes, before anything else Agnes would ask them, and in the chat app they
   use with Agnes when they linked one. You get a notice when they answer, are
   not sure, or pass. A question nobody answers closes after two weeks.
-- A card stays in its conversation until you answer it. You get at most one
+- A card starts small, with the question and an **Answer** button that opens it. It stays
+  in its conversation until you answer it, unless you close it with **×**,
+  which hides it in that conversation on this browser. A closed question stays
+  open: it can come back in another conversation about it. You get at most one
   card in a conversation and three a week. **Don't ask me about this** turns
   cards off for you.
 - With **Brain autopilot** on, cards are only about two versions of something,
   never about a fact nobody confirmed. A card goes to the people behind each
-  version and to the owner of a metric the question names, under their next
-  answer in Agnes whatever the conversation is about. It is settled when both
-  sides pick the same version, or when an admin or the metric's owner answers;
-  other answers count as votes. The version that loses is removed from what
+  version and to the owner of a metric the question names, under their answer
+  in Agnes when the conversation is about it. When a new statement contradicts
+  a stored fact and you are not talking about it, the Brain page comment on it
+  tags you, and admins see it on Decision requests. A team rule that differs
+  from a definition is asked about only in a conversation about it, as without
+  autopilot. It is settled when both sides pick the same
+  version, or when an admin or the metric's owner answers; other answers count
+  as votes. The version that loses is removed from what
   Agnes knows, and the Brain page that showed the disagreement is rewritten.
 - In Claude Code, an Agnes workspace shows the same question after Claude's
   answer, with a link to settle it in Agnes. `agnes open-items` lists what you

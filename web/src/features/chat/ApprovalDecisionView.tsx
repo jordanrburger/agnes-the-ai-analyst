@@ -6,6 +6,7 @@ import {
 } from '@keboola/design'
 import { Hand } from '@keboola/design/icons'
 import { ChatCardEyebrow, CodeBlock, FactList } from '../../patterns'
+import { ProseInline } from '../../patterns/ProseView'
 import {
   ApprovalPreviewDetails,
   ApprovalPreviewSummary,
@@ -15,6 +16,7 @@ import {
 import { AnswerMarkdown } from './AnswerMarkdown'
 import { APPROVAL_RECORD, approvalView, type ApprovalView } from './approvalView'
 import { DetailsToggle } from './DetailsToggle'
+import { humanize } from '../workflows/present'
 import { PLAN_COPY } from './planCopy'
 import type { ApprovalCard, ApprovalChoice, ApprovalDecision } from './model'
 import { QuickApprovalFrame } from './QuickApprovalFrame'
@@ -76,6 +78,7 @@ const shownCode = (view: ApprovalView) =>
 
 const hasDetails = (view: ApprovalView) =>
   Boolean(view.message) ||
+  view.texts.length > 0 ||
   view.facts.length > 0 ||
   (Boolean(view.code) && !shownCode(view)) ||
   (view.preview !== null && previewHasDetails(view.preview))
@@ -109,8 +112,21 @@ const ApprovalBody = ({ view }: { view: ApprovalView }) => {
             </p>
           )}
           {view.preview && <ApprovalPreviewDetails preview={view.preview} />}
+          {view.texts.map(([name, text]) => (
+            <div key={name} className="tw:flex tw:flex-col tw:gap-1">
+              <span className="tw:text-sm tw:font-medium">{humanize(name)}</span>
+              <div className="tw:max-h-64 tw:overflow-y-auto tw:rounded-md tw:bg-muted tw:p-3 tw:text-sm">
+                <ProseInline source={text} fill />
+              </div>
+            </div>
+          ))}
           {view.facts.length > 0 && <FactList label="Details" facts={view.facts} />}
           {view.code && !shownCode(view) && <CodeBlock label="Command" code={view.code} wrap />}
+          {view.exact && (
+            <DetailsToggle label="Show the exact call">
+              <CodeBlock label="Exact call" code={view.exact} wrap />
+            </DetailsToggle>
+          )}
         </DetailsToggle>
       )}
     </div>

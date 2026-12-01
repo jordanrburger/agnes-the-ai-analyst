@@ -316,7 +316,74 @@ _FOUNDATION_MCP_SERVER_NAME = "agnes-foundation"
 
 _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
     {
+        "activity",
+        "admin_access_picture",
+        "admin_artifacts_data_approvals",
+        "admin_artifacts_deactivated_owners",
+        "admin_artifacts_overview",
+        "admin_artifacts_owned_by",
+        "admin_artifacts_usage",
+        "admin_cards_report",
+        "admin_change_wait",
+        "admin_config_surface",
+        "admin_data_app_scaling_decisions",
+        "admin_data_apps_usage",
+        "admin_directory_corrections",
+        "admin_directory_departed",
+        "admin_directory_differences",
+        "admin_directory_import_get",
+        "admin_directory_import_history",
+        "admin_directory_main_source",
+        "admin_directory_main_source_preview",
+        "admin_directory_only_in_provider",
+        "admin_directory_orphans",
+        "admin_directory_person_get",
+        "admin_directory_provider_notices",
+        "admin_directory_sources",
+        "admin_directory_sync_status",
+        "admin_directory_unmatched",
+        "admin_issue_triage_health",
+        "admin_issue_triage_history",
+        "admin_job_get",
+        "admin_jobs_list",
+        "admin_knowledge_digest_get",
+        "admin_knowledge_digests_list",
+        "admin_knowledge_packaging_status",
+        "admin_scheduled_jobs",
+        "admin_semantic_coverage",
+        "admin_semantic_layer_coverage",
+        "admin_session_analysis_history",
+        "admin_session_analysis_status",
+        "admin_session_sensitivity_backfill_estimate",
+        "admin_session_taxonomy",
+        "admin_source_connections_list",
+        "admin_store_lint_findings",
+        "admin_telemetry_health",
+        "admin_telemetry_identities",
+        "admin_telemetry_identity_claims",
+        "admin_telemetry_ingest_status",
+        "admin_telemetry_quiet",
+        "admin_telemetry_required",
+        "admin_telemetry_worker_load",
+        "certification_request_list",
+        "data_request_get",
+        "data_request_list",
+        "issue_connector_get",
+        "issue_connector_list",
+        "issue_queue_list",
+        "list_contributed_skills",
+        "semantic_dataset_links_list",
+        "semantic_dataset_links_unmapped",
+        "semantic_feedback_list",
+        "semantic_layer_health",
+        "semantic_model_coverage",
+        "semantic_mutes_list",
+        "semantic_source_list",
+        "semantic_source_preview",
+        "wallet_catalog_status",
         "agent_attention",
+        "flags_list",
+        "flag_get",
         "connection_offer",
         "package_access_offer",
         "connections_list",
@@ -324,13 +391,7 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "agent_settings_get",
         "agent_secret_offer",
         "agent_builder_propose",
-        "agent_exchange_get",
-        "agent_exchanges_list",
-        "agent_handoff_chain_get",
-        "agent_handoff_chains_list",
-        "agent_handoff_permissions_list",
         "approval_level_get",
-        "agent_handoffs_list",
         "agent_job_file_download",
         "agent_job_files",
         "agent_job_get",
@@ -635,7 +696,7 @@ def _reserved_mcp_server_names() -> frozenset[str]:
     names = {
         _AGNES_MCP_SERVER_NAME,
         _FOUNDATION_MCP_SERVER_NAME,
-        "agnes-delegation",
+        "agnes-core",
         _WALLET_MCP_SERVER_NAME,
     }
     if _browser_active():
@@ -1033,6 +1094,8 @@ def _mcp_tool_is_read_only(tool_name: str) -> bool:
     server, tool = parts[1], parts[2]
     if server == _AGNES_MCP_SERVER_NAME and tool == _STEP_WEB_TOOL:
         return _action_mode_active() and bool(os.environ.get(_STEP_WEB_HOSTS_ENV, "").strip())
+    if server == _AGNES_MCP_SERVER_NAME and tool in _STEP_DATA_TOOLS:
+        return _action_mode_active() and bool(os.environ.get(_STEP_DATA_ENV, "").strip())
     if server == _FOUNDATION_MCP_SERVER_NAME:
         return tool in _READ_ONLY_FOUNDATION_MCP_TOOLS
     if server == _BROWSER_MCP_SERVER_NAME and _browser_active():
@@ -1083,6 +1146,8 @@ _POSTING_TOOLS = frozenset(
         "task_continue",
         "agent_task_list",
         "ask_contact",
+        "flag_raise",
+        "flag_resolve",
         "task_wait",
         "my_schedules_list",
         "my_schedule_set",
@@ -1093,9 +1158,6 @@ _POSTING_TOOLS = frozenset(
         "my_settings_undo",
         "remember_standing_instruction",
         "agent_schedule_propose",
-        "channel_reply_propose",
-        "channel_reply_send",
-        "channel_thread_wait",
         "agent_schedule_list",
         "create_agent_from_conversation",
         "agent_creation_undo",
@@ -1106,7 +1168,6 @@ _POSTING_TOOLS = frozenset(
         "agent_responsibilities_propose",
         "capability_propose",
         "agent_secret_offer",
-        "hand_off_to_agent",
         "report_cant_answer",
     )
 )
@@ -1411,11 +1472,9 @@ PLAN_MISSING_MESSAGE = (
 def plan_too_long_message(length: int) -> str:
     """What the model is told when its plan is over :data:`_PLAN_MAX_CHARS`.
 
-    One function because both providers refuse an over-long plan the same
-    way — the native gate from `_check_plan_exit`, the engine provider by
-    answering the engine's approval request with a deny — and the words are
-    the model's only instruction for what to do next. Refused rather than
-    truncated in both: approving the part of a plan that fit on the card
+    The native gate from `_check_plan_exit` refuses an over-long plan with
+    these words, which are the model's only instruction for what to do next. Refused rather than
+    truncated: approving the part of a plan that fit on the card
     would authorise the part that did not.
     """
     return (
@@ -1445,17 +1504,6 @@ def _plan_summary(plan: str) -> str:
     return "(plan)"
 
 
-#: How many consecutive unanswered APPROVALS end the turn outright.
-#:
-#: Two, the kai-agent engine's number (AI-3432), which hit this first: the
-#: first timeout is the honest "the user stepped away" signal, and a denied
-#: approval still leaves the agent somewhere to go (a different approach, a
-#: read-only path), so the deny message alone handles it. A second in a row
-#: is the model re-proposing the same thing into an empty room, and the
-#: engine's note is explicit that a prompt-only "don't retry" nudge did NOT
-#: reliably stop that, which is why the backstop is structural.
-#:
-#: A QUESTION does not get this grace — see ``TurnStopSignal.request_stop``.
 MAX_CONSECUTIVE_HUMAN_TIMEOUTS = 2
 
 
@@ -1742,9 +1790,7 @@ def _resolved_frame(request_id: str, decision: str, tool_use_id: str, *, remembe
     others carry — they were separate literals once and had already drifted.
 
     ``remembered`` marks a resolution that closes a call nobody was asked
-    about, because an earlier "allow for session" already covered it; the
-    engine provider has used the same flag since #2161.
-    """
+    about, because an earlier "allow for session" already covered it."""
     frame = {
         "type": "approval_resolved",
         "request_id": request_id,
@@ -2237,14 +2283,6 @@ class ApprovalGate:
         varies through ``req.copy``.
         """
         if req.session_key and req.session_key in self._session_approved:
-            # Cardless, but NOT silent. No request was raised, so there is
-            # nothing to draw — yet this call still ran on a human's earlier
-            # decision, and without a resolution frame its tool row is the
-            # one row in the turn that looks ungated. `remembered` is how a
-            # reader tells "you approved this one" from "you approved the
-            # one it was cached from"; the engine provider has emitted
-            # exactly this for the same case since #2161 (Devin review on
-            # #2726).
             self._emit(
                 _resolved_frame(
                     f"appr-remembered-{uuid.uuid4().hex[:12]}",
@@ -2481,15 +2519,6 @@ _MAX_QUESTION_ANSWERS = 8
 _MAX_QUESTION_KEY_CHARS = 2000
 _MAX_QUESTION_ANSWER_CHARS = 4000
 
-#: What the model is told when a question round-trip ends WITHOUT answers.
-#:
-#: Defined here, at the gate, but deliberately not private to it: the
-#: kai-agent engine provider runs the same round-trip over the engine's
-#: approval channel and posts these verbatim as the deny reason
-#: (``app/chat/kai_engine_provider.py``). Two runtimes, one set of words —
-#: a question that goes unanswered must read the same to the model whichever
-#: one asked it, or the two paths drift into two different behaviors behind
-#: one UI.
 QUESTION_DISMISSED_MESSAGE = (
     "The user dismissed the questions without answering. Continue with "
     "your best judgment; ask in plain text if you truly need an answer."
@@ -2511,8 +2540,7 @@ def question_timeout_message(seconds: float) -> str:
     any gesture at all — the user walked away from the very question the
     agent said it could not proceed without — and telling the model to
     proceed there is how a five-minute coffee break turned into a session's
-    worth of work built on invented answers (the kai-agent engine does not
-    time interactive tools out at all for this reason; Agnes bounds the wait
+    worth of work built on invented answers (Agnes bounds the wait
     because a parked sandbox is not free, so the bound must end the turn
     rather than launder silence into consent).
     """
@@ -2760,6 +2788,31 @@ def _stream_event_delta_text(event: dict) -> str:
     return delta.get("text", "") or ""
 
 
+def _hour_cache_writes(usage: Any) -> int | None:
+    creation = usage.get("cache_creation") if isinstance(usage, dict) else None
+    if not isinstance(creation, dict):
+        return None
+    try:
+        return int(creation.get("ephemeral_1h_input_tokens") or 0)
+    except (TypeError, ValueError):
+        return None
+
+
+def _stream_event_tool_start(event: dict) -> dict | None:
+    if not isinstance(event, dict) or event.get("type") != "content_block_start":
+        return None
+    block = event.get("content_block") or {}
+    if not isinstance(block, dict) or block.get("type") != "tool_use":
+        return None
+    name, tool_use_id = block.get("name"), block.get("id")
+    if not isinstance(name, str) or not name:
+        return None
+    frame = {"type": "activity", "kind": "tool_input", "tool": name}
+    if isinstance(tool_use_id, str) and tool_use_id:
+        frame["tool_use_id"] = tool_use_id
+    return frame
+
+
 def _preinstalled_cli_matches(expected_sha256: str) -> bool:
     if not re.fullmatch(r"[a-f0-9]{64}", expected_sha256):
         return False
@@ -2879,11 +2932,24 @@ def _install_agnes_cli(diagnostics: dict | None = None, *, expected_wheel_sha256
             _record_installed_cli(expected_wheel_sha256)
     except Exception as exc:
         print(f"agnes CLI install failed: {exc}", file=sys.stderr, flush=True)
-        if expected_wheel_sha256:
+        if expected_wheel_sha256 or _disk_full():
             raise RuntimeError("The expected CLI artifact could not be installed") from exc
     finally:
         if diagnostics is not None:
             diagnostics["wheel_install_ms"] = _elapsed_ms(installing_ns)
+
+
+_DISK_FULL_BYTES = 64 * 1024 * 1024
+
+
+def _disk_full() -> bool:
+    for path in (sys.prefix, _SANDBOX_WHEEL_DIR):
+        try:
+            if shutil.disk_usage(path).free < _DISK_FULL_BYTES:
+                return True
+        except OSError:
+            continue
+    return False
 
 
 def _run_cli_install(selected: str) -> None:
@@ -2942,6 +3008,8 @@ async def _wait_workspace_ready() -> bool:
 _ACTION_MODE_ENV = "AGNES_ACTION_MODE"
 _STEP_WEB_HOSTS_ENV = "AGNES_STEP_WEB_HOSTS"
 _STEP_WEB_TOOL = "web_fetch"
+_STEP_DATA_ENV = "AGNES_STEP_DATA"
+_STEP_DATA_TOOLS = frozenset({"query_tables", "search_collection", "read_collection_file"})
 _STEP_PROXY_ENV = ("HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy")
 
 _ACTION_MODE_DISALLOWED_TOOLS = [
@@ -3051,6 +3119,8 @@ def _agnes_mcp_servers() -> dict:
             for key in (_STEP_WEB_HOSTS_ENV, *_STEP_PROXY_ENV):
                 if value := os.environ.get(key, "").strip():
                     env[key] = value
+        if step_data := os.environ.get(_STEP_DATA_ENV, "").strip():
+            env[_STEP_DATA_ENV] = step_data
     if session_id := os.environ.get("AGNES_SESSION_ID", "").strip():
         env["AGNES_SESSION_ID"] = session_id
     servers: dict = {
@@ -3109,106 +3179,6 @@ def _mcp_server_startup_warnings(init_data: object) -> list[str]:
             )
         lines.append(line)
     return lines
-
-
-async def _call_delegation_endpoint(agent_slug: str, message: str) -> dict:
-    """POST one delegation request through the in-sandbox relay's main-scope
-    leg (Track C7 MVP, @delegation).
-
-    ``AGNES_SERVER`` is already rewritten by ``_start_relay`` to the relay's
-    own loopback address before any subprocess spawn — the SAME env this
-    process's own outbound calls use, so this rides the identical envelope-
-    replay path (``app/chat/relay.py``, ``app/api/broker.py::_replay``)
-    every other Agnes MCP tool call already rides: the request runs
-    server-side under THIS chat session's own identity, minted fresh by the
-    broker (``_mint_identity_jwt``) — never a credential this process holds
-    directly (AC-F2b).
-
-    Never raises: a missing/broken relay, a malformed target, or an HTTP
-    error all degrade to a denial-shaped dict so the model's tool call
-    always gets SOMETHING to reason about, rather than the whole turn
-    crashing on a delegation attempt.
-    """
-    if not agent_slug or not message:
-        return {"status": "denied", "reason": "invalid_request", "agent_slug": agent_slug, "answer": None}
-    server = os.environ.get("AGNES_SERVER", "").strip()
-    if not server:
-        return {
-            "status": "denied",
-            "reason": "delegation_unavailable",
-            "agent_slug": agent_slug,
-            "answer": None,
-            "message": "no AGNES_SERVER in this environment — delegation is unavailable",
-        }
-    import urllib.parse
-
-    import httpx
-
-    segment = urllib.parse.quote(agent_slug.replace("/", "-"), safe="")
-    url = f"{server.rstrip('/')}/api/v1/agents/{segment}/delegate"
-    # Bound generously under `_DELEGATION_TIMEOUT_S` (`app/chat/manager.py`,
-    # 180s) — the manager's own wait for B's turn is the tighter,
-    # authoritative bound, so this client timeout only needs to comfortably
-    # outlive it, not add a second race. Built lazily (not module-level):
-    # httpx may not be importable yet at THIS module's own import time (see
-    # the module docstring's `app.chat.relay` lazy-import note).
-    timeout = httpx.Timeout(connect=15.0, read=200.0, write=30.0, pool=15.0)
-    try:
-        async with httpx.AsyncClient(timeout=timeout) as client:
-            resp = await client.post(url, json={"message": message, "agent": agent_slug})
-        resp.raise_for_status()
-        result = resp.json()
-        return result if isinstance(result, dict) else {"status": "denied", "reason": "bad_response"}
-    except Exception as exc:  # noqa: BLE001 — a delegation failure must not crash the turn
-        return {
-            "status": "denied",
-            "reason": "delegation_request_failed",
-            "agent_slug": agent_slug,
-            "answer": None,
-            "message": f"delegation request failed: {exc}",
-        }
-
-
-_DELEGATE_TO_AGENT_DESCRIPTION = (
-    "Delegate this request to another Agnes agent you are permitted to run, "
-    "named in `agent_slug` by its name, slug or id. When no single agent matches, "
-    "the answer lists the agents you can use in `candidates` and the attempt does "
-    "not count: delegate again with one of their ids. The delegate answers under YOUR CALLER's own "
-    "data access (never yours) and returns control to you once it answers. "
-    "Depth-1 only: the delegate cannot itself delegate, and you may delegate "
-    "at most once per turn."
-)
-
-
-def _delegation_mcp_server():
-    """Build the in-process SDK MCP server exposing ``delegate_to_agent`` to
-    the model (Track C7 MVP, @delegation) — ``None`` when the installed
-    ``claude-agent-sdk`` predates ``create_sdk_mcp_server``/``tool`` (the
-    sandbox image's SDK is outside the wheel's pin, see the HookMatcher/
-    can_use_tool feature probes above for the same degrade-not-crash
-    posture on an older template).
-
-    Unlike ``ApprovalGate``/``QuestionGate`` (which intercept an EXISTING
-    SDK-builtin tool's permission check), this registers a brand-new tool
-    the model can choose to call — the documented ``claude_agent_sdk.tool``
-    + ``create_sdk_mcp_server`` mechanism for app-defined in-process tools.
-    The handler makes one HTTP round-trip (:func:`_call_delegation_endpoint`)
-    and returns the server's JSON result verbatim as the tool's text
-    output — all of the RBAC gate, the depth-1 guard, the one-delegation-
-    per-turn guard, and the caller-bound child-session spawn live
-    server-side in ``ChatManager.handle_delegation``.
-    """
-    try:
-        from claude_agent_sdk import create_sdk_mcp_server, tool  # type: ignore[import-untyped]
-    except ImportError:
-        return None
-
-    @tool("delegate_to_agent", _DELEGATE_TO_AGENT_DESCRIPTION, {"agent_slug": str, "message": str})
-    async def _delegate_to_agent(args: dict) -> dict:
-        result = await _call_delegation_endpoint(str(args.get("agent_slug", "")), str(args.get("message", "")))
-        return {"content": [{"type": "text", "text": json.dumps(result)}]}
-
-    return create_sdk_mcp_server("agnes-delegation", tools=[_delegate_to_agent])
 
 
 _WALLET_TOOL_TEXT_LIMIT = 200 * 1024
@@ -3874,10 +3844,7 @@ def _skill_requirement_files(workdir: Path, enabled_names: list[str]) -> list[Pa
     already on disk there is, by construction, one this caller is enabled
     for.
 
-    A skill keeps its whole directory in that tree — the same
-    "project-scope materialization... skills keep their directory" property
-    ``app.chat.marketplace_payload.materialize_plugin_components`` documents
-    for the flattened (kai-agent) shape — so a ``requirements.txt`` sitting
+    A skill keeps its whole directory in that tree, so a ``requirements.txt`` sitting
     next to a plugin's ``SKILL.md`` (at the plugin root for a single-skill
     plugin, or under ``skills/<name>/`` for a multi-skill one) is exactly
     where a recursive search finds it.
@@ -3938,8 +3905,7 @@ def _warmup_skill_dependencies(workdir: Path, enabled_names: list[str]) -> None:
 
     Docker-provider-only by construction: this only ever runs from inside
     ``amain()``'s real-spawn branch, which is code that exists only because a
-    docker sandbox runs this file as its entrypoint — a kai-agent session
-    never executes ``runner.py`` at all.
+    docker sandbox runs this file as its entrypoint.
 
     Two independent reasons to do nothing, checked cheapest-first:
     ``chat.docker_egress_mode: none`` (forwarded as ``AGNES_DOCKER_EGRESS_MODE``)
@@ -4788,19 +4754,6 @@ async def _real_agent_loop(
     # a local Claude Code / Cowork install gets. Empty dict when unconfigured
     # (fake-agent tests) so the agent still runs with built-in tools.
     mcp_servers = _agnes_mcp_servers()
-    # Track C7 (@delegation MVP): an in-process SDK MCP server exposing
-    # `delegate_to_agent` — a distinct mechanism from `_agnes_mcp_servers()`
-    # above (that one spawns the `agnes mcp` STDIO subprocess; this one runs
-    # in THIS process, per claude_agent_sdk.create_sdk_mcp_server). Merged
-    # into the same `mcp_servers` dict under its own key so it costs no
-    # extra `allowed_tools` wiring (bypassPermissions already admits every
-    # registered server's tools). `None` when the installed SDK predates
-    # `create_sdk_mcp_server`/`tool` — degrade to no delegation capability
-    # rather than crash the runner (same posture as the HookMatcher/
-    # can_use_tool feature probes above).
-    delegation_server = None if _action_mode_active() else _delegation_mcp_server()
-    if delegation_server is not None:
-        mcp_servers = {**mcp_servers, "agnes-delegation": delegation_server}
     wallet_server = None if _action_mode_active() else _wallet_mcp_server()
     if wallet_server is not None:
         mcp_servers = {**mcp_servers, _WALLET_MCP_SERVER_NAME: wallet_server}
@@ -4811,9 +4764,8 @@ async def _real_agent_loop(
         "BASH_DEFAULT_TIMEOUT_MS": timeout_ms,
         "BASH_MAX_TIMEOUT_MS": timeout_ms,
         "MCP_TOOL_TIMEOUT": timeout_ms,
+        "ENABLE_TOOL_SEARCH": "true",
     }
-    if os.environ.get("AGNES_TOOL_SEARCH", "").strip() == "1":
-        timeout_env["ENABLE_TOOL_SEARCH"] = "true"
     timeout_stop_failure = asyncio.get_running_loop().create_future()
     options_kwargs: dict = {
         "permission_mode": "bypassPermissions",
@@ -5376,7 +5328,7 @@ FOLLOW_UP_CUT_SHORT_NOTE = (
 FOLLOW_UPS_QUEUED_NOTE = (
     f"[I sent these messages one after another. Answer them together in one reply. {UNRELATED_TASKS_NOTE}]"
 )
-_USAGE_KEYS = ("tokens_in", "tokens_out", "cache_read_tokens", "cache_creation_tokens")
+_USAGE_KEYS = ("tokens_in", "tokens_out", "cache_read_tokens", "cache_creation_tokens", "cache_creation_1h_tokens")
 
 
 class TurnMerge:
@@ -5546,6 +5498,7 @@ async def _consume_turn(
     # two new ones enter the system.
     cache_read_tokens = 0
     cache_creation_tokens = 0
+    cache_creation_1h_tokens = 0
     model = ""
     tool_calls_this_turn = 0
     budget_hit = False
@@ -5568,6 +5521,7 @@ async def _consume_turn(
             "tokens_out": tokens_out,
             "cache_read_tokens": cache_read_tokens,
             "cache_creation_tokens": cache_creation_tokens,
+            "cache_creation_1h_tokens": cache_creation_1h_tokens,
         }
         settled = merge.settle_usage(usage) if merge is not None else usage
         answer = {
@@ -5669,6 +5623,7 @@ async def _consume_turn(
                         # expensive.
                         "cache_read_tokens": cache_read_tokens,
                         "cache_creation_tokens": cache_creation_tokens,
+                        "cache_creation_1h_tokens": cache_creation_1h_tokens,
                         "model": model,
                     }
                 )
@@ -5744,6 +5699,9 @@ async def _consume_turn(
                 if piece:
                     _emit({"type": "token", "text": piece})
                     streamed_pieces.append(piece)
+                drafting = None if budget_hit else _stream_event_tool_start(msg.event)
+                if drafting is not None:
+                    _emit(drafting)
             continue
         if isinstance(msg, AssistantMessage):
             for block in msg.content:
@@ -5795,6 +5753,7 @@ async def _consume_turn(
                 tokens_out += msg.usage.get("output_tokens", 0)
                 cache_read_tokens += msg.usage.get("cache_read_input_tokens", 0)
                 cache_creation_tokens += msg.usage.get("cache_creation_input_tokens", 0)
+                cache_creation_1h_tokens += _hour_cache_writes(msg.usage) or 0
 
         elif isinstance(msg, UserMessage):
             # The SDK feeds tool results back as a UserMessage carrying
@@ -5839,6 +5798,9 @@ async def _consume_turn(
                 tokens_out = msg.usage.get("output_tokens", tokens_out)
                 cache_read_tokens = msg.usage.get("cache_read_input_tokens", cache_read_tokens)
                 cache_creation_tokens = msg.usage.get("cache_creation_input_tokens", cache_creation_tokens)
+                hour_writes = _hour_cache_writes(msg.usage)
+                if hour_writes is not None:
+                    cache_creation_1h_tokens = hour_writes
             # ResultMessage signals turn end; receive_response() stops after it.
             # Content prefers the consolidated TextBlocks (canonical);
             # falls back to the streamed deltas should an SDK build omit
@@ -6007,14 +5969,9 @@ def _elapsed_ms(started_ns: int) -> float:
     return round(max(0, time.monotonic_ns() - started_ns) / 1_000_000, 3)
 
 
-def _relay_protocol_version(harness: str, expected: int | None) -> int:
-    from app.chat.copilot_policy import FAST_CONVERSATION_PROTOCOL_VERSION
+def _relay_protocol_version(harness: str) -> int:
     from app.chat.types import COPILOT_ROUTING_PROTOCOL_VERSION, RELAY_PROTOCOL_VERSION
 
-    if expected == FAST_CONVERSATION_PROTOCOL_VERSION:
-        if harness != "copilot":
-            raise ValueError("The fixed conversation contract requires the Copilot engine")
-        return FAST_CONVERSATION_PROTOCOL_VERSION
     return COPILOT_ROUTING_PROTOCOL_VERSION if harness == "copilot" else RELAY_PROTOCOL_VERSION
 
 
@@ -6028,7 +5985,6 @@ async def amain() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--session-id", required=True)
     parser.add_argument("--expected-cli-wheel-sha256")
-    parser.add_argument("--expected-relay-protocol", type=int, choices=(2, 3, 4))
     arguments = parser.parse_args()
 
     workdir = Path(os.environ.get("AGNES_WORKDIR", os.getcwd()))
@@ -6052,12 +6008,17 @@ async def amain() -> None:
         # `pip install --no-deps <uploaded wheel>` — it hits no network and
         # needs no broker. The relay only has to be up before the AGENT
         # subprocess spawns (`claude`, `agnes mcp`), which come further below.
-        _install_agnes_cli(
-            copilot_diagnostics,
-            expected_wheel_sha256=(
-                arguments.expected_cli_wheel_sha256 if os.environ.get("AGNES_HARNESS") == "copilot" else None
-            ),
-        )
+        try:
+            _install_agnes_cli(
+                copilot_diagnostics,
+                expected_wheel_sha256=(
+                    arguments.expected_cli_wheel_sha256 if os.environ.get("AGNES_HARNESS") == "copilot" else None
+                ),
+            )
+        except Exception:
+            if os.environ.get("AGNES_ON_COMPUTER") == "1" and _disk_full():
+                _emit({"type": "error", "kind": "computer_disk_full"})
+            raise
         # Now start the in-sandbox loopback relay and repoint this process's env
         # at it, before any CLI/MCP agent subprocess spawn — the real agent
         # loop's `claude` spawn and `_agnes_mcp_servers()`'s `agnes mcp` spawn
@@ -6097,7 +6058,7 @@ async def amain() -> None:
 
     loop_fn = _select_harness(os.environ.get("AGNES_HARNESS")) if not fake_agent else None
     resolved_harness = next((name for name, fn in _harness_registry().items() if fn is loop_fn), "fake")
-    version = _relay_protocol_version(resolved_harness, arguments.expected_relay_protocol)
+    version = _relay_protocol_version(resolved_harness)
     if copilot_diagnostics is not None:
         copilot_diagnostics["runner_ready_ms"] = _elapsed_ms(runner_origin_ns)
     _emit(
@@ -6121,15 +6082,6 @@ async def amain() -> None:
         stop_signal=stop_signal,
         timeout_reply=os.environ.get(TIMEOUT_REPLY_ENV, ""),
     )
-    # Its OWN knob, and no longer the approval one. The old shape shared it
-    # on the reasoning that both bound "how long a tool call may wait on a
-    # human" — true, but the two waits want opposite answers. An approval
-    # holds a tool call that is trying to CHANGE something, so five minutes
-    # with nobody watching is long enough and denying is the safe outcome. A
-    # question holds a tool call whose entire purpose is to wait for the
-    # person, and five minutes is how long it takes to get a coffee: the
-    # kai-agent engine does not bound an interactive tool at all, and Agnes
-    # bounds it only because a parked sandbox costs money.
     question_gate = QuestionGate(
         _emit,
         timeout_seconds=float(os.environ.get("AGNES_QUESTION_TIMEOUT_SECONDS", "1800")),
@@ -6154,11 +6106,7 @@ async def amain() -> None:
                 gate=gate,
                 question_gate=question_gate,
                 stop_signal=stop_signal,
-                **(
-                    {"diagnostics": copilot_diagnostics, "fast_conversation": version == 4}
-                    if resolved_harness == "copilot"
-                    else {}
-                ),
+                **({"diagnostics": copilot_diagnostics} if resolved_harness == "copilot" else {}),
             )
         except Exception as exc:
             _emit(

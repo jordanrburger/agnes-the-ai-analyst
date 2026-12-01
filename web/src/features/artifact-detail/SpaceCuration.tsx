@@ -8,6 +8,7 @@ import { toast } from '../../patterns/toast'
 import { KEYS, type ArtifactDetailApi } from './api'
 import { spaceManageHref, spaceReaderHref } from './model'
 import { humanError } from '../../api/errorMessages'
+import { useUrlSearchTerm } from '../../patterns/listState'
 
 type Curation = Awaited<ReturnType<ArtifactDetailApi['spaceCuration']>>
 type Members = Awaited<ReturnType<ArtifactDetailApi['spaceMembers']>>
@@ -111,7 +112,7 @@ function CurationDraft({
   const cache = useQueryClient()
   const [baseline, setBaseline] = useState(latest)
   const [draft, setDraft] = useState(latest)
-  const [search, setSearch] = useState('')
+  const { term: search, setTerm: setSearch } = useUrlSearchTerm('space_items_q')
   const [rowDirty, setRowDirty] = useState(false)
   const [invalid, setInvalid] = useState(0)
   const [generation, setGeneration] = useState(0)
@@ -144,7 +145,7 @@ function CurationDraft({
     setConfirmReload(false)
   }
   const refresh = useMutation({
-    meta: { errorShownInline: true },
+    meta: { success: { inPlace: true }, errorShownInline: true },
     mutationFn: reload,
     onSuccess: reset,
   })

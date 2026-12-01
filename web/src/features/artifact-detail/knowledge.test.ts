@@ -7,6 +7,7 @@ import {
   mapNodes,
   mapView,
   nodeCaption,
+  initialView,
   rememberView,
   rememberedView,
 } from './knowledge'
@@ -82,5 +83,12 @@ describe('rememberedView', () => {
   it('falls back to the map when storage is unavailable', () => {
     expect(() => rememberView('list')).not.toThrow()
     expect(rememberedView()).toBe('map')
+  })
+})
+
+describe('initialView', () => {
+  it('opens the list when a shared link carries a link-list search', () => {
+    expect(initialView({ referenced_by_q: 'plan' })).toBe('list')
+    expect(initialView({ view: 'connections' })).toBe('map')
   })
 })

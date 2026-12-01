@@ -11,6 +11,7 @@ import { profileKeys, type EffectiveAccess, type MeProfileApi, type Profile } fr
 import { ApprovalLevelBody } from './approvalLevel'
 import { CommentEmailsBody, NotificationsBody, notificationsMeta } from './notifications'
 import { PhoneBody, phoneMeta, type PhoneQueries } from './phone'
+import { SetupBundlesBody } from './setupBundles'
 import { SHAREPOINT_ACCESS_HELP, SharePointAccessBody } from './sharepointAccess'
 import { TokensActions, TokensBody, tokensMeta, type TokensQuery } from './tokens'
 import { AccountDetailsBody, TroubleshootingBody } from './troubleshooting'
@@ -22,11 +23,13 @@ export type AccessQuery = {
   isPending: boolean
   isError: boolean
   error: unknown
+  refetch: () => unknown
 }
 
 function ElevationBody({ profile, api }: { profile: Profile; api: MeProfileApi }) {
   const paused = profile.elevation_paused
   const toggle = useMutation({
+    meta: { success: { inPlace: true } },
     mutationFn: () => api.setElevation(!paused),
     onSuccess: () => {
       window.location.reload()
@@ -285,6 +288,13 @@ export function apiSections({
           onCreateClose={onCreateTokenClose}
         />
       ),
+    },
+    {
+      id: 'cowork-setup-bundles',
+      title: 'Cowork setup bundles',
+      description:
+        'A bundle appears here until it is exchanged, revoked, or expires. Match its prefix to its Agnes Cowork Setup (auto-generated) token above.',
+      body: <SetupBundlesBody api={api} />,
     },
     profile.is_admin || profile.debug_auth_enabled
       ? {

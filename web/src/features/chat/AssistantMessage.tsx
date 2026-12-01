@@ -1,10 +1,9 @@
-import { Fragment, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, type ReactNode, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { formatNumber } from '../../patterns/numberFormat'
 import { MessageBubble } from '@keboola/design'
 import { ChatAnswerFrame, ChatSuggestions, ChatThinking, useLookNext } from '../../patterns'
-import { HandoffChainLine } from '../agent-handoffs/HandoffChainLine'
-import { HandoffPermissionCard } from '../agent-handoffs/HandoffPermissionCard'
 import { AgentQuestionCard } from './AgentQuestionCard'
+import { isMessageCall } from './messageCall'
 import { notesOf } from './userNotes'
 import { UserNoteLine } from './UserNoteLine'
 import { AnswerFooter, type SendFeedback } from './AnswerFooter'
@@ -78,6 +77,8 @@ import { ASK_AGAIN_WAITS, timedOutFromHistory, timedOutTitle } from './timedOutA
 import { stripTrailerFences } from './trailerFences'
 import { heldKeys, liveStatus, updateKeys } from './textingStyle'
 import { TextBubble } from './TextBubble'
+import { bubbleTarget } from './bubbleActions'
+import { ReactableBubble } from './ReactableBubble'
 import { ViewHostProvider, type ViewHost } from './genui/viewContextProvider'
 import { answerPieces, viewShowsFigures } from './genui/fence'
 
@@ -147,6 +148,7 @@ export const AssistantMessage = ({
   canFix = false,
   resultOnly = false,
   viewAsk,
+  exchangeAt,
 }: {
   message: ChatMessage
   identity: AssistantIdentity
@@ -180,6 +182,7 @@ export const AssistantMessage = ({
   canFix?: boolean
   resultOnly?: boolean
   viewAsk?: ViewAsk
+  exchangeAt?: (toolUseId: string) => ReactNode
 }) => {
   const next = useLookNext()
   const body = useRef<HTMLDivElement>(null)
@@ -188,6 +191,7 @@ export const AssistantMessage = ({
     setBodyEmpty(body.current?.childElementCount === 0)
   }, [message, decisions, paneErrored, fileChips])
   const live = message.streaming === true
+  const arrivedLive = live || message.arrivedLive === true
   const viewSend = viewAsk?.send
   const viewFocus = viewAsk?.focus
   const viewBlocked = live ? 'Wait for Agnes to finish this answer' : viewAsk?.blockedReason
@@ -203,9 +207,7 @@ export const AssistantMessage = ({
     [chatId, message.id, viewSend, viewFocus, viewBlocked, replyAfter],
   )
   const provenance = live ? null : <AnswerProvenance message={message} citations={citations} />
-  const all = segmentsOf(message.parts).filter(
-    (segment) => !(message.agentHandoff?.permission && segment.kind === 'text'),
-  )
+  const all = segmentsOf(message.parts)
   const segments = resultOnly ? resultSegments(all) : all
   const extras = useMemo(() => {
     if (!next || message.id.startsWith('local-')) return new Map<string, AnswerExtra[]>()
@@ -218,7 +220,15 @@ export const AssistantMessage = ({
       true,
     )
   }, [next, live, message.id, message.parts])
-  const updates = updateKeys(segments)
+  const exchangeOnly = (segment: (typeof segments)[number]) =>
+    segment.kind === 'steps' && segment.parts.every(isMessageCall)
+  const updates = updateKeys(segments.filter((segment) => !exchangeOnly(segment)))
+  const progressSteps = segments.reduce(
+    (last, segment, index) => (segment.kind === 'steps' && !exchangeOnly(segment) ? index : last),
+    -1,
+  )
+  const firstDecision = segments.findIndex((segment) => segment.kind === 'decision')
+  const progressEnd = firstDecision === -1 ? progressSteps : Math.min(progressSteps, firstDecision)
   const held = live ? heldKeys(segments) : NOTHING_HELD
   const steps = segments.flatMap((segment) => (segment.kind === 'steps' ? segment.parts : []))
   const settledCards = segments.flatMap((segment) => {
@@ -393,9 +403,11 @@ export const AssistantMessage = ({
     }
     if (segment.kind === 'steps') {
       const shown = extras.get(segment.key)
-      if (!shown) return null
+      const rows = index >= progressEnd ? exchanges[index] : undefined
+      if (!shown) return rows?.length ? <Fragment key={segment.key}>{rows}</Fragment> : null
       return (
         <Fragment key={segment.key}>
+          {rows}
           {shown.map((extra) => {
             if (extra.kind === 'documents')
               return (
@@ -447,12 +459,14 @@ export const AssistantMessage = ({
         <ViewHostProvider key={segment.key} host={viewHost}>
           <AnswerCardBody
             card={card}
-            text={linkArtifactIds(segment.text, claims)}
+            text={segment.text}
+            linkText={(raw) => linkArtifactIds(raw, claims)}
             chooser={identity.name}
             claims={claims}
             citations={citations}
             anchor={message.id}
             tile={!viewed}
+            turnId={message.id.startsWith('local-') ? undefined : message.turnId}
           />
         </ViewHostProvider>
       )
@@ -463,6 +477,8 @@ export const AssistantMessage = ({
     ).markdown
     const streaming = live && index === segments.length - 1
     const pieces = answerPieces(markdown)
+    const rawPieces = answerPieces(segment.text)
+    const reactable = !message.id.startsWith('local-')
     return (
       <ViewHostProvider key={segment.key} host={viewHost}>
         <div data-answer-text className="tw:flex tw:flex-col tw:gap-3">
@@ -475,10 +491,21 @@ export const AssistantMessage = ({
                 components={ANSWER_COMPONENTS}
               />
             )
+            const settled = reactable && !(streaming && at === pieces.length - 1)
+            const raw = rawPieces.length === pieces.length ? rawPieces[at] : undefined
             return piece.kind === 'view' ? (
               <div key={at}>{body}</div>
             ) : (
-              <TextBubble key={at}>{body}</TextBubble>
+              <ReactableBubble
+                key={at}
+                target={
+                  settled && raw?.kind === 'prose'
+                    ? bubbleTarget(message.turnId, raw.text, piece.text)
+                    : null
+                }
+              >
+                <TextBubble>{body}</TextBubble>
+              </ReactableBubble>
             )
           })}
         </div>
@@ -486,21 +513,41 @@ export const AssistantMessage = ({
     )
   }
   const status = live ? liveStatus(processSteps, held.size > 0) : null
-  if (!shows && apps.length === 0) return null
+  const exchanges = exchangeAt
+    ? segments.map((segment) =>
+        segment.kind === 'steps'
+          ? segment.parts.flatMap((part) => {
+              const row = exchangeAt(part.tool_use_id)
+              return row ? [<Fragment key={`exchange-${part.tool_use_id}`}>{row}</Fragment>] : []
+            })
+          : [],
+      )
+    : []
+  if (!shows && apps.length === 0 && !exchanges.some((rows) => rows.length > 0)) return null
   return (
     <ChatAnswerFrame latest={latest} after={suggestions}>
-      {segments.map((segment) =>
-        segment.kind === 'text' && updates.has(segment.key) ? (
+      {segments.map((segment, index) =>
+        segment.kind === 'steps' ? (
+          index < progressEnd ? (
+            exchanges[index]
+          ) : null
+        ) : segment.kind === 'text' && updates.has(segment.key) ? (
           <MessageBubble key={`update-${segment.key}`} variant="assistant">
-            <TextBubble>
-              <div data-answer-text data-answer-update>
-                <AnswerMarkdown
-                  text={segment.text}
-                  streaming={false}
-                  components={ANSWER_COMPONENTS}
-                />
-              </div>
-            </TextBubble>
+            <ReactableBubble
+              target={
+                message.id.startsWith('local-') ? null : bubbleTarget(message.turnId, segment.text)
+              }
+            >
+              <TextBubble>
+                <div data-answer-text data-answer-update>
+                  <AnswerMarkdown
+                    text={segment.text}
+                    streaming={false}
+                    components={ANSWER_COMPONENTS}
+                  />
+                </div>
+              </TextBubble>
+            </ReactableBubble>
           </MessageBubble>
         ) : null,
       )}
@@ -527,8 +574,7 @@ export const AssistantMessage = ({
               chipFiles.length === 0 &&
               !card &&
               !message.producerRunId) ||
-            message.id.startsWith('local-') ||
-            message.agentHandoff?.permission ? undefined : (
+            message.id.startsWith('local-') ? undefined : (
               <AnswerFooter
                 createdAt={message.createdAt}
                 copyText={copyText}
@@ -604,6 +650,7 @@ export const AssistantMessage = ({
                       agent={agent}
                       client={conversationalAgents}
                       madeAt={message.createdAt}
+                      live={arrivedLive}
                     />,
                   ]
                 : []
@@ -692,6 +739,7 @@ export const AssistantMessage = ({
                         key={part.tool_use_id}
                         client={settingsChanges}
                         changeId={changeId}
+                        live={arrivedLive}
                       />,
                     ]
                   : []
@@ -721,19 +769,6 @@ export const AssistantMessage = ({
                 question={message.agentQuestion}
                 client={decisionHandlers.client}
                 identity={identity}
-              />
-            )}
-            {message.agentHandoff?.permission && (
-              <HandoffPermissionCard
-                handoffId={message.agentHandoff.handoff_id}
-                permission={message.agentHandoff.permission}
-                api={decisionHandlers.client.handoffs}
-              />
-            )}
-            {message.agentHandoff?.chain && (
-              <HandoffChainLine
-                chain={message.agentHandoff.chain}
-                api={decisionHandlers.client.handoffs}
               />
             )}
           </div>

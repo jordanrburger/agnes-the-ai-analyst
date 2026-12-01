@@ -18,6 +18,67 @@ const passwordCard = (command: string): ApprovalCard => ({
   sending: false,
 })
 
+describe('approvalView destructive tools with a server sentence', () => {
+  it('keeps the delete buttons and shows the call up front', () => {
+    const tool = 'mcp__agnes-foundation__data_app_table_delete'
+    const view = approvalView(
+      {
+        ...passwordCard('{"slug":"sales","table":"orders"}'),
+        tool,
+        preview: {
+          kind: 'action',
+          tool: 'data_app_table_delete',
+          headline: 'Delete the table',
+          destructive: true,
+          sentence: [{ text: 'Delete the table “orders” and its data from the app “sales”.' }],
+        },
+      },
+      'Agnes',
+    )
+    expect(view.danger).toBe(true)
+    expect(view.allowLabel).not.toBe('Allow')
+    expect(view.code).toContain('orders')
+  })
+
+  it('names the buttons with the verb the sentence uses', () => {
+    const view = approvalView(
+      {
+        ...passwordCard('{"slug":"sales","name":"TOKEN"}'),
+        tool: 'mcp__agnes-foundation__data_app_secret_unset',
+        preview: {
+          kind: 'action',
+          tool: 'data_app_secret_unset',
+          headline: 'Remove the secret',
+          destructive: true,
+          sentence: [{ text: 'Remove the secret “TOKEN” from the app “sales”.' }],
+        },
+      },
+      'Agnes',
+    )
+    const verb = view.question.split(' ')[0] ?? ''
+    expect(view.allowLabel).toBe(verb)
+    expect(view.denyLabel.toLowerCase()).toContain(verb.toLowerCase())
+    expect(view.denyLabel).not.toBe(view.allowLabel)
+  })
+
+  it('leaves a check that changes nothing as a plain Allow', () => {
+    const view = approvalView(
+      {
+        ...passwordCard('{"artifact_ids":["a1"],"dry_run":true}'),
+        tool: 'mcp__agnes-foundation__artifact_review_trash',
+        preview: {
+          kind: 'action',
+          tool: 'artifact_review_trash',
+          headline: 'Check which artifacts could move to the trash',
+          sentence: [{ text: 'Check which artifacts could move to the trash.' }],
+        },
+      },
+      'Agnes',
+    )
+    expect(view.danger).toBe(false)
+  })
+})
+
 describe('approvalView password buttons', () => {
   it.each([
     ['bare arguments', '{"artifact_id":"a1","clear":true}'],

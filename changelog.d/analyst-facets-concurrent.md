@@ -1,2 +1,0 @@
-### Fixed
-- **Uploaded Claude Code sessions are analysed several at a time.** On Postgres, session analysis now runs uploaded and imported transcripts through up to `session_analysis.max_concurrent` parallel calls, as it already did for web chats, inside the same per-tick time budget. Workers are capped at a third of the API process's database connection pool (each can hold two connections while it stores a result). A backlog of uploaded history, which drained at about eight sessions per tick, now drains several times faster.

@@ -17,7 +17,6 @@
 # Usage:
 #   ./scripts/dev/follow-branch.sh                       # follow the current branch on :9000
 #   ./scripts/dev/follow-branch.sh --branch some/branch  # follow another branch (checks it out)
-#   ./scripts/dev/follow-branch.sh --chat                # also run the scripted chat engine
 #   PORT=8765 ./scripts/dev/follow-branch.sh             # different port
 #
 # Local edits are never clobbered: the pull is `--ff-only`, so if you have your
@@ -31,12 +30,10 @@ PORT="${PORT:-9000}"
 HOST="${HOST:-127.0.0.1}"
 INTERVAL="${INTERVAL:-10}"
 BRANCH=""
-WITH_CHAT=0
 
 while [ $# -gt 0 ]; do
     case "$1" in
         --branch) BRANCH="${2:-}"; shift 2 ;;
-        --chat)   WITH_CHAT=1; shift ;;
         *) echo "unknown arg: $1" >&2; exit 2 ;;
     esac
 done
@@ -88,18 +85,6 @@ export DEBUG=0                   # LOCAL_DEV_MODE would otherwise mount the
                                  # debug toolbar, which covers the right-hand
                                  # side of every page
 
-if [ "$WITH_CHAT" -eq 1 ]; then
-    # The scripted engine (services/kai_engine_stub) speaks the real SSE
-    # contract with no model and no key, so a chat turn travels the whole
-    # production path. Replies are canned — type `interleaved`, `table`,
-    # `markdown`, `fail`, `approval` to pick a shape.
-    export KAI_HOST_JWT_SECRET=local-dev-secret
-    KAI_STUB_HOST=127.0.0.1 .venv/bin/python -m services.kai_engine_stub >/tmp/agnes-kai-stub.log 2>&1 &
-    PIDS+=($!)
-    export AGNES_CHAT_PROVIDER=kai-agent
-    export AGNES_CHAT_KAI_AGENT_URL=http://127.0.0.1:3000
-    echo "scripted chat engine on :3000 (log: /tmp/agnes-kai-stub.log)"
-fi
 
 echo ""
 # The Library, not one builder's deep link: "+ New" there reaches all five of

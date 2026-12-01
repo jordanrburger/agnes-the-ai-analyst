@@ -95,6 +95,6 @@ describe('/marketplace/format-guide', () => {
   it('shows a failure for a server error', async () => {
     response = () => json({ detail: 'boom' }, 500)
     mount()
-    expect(await screen.findByText('Failed to load the format guide.')).toBeTruthy()
+    expect(await screen.findByText(/Couldn't load the format guide\./)).toBeTruthy()
   })
 })

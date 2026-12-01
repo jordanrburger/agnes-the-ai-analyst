@@ -1,8 +1,10 @@
-import { Badge, Button, Link } from '@keboola/design'
+import { Badge, Button } from '@keboola/design'
 import { Note } from '../../patterns'
 import type { PendingAction, SemanticModelOverview } from './types'
 import { StatusMark } from '../../patterns/StatusMark'
 import { pluralize } from '../../patterns/pluralize'
+import { AppLink } from '../../patterns/AppLink'
+import { TEXT_LINK } from '../../patterns/textLink'
 
 function detachedLabel(overview: SemanticModelOverview): string {
   if (overview.source_missing_since) return 'Detached · source no longer has this model'
@@ -35,9 +37,13 @@ export function modelBadges(overview: SemanticModelOverview) {
               label={detachedLabel(overview)}
             />
           </span>
-          <Link href={`/api/semantic-models/${encodeURIComponent(overview.slug)}.yaml`}>
+          <AppLink
+            href={`/api/semantic-models/${encodeURIComponent(overview.slug)}.yaml`}
+            download
+            className={TEXT_LINK}
+          >
             Export detached version
-          </Link>
+          </AppLink>
         </>
       )}
     </>

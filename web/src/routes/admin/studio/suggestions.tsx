@@ -18,6 +18,8 @@ import type {
   SuggestionStatus,
 } from '../../../features/studio-suggestions/types'
 import { humanError } from '../../../api/errorMessages'
+import { termParams, useUrlSearchTerm } from '../../../patterns/listState'
+import { brandNames } from '../../../brand'
 
 const SUBJECT =
   'Proposals submitted by non-admins from the authoring studio. Approve or reject each.'
@@ -42,10 +44,13 @@ const without = (targets: readonly string[], one: string) => {
   return at < 0 ? targets : [...targets.slice(0, at), ...targets.slice(at + 1)]
 }
 
-function validateSearch(raw: Record<string, unknown>): { suggestion?: string } {
-  return typeof raw.suggestion === 'string' && raw.suggestion !== ''
-    ? { suggestion: raw.suggestion }
-    : {}
+function validateSearch(raw: Record<string, unknown>): { suggestion?: string; q?: string } {
+  return {
+    ...(typeof raw.suggestion === 'string' && raw.suggestion !== ''
+      ? { suggestion: raw.suggestion }
+      : {}),
+    ...termParams(raw, ['q']),
+  }
 }
 
 export const Route = createFileRoute('/admin/studio/suggestions')({
@@ -63,7 +68,7 @@ function StudioSuggestionsRoute() {
   // another's buttons — React Query's own `isPending` reports only the most
   // recent mutation call (see mcp-sources.tsx for the same reasoning).
   const [writing, setWriting] = useState<readonly string[]>([])
-  const [term, setTerm] = useState('')
+  const { term, setTerm } = useUrlSearchTerm()
   const beginWrite = (target: string) => setWriting((current) => [...current, target])
   const endWrite = (target: string) => setWriting((current) => without(current, target))
 
@@ -127,7 +132,7 @@ function StudioSuggestionsRoute() {
   return (
     <IndexPage
       header={{
-        eyebrow: `${bootstrap.instance.brand || 'Agnes'} Studio`,
+        eyebrow: `${brandNames(bootstrap.instance).full} Studio`,
         title: 'Studio suggestions',
         subtitle: SUBJECT,
       }}

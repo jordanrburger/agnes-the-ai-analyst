@@ -33,7 +33,7 @@ import {
 import { redesignOn } from '../../../features/admin-server-config/aiProviders/model'
 import { TransferActions } from '../../../features/admin-server-config/TransferActions'
 import { useServerConfig } from '../../../features/admin-server-config/useServerConfig'
-import { StateView } from '../../../patterns'
+import { LoadFailed, StateView } from '../../../patterns'
 import { SettingsArea } from '../../../patterns/SettingsArea'
 import { ServerConfigPending } from '../../../features/admin-server-config/ServerConfigPending'
 
@@ -85,9 +85,7 @@ function ServerConfigAreaRoute() {
               !(providerList && (PROVIDER_LIST_SETTINGS.includes(i.key) || isChatSetting(i.key))),
           ),
           'AI provider',
-          providerList
-            ? chatModelItems(items, overview.data?.ai_chat, overview.data?.chat_model)
-            : [],
+          providerList ? chatModelItems(items, overview.data?.ai_chat) : [],
         ).map((i) => ({
           ...i,
           warning: i.warning ?? warningFor(overview.data, i.key),
@@ -153,10 +151,11 @@ function ServerConfigAreaRoute() {
       onSave={save}
       loading="Loading settings…"
       failed={
-        <StateView
-          state="failed"
-          message={known ? 'Failed to load settings' : "There's no such settings area."}
-        />
+        known ? (
+          <LoadFailed what="the settings" query={settings} />
+        ) : (
+          <StateView state="not_found" message="There's no such settings area." />
+        )
       }
     />
   )

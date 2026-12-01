@@ -15,7 +15,11 @@
 
 .comment-thread[data-active] .comment-thread__quote {
   color: var(--ds-text-primary);
-  box-shadow: inset 3px 0 0 var(--ds-accent-warn-icon);
+  background: color-mix(in srgb, var(--ds-accent-warn-line) 35%, var(--ds-accent-warn-bg));
+}
+
+.comment-thread .comment-thread__quote {
+  background: var(--ds-accent-warn-bg);
 }
 
 .comment-thread[data-muted] .comment-thread__body,
@@ -58,13 +62,13 @@
   min-width: 0;
   max-width: 100%;
   overflow: hidden;
-  padding: 0 0 0 var(--space-2);
+  padding: 2px var(--space-2);
+  border-radius: var(--ds-radius-sm);
   font-size: 13px;
   line-height: 1.45;
   text-align: left;
   white-space: normal;
   color: var(--ds-text-muted);
-  box-shadow: inset 2px 0 0 var(--ds-accent-warn-line);
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
 }

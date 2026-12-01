@@ -3,7 +3,7 @@
 ``LiveSession.turn_id`` is the LAST DELIVERED turn (``_deliver_local_user_
 message`` installs it at stdin-write time), while the runner executes user
 messages FIFO and buffers one that arrives mid-turn (runner.py
-``pending_frames``; kai_engine_provider.py does the same). ``ChatManager.
+``pending_frames``). ``ChatManager.
 cancel(expected_turn_id=...)`` compares against the former but the runner's
 ``cancel`` interrupts the latter. ``formal/chat_turn/ChatTurn.tla`` finds both
 directions of that mismatch:

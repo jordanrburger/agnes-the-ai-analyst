@@ -69,7 +69,7 @@ async function previewBodies(): Promise<Record<string, unknown>[]> {
 }
 
 async function editAsYaml(diagramYaml: string, validate: Handler) {
-  renderAt(`/workflows/${WF_ID}?tab=diagram`, {
+  renderAt(`/workflows/${WF_ID}?tab=diagram&panel=settings`, {
     [`GET /api/workflows/${WF_ID}`]: () => json({ ...SHOW, active_version: 2 }),
     'GET /api/workflows/dsl': () => json({ contracts: [], editor: CATALOGUE }),
     'POST /api/workflows/validate': validate,
@@ -78,8 +78,7 @@ async function editAsYaml(diagramYaml: string, validate: Handler) {
       return json(previewOf(body.yaml ?? diagramYaml))
     },
   })
-  fireEvent.click(await screen.findByRole('button', { name: 'Open n:~trigger' }))
-  const panel = await screen.findByRole('dialog', { name: 'Workflow' })
+  const panel = await screen.findByRole('dialog', { name: 'Workflow settings' })
   await userEvent.type(await within(panel).findByRole('textbox', { name: /Goal/ }), '!')
   await screen.findByText('Changes to version 2')
   fireEvent.click(await screen.findByRole('button', { name: 'Edit as YAML' }))

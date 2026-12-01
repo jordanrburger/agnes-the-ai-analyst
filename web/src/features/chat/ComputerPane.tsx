@@ -40,7 +40,7 @@ export const ComputerPane = ({
       )
     }
   >
-    <ComputerDock computerId={computerId} embedded follow={follow} />
+    <ComputerDock computerId={computerId} follow={follow} />
   </SidePanel>
 )
 

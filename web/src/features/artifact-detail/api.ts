@@ -88,6 +88,7 @@ const versionPath = (id: string, number: number) => ({
 export const KEYS = {
   detail: (id: string) => ['artifact-detail', id] as const,
   context: (id: string) => ['artifact-detail', id, 'context'] as const,
+  contentsPages: (id: string) => ['artifact-detail', id, 'contents-pages'] as const,
   versions: (id: string) => ['artifact-detail', id, 'versions'] as const,
   tagCounts: ['artifact-detail', 'tag-counts'] as const,
   decisions: (id: string) => ['artifact-detail', id, 'decisions'] as const,

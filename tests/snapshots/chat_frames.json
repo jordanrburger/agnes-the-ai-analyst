@@ -5,6 +5,18 @@
         "additionalProperties": false,
         "description": "What the engine is doing before any answer text exists.",
         "properties": {
+          "emoji": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Emoji"
+          },
           "id": {
             "anyOf": [
               {
@@ -22,7 +34,8 @@
               "starting",
               "thinking",
               "compacting",
-              "tool_input"
+              "tool_input",
+              "reaction"
             ],
             "title": "Kind",
             "type": "string"
@@ -459,6 +472,21 @@
       "AnswerSources": {
         "additionalProperties": false,
         "properties": {
+          "brain": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/BrainSource"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Brain"
+          },
           "cant_help": {
             "anyOf": [
               {
@@ -902,6 +930,18 @@
             "default": null,
             "title": "Artifacts"
           },
+          "cache_creation_1h_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Cache Creation 1H Tokens"
+          },
           "cache_creation_tokens": {
             "anyOf": [
               {
@@ -1216,6 +1256,61 @@
         "title": "BackgroundResultReadyFrame",
         "type": "object"
       },
+      "BrainSource": {
+        "additionalProperties": false,
+        "properties": {
+          "changed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Changed At"
+          },
+          "page_id": {
+            "title": "Page Id",
+            "type": "string"
+          },
+          "taught_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Taught By"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Url"
+          }
+        },
+        "required": [
+          "page_id",
+          "title"
+        ],
+        "title": "BrainSource",
+        "type": "object"
+      },
       "CancelFrame": {
         "additionalProperties": false,
         "properties": {
@@ -1508,6 +1603,19 @@
             ],
             "default": null,
             "title": "Message Id"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "const": "length_limit",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Reason"
           },
           "sender_email": {
             "anyOf": [
@@ -2102,6 +2210,24 @@
         "title": "FollowUpTakenFrame",
         "type": "object"
       },
+      "FrameSenderAgent": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "FrameSenderAgent",
+        "type": "object"
+      },
       "FullRefreshFrame": {
         "additionalProperties": false,
         "description": "The replay buffer cannot fill the gap since ``last_seq``; reload the transcript.",
@@ -2185,6 +2311,17 @@
             ],
             "default": null,
             "title": "Message Id"
+          },
+          "sender_agent": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FrameSenderAgent"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           },
           "sender_email": {
             "anyOf": [
@@ -4459,6 +4596,11 @@
             "title": "Base Version",
             "type": "integer"
           },
+          "page": {
+            "$ref": "#/components/schemas/WorkingCopyPage",
+            "default": null,
+            "title": "Page"
+          },
           "selected_step": {
             "default": null,
             "title": "Selected Step",
@@ -4477,6 +4619,45 @@
           "yaml"
         ],
         "title": "WorkingCopy",
+        "type": "object"
+      },
+      "WorkingCopyPage": {
+        "additionalProperties": false,
+        "properties": {
+          "run_id": {
+            "default": null,
+            "title": "Run Id",
+            "type": "string"
+          },
+          "summary": {
+            "default": null,
+            "maxLength": 8000,
+            "title": "Summary",
+            "type": "string"
+          },
+          "tab": {
+            "enum": [
+              "diagram",
+              "readiness",
+              "runs",
+              "approvals",
+              "definition",
+              "settings"
+            ],
+            "title": "Tab",
+            "type": "string"
+          },
+          "version": {
+            "default": null,
+            "ge": 1,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "tab"
+        ],
+        "title": "WorkingCopyPage",
         "type": "object"
       }
     }

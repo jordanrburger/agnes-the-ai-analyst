@@ -398,12 +398,13 @@ async def _forward_with_gates(
                 scrubbed=error_scrubbed,
             )
         )
-    text, data = result.text, result.data
-    if call.pii_fields:
-        from app.api.mcp_policy import redact_response
+    from app.api.mcp_policy import passthrough_text
 
-        text, data = redact_response(text=result.text, data=result.data, pii_fields=call.pii_fields)
-    text, data = await asyncio.to_thread(cap_passthrough_result, text, data, tool_name=call.original_name)
+    def _answer() -> tuple[str, Any]:
+        shaped_text, shaped_data = passthrough_text(result, call.pii_fields)
+        return cap_passthrough_result(shaped_text, shaped_data, tool_name=call.original_name)
+
+    text, data = await asyncio.to_thread(_answer)
     return passthrough_tool_result(with_image_summary(text, images, tool_name=call.original_name), data, images.wire())
 
 
@@ -411,7 +412,7 @@ def passthrough_annotations(mutating: Any) -> ToolAnnotations:
     """Behaviour hints for one passthrough tool, derived from ``tool_registry.mutating``.
 
     An MCP client that auto-approves read-only calls keys on
-    ``annotations.readOnlyHint`` — the kai-agent engine's sandbox does exactly
+    ``annotations.readOnlyHint`` — a sandbox gate does exactly
     that, and raises a ``tool-approval-request`` for every tool without it
     (issue #2161: every passthrough search tool asked for approval on every
     call, because the passthrough registration carried no annotations at all

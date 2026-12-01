@@ -19,6 +19,7 @@ import {
   FileText,
   History,
   KeyRound,
+  PanelLeft,
   Settings,
   Share2,
   ShieldCheck,
@@ -28,10 +29,12 @@ import {
   Users,
 } from '@keboola/design/icons'
 import { CopyFromLiveNote } from '../data-app-code/CopyFromLiveDialog'
+import { AppMenuSettings } from '../app-menu/AppMenuSettings'
 import { useMemo, useState, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { ApiClient } from '../../api/client'
 import { Link } from '@tanstack/react-router'
+import { useAppDetailPlace } from './paths'
 import {
   AppLink,
   CodeBlock,
@@ -41,6 +44,7 @@ import {
   IndexBody,
   IconButton,
   InfoTip,
+  LoadFailed,
   StateView,
   type Column,
   type DetailSection,
@@ -54,7 +58,7 @@ import { humanError } from '../../api/errorMessages'
 import { asBroadShareConfirmation, dataAppDetailApi } from './api'
 import { CompactDropZone } from './CompactDropZone'
 import { DeploymentsSection } from './deployments'
-import { JobsSection } from './jobs'
+import { JobsSection, jobRunLink } from './jobs'
 import { PushAccessSection } from './pushAccess'
 import { CodeSection } from '../data-app-code/CodeSection'
 import {
@@ -77,13 +81,7 @@ import { SignalsBlock } from './Signals'
 import { IDENTITY_COPY, OWNER_SHARED_WARNING, identityKind } from './identityCopy'
 import { CAN_SEE, ownerNameOf, readsAs, whatYouSee, whoCanOpen } from './accessWords'
 import { collaboratorLabel, useCollaborators } from './collaborators'
-import {
-  DETAIL_QUERY_KEY,
-  LOGS_QUERY_KEY,
-  SECRETS_QUERY_KEY,
-  TABLES_QUERY_KEY,
-  FILES_QUERY_KEY,
-} from './keys'
+import { DETAIL_QUERY_KEY, LOGS_QUERY_KEY, SECRETS_QUERY_KEY, FILES_QUERY_KEY } from './keys'
 import {
   type DataAppDetail,
   type DataAppFile,
@@ -92,6 +90,11 @@ import {
 } from './types'
 import { pluralize } from '../../patterns/pluralize'
 import { formatBytes } from '../../patterns/numberFormat'
+import { parseEnv } from './env'
+import { useSecretsQuery, useTablesQuery } from './queries'
+import { sectionVisibility } from './sectionVisibility'
+import { IDLE_TIMEOUT_DEFAULT, formatIdleTimeout } from './summaries'
+import type { SectionSummaries } from './useSectionSummaries'
 
 const IDENTITY_OPTIONS: SelectOption[] = [
   {
@@ -112,7 +115,12 @@ const SLEEP_MODE_OPTIONS: SelectOption[] = [
 ]
 
 const SLEEP_MODE_HELP =
-  'Recreate removes the idle container and rebuilds it on the next request. Pause freezes it and resumes faster.'
+  'Recreate removes the idle container and rebuilds it on the next request. Pause freezes it and resumes faster, but keeps its memory for a while.'
+
+const STOP_PAUSED_PRESETS = [1800, 3600, 7200, 14400, 28800, 86400]
+const STOP_PAUSED_DEFAULT = 14400
+const STOP_PAUSED_INSTANCE = 'instance'
+const STOP_PAUSED_NEVER = 'Never'
 
 const SIZE_OPTIONS: SelectOption[] = [
   { value: 'xsmall', label: 'Xsmall — 512 MiB memory, 0.5 CPU' },
@@ -127,19 +135,9 @@ const CRITICALITY_OPTIONS: SelectOption[] = [
   { value: '3', label: '3 — Everyday: grow it only when it keeps struggling' },
 ]
 
-const IDLE_TIMEOUT_DEFAULT = 1800
 const IDLE_TIMEOUT_PRESETS = [60, 300, 900, 1800, 3600, 7200, 21600, 43200, 86400, 172800]
 const IDLE_TIMEOUT_MAX_MINUTES = 2880
 const IDLE_TIMEOUT_CUSTOM = 'custom'
-
-function formatIdleTimeout(seconds: number): string {
-  if (seconds % 3600 === 0) {
-    const hours = seconds / 3600
-    return pluralize(hours, 'hour')
-  }
-  const minutes = seconds / 60
-  return pluralize(minutes, 'minute')
-}
 
 const ADMIN_ONLY = 'Only an admin can set it'
 
@@ -155,6 +153,47 @@ function idleTimeoutOptions(ownerMaxSeconds: number | null, current: number): Se
     })),
     { value: IDLE_TIMEOUT_CUSTOM, label: 'Custom…' },
   ]
+}
+
+function stopPausedLabel(seconds: number): string {
+  return seconds === 0 ? STOP_PAUSED_NEVER : formatIdleTimeout(seconds)
+}
+
+function stopPausedOptions(
+  instanceSeconds: number,
+  ownerLimited: boolean,
+  current: number | null,
+): SelectOption[] {
+  const presets =
+    current && !STOP_PAUSED_PRESETS.includes(current)
+      ? [...STOP_PAUSED_PRESETS, current].sort((a, b) => a - b)
+      : STOP_PAUSED_PRESETS
+  const adminOnly = (seconds: number) =>
+    ownerLimited &&
+    instanceSeconds !== 0 &&
+    seconds !== current &&
+    (seconds === 0 || seconds > instanceSeconds)
+  return [
+    {
+      value: STOP_PAUSED_INSTANCE,
+      label: `Instance setting (${stopPausedLabel(instanceSeconds).toLowerCase()})`,
+    },
+    ...[...presets, 0].map((seconds) => ({
+      value: String(seconds),
+      label: stopPausedLabel(seconds),
+      unavailable: adminOnly(seconds) ? ADMIN_ONLY : null,
+    })),
+  ]
+}
+
+function stopPausedToSave(
+  values: Record<string, unknown>,
+  current: number | null,
+): { stop_paused_after_s?: number | null } {
+  const choice = values.stop_paused_after
+  if (typeof choice !== 'string') return {}
+  const next = choice === STOP_PAUSED_INSTANCE ? null : Number(choice)
+  return next === current ? {} : { stop_paused_after_s: next }
 }
 
 function sleepModeOptions(pauseLocked: boolean): SelectOption[] {
@@ -175,25 +214,6 @@ function idleSecondsToSave(values: Record<string, unknown>, current: number): nu
   const minutes = Number(values.idle_timeout_custom_minutes)
   if (!Number.isFinite(minutes) || minutes < 1) return current
   return minutes === Math.round(current / 60) ? current : Math.round(minutes) * 60
-}
-
-interface EnvRow {
-  name: string
-  value: string
-}
-
-function parseEnv(raw: string | null | undefined): EnvRow[] {
-  if (!raw) return []
-  try {
-    const obj: unknown = JSON.parse(raw)
-    if (!obj || typeof obj !== 'object') return []
-    return Object.entries(obj as Record<string, unknown>).map(([name, value]) => ({
-      name,
-      value: typeof value === 'string' ? value : String(value),
-    }))
-  } catch {
-    return []
-  }
 }
 
 function identityNoteOwner(ownerEmail: string): string {
@@ -226,6 +246,11 @@ const SERVICE_ACCOUNT_OPTION: SelectOption = {
   hint: IDENTITY_COPY.service_account.oneLiner,
 }
 
+export function identityNote(app: DataAppDetail): string {
+  if (app.service_account) return identityNoteServiceAccount(app.service_account)
+  return app.data_identity === 'viewer' ? IDENTITY_NOTE_VIEWER : identityNoteOwner(app.owner_email)
+}
+
 function errMessage(error: unknown): string {
   return humanError(error)
 }
@@ -245,6 +270,7 @@ interface SectionsContext {
   openShare?: () => void
   codeOpen?: boolean | null
   onCodeOpenChange?: (open: boolean) => void
+  summaries?: SectionSummaries
 }
 
 interface AccessRow {
@@ -600,13 +626,11 @@ function LogsSection({
     retry: false,
   })
   if (logs.isPending) return <StateView state="loading" message="Loading logs…" />
-  const failed = logs.isError
-  const text = failed
-    ? 'Failed to load logs: ' + errMessage(logs.error)
-    : logs.data.logs || '(no logs yet)'
+  if (logs.isError) return <LoadFailed what="the logs" query={logs} />
+  const text = logs.data.logs || '(no logs yet)'
   return (
     <div className="tw:flex tw:flex-col tw:gap-2.5">
-      {!failed && logs.data.logs && (
+      {logs.data.logs && (
         <div className="tw:flex tw:gap-2">
           <ClipboardButton text={logs.data.logs} tooltip="Copied" variant="secondary" size="small">
             Copy logs
@@ -698,6 +722,9 @@ function SettingsSection({
       ? IDLE_TIMEOUT_MAX_MINUTES
       : Math.max(Math.floor(ownerMaxSeconds / 60), Math.round(currentIdleSeconds / 60))
   const pauseLocked = !!limits && !limits.owner_pause_allowed && app.sleep_mode !== 'pause'
+  const instanceStopPaused = app.sleep_limits?.stop_paused_after_s ?? STOP_PAUSED_DEFAULT
+  const stopPausedPerApp = app.sleep_limits?.stop_paused_after_per_app ?? false
+  const currentStopPaused = app.stop_paused_after_s ?? null
 
   return (
     <>
@@ -709,8 +736,8 @@ function SettingsSection({
           disableSubmitUntilDirty: true,
           intro: (
             <p>
-              The sleep time and sleep mode apply live. Size is baked into the container, so it
-              takes effect after a redeploy.
+              The sleep settings apply live. Size is baked into the container, so it takes effect
+              after a redeploy.
             </p>
           ),
           fields: [
@@ -743,6 +770,23 @@ function SettingsSection({
               options: sleepModeOptions(pauseLocked),
               help: SLEEP_MODE_HELP,
             },
+            stopPausedPerApp
+              ? {
+                  kind: 'select',
+                  name: 'stop_paused_after',
+                  label: 'Free its memory after',
+                  required: true,
+                  options: stopPausedOptions(instanceStopPaused, !!limits, currentStopPaused),
+                  help: 'How long the app keeps its memory while paused. Then it is removed, and its next visit starts it again, as in Recreate. Never keeps it paused with its memory.',
+                  visibleWhen: (values) => values.sleep_mode === 'pause',
+                }
+              : {
+                  kind: 'readonly',
+                  name: 'stop_paused_after',
+                  label: 'Free its memory after',
+                  value: `Instance setting (${stopPausedLabel(instanceStopPaused).toLowerCase()})`,
+                  visibleWhen: (values) => values.sleep_mode === 'pause',
+                },
             {
               kind: 'select',
               name: 'criticality',
@@ -769,6 +813,8 @@ function SettingsSection({
             idle_timeout_choice: idleTimeoutChoice(currentIdleSeconds),
             idle_timeout_custom_minutes: Math.max(1, Math.round(currentIdleSeconds / 60)),
             sleep_mode: app.sleep_mode ?? 'recreate',
+            stop_paused_after:
+              currentStopPaused === null ? STOP_PAUSED_INSTANCE : String(currentStopPaused),
             criticality: String(app.criticality ?? 3),
             size: app.size ?? '',
           },
@@ -776,6 +822,7 @@ function SettingsSection({
             await client.patch(app.slug, {
               idle_timeout_s: idleSecondsToSave(values, currentIdleSeconds),
               sleep_mode: values.sleep_mode === 'pause' ? 'pause' : 'recreate',
+              ...(stopPausedPerApp ? stopPausedToSave(values, currentStopPaused) : {}),
               ...(Number(values.criticality) !== (app.criticality ?? 3)
                 ? { criticality: Number(values.criticality) }
                 : {}),
@@ -807,10 +854,7 @@ function EnvironmentSection({ api, app }: { api: ApiClient; app: DataAppDetail }
   const [secret, setSecret] = useState(false)
   const [removing, setRemoving] = useState<EnvironmentRow | null>(null)
 
-  const secrets = useQuery({
-    queryKey: SECRETS_QUERY_KEY(app.slug),
-    queryFn: () => client.secrets(app.slug),
-  })
+  const secrets = useSecretsQuery(api, app.slug)
   const rows: EnvironmentRow[] = [
     ...parseEnv(app.env).map((v) => ({
       name: v.name,
@@ -974,11 +1018,7 @@ function EnvironmentSection({ api, app }: { api: ApiClient; app: DataAppDetail }
 }
 
 function DataTablesSection({ api, app }: { api: ApiClient; app: DataAppDetail }) {
-  const client = useMemo(() => dataAppDetailApi(api), [api])
-  const list = useQuery({
-    queryKey: TABLES_QUERY_KEY(app.slug),
-    queryFn: () => client.tables(app.slug),
-  })
+  const list = useTablesQuery(api, app.slug)
 
   const columns: Column<DataAppTable>[] = [
     { id: 'table', header: 'Table', cell: (t) => <code>{t.table_name}</code> },
@@ -1000,9 +1040,22 @@ function DataTablesSection({ api, app }: { api: ApiClient; app: DataAppDetail })
         columns={columns}
         rows={list.data?.tables ?? []}
         rowKey={(t) => t.id}
-        state={list.isPending ? 'loading' : 'ready'}
+        state={
+          list.isPending
+            ? 'loading'
+            : list.isError
+              ? 'failed'
+              : (list.data?.tables ?? []).length === 0
+                ? 'empty'
+                : 'ready'
+        }
+        onRetry={() => void list.refetch()}
         tableClassName="ds-table"
-        messages={{ loading: 'Loading…', empty: 'No tables declared yet.' }}
+        messages={{
+          loading: 'Loading…',
+          empty: 'No tables declared yet.',
+          failed: list.isError ? `Couldn't load the tables: ${errMessage(list.error)}` : undefined,
+        }}
         view="table"
       />
     </div>
@@ -1147,9 +1200,22 @@ export function FilesSection({
           columns={columns}
           rows={list.data?.files ?? []}
           rowKey={(f) => f.path}
-          state={list.isPending ? 'loading' : 'ready'}
+          state={
+            list.isPending
+              ? 'loading'
+              : list.isError
+                ? 'failed'
+                : (list.data?.files ?? []).length === 0
+                  ? 'empty'
+                  : 'ready'
+          }
+          onRetry={() => void list.refetch()}
           tableClassName="ds-table"
-          messages={{ loading: 'Loading…', empty: 'No files yet.' }}
+          messages={{
+            loading: 'Loading…',
+            empty: 'No files yet.',
+            failed: list.isError ? `Couldn't load the files: ${errMessage(list.error)}` : undefined,
+          }}
           view="table"
         />
       )}
@@ -1263,12 +1329,12 @@ function Block({ title, icon, children }: { title: string; icon: ReactNode; chil
   )
 }
 
-function reachText(app: DataAppDetail, instanceName: string): string {
+export function reachText(app: DataAppDetail, instanceName: string): string {
   const who = whoCanOpen(app.visibility)
   return app.visibility === 'workspace' ? `${who} in ${instanceName}` : who
 }
 
-function checkOf(app: DataAppDetail): { tone: 'warn' | 'neutral'; text: string } {
+export function checkOf(app: DataAppDetail): { tone: 'warn' | 'neutral'; text: string } {
   if (app.kind === 'linked')
     return { tone: 'neutral', text: 'OK — it runs elsewhere; nothing to check here.' }
   if (app.state === 'running') return { tone: 'neutral', text: 'OK — the app is running.' }
@@ -1285,7 +1351,7 @@ function checkOf(app: DataAppDetail): { tone: 'warn' | 'neutral'; text: string }
   return { tone: 'neutral', text: 'Not published yet. Deploy it to open it.' }
 }
 
-const ROLE_LABELS = {
+export const ROLE_LABELS = {
   owner: 'Owner',
   admin: 'Admin',
   collaborator: 'Collaborator',
@@ -1293,6 +1359,7 @@ const ROLE_LABELS = {
 } as const
 
 function WhoSeesWhat({ app, ctx }: { app: DataAppDetail; ctx: AsideContext }) {
+  const place = useAppDetailPlace()
   const hosted = app.kind === 'hosted'
   const check = checkOf(app)
   const role =
@@ -1361,7 +1428,7 @@ function WhoSeesWhat({ app, ctx }: { app: DataAppDetail; ctx: AsideContext }) {
                   Change who the data is read as
                 </ButtonInline>
               ) : (
-                <Link to="/apps/detail/$slug" params={{ slug: app.slug }} hash="identity">
+                <Link to={place.route} params={{ slug: app.slug }} hash="identity">
                   Change who the data is read as
                 </Link>
               )}
@@ -1398,7 +1465,7 @@ function WhoSeesWhat({ app, ctx }: { app: DataAppDetail; ctx: AsideContext }) {
               People &amp; access
             </ButtonInline>
           ) : (
-            <Link to="/apps/detail/$slug" params={{ slug: app.slug }} hash="access">
+            <Link to={place.route} params={{ slug: app.slug }} hash="access">
               People &amp; access
             </Link>
           )}
@@ -1423,6 +1490,8 @@ export function asideSections(app: DataAppDetail, ctx: AsideContext): DetailSect
 
 export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSection[] {
   const sections: DetailSection[] = []
+  const visible = sectionVisibility(app, ctx)
+  const summary = ctx.summaries
   if (app.my_labels != null) {
     sections.push({
       id: 'labels',
@@ -1468,28 +1537,40 @@ export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSe
       ),
     })
   }
-  if (
-    app.kind === 'hosted' &&
-    ctx.agentAccess &&
-    ctx.canManage &&
-    app.my_role !== 'collaborator' &&
-    !app.is_draft
-  ) {
+  if (visible.agents) {
     sections.push({
       id: 'agents',
       icon: <Bot aria-hidden size={16} />,
       title: 'Agents',
-      meta: 'Which agents can read this app',
+      meta: summary?.agents ?? 'Which agents can read this app',
       collapsible: 'closed',
       body: <AgentAccessBlock api={ctx.api} slug={app.slug} isAdmin={ctx.isAdmin} />,
     })
   }
-  if (app.kind === 'hosted' && ctx.agentAccess && !app.is_draft) {
+  if (app.kind === 'hosted' && ctx.agentAccess && ctx.isAdmin && !app.is_draft) {
+    sections.push({
+      id: 'app-menu',
+      icon: <PanelLeft aria-hidden size={16} />,
+      title: 'Left menu',
+      meta: 'Show this app’s pages as a section of the left menu',
+      collapsible: 'closed',
+      body: (
+        <AppMenuSettings
+          api={ctx.api}
+          slug={app.slug}
+          appName={app.name}
+          visibility={app.visibility}
+          form={ctx.form}
+        />
+      ),
+    })
+  }
+  if (visible.signals) {
     sections.push({
       id: 'signals',
       icon: <Bell aria-hidden size={16} />,
       title: 'Signals',
-      meta: 'Which signals from this app reach your Inbox and Home',
+      meta: summary?.signals ?? 'Which signals from this app reach your Inbox and Home',
       collapsible: 'closed',
       body: (
         <SignalsBlock
@@ -1535,7 +1616,7 @@ export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSe
       id: 'settings',
       icon: <Settings aria-hidden size={16} />,
       title: 'Runtime settings',
-      meta: 'Sleep time, size and environment variables',
+      meta: summary?.settings ?? 'Sleep time, size and environment variables',
       collapsible: 'closed',
       body: <SettingsSection api={ctx.api} app={app} isAdmin={ctx.isAdmin} form={ctx.form} />,
     })
@@ -1543,7 +1624,7 @@ export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSe
       id: 'environment',
       icon: <KeyRound aria-hidden size={16} />,
       title: 'Variables & secrets',
-      meta: 'Values the app reads; secrets are encrypted and write-only',
+      meta: summary?.environment ?? 'Values the app reads; secrets are encrypted and write-only',
       collapsible: 'closed',
       body: <EnvironmentSection api={ctx.api} app={app} />,
     })
@@ -1555,22 +1636,22 @@ export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSe
       collapsible: 'closed',
       body: <DeploymentsSection api={ctx.api} app={app} canChat={ctx.canChat} />,
     })
-    if (!app.is_draft && app.repo_mode === 'internal') {
+    if (visible.jobs) {
       sections.push({
         id: 'jobs',
         icon: <Timer aria-hidden size={16} />,
         title: 'Jobs',
-        meta: 'Commands the app runs on a schedule',
-        collapsible: 'closed',
+        meta: summary?.jobs ?? 'Commands the app runs on a schedule',
+        collapsible: jobRunLink() || window.location.hash === '#jobs' ? 'open' : 'closed',
         body: <JobsSection api={ctx.api} app={app} />,
       })
     }
-    if (!app.is_draft) {
+    if (visible.tables) {
       sections.push({
         id: 'data-tables',
         icon: <Table aria-hidden size={16} />,
         title: 'App-owned tables',
-        meta: 'Tables the app writes its own data to',
+        meta: summary?.tables ?? 'Tables the app writes its own data to',
         collapsible: 'closed',
         body: <DataTablesSection api={ctx.api} app={app} />,
       })
@@ -1579,7 +1660,7 @@ export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSe
       id: 'files',
       icon: <FileText aria-hidden size={16} />,
       title: 'Files',
-      meta: 'Uploads the app can read at runtime',
+      meta: summary?.files ?? 'Uploads the app can read at runtime',
       collapsible: 'closed',
       body: <FilesSection api={ctx.api} app={app} form={ctx.form} />,
     })

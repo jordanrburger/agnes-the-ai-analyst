@@ -1,4 +1,5 @@
-import { DropdownMenu, PromptInput } from '@keboola/design'
+import { PromptInput } from '@keboola/design'
+import { DropdownMenu } from '../../patterns/DropdownMenu'
 import { FileText, History, Paperclip, Plug, Puzzle, Table2 } from '@keboola/design/icons'
 import { Fragment, useState, type ReactNode } from 'react'
 import { pickFiles } from '../../patterns/pickFiles'

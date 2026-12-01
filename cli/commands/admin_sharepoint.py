@@ -1660,6 +1660,11 @@ def _print_breakdown(
         f"{runs.get('considered', 0)} run(s) considered — {runs.get('with_report', 0)} finished with a full "
         f"report, {runs.get('progress_only', 0)} interrupted (progress-only; a few counters undercount for those)."
     )
+    if runs.get("pruned"):
+        _console.print(
+            f"[yellow]Up to {runs['pruned']} older run(s) on the UTC days of this period were pruned "
+            "(retention.extraction_runs_days); their failures and skips are not counted here.[/yellow]"
+        )
     unexplained = rec.get("unexplained", 0)
     style = "bold red" if unexplained else "green"
     _console.print(
@@ -1914,6 +1919,10 @@ def _fmt_error_cell(run: Optional[Dict[str, Any]]) -> str:
         return error
     scan_ocr = run.get("scan_ocr") or {}
     disabled_reason = scan_ocr.get("disabled_reason")
+    if disabled_reason == "daily_spend_cap":
+        return "OCR: paused — daily spend cap reached, retry the empty documents after 00:00 UTC"
+    if disabled_reason == "daily_spend_cap_unreadable":
+        return "OCR: paused — daily spend cap cannot be checked"
     if disabled_reason:
         return f"OCR: paused — provider refused ({disabled_reason})"
     return ""

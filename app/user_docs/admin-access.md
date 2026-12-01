@@ -84,9 +84,9 @@ labels each member with its source:
   about every 15 minutes while the person is active, either per person or,
   when Okta only allows reading groups, per group whose name starts with a
   chosen prefix (new matching groups appear on their own); an admin connects
-  Okta on [Instance settings](/admin/server-config). With the
-  `okta_groups_upfront` setting on, those prefix groups appear before any of
-  their members signs in, so you can give them access ahead. Synced groups are
+  Okta on [Instance settings](/admin/server-config). Those prefix groups
+  appear before any of their members signs in, so you can give them access
+  ahead, unless an admin turns the `okta_groups_upfront` setting off. Synced groups are
   read-only in {{ brand }}. To remove someone from one, change the group in
   your directory; the change applies at their next sign-in or refresh. A
   group that comes from Okta is shown by its Okta name without the group
@@ -321,7 +321,9 @@ ID or an email), attach an access policy to the table.
   sentence, up to 200 characters) to tell readers who decides access, for
   example the team or process to ask; empty shows "Access is decided by the people
   who manage this package." A query that touches such a table tells the agent to
-  say it is restricted, not that there is no data.
+  say it is restricted, not that there is no data. That last part holds for a
+  table the policy gives the reader no rows of whether or not the switch is on;
+  with it off, no package or **Request access** is offered.
 
 - **Request access.** Set `access_requests.destination` in [Instance
   settings](/admin/server-config) (it needs the `package_access_requests` switch
@@ -373,7 +375,8 @@ formatting characters are refused).
 Accounts are deactivated from [People](/admin/users). To review personal
 access tokens across the whole instance, open [Tokens](/admin/tokens): its
 counts cover every token, the list shows the newest first and loads older
-ones as you scroll, and searching by owner email finds any of them.
+ones as you scroll, and you can search by owner email. Tokens and agents
+that still refer to a removed account show **Deleted user** as their owner.
 Memberships synced from your directory are removed at the source, as
 described above. With super admin mode on, a super admin, or anyone who holds
 Transcript access, Audit log access or Full data access, can be reset, deleted, deactivated or
@@ -515,7 +518,7 @@ A change that asks shows a card in the chat. It says in one sentence what will h
 
 Only you can answer a card, in your own browser. The chat cannot answer it for you. If the request changes before you answer, you are asked to look again.
 
-While a card waits, the chat waits with it. If you answer after the chat has stopped waiting, it says the change is still waiting and checks again later; it never reports a change as done before you chose **Run it**. From the command line, `agnes chat admin-change wait <id>` waits for the same answer.
+While a card waits, the chat is told at once that the change waits for you, and it keeps checking for your answer. If it stops checking before you answer, it says the change is still waiting, and its next reply learns whether you ran it; it never reports a change as done before you chose **Run it**, and it does not send the change again. From the command line, a command that needs your answer stops at once and names the change, and `agnes chat admin-change wait <id>` waits up to 50 seconds for your answer (run it again while it still waits).
 
 ### What you see when the chat acts alone
 
@@ -594,14 +597,20 @@ the chat acted without your admin rights rather than that you are not an
 admin.
 
 Unless your administrator has turned off admin reads in chat, your own web
-chat reads with your admin rights: its tools and the `agnes` command in the
-chat read admin lists and settings the way your own `agnes` login does, and
-`whoami` reports the chat as admin. Changes that need admin rights, such as
-creating a data app when only your admin role allows Build apps, are still
-yours to make in the web app or from your own terminal.
-Conversations you share with other people, agent conversations other than
-your own unrestricted agent, and Slack or Teams conversations keep working
-without admin rights.
+chat with your default agent works with your admin rights: its tools and the
+`agnes` command in the chat read admin lists and settings the way your own
+`agnes` login does, `whoami` reports the chat as admin, and it can make admin
+changes, some of which wait for you to approve them on a card in the chat.
+Its admin tools that only read run without asking you. The two source previews
+and the sensitivity backfill estimate count as changes, so they follow the
+same rules as an admin change.
+Your other agents have no admin tools until you turn on **Admin tools** in the
+agent's panel, which applies to your own conversations with that agent only.
+Only an agent with access to all your data, connections, memory and plugins
+can have them. When you ask an agent without admin tools for something that
+needs admin rights, it tells you where to turn them on.
+Conversations you share with other people, someone else's agents, narrowed
+agents, and Slack or Teams conversations keep working without admin rights.
 
 ## Best practices
 

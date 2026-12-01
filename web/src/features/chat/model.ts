@@ -7,10 +7,10 @@ export type HistoryMessage = components['schemas']['ChatMessage']
 export type ReissuedTicket = components['schemas']['ReissuedTicket']
 export type CreatedSession = components['schemas']['CreatedSession']
 export type AgentQuestion = components['schemas']['AgentQuestionCard']
-export type AgentHandoff = components['schemas']['AgentHandoffCard']
 export type ConversationArtifact = components['schemas']['ConversationArtifact']
 export type MessageSources = components['schemas']['MessageSources']
 export type SourceClaim = components['schemas']['SourceClaim']
+export type BrainSource = components['schemas']['BrainSource']
 export interface LiveStanding extends StoredStanding {
   messageId: string
 }
@@ -154,6 +154,7 @@ export interface ChatMessage {
   parts: MessagePart[]
   createdAt?: string
   senderEmail?: string
+  senderAgent?: { id: string; name: string }
   clientMsgId?: string
   producerRunId?: string
   attachedArtifacts?: readonly string[]
@@ -166,8 +167,8 @@ export interface ChatMessage {
   waiting?: boolean
   steering?: SteeringOutcome
   streaming?: boolean
+  arrivedLive?: boolean
   agentQuestion?: AgentQuestion
-  agentHandoff?: AgentHandoff
   standing?: readonly StoredStanding[]
   files?: readonly components['schemas']['MessageFile'][]
   sources?: MessageSources
@@ -180,6 +181,7 @@ export interface ChatNotice {
   details?: string
   resumable?: boolean
   retry?: boolean
+  reask?: boolean
   resendId?: string
   askAgainId?: string
   action?: { label: string; run: () => void }
@@ -204,13 +206,15 @@ export interface ContextCleared {
   id: string
   createdAt?: string
   clientMsgId?: string
+  reason?: 'length_limit'
 }
 
-export type ActivityKind = 'starting' | 'thinking' | 'compacting' | 'tool_input'
+export type ActivityKind = 'starting' | 'thinking' | 'compacting' | 'tool_input' | 'reaction'
 
 export interface Activity {
   kind: ActivityKind
   tool: string | null
+  emoji?: string | null
 }
 
 export interface TranscriptState {

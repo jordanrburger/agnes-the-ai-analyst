@@ -1,5 +1,5 @@
 ---
-paths: ["src/corporate_memory/**", "src/session_analysis/**", "src/session_telemetry/**", "src/session_sensitivity/**", "src/company_decisions/**", "src/semantic/**", "src/*memory*.py", "src/knowledge_*.py", "src/conversation_export.py", "src/claude_md.py", "src/repositories/*memory*.py", "src/repositories/*session*.py", "src/repositories/improvement_proposals_pg.py", "src/repositories/company_decision*.py", "services/session_processors/**", "services/*_bot/**", "services/scheduler/**", "app/api/*memory*.py", "app/api/knowledge_*.py", "app/api/otlp.py", "app/api/admin_telemetry_ingest.py", "app/api/upload.py", "app/api/kai.py", "app/api/company_decisions.py", "app/api/admin_session_*.py", "app/auth/session_sensitivity.py", "app/chat/*memory*.py", "app/chat/session_context.py", "app/chat/manager.py", "app/worker/kinds_*memory*.py", "app/worker/kinds_*session*.py", "config/claude_md_template.txt", "cli/lib/pull.py", "cli/lib/personal_rules.py", "scripts/eval/**", "docs/eval/**", "app/user_docs/brain.md"]
+paths: ["src/corporate_memory/**", "src/session_analysis/**", "src/session_telemetry/**", "src/session_sensitivity/**", "src/company_decisions/**", "src/semantic/**", "src/*memory*.py", "src/knowledge_*.py", "src/conversation_export.py", "src/claude_md.py", "src/repositories/*memory*.py", "src/repositories/*session*.py", "src/repositories/improvement_proposals_pg.py", "src/repositories/company_decision*.py", "services/session_processors/**", "services/*_bot/**", "services/scheduler/**", "app/api/*memory*.py", "app/api/knowledge_*.py", "app/api/otlp.py", "app/api/admin_telemetry_ingest.py", "app/api/upload.py", "app/api/company_decisions.py", "app/api/admin_session_*.py", "app/auth/session_sensitivity.py", "app/chat/*memory*.py", "app/chat/session_context.py", "app/chat/manager.py", "app/worker/kinds_*memory*.py", "app/worker/kinds_*session*.py", "config/claude_md_template.txt", "cli/lib/pull.py", "cli/lib/personal_rules.py", "scripts/eval/**", "docs/eval/**", "app/user_docs/brain.md"]
 ---
 
 # The Brain
@@ -177,8 +177,7 @@ skip what does not apply, and say in the PR what you checked.
   by a person; the signal and its quote are there.
 - **What a session gets at start:** rule files, the CLAUDE.md template,
   `agnes pull`, MCP instructions and tools; for web chat
-  `app/chat/session_context.py`, `app/chat/manager.py` and the Kai path in
-  `app/api/kai.py`. Company items are ranked by support, recent use and
+  `app/chat/session_context.py` and `app/chat/manager.py`. Company items are ranked by support, recent use and
   freshness, not by the question, and cut to a size budget (`delivery.py`).
   Personal notes go only into a private conversation of that person
   (`app/chat/session_memory.py`). The same step writes semantic and
@@ -220,8 +219,8 @@ skip what does not apply, and say in the PR what you checked.
 - In the running app: [`verify-agnes-app`](../skills/verify-agnes-app/SKILL.md).
 - On the synthetic company: `python -m scripts.eval.run_eval check`, baseline arm
   against candidate arm
-  ([runbook](../../docs/eval/company-brain-evaluator-runbook.md)). The free
-  stub stack proves the plumbing; a paid run measures quality. A run prints its
+  ([runbook](../../docs/eval/company-brain-evaluator-runbook.md)), against an
+  instance whose chat runs on the docker provider. A run prints its
   cost estimate before its first call; set `--max-usd` to it. Above $100
   estimated, ask the Brain owner first.
 - A switch is on or off for a whole instance, so it is not a holdout.

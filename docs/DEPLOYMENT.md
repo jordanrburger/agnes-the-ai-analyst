@@ -170,7 +170,7 @@ hard ceiling.
 ### Pinning the proxy and Postgres images
 
 The reverse proxy runs `caddy:2-alpine` and every Postgres side-car (the
-app-state `postgres`, plus `kai-agent-pg` and `dispatcher-pg` where enabled)
+app-state `postgres`, plus `dispatcher-pg` where enabled)
 runs `postgres:16-alpine`. To pin them by digest instead, typically to images
 in a registry you control, set the module variables `caddy_image` and
 `postgres_image`:
@@ -193,8 +193,8 @@ Postgres check finds the side-cars by that image name.
 The `postgres_image` digest must be of the Alpine variant of the official
 `postgres` image, or of an image with the same `postgres` user (uid 70) and
 the same entrypoint, at the major version the instance already runs. The
-module creates and owns the data directories of the `postgres`,
-`dispatcher-pg` and `kai-agent-pg` side-cars as uid 70, so an image whose
+module creates and owns the data directories of the `postgres` and
+`dispatcher-pg` side-cars as uid 70, so an image whose
 `postgres` user has another uid (the Debian variants use 999) cannot open
 them, and Postgres does not start on a data directory from another major
 version. An existing VM picks the value up on its next recreate. On a Compose self-host, set the same two
@@ -1187,6 +1187,25 @@ priority than other queued jobs, so the backfill runs back to back until
 it is done and other LIGHT-lane jobs still go first. Each run holds one of
 the two LIGHT-lane slots for at most about a minute.
 
+Document search chunks indexed before chunks carried page numbers have no
+page. An admin can fill them in with `POST /api/jobs` and
+`{"kind": "corpus-chunks-pages"}`. The job only sets the page: it never
+deletes, re-chunks or re-embeds anything, so search works unchanged while it
+runs. It runs in one-minute slices on the extraction lane until it has visited
+every file, and a file whose stored text no longer matches its chunks keeps no
+page. It is not scheduled. A worker restart does not stop it: the queued or
+interrupted slice is picked up again, so check the job list before starting
+another run. Files that already have pages are never touched twice. PDFs synced from SharePoint are held back unless the
+admin starts it with `{"kind": "corpus-chunks-pages", "payload":
+{"scan_ocr_never_used": true}}`: a scan transcribed by scan OCR before page
+numbers shipped can hold a rule line that reads as a page break, and nothing
+on file says which PDFs were scans. Send that only if scan OCR has never been
+switched on for this instance; a run without it reports how many PDFs it held
+back. Even with it, PDFs marked as triaged transcripts, and every SharePoint
+PDF while scan OCR is switched on, keep no page. The same caution applies to
+re-indexing: a re-indexed SharePoint PDF keeps no page until the sync converts
+it again or a confirmed run of this job fills it.
+
 The model encodes on half the CPUs of the container it runs in, at most
 four threads: one thread on the default two-CPU app container, four on a
 container with eight or more. On bge-small one thread embeds about 10–20 chunks a second (bge-m3: about 0.6 on a CPU),
@@ -1542,8 +1561,7 @@ to spare. Separate replicas let Caddy choose a process per request.
   reach a replica chosen by Docker DNS for each new connection, and `app` on
   `agnes-dataapps-internal` when hosted data apps are on (see above). The
   process that answers `app` on the default network (the gateway, in a split
-  that retires `app`) keeps that alias, because the kai engine callbacks and
-  the Caddy TLS check for data app hosts call `app:8000`. A scheduler whose
+  that retires `app`) keeps that alias, because the Caddy TLS check for data app hosts call `app:8000`. A scheduler whose
   `API_URL` points at `api` reaches the replicas, and its semantic auto-draft
   sweep then finds no chat manager and drafts nothing; point it at the
   gateway if that job matters. Services that waited for `api` wait for
@@ -2208,33 +2226,28 @@ unit/contract tests:
 ## Cloud-chat host requirements
 
 Agnes can serve a zero-install web chat and Slack DM bot at `/chat`.
-Sessions run on one of two providers: the embedded **kai-agent** turn
-engine (the default — the engine owns the agent loop and its own
-execution sandbox, so Agnes spawns nothing per session) or **docker**
-(a self-hosted container per session on the host's own Docker daemon).
+Sessions run on the **docker** provider: a self-hosted container per session on
+the host's own Docker daemon. The former embedded **kai-agent** turn engine
+provider is removed; see
+[`cloud-chat.md`](cloud-chat.md#removed-the-kai-agent-provider). The
+`customer-instance` Terraform module no longer runs the engine: set
+`chat_provider = "docker"`, and delete the `kai_agent_*` and `kai_sandbox_*`
+inputs from the root module (the module-level ones are ignored for one release,
+then removed). A root whose VM ran the engine keeps `kai_agent_jwt_secret` until
+the apply that recreates that VM with `-replace`: the VM's old startup script
+reads that secret at every boot.
 
-**Full operator guide** — provider setup, prerequisites, and how to
-choose between them: [`cloud-chat.md`](cloud-chat.md)
+**Full operator guide** — provider setup and prerequisites: [`cloud-chat.md`](cloud-chat.md)
 
 ### Agnes server floor
 
-Under the default kai-agent provider the Agnes server itself needs only:
+The Agnes server itself needs only:
 
 - 2 GB RAM (FastAPI + ChatManager + chat_repo + WS connections)
 - 1 vCPU for small teams; bump if you regularly host 50+ concurrent WS
   clients
 
-The engine's chat model is also the deployment's to set: the engine reads
-`LLM_MODEL_NAME` from its own environment at boot and falls back to an older
-default of its own when it is unset. Agnes ships `claude-opus-5-5`; the
-Terraform module writes it from `kai_agent_model`, and a compose deployment
-puts the line in the engine's env file. The `/admin/server-config` overview
-shows the model the last chat turn ran on and warns when it is not current.
-See [`on-prem-deployment.md`](on-prem-deployment.md) → *Pin the chat model*.
-
-The engine sidecar (and whatever sandbox infrastructure it manages) is
-sized by the deployment, not by the Agnes app. Under the docker provider,
-sandboxes run on the Agnes host itself — budget the per-sandbox bounds
+Sandboxes run on the Agnes host itself — budget the per-sandbox bounds
 (`chat.docker_mem_limit` × `chat.docker_max_total_sandboxes`) on top of
 the floor above; see [`cloud-chat.md`](cloud-chat.md) → *Docker provider
 (self-hosted)*.
@@ -2339,19 +2352,17 @@ the chat surfaces to gateway-role upstreams:
 - the agent session API — `/api/v1/agents/*/sessions` (create, what
   `agnes chat` opens) and everything under `/api/v1/sessions/*` (messages,
   approvals, questions, cancel, delete);
-- the one-shot and delegated agent calls — `/api/v1/agents/*/responses`,
-  `/api/v1/agents/*/delegate` — and `/api/v1/agents/*/conversation`;
+- the one-shot agent call — `/api/v1/agents/*/responses` — and `/api/v1/agents/*/conversation`;
 - `/api/artifacts/*/action-runs/*/approval`, which resumes a paused action
   run in its session;
 - `/api/artifacts/*/presence` and `/api/me/artifact-live-cursors`, the
   artifact viewer's "Reading now" roster and its Show/Hide cursor choice: both
   read or update the live-cursor rooms, which live in memory in the gateway
   process that also serves the reader host's `/p/*/presence/*`;
-- the LLM broker the chat sandboxes and the kai-agent engine call through
+- the LLM broker the chat sandboxes call through
   the public host, `/api/broker/anthropic` and `/api/broker/anthropic/*`
   (it resolves the ticket's session through the `ChatManager`); the other
   broker surfaces, OTLP among them, stay on the api replicas;
-- the kai-agent engine's callbacks, `/api/kai/*`;
 - `/api/admin/semantic-auto-draft-sweep`, which runs a headless chat
   session, and the `/admin/chat` pages;
 - the older MCP SSE transport, `/api/mcp/sse` and `/api/mcp/messages/*`,
@@ -2406,10 +2417,15 @@ backend apart from spending each one-shot ticket. A role-split deployment
 therefore routes the reader host's `/p/*/presence/*` paths (ticket,
 visibility, choice page and socket) to the gateway, the same way the main site
 pins chat and notifications: both `Caddyfile` and
-`deploy/caddy/Caddyfile.mtier` carry an `@presence` matcher in their reader-host
-block. Readers only see each other when their sockets sit in the same process,
+`deploy/caddy/Caddyfile.mtier` carry an `@reader_gateway` matcher in their
+reader-host block. Readers only see each other when their sockets sit in the same process,
 so the gateway that serves them runs one uvicorn worker. A restart closes every
 cursor socket with `1012` and the readers' pages reconnect on their own.
+
+The same matcher pins `/p/*/data/refresh` and `/p/*/data/refresh/*` to the
+gateway: a per-reader refresh started with `?progressive=1` is tracked in the
+memory of the process that accepted it, and the page polls that process for
+each finished entry. A restart loses the run and the page starts a new one.
 
 ### Chat LLM credential failures (runbook)
 

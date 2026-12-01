@@ -270,6 +270,14 @@ class TestDataPackageQualityReportSmoke:
         assert schema.status_code == 200, schema.text
         marks = schema.json()["quality"]
         assert marks[0]["package"]["id"] == pkg_id and marks[0]["table"]["score"]["value"] == 94
+        listed = c.get("/api/v2/catalog", headers=_analyst_headers(seeded_app_both)).json()["tables"]
+        mark = next(t for t in listed if t["id"] == table_id)["quality"]
+        assert mark["package"]["id"] == pkg_id and mark["table"]["score"]["value"] == 94
+        assert mark["score"] == {"value": 87.6, "max": 100} and mark["measured_at"].startswith("2026-11-05")
+        assert "recommendations" not in mark and "summary" not in mark
+        monkeypatch.setattr(switches, "switch_value", real)
+        off = c.get("/api/v2/catalog", headers=_analyst_headers(seeded_app_both)).json()["tables"]
+        assert "quality" not in next(t for t in off if t["id"] == table_id)
         assert c.delete(url, headers=h).status_code == 204
         assert c.get(f"/api/admin/data-packages/{pkg_id}", headers=h).json()["quality_report"] is None
 
@@ -1322,57 +1330,6 @@ class TestSourceCredentialsSmoke:
         assert r.status_code == 200, r.text
         assert [row["connection"] for row in r.json()] == ["bigquery"]
         assert d.status_code == 204
-
-
-class TestKaiE2bKeySmoke:
-    _PATH = "/api/admin/kai/e2b-key"
-
-    def test_key_round_trip_never_echoes_the_value(self, seeded_app_both, monkeypatch):
-        from cryptography.fernet import Fernet
-
-        from app.secrets_vault import _reset_ephemeral_key_for_tests
-
-        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
-        _reset_ephemeral_key_for_tests()
-        try:
-            c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
-            assert c.get(self._PATH, headers=h).json()["has_value"] is False
-            p = c.put(self._PATH, json={"value": "e2b_smoketok1"}, headers=h)
-            if seeded_app_both["backend"] == "duckdb":
-                assert p.status_code == 501 and p.json()["error"] == "requires_postgres_backend"
-                assert "smoketok1" not in p.text
-                assert c.get(self._PATH, headers=h).json()["has_value"] is False
-                assert c.delete(self._PATH, headers=h).status_code == 204
-                return
-            assert p.status_code == 204
-            r = c.get(self._PATH, headers=h)
-            assert r.status_code == 200 and r.json()["has_value"] is True
-            assert "smoketok1" not in r.text
-            assert c.delete(self._PATH, headers=h).status_code == 204
-            assert c.get(self._PATH, headers=h).json()["has_value"] is False
-        finally:
-            _reset_ephemeral_key_for_tests()
-
-    def test_domain_round_trip(self, seeded_app_both, tmp_path, monkeypatch):
-        from app.instance_config import reset_cache
-
-        monkeypatch.setenv("DATA_DIR", str(tmp_path))
-        monkeypatch.delenv("STATE_DIR", raising=False)
-        (tmp_path / "state").mkdir(parents=True, exist_ok=True)
-        reset_cache()
-        try:
-            c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
-            if seeded_app_both["backend"] == "duckdb":
-                refused = c.put("/api/admin/kai/e2b-domain", json={"domain": "e2b-juliett.dev"}, headers=h)
-                assert refused.status_code == 501 and refused.json()["error"] == "requires_postgres_backend"
-                assert c.get(self._PATH, headers=h).json()["domain"] == ""
-                return
-            assert c.put("/api/admin/kai/e2b-domain", json={"domain": "e2b-juliett.dev"}, headers=h).status_code == 204
-            assert c.get(self._PATH, headers=h).json()["domain"] == "e2b-juliett.dev"
-            assert c.put("/api/admin/kai/e2b-domain", json={"domain": ""}, headers=h).status_code == 204
-            assert c.get(self._PATH, headers=h).json()["domain"] == ""
-        finally:
-            reset_cache()
 
 
 class TestOtlpHeadersSmoke:
@@ -2605,8 +2562,9 @@ class TestMeStatsSmoke:
         r = seeded_app_both["client"].get("/api/me/stats/queries", headers=_admin_headers(seeded_app_both))
         assert r.status_code == 200
 
-    def test_stats_sync(self, seeded_app_both):
-        r = seeded_app_both["client"].get("/api/me/stats/sync", headers=_admin_headers(seeded_app_both))
+    @pytest.mark.parametrize("tab", ["sync", "claude-enterprise"])
+    def test_stats_sync(self, seeded_app_both, tab):
+        r = seeded_app_both["client"].get(f"/api/me/stats/{tab}", headers=_admin_headers(seeded_app_both))
         assert r.status_code == 200
 
 
@@ -6848,8 +6806,7 @@ class TestSemanticLayerSmoke:
 
         assert c.post(f"/api/admin/semantic-sources/{source_id}/sync", headers=h).status_code == 200
         assert (
-            c.post("/api/admin/semantic-sources/preview", json={"source_id": source_id}, headers=h).status_code
-            == 200
+            c.post("/api/admin/semantic-sources/preview", json={"source_id": source_id}, headers=h).status_code == 200
         )
         assert c.delete(f"/api/admin/semantic-sources/{source_id}", headers=h).status_code == 204
 
@@ -7351,6 +7308,7 @@ class TestNotificationInboxSmoke:
             "needs_you": 0,
             "needs_you_new": 0,
             "needs_you_badge": 0,
+            "needs_fixing": 0,
             "updates_unread": 0,
             "agents_need_you": 0,
         }
@@ -7453,6 +7411,40 @@ class TestAgentListingSmoke:
         assert own.status_code == 403, own.text
         unknown = env["client"].put("/api/v1/agents/nope/listing", json={"listed": True}, headers=analyst)
         assert unknown.status_code == 403, unknown.text
+
+
+class TestAgentAdminToolsSmoke:
+    def test_admin_turns_admin_tools_on_for_an_own_unrestricted_agent_only(self, seeded_app_both):
+        import uuid as _uuid
+
+        from src import agent_admin_tools
+        from src.repositories import agents_repo
+
+        env = seeded_app_both
+        admin = _admin_headers(env)
+        own_id = str(_uuid.uuid4())
+        narrowed_id = str(_uuid.uuid4())
+        agents_repo().create(id=own_id, owner_user_id="admin1", name="Admin Own", slug="admin-own")
+        agents_repo().create(
+            id=narrowed_id, owner_user_id="admin1", name="Admin Narrowed", slug="admin-narrowed", tables_mode="selected"
+        )
+        path = "/api/me/preferences/admin-tools/agents/{}"
+
+        got = env["client"].get(path.format(own_id), headers=admin)
+        if env["backend"] == "duckdb":
+            assert got.status_code == 501, got.text
+            return
+        assert got.status_code == 200, got.text
+        assert got.json() == {"agent_id": own_id, "enabled": False, "available": True, "reason": None}
+        narrowed = env["client"].get(path.format(narrowed_id), headers=admin).json()
+        assert narrowed["available"] is False and narrowed["reason"]
+        assert env["client"].get(path.format(own_id), headers=_analyst_headers(env)).status_code == 403
+
+        on = env["client"].put(path.format(own_id), json={"enabled": True}, headers=admin)
+        assert on.status_code == 200 and on.json()["enabled"] is True
+        assert agent_admin_tools.enabled_for("admin1", agents_repo().get_by_id(own_id)) is True
+        refused = env["client"].put(path.format(narrowed_id), json={"enabled": True}, headers=admin)
+        assert refused.status_code == 400 and refused.json()["detail"]["error"] == "admin_tools_unavailable"
 
 
 class TestAgentInstructionRevisionsSmoke:

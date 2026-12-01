@@ -58,10 +58,7 @@ STATUS_GROUP_SQL: dict[str, str] = {
 
 def last_live_finish_in(conn: Connection, artifact_id: str) -> datetime | None:
     return conn.execute(
-        sa.text(
-            "SELECT MAX(finished_at) FROM workflow_runs WHERE artifact_id = :a AND parent_run_id IS NULL "
-            "AND mode = 'live' AND finished_at IS NOT NULL"
-        ),
+        sa.text("SELECT last_finished_at FROM workflow_run_history WHERE artifact_id = :a"),
         {"a": artifact_id},
     ).scalar()
 
@@ -805,6 +802,79 @@ class WorkflowRunsPgRepository:
                 .mappings()
                 .first()
             )
+
+    def latest_live_runs(self, artifact_ids: list[str]) -> dict[str, dict[str, Any]]:
+        if not artifact_ids:
+            return {}
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT DISTINCT ON (artifact_id) id, artifact_id, state, cancel_requested_at, started_at, "
+                    "finished_at, created_at FROM workflow_runs r "
+                    "WHERE artifact_id = ANY(CAST(:ids AS VARCHAR[])) AND parent_run_id IS NULL AND mode = 'live' "
+                    "AND activation_id = COALESCE((SELECT a.id FROM workflow_activations a "
+                    "WHERE a.artifact_id = r.artifact_id AND a.state = 'active'), r.activation_id) "
+                    "ORDER BY artifact_id, created_at DESC, id DESC"
+                ),
+                {"ids": list(artifact_ids)},
+            ).mappings()
+            return {str(r["artifact_id"]): dict(r) for r in rows}
+
+    def live_overview(self, artifact_ids: list[str]) -> dict[str, dict[str, Any]]:
+        if not artifact_ids:
+            return {}
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "WITH live AS (SELECT id, artifact_id, state, started_at, created_at, finished_at "
+                    "FROM workflow_runs WHERE artifact_id = ANY(CAST(:ids AS VARCHAR[])) "
+                    "AND parent_run_id IS NULL AND mode = 'live'), "
+                    "act AS (SELECT artifact_id, MAX(GREATEST(created_at, COALESCE(finished_at, created_at))) "
+                    "AS activity_at FROM live GROUP BY artifact_id), "
+                    "opn AS (SELECT DISTINCT ON (artifact_id) artifact_id, id, state, started_at, created_at "
+                    f"FROM live WHERE state IN {_OPEN_SQL} ORDER BY artifact_id, created_at DESC, id DESC) "
+                    "SELECT act.artifact_id, act.activity_at, opn.id AS open_id, opn.state AS open_state, "
+                    "opn.started_at AS open_started_at, opn.created_at AS open_created_at "
+                    "FROM act LEFT JOIN opn ON opn.artifact_id = act.artifact_id"
+                ),
+                {"ids": list(artifact_ids)},
+            ).mappings()
+            return {str(r["artifact_id"]): dict(r) for r in rows}
+
+    def active_schedule_inputs(self, artifact_ids: list[str]) -> list[dict[str, Any]]:
+        if not artifact_ids:
+            return []
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT a.id AS activation_id, a.artifact_id, a.activated_at, w.paused_at, "
+                    "v.definition->'trigger' AS trigger, "
+                    "(SELECT MAX(r.finished_at) FROM workflow_runs r WHERE r.artifact_id = a.artifact_id "
+                    "AND r.parent_run_id IS NULL AND r.mode = 'live' AND r.finished_at IS NOT NULL) AS last_finished_at, "
+                    "EXISTS (SELECT 1 FROM workflow_runs o WHERE o.artifact_id = a.artifact_id AND o.mode = 'live' "
+                    f"AND o.parent_run_id IS NULL AND o.state IN {_OPEN_SQL}) AS has_open_live "
+                    "FROM workflow_activations a JOIN workflows w ON w.artifact_id = a.artifact_id "
+                    "JOIN workflow_versions v ON v.artifact_id = a.artifact_id AND v.version_number = a.version_number "
+                    "WHERE a.state = 'active' AND a.artifact_id = ANY(CAST(:ids AS VARCHAR[]))"
+                ),
+                {"ids": list(artifact_ids)},
+            ).mappings()
+            return [dict(r) for r in rows]
+
+    def started_schedule_slots(self, slots: list[tuple[str, str]]) -> set[tuple[str, str]]:
+        if not slots:
+            return set()
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT activation_id, trigger_key FROM workflow_runs WHERE trigger_kind = 'schedule' "
+                    "AND parent_run_id IS NULL "
+                    "AND (activation_id, trigger_key) IN (SELECT * FROM unnest(CAST(:acts AS VARCHAR[]), "
+                    "CAST(:keys AS VARCHAR[])))"
+                ),
+                {"acts": [a for a, _ in slots], "keys": [k for _, k in slots]},
+            ).all()
+            return {(str(a), str(k)) for a, k in rows}
 
     @staticmethod
     def _root_filter(

@@ -11,7 +11,13 @@ import {
   type FacetSelection,
 } from '../../../patterns'
 import { toast } from '../../../patterns/toast'
-import { listSearch, useListState, type ListSearch } from '../../../patterns/listState'
+import {
+  listSearch,
+  useListState,
+  type ListSearch,
+  termParams,
+  useUrlSearchTerm,
+} from '../../../patterns/listState'
 import { GapDomainDialog } from '../../../features/improvement/GapDomainDialog'
 import { NoteField } from '../../../features/improvement/NoteField'
 import { PromoteDialog } from '../../../features/improvement/PromoteDialog'
@@ -65,7 +71,7 @@ const GAP_EMPTY: Record<SourceGapStatus, string> = {
   dismissed: 'No gap was dismissed yet.',
 }
 
-type GapSearch = { view?: SourceGapStatus; domain?: string[] } & ListSearch
+type GapSearch = { view?: SourceGapStatus; domain?: string[]; found_q?: string } & ListSearch
 
 function validateSearch(raw: Record<string, unknown>): GapSearch {
   const view = GAP_VIEWS.find((v) => v.id === raw.view)?.id
@@ -76,6 +82,7 @@ function validateSearch(raw: Record<string, unknown>): GapSearch {
       : []
   return {
     ...listSearch(raw),
+    ...termParams(raw, ['found_q']),
     ...(view && view !== 'open' ? { view } : {}),
     ...(domain.length > 0 ? { domain } : {}),
   }
@@ -182,7 +189,7 @@ function SourceGapsRoute() {
     },
     onError: (e: Error) => toast('Could not dismiss it: ' + humanError(e), 'error'),
   })
-  const [foundFilter, setFoundFilter] = useState('')
+  const { term: foundFilter, setTerm: setFoundFilter } = useUrlSearchTerm('found_q')
   const update = useCallback(
     (patch: ListSearch) =>
       void navigate({

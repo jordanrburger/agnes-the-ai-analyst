@@ -134,7 +134,7 @@ export function RebaseDialog({
         continuePublishing: choice.continuePublishing,
       }),
     onError: () => setConfirmSwitch(false),
-    meta: { errorShownInline: true },
+    meta: { success: { inPlace: true }, errorShownInline: true },
   })
 
   const finish = (choice: { markdown?: string; title?: string }, continuePublishing: boolean) =>

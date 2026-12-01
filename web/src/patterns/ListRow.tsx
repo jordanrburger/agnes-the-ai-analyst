@@ -1,9 +1,12 @@
 import { Card } from '@keboola/design'
 import {
   useId,
+  useState,
   type ButtonHTMLAttributes,
   type CSSProperties,
+  type KeyboardEvent,
   type MouseEvent,
+  type PointerEvent,
   type ReactNode,
   type Ref,
 } from 'react'
@@ -54,13 +57,44 @@ export interface ListRowLinkProps extends ListRowBase {
   href: string
   newTab?: boolean
   'aria-label'?: string
+  'aria-keyshortcuts'?: string
   tabIndex?: number
   onClick?: (event: MouseEvent<HTMLAnchorElement>) => void
+  onKeyDown?: (event: KeyboardEvent<HTMLAnchorElement>) => void
   ref?: Ref<HTMLAnchorElement>
   [data: `data-${string}`]: string | undefined
 }
 
 export type ListRowProps = ListRowButtonProps | ListRowLinkProps
+
+type CutPart = 'title' | 'sub' | 'note'
+type CutTips = Partial<Record<CutPart, string>>
+
+const CUT_PARTS: [CutPart, string][] = [
+  ['title', '.list-row__title'],
+  ['sub', '.list-row__sub'],
+  ['note', '.list-row__note-text'],
+]
+
+const isCut = (el: Element) =>
+  el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1
+
+const sameTips = (a: CutTips, b: CutTips) => CUT_PARTS.every(([part]) => a[part] === b[part])
+
+function useCutTips(enabled: boolean) {
+  const [tips, setTips] = useState<CutTips>({})
+  const onPointerEnter = (event: PointerEvent<HTMLDivElement>) => {
+    if (!enabled) return
+    const next: CutTips = {}
+    for (const [part, selector] of CUT_PARTS) {
+      const el = event.currentTarget.querySelector(`:scope > .list-row__main ${selector}`)
+      const text = el?.textContent?.trim()
+      if (el && text && isCut(el)) next[part] = text
+    }
+    setTips((prev) => (sameTips(prev, next) ? prev : next))
+  }
+  return { tips, onPointerEnter }
+}
 
 function Body({
   title,
@@ -75,25 +109,32 @@ function Body({
   unread,
   clamp = 2,
   ids,
-}: ListRowBase & { ids?: RowIds }) {
+  tips,
+}: ListRowBase & { ids?: RowIds; tips?: CutTips }) {
   const hasEnd = meta != null || trailing != null || unread === true
   return (
     <>
       {mark != null && <span className="list-row__mark">{mark}</span>}
-      <span className="list-row__text" style={{ '--list-row-clamp': clamp } as CSSProperties}>
+      <span
+        className="list-row__text"
+        data-clamp={clamp === 1 ? 'line' : undefined}
+        style={{ '--list-row-clamp': clamp } as CSSProperties}
+      >
         {byline != null && <span className="list-row__byline">{byline}</span>}
-        <span className="list-row__title" id={ids?.title}>
+        <span className="list-row__title" id={ids?.title} title={tips?.title}>
           {title}
         </span>
         {sub != null && (
-          <span className="list-row__sub" id={ids?.sub}>
+          <span className="list-row__sub" id={ids?.sub} title={tips?.sub}>
             {sub}
           </span>
         )}
         {note != null && (
           <span className="list-row__note" data-tone={noteTone} id={ids?.note}>
             {noteMark}
-            <span className="list-row__note-text">{note}</span>
+            <span className="list-row__note-text" title={tips?.note}>
+              {note}
+            </span>
           </span>
         )}
       </span>
@@ -119,6 +160,7 @@ function Shell({
   unread,
   card,
   onContextMenu,
+  onPointerEnter,
   presentational,
   inert,
   children,
@@ -135,6 +177,7 @@ function Shell({
   | 'card'
   | 'onContextMenu'
 > & {
+  onPointerEnter?: (event: PointerEvent<HTMLDivElement>) => void
   presentational?: boolean
   inert?: boolean
   children: ReactNode
@@ -154,6 +197,7 @@ function Shell({
       data-unread={unread || undefined}
       data-card={card || undefined}
       onContextMenu={onContextMenu}
+      onPointerEnter={onPointerEnter}
     >
       {children}
       {action != null && <span className="list-row__action">{action}</span>}
@@ -210,15 +254,18 @@ function LinkRow({
   selected,
   tooltip,
   'aria-label': label,
+  'aria-keyshortcuts': keyshortcuts,
   tabIndex,
   onClick,
+  onKeyDown,
   ref,
   ...row
 }: ListRowLinkProps) {
   const tree = useBranchTreeRow()
   const ids = useRowIds(tree)
+  const cut = useCutTips(tooltip === undefined)
   return (
-    <Shell {...row} selected={selected}>
+    <Shell {...row} selected={selected} onPointerEnter={cut.onPointerEnter}>
       <AppLink
         {...dataAttributes(row)}
         ref={ref}
@@ -228,12 +275,14 @@ function LinkRow({
         className="list-row__main"
         aria-current={selected ? 'page' : undefined}
         aria-label={label}
+        aria-keyshortcuts={keyshortcuts}
         tabIndex={tabIndex}
         title={tooltip}
         onClick={onClick}
+        onKeyDown={onKeyDown}
         {...treeAttributes(tree, ids, row)}
       >
-        <Body {...row} ids={ids} />
+        <Body {...row} ids={ids} tips={cut.tips} />
       </AppLink>
     </Shell>
   )
@@ -268,6 +317,7 @@ function ButtonRow({
 }: ListRowButtonProps) {
   const tree = useBranchTreeRow()
   const ids = useRowIds(tree)
+  const cut = useCutTips(tooltip === undefined)
   const state = tree
     ? treeAttributes(tree, ids, { sub, note })
     : role === 'option'
@@ -287,6 +337,7 @@ function ButtonRow({
       unread={unread}
       clamp={clamp}
       ids={ids}
+      tips={cut.tips}
     />
   )
   return (
@@ -301,6 +352,7 @@ function ButtonRow({
       unread={unread}
       card={card}
       onContextMenu={onContextMenu}
+      onPointerEnter={cut.onPointerEnter}
       inert={!interactive}
       presentational={interactive}
     >

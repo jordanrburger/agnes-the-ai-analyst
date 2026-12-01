@@ -145,11 +145,11 @@ def _audit(
 def _validate_resource_type(value: str) -> ResourceType:
     try:
         return ResourceType(value)
-    except ValueError:
+    except ValueError as exc:
         raise HTTPException(
             status_code=400,
             detail=(f"Unknown resource_type {value!r}. Known types: {[rt.value for rt in ResourceType]}"),
-        )
+        ) from exc
 
 
 # ---------------------------------------------------------------------------
@@ -1108,8 +1108,8 @@ async def create_group(
         _require_owned_groups()
         try:
             created = owned_groups.create(name, payload.description, user["id"], user)
-        except owned_groups.GroupNameTaken:
-            raise HTTPException(status_code=409, detail=f"Group {name!r} already exists")
+        except owned_groups.GroupNameTaken as exc:
+            raise HTTPException(status_code=409, detail=f"Group {name!r} already exists") from exc
         g = repo.get(created["id"])
     else:
         try:
@@ -1118,8 +1118,8 @@ async def create_group(
                 description=payload.description,
                 created_by=user.get("email"),
             )
-        except (sa_exc.IntegrityError, duckdb.ConstraintException):
-            raise HTTPException(status_code=409, detail=f"Group {name!r} already exists")
+        except (sa_exc.IntegrityError, duckdb.ConstraintException) as exc:
+            raise HTTPException(status_code=409, detail=f"Group {name!r} already exists") from exc
         _audit(
             conn,
             user["id"],
@@ -1188,11 +1188,11 @@ async def update_group(
             await run_in_threadpool(_reject_taken_name, new_name, group_id)
         try:
             repo.update(group_id, **updates)
-        except SystemGroupProtected:
+        except SystemGroupProtected as err:
             raise HTTPException(
                 status_code=409,
                 detail="System groups cannot be renamed",
-            )
+            ) from err
         except duckdb.ConstraintException as exc:
             # A rename of a group that has members or grants cannot be done
             # in place on the DuckDB app-state backend: `user_groups.name`
@@ -1219,10 +1219,10 @@ async def update_group(
                     "Postgres to rename it, or create a new group with the name you "
                     "want. Its description can still be edited here."
                 ),
-            )
+            ) from exc
         except sa_exc.IntegrityError as exc:
             logger.warning("group update rejected by a database constraint: %s", exc)
-            raise HTTPException(status_code=409, detail=f"Group {new_name or g['name']!r} already exists")
+            raise HTTPException(status_code=409, detail=f"Group {new_name or g['name']!r} already exists") from exc
         _audit(conn, user["id"], "user_group.updated", f"group:{group_id}", updates)
     return _single_group_response(repo.get(group_id), user)
 
@@ -1258,9 +1258,12 @@ async def delete_group(
         resource_grants_repo().delete_all_for_group(group_id)
         for grant in agent_grants:
             record_agent_share_removed(grant["resource_id"], group_id, actor_id=user["id"], via="group_deleted")
+        from src.agent_flags import close_for_group
+
+        await run_in_threadpool(close_for_group, group_id)
         repo.delete(group_id)
-    except SystemGroupProtected:
-        raise HTTPException(status_code=409, detail="Cannot delete a system group")
+    except SystemGroupProtected as exc:
+        raise HTTPException(status_code=409, detail="Cannot delete a system group") from exc
     _audit(
         conn,
         user["id"],
@@ -1313,14 +1316,14 @@ def _grant_super_admin(target: dict, actor: dict) -> bool:
         )
     try:
         return add_super_admin_member(target["id"], SUPER_ADMIN_MEMBERSHIP_SOURCE, actor.get("email"))
-    except SuperAdminGroupUnavailable:
+    except SuperAdminGroupUnavailable as exc:
         raise HTTPException(
             status_code=409,
             detail={
                 "error": "super_admin_group_unavailable",
                 "message": "A group that is not the system group holds the name Super Admin. Rename it, then try again.",
             },
-        )
+        ) from exc
 
 
 def _revoke_super_admin(user_id: str) -> bool:
@@ -1872,7 +1875,7 @@ def _check_create_grant(payload: CreateGrantRequest, user: dict) -> tuple[Resour
     try:
         scope = normalize_scope(payload.scope)
     except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc))
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     if scope is not None and not takes_everyone_scope(rt.value):
         # Absent, not disabled — the choice does not exist for these types,
         # each for its own reason (see SCOPE_WITHHELD_TYPES). Accepting it
@@ -2021,11 +2024,11 @@ def create_grant(
         )
     except (duckdb.ConstraintException, sa_exc.IntegrityError) as exc:
         if _missing_resource_type(exc):
-            raise _resource_not_found(rt.value, payload.resource_id)
+            raise _resource_not_found(rt.value, payload.resource_id) from exc
         raise HTTPException(
             status_code=409,
             detail="Grant already exists for this group/resource_type/resource_id",
-        )
+        ) from exc
     fresh = _finish_create_grant(rt, payload, scope, grant_id, user, conn, background_tasks)
     return _grant_to_response(fresh)
 
@@ -2336,8 +2339,8 @@ def _delete_one_grant(grant_id: str, existing: dict) -> None:
             grants.lock_for_resource(ResourceType.MCP_SOURCE.value, guarded[0], conn=tx)
             grants.delete(grant_id, conn=tx)
             _refuse_ungated_sources(grants, guarded, tx)
-    except McpSourceLeftUngated:
-        raise HTTPException(status_code=409, detail=_LAST_GROUP_RACE)
+    except McpSourceLeftUngated as exc:
+        raise HTTPException(status_code=409, detail=_LAST_GROUP_RACE) from exc
 
 
 _BATCH_STATUS_ERRORS = {400: "invalid", 404: "not_found", 409: "conflict", 422: "invalid"}
@@ -2652,7 +2655,7 @@ def batch_grants(
                 "error": "grant_batch_conflict",
                 "message": "Another change to these grants landed first. Nothing was changed; reload and try again.",
             },
-        )
+        ) from exc
 
     created: list[GrantResponse] = []
     follow_up_failed: list[str] = []
@@ -3346,7 +3349,7 @@ def _count_through_relation(relation) -> int:
     "/users/{user_id}/effective-access",
     response_model=EffectiveAccessResponse,
 )
-async def user_effective_access(
+def user_effective_access(
     user_id: str,
     user: dict = Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
@@ -3657,14 +3660,16 @@ def my_effective_access(
     # Names come only for grants that reach THIS caller (`grants_rows` is
     # already scoped to them), so a name never names something the caller
     # cannot see. An item that no longer resolves keeps the id-only shape.
-    for gr in grants_rows:
-        if gr["resource_type"] == ResourceType.CORPUS_FILE.value:
-            try:
-                granted_file = corpus_files_repo().get(gr["resource_id"])
-            except Exception:
-                granted_file = None
-            if granted_file:
-                scope = scope.widened_by_file_grant(granted_file["corpus_id"])
+    granted_file_ids = {
+        gr["resource_id"] for gr in grants_rows if gr["resource_type"] == ResourceType.CORPUS_FILE.value
+    }
+    try:
+        granted_files = corpus_files_repo().get_many(list(granted_file_ids)) if granted_file_ids else {}
+    except Exception:
+        logger.exception("effective-access: corpus-file grant scope lookup failed")
+        granted_files = {}
+    for granted_file in granted_files.values():
+        scope = scope.widened_by_file_grant(granted_file["corpus_id"])
     display = _resource_display_index({gr["resource_type"] for gr in grants_rows}, scope)
 
     grouped: dict[tuple[str, str], EffectiveAccessItem] = {}

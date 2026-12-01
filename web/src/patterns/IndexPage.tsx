@@ -1,4 +1,5 @@
-import { Button, DropdownMenu, SearchInput, TooltipProvider } from '@keboola/design'
+import { Button, SearchInput, TooltipProvider } from '@keboola/design'
+import { DropdownMenu } from './DropdownMenu'
 import { ChevronDown } from '@keboola/design/icons'
 import { Fragment, useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { AppliedFilters } from './AppliedFilters'
@@ -75,6 +76,7 @@ export interface IndexSearchDrawn {
 export interface IndexSearchServer extends IndexSearchBase {
   server: true
   searchText?: never
+  fetchedFor?: string
   debounce?: { maxLength: number }
   drawn?: IndexSearchDrawn
 }
@@ -643,8 +645,8 @@ function useAsideKeys({
       const prevented = event.defaultPrevented && event !== tooltipEscape.current
       if (prevented || event.metaKey || event.ctrlKey || event.altKey) return
       if (isTyping(event.target as HTMLElement | null)) return
+      if (document.querySelector(OVERLAY_SELECTOR)) return
       if (event.key === 'Escape' && docked && onClose) {
-        if (document.querySelector(OVERLAY_SELECTOR)) return
         event.preventDefault()
         onClose()
         return

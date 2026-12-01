@@ -603,6 +603,76 @@ def test_changing_a_check_that_is_set_waits_for_the_owner(settings_world):
     assert "deleting" in _agent(world)["system_prompt"]
 
 
+def test_a_schedule_waits_until_the_agents_connections_work(settings_world, monkeypatch):
+    from cryptography.fernet import Fernet
+
+    from src.repositories import agent_schedules_repo, mcp_sources_repo, per_user_secrets_repo
+
+    monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+    world = settings_world
+    _at_level(world, "everything")
+    _grant_tools(("list_deals", True))
+    attached = _chat(world, _live_turn(world), "post", PATH, json={"patch": {"connections": ["src_deals"]}})
+    assert attached.status_code == 201 and attached.json()["status"] == "applied", attached.text
+    refused = _chat(world, _live_turn(world), "post", PATH, json={"patch": {"schedules": [SCHEDULE]}})
+    assert refused.status_code == 409, refused.text
+    detail = refused.json()["detail"]
+    assert detail["code"] == "connections_not_ready"
+    assert detail["connections"] == [{"source_id": "src_deals", "name": "Deals", "needs": "sign_in_or_access"}]
+    assert agent_schedules_repo().list_for_agent(world.agent_id) == []
+    per_user_secrets_repo().upsert("src_deals", "owner1", "deals-token")
+    _at_level(world, "ask")
+    proposed = _chat(world, _live_turn(world), "post", PATH, json={"patch": {"schedules": [SCHEDULE]}}).json()
+    assert proposed["status"] == "pending", proposed
+    per_user_secrets_repo().delete("src_deals", "owner1")
+    stale = world.client.post(f"{PATH}/{proposed['id']}/confirm", headers=_auth(world.owner))
+    assert stale.status_code == 409 and stale.json()["detail"]["code"] == "connections_not_ready", stale.text
+    per_user_secrets_repo().upsert("src_deals", "owner1", "deals-token")
+    mcp_sources_repo().upsert(
+        id="src_deals",
+        name="Deals",
+        transport="http",
+        url="https://deals.example.com/mcp",
+        scope="per_user",
+        enabled=False,
+    )
+    disabled = world.client.post(f"{PATH}/{proposed['id']}/confirm", headers=_auth(world.owner))
+    assert disabled.status_code == 409, disabled.text
+    assert disabled.json()["detail"]["connections"][0]["needs"] == "admin_turned_off"
+    mcp_sources_repo().upsert(
+        id="src_deals", name="Deals", transport="http", url="https://deals.example.com/mcp", scope="per_user"
+    )
+    confirmed = world.client.post(f"{PATH}/{proposed['id']}/confirm", headers=_auth(world.owner))
+    assert confirmed.status_code == 200 and confirmed.json()["status"] == "applied", confirmed.text
+
+
+def test_a_connection_added_meanwhile_keeps_a_proposed_connection_confirmable(settings_world):
+    from src.repositories import agents_repo, mcp_sources_repo
+
+    world = settings_world
+    _grant_tools(("list_deals", True))
+    mcp_sources_repo().upsert(
+        id="src_mail", name="Mail", transport="http", url="https://mail.example.com/mcp", scope="per_user"
+    )
+    _at_level(world, "ask")
+    proposed = _chat(world, _live_turn(world), "post", PATH, json={"patch": {"connections": ["src_deals"]}}).json()
+    assert proposed["status"] == "pending", proposed
+    agents_repo().add_scope_item(world.agent_id, "connection", "src_mail", granted_by="owner1")
+    confirmed = world.client.post(f"{PATH}/{proposed['id']}/confirm", headers=_auth(world.owner))
+    assert confirmed.status_code == 200 and confirmed.json()["status"] == "applied", confirmed.text
+    assert _connections(world) == {"src_deals", "src_mail"}
+    agents_repo().remove_scope_item(world.agent_id, "connection", "src_mail")
+    narrowed = world.client.post(f"{PATH}/{proposed['id']}/undo", headers=_auth(world.owner))
+    assert narrowed.status_code == 409 and narrowed.json()["detail"]["code"] == "changed_since", narrowed.text
+    assert _connections(world) == {"src_deals"}
+
+
+def _connections(world) -> set[str]:
+    from src.repositories import agents_repo
+
+    return {r["item_id"] for r in agents_repo().get_scope(world.agent_id) if r.get("item_type") == "connection"}
+
+
 def test_turning_a_routine_off_applies_at_once_and_only_the_browser_confirms_a_new_one(settings_world):
     world = settings_world
     _at_level(world, "everything")
@@ -745,9 +815,6 @@ def test_withdraw_takes_back_only_a_pending_card_from_the_same_live_chat(setting
     _at_level(world, "ask")
     session = _live_turn(world)
     change_id = _proposed_tone(world, session, "formal")
-    off = _withdraw(world, session, change_id)
-    assert off.status_code == 404 and off.json()["detail"]["code"] == "settings_card_outcomes_disabled"
-    world.flags["settings_card_outcomes"] = True
     other = _withdraw(world, _live_turn(world), change_id)
     assert other.status_code == 403 and other.json()["detail"]["code"] == "change_from_another_chat"
     unattended = _withdraw(world, _scheduled(world), change_id)
@@ -766,7 +833,6 @@ def test_an_applied_card_points_to_undo_and_the_next_turn_hears_each_outcome(set
 
     world = settings_world
     _at_level(world, "ask")
-    world.flags["settings_card_outcomes"] = True
     session = _live_turn(world)
     applied = _proposed_tone(world, session, "formal")
     declined = _proposed_tone(world, session, "friendly")
@@ -922,14 +988,13 @@ def test_a_resumed_approval_carries_no_outcome_note_and_the_next_prompt_does(set
 
     world = settings_world
     _at_level(world, "ask")
-    world.flags["settings_card_outcomes"] = True
     session = _live_turn(world)
     applied = _proposed_tone(world, session, "formal")
     assert world.client.post(f"{PATH}/{applied}/confirm", headers=_auth(world.owner)).status_code == 200
     reset_coordination_for_tests()
     repo = ChatRepository(None)
     manager = ChatManager(
-        provider=SimpleNamespace(provides_own_credentials=False),
+        provider=SimpleNamespace(),
         workdir_mgr=_make_workdir_mgr(tmp_path, repo),
         repo=repo,
         config=ChatConfig(enabled=True, concurrency_per_user=2, provider="docker"),
@@ -954,3 +1019,64 @@ def test_a_resumed_approval_carries_no_outcome_note_and_the_next_prompt_does(set
     assert texts[1].endswith("\nwhat changed?")
     assert told == {applied: "applied"}
     assert texts[2] == "thanks"
+
+
+def test_a_turn_resumed_by_the_persons_card_answer_stays_their_turn(settings_world, tmp_path):
+    import asyncio
+    import dataclasses
+
+    from app.chat import approval_level
+    from app.chat.config import ChatConfig
+    from app.chat.manager import ChatManager, DeliveryOutcome
+    from app.chat.persistence import ChatRepository
+    from app.chat.turn_context import read_turn
+    from app.coordination.factory import reset_coordination_for_tests
+    from tests.chat_fakes import FakeWS
+    from tests.test_chat_manager import _attach_fake_live_with_fake_handle, _make_workdir_mgr
+
+    world = settings_world
+    repo = ChatRepository(None)
+    manager = ChatManager(
+        provider=SimpleNamespace(),
+        workdir_mgr=_make_workdir_mgr(tmp_path, repo),
+        repo=repo,
+        config=ChatConfig(enabled=True, concurrency_per_user=2, provider="docker"),
+    )
+
+    def _park(live, request_id):
+        frame = {"type": "approval_request", "request_id": request_id, "tool": "mcp__agnes__src.read", "durable": True}
+        live.pending_approvals[request_id] = frame
+        manager._park_approval(live, frame)
+
+    async def _resume(by_person):
+        session = _live_turn(world)
+        origin = read_turn(session.id).message_id
+        live = _attach_fake_live_with_fake_handle(manager, session.id, OWNER, FakeWS())
+        live.turn_message_id = origin
+        _park(live, "req-1")
+        live.pending_approvals.clear()
+        live.approval_origin_messages.clear()
+        live.turn_message_id = None
+        plain = manager._config
+        manager._config = dataclasses.replace(plain, harness="copilot")
+        try:
+            await manager._restore_parked_approvals(live, announce=False)
+        finally:
+            manager._config = plain
+        resumed = await manager._resume_parked_approval(live, "req-1", "allow", by_person=by_person)
+        turn = read_turn(session.id)
+        return (
+            resumed.outcome,
+            turn.message_id == origin,
+            approval_level.is_human_turn(OWNER, session.id, world.agent_id),
+        )
+
+    async def _run():
+        return await _resume(True), await _resume(False)
+
+    try:
+        by_person, by_rule = asyncio.run(_run())
+    finally:
+        reset_coordination_for_tests()
+    assert by_person == (DeliveryOutcome.ACCEPTED_LOCAL, True, True)
+    assert by_rule == (DeliveryOutcome.ACCEPTED_LOCAL, False, False)

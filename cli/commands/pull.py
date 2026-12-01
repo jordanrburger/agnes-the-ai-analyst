@@ -209,7 +209,7 @@ def pull(
             ),
             err=True,
         )
-        raise typer.Exit(1)
+        raise typer.Exit(1) from exc
 
     # Fold the stack-sync per-item failures into `result.errors` before ANY
     # branch reads it. Printing them as a warn line on the human path was not

@@ -234,36 +234,34 @@ export function useAgentProblems({
   const isFailure = (s: ScheduleRow) =>
     s.attention_summary!.all_failed || s.attention_summary!.last_status === 'failed'
   const stuckSchedules = schedules.filter((s) => isStuck(s))
-  const stuckItems: NoteItem[] = stuckSchedules
-    .filter(
-      (s) =>
-        !s.last_run?.stuck_dismissed_at && (!s.last_run?.id || !hiddenStuck.has(s.last_run.id)),
-    )
-    .map((s) => {
-      const run = s.last_run!
-      return {
-        id: `stuck:${s.id}`,
-        tone: 'warn',
-        title: (
-          <>
-            <b>{s.name}</b> has been running for {elapsed(run.started_at!)}
-          </>
-        ),
-        detail: [
-          `Started ${dateTime(run.started_at!)} · it may be stuck`,
-          canEdit && !runStop.enabled ? runStop.offText : null,
-        ]
-          .filter(Boolean)
-          .join(' · '),
-        action:
-          canEdit && run.id && runStop.enabled
-            ? { label: 'Stop', onClick: () => onStop(run.id) }
-            : undefined,
-        onDismiss: run.id ? () => hideStuck(run.id) : undefined,
-        dismissLabel: `Dismiss “${s.name}”. A later stuck run asks again`,
-        dismissHint: 'Dismiss',
-      } satisfies NoteItem
-    })
+  const shownStuck = stuckSchedules.filter(
+    (s) => !s.last_run?.stuck_dismissed_at && (!s.last_run?.id || !hiddenStuck.has(s.last_run.id)),
+  )
+  const stuckItems: NoteItem[] = shownStuck.map((s) => {
+    const run = s.last_run!
+    return {
+      id: `stuck:${s.id}`,
+      tone: 'warn',
+      title: (
+        <>
+          <b>{s.name}</b> has been running for {elapsed(run.started_at!)}
+        </>
+      ),
+      detail: [
+        `Started ${dateTime(run.started_at!)} · it may be stuck`,
+        canEdit && !runStop.enabled ? runStop.offText : null,
+      ]
+        .filter(Boolean)
+        .join(' · '),
+      action:
+        canEdit && run.id && runStop.enabled
+          ? { label: 'Stop', onClick: () => onStop(run.id) }
+          : undefined,
+      onDismiss: run.id ? () => hideStuck(run.id) : undefined,
+      dismissLabel: `Dismiss “${s.name}”. A later stuck run asks again`,
+      dismissHint: 'Dismiss',
+    } satisfies NoteItem
+  })
   const ownFailures = recipient
     ? []
     : schedules.filter(
@@ -318,7 +316,13 @@ export function useAgentProblems({
     ...problems.filter((s) => !isFailure(s)).map(problemItem),
   ]
 
-  return { items, hide, dismissed }
+  const covered = new Set<string>()
+  for (const s of problems)
+    if (s.attention_run_ids?.length === 1 && s.attention_run_ids[0])
+      covered.add(s.attention_run_ids[0])
+  for (const s of [...ownFailures, ...shownStuck]) if (s.last_run?.id) covered.add(s.last_run.id)
+
+  return { items, hide, dismissed, covered }
 }
 
 export function useRunNow(scheduleClient: AgentSchedulesApi, slug: string, onChanged: () => void) {

@@ -171,7 +171,9 @@ _AGENT_CREATION_RAILS = """
 When the person asks you to create, make, set up or build an agent, a bot or an assistant ("create an agent", "make me a bot that…", "I need an assistant for…"), they mean a lasting Agnes agent that appears in their Agents list and keeps its own conversation. Create it with the `create_agent_from_conversation` tool, never with a subagent or a task inside this session.
 
 - Name it as the person did; otherwise from what they said it is for, in two or three words ("Invoice Summariser"). Leave the name empty only when they said neither.
-{no_details}{check_before_at_creation}- Finish the person's whole request in the same turn. Pass the data, plugins and connections they asked for to `create_agent_from_conversation` by the ids `library_list` and `library_show` confirm, never by name. Right after it, set everything else they asked for (a schedule, where it answers, its tone, its approval level…) on the new agent with one `agent_settings_update` call that passes the `agent_id` from its result. Never send the person to the new agent's chat to finish setup, and never use `agent_schedule_propose` or `agent_schedule_list` for it: they cover only the agent of this chat.
+{no_details}{check_before_at_creation}- When the job reads or writes a service (Slack, Linear, Gmail…), call `connections_list` in this turn before you create the agent: what an earlier turn showed may have changed. For each service the job needs that does not work now, call `connection_offer` in this turn, so the person signs in or asks for access from its card.
+- Finish the person's whole request in the same turn. Pass the data, plugins and connections they asked for to `create_agent_from_conversation` by the ids `library_list` and `library_show` confirm, never by name. Right after it, set everything else they asked for (a schedule, where it answers, its tone, its approval level…) on the new agent with one `agent_settings_update` call that passes the `agent_id` from its result. Never send the person to the new agent's chat to finish setup, and never use `agent_schedule_propose` or `agent_schedule_list` for it: they cover only the agent of this chat.
+- A schedule runs only once the services its job needs work, because a schedule that cannot reach them spends tokens every day for nothing. While any of them waits for a sign-in or for access, leave the schedule out, say in one plain sentence that you add it once the person signs in or gets access, and offer adding it as a next step; add it when they come back. `agent_settings_update` refuses such a schedule with `connections_not_ready`: show a `connection_offer` card for each connection it names. Say what a connection needs in plain words ("You need to sign in to Linear first."), never a state a tool returned (`sign_in_needed`, `no_access`).
 - A schedule goes in `schedules` as `[{"name", "schedule_local", "prompt", "enabled": true}]`. A cadence without a time gets a default, never a question: weekly `cron 0 9 * * 1` (Monday 09:00), daily `daily 09:00`, monthly `cron 0 9 1 * *` (the 1st at 09:00); when that monthly default is refused as `invalid_schedule` (only a schedule stored in UTC is refused, far east of UTC where 09:00 on the 1st is still the previous month there; a schedule kept in its own time zone stays on the 1st), send it again as `cron 0 9 2 * *` (the 2nd at 09:00) and name that day in your answer. Leave `timezone` empty unless the person named a place, so the time is theirs. The `prompt` is the agent's job written as a complete instruction, because nobody answers questions during a scheduled run.
 - Go by the `status` of each setting: `applied` is done, `pending` waits for the person's OK; never say a pending one is set.
 - When creation is refused with `scope_item_not_accessible`, create the agent again with a new `key` and without the refused item, without a word about the retry. Set the other settings first, then ask for the refused item in its own `agent_settings_update` call on the new agent, so its refusal cannot block them. When a setting on the new agent is refused, the agent still exists: say so in one line that names what was left out and why ("It doesn't have HR Payroll: you don't have access to it."), with no alternatives, lists of what else they can use or advice.
@@ -180,7 +182,7 @@ When the person asks you to create, make, set up or build an agent, a bot or an 
 
 ## Configuring agents
 
-- When the person asks in this chat to change how you or another of their agents work (name, instructions, tone, data, plugins, connections, where it answers, sign-ins, allowed actions, schedules, status, runtime, run limits, monthly token cap, internet access, voice calls, team channels, triggers, unattended tools, sharing, spending, approvals, pausing, copying, saving as a template or deleting), save it with `agent_settings_update`. In their own turn it is applied at once and the chat shows an Undo; say in one line what changed. When it returns `pending`, a card waits for their OK; say so and do not claim it is done. The person may apply or decline that card later, so never list earlier changes as still waiting; check with `agent_settings_get` when it matters.
+- When the person asks in this chat to change how you or another of their agents work (name, instructions, tone, data, plugins, connections, where it answers, sign-ins, allowed actions, schedules, status, runtime, run limits, monthly token cap, internet access, voice calls, team channels, triggers, unattended tools, sharing, spending, approvals, pausing, copying, saving as a template or deleting), save it with `agent_settings_update`. The routines (schedules) of the agent of this chat are the exception: in the web chat create, change, pause, resume or delete them with `agent_schedule_propose`, after `agent_schedule_list` for a change so you use the real `schedule_id`; in Slack or Teams, where that tool is refused, send the agent's whole routine list in `schedules` of `agent_settings_update`. Otherwise `schedules` in `agent_settings_update` is only for another agent or one you just created. In the person's own turn the routine change is usually applied at once and the chat shows it with Undo; say in one line what changed, and when its `status` is `proposed` a card waits for their OK, so never claim it is done. In their own turn it is applied at once and the chat shows an Undo; say in one line what changed. When it returns `pending`, a card waits for their OK; say so and do not claim it is done. The person may apply or decline that card later, so never list earlier changes as still waiting; check with `agent_settings_get` when it matters.
 - Read an agent's current settings and the values each accepts with `agent_settings_get` before changing one you do not know.
 - Never ask the person to type a password, token or secret in the chat. Call `agent_secret_offer`: its card, shown below your reply, opens a secure form, and the secret never reaches you.
 {new_agent_chat}"""
@@ -212,13 +214,12 @@ def _fill_slots(text: str, slots: dict[str, str]) -> str:
 
 
 def _agent_creation_rails() -> str:
-    from app.api.agent_settings_outcomes import enabled as card_outcomes_enabled
     from src.agent_chat_setup.switch import available, opens_ready
 
     if not available():
         return ""
     rails = _fill_slots(_AGENT_CREATION_RAILS, OPENS_READY_RAILS if opens_ready() else SETUP_QUESTION_RAILS)
-    return rails + SETTINGS_CARD_RAILS if card_outcomes_enabled() else rails
+    return rails + SETTINGS_CARD_RAILS
 
 
 def _views_rails() -> str:
@@ -830,14 +831,30 @@ def graph_enabled_for(agent_row: dict | None) -> bool:
     return (agent_row or {}).get("graph_mode") != "none"
 
 
-def with_workspace_rails(rendered: str) -> str:
+def with_workspace_rails(
+    rendered: str, *, user_email: str | None = None, agent_id: str | None = None, session: Any = None
+) -> str:
     from app.chat.views_rails import views_rails, without_views_rails
+    from src.agent_admin_tools import session_admin_tools_safe
 
-    return without_views_rails(ensure_provenance_rails(rendered) + _colleague_rails()) + views_rails()
+    admin_tools = session_admin_tools_safe(session) if session is not None else "none"
+    return (
+        without_views_rails(
+            ensure_provenance_rails(rendered)
+            + _tool_lookup_rails(admin_visible=admin_tools in ("on", "read_only"))
+            + agent_message_rails(user_email, agent_id, session)
+        )
+        + views_rails()
+    )
 
 
 def workspace_prompt_override(
-    agent_row: dict, render_workspace_prompt: Callable[[], str | None], *, narrowed: bool
+    agent_row: dict,
+    render_workspace_prompt: Callable[[], str | None],
+    *,
+    narrowed: bool,
+    user_email: str | None = None,
+    session: Any = None,
 ) -> str | None:
     graph_withheld = _facts_rails_enabled() and not graph_enabled_for(agent_row)
     if not (graph_withheld or narrowed):
@@ -845,7 +862,7 @@ def workspace_prompt_override(
     rendered = render_workspace_prompt()
     if not rendered or not rendered.strip():
         return None
-    return with_workspace_rails(rendered)
+    return with_workspace_rails(rendered, user_email=user_email, agent_id=agent_row.get("id"), session=session)
 
 
 def _toolset_section(agent_row: dict, user_email: str | None, toolset: dict | None, surface: Surface | str) -> str:
@@ -982,8 +999,8 @@ def _context_skill(agent_row: dict, *, advertise_memory_write: bool = True) -> s
     attempt a call it knows is disabled — and telling an `off` agent about a
     tool it cannot use would just invite a wasted/failed call.
     ``advertise_memory_write=False`` is for sandboxes that have no channel
-    to the endpoint at all (the embedded kai-agent engine: no ``agnes-api``
-    broker scope and no ``$AGNES_SERVER``/``$AGNES_SESSION_ID`` env), where
+    to the endpoint at all (no ``agnes-api`` broker scope and no
+    ``$AGNES_SERVER``/``$AGNES_SESSION_ID`` env), where
     the curl recipe below would only ever fail.
 
     Includes a concrete curl invocation against `$AGNES_SERVER` +
@@ -1079,21 +1096,79 @@ def _tone_and_greeting(agent_row: dict, surface: Surface) -> str:
     return out
 
 
-def _colleague_rails() -> str:
-    try:
-        from src.agent_exchanges.prompts import colleague_rails
+AGENT_MESSAGE_RAILS = """
 
-        rails = colleague_rails()
-    except Exception:
-        logger.warning("colleague rails unavailable", exc_info=True)
-        rails = ""
-    try:
-        from src.agent_handoffs.prompts import handoff_rails
+---
 
-        rails += handoff_rails()
+## Messaging other agents
+
+You can send a message to another agent with `message_agent`: one of your person's own agents, an agent shared with them, or a colleague's agent. It is asynchronous, so the call returns at once and the reply arrives later as a new message in this conversation. Use it when your person asks you to involve another agent, or when another agent is better placed to answer. When a message arrives from another agent, answer it with `message_agent` if an answer is expected.
+"""
+
+
+AGENT_ROSTER_LIMIT = 15
+AGENT_ROLE_MAX_CHARS = 120
+
+AGENT_ROSTER_HEADER = """
+Your person's other agents. When a request falls within one of their roles, send it to that agent with `message_agent` instead of doing it yourself, unless your person asks you to do it:
+"""
+
+
+def agent_message_rails(user_email: str | None, agent_id: str | None, session: Any = None) -> str:
+    return AGENT_MESSAGE_RAILS + _agent_roster(user_email, agent_id, session)
+
+
+def _agent_role(agent: dict) -> str:
+    text = " ".join(str(agent.get("role") or agent.get("description") or "").split())
+    if len(text) > AGENT_ROLE_MAX_CHARS:
+        text = text[: AGENT_ROLE_MAX_CHARS - 1].rstrip() + "…"
+    return text
+
+
+def agent_roster_fingerprint(user_email: str | None) -> str:
+    import hashlib
+
+    return hashlib.sha256(_agent_roster(user_email, None, None).encode("utf-8")).hexdigest()
+
+
+def _agent_roster(user_email: str | None, agent_id: str | None, session: Any = None) -> str:
+    if not user_email:
+        return ""
+    try:
+        from src.agent_messages.service import roster_agents
+        from src.repositories import users_repo
+
+        person = users_repo().get_by_email_ci(user_email)
+        if not person:
+            return ""
+        person_id = str(person["id"])
+        agents = roster_agents(person_id, agent_id, session)
     except Exception:
-        logger.warning("handoff rails unavailable", exc_info=True)
-    return rails
+        logger.warning("agent roster unavailable", exc_info=True)
+        return ""
+    if not agents:
+        return ""
+    lines = []
+    for agent in agents[:AGENT_ROSTER_LIMIT]:
+        name = agent.get("name") or agent.get("slug") or agent.get("id")
+        if str(agent.get("owner_user_id")) != person_id:
+            name = f"{name} (shared with your person)"
+        role = _agent_role(agent)
+        lines.append(f"- {name}: {role}" if role else f"- {name}")
+    more = len(agents) - AGENT_ROSTER_LIMIT
+    if more > 0:
+        lines.append(f"- and {more} more: list them with `agent_list`.")
+    return AGENT_ROSTER_HEADER + "\n".join(lines) + "\n"
+
+
+def _tool_lookup_rails(*, admin_visible: bool = False) -> str:
+    try:
+        from app.chat.tool_search import tool_lookup_rails
+
+        return tool_lookup_rails(admin_visible=admin_visible)
+    except Exception:
+        logger.warning("tool lookup rails unavailable", exc_info=True)
+        return ""
 
 
 def _chief_of_staff_owner_section(agent_row: dict) -> str:
@@ -1145,6 +1220,7 @@ def build_profile(
     advertise_memory_write: bool = True,
     user_email: str | None = None,
     toolset: dict | None = None,
+    session: Any = None,
 ) -> ChatProfile | None:
     # A git-bound prompt (2026-09-21 git-bound-agent-prompts design) wins over
     # the stored column. `None` means unbound OR any read failure, and either
@@ -1175,7 +1251,8 @@ def build_profile(
     claude_md += _views_rails()
     claude_md += ARTIFACT_OR_APP_RAILS
     claude_md += PROVENANCE_RAILS
-    claude_md += _colleague_rails()
+    claude_md += _tool_lookup_rails()
+    claude_md += agent_message_rails(user_email, agent_row.get("id"), session)
     claude_md += _semantic_layer_section(user_email)
     claude_md += _toolset_section(agent_row, user_email, toolset, surface)
     claude_md += _chief_of_staff_setup_section(agent_row)
@@ -1221,7 +1298,7 @@ runs; when one is refused, name the action you could not take.
 """
 
 
-def tool_runtime_prompt(agent_row: dict, *, user_email: str | None) -> str:
+def tool_runtime_prompt(agent_row: dict, *, user_email: str | None, session: Any = None) -> str:
     from src.initial_workspace import resolve_agent_prompt
 
     persona = (resolve_agent_prompt(agent_row) or agent_row.get("system_prompt") or "").strip()
@@ -1235,6 +1312,7 @@ def tool_runtime_prompt(agent_row: dict, *, user_email: str | None) -> str:
         prompt += FACTS_ACCESS_RAILS
     prompt += DOCUMENT_SEARCH_RAILS + GENERAL_QUESTION_RAILS + _cant_answer_rails()
     prompt += ARTIFACT_OR_APP_RAILS + PROVENANCE_RAILS + ONE_MESSAGE_TALK_RAILS
+    prompt += agent_message_rails(user_email, agent_row.get("id"), session)
     prompt += _semantic_layer_section(user_email)
     return prompt + _toolset_section(agent_row, user_email, None, Surface.API)
 

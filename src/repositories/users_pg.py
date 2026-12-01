@@ -17,12 +17,14 @@ from sqlalchemy.engine import Engine
 # both backends run the same SQL and the contract test asserts identical
 # structure, so reimplementing the fold here would be two chances to drift.
 from src.repositories.users import _DUPLICATE_SQL, SlackIdentityConflictError, _group_case_variants
+from src.request_memo import memoized_repo_read
 
 
 class UsersPgRepository:
     def __init__(self, engine: Engine):
         self._engine = engine
 
+    @memoized_repo_read("users")
     def get_by_id(self, user_id: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
             row = conn.execute(sa.text("SELECT * FROM users WHERE id = :id"), {"id": user_id}).mappings().first()

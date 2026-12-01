@@ -1,21 +1,24 @@
 import { useQuery } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
-import { useEffect, useState } from 'react'
+import { useEffect } from 'react'
 import { ADOPTION_WINDOWS, type AdoptionWindow } from '../../features/admin-adoption/api'
 import { adoptionUserApi, type AdoptionUserDetail } from '../../features/admin-adoption-user/api'
 import {
   adoptionUserNotes,
   adoptionUserSections,
 } from '../../features/admin-adoption-user/sections'
-import { DetailPage, StateView } from '../../patterns'
+import { DetailPage, LoadFailed, StateView } from '../../patterns'
+import { termParams, useUrlSearchTerm } from '../../patterns/listState'
 
-type AdoptionUserSearch = { window?: AdoptionWindow }
+type AdoptionUserSearch = { window?: AdoptionWindow; skills_q?: string; tools_q?: string }
 
 export const Route = createFileRoute('/admin/adoption_/users/$user_id')({
-  validateSearch: (raw: Record<string, unknown>): AdoptionUserSearch =>
-    ADOPTION_WINDOWS.includes(raw.window as AdoptionWindow)
-      ? { window: raw.window as AdoptionWindow }
-      : { window: undefined },
+  validateSearch: (raw: Record<string, unknown>): AdoptionUserSearch => ({
+    ...termParams(raw, ['skills_q', 'tools_q']),
+    window: ADOPTION_WINDOWS.includes(raw.window as AdoptionWindow)
+      ? (raw.window as AdoptionWindow)
+      : undefined,
+  }),
   component: AdminAdoptionUserRoute,
 })
 
@@ -28,8 +31,8 @@ function AdminAdoptionUserRoute() {
   const { window = '7d' } = Route.useSearch()
   const navigate = Route.useNavigate()
   const { api, bootstrap } = Route.useRouteContext()
-  const [skillTerm, setSkillTerm] = useState('')
-  const [toolTerm, setToolTerm] = useState('')
+  const { term: skillTerm, setTerm: setSkillTerm } = useUrlSearchTerm('skills_q')
+  const { term: toolTerm, setTerm: setToolTerm } = useUrlSearchTerm('tools_q')
   const query = useQuery({
     queryKey: ['admin-adoption-user', user_id, 'detail', window],
     queryFn: () => adoptionUserApi(api, user_id).detail(window),
@@ -67,7 +70,7 @@ function AdminAdoptionUserRoute() {
           api,
           userId: user_id,
           window,
-          onWindowChange: (value) => navigate({ search: { window: value } }),
+          onWindowChange: (value) => navigate({ search: (prev) => ({ ...prev, window: value }) }),
           skillTerm,
           setSkillTerm,
           toolTerm,
@@ -76,7 +79,7 @@ function AdminAdoptionUserRoute() {
       }
       wide
       loading="Loading adoption…"
-      failed={<StateView state="failed" message="Failed to load adoption." />}
+      failed={<LoadFailed what="adoption data" query={query} />}
       notFound={<StateView state="not_found" message="User not found." />}
     />
   )

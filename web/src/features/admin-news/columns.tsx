@@ -14,7 +14,7 @@ export const VERSION_COLUMNS: Column<NewsVersionSummary>[] = [
     id: 'status',
     header: 'Status',
     cell: (v) => (
-      <StatusMark tone={v.published ? 'ready' : 'draft'} label={sentenceWord(v.status)} />
+      <StatusMark tone={v.published ? 'ready' : 'draft'} label={sentenceWord(v.status)} quiet />
     ),
   },
   { id: 'created', header: 'Created', cell: (v) => <Timestamp value={v.created_at} /> },

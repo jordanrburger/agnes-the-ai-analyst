@@ -38,7 +38,9 @@ work — that is worse than not having the flag.
 
 | command | why no `--scope` |
 |---|---|
+| `agnes auth token setup-bundle list` | The server tracks which Cowork setup bundles are still exchangeable. Text output ends with `source: server` and JSON labels `origin: server`. |
 | `agnes monitoring sets list\|show`, `selection`, `brief`, `evaluation` and `findings list` | indicator sets, personal selection and saved assessments are server app-state, never pulled locally; text output labels `source: server` and JSON labels `origin: server`. |
+| `agnes agent flag list\|show` | Agent flags (findings and actions agents raised for a person) are server app-state, never pulled locally; text output ends with `source: server` and JSON labels `origin: server`. |
 | `agnes memory waiting` | Review assignments (questions asked of you, proposals you may decide, decision requests for your domains) are server app-state, never pulled locally; text output ends with `source: server` and JSON labels `origin: server`. |
 | `agnes admin user daily-budget show` | One person's daily AI budget, today's extra budget and today's spend are server app-state and in-memory counters, never pulled locally; text output ends with `source: server` and JSON labels `origin: server`. |
 | `agnes admin jobs scheduled` | The scheduler's rows, their runs and failures are the server's own state, never pulled locally; text output ends with `source: server` and JSON labels `origin: server`. |
@@ -89,6 +91,7 @@ work — that is worse than not having the flag.
 | `agnes wallet discover` | the x402 discovery catalog is mirrored into server app-state on a schedule and searched there, never pulled locally; output names the server searched and the snapshot's refresh time, warns on stderr when the snapshot is stale, and ends with `source: server`. |
 | `agnes admin artifacts deactivated-owners` and `agnes admin artifacts owned-by` | who owns which artifacts, and which owners are deactivated, is server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes admin service-account show` | a service account, its groups, grants and tokens are server app-state, never pulled locally; text output ends with `source: server`. |
+| `agnes admin apps usage` | apps, their usage and the service accounts they run as are server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes admin issue connector list\|show` | Issue Connectors, their settings and health are server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes admin teams-secret status` | whether the Teams app password is stored and which Teams settings are filled are server state (the vault and `instance.yaml`), never pulled locally; text output ends with `source: server`. |
 | `agnes admin wallet catalog status\|refresh` | the catalog copy and its sync state are server app-state and the refresh is a server job; `status` ends with `source: server`. |
@@ -99,12 +102,10 @@ work — that is worse than not having the flag.
 | `agnes admin memory use-judge\|use-judge-result` | the judge is a server job over memory usage, session analysis facets and chat answers, and its result is that job's app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes app jobs list\|runs\|show` | an app's jobs and their runs are server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes app views list\|read` | an app's declared views are read from its deployed version and run on the server against governed data, never locally; text output ends with `source: server`. |
-| `agnes admin kai e2b-key status` | the key's presence lives in the server's secrets vault and the domain in its config overlay, never pulled locally; output ends with `source: server`. |
 | `agnes admin product-events status\|export` | the product-event outbox, its delivery state and the presence of the receiver's credentials are server app-state, never pulled locally; `status` output ends with `source: server`. |
 | `agnes agent approval-level show` | a person's approval levels are per-user server app-state, never pulled locally; text output ends with `source: server`, `--json` carries `"source": "server"`. |
 | `agnes agent settings-change list\|show` | settings changes made from chat are per-user server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes agent connection list` | connections and their state for the person are server app-state, never pulled locally; text output ends with `source: server`. |
-| `agnes agent handoff chains\|show` | chains of work handed between a person's agents are per-user server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes computer list\|show\|files\|services` | computers, their state, their files and their containers are server app-state and live on the server's runner, never pulled locally; text output ends with `source: server`. |
 | `agnes agent computer [show] <agent>` | the computer an agent works on, its state and its source are server app-state on the server's runner, never pulled locally; text output ends with `source: server`. |
 | `agnes agent revisions list\|show` | an agent's Instruction Revisions are server app-state, written in the same transaction as the agent's instructions and never pulled locally; `list` text output ends with `source: server`. |
@@ -214,6 +215,8 @@ next correct step, not just echo the server error:
   `agnes search`.
 - MCP tools mirror the same hints with tool-appropriate wording
   (`surface="mcp"` points at the auto-routing `query` tool).
+- Before a destructive call the CLI resolves a name to a live object only and
+  refuses an ambiguous match, listing the candidates.
 
 ## MCP tool parity (one definition, every transport)
 
@@ -232,6 +235,16 @@ next correct step, not just echo the server error:
   and the read and preview tools point the admin to them.
 - Tool docstrings are the agent-facing UX: state the default scope, the
   routing behavior, and the sibling tool to use when scope is wrong.
+- A tool that reads a document or other growing text returns, while a positive
+  output budget is set, bounded parts with
+  an explicit continuation while another part can be read (and says the result
+  is incomplete when the source is cut beyond its read window), each within the
+  tool-output cap after serialization
+  (a typed error when the cap cannot hold one part);
+  its description says how to continue and how the end is marked. Verify by
+  reading a multi-part document inside the read window to its end, and, where
+  a source can exceed the window, that its last part says it is incomplete and
+  offers no continuation.
 
 ## Web search surfaces
 

@@ -159,12 +159,6 @@ def _gate_agent_chat_setup() -> bool:
     return enabled() and _gate_agent_profiles() and _gate_agent_conversations()
 
 
-def _gate_plain_approval_cards() -> bool:
-    from app.chat.approval_plain import enabled
-
-    return enabled()
-
-
 def _gate_quick_choices() -> bool:
     from app.switches import switch_value
 
@@ -211,6 +205,12 @@ def _gate_autonomous_agent() -> bool:
     from app.agent_autonomy import autonomous_agent_enabled
 
     return autonomous_agent_enabled() and _gate_agent_profiles()
+
+
+def _gate_agent_flags() -> bool:
+    from src.agent_flags import enabled
+
+    return enabled() and _gate_agent_profiles()
 
 
 def _gate_chat_channels() -> bool:
@@ -389,18 +389,6 @@ def _gate_home_dashboard() -> bool:
     return get_home_dashboard_enabled()
 
 
-def _gate_agent_exchanges() -> bool:
-    from src.agent_exchanges.settings import enabled
-
-    return enabled()
-
-
-def _gate_agent_handoffs() -> bool:
-    from src.agent_handoffs.settings import enabled
-
-    return enabled()
-
-
 def _gate_company_decisions() -> bool:
     from app.web.nav_availability import company_decisions_available
 
@@ -526,6 +514,7 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "agent_topics": _gate_agent_topics,
     "chat_clear_command": _gate_chat_clear_command,
     "autonomous_agent": _gate_autonomous_agent,
+    "agent_flags": _gate_agent_flags,
     "chat_channels": _gate_chat_channels,
     "agent_panel": _gate_agent_panel,
     "computers": _gate_computers,
@@ -537,7 +526,6 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "agent_chat_setup": _gate_agent_chat_setup,
     "approval_levels": _gate_approval_levels,
     "chat_artifact_sharing": _gate_chat_artifact_sharing,
-    "plain_approval_cards": _gate_plain_approval_cards,
     "quick_choices": _gate_quick_choices,
     "push_notifications": _gate_push_notifications,
     "semantic_annotations": _gate_semantic_annotations,
@@ -552,8 +540,6 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "knowledge_repository_sharing": _gate_knowledge_repository_sharing,
     "scout_runtime": _gate_scout_runtime,
     "home_dashboard": _gate_home_dashboard,
-    "agent_exchanges": _gate_agent_exchanges,
-    "agent_handoffs": _gate_agent_handoffs,
     "grok_bot_skills": _gate_grok_bot_skills,
     "mcp_edge_identity": _gate_mcp_edge_identity,
     "service_accounts_v2": _gate_service_accounts_v2,

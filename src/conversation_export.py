@@ -586,6 +586,7 @@ def build_conversation_record(
                 "created_at": created_at_iso,
                 "parts": transformed_parts,
                 "by_other_person": _by_other_person(m.get("sender_email"), owner_email),
+                "by_agent": bool(m.get("sender_agent_id")),
                 "author_user_id": _author_user_id(m.get("sender_email"), owner_email, author_id_of),
             }
         )

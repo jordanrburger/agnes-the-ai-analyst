@@ -3,7 +3,7 @@ from __future__ import annotations
 from src.corporate_memory.scope import MemoryReader
 
 import logging
-from collections.abc import Iterator, Sequence
+from collections.abc import Collection, Iterator, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -15,6 +15,7 @@ from src.corporate_memory.check_adoption import adopt_checks
 from src.anonymization import redact_contact_details
 from src.corporate_memory.check_actor import CHECK_RUNNER_ACTOR
 from src.corporate_memory.check_budget import CheckBudget, budget_usd
+from src.corporate_memory.check_recovery import unrevised_recheck
 from src.corporate_memory.check_summary import stopped_early
 from src.corporate_memory.checks import request_item_rechecks, request_memory_checks
 from src.corporate_memory.conflict_owner import decision_owner, is_conflict
@@ -265,14 +266,17 @@ def _withdrawn_long_enough(conn: Connection, proposal_id: str) -> bool:
     return withdrawn is not None and withdrawn <= datetime.now(UTC) - EVIDENCE_WITHDRAWN_GRACE
 
 
-def _autopilot_allows(conn: Connection, proposal: dict[str, Any]) -> bool:
-    from src.corporate_memory.autopilot import autopilot_on, held_for_people
+def _autopilot_allows(conn: Connection, proposal: dict[str, Any], decision: str) -> bool:
+    from src.corporate_memory.autopilot import HELD_CONFLICT, autopilot_on, held_for_people
+    from src.corporate_memory.conflict_reports import SCREENED_KEY
 
     if not autopilot_on() or _withdrawn_at(conn, proposal["id"]) is not None:
         return False
     held = held_for_people(
         proposal, target_scope=_target_scope(proposal, conn), manifest_unknown=manifest_blocks_auto(proposal)
     )
+    if held == HELD_CONFLICT and decision == "reject":
+        return not (proposal.get("payload") or {}).get(SCREENED_KEY)
     return held is None
 
 
@@ -280,7 +284,7 @@ def _policy_allows(conn: Connection, proposal: dict[str, Any], actor_id: str | N
     from src.corporate_memory.autopilot import AUTOPILOT_ACTOR
 
     if actor_id == AUTOPILOT_ACTOR:
-        return _autopilot_allows(conn, proposal)
+        return _autopilot_allows(conn, proposal, decision)
     if decision == "reject":
         latest = memory_checks_repo().latest_evaluation(proposal["id"], reader=MemoryReader.organisation())
         return actor_id is None and (
@@ -1025,18 +1029,36 @@ def retire_item(
     return retired
 
 
+def _curator_may_close(proposal: dict[str, Any], curated: Collection[str] | None) -> bool:
+    if curated is None:
+        return True
+    payload = proposal.get("payload") or {}
+    domains = set(payload.get("domain_ids") or [])
+    return payload.get("admin_only") is not True and bool(domains) and domains <= set(curated)
+
+
+def settled_by_retiring(proposal: dict[str, Any], item_id: str, curated: Collection[str] | None = None) -> str | None:
+    if proposal.get("target_id") != item_id or not _curator_may_close(proposal, curated):
+        return None
+    if proposal["action"] == "retire":
+        return "approve"
+    if unrevised_recheck(proposal):
+        return "reject"
+    return None
+
+
 def close_retire_proposals(item_id: str, *, actor_id: str | None, curated: set[str] | None = None) -> list[str]:
-    open_retires = [
-        proposal["id"]
+    settled = [
+        (proposal["id"], decision)
         for proposal in improvement_proposals_repo().open_for_item(item_id, reader=MemoryReader.organisation())
-        if proposal["action"] == "retire" and proposal.get("target_id") == item_id
+        if (decision := settled_by_retiring(proposal, item_id, curated)) is not None
     ]
     closed: list[str] = []
-    for proposal_id in open_retires:
+    for proposal_id, decision in settled:
         try:
-            decide(proposal_id, decision="approve", actor_id=actor_id, note=RETIRED_DIRECTLY_NOTE, curated=curated)
+            decide(proposal_id, decision=decision, actor_id=actor_id, note=RETIRED_DIRECTLY_NOTE, curated=curated)
         except ReviewError as exc:
-            logger.info("retire proposal %s left open after retiring %s: %s", proposal_id, item_id, exc.code)
+            logger.info("proposal %s left open after retiring %s: %s", proposal_id, item_id, exc.code)
             continue
         closed.append(proposal_id)
     return closed

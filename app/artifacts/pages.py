@@ -1378,7 +1378,7 @@ def status_bar_script_tag(
     if markdown_url:
         attrs.append(("data-markdown-url", markdown_url))
     rendered = "".join(_html_attr(name, str(value)) for name, value in attrs)
-    return f'<script src="/_static/status-bar.js"{rendered}></script>'
+    return f'<script src="/_static/when.js" data-hydrate="off"></script><script src="/_static/status-bar.js"{rendered}></script>'
 
 
 def present_script_tag(share_id: str, *, presentation: str = "available", entry: str | None = None) -> str:
@@ -1520,6 +1520,10 @@ def read_notice_script_tag(*, named: bool = False) -> str:
 
 def passage_script_tag() -> str:
     return '<script src="/_static/passage.js"></script>'
+
+
+def scroll_wake_script_tag() -> str:
+    return '<script src="/_static/scroll-wake.js"></script>'
 
 
 def engagement_script_tag(
@@ -2037,6 +2041,11 @@ _NUMBERS_CAUSES: dict[str, tuple[str, bool]] = {
     "certification_superseded": (
         "The query was certified again and its new version has not been computed yet. Refresh the numbers in the"
         " document, then check again.",
+        False,
+    ),
+    "dates_moved": (
+        "The dates of this number moved to a new day and its numbers for today are not computed yet. Refresh the"
+        " numbers in the document, then check again.",
         False,
     ),
     "locked_to_earlier_definition": (

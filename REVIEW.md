@@ -6,7 +6,7 @@ every pull request) and for humans. The project conventions live in
 [`CONTRIBUTING.md`](CONTRIBUTING.md); this file names the rules a review must
 check on every diff and what counts as a violation.
 
-Report every violation in sections 1-6 and 8-10 below as a **bug**, with the `file:line`
+Report every violation in sections 1-6 and 8-11 below as a **bug**, with the `file:line`
 of the added line (for missing scenario evidence in section 6, cite the PR's validation section, and for section 9 its ticket section).
 Each one blocks the merge. Section 7 is advice: post it as a
 suggestion, never as a bug. For code findings, judge only lines the pull
@@ -176,6 +176,7 @@ code is not precedent
 | New app-state table or repository | `src/repositories/<name>_pg.py` registered `PG`-only + an Alembic revision + `src/db_pg.py` model | a DuckDB repository module, a `src/db.py` `_vN_to_v(N+1)` step |
 | A Postgres-only feature on the DuckDB backend | raise `RequiresPostgresBackend` (a typed `501`) | an unhandled `500` |
 | Gate an endpoint | a gate dependency from `app/auth/access.py` — `require_admin`, `require_admin_all_surface`, `require_resource_access(...)`, `require_collection_access(...)` — or an existing entity-authorizing dependency such as `require_session_principal` (`app/api/agent_sessions.py`) | a hand-written role or group check |
+| Apply an account, credential or access policy (password rules, account state at sign-in, credential surface, admin reach, owner-only operations, name validators) | the one shared policy function, called from every entry point (REST, web form, CLI, MCP, bulk and single route); `is_unrestricted_admin` / `admin_reach` with the user dict (`app/auth/access.py`, `app/auth/elevation.py`) for an admin bypass on a read path whose contract depends on the credential surface (`docs/RBAC.md` names the identity-only paths), and the resource's owner-aware helper for another person's private item | an inline `len(password) < N`, a hand-copied account-state check, `is_user_admin` as an admin bypass on a read path, a bulk route without the single route's validator |
 | Audit a surface | declare its posture in `src/audit_posture.py`; extra rows through `log_safe` (`src/audit_helpers.py`) with an action in `src/audit_events.py` `CATALOG` | `audit_repo().log()` outside the repository layer, an uncataloged action string |
 | Put an identifier into SQL | `quote_ident` (`src/sql_ident.py`) | an f-string `f'"{name}"'` |
 | Render markdown to HTML in the browser | `window.AgnesMarkdown.render` (`app/web/static/js/components/markdown_safe.js`) | `marked.parse` into `innerHTML`, a second sanitizer |
@@ -194,6 +195,8 @@ code is not precedent
 | A card's corner, or a hover, selected, focus or disabled state (decision D21) | `--ds-radius-card` on every card (`--ds-radius-2xl` on a modal card); `--ds-state-hover` / `--ds-state-pressed`; `--ds-state-selected-*`; `--ds-focus-outline`; `--ds-disabled-opacity` | a literal or other radius step on a card; a hover painted with a fixed grey (`--ds-surface-dim`, `--ds-surface-sunken`, `--border-light`) or a hand-mixed wash; a neutral control that turns blue (`--ds-primary-light`, a `--ds-primary` mix) on hover |
 | A button's style (decision D23) | `primary` for the one main action, `secondary` for every other visible action, `invisible` for quiet controls and for Cancel in a dialog or panel, `danger` for a button that deletes or revokes; on Jinja the same through `ds.button`, with `ghost` for Cancel | `variant="outline"`; a Cancel styled as `secondary` or `primary`; a second `primary` beside the main action; page CSS restyling `.btn-*` or a `Button` |
 | A list, picker or other web UI surface a UX principle covers | the shared pattern, honouring every accepted principle in `.claude/rules/ux-principles.md` (entries in `docs/ux-principles/`) | an added list or picker that violates an accepted principle: a bug when its entry enforces it on that surface, advisory when the entry says `review only`. A diff that fixes a UX problem on one page that would plausibly recur elsewhere gets an advisory suggestion to register a principle, never a requirement |
+| The product name in copy a user, admin or agent reads | `brandNames(bootstrap.instance)` on the web, `get_instance_brand()` / `get_instance_brand_short()` on the server, neutral wording ("the server", "this instance") in CLI help and MCP tool descriptions; Agnes CLI, Agnes Cowork, Agnes Desktop and Agnes.app stay | a literal "Agnes" as the product name; a local `|| 'Agnes'` fallback (`tests/test_brand_prose_sweep.py` ratchets the count) |
+| A change on the Agents page, in the agent conversation or the chat feature (the `paths` of `.claude/rules/agents-ui.md`) | the rules in `.claude/rules/agents-ui.md`: one skeleton in the final layout, a region revealed once when complete, shared lines and edges, each fact said once, wrapping text, 44px hit areas that add no layout, open at the latest message, a keyboard-only focus ring | a change that breaks one of those rules, citing its number |
 | A CHANGELOG entry | a `changelog.d/<slug>.md` fragment | editing `CHANGELOG.md` |
 
 ## 5. The C4 model names every process, datastore and outside system
@@ -235,8 +238,9 @@ second PR needs the first one deployed and verified. Full text:
 **Flag:**
 
 - a behavior change whose validation section does not show the requested
-  scenario run on this candidate: name the unverified behavior and cite the
-  validation section. A faithful local run is enough; ask for a test
+  scenario run on this candidate on every surface its changelog fragment or user
+  docs name and against each existing reader of a state it adds: name the
+  unverified surface or reader and cite the validation section. A faithful local run is enough; ask for a test
   deployment only for behavior that depends on the deployment environment;
 - a change that sends instance data to a new outbound destination, exports
   data, adds a paid external call or opens a surface reachable without sign-in,
@@ -410,3 +414,36 @@ uvicorn server loop (CLI, scheduler, a job body the worker runs in a
 subprocess, scripts, and connector code reached only that way; a connector
 helper a route awaits does run on the loop); a synchronous wait in a job body
 the worker runs in a thread (the GIL check above still applies to it); a line the diff does not add or change.
+
+## 11. Credentials, error bodies and untrusted sinks
+
+**Rule.** A derived credential records its parent and stops working when the
+parent is revoked, on every transport; a response carries no exception text;
+untrusted text reaches each sink only as the security playbook's section for
+that sink allows; a browser request that creates a session checks CSRF even
+when the visitor is signed out. Full text:
+[`security.md`](.claude/skills/agnes-conventions/references/security.md)
+sections 10 and 14-16. An existing documented contract that the security
+playbook keeps (an upstream MCP error passed through with caller-specific
+redaction, a raw export, the artifact reader's own forms) is not a violation.
+
+**Flag:**
+
+- a derived-credential mint with no stored parent, a parent-revocation check
+  in one transport instead of the one shared decision for that credential kind,
+  or a consumer that drops a check its kind needs (audience, resource binding,
+  expiry, one-time consumption; security.md section 14);
+- `detail=str(exc)` or a provider or database error returned to a caller;
+- untrusted text into a sink in a way its security.md section forbids (for
+  example a regex Markdown strip, a raw CLI cell, a new cookie scope shared with
+  a user-code host, a tool-output fence dropped before an agent reads it or
+  left in a field shown only to a person);
+- a main-origin browser request (form or JSON) that signs in, resets a
+  password, sets up or confirms an email link without `web_csrf_ok`, or an
+  email-link GET that signs in (OAuth and SSO callbacks are protected by their
+  `state` check; the artifact reader host keeps its own form checks);
+- an admin bypass on a read path through `is_user_admin` instead of
+  `is_unrestricted_admin` / `admin_reach` with the user dict (and the
+  owner-aware helper for another person's private item), or `admin_reach`
+  called with the user id where the read's contract depends on the credential
+  surface (`docs/RBAC.md` names the identity-only paths).

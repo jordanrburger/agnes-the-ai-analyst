@@ -399,38 +399,6 @@ class TestSupportMirrorSection:
         assert "crashed" not in text
 
 
-class TestLocalChatSandboxesSection:
-    def _render(self, tmp_path, section):
-        payload = {**SUPPORT_PAYLOAD, "kai_sandboxes": section}
-        with patch("cli.commands.doctor.api_get", side_effect=_route_with(payload)):
-            result = runner.invoke(app, ["doctor"])
-        assert result.exit_code == 0, result.output
-        return _bundle_file(tmp_path).read_text()
-
-    def test_counts_and_limit_are_listed_with_the_server_verdict(self, tmp_env):
-        text = self._render(tmp_env, {"status": "warning", "running": 3, "paused": 17, "max_total": 20})
-        assert "### Local chat sandboxes" in text
-        assert "[WARN] 3 running, 17 paused, 0 stopped (limit 20)" in text
-
-    def test_a_disabled_limit_is_named(self, tmp_env):
-        text = self._render(tmp_env, {"status": "ok", "running": 1, "paused": 2, "max_total": 0})
-        assert "[OK] 1 running, 2 paused, 0 stopped (limit none)" in text
-
-    def test_stopped_sandboxes_are_listed(self, tmp_env):
-        text = self._render(tmp_env, {"status": "ok", "running": 1, "paused": 2, "stopped": 9, "max_total": 20})
-        assert "[OK] 1 running, 2 paused, 9 stopped (limit 20)" in text
-
-    def test_a_gateway_that_is_not_there_says_why(self, tmp_env):
-        text = self._render(tmp_env, {"status": "info", "detail": "the local sandbox gateway is not configured"})
-        assert "the local sandbox gateway is not configured" in text
-
-    def test_a_server_without_the_section_prints_no_heading(self, tmp_env):
-        with patch("cli.commands.doctor.api_get", side_effect=_route_with(SUPPORT_PAYLOAD)):
-            result = runner.invoke(app, ["doctor"])
-        assert result.exit_code == 0, result.output
-        assert "Local chat sandboxes" not in _bundle_file(tmp_env).read_text()
-
-
 class TestTelemetrySection:
     def test_section_shows_state_endpoint_and_token_presence_without_token(self, tmp_env, monkeypatch):
         config_dir = tmp_env / "config"

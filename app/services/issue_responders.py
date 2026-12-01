@@ -21,6 +21,9 @@ from src.issue_triage import (
     REFUSED_TRACKER_UNAVAILABLE,
     REFUSED_WITHDRAW,
     REFUSED_WITHDRAW_PENDING,
+    REASON_REPORTER_ALONE,
+    REASON_RESPONDER_GONE,
+    REASON_TRACKER_REFUSED,
     SUPPORT_MOVES,
     Responder,
     Rubric,
@@ -59,9 +62,9 @@ def responder_ref(responder: Responder) -> dict[str, str]:
 
 def tracker_refusal(row: Mapping[str, Any]) -> str | None:
     from app import support_config
-    from src.issue_privacy import withheld_from_sinks
+    from src.issue_privacy import withheld_from_tracker
 
-    if withheld_from_sinks(row):
+    if withheld_from_tracker(row):
         return REFUSED_RESTRICTED
     from src.repositories import issue_triage_repo
 
@@ -138,6 +141,20 @@ def past_reporter(rubric: Rubric, responder: Responder, row: Mapping[str, Any]) 
         return None
     alone = list(islice(_holders(responder.group_id, row), 2)) == [reporter]
     return default_responder(rubric) if alone else None
+
+
+def answer_redirect(
+    rubric: Rubric, responder_id: str, responder_kind: str, row: Mapping[str, Any]
+) -> tuple[Responder, str] | None:
+    if responder_kind == "group" and responder_id == DEFAULT_RESPONDER_ID:
+        return None
+    responder = resolve_responder(rubric, responder_id)
+    if "support_tracker" in (responder_kind, responder.kind):
+        return (default_responder(rubric), REASON_TRACKER_REFUSED) if tracker_refusal(row) is not None else None
+    if responder.id != responder_id:
+        return responder, REASON_RESPONDER_GONE
+    alone = past_reporter(rubric, responder, row)
+    return None if alone is None else (alone, REASON_REPORTER_ALONE)
 
 
 def reassign_choices(

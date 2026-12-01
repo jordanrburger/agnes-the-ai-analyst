@@ -76,13 +76,17 @@ DB fetch order, not relevance. Fixed by:
 
 from __future__ import annotations
 
+import logging
 import math
+import re
+import time
 from collections import Counter
 from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any
 
 import sqlalchemy as sa
 
+from src.artifacts.search_models import RerankerConfig, SearchModelError, rerank, reranker_config
 from src.db_pg import exceeded_statement_bound
 from src.ingest.embeddings import (
     builtin_capability,
@@ -93,7 +97,9 @@ from src.ingest.embeddings import (
 )
 from src.repositories import corpus_chunks_repo, corpus_files_repo
 from src.search.words import words as _tokenize
-from src.source_links import source_urls_for_files
+from src.source_links import source_details_for_files
+
+log = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     from src.search.scope import RetrievalScope
@@ -172,6 +178,7 @@ class SearchResults(list):
 # with the query can ever lose a genuinely vector-best candidate this way —
 # see search_with_meta's docstring for the accepted, documented trade-off.
 _VECTOR_SHORTLIST_SIZE = 500
+_RERANK_SCORE_STEP = 0.0001
 
 # Sentinel distinguishing "no q_vec argument given" (compute it via
 # embed_query, the original contract) from "q_vec=None" meaning "no vector is
@@ -484,10 +491,12 @@ def rank_chunks(
         lex_content = _lexical_scores(content_terms, texts)
         min_lexical = _float_setting("min_lexical", _DEFAULT_MIN_LEXICAL)
         min_cosine = _float_setting("min_cosine", builtin_min_cosine() if builtin_vectors else default_min_cosine())
-        if q_vec is None:
-            relevant = [lex_content[i] > 0 for i in range(len(chunks))]
-        else:
-            relevant = [lex_content[i] >= min_lexical or vec_raw[i] >= min_cosine for i in range(len(chunks))]
+        relevant = [
+            lex_content[i] >= min_lexical or vec_raw[i] >= min_cosine
+            if q_vec is not None and ch.get("embedding")
+            else lex_content[i] > 0
+            for i, ch in enumerate(chunks)
+        ]
     else:
         relevant = [lex_raw[i] > 0 or vec_raw[i] > 0 for i in range(len(chunks))]
     scored = [(fused[i], ch) for i, ch in enumerate(chunks) if relevant[i] and (lex_raw[i] > 0 or vec_raw[i] > 0)]
@@ -797,12 +806,46 @@ def reaches_collections(scope: RetrievalScope) -> bool:
     return readable is None or bool(readable)
 
 
+_LOOKUP_MIN_WORDS = 5
+_LOOKUP_NAME_SHARE = 0.34
+
+
+def _is_lookup_query(query: str) -> bool:
+    if any(ch.isdigit() for ch in query):
+        return True
+    words = re.findall(r"\w[\w'\u2019-]*", query)
+    if len(words) < _LOOKUP_MIN_WORDS:
+        return True
+    return sum(w[0].isupper() for w in words[1:]) / (len(words) - 1) >= _LOOKUP_NAME_SHARE
+
+
+def _rerank_top(
+    top: list[tuple[float, dict[str, Any]]], query: str, reranker: RerankerConfig
+) -> list[tuple[float, dict[str, Any]]]:
+    head, tail = top[: reranker.top_n], top[reranker.top_n :]
+    if len(head) < 2:
+        return top
+    passages = [(chunk.get("text") or "")[: reranker.passage_chars] for _score, chunk in head]
+    try:
+        relevance = rerank(reranker, query, passages, time.monotonic() + reranker.timeout_ms / 1000)
+    except SearchModelError as exc:
+        log.info("collections: re-ranking skipped: %s", exc)
+        return top
+    order = sorted(range(len(head)), key=lambda i: (-relevance[i], i))
+    chunks = [head[i][1] for i in order] + [chunk for _score, chunk in tail]
+    ranked: list[tuple[float, dict[str, Any]]] = []
+    for (score, _chunk), chunk in zip(top, chunks, strict=True):
+        ranked.append((max(0.0, min(score, ranked[-1][0] - _RERANK_SCORE_STEP)) if ranked else score, chunk))
+    return ranked
+
+
 def _search_with_meta(
     scope: RetrievalScope,
     query: str,
     *,
     k: int = 10,
     path_prefix: str | None = None,
+    formats: list[str] | None = None,
     body_only: bool = False,
 ) -> dict[str, Any]:
     """``search()``'s full contract, including the candidate-set metadata
@@ -882,7 +925,7 @@ def _search_with_meta(
     # smaller of the two. With the defaults the second never binds.
     cap = min(_max_candidate_chunks(), _search_max_chunks())
     try:
-        body_chunks = chunks_repo.search_candidates(scope, query, limit=cap, path_prefix=path_prefix)
+        body_chunks = chunks_repo.search_candidates(scope, query, limit=cap, path_prefix=path_prefix, formats=formats)
     except sa.exc.OperationalError as exc:
         if not exceeded_statement_bound(exc):
             raise
@@ -900,7 +943,7 @@ def _search_with_meta(
     # doesn't pay for the extra bounded query.
     terms = list(_content_terms(query))[:_MAX_FILENAME_TERMS]
     name_chunks = (
-        chunks_repo.search_by_filename(scope, terms, limit=cap, path_prefix=path_prefix)
+        chunks_repo.search_by_filename(scope, terms, limit=cap, path_prefix=path_prefix, formats=formats)
         if terms and not body_only
         else []
     )
@@ -956,7 +999,13 @@ def _search_with_meta(
             dict(ch, embedding=embeddings.get(ch.get("id"))) for ch in body_chunks if ch.get("id") in shortlist_ids
         ]
 
-    top, confidence = rank_chunks(body_chunks, query, k=k, q_vec=q_vec)
+    from app.switches import switch_value
+
+    reranker = reranker_config() if switch_value("collections_rerank") and not _is_lookup_query(query) else None
+    top, confidence = rank_chunks(body_chunks, query, k=max(k, reranker.top_n) if reranker else k, q_vec=q_vec)
+    if reranker is not None and not body_timed_out:
+        top = _rerank_top(top, query, reranker)
+    top = top[:k]
 
     # The pool the name pass judges "does any passage explain the whole
     # question" over: the (shortlisted) body candidates plus the filename
@@ -1015,17 +1064,21 @@ def _search_with_meta(
             body_unavailable=body_timed_out and not body_chunks,
         )
 
-    source_urls = source_urls_for_files(scope, (ch.get("file_id") for _score, ch in top))
+    sources = source_details_for_files(scope, (ch.get("file_id") for _score, ch in top))
     results: list[dict[str, Any]] = []
     for score, ch in top:
+        source = sources.get(ch.get("file_id") or "") or {}
         results.append(
             {
                 "chunk_id": ch.get("id"),
                 "corpus_id": ch.get("corpus_id"),
                 "file_id": ch.get("file_id"),
                 "filename": _filename(ch.get("file_id")),
-                "source_url": source_urls.get(ch.get("file_id") or ""),
+                "source_url": source.get("url"),
+                "modified_at": source.get("modified_at"),
+                "modified_by": source.get("modified_by"),
                 "ordinal": ch.get("ordinal"),
+                "page": _page_of(ch.get("page")),
                 "section_path": ch.get("section_path"),
                 "text": ch.get("text"),
                 "score": round(float(score), 4),
@@ -1056,17 +1109,24 @@ def _search_with_meta(
     }
 
 
+def _page_of(value: Any) -> int | None:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        return None
+    return value
+
+
 def search_with_meta(
     scope: RetrievalScope,
     query: str,
     *,
     k: int = 10,
     path_prefix: str | None = None,
+    formats: list[str] | None = None,
     body_only: bool = False,
 ) -> dict[str, Any]:
     reset = _TOKEN_MEMO.set({})
     try:
-        return _search_with_meta(scope, query, k=k, path_prefix=path_prefix, body_only=body_only)
+        return _search_with_meta(scope, query, k=k, path_prefix=path_prefix, formats=formats, body_only=body_only)
     finally:
         _TOKEN_MEMO.reset(reset)
 
@@ -1077,6 +1137,7 @@ def search(
     *,
     k: int = 10,
     path_prefix: str | None = None,
+    formats: list[str] | None = None,
 ) -> SearchResults:
     """Return up to ``k`` ranked chunks the scope can read, with citations.
 
@@ -1092,5 +1153,5 @@ def search(
     calls :func:`search_with_meta` directly. Propagates
     :class:`SearchQueryTooBroad` exactly like ``search_with_meta``.
     """
-    meta = search_with_meta(scope, query, k=k, path_prefix=path_prefix)
+    meta = search_with_meta(scope, query, k=k, path_prefix=path_prefix, formats=formats)
     return SearchResults(meta["results"], capped=bool(meta["truncated"]))

@@ -284,7 +284,7 @@ def graph_merge(
         entries = _flatten_plan(json_lib.loads(plan.read_text(encoding="utf-8")))
     except (ValueError, KeyError, TypeError, AttributeError) as exc:
         typer.echo(f"Could not read the plan {plan}: {exc}", err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from exc
 
     results: List[dict] = []
     totals = {"merged": 0, "skipped": 0, "refused": 0}

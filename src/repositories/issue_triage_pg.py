@@ -30,7 +30,6 @@ from src.issue_triage import (
     MOVE_TRIAGE,
     MOVE_UNSURE,
     MOVE_WITHDRAW,
-    REASON_REPORTER_ALONE,
     REASON_RESTRICTED,
     REASON_WITHHELD,
     REFUSED_CHANGED,
@@ -50,7 +49,7 @@ from src.issue_triage import (
     ReassignRefused,
     Responder,
 )
-from src.models.issue_triage import DEFAULT_RESPONDER_ID, RUBRIC_ROW_ID, TRIAGE_JOB_KIND
+from src.models.issue_triage import RUBRIC_ROW_ID, TRIAGE_JOB_KIND
 from src.repositories.jobs_pg import insert_job_row, notify_job_waiters
 
 logger = logging.getLogger(__name__)
@@ -305,16 +304,17 @@ def end_hold(
     if current is None or current["responder_id"] is None:
         return True
     reason = OUTCOME_REASONS[outcome]
-    redirect = _past_reporter(conn, issue_id, current) if route else None
+    redirect = _redirect(conn, issue_id, current) if route else None
     if redirect is not None:
+        to, why = redirect
         set_responder(
             conn,
             issue_id,
             current,
             state=current["state"],
-            responder=redirect,
+            responder=to,
             confidence=None,
-            reason=f"{reason}; {REASON_REPORTER_ALONE}",
+            reason=f"{reason}; {why}",
             actor_id=None,
             move=MOVE_ANSWER_ROUTED,
             actor_name=actor_name,
@@ -353,12 +353,13 @@ def end_hold(
     return True
 
 
-def _past_reporter(conn: Connection, issue_id: str, current: Mapping[str, Any]) -> Responder | None:
-    if current["responder_kind"] != "group" or current["responder_id"] == DEFAULT_RESPONDER_ID:
-        return None
+def _redirect(conn: Connection, issue_id: str, current: Mapping[str, Any]) -> tuple[Responder, str] | None:
     report = (
         conn.execute(
-            sa.text("SELECT created_by, created_by_email, source_surface, page_url FROM issue_reports WHERE id = :id"),
+            sa.text(
+                "SELECT id, created_at, created_by, created_by_email, source_surface, page_url "
+                "FROM issue_reports WHERE id = :id"
+            ),
             {"id": issue_id},
         )
         .mappings()
@@ -366,16 +367,13 @@ def _past_reporter(conn: Connection, issue_id: str, current: Mapping[str, Any]) 
     )
     if report is None:
         return None
-    from app.services.issue_responders import past_reporter
-    from src.issue_triage import load_rubric, resolve_responder
+    from app.services.issue_responders import answer_redirect
+    from src.issue_triage import load_rubric
 
     try:
-        rubric = load_rubric()
-        return past_reporter(rubric, resolve_responder(rubric, current["responder_id"]), dict(report))
+        return answer_redirect(load_rubric(), current["responder_id"], current["responder_kind"], dict(report))
     except Exception:
-        logger.warning(
-            "issue %s: could not check its reporter against its group; it routes as triaged", issue_id, exc_info=True
-        )
+        logger.warning("issue %s: could not check where it routes; it routes as triaged", issue_id, exc_info=True)
         return None
 
 
@@ -678,6 +676,24 @@ class IssueTriagePgRepository:
             if started is not None:
                 _request_answer(conn, issue_id, started)
             return Assigned(version, held=started is not None)
+
+    def leave_tracker(self, issue_id: str, *, responder: Responder, reason: str) -> int | None:
+        with self._engine.begin() as conn:
+            current = lock_triage(conn, issue_id)
+            if current is None or current["responder_kind"] != "support_tracker":
+                return None
+            version, _ = set_responder(
+                conn,
+                issue_id,
+                current,
+                state=current["state"],
+                responder=responder,
+                confidence=None,
+                reason=reason,
+                actor_id=None,
+                move=MOVE_TRIAGE,
+            )
+            return version
 
     def answer_hold(self, issue_id: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:

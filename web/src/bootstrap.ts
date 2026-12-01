@@ -249,7 +249,6 @@ export const BootstrapSchema = z.object({
       decision_owner: z.boolean().optional(),
       topic_findings: z.boolean().optional(),
       curated_domain_ids: z.array(z.string()).optional(),
-      review_status: z.boolean().optional(),
       team_hint: z.boolean().optional(),
       data_requests: z.boolean().optional(),
       curator_routing: z.boolean().optional(),
@@ -285,16 +284,13 @@ export const BootstrapSchema = z.object({
       data_app_trash: z.boolean().optional(),
       named_browse_destinations: z.boolean().optional(),
       unsaved_changes_guard: z.boolean().optional(),
-      mutation_success_toast: z.boolean().optional(),
       copilot_conversation_prewarm: z.boolean().optional(),
       copilot_conversation_background_runs: z.boolean().optional(),
       admin_apps_status_marks: z.boolean().optional(),
       learned_check_results: z.boolean().optional(),
       watch_channel_edit: z.boolean().optional(),
-      inline_agent_output: z.boolean().optional(),
       agent_first_prompts: z.boolean().optional(),
       simple_agents_list: z.boolean().optional(),
-      compact_agent_panel: z.boolean().optional(),
       agent_chat_setup: z.boolean().optional(),
       agent_opens_ready: z.boolean().optional(),
       mcp_display_names: z.boolean().optional(),
@@ -388,4 +384,18 @@ export function readBootstrap(doc: Document = document): Bootstrap {
   const el = doc.getElementById('agnes-bootstrap')
   if (!el?.textContent) throw new BootstrapMissingError()
   return parseBootstrap(el.textContent)
+}
+
+let guardsRead: { text: string; guards: Record<string, boolean> } | null = null
+
+export function guardOn(name: string): boolean {
+  if (typeof document === 'undefined') return true
+  try {
+    const text = document.getElementById('agnes-bootstrap')?.textContent ?? ''
+    if (guardsRead?.text !== text)
+      guardsRead = { text, guards: parseBootstrap(text).flags?.guards ?? {} }
+    return guardsRead.guards[name] !== false
+  } catch {
+    return true
+  }
 }

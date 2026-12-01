@@ -324,11 +324,6 @@ def _admit(channel: dict, thread_id: str, actor_user_id: str, message: dict) -> 
     engine = str(getattr(manager.config, "provider", "") or "")
     if engine not in CHANNEL_ENGINE_PROVIDERS:
         return None, "channel_engine_unsupported"
-    if engine == "kai-agent":
-        from app.api.kai import _broker_mcp_enabled
-
-        if not _broker_mcp_enabled():
-            return None, "channel_tools_unavailable"
     actor = users_repo().get_by_id(actor_user_id)
     if actor is None or not actor.get("email"):
         return None, "channel_actor_mismatch"

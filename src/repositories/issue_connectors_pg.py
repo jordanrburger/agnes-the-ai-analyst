@@ -451,12 +451,14 @@ class IssueConnectorsPgRepository:
             rows = conn.execute(
                 sa.text(
                     "SELECT r.id, r.number, r.title, r.body, r.resolution_note, r.page_url, r.context_json, "
-                    "r.screenshot_path, r.source_surface, r.created_by, "
+                    "r.screenshot_path, r.source_surface, r.created_by, r.created_at, "
                     f"r.created_by_email, {_REPORTER_NAME} AS reporter_name, {_REPORTER_ACCOUNT}, t.responder_id, "
                     "t.responder_kind, h.state AS hold_state, h.answer_by, r.status, r.resolved_by, "
                     "r.external_resolved_by, r.external_key, "
                     "CASE WHEN r.status = 'resolved' THEN (SELECT NULLIF(x.name, '') FROM users x "
                     "WHERE x.id = r.resolved_by OR x.email = r.resolved_by LIMIT 1) END AS resolver_name, "
+                    "r.status = 'resolved' AND COALESCE(r.resolved_by = r.created_by OR lower(r.resolved_by) = lower(u.email), FALSE) "
+                    "AS resolver_is_reporter, "
                     "CASE WHEN h.state = 'resolved' AND r.resolved_at <= h.ended_at THEN h.outcome END "
                     "AS hold_resolved_outcome, rc.author_kind AS reply_kind, rc.name AS reply_name "
                     "FROM issue_reports r "
@@ -633,7 +635,8 @@ class IssueConnectorsPgRepository:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    "SELECT h.issue_id, h.answer_by, r.number, r.title, r.body, r.page_url, r.source_surface, r.created_by, "
+                    "SELECT h.issue_id, r.id, r.created_at, h.answer_by, r.number, r.title, r.body, r.page_url, "
+                    "r.source_surface, r.created_by, "
                     f"r.created_by_email, {_REPORTER_NAME} AS reporter_name, {_REPORTER_ACCOUNT}, "
                     "t.responder_id, "
                     "t.responder_kind, l.thread_ref FROM issue_answer_holds h "

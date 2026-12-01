@@ -1,7 +1,7 @@
 import type { ApiClient } from '../../api/client'
 import { unwrap } from '../../api/errors'
 import { libraryApi } from '../library/api'
-import { searchDocuments } from '../library/DocumentHits'
+import { searchDocuments, type SearchNarrowing } from '../library/DocumentHits'
 import type {
   CollectionFacts,
   CollectionFile,
@@ -75,9 +75,9 @@ export const collectionApi = (api: ApiClient) => ({
     )
   },
   upload: (id: string, files: File[], folder?: string) =>
-    libraryApi(api).uploadFiles(id, files, folder),
-  searchDocuments: (corpusId: string, q: string, signal?: AbortSignal) =>
-    searchDocuments(api, q, corpusId, signal),
+    libraryApi(api).uploadFiles(id, files, folder, folder !== undefined),
+  searchDocuments: (corpusId: string, q: string, signal?: AbortSignal, narrow?: SearchNarrowing) =>
+    searchDocuments(api, q, corpusId, signal, narrow),
   startReindex: (
     id: string,
     target: { link: string } | { path: string },

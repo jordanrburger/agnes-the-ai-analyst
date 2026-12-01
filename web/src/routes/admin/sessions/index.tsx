@@ -260,7 +260,7 @@ function SessionsRoute() {
         <SessionsIntro
           filters={filters}
           kpis={kpis.data}
-          kpisFailed={kpis.isError}
+          kpisFailed={kpis.isError ? kpis : undefined}
           search={found}
           onWindow={(window) => update({ window })}
         />

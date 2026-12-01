@@ -310,26 +310,15 @@ def _agent_chat_setup_enabled() -> bool:
 
 
 def _settings_card_rails() -> str:
-    from app.api.agent_settings_outcomes import enabled
     from app.chat.agent_profile import SETTINGS_CARD_RAILS
 
-    return SETTINGS_CARD_RAILS if enabled() else ""
+    return SETTINGS_CARD_RAILS
 
 
 def _chief_of_staff_enabled() -> bool:
     from src.chief_of_staff.provisioning import enabled
 
     return enabled()
-
-
-def _tool_search_enabled() -> bool:
-    try:
-        from app.chat.tool_search import tool_search_enabled
-
-        return tool_search_enabled()
-    except Exception:
-        logger.exception("CLAUDE.md render: chat tool search could not be resolved; leaving it out")
-        return False
 
 
 def _graph_enabled() -> bool:
@@ -586,7 +575,7 @@ def build_claude_md_context(
         "data_overview": {"shipped": bool(data_overview)},
         "user_memory": {"enabled": _user_memory_enabled()},
         "company_decisions": {"enabled": _company_decisions_enabled()},
-        "tool_search": {"enabled": is_sandbox and has_cli and _tool_search_enabled()},
+        "tool_search": {"enabled": is_sandbox and has_cli},
         # The inline icon vocabulary the chat UI renders (#1503) — the
         # template's "Icons — never emoji" rule lists exactly these names, so
         # the model is only ever told about icons that actually render.

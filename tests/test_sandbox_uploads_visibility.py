@@ -17,9 +17,6 @@ import pytest
 
 from app.chat.sandbox_uploads import (
     list_uploads,
-    pending_turn_uploads,
-    selected_archive_uploads,
-    visible_upload_names,
 )
 
 
@@ -46,32 +43,3 @@ class TestListUploadsScoping:
         the old wide-open directory scan."""
         assert list_uploads(uploads, visible_names=None) == []
 
-
-class TestArchiveAndTurnScoping:
-    def test_selected_archive_uploads_is_scoped(self, uploads):
-        entries = selected_archive_uploads(uploads, visible_names=frozenset({"chat_b_file.csv"}))
-        assert [e.name for e in entries] == ["chat_b_file.csv"]
-
-    def test_pending_turn_uploads_is_scoped(self, uploads):
-        ship, too_big = pending_turn_uploads(uploads, {}, visible_names=frozenset({"chat_a_file.csv"}))
-        assert [e.name for e in ship] == ["chat_a_file.csv"]
-        assert too_big == []
-
-
-class TestVisibleUploadNamesFailsClosed:
-    def test_missing_email_or_chat_id_is_empty(self):
-        assert visible_upload_names("", "chat-1") == frozenset()
-        assert visible_upload_names("a@x.com", "") == frozenset()
-
-    def test_a_repository_error_degrades_to_empty_not_a_crash(self, monkeypatch):
-        """RequiresPostgresBackend on a DuckDB-backed instance, or anything
-        else that can go wrong resolving the visibility table, must never
-        turn into a 500 — and must never fall back to "show everything",
-        which would silently resurrect the leak this function exists to
-        close."""
-
-        def _boom():
-            raise RuntimeError("backend unavailable")
-
-        monkeypatch.setattr("src.repositories.chat_uploads_repo", _boom)
-        assert visible_upload_names("a@x.com", "chat-1") == frozenset()

@@ -26,7 +26,7 @@ export const AnswerLink = ({
   return (
     <HoverCard openDelay={300} closeDelay={150}>
       <HoverCard.Trigger asChild>
-        <AppLink href={href} external externalMark={false} {...rest}>
+        <AppLink href={href} external {...rest}>
           {children}
         </AppLink>
       </HoverCard.Trigger>

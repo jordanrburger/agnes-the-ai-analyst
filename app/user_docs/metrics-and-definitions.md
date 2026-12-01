@@ -20,6 +20,9 @@ To go straight to a list, open [All metrics](/semantic-layer?tab=all_metrics) or
 
 ### Reading a metric
 
+The metric catalog and certified queries show **Deleted user** for a saved
+user reference whose account has been removed.
+
 Click a metric in the metric list to open it. Depending on how it was defined, you'll see:
 
 - a description of what it measures

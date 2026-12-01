@@ -72,6 +72,7 @@ from src.issue_duplicates import (
 )
 from src.issue_participants import MAX_PARTICIPANTS, may_see
 from src.issue_connectors import SCREENSHOT_WAIT_SECONDS
+from src.issue_connectors import SOURCE_SURFACE as ISSUE_CONNECTOR_SURFACE
 from src.issue_privacy import AUDIT_RIGHT, TRANSCRIPT_RIGHT, issue_right, restricted_page_sql, withheld_from_sinks
 from src.issue_responders import MAX_REASSIGN_REASON_CHARS, active_rubric, live_targets, responds_to, scope_for
 from src.issue_triage import (
@@ -462,6 +463,12 @@ class IssueQueueRow(BaseModel):
     comment_count: int
 
 
+class IssueSharedQueueRow(IssueQueueRow):
+    created_by_deleted: bool | None = Field(
+        default=None, description="The report points to a reporter account that no longer exists."
+    )
+
+
 class IssueCommentVia(BaseModel):
     name: str = Field(description="The Issue Connector the comment or report came through.")
 
@@ -475,7 +482,7 @@ class IssueExternalReporter(BaseModel):
     name: str = Field(description="The name the connector gave for a poster who matched no user of this instance.")
 
 
-class IssueStaffQueueRow(IssueQueueRow):
+class IssueStaffQueueRow(IssueSharedQueueRow):
     created_by_name: str | None = Field(
         default=None, description="The reporter's name on their account, when it has one; `created_by_email` otherwise."
     )
@@ -531,6 +538,9 @@ class IssueComment(BaseModel):
     author_id: str | None = None
     author_email: str | None = None
     author_display_name: str | None = None
+    author_deleted: bool | None = Field(
+        default=None, description="The comment points to an author account that no longer exists."
+    )
     author_kind: str
     author_team: str | None = Field(
         default=None,
@@ -695,6 +705,10 @@ class IssueQueueEnvelope(BaseModel):
     categorizes: bool | None = None
     mirror_gap: list[IssueMirrorGap] | None = None
     responder_queue: bool | None = None
+
+
+class IssueSharedQueueEnvelope(IssueQueueEnvelope):
+    data: list[IssueSharedQueueRow]
 
 
 class IssueStaffQueueEnvelope(IssueQueueEnvelope):
@@ -2138,16 +2152,21 @@ def view_linked_screenshot(issue_id: str, expires: str, signature: str) -> FileR
 async def list_my_issues(
     status: str | None = None,
     limit: int = 50,
+    q: str | None = Query(default=None, max_length=200),
     user: dict = Depends(get_current_user),
     repo: Any = Depends(_issues_repo),
 ):
-    """The caller's own reports, newest activity first."""
+    """The caller's own reports, newest activity first.
+
+    `q` keeps the reports whose title or message holds every word, ignoring case and accents; `#N` also matches
+    report N. It searches only the caller's own reports.
+    """
     st, lim = _status_or_400(status), _clamp(limit)
     reporter_id, _ = _reporter(user)
-    rows = repo.list_for_user(reporter_id, status=st, limit=lim)
+    rows = repo.list_for_user(reporter_id, status=st, limit=lim, q=q)
     from app.web.route_helpers import support_tracker_categorizes
 
-    envelope = _envelope(rows, repo.count_for_user(reporter_id, status=st), lim)
+    envelope = _envelope(rows, repo.count_for_user(reporter_id, status=st, q=q), lim)
     rubric = active_rubric()
     queue = rubric is not None and scope_for(user, rubric) is not None
     return {
@@ -2157,17 +2176,19 @@ async def list_my_issues(
     }
 
 
-@router.get("/api/issues/shared", response_model=IssueQueueEnvelope)
+@router.get("/api/issues/shared", response_model=IssueSharedQueueEnvelope)
 def list_shared_issues(
     status: str | None = None,
     limit: int = 50,
+    q: str | None = Query(default=None, max_length=200),
     user: dict = Depends(get_current_user),
     repo: Any = Depends(_issues_repo),
 ):
     """The reports the caller takes part in as a participant, newest activity first.
 
     Someone else filed them and added the caller, or a responder or an admin did. Restricted reports are
-    filtered by the caller's rights, as on the admin queue.
+    filtered by the caller's rights, as on the admin queue. `q` keeps the reports whose title, message or reporter
+    email holds every word, ignoring case and accents; `#N` also matches report N.
     """
     from app.web.route_helpers import support_tracker_categorizes
 
@@ -2175,10 +2196,11 @@ def list_shared_issues(
     reporter_id, _ = _reporter(user)
     withheld, pages = _withheld_surface(user), _withheld_pages(user)
     envelope = _envelope(
-        repo.list_shared_with(reporter_id, status=st, limit=lim, exclude_surface=withheld, exclude_pages=pages),
-        repo.count_shared_with(reporter_id, status=st, exclude_surface=withheld, exclude_pages=pages),
+        repo.list_shared_with(reporter_id, status=st, limit=lim, exclude_surface=withheld, exclude_pages=pages, q=q),
+        repo.count_shared_with(reporter_id, status=st, exclude_surface=withheld, exclude_pages=pages, q=q),
         lim,
     )
+    _with_reporter_names(envelope["data"], include_name=False)
     return {**envelope, "categorizes": support_tracker_categorizes()}
 
 
@@ -2186,6 +2208,7 @@ def list_shared_issues(
 async def list_assigned_issues(
     status: str | None = None,
     limit: int = 100,
+    q: str | None = Query(default=None, max_length=200),
     user: dict = Depends(get_current_user),
     repo: Any = Depends(_issues_repo),
 ):
@@ -2194,7 +2217,8 @@ async def list_assigned_issues(
     A group the rubric names as a responder, or the coordinators group behind the default responder (which also
     takes reports whose responder left the rubric). Needs issue triage and responder queues on and the rubric on
     (`404 not_found` otherwise); `403 not_a_responder` when the caller is in no responder group. Restricted reports
-    are filtered by the caller's rights, as on the admin queue.
+    are filtered by the caller's rights, as on the admin queue. `q` keeps the reports whose title, message or
+    reporter holds every word, ignoring case and accents; `#N` also matches report N.
     """
     rubric = active_rubric()
     if rubric is None:
@@ -2207,12 +2231,12 @@ async def list_assigned_issues(
     st, lim = _status_or_400(status), _clamp(limit)
     hidden = withheld_filters(user)
     envelope = _envelope(
-        repo.list_for_responders(scope, status=st, limit=lim, **hidden),
-        repo.count_for_responders(scope, status=st, **hidden),
+        repo.list_for_responders(scope, status=st, limit=lim, q=q, **hidden),
+        repo.count_for_responders(scope, status=st, q=q, **hidden),
         lim,
     )
     return {
-        **_staff_envelope(envelope),
+        **(await run_in_threadpool(_staff_envelope, envelope)),
         "categorizes": support_tracker_categorizes(),
         "responder_queue": True,
     }
@@ -2233,7 +2257,7 @@ async def get_issue(
     """
     row = _owned_or_admin(repo, issue_id, user)
     comments = repo.list_comments(row["id"])
-    _fill_author_names(comments)
+    await run_in_threadpool(_fill_author_names, comments)
     for comment in comments:
         own = _is_comment_author(comment, user)
         for upload in comment["uploads"]:
@@ -2253,8 +2277,7 @@ async def get_issue(
     for comment in comments:
         if comment["id"] in comment_via:
             comment["via"] = {"name": comment_via[comment["id"]]}
-    if staff:
-        _with_reporter_names([row])
+    await run_in_threadpool(_with_reporter_names, [row], include_name=staff)
     return {
         **row,
         "comments": comments,
@@ -2274,16 +2297,24 @@ async def get_issue(
 
 
 def _fill_author_names(comments: list[dict]) -> None:
-    unnamed = [c for c in comments if c["author_id"] and not c["author_display_name"]]
-    if not unnamed:
-        return
-    from src.repositories import users_repo
+    from app.services.issue_responders import accounts
 
-    info = users_repo().get_info_by_ids(sorted({c["author_id"] for c in unnamed}))
-    for comment in unnamed:
-        name = (info.get(comment["author_id"], {}).get("name") or "").strip()
-        if name:
-            comment["author_display_name"] = name
+    attributed = [
+        comment
+        for comment in comments
+        if comment.get("author_id")
+        and not comment["author_id"].startswith("system:")
+        and not comment.get("automated")
+        and comment["author_kind"] != "support"
+    ]
+    known = accounts(comment["author_id"] for comment in attributed)
+    for comment in attributed:
+        author = known.get(comment["author_id"])
+        comment["author_deleted"] = author is None
+        if author is not None and not comment.get("author_display_name"):
+            name = (author.get("name") or "").strip()
+            if name:
+                comment["author_display_name"] = name
 
 
 def _connector_view(
@@ -2319,13 +2350,17 @@ def _staff_envelope(envelope: dict[str, Any]) -> dict[str, Any]:
     return _with_responders(_with_connector_names(envelope))
 
 
-def _with_reporter_names(rows: list[dict[str, Any]]) -> None:
+def _with_reporter_names(rows: list[dict[str, Any]], *, include_name: bool = True) -> None:
     from app.services.issue_responders import accounts, usable_name
 
-    reported = [row for row in rows if row.get("created_by_email")]
+    reported = [row for row in rows if not row["created_by"].startswith("system:")]
     known = accounts(row["created_by"] for row in reported)
     for row in reported:
-        row["created_by_name"] = usable_name(known.get(str(row["created_by"]), {}).get("name"))
+        reporter = known.get(row["created_by"])
+        account_backed = row.get("source_surface") != ISSUE_CONNECTOR_SURFACE or bool(row.get("created_by_email"))
+        row["created_by_deleted"] = account_backed and reporter is None
+        if include_name and reporter is not None:
+            row["created_by_name"] = usable_name(reporter.get("name"))
 
 
 def _with_responders(envelope: dict[str, Any]) -> dict[str, Any]:
@@ -2409,7 +2444,7 @@ def _escalate(repo: Any, issue_id: str, user: Any) -> dict:
     if row is None or _is_withheld(row, user) or not _asks_for_person(repo, row, user):
         raise _err(404, "not_found", f"No issue {issue_id!r} you can ask a person about.")
     try:
-        moved = repo.ask_for_person(row["id"])
+        moved = repo.ask_for_person(row["id"], by_reporter=row["created_by"] == _reporter(user)[0])
     except KeyError:
         raise _err(404, "not_found", f"No issue {issue_id!r} you can ask a person about.") from None
     except AnswerRefused as refused:
@@ -2677,7 +2712,7 @@ async def add_comment(
 
     await after_comment(background, repo, row, comment, kind=kind, author_id=author_id, hold_effect=hold_effect)
     shown = {**comment, "uploads": uploads}
-    _fill_author_names([shown])
+    await run_in_threadpool(_fill_author_names, [shown])
     return shown
 
 
@@ -2736,21 +2771,26 @@ async def after_comment(
 async def list_issue_queue(
     status: str | None = None,
     limit: int = 100,
+    q: str | None = Query(default=None, max_length=200),
     _admin: dict = Depends(require_admin),
     repo: Any = Depends(_issues_repo),
 ):
-    """The full queue across every reporter (admin only)."""
+    """The full queue across every reporter (admin only).
+
+    `q` keeps the reports whose title, message or reporter holds every word, ignoring case and accents; `#N` also
+    matches report N. Reports withheld from the caller stay out of the results.
+    """
     from app.web.route_helpers import support_mirror_gap, support_tracker_categorizes
 
     st, lim = _status_or_400(status), _clamp(limit)
     hidden = withheld_filters(_admin)
     envelope = _envelope(
-        repo.list_all(status=st, limit=lim, **hidden),
-        repo.count_all(status=st, **hidden),
+        repo.list_all(status=st, limit=lim, q=q, **hidden),
+        repo.count_all(status=st, q=q, **hidden),
         lim,
     )
     return {
-        **_staff_envelope(envelope),
+        **(await run_in_threadpool(_staff_envelope, envelope)),
         "categorizes": support_tracker_categorizes(),
         "mirror_gap": [{"name": name, "why": why} for name, why in support_mirror_gap()],
     }
@@ -2830,7 +2870,7 @@ def _resolve_report(
                 f"If no tracker holds it any more: agnes admin issue unlink {row['number']} --reason '<why>'"
             ),
         ) from owned
-    except IssueAlreadyResolved:
+    except IssueAlreadyResolved as exc:
         # Re-read: `row` was fetched while the report was still open, so it
         # carries no resolver and no timestamp. Formatting the conflict from
         # it told the losing admin "#42 was already resolved by None at None"
@@ -2840,7 +2880,7 @@ def _resolve_report(
         by, at = winner.get("resolved_by"), winner.get("resolved_at")
         detail = f" by {by}" if by else ""
         when = f" at {at}" if at else ""
-        raise _err(409, "already_resolved", f"#{row['number']} was already resolved{detail}{when}")
+        raise _err(409, "already_resolved", f"#{row['number']} was already resolved{detail}{when}") from exc
 
     if done is None:
         raise _not_found(row["id"])
@@ -2975,7 +3015,7 @@ async def mark_assigned_awaiting_reporter(
 
 
 _TRACKER_REFUSALS: dict[str, str] = {
-    REFUSED_RESTRICTED: "#{n} was filed from a page that needs a right, so it does not leave this instance.",
+    REFUSED_RESTRICTED: "This instance keeps #{n} inside it, so it does not go to the support tracker.",
     REFUSED_TRACKER_UNAVAILABLE: (
         "This instance does not send #{n} to the support tracker: the tracker is not configured, or the report "
         "was filed before the cutover."
@@ -3052,7 +3092,7 @@ async def reassign_issue(
     if target.kind == "support_tracker":
         from app.services.issue_responders import tracker_refusal
 
-        refusal = tracker_refusal(row)
+        refusal = await run_in_threadpool(tracker_refusal, row)
         if refusal is not None:
             raise _err(409, refusal, _TRACKER_REFUSALS[refusal].format(n=row["number"]))
     from app.services.issue_responders import sees_report

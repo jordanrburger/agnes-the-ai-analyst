@@ -28,8 +28,7 @@ rather than in somebody's memory.
 content for quality work while keeping ``chat`` at `off`, because a chat
 prompt is the customer's own conversation and a builder prompt is an
 admin-authored draft. Every producer passes its own workload to
-:func:`content_export_mode`; the engine's telemetry relay is workload
-``chat`` by definition.
+:func:`content_export_mode`.
 
 **A mode without a basis is `off`.** ``mode: full`` with a blank ``basis``,
 ``approved_by`` or ``placement`` is an unfinished decision, not a decision;
@@ -37,8 +36,7 @@ it exports sizes only and warns. An unknown ``mode``/``placement`` is `off`
 for the same reason.
 
 Every export path reads this module: the app's own spans
-(:mod:`src.observability.otel`) and the embedded engine's telemetry relay
-(``app/api/broker.py::otlp_proxy``, via :mod:`src.observability.otlp_scrub`).
+(:mod:`src.observability.otel`).
 :func:`export_text` fails **closed** — when pseudonymisation cannot run, it
 returns the withheld placeholder, never the raw text.
 """

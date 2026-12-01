@@ -1,4 +1,3 @@
-import { cosignText } from './cosign'
 import { nextStep, type NextStep } from './format'
 import type { Domain, ProposalSummary } from './types'
 
@@ -39,16 +38,6 @@ export const decidedByText = (whoDecides: WhoDecides, domains: readonly Domain[]
   if (whoDecides.domain_ids.length > 1)
     return `A domain owner of ${everyDomain(names)}, or an admin`
   return names ? `${joinNames(names)} domain owners or an admin` : 'Its domain owners or an admin'
-}
-
-export const withCosigns = (
-  step: NextStep | null,
-  proposal: Pick<ProposalSummary, 'cosigns' | 'domain_ids'>,
-  domains: readonly Domain[],
-): NextStep | null => {
-  const cosigned = cosignText(proposal, domains)
-  if (!step || !cosigned) return step
-  return { ...step, detail: step.detail ? `${step.detail} ${cosigned}.` : `${cosigned}.` }
 }
 
 export const viewerNextStep = (

@@ -8,7 +8,7 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
-from src.inbox_roll_up import backlog_roll_up_sql, queue_roll_up_sql, roll_up_sql
+from src.inbox_roll_up import QUEUE_KIND, roll_up_sql
 from src.push.inbox_signal import CLOSED, PENDING, request_drain, request_drain_on_commit
 from src.push.statuses import (
     CAPABILITY_STRUCTURED,
@@ -76,6 +76,7 @@ def _signalled_on(conn: Connection, changed: int, mode: str) -> int:
     return changed
 
 
+KEPT_WHILE_OPEN_KINDS = ("agent_flag",)
 _SECTIONS = {"needs_you": _NEEDS_YOU, "updates": f"NOT {_NEEDS_YOU}"}
 
 
@@ -179,47 +180,74 @@ class NotificationsInboxPgRepository:
         target_id: str | None = None,
     ) -> bool:
         with self._engine.begin() as conn:
-            existing = conn.execute(
-                sa.text("SELECT resolved_at FROM notifications WHERE user_id = :uid AND event_key = :ek FOR UPDATE"),
-                {"uid": user_id, "ek": event_key},
-            ).first()
-            announce = bool(rearm) or (existing is not None and existing[0] is not None)
-            row = conn.execute(
-                sa.text(
-                    "INSERT INTO notifications "
-                    "(id, user_id, kind, title, body, url, target_type, target_id, event_key, push_state, push_generation) "
-                    "SELECT CAST(:id AS text), CAST(:uid AS text), CAST(:kind AS text), CAST(:title AS text), "
-                    "CAST(:body AS text), CAST(:url AS text), CAST(:tt AS text), CAST(:tid AS text), CAST(:ek AS text), "
-                    f"{_PUSH_ON_INSERT} "
-                    "WHERE EXISTS (SELECT 1 FROM users WHERE id = :uid) "
-                    "ON CONFLICT (user_id, event_key) DO UPDATE SET "
-                    "kind = EXCLUDED.kind, title = EXCLUDED.title, body = EXCLUDED.body, url = EXCLUDED.url, "
-                    "target_type = EXCLUDED.target_type, target_id = EXCLUDED.target_id, "
-                    "read_at = CASE WHEN :rearm THEN NULL ELSE notifications.read_at END, "
-                    "resolved_at = NULL, resolution = NULL, resolved_by = NULL, "
-                    "created_at = CASE WHEN :rearm THEN now() ELSE notifications.created_at END, "
-                    + _push_on_change(
-                        "notifications.resolved_at IS NOT NULL "
-                        "OR (CAST(:rearm AS boolean) AND notifications.read_at IS NOT NULL)"
-                    )
-                    + " "
-                    "RETURNING (xmax = 0) AS inserted"
-                ),
-                {
-                    "id": uuid.uuid4().hex,
-                    "uid": user_id,
-                    "kind": kind,
-                    "title": title,
-                    "body": body,
-                    "url": url,
-                    "tt": target_type,
-                    "tid": target_id,
-                    "ek": event_key,
-                    "rearm": announce,
-                    **_PUSH_PARAMS,
-                },
-            ).first()
-        _signalled(1 if row is not None else 0, PENDING)
+            return self.upsert_rolling_on(
+                conn,
+                user_id=user_id,
+                kind=kind,
+                title=title,
+                event_key=event_key,
+                rearm=rearm,
+                body=body,
+                url=url,
+                target_type=target_type,
+                target_id=target_id,
+            )
+
+    def upsert_rolling_on(
+        self,
+        conn: Connection,
+        *,
+        user_id: str,
+        kind: str,
+        title: str,
+        event_key: str,
+        rearm: bool,
+        body: str | None = None,
+        url: str | None = None,
+        target_type: str | None = None,
+        target_id: str | None = None,
+    ) -> bool:
+        existing = conn.execute(
+            sa.text("SELECT resolved_at FROM notifications WHERE user_id = :uid AND event_key = :ek FOR UPDATE"),
+            {"uid": user_id, "ek": event_key},
+        ).first()
+        announce = bool(rearm) or (existing is not None and existing[0] is not None)
+        row = conn.execute(
+            sa.text(
+                "INSERT INTO notifications "
+                "(id, user_id, kind, title, body, url, target_type, target_id, event_key, push_state, push_generation) "
+                "SELECT CAST(:id AS text), CAST(:uid AS text), CAST(:kind AS text), CAST(:title AS text), "
+                "CAST(:body AS text), CAST(:url AS text), CAST(:tt AS text), CAST(:tid AS text), CAST(:ek AS text), "
+                f"{_PUSH_ON_INSERT} "
+                "WHERE EXISTS (SELECT 1 FROM users WHERE id = :uid) "
+                "ON CONFLICT (user_id, event_key) DO UPDATE SET "
+                "kind = EXCLUDED.kind, title = EXCLUDED.title, body = EXCLUDED.body, url = EXCLUDED.url, "
+                "target_type = EXCLUDED.target_type, target_id = EXCLUDED.target_id, "
+                "read_at = CASE WHEN :rearm THEN NULL ELSE notifications.read_at END, "
+                "resolved_at = NULL, resolution = NULL, resolved_by = NULL, "
+                "created_at = CASE WHEN :rearm THEN now() ELSE notifications.created_at END, "
+                + _push_on_change(
+                    "notifications.resolved_at IS NOT NULL "
+                    "OR (CAST(:rearm AS boolean) AND notifications.read_at IS NOT NULL)"
+                )
+                + " "
+                "RETURNING (xmax = 0) AS inserted"
+            ),
+            {
+                "id": uuid.uuid4().hex,
+                "uid": user_id,
+                "kind": kind,
+                "title": title,
+                "body": body,
+                "url": url,
+                "tt": target_type,
+                "tid": target_id,
+                "ek": event_key,
+                "rearm": announce,
+                **_PUSH_PARAMS,
+            },
+        ).first()
+        _signalled_on(conn, 1 if row is not None else 0, PENDING)
         return row is not None and (bool(row[0]) or announce)
 
     def upsert_rolling_many(
@@ -564,21 +592,22 @@ class NotificationsInboxPgRepository:
                 or 0
             )
 
-    def counts(
-        self, user_id: str, needs_you_kinds: Sequence[str], rolled_up_queues: Sequence[str] = ()
-    ) -> dict[str, int]:
-        weight = (
-            f"CASE WHEN {queue_roll_up_sql()} AND target_type = ANY(CAST(:rolled AS text[])) "
-            "THEN GREATEST(1, (SELECT s.last_count FROM admin_queue_notification_state s "
-            "WHERE s.queue_key = notifications.target_type)) "
-            f"WHEN {backlog_roll_up_sql()} "
-            "THEN GREATEST(1, (SELECT count(*) FROM admin_queue_backlog b WHERE b.queue_key = notifications.target_id)) "
-            "ELSE COALESCE((SELECT GREATEST(1, rc.last_count) FROM rolling_notification_counts rc "
-            "WHERE rc.user_id = notifications.user_id AND rc.event_key = notifications.event_key), 1) END"
-        )
+    def counts(self, user_id: str, needs_you_kinds: Sequence[str], upkeep_kinds: Sequence[str] = ()) -> dict[str, int]:
+        """The Inbox numbers, one per row: an item that rolls up many (a queue's backlog, a repeat) counts once.
+
+        ``upkeep_kinds`` are the shared workspace upkeep kinds (admin queues, service problems): they stay
+        listed in Needs you but leave the personal counts. ``needs_fixing`` counts them, one per queue.
+        """
+        personal = f"({_NEEDS_YOU} AND NOT (kind = ANY(CAST(:upk AS text[]))))"
+        upkeep = f"({_NEEDS_YOU} AND kind = ANY(CAST(:upk AS text[])))"
         fresh = (
-            f"{_NEEDS_YOU} AND COALESCE(visible_after, created_at) > "
+            f"{personal} AND COALESCE(visible_after, created_at) > "
             "COALESCE((SELECT seen_at FROM notification_inbox_seen WHERE user_id = :uid), 'epoch'::timestamptz)"
+        )
+        fixing_key = (
+            f"CASE WHEN kind = '{QUEUE_KIND}' THEN 'queue:' || COALESCE("
+            f"CASE WHEN target_type = '{QUEUE_KIND}' THEN target_id END, target_type, event_key) "
+            "ELSE CAST(id AS text) END"
         )
         with self._engine.connect() as conn:
             row = (
@@ -586,16 +615,17 @@ class NotificationsInboxPgRepository:
                     sa.text(
                         f"SELECT "
                         f"count(*) FILTER (WHERE read_at IS NULL AND resolved_at IS NULL) AS unread, "
-                        f"COALESCE(sum({weight}) FILTER (WHERE {_NEEDS_YOU}), 0) AS needs_you, "
+                        f"count(*) FILTER (WHERE {personal}) AS needs_you, "
                         f"count(*) FILTER (WHERE {fresh}) AS needs_you_new, "
                         f"count(*) FILTER (WHERE {fresh} AND NOT {roll_up_sql()}) AS needs_you_badge, "
+                        f"count(DISTINCT {fixing_key}) FILTER (WHERE {upkeep}) AS needs_fixing, "
                         f"count(*) FILTER (WHERE NOT ({_NEEDS_YOU}) AND read_at IS NULL AND resolved_at IS NULL) "
                         f"AS updates_unread, "
                         f"CAST(floor(extract(epoch FROM statement_timestamp()) * 1000) AS bigint) "
                         f"AS needs_you_new_as_of "
                         f"FROM notifications WHERE user_id = :uid AND {_OFF_INBOX}"
                     ),
-                    {"uid": user_id, "nyk": list(needs_you_kinds), "rolled": list(rolled_up_queues)},
+                    {"uid": user_id, "nyk": list(needs_you_kinds), "upk": list(upkeep_kinds)},
                 )
                 .mappings()
                 .one()
@@ -607,6 +637,7 @@ class NotificationsInboxPgRepository:
                 "needs_you",
                 "needs_you_new",
                 "needs_you_badge",
+                "needs_fixing",
                 "updates_unread",
                 "needs_you_new_as_of",
             )
@@ -802,8 +833,11 @@ class NotificationsInboxPgRepository:
     def prune_older_than(self, days: int) -> int:
         with self._engine.begin() as conn:
             result = conn.execute(
-                sa.text("DELETE FROM notifications WHERE created_at < now() - make_interval(days => :days)"),
-                {"days": int(days)},
+                sa.text(
+                    "DELETE FROM notifications WHERE created_at < now() - make_interval(days => :days) "
+                    "AND NOT (kind = ANY(CAST(:kept AS text[])) AND resolved_at IS NULL)"
+                ),
+                {"days": int(days), "kept": list(KEPT_WHILE_OPEN_KINDS)},
             )
             return int(result.rowcount or 0)
 

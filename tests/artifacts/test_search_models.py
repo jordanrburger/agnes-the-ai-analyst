@@ -159,9 +159,7 @@ def test_the_embedding_source_is_the_endpoint_when_set_else_the_built_in_model(
         assert config is None
         return
     assert config.builtin is (expected == "builtin")
-    assert (config.dimensions, config.fingerprint.split("|")[2] == "builtin") == (
-        (384, True) if expected == "builtin" else (1024, False)
-    )
+    assert config.dimensions == (384 if expected == "builtin" else 1024)
 
 
 def test_the_built_in_source_describes_the_active_model(monkeypatch):
@@ -422,3 +420,25 @@ def test_a_timeout_clipped_by_the_search_deadline_is_counted_but_does_not_hide_t
     assert search_models.breaker_state(config.url)["failures"] == 1
     assert _model_calls("embeddings", "timeout") - timeouts == 1
     assert _model_calls("embeddings", "error") - errors == 0
+
+
+def test_the_fingerprint_follows_the_model_and_revision_not_where_it_runs():
+    def fingerprint(**changes):
+        base = dict(
+            url="https://gpu.example:10000/embed", model="BAAI/bge-m3", dimensions=1024, timeout_ms=300, batch=32
+        )
+        return search_models.EmbeddingsConfig(**{**base, **changes}).fingerprint
+
+    endpoint = fingerprint()
+    assert endpoint == fingerprint(url="") == fingerprint(url="https://other.example/embed")
+    assert (
+        len(
+            {
+                endpoint,
+                fingerprint(model="BAAI/bge-small-en-v1.5"),
+                fingerprint(dimensions=384),
+                fingerprint(revision="r2"),
+            }
+        )
+        == 4
+    )

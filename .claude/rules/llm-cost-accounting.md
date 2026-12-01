@@ -6,7 +6,9 @@ paths: ["src/llm_pricing.py", "src/observability/**", "app/chat/**", "src/chat_c
 One model-aware, cache-aware price table is the only place token counts
 become USD — input, output, cache read (0.1x input by default; a model's
 row overrides it where Anthropic prices reads lower, e.g. 0.05x on Opus 5.5 and Sonnet 5.5)
-and cache write (1.25x input), resolved by exact id then longest known prefix, then, with the
+and cache write (1.25x input; a 1-hour-TTL write is 2x, added by `cache_write_1h_extra_usd` for the tokens
+`usage.cache_creation.ephemeral_1h_input_tokens` names, which the broker's usage parser, the ledger and the chat
+runner's frames carry as `cache_creation_1h_tokens`), resolved by exact id then longest known prefix, then, with the
 `llm_model_routing` switch on, an admin-set price from `ai.prices` for a model the table does not
 know (never one it knows; a row priced so stores `price_key: admin:<model>`), then (for a
 model that is not Claude, only where a caller asks with `external_rates=True`, which the in-process

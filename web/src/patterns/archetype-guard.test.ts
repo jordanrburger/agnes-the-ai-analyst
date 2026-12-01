@@ -3,7 +3,14 @@ import { join, relative } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { ARCHETYPES } from './index'
 import bespoke from './bespoke.json'
-import { archetypeBindings, rootTags } from '../build-plugins/route-archetype'
+import {
+  archetypeBindings,
+  importedNames,
+  rootAttributes,
+  rootTags,
+  usedNames,
+} from '../build-plugins/route-archetype'
+import { SHARED_LISTS } from '../build-plugins/shared-lists'
 
 const ROUTES = join(__dirname, '..', 'routes')
 
@@ -87,5 +94,93 @@ describe('archetype guard', () => {
       function X() { return <IndexPage /> }`
     expect(rootTags(shadowed)).toEqual(['IndexPage'])
     expect(archetypeBindings(shadowed).has('IndexPage')).toBe(false)
+  })
+})
+
+const OWN_LIST_PARTS = [
+  'ArtifactCard',
+  'DisplayMenu',
+  'ViewTabs',
+  'FacetFilter',
+  'SearchBox',
+  'IndexBody',
+  'columns',
+  'useQuery',
+]
+
+const read = (rel: string) => readFileSync(join(ROUTES, rel), 'utf8')
+const importsList = (source: string, list: (typeof SHARED_LISTS)[number]) =>
+  importedNames(source).get(list.export)?.endsWith(`/${list.module}`) === true
+
+describe('a user page and its admin twin render one shared list', () => {
+  describe.each(SHARED_LISTS)('$name', (list) => {
+    it('keeps the list in its feature folder, built once', () => {
+      const own = readFileSync(join(__dirname, '..', `${list.module}.tsx`), 'utf8')
+      expect(own).toMatch(new RegExp(`export function ${list.export}\\b`))
+      if (list.kind === 'component')
+        expect(rootTags(`const Route = x({ component: ${list.export} })\n${own}`)).toEqual([
+          'IndexPage',
+        ])
+    })
+
+    it.each([list.user, list.admin])('%s renders it and builds no list of its own', (rel) => {
+      const source = read(rel)
+      expect(importsList(source, list)).toBe(true)
+      if (list.kind === 'hook') {
+        expect(usedNames(source).has(list.export)).toBe(true)
+        expect(rootTags(source)).toEqual(['IndexPage'])
+        expect(archetypeBindings(source).get('IndexPage')).toBe('IndexPage')
+        expect([...rootAttributes(source)]).toEqual(['search'])
+      } else {
+        expect(rootTags(source)).toEqual([list.export])
+        expect(archetypeBindings(source).get(list.export)).toBe('IndexPage')
+      }
+      const used = usedNames(source)
+      expect(OWN_LIST_PARTS.filter((part) => used.has(part))).toEqual([])
+    })
+  })
+
+  it('every route that imports a shared list is registered for it', () => {
+    const registered = new Set(SHARED_LISTS.flatMap((list) => [list.user, list.admin]))
+    const strays = routeFiles().flatMap((file) => {
+      const rel = relative(ROUTES, file)
+      const source = readFileSync(file, 'utf8')
+      return SHARED_LISTS.filter((list) => importsList(source, list) && !registered.has(rel)).map(
+        (list) => `${rel} imports ${list.export}; register it in build-plugins/shared-lists.ts`,
+      )
+    })
+    expect(strays).toEqual([])
+  })
+
+  it('an admin page whose user counterpart is a shared list is registered too', () => {
+    const registered = new Set(SHARED_LISTS.map((list) => list.admin))
+    const users = new Set(SHARED_LISTS.map((list) => list.user))
+    const missing = routeFiles().flatMap((file) => {
+      const rel = relative(ROUTES, file)
+      const match = /^admin\/([^/]+)\.tsx$/.exec(rel)
+      if (!match || registered.has(rel)) return []
+      const counterparts = [`${match[1]}/index.tsx`, `${match[1]}.tsx`]
+      return counterparts.some((c) => users.has(c))
+        ? [
+            `${rel} is the admin twin of a shared list; register it in build-plugins/shared-lists.ts`,
+          ]
+        : []
+    })
+    expect(missing).toEqual([])
+  })
+
+  it('a route outside the registry never renders the list card', () => {
+    const registered = new Set(SHARED_LISTS.flatMap((list) => [list.user, list.admin]))
+    const strays = routeFiles()
+      .map((file) => relative(ROUTES, file))
+      .filter((rel) => !registered.has(rel) && usedNames(read(rel)).has('ArtifactCard'))
+    expect(strays).toEqual([])
+  })
+
+  it('detects list parts as elements and calls, not as words in comments', () => {
+    const source = `// ArtifactCard useQuery(\nfunction X() { const q = useQuery({}); return <ViewTabs /> }`
+    const used = usedNames(source)
+    expect(used.has('ViewTabs') && used.has('useQuery')).toBe(true)
+    expect(used.has('ArtifactCard')).toBe(false)
   })
 })

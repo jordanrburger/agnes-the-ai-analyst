@@ -190,7 +190,11 @@ describe('ArtifactsAccessPage', () => {
       json({ state: 'has_access', request: null, reader_url: 'https://reader.example.com/p/abc' }),
     )
     mount()
-    expect(await screen.findByText('Could not load this page. Try again.')).toBeInTheDocument()
+    expect(
+      await screen.findByText(
+        /You already have access, but opening the artifact brought you back here\./,
+      ),
+    ).toBeInTheDocument()
     expect(go).not.toHaveBeenCalled()
   })
 

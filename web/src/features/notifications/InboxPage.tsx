@@ -5,6 +5,7 @@ import {
   useQueryClient,
 } from '@tanstack/react-query'
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { useRouter } from '@tanstack/react-router'
 import type { ApiClient } from '../../api/client'
 import { ApiError } from '../../api/errors'
 import { toast } from '../../patterns/toast'
@@ -25,7 +26,7 @@ import { Button } from '@keboola/design'
 import { Inbox as InboxIcon } from '@keboola/design/icons'
 import { failureText } from '../user-memory/format'
 import { notificationsApi, type NotificationItem, type NotificationPage } from './api'
-import { isHandled, type CellState } from './state'
+import { type CellState } from './state'
 import { InboxLeadRow, InboxList, type InboxLeadGroup } from './InboxList'
 import { RowMenu, RowSheet } from './RowMenu'
 import { itemLink, UNDO_MS, type RowActions, type RowMenuTarget } from './rowActions'
@@ -40,7 +41,7 @@ import { isBacklog, kindLabel } from './kinds'
 import { ListSkeleton } from './skeletons'
 import { LoadMore as ClassicLoadMore } from './LoadMore'
 import { useLookNext } from '../../patterns/look'
-import { NEEDS_YOU_KEY, useNeedsYou } from '../dashboard/needsYouSource'
+import { NEEDS_YOU_KEY, SIGNALS_KEY, useNeedsYou } from '../dashboard/needsYouSource'
 import { useInboxKeys } from './useInboxKeys'
 import { useFoldedGroups } from './useFoldedGroups'
 import { SplitView } from '../../patterns/SplitView'
@@ -49,6 +50,7 @@ import { agentFix } from '../agent-fixes/model'
 import { syncRailBadge } from './railBadge'
 import { LeadResolve, NotificationResolve, RequestNotice } from './ResolveActions'
 import { inlineKind, useInboxResolve } from './useInboxResolve'
+import { SignalPane, isSignalRowId, type SignalDay } from './SignalPane'
 import { PHONE_QUERY, SPLIT_QUERY, useNarrow } from '../../patterns/useNarrow'
 import { pluralWord, pluralize } from '../../patterns/pluralize'
 
@@ -151,13 +153,13 @@ export function emptyPaneText({
   isAdmin,
   needsYou,
   updatesUnread,
-  forYou,
+  fixing = 0,
 }: {
   tab: InboxTab
   isAdmin: boolean
   needsYou: number
   updatesUnread: number
-  forYou: number
+  fixing?: number
 }): PaneText {
   if (tab === 'updates')
     return updatesUnread > 0
@@ -166,20 +168,26 @@ export function emptyPaneText({
           message: 'Pick one to read it here.',
         }
       : { title: 'Pick an update to see it here' }
-  if (needsYou <= 0) return { title: 'Nothing needs you right now' }
+  const shared =
+    isAdmin && fixing > 0
+      ? 'Needs fixing is shared with other admins and doesn’t count toward your number.'
+      : null
+  if (needsYou <= 0)
+    return shared
+      ? { title: 'Nothing needs you right now', message: shared }
+      : { title: 'Nothing needs you right now' }
   const title = `${cappedCount(needsYou)} ${pluralWord(needsYou, 'needs', 'need')} you`
-  if (!isAdmin) return { title, message: 'Pick one to act on it here.' }
-  const mine = Math.min(forYou, needsYou)
-  return { title, message: `${mine} for you, ${needsYou - mine} in admin queues.` }
+  return { title, message: shared ?? 'Pick one to act on it here.' }
 }
 
 export function firstInboxTab(
   needsYouTotal: number | undefined,
   updates: { pages: { items: unknown[] }[] } | undefined,
   updatesFailed: boolean,
+  fixing = 0,
 ): InboxTab | null {
   if (needsYouTotal === undefined) return null
-  if (needsYouTotal > 0 || updatesFailed) return 'needs_you'
+  if (needsYouTotal > 0 || fixing > 0 || updatesFailed) return 'needs_you'
   if (!updates) return null
   return updates.pages.some((page) => page.items.length > 0) ? 'updates' : 'needs_you'
 }
@@ -210,6 +218,7 @@ export function InboxPage({
   const refocus = useRef<string | null>(null)
   const rows = useRef<Map<string, HTMLElement>>(new Map())
   const openId = search.item
+  const router = useRouter()
 
   const needs = useNeedsYou(
     api,
@@ -242,7 +251,12 @@ export function InboxPage({
   const counts = needs.counts
   const firstTab = useRef<InboxTab | null>(null)
   if (firstTab.current === null)
-    firstTab.current = firstInboxTab(needs.total, updates.data, updates.isError)
+    firstTab.current = firstInboxTab(
+      needs.total,
+      updates.data,
+      updates.isError,
+      isAdmin ? (counts.data?.needs_fixing ?? 0) + needs.group.counts.signal : 0,
+    )
   const decidingTab = !search.tab && firstTab.current === null
   const tab: InboxTab = search.tab ?? firstTab.current ?? 'needs_you'
   const bellAt = counts.dataUpdatedAt
@@ -337,6 +351,7 @@ export function InboxPage({
     [queryClient],
   )
   const markRead = useMutation({
+    meta: { success: { inPlace: true } },
     mutationKey: INBOX_MUTATION,
     mutationFn: (item: NotificationItem) => client.markRead(item.id),
     onMutate: (item) => {
@@ -373,10 +388,10 @@ export function InboxPage({
   const refreshTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const refreshNotifications = useCallback(() => {
     clearTimeout(refreshTimer.current)
-    refreshTimer.current = setTimeout(
-      () => void queryClient.invalidateQueries({ queryKey: ['notifications'] }),
-      REFRESH_DEBOUNCE_MS,
-    )
+    refreshTimer.current = setTimeout(() => {
+      void queryClient.invalidateQueries({ queryKey: ['notifications'] })
+      void queryClient.invalidateQueries({ queryKey: SIGNALS_KEY })
+    }, REFRESH_DEBOUNCE_MS)
   }, [queryClient])
   useEffect(() => () => clearTimeout(refreshTimer.current), [])
   useEffect(() => {
@@ -387,6 +402,7 @@ export function InboxPage({
     })
   }, [queryClient, refreshNotifications])
   const openPage = useMutation({
+    meta: { success: { inPlace: true } },
     mutationFn: async ({ item, href }: { item: NotificationItem; href: string }) => {
       if (!item.read_at) await client.markRead(item.id)
       return href
@@ -499,30 +515,41 @@ export function InboxPage({
       />
     )
   }
+  const leadHref = (rowKey: string) =>
+    router.buildLocation({ to: '/inbox', search: { ...search, item: rowKey } }).href
+  const openLead = (rowKey: string, replace = false) =>
+    onSearch({ ...search, item: rowKey }, replace)
   const lead: InboxLeadGroup[] = LEAD_GROUPS.map(({ key, label, kind }) => ({
     key,
     label,
     rows: leadItems
       .filter((item) => item.kind === kind && !resolvedGone.has(`lead:${item.id}`))
-      .map((item) => ({
-        key: `lead:${item.id}`,
-        href: item.action.href,
-        node: (
-          <InboxLeadRow
-            item={item}
-            now={now}
-            phone={phone}
-            action={leadAction(item, `lead:${item.id}`)}
-          />
-        ),
-      })),
+      .map((item) => {
+        const rowKey = `lead:${item.id}`
+        const opens = item.kind === 'signal'
+        return {
+          key: rowKey,
+          href: item.action.href,
+          open: opens ? (replace?: boolean) => openLead(rowKey, replace) : undefined,
+          node: (
+            <InboxLeadRow
+              item={item}
+              now={now}
+              phone={phone}
+              action={leadAction(item, rowKey)}
+              selected={opens ? openId === rowKey : undefined}
+              onOpen={opens ? () => openLead(rowKey) : undefined}
+              paneHref={opens ? leadHref(rowKey) : undefined}
+            />
+          ),
+        }
+      }),
   })).filter((group) => group.rows.length > 0)
-  const agentCount = lead.find((group) => group.key === 'lead-agents')?.rows.length ?? 0
 
   const [folded, toggleGroup] = useFoldedGroups()
   const leadOrder = lead
     .filter((group) => !folded.has(group.key))
-    .flatMap((group) => group.rows.map((row) => ({ id: row.key, href: row.href })))
+    .flatMap((group) => group.rows.map((row) => ({ id: row.key, href: row.href, open: row.open })))
   const order = useMemo(
     () =>
       groups.flatMap((group) =>
@@ -539,6 +566,25 @@ export function InboxPage({
     ? (needsRows.find((item) => item.id === openId) ??
       updateRows.find((item) => item.id === openId))
     : undefined
+  const signalOpen = isSignalRowId(openId)
+  const selectedSignal = signalOpen
+    ? needs.group.items.find(
+        (item): item is SignalDay => item.kind === 'signal' && `lead:${item.id}` === openId,
+      )
+    : undefined
+  const [heldSignal, setHeldSignal] = useState(selectedSignal)
+  if (
+    selectedSignal &&
+    (selectedSignal.id !== heldSignal?.id ||
+      selectedSignal.action.href !== heldSignal.action.href ||
+      selectedSignal.signal.failed !== heldSignal.signal.failed)
+  )
+    setHeldSignal(selectedSignal)
+  const shownSignal =
+    selectedSignal ??
+    (heldSignal && !needs.signalsFailed && `lead:${heldSignal.id}` === openId
+      ? heldSignal
+      : undefined)
 
   useEffect(() => {
     if (selected) markReadNow(selected)
@@ -832,8 +878,8 @@ export function InboxPage({
   ).length
   const updatesUnread = Math.max(0, (counts.data?.updates_unread ?? 0) - hiddenUnread)
   const listedIds = new Set([
-    ...needsRows.map((item) => item.id),
-    ...leadItems.map((item) => `lead:${item.id}`),
+    ...needsRows.filter((item) => !item.upkeep).map((item) => item.id),
+    ...leadItems.filter((item) => item.kind === 'agent').map((item) => `lead:${item.id}`),
   ])
   const resolvedListed = [...resolve.leaving].filter((id) => listedIds.has(id)).length
   const needsYouCount = Math.max(0, (needs.total ?? counts.data?.needs_you ?? 0) - resolvedListed)
@@ -892,12 +938,29 @@ export function InboxPage({
         {listBody}
       </div>
       <p className="tw:sr-only" aria-live="polite">
-        {selected ? `Opened: ${selected.title}` : ''}
+        {selected ? `Opened: ${selected.title}` : shownSignal ? `Opened: ${shownSignal.title}` : ''}
       </p>
     </div>
   )
 
-  const pane = openId ? (
+  const pane = signalOpen ? (
+    <SignalPane
+      key={openId}
+      day={shownSignal}
+      cleared={!selectedSignal && !!shownSignal}
+      loading={
+        needs.group.state === 'loading' ||
+        needsYou.isPending ||
+        (isAdmin && needs.summary.signals === undefined)
+      }
+      failed={needs.signalsFailed}
+      onRetry={() => void queryClient.refetchQueries({ queryKey: SIGNALS_KEY })}
+      routes={routes}
+      fullScreen={narrow}
+      onClose={close}
+      onLeave={onLeave}
+    />
+  ) : openId ? (
     <InboxPane
       api={api}
       item={selected}
@@ -915,9 +978,6 @@ export function InboxPage({
     />
   ) : null
 
-  const forYou =
-    agentCount +
-    visibleNeeds.filter((item) => !isHandled(item) && item.kind !== 'admin_queue').length
   const allClear =
     !narrow &&
     !decidingTab &&
@@ -944,7 +1004,7 @@ export function InboxPage({
         isAdmin,
         needsYou: needsYouCount,
         updatesUnread,
-        forYou,
+        fixing: counts.data?.needs_fixing ?? 0,
       })}
     />
   ) : null

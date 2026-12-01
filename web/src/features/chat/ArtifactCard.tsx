@@ -1,4 +1,4 @@
-import { Button, Link } from '@keboola/design'
+import { Button } from '@keboola/design'
 import { AppLink } from '../../patterns/AppLink'
 import { useCallback, useState } from 'react'
 import { ArtifactPreviewFrame } from './ArtifactPreviewFrame'
@@ -10,6 +10,7 @@ import {
   type Lifecycle,
 } from './artifactResult'
 import type { ArtifactsApi } from './artifactsApi'
+import { TEXT_LINK } from '../../patterns/textLink'
 
 export const ArtifactCard = ({
   artifact,
@@ -57,9 +58,9 @@ export const ArtifactCard = ({
       )}
       <div className="tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-3 tw:p-3">
         <div className="tw:flex tw:min-w-0 tw:flex-col tw:gap-0.5">
-          <Link href={artifact.url} target="_blank" rel="noopener">
+          <AppLink href={artifact.url} external className={TEXT_LINK}>
             {artifact.title}
-          </Link>
+          </AppLink>
           <span className="tw:text-sm tw:text-muted-foreground">
             {resultMeta(artifact, lifecycle)}
           </span>

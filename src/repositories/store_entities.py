@@ -15,6 +15,8 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import duckdb
 
+from src.term_search import all_terms_positional
+
 # v104: the two trust axes on a store entity. Duplicated verbatim in
 # ``store_entities_pg.py`` (the same convention ``resource_grants`` uses for its
 # ``requirement`` enum) — the cross-engine contract test pins both.
@@ -31,6 +33,9 @@ PUBLISHER_KINDS = ("organization", "user")
 # absence of a chip is the neutral default, because on an instance with no
 # reviewer a negative label would print on ~every card.
 VERIFICATION_STATES = ("none", "requested", "verified", "changes_requested")
+
+
+_QUEUE_SEARCH_FIELDS = ("title", "name", "description", "owner_username")
 
 
 class StoreEntitiesRepository:
@@ -693,6 +698,7 @@ class StoreEntitiesRepository:
         publisher_kind: Optional[str] = None,
         exclude_owner_user_id: Optional[str] = None,
         verification_state: Optional[List[str]] = None,
+        q: Optional[str] = None,
     ) -> Tuple[List[Dict[str, Any]], int]:
         """Filtered + paginated listing.
 
@@ -765,6 +771,9 @@ class StoreEntitiesRepository:
             clauses.append("(LOWER(name) LIKE ? OR LOWER(description) LIKE ?)")
             like = f"%{search.lower()}%"
             params.extend([like, like])
+        terms, term_params = all_terms_positional(_QUEUE_SEARCH_FIELDS, q)
+        clauses += terms
+        params.extend(term_params)
         if visibility_status:
             placeholders = ",".join("?" for _ in visibility_status)
             granted = [str(g) for g in (include_ids or [])]

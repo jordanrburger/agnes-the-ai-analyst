@@ -9,6 +9,7 @@ from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 OUTPUT_SCHEMA = {"type": "object", "properties": {"n": {"type": "integer"}}, "required": ["n"]}
+ROWS = {"n": 1, "items": [{"id": 1}]}
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -60,6 +61,8 @@ class _Handler(BaseHTTPRequestHandler):
             tool = {"name": "probe", "description": "stub", "inputSchema": {"type": "object", "properties": {}}}
             if mode == "badshape":
                 tool["outputSchema"] = OUTPUT_SCHEMA
+            if mode == "rows":
+                tool = {**tool, "name": "search", "outputSchema": OUTPUT_SCHEMA}
             result = {"tools": [tool]}
         elif method == "tools/call":
             if mode == "rpcerror":
@@ -67,6 +70,16 @@ class _Handler(BaseHTTPRequestHandler):
                 self._send(
                     200,
                     {"jsonrpc": "2.0", "id": msg_id, "error": {"code": -32602, "message": f"rejected {echoed}"}},
+                )
+                return
+            if mode == "rows":
+                self._send(
+                    200,
+                    {
+                        "jsonrpc": "2.0",
+                        "id": msg_id,
+                        "result": {"content": [{"type": "text", "text": json.dumps(ROWS)}], "structuredContent": ROWS},
+                    },
                 )
                 return
             text = "tool says no"

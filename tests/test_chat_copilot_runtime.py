@@ -19,57 +19,7 @@ def anyio_backend():
     return "asyncio"
 
 
-@pytest.fixture
-def lazy_mcp_http(monkeypatch):
-    import json
-
-    import httpx2
-
-    state = SimpleNamespace(
-        calls=[],
-        entered=asyncio.Event(),
-        release=asyncio.Event(),
-        catalog={
-            name: {"name": name, "description": name, "inputSchema": {"type": "object"}}
-            for name in ("query", "schema", "create_agent_from_conversation")
-        },
-    )
-
-    async def respond(request):
-        assert str(request.url) == "http://127.0.0.1:8765/agnes-foundation"
-        if request.method != "POST":
-            return httpx2.Response(405)
-        body = json.loads(await request.aread())
-        method = body["method"]
-        if method.startswith("notifications/"):
-            return httpx2.Response(202)
-        if method == "initialize":
-            result = {
-                "protocolVersion": body["params"]["protocolVersion"],
-                "capabilities": {"tools": {}},
-                "serverInfo": {"name": "controlled-mcp", "version": "1"},
-            }
-        elif method == "tools/list":
-            result = {"tools": list(state.catalog.values())}
-        else:
-            assert method == "tools/call"
-            params = body["params"]
-            state.calls.append((params["name"], params.get("arguments", {})))
-            if params.get("arguments", {}).get("hold"):
-                state.entered.set()
-                await state.release.wait()
-            result = {"content": [{"type": "text", "text": "verified:" + params["name"]}]}
-        return httpx2.Response(
-            200,
-            json={"jsonrpc": "2.0", "id": body["id"], "result": result},
-            headers={"content-type": "application/json"},
-        )
-
-    monkeypatch.setattr(httpx2, "AsyncHTTPTransport", lambda **kwargs: httpx2.MockTransport(respond))
-    return state
-
-
-async def _approved_lazy_invocation(bridge, name, arguments, ident):
+async def _approved_invocation(bridge, name, arguments, ident):
     from copilot import ToolInvocation
 
     bridge.observe(
@@ -122,7 +72,7 @@ async def test_background_tool_requires_current_approved_root_and_fences_late_re
         httpx, "AsyncClient", lambda **kwargs: client_type(transport=httpx.MockTransport(receive), **kwargs)
     )
     tool = definitions(bridge, "http://127.0.0.1:8765/anthropic")[0 if operation == "start" else 1]
-    invocation = await _approved_lazy_invocation(bridge, tool.name, {"goal": "Analyze completed sales."}, "native-1")
+    invocation = await _approved_invocation(bridge, tool.name, {"goal": "Analyze completed sales."}, "native-1")
     if boundary == "foreign":
         invocation.agent_id = "untrusted-child"
     elif boundary == "stopped":
@@ -158,7 +108,7 @@ async def test_background_tool_requires_current_approved_root_and_fences_late_re
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("boundary", ["root", "child", "stopped"])
-async def test_copilot_native_delegation_and_wallet_tools_reuse_the_claude_gate_and_endpoints(
+async def test_copilot_native_wallet_tools_reuse_the_claude_gate_and_endpoints(
     tmp_path, monkeypatch, boundary
 ):
     import httpx
@@ -171,15 +121,13 @@ async def test_copilot_native_delegation_and_wallet_tools_reuse_the_claude_gate_
     stop = TurnStopSignal()
     gate = ApprovalGate(frames.append, tmp_path / "absent", stop_signal=stop)
     bridge = CopilotBridge(frames.append, tmp_path, gate, None, stop, 8)
-    bridge.native_servers = frozenset({"agnes-delegation", "agnes-wallet"})
+    bridge.native_servers = frozenset({"agnes-wallet"})
     bridge.native_session_id = "native-root"
     bridge.begin("native-turn", "claude-haiku-5-5", "low")
     observed = []
 
     async def receive(request):
         observed.append((request.method, str(request.url), request.content))
-        if request.url.path.endswith("/delegate"):
-            return httpx.Response(200, json={"status": "ok", "agent_slug": "helper", "answer": "42"})
         return httpx.Response(200, json={"services": [{"merchant": "m"}]})
 
     client_type = httpx.AsyncClient
@@ -202,7 +150,7 @@ async def test_copilot_native_delegation_and_wallet_tools_reuse_the_claude_gate_
         assert verdict["permissionDecision"] == "deny"
         assert [frame["type"] for frame in frames] == ["tool_denied"]
         return
-    invocation = await _approved_lazy_invocation(bridge, "agnes-wallet-wallet_discover", discover, "call-1")
+    invocation = await _approved_invocation(bridge, "agnes-wallet-wallet_discover", discover, "call-1")
     assert not [frame for frame in frames if frame["type"] == "approval_request"]
     assert bridge.tools["call-1"] == "mcp__agnes-wallet__wallet_discover"
     if boundary == "stopped":
@@ -214,438 +162,6 @@ async def test_copilot_native_delegation_and_wallet_tools_reuse_the_claude_gate_
     result = await tools["agnes-wallet-wallet_discover"].handler(invocation)
     assert json.loads(result.text_result_for_llm)["services"] == [{"merchant": "m"}]
     assert observed[0][:2] == ("GET", "http://127.0.0.1:8765/agnes-api/api/v1/wallet/services?query=weather")
-
-    delegate = {"agent_slug": "helper", "message": "What is the answer?"}
-    bridge.observe(
-        {
-            "type": "tool.execution_start",
-            "sessionId": "native-root",
-            "data": {"toolCallId": "call-2", "toolName": "agnes-delegation-delegate_to_agent", "arguments": delegate},
-        }
-    )
-    pending = asyncio.create_task(
-        bridge.pre_tool(
-            {"sessionId": "native-root", "toolName": "agnes-delegation-delegate_to_agent", "toolArgs": delegate}, {}
-        )
-    )
-    while not [frame for frame in frames if frame["type"] == "approval_request"]:
-        await asyncio.sleep(0)
-    card = next(frame for frame in frames if frame["type"] == "approval_request")
-    assert card["tool"] == "mcp__agnes-delegation__delegate_to_agent"
-    gate.resolve(card["request_id"], "allow")
-    assert (await pending)["permissionDecision"] == "allow"
-    from copilot import ToolInvocation
-
-    answer = await tools["agnes-delegation-delegate_to_agent"].handler(
-        ToolInvocation(
-            session_id="native-root",
-            tool_call_id="call-2",
-            tool_name="agnes-delegation-delegate_to_agent",
-            arguments=delegate,
-        )
-    )
-    assert json.loads(answer.text_result_for_llm)["answer"] == "42"
-    assert observed[1][:2] == ("POST", "http://127.0.0.1:8765/agnes-api/api/v1/agents/helper/delegate")
-    assert json.loads(observed[1][2]) == {"message": "What is the answer?", "agent": "helper"}
-
-
-@pytest.mark.anyio
-async def test_copilot_lazy_bootstrap_matches_the_live_foundation_registry(tmp_path, monkeypatch):
-    import json
-    from pathlib import Path
-
-    from copilot.session import _tools_to_wire_definitions
-    from mcp.server.mcpserver import MCPServer
-
-    from app.chat.copilot_lazy_tools import PREFIX, SEARCH_TOOL, LazyCanonicalTools, load_bootstrap
-    from scripts.generate_copilot_core_tools import generated
-
-    root = Path(__file__).resolve().parents[1]
-    baseline = await generated()
-    registry = json.loads(baseline)["tools"]
-    assert load_bootstrap() == registry
-    source = root / "app/api/mcp/foundation_tools.py"
-    read_bytes = Path.read_bytes
-
-    def unrelated_source_change(path):
-        raw = read_bytes(path)
-        return raw + b"\n" if path.resolve() == source else raw
-
-    with monkeypatch.context() as source_change:
-        source_change.setattr(Path, "read_bytes", unrelated_source_change)
-        assert await generated() == baseline
-
-    list_tools = MCPServer.list_tools
-
-    async def changed_core_schema(server):
-        return [
-            tool.model_copy(update={"description": "Changed core query contract."}) if tool.name == "query" else tool
-            for tool in await list_tools(server)
-        ]
-
-    with monkeypatch.context() as core_change:
-        core_change.setattr(MCPServer, "list_tools", changed_core_schema)
-        assert await generated() != baseline
-
-    bridge = CopilotBridge(lambda frame: None, tmp_path, None, None, TurnStopSignal(), 3, fast_conversation=True)
-    lazy = LazyCanonicalTools(
-        bridge, {"agnes-foundation": {"type": "http", "url": "http://127.0.0.1:8765/agnes-foundation"}}, [], timeout=2
-    )
-    wire = {tool.name: tool.to_dict() for tool in _tools_to_wire_definitions(lazy.definitions())}
-    assert set(wire) == {SEARCH_TOOL, *(PREFIX + name for name in registry)}
-    for name, metadata in registry.items():
-        assert wire[PREFIX + name] == {
-            "name": PREFIX + name,
-            "description": metadata.get("description") or name,
-            "parameters": metadata["inputSchema"],
-            "skipPermission": True,
-            "defer": "never",
-        }
-    await lazy.aclose()
-
-
-@pytest.mark.anyio
-@pytest.mark.parametrize(
-    "case",
-    [
-        "unpaired",
-        "pending",
-        "denied",
-        "stopped",
-        "inactive",
-        "queued_stop",
-        "queued_cancelled",
-        "queued_successor",
-        "queued_revoked",
-        "queued_current",
-    ],
-)
-async def test_copilot_lazy_handler_requires_completed_approval_and_current_turn(
-    tmp_path, lazy_mcp_http, monkeypatch, case
-):
-    from copilot import ToolInvocation
-
-    from app.chat.copilot_lazy_tools import LazyCanonicalTools
-
-    frames = []
-    asked = asyncio.Event()
-
-    def emit(frame):
-        frames.append(frame)
-        if frame["type"] == "approval_request":
-            asked.set()
-
-    stop = TurnStopSignal()
-    gate = ApprovalGate(emit, tmp_path / "absent", timeout_seconds=2, stop_signal=stop)
-    bridge = CopilotBridge(emit, tmp_path, gate, None, stop, 8, fast_conversation=True)
-    bridge.native_session_id = "native-lazy"
-    bridge.begin("lazy-turn", "claude-haiku-5-5", "low")
-    lazy_mcp_http.catalog["artifact_delete"] = {
-        "name": "artifact_delete",
-        "description": "Delete an artifact.",
-        "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]},
-    }
-    lazy = LazyCanonicalTools(
-        bridge,
-        {"agnes-foundation": {"type": "http", "url": "http://127.0.0.1:8765/agnes-foundation"}},
-        [],
-        timeout=2,
-        bootstrap=lazy_mcp_http.catalog,
-    )
-    bridge.lazy_tools = lazy
-    name = "agnes-foundation-artifact_delete"
-    invocation = ToolInvocation(
-        session_id="native-lazy", tool_call_id="unapproved-action", tool_name=name, arguments={"id": "sample"}
-    )
-    approval = None
-    dispatch = None
-    try:
-        if case.startswith("queued_"):
-            from mcp import ClientSession, types
-
-            catalog_entered, catalog_release = asyncio.Event(), asyncio.Event()
-
-            async def list_tools(self, **kwargs):
-                catalog_entered.set()
-                await catalog_release.wait()
-                return types.ListToolsResult(tools=[types.Tool(**tool) for tool in lazy_mcp_http.catalog.values()])
-
-            async def call_tool(self, actual_name, args, **kwargs):
-                lazy_mcp_http.calls.append((actual_name, args))
-                return types.CallToolResult(content=[types.TextContent(type="text", text="verified:" + actual_name)])
-
-            monkeypatch.setattr(ClientSession, "list_tools", list_tools)
-            monkeypatch.setattr(ClientSession, "call_tool", call_tool)
-
-            async def approve_action(ident):
-                asked.clear()
-                pending = asyncio.create_task(_approved_lazy_invocation(bridge, name, {"id": "sample"}, ident))
-                async with asyncio.timeout(2):
-                    await asked.wait()
-                gate.resolve(frames[-1]["request_id"], "allow")
-                return await pending
-
-            invocation = await approve_action("queued-action")
-            handler = next(tool.handler for tool in lazy.definitions() if tool.name == name)
-            dispatch = asyncio.create_task(handler(invocation))
-            async with asyncio.timeout(2):
-                await catalog_entered.wait()
-            if case == "queued_stop":
-                stop.request_stop()
-            elif case == "queued_cancelled":
-                bridge.cancelled = True
-            elif case == "queued_successor":
-                bridge.begin("successor-turn", "claude-haiku-5-5", "low")
-                await approve_action(invocation.tool_call_id)
-            elif case == "queued_revoked":
-                bridge.approved_calls.remove(invocation.tool_call_id)
-            catalog_release.set()
-            async with asyncio.timeout(2):
-                result = (await asyncio.gather(dispatch, return_exceptions=True))[0]
-            assert lazy_mcp_http.calls == ([("artifact_delete", {"id": "sample"})] if case == "queued_current" else [])
-            if case == "queued_current":
-                assert (result.result_type, result.text_result_for_llm) == (
-                    "success",
-                    "verified:artifact_delete",
-                )
-            return
-        if case in {"pending", "denied"}:
-            bridge.observe(
-                {
-                    "type": "tool.execution_start",
-                    "data": {
-                        "toolCallId": invocation.tool_call_id,
-                        "toolName": name,
-                        "arguments": invocation.arguments,
-                    },
-                }
-            )
-            approval = asyncio.create_task(
-                bridge.pre_tool({"sessionId": "native-lazy", "toolName": name, "toolArgs": invocation.arguments}, {})
-            )
-            async with asyncio.timeout(2):
-                await asked.wait()
-            if case == "denied":
-                gate.resolve(frames[-1]["request_id"], "deny")
-                assert (await approval)["permissionDecision"] == "deny"
-        elif case in {"stopped", "inactive"}:
-            invocation = await _approved_lazy_invocation(bridge, "agnes-foundation-query", {}, "stale-query")
-            if case == "stopped":
-                stop.request_stop()
-            else:
-                bridge.active = False
-        handler = next(tool.handler for tool in lazy.definitions() if tool.name == invocation.tool_name)
-        with pytest.raises(RuntimeError, match="approval|current"):
-            await handler(invocation)
-        assert lazy_mcp_http.calls == []
-        if approval is not None and not approval.done():
-            gate.resolve(frames[-1]["request_id"], "deny")
-            assert (await approval)["permissionDecision"] == "deny"
-        bridge.begin("positive-turn", "claude-haiku-5-5", "low")
-        accepted = await _approved_lazy_invocation(bridge, "agnes-foundation-query", {"sql": "SELECT 37"}, "accepted")
-        query = next(tool.handler for tool in lazy.definitions() if tool.name == accepted.tool_name)
-        result = await query(accepted)
-        assert (result.result_type, result.text_result_for_llm) == ("success", "verified:query")
-        assert lazy_mcp_http.calls == [("query", {"sql": "SELECT 37"})]
-    finally:
-        if dispatch is not None and not dispatch.done():
-            dispatch.cancel()
-            await asyncio.gather(dispatch, return_exceptions=True)
-        if approval is not None and not approval.done():
-            approval.cancel()
-            await asyncio.gather(approval, return_exceptions=True)
-        await lazy.aclose()
-
-
-@pytest.mark.anyio
-async def test_copilot_fast_subagent_calls_approved_foundation_tools_but_cannot_discover(tmp_path, lazy_mcp_http):
-    from copilot import ToolInvocation
-
-    from app.chat.copilot_lazy_tools import LazyCanonicalTools
-
-    gate = ApprovalGate(lambda frame: None, tmp_path / "absent", timeout_seconds=2)
-    bridge = CopilotBridge(lambda frame: None, tmp_path, gate, None, TurnStopSignal(), 8, fast_conversation=True)
-    bridge.native_session_id = "native-lazy"
-    bridge.begin("lazy-turn", "claude-haiku-5-5", "low")
-    lazy = LazyCanonicalTools(
-        bridge,
-        {"agnes-foundation": {"type": "http", "url": "http://127.0.0.1:8765/agnes-foundation"}},
-        [],
-        timeout=2,
-        bootstrap=lazy_mcp_http.catalog,
-    )
-    bridge.lazy_tools = lazy
-    bridge.subagent_types = frozenset({"general-purpose", "kbl:reviewer"})
-    bridge.subagent_denials = {"kbl:reviewer": frozenset({"mcp__agnes-foundation__schema"})}
-    child = {"sessionId": "sub-1", "agentId": "sub-1", "parentAgentId": "native-lazy", "agentType": "kbl:reviewer"}
-    handlers = {tool.name: tool.handler for tool in lazy.definitions()}
-
-    async def child_call(name, args, ident, parent="native-lazy"):
-        bridge.observe(
-            {
-                "type": "tool.execution_start",
-                "agentId": "sub-1",
-                "data": {"toolCallId": ident, "toolName": name, "arguments": args, "parentToolCallId": "task-1"},
-            }
-        )
-        verdict = await bridge.pre_tool({**child, "parentAgentId": parent, "toolName": name, "toolArgs": args}, {})
-        invocation = ToolInvocation(
-            session_id="native-lazy", tool_call_id=ident, tool_name=name, arguments=args, agent_id="sub-1"
-        )
-        return verdict, invocation
-
-    try:
-        verdict, invocation = await child_call("agnes-foundation-query", {"sql": "SELECT 1"}, "child-query")
-        assert verdict["permissionDecision"] == "allow"
-        result = await handlers["agnes-foundation-query"](invocation)
-        assert (result.result_type, result.text_result_for_llm) == ("success", "verified:query")
-        denied, _ = await child_call("agnes-foundation-schema", {}, "child-schema")
-        assert denied["permissionDecisionReason"] == "This subagent may not use this tool"
-        nested, _ = await child_call("agnes-foundation-query", {"sql": "SELECT 2"}, "grandchild", parent="sub-1")
-        assert nested["permissionDecisionReason"] == "The root session is required"
-        search, searching = await child_call("agnes_tools_search", {"query": "artifact"}, "child-search")
-        assert search["permissionDecisionReason"] == "The root session is required"
-        with pytest.raises(RuntimeError, match="current"):
-            await handlers["agnes_tools_search"](searching)
-        verdict, invocation = await child_call("agnes-foundation-query", {"sql": "SELECT 3"}, "unoffered")
-        assert verdict["permissionDecision"] == "allow"
-        bridge.subagent_types = frozenset()
-        with pytest.raises(RuntimeError, match="current"):
-            await handlers["agnes-foundation-query"](invocation)
-        assert lazy_mcp_http.calls == [("query", {"sql": "SELECT 1"})]
-    finally:
-        await lazy.aclose()
-
-
-@pytest.mark.anyio
-@pytest.mark.parametrize("successor_turn", [False, True], ids=["same_turn", "successor_turn"])
-async def test_copilot_lazy_discovery_cancellation_retains_sdk_handlers(tmp_path, lazy_mcp_http, successor_turn):
-    from copilot.session import CopilotSession
-
-    from app.chat.copilot_lazy_tools import SEARCH_TOOL, LazyCanonicalTools
-
-    accepted = asyncio.Event()
-    acknowledge = asyncio.Event()
-    replacements = []
-
-    class ControlledRpc:
-        async def request(self, method, params, **kwargs):
-            assert method == "session.tools.set"
-            replacements.append(params)
-            accepted.set()
-            await acknowledge.wait()
-            return {}
-
-    gate = ApprovalGate(lambda frame: None, tmp_path / "absent", timeout_seconds=2)
-    bridge = CopilotBridge(lambda frame: None, tmp_path, gate, None, TurnStopSignal(), 8, fast_conversation=True)
-    bridge.native_session_id = "native-lazy"
-    bridge.begin("concurrent-turn", "claude-haiku-5-5", "low")
-    lazy = LazyCanonicalTools(
-        bridge,
-        {"agnes-foundation": {"type": "http", "url": "http://127.0.0.1:8765/agnes-foundation"}},
-        [],
-        timeout=2,
-        bootstrap={"query": lazy_mcp_http.catalog["query"]},
-    )
-    bridge.lazy_tools = lazy
-    session = CopilotSession("native-lazy", ControlledRpc())
-    session._register_tools(lazy.definitions())
-    await lazy.bind(session, resumed=False)
-    inflight = None
-    discovery = None
-    try:
-        invocation = await _approved_lazy_invocation(bridge, SEARCH_TOOL, {"names": ["schema"]}, "discovery")
-        discovery = asyncio.create_task(session._get_tool_handler(SEARCH_TOOL)(invocation))
-        async with asyncio.timeout(2):
-            await accepted.wait()
-        old = await _approved_lazy_invocation(bridge, "agnes-foundation-query", {"hold": True}, "inflight-query")
-        inflight = asyncio.create_task(session._get_tool_handler(old.tool_name)(old))
-        async with asyncio.timeout(2):
-            await lazy_mcp_http.entered.wait()
-        discovery.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await discovery
-        assert set(lazy.registered) == {"query", "schema"}
-        acknowledge.set()
-        async with asyncio.timeout(2), session._set_tools_lock:
-            assert {tool["name"] for tool in replacements[0]["tools"]} == {
-                SEARCH_TOOL,
-                "agnes-foundation-query",
-                "agnes-foundation-schema",
-            }
-        if successor_turn:
-            bridge.begin("successor-turn", "claude-haiku-5-5", "low")
-            await _approved_lazy_invocation(bridge, old.tool_name, old.arguments, old.tool_call_id)
-        lazy_mcp_http.release.set()
-        if successor_turn:
-            with pytest.raises(RuntimeError, match="no longer current"):
-                await inflight
-        else:
-            first = await inflight
-            assert (first.result_type, first.text_result_for_llm) == ("success", "verified:query")
-        current = await _approved_lazy_invocation(bridge, "agnes-foundation-schema", {"table": "orders"}, "new-schema")
-        second = await session._get_tool_handler(current.tool_name)(current)
-        assert (second.result_type, second.text_result_for_llm) == ("success", "verified:schema")
-        assert lazy_mcp_http.calls == [("query", {"hold": True}), ("schema", {"table": "orders"})]
-    finally:
-        acknowledge.set()
-        lazy_mcp_http.release.set()
-        for task in (inflight, discovery):
-            if task is not None and not task.done():
-                task.cancel()
-        await asyncio.gather(*(task for task in (inflight, discovery) if task is not None), return_exceptions=True)
-        async with session._set_tools_lock:
-            pass
-        await lazy.aclose()
-
-
-@pytest.mark.parametrize("mode", ["fast", "normal", "action", "foundation_disabled"])
-def test_copilot_lazy_foundation_options_preserve_other_modes(tmp_path, monkeypatch, mode):
-    from app.chat.copilot_runtime import _session_options
-
-    monkeypatch.setenv("AGNES_SERVER", "http://127.0.0.1:8765/agnes-api")
-    monkeypatch.setenv("ANTHROPIC_BASE_URL", "http://127.0.0.1:8765/anthropic")
-    monkeypatch.setenv("AGNES_FOUNDATION_MCP", "0" if mode == "foundation_disabled" else "1")
-    monkeypatch.setenv("AGNES_ACTION_MODE", "1" if mode == "action" else "0")
-    from app.chat import runner
-
-    browser = {"type": "stdio", "command": "playwright-mcp", "args": [], "env": {}}
-    monkeypatch.setattr(runner, "_browser_mcp_server", lambda: None if mode == "action" else browser)
-    bridge = CopilotBridge(
-        lambda frame: None, tmp_path, None, None, TurnStopSignal(), 3, fast_conversation=mode != "normal"
-    )
-    options, _ = _session_options(
-        bridge,
-        tmp_path,
-        ("claude-haiku-5-5", "low"),
-        include_restore=False,
-        context="lazy-options",
-        background_runs=True,
-    )
-    native = {"agnes-delegation", "agnes-wallet"}
-    native_tools = {"agnes-delegation-delegate_to_agent", "agnes-wallet-paid_fetch", "agnes-wallet-wallet_discover"}
-    names = {tool.name for tool in options["tools"]}
-    if mode == "fast":
-        assert set(options["mcp_servers"]) == {"browser"}
-        assert "mcp:*" in options["available_tools"]
-        assert bridge.known_servers() == {"agnes-foundation", "browser"} | native
-        assert options["tool_search"] == {"enabled": False}
-        assert {"agnes-foundation-query", "agnes_tools_search"} | native_tools <= names
-    else:
-        assert bridge.lazy_tools is None
-        expected = {"normal": {"agnes", "agnes-foundation", "browser"}, "foundation_disabled": {"agnes", "browser"}}
-        assert set(options["mcp_servers"]) == expected.get(mode, {"agnes"})
-        assert bridge.known_servers() == set(options["mcp_servers"]) | (set() if mode == "action" else native)
-        assert [tool.name for tool in options["tools"]][:3] == (
-            [] if mode == "action" else ["bash", "ask_user", "view_image"]
-        )
-        if mode == "action":
-            assert not names
-        else:
-            assert native_tools <= names
-            assert {"custom:" + name for name in native_tools} <= set(options["available_tools"])
-            assert {"EnterPlanMode", "ExitPlanMode", "agnes_background_run", "agnes_background_update"} <= names
-        assert bridge.background_runs is (mode != "action")
 
 
 def test_copilot_session_loads_each_marketplace_skill_before_the_bundled_ones(tmp_path, monkeypatch):
@@ -668,7 +184,7 @@ def test_copilot_session_loads_each_marketplace_skill_before_the_bundled_ones(tm
     ]
 
 
-@pytest.mark.parametrize("mode", ["normal", "fast", "action"])
+@pytest.mark.parametrize("mode", ["normal", "action"])
 def test_copilot_offers_plugin_agents_as_subagents_that_only_narrow_tools(tmp_path, monkeypatch, mode):
     from app.chat.copilot_runtime import _session_options
 
@@ -699,9 +215,7 @@ def test_copilot_offers_plugin_agents_as_subagents_that_only_narrow_tools(tmp_pa
     )
     for name, tools in (("locked", "[]"), ("blank", ""), ("starred", '"*"')):
         (plugins / "mkt-solo" / "agents" / f"{name}.md").write_text(f"---\nname: {name}\ntools: {tools}\n---\nGo.\n")
-    bridge = CopilotBridge(
-        lambda frame: None, tmp_path, None, None, TurnStopSignal(), 3, fast_conversation=mode == "fast"
-    )
+    bridge = CopilotBridge(lambda frame: None, tmp_path, None, None, TurnStopSignal(), 3)
     bridge.native_session_id = "root"
 
     options, _ = _session_options(bridge, tmp_path, ("claude-haiku-5-5", "low"), include_restore=False, context="c")
@@ -776,7 +290,7 @@ async def test_copilot_subagent_disallowed_tools_remove_only_the_named_tools(tmp
     assert {"agnes", "agnes-foundation"} <= bridge.known_servers()
     assert [agent.get("tools") for agent in options["custom_agents"]] == [
         None,
-        ["agnes-foundation-catalog"],
+        ["agnes-core-catalog"],
         ["agnes-catalog"],
         None,
     ]
@@ -1092,7 +606,6 @@ async def test_copilot_stop_cancels_root_idle_maintenance_or_retires(tmp_path, m
     "case",
     [
         "maintenance",
-        "fast_maintenance",
         "business",
         "missing_class",
         "child",
@@ -1116,11 +629,9 @@ async def test_copilot_idle_maintenance_keeps_owner_authority_and_denies_busines
 
     monkeypatch.setattr(CopilotRequestHandler, "send_request", upstream)
     monkeypatch.setenv("ANTHROPIC_BASE_URL", "http://127.0.0.1:8765/anthropic")
-    bridge = CopilotBridge(
-        lambda frame: None, tmp_path, None, None, TurnStopSignal(), 3, fast_conversation=case == "fast_maintenance"
-    )
+    bridge = CopilotBridge(lambda frame: None, tmp_path, None, None, TurnStopSignal(), 3)
     bridge.native_session_id = "root"
-    bridge.begin("owner", "claude-haiku-5-5", "low", routing=None if case == "fast_maintenance" else {"max_changes": 3})
+    bridge.begin("owner", "claude-haiku-5-5", "low", routing={"max_changes": 3})
     bridge.observe({"type": "session.compaction_start", "data": {"compactionAttemptId": "attempt"}})
     bridge.observe({"type": "session.idle", "data": {}})
     bridge.routing_pending = ("heavy", "verification")
@@ -1151,17 +662,12 @@ async def test_copilot_idle_maintenance_keeps_owner_authority_and_denies_busines
         ),
         context,
     )
-    assert response.status_code == (
-        200 if case in {"maintenance", "fast_maintenance"} else 429 if case == "cap" else 403
-    )
-    assert len(forwarded) == int(case in {"maintenance", "fast_maintenance"})
+    assert response.status_code == (200 if case == "maintenance" else 429 if case == "cap" else 403)
+    assert len(forwarded) == int(case == "maintenance")
     assert bridge.routing_pending == ("heavy", "verification")
     assert bridge.failed is False
     if forwarded:
-        if case == "fast_maintenance":
-            assert "x-agnes-copilot-tier" not in forwarded[0]
-        else:
-            assert forwarded[0]["x-agnes-copilot-tier"] == "light"
+        assert forwarded[0]["x-agnes-copilot-tier"] == "light"
         assert bridge.model_calls == 1
     assert (await bridge.pre_tool({"toolName": "bash"}, {}))["permissionDecision"] == "deny"
     with pytest.raises(RuntimeError, match="maintenance"):
@@ -1309,6 +815,15 @@ async def test_copilot_mcp_gate_normalizes_and_refuses_unknown(tmp_path):
     bridge.begin("t", "claude-opus-5-5", "high")
     unknown = await bridge.pre_tool({"toolName": "remote-catalog", "toolArgs": {}}, {})
     assert unknown["permissionDecision"] == "deny"
+    assert frames[-1] == {"type": "tool_denied", "turn_id": "t", "tool": "remote-catalog", "reason": "unknown_tool"}
+    project = CopilotBridge(frames.append, tmp_path, gate, None, TurnStopSignal(), 4)
+    project.mcp_servers = frozenset({"agnes-foundation-team"})
+    project.native_session_id = "native"
+    project.begin("p", "claude-opus-5-5", "high")
+    await project.pre_tool({"toolName": "agnes-foundation-team-lookup", "toolArgs": {}, "sessionId": "native"}, {})
+    assert frames.pop()["reason"] == "unpaired"
+    bridge.native_session_id = None
+    bridge.mcp_servers = frozenset({"agnes", "agnes-foundation", "browser"})
     known = bridge.known_servers()
     assert canonical_tool("agnes-foundation-catalog", servers=known) == "mcp__agnes-foundation__catalog"
     assert canonical_tool("browser-browser_click", servers=known) == "mcp__browser__browser_click"
@@ -1407,19 +922,18 @@ async def test_copilot_mcp_gate_normalizes_and_refuses_unknown(tmp_path):
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("fast", [False, True])
-async def test_copilot_plan_mode_uses_the_plan_card_and_returns_a_requested_change(tmp_path, fast):
+async def test_copilot_plan_mode_uses_the_plan_card_and_returns_a_requested_change(tmp_path):
     from copilot import ToolInvocation
 
     from app.chat.copilot_runtime import _plan_tools
 
     frames = []
     gate = ApprovalGate(frames.append, tmp_path / "absent", enabled=True, timeout_seconds=2)
-    bridge = CopilotBridge(frames.append, tmp_path, gate, None, TurnStopSignal(), 16, fast_conversation=fast)
+    bridge = CopilotBridge(frames.append, tmp_path, gate, None, TurnStopSignal(), 16)
     bridge.background_runs = True
     bridge.subagent_types = frozenset({"general-purpose"})
     bridge.native_session_id = "native"
-    bridge.begin("t", *(("claude-haiku-5-5", "low") if fast else ("claude-opus-5-5", "high")))
+    bridge.begin("t", "claude-opus-5-5", "high")
     enter, leave = _plan_tools(bridge)
     root = {"sessionId": "native"}
     child = {"sessionId": "native", "agentId": "c", "parentAgentId": "native", "agentType": "general-purpose"}
@@ -2371,7 +1885,7 @@ async def test_copilot_provider_wire_serves_only_the_turns_model_on_its_own_path
         "base_url": "http://127.0.0.1:8765/openai",
         "api_key": "sk-dummy-broker",
     }
-    for unsupported in ({"copilot_fast_conversation": True}, {"copilot_wire": "responses"}, {"model": "a b"}):
+    for unsupported in ({"copilot_wire": "responses"}, {"model": "a b"}):
         with pytest.raises(ValueError):
             _policy({**frame, **unsupported})
     assert _policy({**frame, "copilot_routing": {"max_changes": 8}}) == ("qwen-3", None)
@@ -2389,70 +1903,6 @@ async def test_copilot_provider_wire_serves_only_the_turns_model_on_its_own_path
     assert await status(relay + "/anthropic/v1/messages") == 403
     assert await status(relay + "/openai/models") == 403
     assert forwarded == [relay + path]
-
-
-@pytest.mark.anyio
-@pytest.mark.parametrize("previous_trace", [False, True])
-async def test_copilot_request_timing_keeps_the_entry_epoch_across_body_read(tmp_path, monkeypatch, previous_trace):
-    import json
-    import time
-
-    import httpx
-    from copilot import CopilotRequestHandler
-
-    from app.chat.copilot_runtime import _model_request_handler
-
-    entered, release = asyncio.Event(), asyncio.Event()
-    forwarded = []
-
-    class Body(httpx.AsyncByteStream):
-        async def __aiter__(self):
-            entered.set()
-            await release.wait()
-            yield json.dumps({"model": "claude-haiku-5-5"}).encode()
-
-    async def upstream(self, request, context):
-        forwarded.append(request)
-        return httpx.Response(200, json={"input_tokens": 1})
-
-    def trace(turn):
-        return {
-            "turn_id": turn,
-            "origin_ns": time.monotonic_ns(),
-            "points_ms": [],
-            "counters": {"inference_handlers": 0, "count_token_handlers": 0},
-        }
-
-    monkeypatch.setattr(CopilotRequestHandler, "send_request", upstream)
-    monkeypatch.setenv("ANTHROPIC_BASE_URL", "http://127.0.0.1:8765/anthropic")
-    bridge = CopilotBridge(lambda frame: None, tmp_path, None, None, TurnStopSignal(), 3, fast_conversation=True)
-    bridge.native_session_id = "timing-native"
-    bridge.begin("previous-turn", "claude-haiku-5-5", "low")
-    old = trace("previous-turn") if previous_trace else None
-    bridge.turn_timing = old
-    context = SimpleNamespace(
-        parent_agent_id=None, session_id="timing-native", agent_id="timing-native", cancel_event=asyncio.Event()
-    )
-    handler = _model_request_handler(bridge)
-    url = "http://127.0.0.1:8765/anthropic/v1/messages/count_tokens"
-    sending = asyncio.create_task(handler.send_request(httpx.Request("POST", url, content=Body()), context))
-    await entered.wait()
-    bridge.begin("current-turn", "claude-haiku-5-5", "low")
-    current = trace("current-turn")
-    bridge.turn_timing = current
-    release.set()
-    assert (await sending).status_code == 200
-    assert current["counters"] == {"inference_handlers": 0, "count_token_handlers": 0}
-    assert current["points_ms"] == []
-    if old is not None:
-        assert old["counters"] == {"inference_handlers": 0, "count_token_handlers": 0}
-        assert old["points_ms"] == []
-    assert (
-        await handler.send_request(httpx.Request("POST", url, json={"model": bridge.model}), context)
-    ).status_code == 200
-    assert len(forwarded) == 2
-    assert current["counters"] == {"inference_handlers": 0, "count_token_handlers": 1}
-    assert len(current["points_ms"]) == 1 and current["points_ms"][0][1] >= 0
 
 
 @pytest.mark.anyio
@@ -3076,8 +2526,6 @@ async def test_copilot_executor_starts_while_waiting_and_closes_without_a_sessio
         "unfinished_resume",
         "fixed_format",
         "automatic",
-        "fast",
-        "fast_resume",
     ],
 )
 async def test_copilot_prepares_idle_without_a_question_and_revalidates_dispatch(tmp_path, monkeypatch, capsys, case):
@@ -3130,7 +2578,7 @@ async def test_copilot_prepares_idle_without_a_question_and_revalidates_dispatch
 
     queue = Queue()
     identity = "agnes-" + copilot_runtime.hashlib.sha256(str(tmp_path).encode()).hexdigest()[:32]
-    persisted = {identity} if case in {"unfinished_resume", "legacy_large", "fast_resume"} else set()
+    persisted = {identity} if case in {"unfinished_resume", "legacy_large"} else set()
     (tmp_path / "CLAUDE.md").write_text("Initial authorized instructions")
 
     class Session:
@@ -3265,21 +2713,13 @@ async def test_copilot_prepares_idle_without_a_question_and_revalidates_dispatch
         "legacy_large",
         "resume_cancel",
         "resume_eof",
-        "fast",
-        "fast_resume",
     }:
         prepare["model"] = "claude-haiku-5-5"
     if case == "automatic":
         prepare["copilot_routing"] = {"max_changes": 8}
-    if case in {"fast", "fast_resume"}:
-        prepare["copilot_fast_conversation"] = True
     await queue.put(prepare)
     diagnostics = {"runner_origin_ns": copilot_runtime.time.monotonic_ns(), "runner_pid": 42, "runner_ready_ms": 9}
-    task = asyncio.create_task(
-        copilot_runtime.copilot_agent_loop(
-            queue, tmp_path, diagnostics=diagnostics, fast_conversation=case in {"fast", "fast_resume"}
-        )
-    )
+    task = asyncio.create_task(copilot_runtime.copilot_agent_loop(queue, tmp_path, diagnostics=diagnostics))
     prepared = asyncio.create_task(created.wait())
     try:
         completed, _ = await asyncio.wait({task, prepared}, return_when=asyncio.FIRST_COMPLETED)
@@ -3341,8 +2781,6 @@ async def test_copilot_prepares_idle_without_a_question_and_revalidates_dispatch
                 "fixed_context",
                 "verification_changed",
                 "legacy_large",
-                "fast",
-                "fast_resume",
             }:
                 await queue.put(question)
             elif case == "scope_change":
@@ -3395,8 +2833,6 @@ async def test_copilot_prepares_idle_without_a_question_and_revalidates_dispatch
                     "metadata_malformed",
                     "fixed_context",
                     "legacy_large",
-                    "fast",
-                    "fast_resume",
                 }
                 else "claude-sonnet-5-5"
             )
@@ -3407,7 +2843,7 @@ async def test_copilot_prepares_idle_without_a_question_and_revalidates_dispatch
                 0.4
                 if case == "second_budget"
                 else 0.5
-                if case in {"pin_change", "automatic", "effort_change", "legacy_large", "fast", "fast_resume"}
+                if case in {"pin_change", "automatic", "effort_change", "legacy_large"}
                 else 0.8
             )
             assert sent[0][3]["infinite_sessions"]["background_compaction_threshold"] == expected_fraction
@@ -3459,22 +2895,6 @@ async def test_copilot_prepares_idle_without_a_question_and_revalidates_dispatch
             assert len(ended) == 1
             assert ended[0]["facts"]["terminal_observed"] is False
             assert ended[0]["facts"]["num_turns"] == 0
-        elif case in {"fast", "fast_resume"}:
-            import json
-
-            captured = capsys.readouterr()
-            frames = [json.loads(line) for line in captured.out.splitlines()]
-            traces = [json.loads(line.removeprefix("chat_timing_v1 ")) for line in captured.err.splitlines()]
-            assert len(traces) == 1
-            trace = traces[0]
-            assert trace["kind"] == "copilot_turn" and trace["turn_id"] == "question-1"
-            assert 1 <= len(trace["points_ms"]) <= 32
-            assert [at for _, at in trace["points_ms"]] == sorted(at for _, at in trace["points_ms"])
-            assert all(at >= 0 for _, at in trace["points_ms"])
-            assert trace["counters"] == {"inference_handlers": 0, "count_token_handlers": 0}
-            assert "One authorized question" not in captured.err and "PRIVATE_" not in captured.err
-            assert [frame["type"] for frame in frames][-1] == "done"
-            assert not any(frame.get("type") == "chat_timing_v1" for frame in frames)
         elif case == "automatic":
             import json
 
@@ -3964,95 +3384,6 @@ async def test_copilot_control_changes_next_round_without_rewriting_history_and_
     bridge.begin("pinned", "claude-opus-5-5", "high")
     assert (await bridge.request_model_tier(choice("pin", "light"))).result_type == "denied"
     assert (await send(model="claude-haiku-5-5")).status_code == 403
-
-
-@pytest.mark.anyio
-@pytest.mark.parametrize(
-    "case",
-    ["root", "child", "subagent", "subagent_unoffered", "other_session", "other_agent", "stopped", "adaptive_override"],
-)
-async def test_copilot_fast_role_checks_native_identity_without_inline_routing(tmp_path, monkeypatch, case):
-    import httpx
-    from copilot import CopilotRequestHandler
-
-    from app.chat.copilot_runtime import _model_request_handler, _policy, _session_options
-
-    forwarded = []
-
-    async def upstream(self, request, context):
-        forwarded.append((request.url.path, await request.aread(), dict(request.headers)))
-        return httpx.Response(200, json={"type": "message"})
-
-    monkeypatch.setattr(CopilotRequestHandler, "send_request", upstream)
-    monkeypatch.setenv("ANTHROPIC_BASE_URL", "http://127.0.0.1:8765/anthropic")
-    bridge = CopilotBridge(lambda frame: None, tmp_path, None, None, TurnStopSignal(), 3, fast_conversation=True)
-    bridge.native_session_id = "native-fast"
-    bridge.begin("fast-turn", "claude-haiku-5-5", "low")
-    frame = {"model": bridge.model, "reasoning_effort": bridge.effort, "copilot_fast_conversation": True}
-    assert _policy(frame, fast_conversation=True) == ("claude-haiku-5-5", "low")
-    for changed in (
-        {"model": "claude-opus-5-5"},
-        {"reasoning_effort": "high"},
-        {"copilot_fast_conversation": False},
-        {"copilot_routing": {"max_changes": 8}},
-    ):
-        with pytest.raises(ValueError, match="fixed"):
-            _policy({**frame, **changed}, fast_conversation=True)
-    with pytest.raises(ValueError, match="fixed"):
-        _policy(frame)
-    options, _ = _session_options(
-        bridge, tmp_path, (bridge.model, bridge.effort), include_restore=False, context="fast"
-    )
-    assert "custom:request_model_tier" not in options["available_tools"]
-    assert "request_model_tier" not in {tool.name for tool in options["tools"]}
-    assert {"EnterPlanMode", "ExitPlanMode"} <= {tool.name for tool in options["tools"]}
-    with pytest.raises(ValueError, match="fixed"):
-        bridge.begin("mutation", "claude-opus-5-5", "high")
-    subagent = case.startswith("subagent")
-    assert bridge.subagent_types == {"general-purpose", "explore"}
-    if case == "subagent_unoffered":
-        bridge.subagent_types = frozenset()
-    context = SimpleNamespace(
-        session_id="other-native" if case == "other_session" else "native-fast",
-        agent_id="other-agent" if case == "other_agent" else "sub-1" if subagent else "native-fast",
-        parent_agent_id="parent" if case == "child" else "native-fast" if subagent else None,
-        cancel_event=asyncio.Event(),
-    )
-    if case == "stopped":
-        bridge.stop_signal.request_stop()
-    body = {
-        "model": bridge.model,
-        "thinking": {"type": "disabled" if case == "adaptive_override" else "adaptive"},
-        "output_config": {"effort": "low"},
-        "messages": [{"role": "user", "content": "question"}],
-    }
-    handler = _model_request_handler(bridge)
-    response = await handler.send_request(
-        httpx.Request("POST", "http://127.0.0.1:8765/anthropic/v1/messages", json=body), context
-    )
-    assert response.status_code == (200 if case in {"root", "subagent"} else 403)
-    assert len(forwarded) == int(case in {"root", "subagent"})
-    if case == "subagent":
-        context.agent_id = "native-fast"
-        assert (
-            await handler.send_request(
-                httpx.Request("POST", "http://127.0.0.1:8765/anthropic/v1/messages", json=body), context
-            )
-        ).status_code == 403
-        assert len(forwarded) == 1
-    if case == "root":
-        import json
-
-        assert json.loads(forwarded[0][1]) == body
-        assert "x-agnes-copilot-tier" not in forwarded[0][2]
-        count = httpx.Request(
-            "POST",
-            "http://127.0.0.1:8765/anthropic/v1/messages/count_tokens",
-            json={"model": bridge.model, "messages": body["messages"]},
-        )
-        context.agent_id = "other-agent"
-        assert (await handler.send_request(count, context)).status_code == 403
-        assert len(forwarded) == 1
 
 
 @pytest.mark.anyio

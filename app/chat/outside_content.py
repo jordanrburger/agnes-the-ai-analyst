@@ -12,7 +12,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
-from typing import Any, Literal
+from typing import Any
 from urllib.parse import unquote, urlparse
 
 from app.instance_config import chat_admin_trust, get_public_url
@@ -21,6 +21,7 @@ logger = logging.getLogger(__name__)
 
 FOUNDATION_SERVER = "agnes-foundation"
 FOUNDATION_WIRE_PREFIX = "agnes-foundation-"
+CORE_WIRE_PREFIX = "agnes-core-"
 FOUNDATION_CLAUDE_PREFIX = "mcp__agnes-foundation__"
 STDIO_AGNES_PREFIX = "mcp__agnes__"
 
@@ -72,11 +73,10 @@ class Source:
     label: str
 
 
-def canonical_tool_name(name: str, *, wire: Literal["anthropic", "openai"], servers: Iterable[str] = ()) -> str:
-    if wire != "openai":
-        return name
-    if name.startswith(FOUNDATION_WIRE_PREFIX):
-        return FOUNDATION_CLAUDE_PREFIX + name[len(FOUNDATION_WIRE_PREFIX) :]
+def canonical_tool_name(name: str, *, servers: Iterable[str] = ()) -> str:
+    for wire_prefix in (FOUNDATION_WIRE_PREFIX, CORE_WIRE_PREFIX):
+        if name.startswith(wire_prefix):
+            return FOUNDATION_CLAUDE_PREFIX + name[len(wire_prefix) :]
     from app.chat.copilot_runtime import _NATIVE_TOOLS
 
     if name in _NATIVE_TOOLS:

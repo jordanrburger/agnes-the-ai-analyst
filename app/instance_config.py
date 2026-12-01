@@ -1382,34 +1382,16 @@ def get_admin_apps_status_marks_enabled() -> bool:
     return bool(switch_value("admin_apps_status_marks"))
 
 
-def get_mutation_success_toast_enabled() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value("mutation_success_toast"))
-
-
 def get_agent_first_prompts_enabled() -> bool:
     from app.switches import switch_value
 
     return bool(switch_value("agent_first_prompts"))
 
 
-def get_compact_agent_panel_enabled() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value("compact_agent_panel"))
-
-
 def get_simple_agents_list_enabled() -> bool:
     from app.switches import switch_value
 
     return bool(switch_value("simple_agents_list"))
-
-
-def get_inline_agent_output_enabled() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value("inline_agent_output"))
 
 
 def get_watch_channel_edit_enabled() -> bool:
@@ -1853,7 +1835,7 @@ def _repair_empty_instance_id(path, tmp, value: str) -> str:
     token = _lock_owner_token()
     try:
         lock_fd = os.open(str(lock), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
-    except FileExistsError:
+    except FileExistsError as exc:
         # Another process is repairing right now — its value is the
         # instance's id.
         waited = _await_instance_id(path, time.monotonic() + _REPAIR_WAIT_SECONDS)
@@ -1866,7 +1848,7 @@ def _repair_empty_instance_id(path, tmp, value: str) -> str:
             if waited:
                 return waited
             if not _lock_is_abandoned(lock):
-                raise RuntimeError(f"instance id repair lock {lock} held by a live process for too long")
+                raise RuntimeError(f"instance id repair lock {lock} held by a live process for too long") from exc
         try:
             os.unlink(str(lock))
         except OSError:
@@ -2874,6 +2856,7 @@ _DATA_APPS_ENV_DEFAULTS = {
     "default_cpus": 1.0,
     "max_apps_per_user": 3,
     "max_idle_timeout_s": 172800,
+    "stop_paused_after_s": 14400,
     # Mirrors `app/api/data_apps.py::_CONFIG_DEFAULTS` — read-only rootfs off
     # by default (its tmpfs list is unverified against the shipped runtime
     # image), fork-bomb ceiling on.
@@ -3379,6 +3362,14 @@ def get_jobs_retention_days() -> int:
         return 30
 
 
+def get_extraction_runs_retention_days() -> int:
+    val = get_value("retention", "extraction_runs_days", default=90)
+    try:
+        return max(0, int(val))
+    except (TypeError, ValueError):
+        return 90
+
+
 def get_collections_search_max_chunks() -> int:
     """Server-side cap on how many chunks ``GET /api/collections/search`` (and
     the ``/api/knowledge/search`` chunk leg) may rank per request (#2151).
@@ -3759,6 +3750,8 @@ _ARTIFACTS_LIMIT_DEFAULTS: dict[str, int] = {
     # default a query's own `max_rows` is clamped to; the hard ceiling no
     # setting can raise lives in `src/artifacts/queries.py`.
     "max_rows_per_query": 5000,
+    "publish_row_check_s": 20,
+    "max_parameters_per_query": 20,
     "query_timeout_s": 60,
     "max_result_bytes": 5242880,
     "max_refreshes_per_day": 500,
@@ -3767,6 +3760,7 @@ _ARTIFACTS_LIMIT_DEFAULTS: dict[str, int] = {
     "max_filtered_cache_bytes_per_artifact": 33554432,
     "max_viewer_cache_bytes_per_reader": 33554432,
     "viewer_results_per_query": 5,
+    "viewer_result_retention_s": 259200,
     "viewer_query_concurrency_per_reader": 4,
     "viewer_query_concurrency_total": 8,
     "max_fetches_per_artifact": 10,
@@ -4188,9 +4182,23 @@ def _set_or_default(raw: dict, key: str, default: Any) -> Any:
     return default if value is None else value
 
 
+ARTIFACTS_PUBLISH_ROW_CHECK_RANGE: tuple[int, int] = (1, 20)
+
+
+def _publish_row_check_s(value: Any) -> int:
+    default = int(_ARTIFACTS_LIMIT_DEFAULTS["publish_row_check_s"])
+    low, high = ARTIFACTS_PUBLISH_ROW_CHECK_RANGE
+    if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
+        return default
+    return value
+
+
 def artifacts_limits() -> dict:
     raw = dict(_artifacts_section("limits", default={}) or {})
-    out: dict = {k: int(_set_or_default(raw, k, d)) for k, d in _ARTIFACTS_LIMIT_DEFAULTS.items()}
+    out: dict = {
+        k: int(_set_or_default(raw, k, d)) for k, d in _ARTIFACTS_LIMIT_DEFAULTS.items() if k != "publish_row_check_s"
+    }
+    out["publish_row_check_s"] = _publish_row_check_s(raw.get("publish_row_check_s"))
     ds_raw = dict(_artifacts_section("design_systems", default={}) or {})
     out["design_systems"] = {k: int(_set_or_default(ds_raw, k, d)) for k, d in _ARTIFACTS_DS_LIMIT_DEFAULTS.items()}
     return out

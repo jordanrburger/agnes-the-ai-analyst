@@ -29,11 +29,15 @@ def _classify(read: Callable[[Any], _T], when_no_postgres: _T) -> _T:
 
 
 def purchased_source_ids() -> frozenset[str]:
+    from src.refresh_auth_cache import refresh_cached
     from src.request_memo import memoized
 
     return memoized(
         ("purchased_source_ids",),
-        lambda: _classify(lambda repo: frozenset(repo.purchased_source_ids()), frozenset()),
+        lambda: refresh_cached(
+            ("wallet_access.purchased_source_ids",),
+            lambda: _classify(lambda repo: frozenset(repo.purchased_source_ids()), frozenset()),
+        ),
     )
 
 
@@ -52,7 +56,12 @@ def without_purchased(rows: Iterable[dict[str, Any]], key: str = "id") -> list[d
 def is_purchased_source(source_id: str | None) -> bool:
     if not source_id:
         return False
-    return _classify(lambda repo: repo.is_source_purchased(source_id), False)
+    from src.refresh_auth_cache import refresh_cached
+
+    return refresh_cached(
+        ("wallet_access.is_source_purchased", source_id),
+        lambda: _classify(lambda repo: repo.is_source_purchased(source_id), False),
+    )
 
 
 def refuse_purchased_source(source: dict[str, Any]) -> None:

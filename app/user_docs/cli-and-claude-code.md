@@ -114,6 +114,11 @@ when a name matches more than one token the command revokes nothing and lists
 them with their ids: run it again with the id of the one to revoke. If every
 token it matches is already revoked, it says so and exits with an error.
 
+`agnes auth token setup-bundle list` shows your Cowork setup bundles that can
+still be exchanged. Run `agnes auth token setup-bundle revoke <id>` with the
+full ID from the list to block future exchanges and revoke the access token
+included in that bundle. See [Keeping your access safe](/documentation/connect-your-tools#keeping-your-access-safe).
+
 `agnes onboard` never prompts in the terminal when it runs without one or with
 `--json`; `--yes` does the same in a terminal and takes the default answer to
 every question. When a sign-in is needed, the browser flow still opens and waits
@@ -280,6 +285,10 @@ mode*:
 `agnes query` works this out for you. It runs on your computer when the data
 is there and on the server when it isn't, and prints a note saying where it
 ran. `--local` or `--remote` forces one or the other.
+
+If `agnes query` rejects a SQL argument as not UTF-8 before sending it to the
+server, save the SQL as UTF-8 and try again. The error shows the first invalid
+byte.
 
 `agnes query` prints a table by default. `--format json` or `--format csv`
 prints the rows as JSON or CSV instead (`--json` is short for `--format

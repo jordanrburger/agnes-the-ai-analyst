@@ -1,10 +1,9 @@
 import { Button } from '@keboola/design'
 import {
-  ArrowLeftIcon,
-  HistoryIcon,
   MinusIcon,
   PanelBottomIcon,
   PanelRightIcon,
+  RotateCcwIcon,
   XIcon,
 } from '@keboola/design/icons'
 import {
@@ -17,13 +16,13 @@ import {
   type PointerEvent,
 } from 'react'
 import { AgnesSparkle, IconButton, SectionTitle, StateView, useNarrow } from '../../patterns'
-import { AgnesIcon } from '../../patterns/icons/AgnesIcon'
 import {
-  WORKFLOW_FIRST_ASK_MESSAGE,
+  WORKFLOW_ASK_MESSAGE,
   WORKFLOW_FRAME_READY_MESSAGE,
-  designerSessionsOf,
+  WORKFLOW_START_OVER_MESSAGE,
   proposeChatSrc,
-  type DesignerConversation,
+  startOverStateOf,
+  type StartOverState,
 } from '../chat/workflowPropose'
 import { useToastsAtTop } from '../../patterns/toast'
 import { FramedPage } from '../notifications/FramedPage'
@@ -67,6 +66,10 @@ const SIDE_SURFACE = 'tw:fixed tw:z-20'
 const DEFAULT_HEIGHT = 'min(448px, max(45dvh, calc(100dvh - 280px)))'
 const SIDE_GAP = 16
 const PILL_CLEARANCE = 8
+const START_OVER_BLOCKED: Partial<Record<StartOverState, string>> = {
+  empty: 'Nothing to start over yet',
+  busy: 'The designer is busy. Try again once it is done',
+}
 
 export function dockHeight(layout: DockLayout): string {
   return layout.height === null ? DEFAULT_HEIGHT : `${layout.height}px`
@@ -115,51 +118,81 @@ export function DesignerBubble({
   const [unavailable, setUnavailable] = useState(false)
   const [attempt, setAttempt] = useState(0)
   const failed = useCallback(() => setUnavailable(true), [])
-  const base = `${artifactId}:${ask?.seq ?? 0}:${attempt}`
-  const [pick, setPick] = useState<{ base: string; want: DesignerConversation; seq: number }>({
-    base: '',
-    want: 'current',
-    seq: 0,
-  })
-  const want = pick.base === base ? pick.want : 'current'
-  const frameKey = `${base}:${pick.seq}`
-  const pendingAsk = want === 'current' ? firstAsk : null
-  const [hasEarlier, setHasEarlier] = useState(false)
-  const [reported, setReported] = useState<{ key: string; earlier: boolean } | null>(null)
-  const viewingEarlier = reported?.key === frameKey ? reported.earlier : want === 'earlier'
-  const choose = useCallback(
-    (next: DesignerConversation) => {
-      if (next === 'new') onFirstAskDropped?.()
-      setUnavailable(false)
-      setPick((prev) => ({ base, want: next, seq: prev.seq + 1 }))
-    },
-    [base, onFirstAskDropped],
-  )
+  const mounted = view !== 'closed'
+  const frameKey = `${artifactId}:${attempt}`
+  const [opened, setOpened] = useState<{ key: string; src: string; seq: number } | null>(null)
+  const openKey = mounted ? frameKey : null
+  if (openKey !== (opened?.key ?? null)) {
+    setOpened(
+      openKey === null
+        ? null
+        : { key: openKey, src: proposeChatSrc(artifactId, ask?.text), seq: ask?.seq ?? 0 },
+    )
+  }
+  const frameWindow = useRef<Window | null>(null)
+  const outbox = useRef<{ id: string; text: string; send: boolean }[]>([])
+  const flush = useCallback(() => {
+    const target = frameWindow.current
+    if (!target) return
+    for (const item of outbox.current.splice(0)) {
+      target.postMessage(
+        { type: WORKFLOW_ASK_MESSAGE, artifactId, ...item },
+        window.location.origin,
+      )
+    }
+  }, [artifactId])
+  const openedKey = opened?.key ?? null
+  const queuedSeq = useRef(0)
+  useEffect(() => {
+    frameWindow.current = null
+    queuedSeq.current = 0
+  }, [openedKey])
+  useEffect(() => {
+    if (!opened || !ask || ask.seq <= Math.max(opened.seq, queuedSeq.current)) return
+    queuedSeq.current = ask.seq
+    outbox.current.push({ id: `ask-${ask.seq}`, text: ask.text, send: false })
+    flush()
+  }, [ask, opened, flush])
+  const sendSeq = useRef(0)
+  useEffect(() => {
+    if (!opened || !firstAsk) return
+    sendSeq.current += 1
+    outbox.current.push({ id: `send-${sendSeq.current}`, text: firstAsk, send: true })
+    onFirstAskDropped?.()
+    flush()
+  }, [firstAsk, opened, flush, onFirstAskDropped])
+  const [reported, setReported] = useState<{ key: string; state: StartOverState } | null>(null)
+  const startOver = reported?.key === frameKey ? reported.state : 'empty'
   const relay = useCallback(
     (message: Record<string, unknown>, source: MessageEventSource | null) => {
       if (
-        pendingAsk &&
         message.type === WORKFLOW_FRAME_READY_MESSAGE &&
         message.artifactId === artifactId &&
         source &&
         'postMessage' in source
       ) {
-        ;(source as Window).postMessage(
-          { type: WORKFLOW_FIRST_ASK_MESSAGE, artifactId, text: pendingAsk },
-          window.location.origin,
-        )
+        frameWindow.current = source as Window
+        flush()
       }
-      const sessions = designerSessionsOf(message, artifactId)
-      if (!sessions) {
+      const state = startOverStateOf(message, artifactId)
+      if (state === null) {
         onMessage(message, source)
         return
       }
-      setHasEarlier(sessions.earlier)
-      setReported({ key: frameKey, earlier: sessions.viewing === 'earlier' })
+      setReported({ key: frameKey, state })
     },
-    [artifactId, pendingAsk, frameKey, onMessage],
+    [artifactId, flush, frameKey, onMessage],
   )
   const panel = useRef<HTMLElement>(null)
+  const askStartOver = useCallback(() => {
+    onFirstAskDropped?.()
+    panel.current
+      ?.querySelector('iframe')
+      ?.contentWindow?.postMessage(
+        { type: WORKFLOW_START_OVER_MESSAGE, artifactId },
+        window.location.origin,
+      )
+  }, [artifactId, onFirstAskDropped])
   const bubble = useRef<HTMLButtonElement>(null)
   const seen = useRef(view)
   useEffect(() => {
@@ -180,7 +213,6 @@ export function DesignerBubble({
     },
     [onMinimize],
   )
-  const mounted = view !== 'closed'
   const open = view === 'open'
   const fullScreen = phone && open
   const anchored = !phone && dock !== null
@@ -403,9 +435,7 @@ export function DesignerBubble({
               <SectionTitle id={titleId} className="tw:m-0 tw:text-base tw:font-semibold">
                 Designer
               </SectionTitle>
-              {viewingEarlier ? (
-                <span className="tw:text-sm tw:text-muted-foreground">Earlier conversation</span>
-              ) : about ? (
+              {about ? (
                 <span className="tw:inline-flex tw:min-w-0 tw:items-center tw:gap-1 tw:rounded-full tw:bg-muted tw:py-0.5 tw:pr-1 tw:pl-2 tw:text-xs">
                   <span className="tw:max-w-48 tw:truncate" title={`About: ${about.title}`}>
                     About: {about.title}
@@ -421,29 +451,15 @@ export function DesignerBubble({
                 </span>
               ) : null}
             </div>
-            {(hasEarlier || viewingEarlier) && (
-              <IconButton
-                variant="invisible"
-                size="icon-sm"
-                label={
-                  viewingEarlier ? 'Back to the current conversation' : 'Show earlier conversation'
-                }
-                onClick={() => choose(viewingEarlier ? 'current' : 'earlier')}
-              >
-                {viewingEarlier ? (
-                  <ArrowLeftIcon size={16} aria-hidden />
-                ) : (
-                  <HistoryIcon size={16} aria-hidden />
-                )}
-              </IconButton>
-            )}
             <IconButton
               variant="invisible"
               size="icon-sm"
-              label="New conversation (the current one becomes the earlier one)"
-              onClick={() => choose('new')}
+              label="Start over"
+              tooltip="Start over: the designer forgets this conversation, which stays here to read"
+              disabledReason={START_OVER_BLOCKED[startOver]}
+              onClick={askStartOver}
             >
-              <AgnesIcon name="new-chat" size={16} />
+              <RotateCcwIcon size={16} aria-hidden />
             </IconButton>
             {anchored && (side || layout.canDockRight) && (
               <IconButton
@@ -496,17 +512,17 @@ export function DesignerBubble({
                   </Button>
                 }
               />
-            ) : (
+            ) : opened ? (
               <FramedPage
-                key={frameKey}
-                src={proposeChatSrc(artifactId, want === 'earlier' ? null : ask?.text, want)}
+                key={opened.key}
+                src={opened.src}
                 title="Workflow designer chat"
                 onLocation={IGNORE}
                 onEscape={onMinimize}
                 onUnavailable={failed}
                 onMessage={relay}
               />
-            )}
+            ) : null}
           </div>
         </section>
       )}

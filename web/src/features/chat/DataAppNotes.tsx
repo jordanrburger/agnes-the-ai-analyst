@@ -1,4 +1,3 @@
-import { Link } from '@keboola/design'
 import {
   directiveOf,
   isCredentialsTool,
@@ -7,6 +6,8 @@ import {
   previewErrorMessage,
 } from './dataApp'
 import type { MessagePart, ToolPart } from './model'
+import { AppLink } from '../../patterns/AppLink'
+import { TEXT_LINK } from '../../patterns/textLink'
 
 export const hasDataAppNote = (
   part: MessagePart,
@@ -43,9 +44,9 @@ export const DataAppNotes = ({
           {directive.url && (
             <p className="tw:m-0 tw:break-all">
               {href ? (
-                <Link href={href} target="_blank" rel="noopener noreferrer">
+                <AppLink href={href} external className={TEXT_LINK}>
                   {directive.url}
-                </Link>
+                </AppLink>
               ) : (
                 directive.url
               )}

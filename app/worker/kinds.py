@@ -274,6 +274,7 @@ from app.worker.registry import (
     INTERACTIVE_LANE,
     JOB_KINDS,
     LIGHT_LANE,
+    WORKFLOW_LANE,
     ClaimContext,
     Deferred,
     JobKind,
@@ -500,28 +501,17 @@ def _run_collections_purge(payload: dict) -> None:
     ``_run_analytics_rebuild``.
     """
     from app.api.collections import (
-        _policied_derived_rows_for_file,
         _purge_derived_tabular_row_for_file,
         _purge_derived_tabular_rows,
+        _reingest_queued_file,
     )
 
     corpus_id = payload["corpus_id"]
     file_id = payload.get("file_id")
-    # Backstop for the api-plane refusal (#2147): the enqueueing route already
-    # refuses a re-ingest whose derived table carries an access policy, but a
-    # job enqueued BEFORE the policy was attached would still land here and
-    # purge it. Fail the job loudly instead — the file stays 'pending' and an
-    # admin decides, rather than the policy quietly disappearing. Only the
-    # re-ingest shape is refused; a plain delete's purge takes the data with
-    # the row and discloses nothing.
-    if file_id and payload.get("reingest_after_purge") and _policied_derived_rows_for_file(corpus_id, file_id):
-        raise RuntimeError(
-            f"access_policy_protected_row: derived table for file {file_id} in collection "
-            f"{corpus_id} carries an access policy; an admin must clear it before the file "
-            "can be re-ingested"
-        )
     content = payload.get("purge_content")
-    if file_id:
+    if file_id and payload.get("reingest_after_purge"):
+        _reingest_queued_file(corpus_id, file_id)
+    elif file_id:
         _purge_derived_tabular_row_for_file(corpus_id, file_id)
     elif not content:
         _purge_derived_tabular_rows(corpus_id)
@@ -529,10 +519,11 @@ def _run_collections_purge(payload: dict) -> None:
     if content:
         _purge_released_content(payload, content)
 
-    if payload.get("reingest_after_purge") and file_id:
-        from src.ingest.runner import ingest_file
 
-        ingest_file(file_id)
+def _run_collections_rebuild(payload: dict) -> None:
+    from src.ingest.collection_rebuild import rebuild_collection
+
+    rebuild_collection(payload["corpus_id"])
 
 
 def _purge_released_content(payload: dict[str, Any], content: str) -> None:
@@ -1153,6 +1144,11 @@ _AGENT_RUN_START_LEASE_S = 120
 #: module owns the source of truth for it.
 CONCURRENCY_CAP_ERROR_PREFIX = "concurrency_cap: "
 
+UNDELIVERED_PROMPT_ERROR = (
+    "Agnes could not confirm that the agent received the prompt. Check the agent's conversation before "
+    "starting it again, so the work is not done twice."
+)
+
 #: Prefix marking a `_run_agent_response` failure as a `response_format`
 #: schema-validation failure (V1b Task 7, C13). Duplicated (not imported)
 #: into `app/api/agent_runtime.py::_serialize_error` — same rationale as
@@ -1236,6 +1232,12 @@ def _agent_response_job_timeout_seconds(agent_id: str | None = None) -> int:
         return _DEFAULT_AGENT_RESPONSE_JOB_TIMEOUT_S
 
 
+def _run_agent_message_deliver(payload: dict) -> Any:
+    from app.worker.kinds_agent_message import run_agent_message_deliver
+
+    return run_agent_message_deliver(payload, _agent_response_job_timeout_seconds(payload.get("agent_id")))
+
+
 def _agent_response_origin(payload: dict) -> str | None:
     from src.source_access.session_origin import stored_origin
 
@@ -1262,7 +1264,12 @@ def _run_agent_response(payload: dict) -> dict:
 
         assert_session_may_use_agent(chat_session_repo().get_session(payload["chat_id"]))
 
-    from app.chat.manager import ConcurrencyCapHit, get_current_chat_loop, get_current_chat_manager
+    from app.chat.manager import (
+        ConcurrencyCapHit,
+        UserMessagePersistedButUndelivered,
+        get_current_chat_loop,
+        get_current_chat_manager,
+    )
 
     manager = get_current_chat_manager()
     loop = get_current_chat_loop()
@@ -1355,6 +1362,10 @@ def _run_agent_response(payload: dict) -> dict:
         # `retry_in_seconds=None` on this kind (see `register_all_kinds()`
         # below) means this finalizes straight to `'failed'`, no retry loop.
         raise RuntimeError(f"{CONCURRENCY_CAP_ERROR_PREFIX}{exc}") from exc
+    except UserMessagePersistedButUndelivered as exc:
+        if exc.reason == "concurrency_cap":
+            raise RuntimeError(f"{CONCURRENCY_CAP_ERROR_PREFIX}{exc.__cause__}") from exc
+        raise RuntimeError(UNDELIVERED_PROMPT_ERROR) from exc
     except MandateRefused as exc:
         from app.chat.agent_outcome import mandate_refused_error
 
@@ -1693,6 +1704,7 @@ def _run_agent_notify_sweep(payload: dict) -> dict:
 
 
 def _run_workflow_run(payload: dict, claim: ClaimContext) -> dict:
+    from app.observability.metrics import record_workflow_tick
     from src.workflows.actions import install_action_executors
     from src.workflows.agent_steps import install_agent_executor
     from src.workflows.engine.jobs import run_workflow_job
@@ -1701,13 +1713,31 @@ def _run_workflow_run(payload: dict, claim: ClaimContext) -> dict:
     install_action_executors()
     install_agent_executor()
     install_human_executor()
-    return run_workflow_job(payload, claim)
+    started = time.monotonic()
+    try:
+        result = run_workflow_job(payload, claim)
+    except Exception:
+        record_workflow_tick("error", time.monotonic() - started)
+        raise
+    record_workflow_tick(_workflow_tick_result(result), time.monotonic() - started)
+    return result
+
+
+def _workflow_tick_result(result: Any) -> str:
+    if not isinstance(result, dict):
+        return "waiting"
+    return "abandoned" if result.get("abandoned") else "done"
 
 
 def _run_workflow_sweep(payload: dict) -> dict:
+    from app.observability.metrics import record_workflow_sweep
     from src.workflows.engine.jobs import run_sweep_job
 
-    return run_sweep_job(payload)
+    started = time.monotonic()
+    try:
+        return run_sweep_job(payload)
+    finally:
+        record_workflow_sweep(time.monotonic() - started)
 
 
 def _run_workflow_event_deliveries(payload: dict) -> dict:
@@ -2324,6 +2354,11 @@ def _run_artifact_read_aloud_render(payload: dict) -> dict:
     return {"skipped": "read_aloud_removed"}
 
 
+def _run_chat_upload_pdf_convert(payload: dict) -> dict:
+    logger.info("chat-upload-pdf-convert job skipped: chat upload PDF conversion is removed")
+    return {"skipped": "pdf_conversion_removed"}
+
+
 def _run_sharepoint_facts_extraction(payload: dict) -> dict:
     """``sharepoint-facts-extraction`` — run ONE fact-extraction pass over a
     SharePoint connection's ALREADY-INDEXED corpus, without running a crawl
@@ -2458,12 +2493,6 @@ def _run_session_facets(payload: dict) -> dict:
     return run_session_facets(payload)
 
 
-def _run_chat_upload_pdf_convert(payload: dict) -> dict:
-    from app.worker.kinds_chat_pdf_convert import run_chat_upload_pdf_convert
-
-    return run_chat_upload_pdf_convert(payload)
-
-
 def _run_brain_fast_path(payload: dict) -> dict | Deferred:
     from app.worker.kinds_brain_fast_path import run_brain_fast_path
 
@@ -2524,6 +2553,22 @@ def _run_corpus_chunks_embed(payload: dict) -> dict:
     from src.ingest.embedding_backfill import backfill_missing_embeddings
 
     return backfill_missing_embeddings(after_id=(payload or {}).get("after_id") or None)
+
+
+def _run_corpus_chunks_pages(payload: dict) -> dict:
+    from src.ingest.page_backfill import backfill_missing_pages
+
+    payload = payload or {}
+    return backfill_missing_pages(
+        after_file_id=payload.get("after_file_id") or None,
+        scan_ocr_never_used=payload.get("scan_ocr_never_used") is True,
+    )
+
+
+def _run_collections_search_mirror(payload: dict) -> dict:
+    from src.ingest.search_mirror_job import run_mirror_job
+
+    return run_mirror_job(payload)
 
 
 def _run_graph_record_reconcile(payload: dict) -> dict:
@@ -2988,6 +3033,12 @@ def _run_ops_export(payload: dict) -> dict:
     )
 
 
+def _run_extraction_runs_prune(payload: dict) -> dict:
+    from app.worker.kinds_extraction_runs_prune import run_extraction_runs_prune
+
+    return run_extraction_runs_prune(payload)
+
+
 def _run_jobs_prune(payload: dict) -> dict:
     from app.worker.kinds_jobs_prune import run_jobs_prune
 
@@ -3376,7 +3427,7 @@ def register_all_kinds() -> None:
         JobKind(
             name="workflow-run",
             handler=_run_workflow_run,
-            lane=LIGHT_LANE,
+            lane=WORKFLOW_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=None,
             takes_claim=True,
@@ -3979,6 +4030,15 @@ def register_all_kinds() -> None:
     )
     register_kind(
         JobKind(
+            name="extraction-runs-prune",
+            handler=_run_extraction_runs_prune,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
             name="jobs-prune",
             handler=_run_jobs_prune,
             lane=LIGHT_LANE,
@@ -4065,6 +4125,15 @@ def register_all_kinds() -> None:
             lane=HEAVY_LANE,
             # extract.duckdb surgery + rebuild_source — same serialization
             # class as the other analytics writers, so HEAVY (concurrency 1).
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=300,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="collections-rebuild",
+            handler=_run_collections_rebuild,
+            lane=HEAVY_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=300,
         )
@@ -4214,7 +4283,7 @@ def register_all_kinds() -> None:
             handler=_run_chat_upload_pdf_convert,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
-            retry_in_seconds=60,
+            retry_in_seconds=None,
         )
     )
     register_kind(
@@ -4314,6 +4383,26 @@ def register_all_kinds() -> None:
         JobKind(
             name="corpus-chunks-embed",
             handler=_run_corpus_chunks_embed,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_HEARTBEAT_PROTECTED_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+
+    register_kind(
+        JobKind(
+            name="corpus-chunks-pages",
+            handler=_run_corpus_chunks_pages,
+            lane=EXTRACTION_LANE,
+            lease_seconds=_DEFAULT_HEARTBEAT_PROTECTED_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+
+    register_kind(
+        JobKind(
+            name="collections-search-mirror",
+            handler=_run_collections_search_mirror,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_HEARTBEAT_PROTECTED_LEASE_S,
             retry_in_seconds=None,
@@ -4503,6 +4592,15 @@ def register_all_kinds() -> None:
                 # via `GET /api/v1/jobs/{id}` and can re-POST if they want a
                 # fresh attempt.
                 retry_in_seconds=None,
+            )
+        )
+        register_kind(
+            JobKind(
+                name="agent-message-deliver",
+                handler=_run_agent_message_deliver,
+                lane=AGENT_LANE,
+                lease_seconds=_agent_response_job_timeout_seconds() + 120,
+                retry_in_seconds=60,
             )
         )
         register_kind(

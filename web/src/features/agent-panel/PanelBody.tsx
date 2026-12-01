@@ -7,8 +7,6 @@ import { useAgentPanelData, type AgentPanel, type AgentPanelApi, type PanelTab }
 import { InstructionsTab } from './InstructionsTab'
 import { SchedulesTab } from './SchedulesTab'
 import { TAB_LABEL, relationLine } from './model'
-import type { HandoffsApi } from '../agent-handoffs/api'
-import { HandoffsTab } from '../agent-handoffs/HandoffsTab'
 import type { AgentSchedulesApi } from '../agent-schedules/api'
 import type { StandingApi } from '../personal-agent/standing'
 import { AboutTab } from './AboutTab'
@@ -19,7 +17,6 @@ export interface PanelApis {
   panel: AgentPanelApi
   schedules: AgentSchedulesApi
   standing: StandingApi
-  handoffs: HandoffsApi
 }
 
 export function PanelBody({
@@ -86,7 +83,6 @@ export function PanelBody({
         panelApi={api.panel}
         schedules={api.schedules}
         standing={api.standing}
-        handoffs={api.handoffs}
         onEditing={setEditing}
       />
     </SidePanel>
@@ -100,7 +96,6 @@ function Body({
   panelApi,
   schedules,
   standing,
-  handoffs,
   onEditing,
 }: {
   query: { data?: AgentPanel; isPending: boolean; error: Error | null }
@@ -108,7 +103,6 @@ function Body({
   panelApi: AgentPanelApi
   schedules: AgentSchedulesApi
   standing: StandingApi
-  handoffs: HandoffsApi
   onEditing: (editing: boolean) => void
 }) {
   const [visited, setVisited] = useState<readonly PanelTab[]>([tab])
@@ -135,8 +129,6 @@ function Body({
         <div key={t} hidden={t !== tab}>
           {t === 'schedules' ? (
             <SchedulesTab api={schedules} agentId={panel.agent_id} active={t === tab} />
-          ) : t === 'handoffs' ? (
-            <HandoffsTab api={handoffs} agentId={panel.agent_id} active={t === tab} />
           ) : t === 'instructions' ? (
             <InstructionsTab
               api={standing}

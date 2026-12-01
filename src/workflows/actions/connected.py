@@ -4,6 +4,8 @@ from collections.abc import Callable, Mapping
 from decimal import Decimal
 from typing import Any
 
+from src.workflows import contracts as contract_registry
+from src.workflows import presets
 from src.workflows.actions import disclosure
 from src.workflows.actions.common import (
     authorize_plan,
@@ -38,7 +40,7 @@ LIMITS: dict[str, dict[str, int]] = {
 }
 
 PROVIDERS = {
-    "linear.read_issues": "linear",
+    **{name: preset.provider for name, preset in contract_registry.PRESETS.items()},
     "linear.read_comments": "linear",
     "linear.create_comment": "linear",
     "slack.post_message": "slack",
@@ -46,7 +48,7 @@ PROVIDERS = {
 }
 
 TOOLS = {
-    "linear.read_issues": LINEAR_LIST_ISSUES,
+    **{name: preset.tool for name, preset in contract_registry.PRESETS.items()},
     "linear.read_comments": LINEAR_LIST_COMMENTS,
     "linear.create_comment": LINEAR_CREATE_COMMENT,
     "slack.post_message": SLACK_POST_MESSAGE,
@@ -61,6 +63,9 @@ def _plan(ctx: StepContext) -> tuple[EffectPlan, dict[str, Any]]:
     if provider is None:
         raise ActionRefused(f"{contract.name} is not a connected-source action", code="unknown_contract")
     content = validate_input(contract, rendered_input(ctx), limits=LIMITS.get(contract.name))
+    preset = contract_registry.PRESETS.get(contract.name)
+    if preset is not None:
+        presets.arguments(preset, content)
     destinations = verify_destinations(contract, ctx, content)
     source = find_connection(ctx, provider)
     disclosure.enforce(ctx, contract, destinations)
@@ -120,35 +125,39 @@ class _Base:
         return check
 
 
-class LinearReadIssues(_Base):
+class PresetRead(_Base):
+    def __init__(self, preset: presets.Preset) -> None:
+        self.preset = preset
+
     def send(self, ctx: StepContext, plan: EffectPlan, attempt: AttemptRef) -> SendResult:
         try:
             source, subject = self._prepare(ctx, plan)
+            arguments = presets.arguments(self.preset, plan.payload["input"])
         except ActionBlocked:
             raise
         except ActionRefused as exc:
             return SendResult("rejected", error=exc.message)
-        content = plan.payload["input"]
-        arguments: dict[str, Any] = {"project": content["project"], "limit": MAX_ISSUES}
-        if "since" in content:
-            arguments["updatedAt"] = content["since"]
         try:
             reply = call_connected_tool(
                 source,
-                LINEAR_LIST_ISSUES,
+                self.preset.tool,
                 arguments,
                 subject_user_id=subject,
                 recheck=self._recheck(ctx, plan, subject, attempt),
             )
         except NotSent as exc:
-            return SendResult("rejected", error=str(exc))
+            return SendResult(exc.outcome, error=str(exc))
         if reply.is_error:
             return SendResult("rejected", error=_reply_error(reply), response_digest=reply.digest)
         try:
-            issues = normalize_issues(reply.data)
-        except UnrecognisedReply as exc:
+            output = presets.map_reply(self.preset, reply.data, contract_registry.group_label(self.preset.name))
+        except presets.UnreadableReply as exc:
             return SendResult("rejected", error=str(exc), response_digest=reply.digest)
-        return SendResult("accepted", output={"issues": issues}, response_digest=reply.digest)
+        return SendResult("accepted", output=output, response_digest=reply.digest)
+
+
+def preset_executor(name: str) -> PresetRead:
+    return PresetRead(contract_registry.PRESETS[name])
 
 
 class LinearReadComments(_Base):
@@ -186,7 +195,7 @@ class LinearReadComments(_Base):
                 if len(comments) >= MAX_COMMENTS:
                     break
         except NotSent as exc:
-            return SendResult("rejected", error=str(exc))
+            return SendResult(exc.outcome, error=str(exc))
         except UnrecognisedReply as exc:
             return SendResult("rejected", error=str(exc), response_digest=digest_of(digests))
         return SendResult("accepted", output={"comments": comments[:MAX_COMMENTS]}, response_digest=digest_of(digests))
@@ -269,7 +278,7 @@ def _write(
     try:
         reply = call_connected_tool(source, tool, arguments, subject_user_id=subject, recheck=recheck)
     except NotSent as exc:
-        return SendResult("rejected", error=str(exc))
+        return SendResult(exc.outcome, error=str(exc))
     if reply.is_error:
         return SendResult("rejected", error=_reply_error(reply), response_digest=reply.digest)
     outcome, ref, error = envelope(reply.data)
@@ -342,7 +351,7 @@ def normalize_comments(data: Any, issue_id: str, since: Any) -> list[dict[str, A
 
 def executors() -> dict[str, Any]:
     return {
-        "linear.read_issues": LinearReadIssues(),
+        **{name: PresetRead(preset) for name, preset in contract_registry.PRESETS.items()},
         "linear.read_comments": LinearReadComments(),
         "linear.create_comment": LinearCreateComment(),
         "slack.post_message": SlackPostMessage(),

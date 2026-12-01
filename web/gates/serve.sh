@@ -30,9 +30,6 @@ fi
 # pidfile between them the second `start` reads the first session's live pid, says
 # "already running", and leaves its own port with nothing listening on it.
 PIDFILE="$OUT/uvicorn-$PORT.pid"
-STUB_PORT="${AGNES_GATES_STUB_PORT:-$((PORT + 3000))}"
-STUB_PIDFILE="$OUT/kai-stub-$PORT.pid"
-STUB_LOG="$OUT/kai-stub-$PORT.log"
 LOG="$OUT/uvicorn-$PORT.log"
 # Per port for the same reason, and a sharper one: `start` DELETES this directory to
 # put both sides of a comparison in the same empty state. Shared between ports, that
@@ -167,10 +164,6 @@ stop_pid_and_clear() {
 give_up() {
   echo "$1" >&2
   stop_pid_and_clear "$2" || true
-  if [ -f "$STUB_PIDFILE" ]; then
-    kill "$(cat "$STUB_PIDFILE")" 2>/dev/null || true
-    rm -f "$STUB_PIDFILE"
-  fi
   tail -40 "$LOG" >&2 || true
   exit 1
 }
@@ -477,16 +470,11 @@ case "${1:-}" in
       for inherited in TMPDIR LANG LC_ALL; do
         if [ -n "${!inherited:-}" ]; then CARRY+=("$inherited=${!inherited}"); fi
       done
-      KAI_SECRET="$(openssl rand -hex 32)"
-      nohup env -i "${CARRY[@]}" \
-      KAI_HOST_JWT_SECRET="$KAI_SECRET" KAI_STUB_HOST=127.0.0.1 KAI_STUB_PORT="$STUB_PORT" \
-      "$PYTHON" -m services.kai_engine_stub >"$STUB_LOG" 2>&1 9>&- 8>&- &
-      echo $! >"$STUB_PIDFILE"
       nohup env -i "${CARRY[@]}" \
       LOCAL_DEV_MODE=1 TESTING=1 \
       AGNES_KNOWLEDGE_DIGESTS_ENABLED=1 AGNES_NEWS_ENABLED=1 AGNES_STUDIO_ENABLED=1 \
       AGNES_AGENT_PROFILES_ENABLED=1 AGNES_MCP_CONNECTOR_UI_ENABLED=1 \
-      AGNES_CHAT_PROVIDER=kai-agent AGNES_CHAT_KAI_AGENT_URL="http://127.0.0.1:$STUB_PORT" KAI_HOST_JWT_SECRET="$KAI_SECRET" \
+      AGNES_CHAT_PROVIDER=docker \
       AGNES_CHAT_ENABLED=1 AGNES_CONTRIBUTE_SKILL_ENABLED=1 AGNES_STORE_MODERATION_ENABLED=1 \
       AGNES_NAMED_BROWSE_DESTINATIONS=1 AGNES_DATA_APPS_ENABLED=1 \
       DATABASE_URL="$DATABASE_URL" JWT_SECRET_KEY="$(openssl rand -hex 32)" DATA_DIR="$DATA" SESSION_DATA_DIR="$DATA/user_sessions" \
@@ -518,13 +506,6 @@ case "${1:-}" in
     done
     give_up "gates server did not become healthy in ${READY_TIMEOUT}s; killing pid $PID. Tail of $LOG:" "$PID" ;;
   stop)
-    if [ -f "$STUB_PIDFILE" ]; then
-      STUB_PID="$(cat "$STUB_PIDFILE" 2>/dev/null || true)"
-      if [ -n "$STUB_PID" ] && ps -ww -o command= -p "$STUB_PID" 2>/dev/null | grep -q "services.kai_engine_stub"; then
-        kill_and_wait "$STUB_PID" || true
-      fi
-      rm -f "$STUB_PIDFILE"
-    fi
     if running; then
       STOP_PID="$(cat "$PIDFILE")"
       if is_ours "$STOP_PID"; then

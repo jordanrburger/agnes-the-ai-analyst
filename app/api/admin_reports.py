@@ -81,8 +81,8 @@ def marketplace_digest(
     if date_str:
         try:
             anchor = date.fromisoformat(date_str)
-        except ValueError:
-            raise HTTPException(status_code=422, detail="date must be YYYY-MM-DD")
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail="date must be YYYY-MM-DD") from exc
     else:
         anchor = (datetime.now(timezone.utc) - timedelta(days=1)).date()
 

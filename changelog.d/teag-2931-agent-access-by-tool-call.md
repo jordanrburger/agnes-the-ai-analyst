@@ -1,3 +1,0 @@
-### Changed
-
-- An agent building a data app in chat now turns agent access on and syncs the app's description itself, with the new `data_app_agent_access_set` and `data_app_agent_access_sync` tools (the set call always asks for approval), instead of asking you to click **Sync description**. `data_app_agent_info` now answers for an app that is not ready yet, with a `next_step` and, for the app's owner or an Admin, the `problems` that stop the sync, and the data-app builder skill tells the agent to do these steps itself. Turning agent access on and syncing now also work from the person's own chat or MCP connector; an agent with its own narrowed scope is still refused.

@@ -77,7 +77,7 @@ def skill_contribute(
         skill_md = read_user_text_or_stdin(file)
     except OSError as e:
         typer.echo(f"Cannot read file: {e}", err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from e
 
     resp = api_post(
         "/api/admin/contributed-skills",

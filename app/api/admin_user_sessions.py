@@ -457,8 +457,8 @@ def download_session(
         resolved = path.resolve()
         base_resolved = user_dir.resolve()
         resolved.relative_to(base_resolved)
-    except ValueError:
-        raise HTTPException(status_code=400, detail="Resolved path escapes session directory")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Resolved path escapes session directory") from exc
 
     kind, payload, hidden_after, reason = _visible_bytes(path.read_bytes(), user, user_id, safe_name)
     if kind == "none":

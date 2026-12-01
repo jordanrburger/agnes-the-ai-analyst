@@ -252,9 +252,11 @@ class DataAppsPgRepository:
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text(
-                    "UPDATE data_apps SET state = :state, state_detail = :detail, updated_at = now() WHERE id = :id"
+                    "UPDATE data_apps SET state = :state, state_detail = :detail, updated_at = now(), "
+                    "asleep_since = CASE WHEN NOT :asleep THEN NULL "
+                    "WHEN state = 'sleeping' THEN asleep_since ELSE now() END WHERE id = :id"
                 ),
-                {"state": state, "detail": detail, "id": app_id},
+                {"state": state, "detail": detail, "id": app_id, "asleep": state == "sleeping"},
             )
 
     def clear_error(self, app_id: str, detail: str) -> bool:
@@ -603,6 +605,16 @@ class DataAppsPgRepository:
         with self._engine.begin() as conn:
             result = conn.execute(
                 sa.text("UPDATE data_apps SET files_cache_ttl_s = :v, updated_at = now() WHERE slug = :slug"),
+                {"v": value, "slug": slug},
+            )
+            return (result.rowcount or 0) > 0
+
+    def set_stop_paused_after_s(self, slug: str, value: int | None) -> bool:
+        if value is not None and value < 0:
+            raise ValueError(f"stop_paused_after_s must be null or >= 0, got {value!r}")
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text("UPDATE data_apps SET stop_paused_after_s = :v WHERE slug = :slug"),
                 {"v": value, "slug": slug},
             )
             return (result.rowcount or 0) > 0

@@ -58,6 +58,7 @@ _REASONS: dict[str, str] = {
     "personal_agent_message": "Your artifact agent wrote this",
     "personal_agent_budget": "Your artifact agent ran out of budget",
     "report_action_outcome": "You ran this report action",
+    "artifact_row_cap": "You own this artifact",
     "artifact_expiry": "You own or edit this artifact",
     "artifact_access_end": "You own this artifact",
     "artifact_data_approval": "An admin allowed you the numbers of an artifact",
@@ -73,7 +74,6 @@ _REASONS: dict[str, str] = {
     "computer_hand_request": "An agent on your computer needs you to take over",
     "agent_question_expired": "You own this agent",
     "agent_question_late_answer": "You own this agent",
-    "agent_exchange_reply": "Your agent asked another person's agent",
     "store_verification": "You published this item",
     "store_submission": "You submitted this item",
     "corporate_memory_pending": "You review Corporate Memory as an admin",
@@ -137,6 +137,7 @@ _REASONS: dict[str, str] = {
     "chat_approval": "Your conversation is waiting for your approval",
     "chat_question": "Your conversation is waiting for your answer",
     "data_app_signal": "An app you follow reports something that needs a person",
+    "agent_flag": "An agent flagged this for you or a group you are in",
 }
 NEEDS_YOU_KINDS: frozenset[str] = frozenset(
     {
@@ -184,10 +185,29 @@ NEEDS_YOU_KINDS: frozenset[str] = frozenset(
         "chat_approval",
         "chat_question",
         "data_app_signal",
+        "agent_flag",
+    }
+)
+UPKEEP_KINDS: frozenset[str] = frozenset(
+    {
+        "admin_queue",
+        "connection_access_request",
+        "sharepoint_crawl_overdue",
+        "service_account_token_expiry",
+        "service_problem",
+        "semantic_sync_prune_skipped",
+        "issue_connector_paused",
     }
 )
 NOTIFICATION_SECTIONS: tuple[str, ...] = ("needs_you", "updates")
-_EMPTY_BELL = {"unread": 0, "needs_you": 0, "needs_you_new": 0, "needs_you_badge": 0, "updates_unread": 0}
+_EMPTY_BELL = {
+    "unread": 0,
+    "needs_you": 0,
+    "needs_you_new": 0,
+    "needs_you_badge": 0,
+    "needs_fixing": 0,
+    "updates_unread": 0,
+}
 _WALLET_KIND_PREFIXES = ("access.", "purchase.", "wallet.", "allowance.", "merchant.")
 _DEFAULT_REASON = "Agnes sent this to you"
 
@@ -321,11 +341,14 @@ def needs_you(row: dict[str, Any]) -> bool:
     return row.get("kind") in NEEDS_YOU_KINDS and row.get("resolved_at") is None
 
 
+def is_upkeep(row: dict[str, Any]) -> bool:
+    return row.get("kind") in UPKEEP_KINDS
+
+
 def inbox_counts(user_id: str) -> dict[str, int]:
-    from app.services.admin_queue_notify import ROLLED_UP_QUEUE_KEYS
     from src.repositories import notifications_inbox_repo
 
-    return notifications_inbox_repo().counts(user_id, sorted(NEEDS_YOU_KINDS), sorted(ROLLED_UP_QUEUE_KEYS))
+    return notifications_inbox_repo().counts(user_id, sorted(NEEDS_YOU_KINDS), sorted(UPKEEP_KINDS))
 
 
 def bell_counts(user_id: str) -> dict[str, int]:
@@ -378,7 +401,7 @@ def admin_signal_count(user: dict | None, *, wait: bool = True) -> int:
 def with_agents(counts: dict[str, int], agents: int, signals: int = 0) -> dict[str, int]:
     return {
         **counts,
-        "needs_you": int(counts.get("needs_you") or 0) + agents + signals,
+        "needs_you": int(counts.get("needs_you") or 0) + agents,
         "agents_need_you": agents,
         "admin_signals": signals,
     }
