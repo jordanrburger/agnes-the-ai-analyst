@@ -58,11 +58,12 @@ The automated daily regression (`rc-regression-daily.yml`) writes to the same
 `<daily-instance>` and to qa-baseline, so hold it first. Before anything
 writes to `<daily-instance>` or qa-baseline, run the hold block of
 keboola/agnes-fleet `.claude/skills/agnes-release/references/fleet.md` §3 (The
-release regression) in the foreground. It sets the repository variable
+release regression) in the foreground with `HOLD_HOURS=4` in place of `HOLD_HOURS=72`. It sets the repository variable
 `RC_DAILY_HOLD`, cancels the daily dispatchers already in flight and waits
 until no `rc-regression.yml` run is left. Continue only after it printed
 `HOLD OK`; a run that ends without it stops here. The hold expires by itself
-three days later and is never cleared by hand, as that section describes.
+four hours later (run the block again if the session takes longer) and is
+never cleared by hand, as that section describes.
 
 | Minute | Step |
 |---|---|
