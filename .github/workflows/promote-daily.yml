@@ -149,7 +149,7 @@ jobs:
           set -euo pipefail
           REPO="ghcr.io/${REPO_SLUG}"
           docker buildx imagetools inspect "$REPO@$DIGEST" --format '{{json .Image}}' \
-            | jq -r 'if has("config") then . else .["linux/amd64"] end | .config.Env[]' > image-env.txt
+            | jq -r 'if has("config") then . else .["linux/amd64"] end | .config.Env // [] | .[]' > image-env.txt
           TAG="$(sed -n 's/^AGNES_BUILD_TAG=//p' image-env.txt)"
           COMMIT="$(sed -n 's/^AGNES_COMMIT_SHA=//p' image-env.txt)"
           rm -f image-env.txt

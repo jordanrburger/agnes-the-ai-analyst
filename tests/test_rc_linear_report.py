@@ -191,3 +191,11 @@ def test_a_culprit_is_linked_only_when_it_is_a_pull_request_of_the_repository():
     bad = {**_finding(), "culprit": {"pr": "7", "url": "https://evil.example/pull/7"}}
     assert "- Culprit: [#7](https://github.com/o/r/pull/7)" in lr._finding_lines(good, RUN)
     assert not any("Culprit" in line for line in lr._finding_lines(bad, RUN))
+
+
+def test_a_regressed_fix_names_its_closed_predecessor_as_text():
+    closed = _issue("TEAG-3", closed=True)
+    actions = lr.plan([_finding()], {FP: [closed]}, RUN, _domain_for)
+    assert actions[0].kind == "create"
+    assert "An earlier fix regressed: [TEAG-3](" in actions[0].body
+    assert "{'identifier'" not in actions[0].body

@@ -165,7 +165,7 @@ def _new_issue_body(group: Sequence[Mapping[str, Any]], fp: str, run: Run, regre
     lines: list[str] = []
     if regressed_from is not None:
         lines += [
-            f"An earlier fix regressed: {_issue_ref(regressed_from)} was closed and the same test fails again.",
+            f"An earlier fix regressed: {_issue_text(regressed_from)} was closed and the same test fails again.",
             "",
         ]
     lines += [_run_line(run), "", *_group_lines(group, run), "", f"{FINGERPRINT_PREFIX}{fp}", _finding_marker(run, fp)]

@@ -87,12 +87,11 @@ jobs:
           attempt="${PROMOTION_RUN_ATTEMPT}"
           if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
             run_id="$(gh run list --workflow "${RC_PROMOTION_WORKFLOW}" --branch "${DEFAULT_BRANCH}" --status success --limit 1 \
-              --json databaseId,event,headBranch \
+              --json databaseId,attempt,event,headBranch,status,conclusion \
               | jq -r --arg branch "${DEFAULT_BRANCH}" \
-                '[.[] | select(.headBranch == $branch and (.event == "schedule" or .event == "workflow_dispatch")) | .databaseId][0] // ""')"
-          fi
-          if [ -n "${run_id}" ] && [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
-            attempt="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}" --jq .run_attempt)"
+                '[.[] | select(.headBranch == $branch and .status == "completed" and .conclusion == "success" and (.event == "schedule" or .event == "workflow_dispatch")) | "\(.databaseId) \(.attempt)"][0] // ""')"
+            attempt="${run_id#* }"
+            run_id="${run_id%% *}"
           fi
           if [ -z "${run_id}" ]; then
             echo "::error::no successful ${RC_PROMOTION_WORKFLOW} run on ${DEFAULT_BRANCH} from a schedule or a manual dispatch; run Promote :daily first"
