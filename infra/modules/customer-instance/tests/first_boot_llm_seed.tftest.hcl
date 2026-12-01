@@ -14,8 +14,8 @@ run "an_instance_without_the_seed_inputs_seeds_nothing" {
   command = plan
 
   assert {
-    condition     = length(setintersection(keys(local.instance_branding_map["agnes-prod"]), ["instance", "ai", "chat"])) == 0
-    error_message = "an instance that sets neither instance_slug nor llm_vertex must add no instance, ai or chat section to the seed"
+    condition     = length(setintersection(keys(local.instance_branding_map["agnes-prod"]), ["instance", "ai", "chat", "search"])) == 0
+    error_message = "an instance that sets neither instance_slug, llm_vertex nor search_models must add no instance, ai, chat or search section to the seed"
   }
 }
 
@@ -120,11 +120,69 @@ run "a_region_the_application_would_refuse_is_refused_at_plan" {
   expect_failures = [var.prod_instance]
 }
 
-run "every_new_instance_starts_with_better_search_on" {
+run "every_new_instance_starts_with_the_first_time_set" {
   command = plan
 
   assert {
-    condition     = yamldecode(base64decode(local.instance_branding_b64["agnes-prod"])).features == { better_search = true }
-    error_message = "the first-boot seed must switch better_search on and leave bge_m3_default to the model setup"
+    condition = { for k, v in yamldecode(base64decode(local.instance_branding_b64["agnes-prod"])) : k => v if contains(["features", "graph", "extraction"], k) } == {
+      features = {
+        better_search               = true
+        graph_auto_reconcile        = true
+        graph_merge_tools           = true
+        graph_word_order_key        = true
+        graph_write_time_resolution = true
+        library_knowledge_map       = true
+        search_index_mirror         = true
+      }
+      graph = {
+        document_status        = true
+        exact_answers          = true
+        record_organisations   = true
+        record_route           = true
+        record_unknown_sources = true
+        source_anchors         = true
+        typed_values           = true
+      }
+      extraction = { facts = { coverage_manifest_enabled = true } }
+    }
+    error_message = "the first-boot seed must switch on exactly the first-time set and leave bge_m3_default and fact extraction to the application default"
   }
+}
+
+run "search_models_seed_the_endpoint_without_a_key" {
+  command = plan
+
+  variables {
+    prod_instance = {
+      name = "agnes-prod"
+      search_models = {
+        embeddings_url   = "https://models.example.com/v1/embeddings"
+        embeddings_model = "BAAI/bge-m3"
+      }
+    }
+  }
+
+  assert {
+    condition = yamldecode(base64decode(local.instance_branding_b64["agnes-prod"])).search == {
+      embeddings = { url = "https://models.example.com/v1/embeddings", model = "BAAI/bge-m3", dimensions = 1024, timeout_ms = 3000 }
+    }
+    error_message = "search_models without a reranker_url must seed search.embeddings only, with no key"
+  }
+}
+
+run "a_reranker_url_without_a_model_is_refused" {
+  command = plan
+
+  variables {
+    prod_instance = {
+      name = "agnes-prod"
+      search_models = {
+        embeddings_url   = "https://models.example.com/v1/embeddings"
+        embeddings_model = "BAAI/bge-m3"
+        reranker_url     = "https://models.example.com/v1/rerank"
+      }
+    }
+  }
+
+  expect_failures = [var.prod_instance]
 }

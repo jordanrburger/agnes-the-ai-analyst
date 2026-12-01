@@ -53,6 +53,9 @@ person asks what leaves the instance.
    saving the settings is refused. A running container keeps its old value: on
    Compose, recreate `app` (and `extraction-worker` when it runs) after editing
    `.env`; a restart does not re-read it.
+   A new fleet instance given the module's `search_models` input already has the
+   addresses and models in its first `instance.yaml`; it still needs the key
+   (`agnes admin search-key set --value-stdin`) before the first upload.
 4. **Write the settings to a file** and show the diff:
    `agnes admin config apply search.yaml --dry-run`. Endpoint: `search.embeddings.url`,
    `.model`, `.dimensions` (and `search.reranker.*` when there is one). Built-in:
