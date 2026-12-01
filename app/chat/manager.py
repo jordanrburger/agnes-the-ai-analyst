@@ -3537,14 +3537,15 @@ class ChatManager:
 
         self._refuse_if_shutting_down("prepare a workspace")
         prepared_session = copy.deepcopy(session)
+        key = f"brain_score:{session.id}"
         try:
             return await self._workspace_preparations.run(
-                f"brain_score:{session.id}",
-                lambda: self._workdir_mgr.prepare_scoring_session_dir(prepared_session),
-                offload=True,
+                key, lambda: self._workdir_mgr.prepare_scoring_session_dir(prepared_session), offload=True
             )
         except ScoringPersonaUnavailable as exc:
             raise SessionRuntimeUnavailable("brain_score_persona_unavailable") from exc
+        finally:
+            self._workspace_preparations.forget(key)
 
     async def create_session(
         self,
@@ -5602,7 +5603,12 @@ class ChatManager:
 
         standing_version: str | None = None
         narrowed_subject: Any = None
-        if agent_row is not None and not is_action_mode_session(session) and not channel_seat:
+        if (
+            agent_row is not None
+            and not is_action_mode_session(session)
+            and not channel_seat
+            and not session_is_scoring(session)
+        ):
             memory_session = copy.deepcopy(session)
             memory_agent = copy.deepcopy(agent_row)
             narrowed_subject = await self._run_workspace_preparation(
@@ -10254,7 +10260,9 @@ class ChatManager:
         user = self._workdir_mgr.session_marketplace_user(session)
         if user is None:
             return None
-        return plugin_command_prompt(None, user, text)
+        from app.auth.scoring_identity import run_as_persona
+
+        return run_as_persona(session, plugin_command_prompt, None, user, text)
 
     async def _require_current_session_plugins(self, live: LiveSession) -> None:
         session = self._repo.get_session(live.chat_id)

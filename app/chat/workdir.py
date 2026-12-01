@@ -535,38 +535,42 @@ class WorkdirManager:
     def agent_workspace_prompt_override(self, session, agent_row: dict | None) -> str | None:
         if self._template_override_active():
             return None
-        from app.chat.agent_profile import graph_enabled_for, with_workspace_rails, workspace_prompt_override
         from app.chat.session_identity import narrowed_reader
-        from app.chat.workspace_prompt import render_sandbox_workspace_prompt
 
         resolved, reader = narrowed_reader(session)
+        return self._agent_prompt_override(session, agent_row, session.user_email, resolved, reader)
+
+    def _agent_prompt_override(
+        self, session, agent_row: dict | None, user_email: str, resolved: bool, reader
+    ) -> str | None:
+        from app.chat.agent_profile import graph_enabled_for, with_workspace_rails, workspace_prompt_override
+        from app.chat.workspace_prompt import render_sandbox_workspace_prompt
+
         override = None
         if resolved and agent_row is None:
-            rendered = render_sandbox_workspace_prompt(
-                session.user_email, server_url=self._server_url, access_reader=reader
-            )
+            rendered = render_sandbox_workspace_prompt(user_email, server_url=self._server_url, access_reader=reader)
             override = (
-                with_workspace_rails(rendered, user_email=session.user_email, session=session)
+                with_workspace_rails(rendered, user_email=user_email, session=session)
                 if rendered and rendered.strip()
                 else None
             )
-        elif resolved:
+        elif resolved and agent_row is not None:
             override = workspace_prompt_override(
                 agent_row,
                 lambda: render_sandbox_workspace_prompt(
-                    session.user_email,
+                    user_email,
                     server_url=self._server_url,
                     graph_enabled=graph_enabled_for(agent_row),
                     access_reader=reader,
                 ),
                 narrowed=reader is not None,
-                user_email=session.user_email,
+                user_email=user_email,
                 session=session,
             )
         if override is None and (not resolved or reader is not None):
             return with_workspace_rails(
                 (self._bundled_template_dir / "CLAUDE.md").read_text(encoding="utf-8"),
-                user_email=session.user_email,
+                user_email=user_email,
                 agent_id=(agent_row or {}).get("id"),
                 session=session,
             )
@@ -710,8 +714,15 @@ class WorkdirManager:
         record_user_delivery(user_email)
         early_admission.mark_startup("memory_record_done")
 
-    def run_init(self, user_email: str, workspace: Path | None = None) -> str | None:
+    def run_init(
+        self,
+        user_email: str,
+        workspace: Path | None = None,
+        *,
+        render_workspace_prompt: Callable[[str], str | None] | None = None,
+    ) -> str | None:
         ws = workspace or self.user_workspace(user_email)
+        render_prompt = render_workspace_prompt or self._render_workspace_prompt
         status = self._get_template_status()
         template_sha = None
         if status and status.configured and status.synced and self._fetch_template_zip is not None:
@@ -750,9 +761,9 @@ class WorkdirManager:
             # content `agnes init` writes on a laptop in default mode.
             # Best-effort: any failure leaves the bundled static CLAUDE.md in
             # place, so the agent always has *some* rails.
-            if self._render_workspace_prompt is not None:
+            if render_prompt is not None:
                 try:
-                    rendered = self._render_workspace_prompt(user_email)
+                    rendered = render_prompt(user_email)
                     if rendered and rendered.strip():
                         # An admin's editor-mode prompt replaces the shipped
                         # template, and with it the ```sources section.
@@ -914,6 +925,7 @@ class WorkdirManager:
     def refresh_session_marketplace(self, session, session_dir: Path) -> str | None:
         import tempfile
 
+        from app.auth.scoring_identity import run_as_persona
         from app.chat.marketplace_payload import MARKETPLACE_TREE_SUBDIR
         from app.chat.session_context import refresh_session_marketplace
 
@@ -928,7 +940,9 @@ class WorkdirManager:
             staging = Path(temporary)
             (staging / ".claude").mkdir()
             names = (
-                self._export_marketplace(identity, staging / MARKETPLACE_TREE_SUBDIR) if identity is not None else []
+                run_as_persona(session, self._export_marketplace, identity, staging / MARKETPLACE_TREE_SUBDIR)
+                if identity is not None
+                else []
             )
             fingerprint = None
             if self._marketplace_fingerprint is not None:
@@ -989,10 +1003,12 @@ class WorkdirManager:
         snapshot = self._read_session_marketplace_snapshot(session.id)
         if snapshot is not None and snapshot.get("session_id") != session.id:
             raise ValueError("marketplace launch identity mismatch")
+        from app.auth.scoring_identity import run_as_persona
+
         identity = self._session_marketplace_identity(session)
         if identity is None:
             raise ValueError("session marketplace identity unavailable")
-        current = self._marketplace_fingerprint(identity)
+        current = run_as_persona(session, self._marketplace_fingerprint, identity)
         if not isinstance(current, str):
             raise ValueError("invalid session marketplace fingerprint")
         if snapshot is None:
@@ -1409,25 +1425,65 @@ class WorkdirManager:
             shutil.rmtree(target)
 
     def prepare_scoring_session_dir(self, session) -> Path:
-        import shutil
-
+        from app.auth.admin_gate import run_with_gate_state
         from app.chat.session_identity import content_principal
 
         chat_id = session.id
         self._remove_scoring_root(chat_id)
         persona = content_principal(session, None)
+        persona_id = persona.get("id") if isinstance(persona, dict) else None
         persona_email = persona.get("email") if isinstance(persona, dict) else None
-        if not isinstance(persona_email, str) or not persona_email:
+        if not isinstance(persona_id, str) or not persona_id or not isinstance(persona_email, str) or not persona_email:
             raise ScoringPersonaUnavailable(chat_id)
+        return run_with_gate_state(persona_id, self._build_scoring_session_dir, session, persona)
+
+    def _scoring_agent_profile(self, session, persona: dict) -> tuple[dict | None, ChatProfile | None]:
+        agent_id = getattr(session, "agent_id", None)
+        if not agent_id:
+            return None, None
+        from app.chat import agent_profile
+        from app.chat.toolset_snapshot import snapshot_for_chat
+        from src.repositories import agents_repo
+
+        agent_row = agents_repo().get_by_id(agent_id, include_managed=True)
+        if agent_row is None:
+            raise ScoringPersonaUnavailable(session.id)
+        toolset = snapshot_for_chat(session.id, agent_row, str(persona["id"]), session.surface)
+        profile = agent_profile.build_profile(
+            agent_row, surface=session.surface, user_email=persona["email"], toolset=toolset, session=session
+        )
+        return agent_row, profile
+
+    def _build_scoring_session_dir(self, session, persona: dict) -> Path:
+        import shutil
+
+        from app.chat.workspace_prompt import render_sandbox_workspace_prompt, sandbox_reader
+
+        chat_id = session.id
+        persona_email = persona["email"]
+        reader = sandbox_reader(persona)
         root = scoring_root(chat_id)
         ws = root / "workspace"
         ws.mkdir(parents=True)
-        self.run_init(persona_email, ws)
+        self.run_init(
+            persona_email,
+            ws,
+            render_workspace_prompt=None
+            if self._render_workspace_prompt is None
+            else lambda email: render_sandbox_workspace_prompt(
+                email, server_url=self._server_url, access_reader=reader
+            ),
+        )
         sync_workspace_views_rails(ws)
         _reconcile_feature_gated_skills(
             ws, self._bundled_template_dir, allow_restore=not self._template_override_active()
         )
-        self._reconcile_marketplace(ws, persona_email)
+        export = self._export_marketplace
+        if export is not None:
+            try:
+                _reconcile_marketplace_tree(ws, lambda dest: export(persona, dest))
+            except Exception:
+                logger.warning("workdir: marketplace reconcile failed for scoring session %s", chat_id, exc_info=True)
         if self._materialize_memory_rules is not None:
             try:
                 self._materialize_memory_rules(persona_email, ws)
@@ -1437,12 +1493,18 @@ class WorkdirManager:
                 )
         (ws / "snapshots").mkdir(exist_ok=True)
         (ws / UPLOADS_DIRNAME).mkdir(exist_ok=True)
+        agent_row, profile = self._scoring_agent_profile(session, persona)
+        claude_md_override = None
+        if agent_row is not None and profile is None and not self._template_override_active():
+            claude_md_override = self._agent_prompt_override(session, agent_row, persona_email, True, reader)
         sdir = root / "sessions" / chat_id
         sdir.mkdir(parents=True)
         stored = self._repo.get_session(chat_id) if self._native_session_context else None
         managed_marketplace = stored is not None and self._export_marketplace is not None
         claude_src = ws / ".claude"
-        if claude_src.is_dir():
+        if profile is not None:
+            self._materialize_profile(sdir, ws, profile, exclude_marketplace=managed_marketplace)
+        elif claude_src.is_dir():
             shutil.copytree(
                 claude_src,
                 sdir / ".claude",
@@ -1451,8 +1513,12 @@ class WorkdirManager:
                     {"agnes-marketplace"} if managed_marketplace and Path(src) == claude_src else set()
                 ),
             )
+        if claude_md_override is not None:
+            self._apply_claude_md_override(sdir, claude_md_override)
         for entry in WORKSPACE_LINK_ENTRIES:
             if entry in (".claude", "CLAUDE.local.md"):
+                continue
+            if entry == "CLAUDE.md" and (profile is not None or claude_md_override is not None):
                 continue
             if entry == UPLOADS_DIRNAME:
                 (sdir / entry).mkdir()

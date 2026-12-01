@@ -36,6 +36,11 @@ class WorkspacePreparation:
                 await settle_owned(task)
             raise
 
+    def forget(self, user: str) -> None:
+        lock = self._locks.get(user.casefold())
+        if lock is not None and not lock.locked():
+            del self._locks[user.casefold()]
+
     async def close(self, timeout: float | None = None) -> bool:
         self._closed = True
         tasks = list(self._tasks)

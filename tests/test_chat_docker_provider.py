@@ -27,7 +27,6 @@ from app.chat.docker_provider import (
     container_name,
 )
 from app.chat.provider import SandboxCapacityError
-from tests.test_chat_workdir import bound_session, workdir_mgr  # noqa: F401
 
 
 class FakeStream:
@@ -1102,7 +1101,7 @@ def provider():
     return _provider(_fake_client())
 
 
-def test_docker_mounts_of_a_scoring_session_stay_inside_its_root(provider, workdir_mgr, bound_session):  # noqa: F811
+def test_docker_mounts_of_a_scoring_session_stay_inside_its_root(provider, workdir_mgr, bound_session):
     from app.chat.workdir import scoring_root
 
     sdir = workdir_mgr.prepare_scoring_session_dir(bound_session("att1", persona="analyst@test.com"))

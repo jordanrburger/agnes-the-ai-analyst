@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from contextvars import ContextVar, Token
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, TypeVar
 
 from app.auth.system_users import BRAIN_SCORE_RUNNER_USER_EMAIL
+
+T = TypeVar("T")
 
 SCORING_CLAIM = "brain_score"
 SCORING_VIA = "brain_score"
@@ -65,6 +68,15 @@ def binding_of_session(session: Any) -> ScoringBinding | None:
         initiator_user_id=session.initiator_user_id,
         acting_user_id=persona,
     )
+
+
+def run_as_persona(session: Any, fn: Callable[..., T], *args: Any) -> T:
+    binding = binding_of_session(session)
+    if binding is None:
+        return fn(*args)
+    from app.auth.admin_gate import run_with_gate_state
+
+    return run_with_gate_state(binding.acting_user_id, fn, *args)
 
 
 def _is_active(row: dict | None) -> bool:

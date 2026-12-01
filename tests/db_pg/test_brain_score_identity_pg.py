@@ -325,6 +325,7 @@ def test_mint_is_persona_with_claim_and_closed_gate_and_mcp_cache_is_per_attempt
 
 
 def test_content_principal_is_the_persona_and_fails_closed(scoring_world):
+    from app.chat.agent_profile import memory_reader_ids
     from app.chat.session_identity import content_principal
     from src.repositories import chat_session_repo
     from src.source_access.principal import is_view_as
@@ -333,8 +334,73 @@ def test_content_principal_is_the_persona_and_fails_closed(scoring_world):
     principal = content_principal(session, scoring_world.runner)
     assert principal["id"] == PERSONA
     assert is_view_as(principal)
+    assert memory_reader_ids(session) == [PERSONA]
     remove_admin_membership(INITIATOR)
     assert content_principal(session, scoring_world.runner) is None
+
+
+@pytest.fixture
+def scoring_workdir(scoring_world, tmp_path, monkeypatch):
+    from app.chat import session_context
+    from app.chat.persistence import ChatRepository
+    from app.chat.workdir import WorkdirManager
+    from app.chat.workspace_prompt import render_sandbox_workspace_prompt
+    from app.utils import get_data_dir
+    from src import claude_md
+
+    monkeypatch.setattr(
+        claude_md,
+        "_load_default_template",
+        lambda: "ADMIN={{ user.is_admin }} TABLES:{% for t in tables %} {{ t.name }}{% endfor %}\n",
+    )
+    monkeypatch.setattr(session_context, "_data_overview_enabled", lambda: True)
+    bundled = tmp_path / "bundled"
+    (bundled / ".claude").mkdir(parents=True)
+    (bundled / "CLAUDE.md").write_text("default")
+    (bundled / ".claude" / "settings.json").write_text("{}")
+    return WorkdirManager(
+        data_dir=get_data_dir(),
+        repo=ChatRepository(None),
+        bundled_template_dir=bundled,
+        server_url="https://agnes.example",
+        agnes_version="0.0.0",
+        get_marketplace_sha=lambda: "sha",
+        get_template_status=lambda: None,
+        render_workspace_prompt=lambda email: render_sandbox_workspace_prompt(
+            email, server_url="https://agnes.example"
+        ),
+    )
+
+
+def _prepared(workdir, session_id: str):
+    from src.repositories import chat_session_repo
+
+    sdir = workdir.prepare_scoring_session_dir(chat_session_repo().get_session(session_id))
+    overview = next(sdir.glob(".claude/rules/agnes_data*.md"), None)
+    return sdir, (sdir / "CLAUDE.md").read_text(), overview.read_text() if overview else ""
+
+
+def test_scoring_workspace_is_the_personas_prompt_overview_and_agent(scoring_world, scoring_workdir):
+    from app.chat.workspace_prompt import render_sandbox_workspace_prompt
+    from src.repositories import agents_repo
+
+    sdir, prompt, overview = _prepared(scoring_workdir, scoring_world.session_id)
+    assert "orders" in prompt and "salaries" not in prompt
+    assert "orders" in overview and "salaries" not in overview
+    assert "ADMIN=True" in (render_sandbox_workspace_prompt("admin@test.com", server_url="https://agnes.example") or "")
+    _, admin_prompt, admin_overview = _prepared(
+        scoring_workdir, scoring_world.bind_second_session(persona=INITIATOR, attempt="att-admin")
+    )
+    assert "ADMIN=False" in admin_prompt
+    assert "salaries" not in admin_prompt and "salaries" not in admin_overview
+    agents_repo().create(
+        id="pirate", owner_user_id=PERSONA, name="Pirate", slug="pirate", system_prompt="Answer like a pirate."
+    )
+    _, agent_prompt, _ = _prepared(
+        scoring_workdir, scoring_world.bind_second_session(attempt="att-agent", agent_id="pirate")
+    )
+    assert "Answer like a pirate." in agent_prompt
+    scoring_workdir.purge_scoring_session_dir(sdir.name)
 
 
 def test_mint_refuses_a_non_passthrough_or_foreign_agent(scoring_world):

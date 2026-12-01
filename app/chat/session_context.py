@@ -76,13 +76,19 @@ def _data_overview_members(session: Any, conn: Any = None, owner: dict[str, Any]
     if not user_email or started_at is None:
         return {}
     from app.auth.scoring_identity import session_is_scoring
+    from app.chat.session_identity import content_principal, narrows_the_caller
     from src.source_access.channel_reach import is_channel_session
+    from src.source_access.principal import READ_ACTOR_KEY
 
-    if getattr(session, "agent_id", None) or is_channel_session(session) or session_is_scoring(session):
+    persona = None
+    if session_is_scoring(session):
+        persona = content_principal(session, owner)
+        if not isinstance(persona, dict) or not persona.get("email"):
+            return {}
+        user_email = persona["email"]
+    elif getattr(session, "agent_id", None) or is_channel_session(session):
         if owner is None:
             return {}
-        from app.chat.session_identity import content_principal, narrows_the_caller
-
         principal = content_principal(session, owner)
         if principal is None or narrows_the_caller(principal, owner):
             return {}
@@ -92,6 +98,8 @@ def _data_overview_members(session: Any, conn: Any = None, owner: dict[str, Any]
             return {}
         from app.chat.workspace_prompt import sandbox_reader
 
+        if persona is not None:
+            user = {**user, READ_ACTOR_KEY: persona[READ_ACTOR_KEY]}
         user = sandbox_reader(user)
         inputs = _gather_overview_inputs(user, conn, as_of=started_at)
         if inputs is None:
