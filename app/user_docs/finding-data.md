@@ -165,7 +165,7 @@ From a terminal, `agnes collections reindex-folder <collection> <folder or link>
 
 ## Reading the context of a search result
 
-Ask Agnes to check the paragraphs around a document match when a condition or
+Ask your agent to check the paragraphs around a document match when a condition or
 exception could change the answer. From a terminal, run
 `agnes collections search "search terms" --json`, then use the result's IDs
 in `agnes collections cat <corpus_id> <file_id> --chunk-id <chunk_id>`.
