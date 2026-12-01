@@ -202,8 +202,9 @@ See the [development workflow](CONTRIBUTING.md#dev-workflow).
 Ready, not draft, once the change, its changelog fragment and your lane are
 done and the person you work for wants it shipped (unsure: draft, and ask);
 before it, [resolve its ticket](CONTRIBUTING.md#pr-ticket-requirement). Then
-arm autofix and `gh pr merge <N> --merge --auto`, run `pr-next-step` after
-every push, never merge `main` in just because it moved, and after
+arm autofix, run `pr-next-step` after every push and arm auto-merge
+(`gh pr merge <N> --merge --auto`) only when it says so, after Devin's
+verdict, never merge `main` in just because it moved, and after
 merge watch `release.yml` until `smoke-test` is green; a fired rollback: read
 its tracking issue before any push. Every step and Devin's approval:
 [`CONTRIBUTING.md`](CONTRIBUTING.md#landing-a-pr--the-merge-queue-is-the-gate-not-the-review-badge),
