@@ -672,12 +672,12 @@ def test_a_schedule_is_saved_only_with_its_tools_approved_for_runs_nobody_watche
         found = needs[",".join(names)]
         return ScheduleTools(names=list(names), grants=found.grants, blockers=found.blockers)
 
-    def grant(key, mutating=False):
-        return {"key": key, "name": key.split(".")[-1], "source": "Mail", "mutating": mutating}
+    def grant(key, mutating=False, standing=False):
+        return {"key": key, "name": key.split(".")[-1], "source": "Mail", "mutating": mutating, "standing": standing}
 
     monkeypatch.setattr("app.api.agent_schedule_proposals.check_schedule_tools", checked)
     needs["mail.read,mail.label"] = ScheduleTools(grants=[grant("tool:mail.read"), grant("tool:mail.label", True)])
-    needs["mail.label"] = ScheduleTools(grants=[grant("tool:mail.label", True)])
+    needs["mail.label"] = ScheduleTools(grants=[grant("tool:mail.label", True, standing=True)])
     needs["mail.send"] = ScheduleTools(
         blockers=[{"name": "mail.send", "source": "Mail", "code": "always_asks", "message": "m", "remedy": "r"}]
     )
@@ -705,6 +705,11 @@ def test_a_schedule_is_saved_only_with_its_tools_approved_for_runs_nobody_watche
     assert _undo(world, first["id"]).status_code == 200
     assert _undo(world, third["id"]).status_code == 200
     assert approvals.list_keys(world.agent_id) == ["tool:mail.label", "tool:mail.read"]
+    assert _undo(world, second["id"]).status_code == 200
+    assert approvals.list_keys(world.agent_id) == ["tool:mail.read"]
+    second = _propose(world, session, name="Evening labels", tools=["mail.label"]).json()
+    assert approvals.list_keys(world.agent_id) == ["tool:mail.read"]
+    approvals.replace(world.agent_id, ["tool:mail.label", "tool:mail.read"], actor_id="owner1")
 
     _level("ask")
     pending = _propose(world, session, name="Later", tools=["slack.read"]).json()

@@ -150,8 +150,13 @@ def _conflict_code(exc: ScheduleConflict) -> str:
     return "schedule_name_taken" if exc.code == "name_taken" else "schedule_changed"
 
 
+def _keys(value: Any) -> set[str]:
+    grants = json.loads(value) if isinstance(value, str) else value
+    return {str(grant["key"]) if isinstance(grant, dict) else str(grant) for grant in grants or []}
+
+
 def _grant_tools_on(conn: Any, proposal: dict[str, Any], owner_user_id: str) -> list[str]:
-    keys = sorted({str(grant["key"]) for grant in proposal.get("tool_grants") or []})
+    keys = sorted({str(grant["key"]) for grant in proposal.get("tool_grants") or [] if not grant.get("standing")})
     if not keys:
         return []
     inserted = conn.execute(
@@ -166,22 +171,25 @@ def _grant_tools_on(conn: Any, proposal: dict[str, Any], owner_user_id: str) -> 
 
 
 def _withdraw_tools_on(conn: Any, proposal: dict[str, Any]) -> list[str]:
-    granted = [str(key) for key in proposal.get("granted_keys") or []]
-    if not granted:
+    used = _keys(proposal.get("tool_grants"))
+    if not used:
         return []
-    rows = conn.execute(
+    others = conn.execute(
         sa.text(
-            "SELECT p.tool_grants FROM agent_schedule_proposals p "
-            "JOIN agent_schedules s ON s.id = p.schedule_id "
-            "WHERE p.agent_id = :a AND p.id <> :id AND p.status IN ('applied', 'created') "
-            "AND p.action IN ('create', 'update') AND p.tool_grants IS NOT NULL"
+            "SELECT p.id, p.status, p.tool_grants, p.granted_keys, s.id AS live FROM agent_schedule_proposals p "
+            "LEFT JOIN agent_schedules s ON s.id = p.schedule_id "
+            "WHERE p.agent_id = :a AND p.id <> :id AND p.action IN ('create', 'update') "
+            "AND (p.tool_grants IS NOT NULL OR p.granted_keys IS NOT NULL)"
         ),
         {"a": proposal["agent_id"], "id": proposal["id"]},
-    ).scalars()
-    still_needed = {
-        str(grant["key"]) for value in rows for grant in (json.loads(value) if isinstance(value, str) else value) or []
-    }
-    withdrawn = [key for key in granted if key not in still_needed]
+    ).mappings()
+    still_needed: set[str] = set()
+    granted_by_schedules = _keys(proposal.get("granted_keys"))
+    for row in others:
+        granted_by_schedules |= _keys(row["granted_keys"])
+        if row["status"] in ("applied", "created") and row["live"] is not None:
+            still_needed |= _keys(row["tool_grants"])
+    withdrawn = sorted((used & granted_by_schedules) - still_needed)
     if withdrawn:
         conn.execute(
             sa.text("DELETE FROM agent_tool_approvals WHERE agent_id = :a AND grant_key = ANY(:keys)"),

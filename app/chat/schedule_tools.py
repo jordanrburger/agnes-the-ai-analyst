@@ -96,7 +96,7 @@ def _passthrough(row: Any, result: ScheduleTools, requested: str, agent_id: str)
     if row.status == "available" and not row.asks_approval:
         standing = approved_grant_key_for_frame(_frame(row), agent_id)
         if standing is not None:
-            result.grants.append(_grant(standing, row))
+            result.grants.append({**_grant(standing, row), "standing": True})
         return
     if row.code == "approval_required":
         if approval_level.is_critical(_frame(row), None):

@@ -23,10 +23,23 @@ export function scheduleProposalsApi(api: ApiClient) {
 
 export type ScheduleProposalsClient = ReturnType<typeof scheduleProposalsApi>
 
+type BlockedTool = { name?: unknown; source?: unknown; message?: unknown; remedy?: unknown }
+
+function blockedToolsText(detail: object): string {
+  const tools = 'tools' in detail && Array.isArray(detail.tools) ? (detail.tools as BlockedTool[]) : []
+  return tools
+    .map((tool) => {
+      const label = tool.source ? `${String(tool.source)}: ${String(tool.name)}` : String(tool.name)
+      return [`${label}.`, tool.message, tool.remedy].filter(Boolean).map(String).join(' ')
+    })
+    .join(' ')
+}
+
 export function proposalErrorText(error: unknown): string {
   const detail = (error as { detail?: unknown } | null)?.detail
   if (detail && typeof detail === 'object' && 'message' in detail && detail.message) {
-    return String(detail.message)
+    const tools = blockedToolsText(detail)
+    return tools ? `${String(detail.message)} ${tools}` : String(detail.message)
   }
   return 'Could not complete that action.'
 }
