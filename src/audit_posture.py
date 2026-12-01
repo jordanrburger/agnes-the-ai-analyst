@@ -1313,6 +1313,8 @@ POSTURE: dict[str, str] = {
     "POST /api/users/{user_id}/activate": "user.activate",
     "POST /api/users/{user_id}/identity-relink": "user.identity_relink",
     "POST /api/users/{user_id}/deactivate": "user.deactivate",
+    "POST /api/users/{user_id}/email": "user.email_change",
+    "POST /api/users/{user_id}/merge": "user.merge",
     "POST /api/users/{user_id}/reset-password": "user.reset_password",
     "POST /api/users/{user_id}/set-password": "user.set_password",
     # -- app.api.v2_scan -------------------------------------------------------

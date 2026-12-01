@@ -2439,16 +2439,14 @@ async def lifespan(app):
         # in the uvicorn --reload master too, and duckdb >=1.5 holds an
         # exclusive per-process file lock on system.duckdb that would then
         # block the worker.
-        from app.auth.dependencies import get_local_dev_email, is_local_dev_mode
-        from src.user_identity import normalize_email
+        from app.auth.dependencies import is_local_dev_mode
+        from src.accounts.guards import seed_admin_email
 
         # Normalized on the way in: this is an account-CREATING path, and a
         # mixed-case SEED_ADMIN_EMAIL over an existing normalized row used to
         # mint a second account and put Admin/Everyone on the copy the person
         # never signs in as (every auth door resolves the OLDEST match).
-        seed_email = normalize_email(
-            os.environ.get("SEED_ADMIN_EMAIL") or (get_local_dev_email() if is_local_dev_mode() else None) or ""
-        )
+        seed_email = seed_admin_email()
         if seed_email:
             try:
                 from src.db import SYSTEM_ADMIN_GROUP, SYSTEM_EVERYONE_GROUP

@@ -65,6 +65,10 @@ class FakeIncus:
         self.calls.append(("start", name))
         self.instances[name]["status"] = "Running"
 
+    async def set_devices(self, name, current, devices):
+        self.calls.append(("set_devices", name, devices))
+        self.instances[name]["devices"] = devices
+
     async def stop(self, name, force=False):
         self.calls.append(("stop", name))
         self.instances[name]["status"] = "Stopped"
@@ -148,6 +152,26 @@ def test_up_is_idempotent_and_starts_a_stopped_computer(client, fake):
     r = client.post(f"/computers/{NAME}/up", json=spec(), headers=H)
     assert r.json()["state"] == "running" and r.json()["launched"] is False
     assert [c[0] for c in fake.calls if c[0] in ("launch", "start", "volume_create")] == ["start"]
+
+
+def test_up_remounts_a_changed_share_on_a_stopped_computer_only(client, fake):
+    client.post(f"/computers/{NAME}/up", json=spec(), headers=H)
+    fake.instances[NAME]["devices"] = {
+        "home": {"type": "disk", "path": "/home/agent", "source": f"{NAME}-home"},
+        "share0": {"type": "disk", "source": "/data/users/old@x.io", "path": "/data/users/old@x.io"},
+    }
+    fake.instances[NAME]["status"] = "Stopped"
+    fake.calls.clear()
+    client.post(f"/computers/{NAME}/up", json=spec(), headers=H)
+    names = [c[0] for c in fake.calls if c[0] in ("set_devices", "start")]
+    assert names == ["set_devices", "start"]
+    devices = next(c for c in fake.calls if c[0] == "set_devices")[2]
+    assert devices["share0"]["source"] == "/data/users/u@x.io"
+    assert devices["home"]["source"] == f"{NAME}-home"
+    fake.instances[NAME]["status"] = "Stopped"
+    fake.calls.clear()
+    client.post(f"/computers/{NAME}/up", json=spec(), headers=H)
+    assert [c[0] for c in fake.calls if c[0] in ("set_devices", "start")] == ["start"]
 
 
 def test_up_tolerates_a_start_that_lost_a_race_but_left_it_running(client, fake):

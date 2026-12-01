@@ -9954,6 +9954,13 @@ in `src/artifacts/viewer_authors.py`.
   caller fails the test until its author reads this rule. Which actor such a
   caller passes is still a review item, since no structural check can tell a
   target owner from a source author.
+  The one exception is an account merge: the merged account and the
+  survivor are one person, so the merge re-attributes the merged account's
+  versions, page versions, admin review overrides (`admin:<id>`) and data
+  identity to the survivor in `ArtifactsService.reattribute_merged_author`,
+  which only the account merge calls (`src/accounts/merge.py`, through the
+  `artifact_authorship` handler). Its repository write is in the same guard:
+  no other function may call `reattribute_author`.
 - **ART-3 — Viewer data is served only while the version's author is
   approved.** Checked against current group membership on every read
   (`version_author_approved`); removing someone from the group holds the data

@@ -1158,6 +1158,15 @@ def import_token(
 
     import jwt as pyjwt
 
+    if os.environ.get("AGNES_SESSION_ID"):
+        _emit_typed_error(
+            "sandbox_credential_not_allowed",
+            "agnes auth import-token is not used in a chat sandbox: the chat signs the CLI in for you, "
+            "and no token is needed.",
+            as_json=False,
+        )
+        raise typer.Exit(1)
+
     if not token:
         token = typer.prompt("Token", hide_input=True).strip()
     if not token:

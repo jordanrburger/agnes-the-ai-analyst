@@ -778,6 +778,8 @@ def resolve_token_to_user(
         channel_principal, channel_reason = build_channel_principal(session_id, turn_id, attempt)
         if channel_principal is None:
             return None, channel_reason or "invalid_token"
+        if _minted_before_merge(payload, [*channel_principal.member_user_ids, channel_principal.actor_user_id]):
+            return None, "invalid_token"
         from app.auth.run_identity import session_agent_is_paused
 
         if session_agent_is_paused(session_id):
@@ -851,6 +853,8 @@ def resolve_token_to_user(
                 return None, "invalid_token"
             if not bool(caller.get("active", True)):
                 return None, "deactivated"
+            if _minted_before_merge(payload, [owner["id"], caller["id"]]):
+                return None, "invalid_token"
             agent_principal = AgentPrincipal(
                 session_id=chat_session_id,
                 agent_id=agent_id,
@@ -889,7 +893,11 @@ def resolve_token_to_user(
     if not user:
         return None, "user_not_found"
     if not bool(user.get("active", True)):
+        user = _merge_survivor(user, payload, token) or user
+    if not bool(user.get("active", True)):
         return None, "deactivated"
+    if chat_session_id and _minted_before_merge(payload, [user["id"]]):
+        return None, "invalid_token"
 
     if channel_session is not None:
         from src.source_access.channel_reach import channel_principal
@@ -1066,6 +1074,68 @@ def resolve_token_to_user(
         _schedule_group_resync(user)
     _stash_payload(request, payload)
     return user, None
+
+
+def _merge_survivor(merged: dict, payload: Mapping[str, Any], token: str) -> dict | None:
+    typ = payload.get("typ")
+    oauth = typ == "session" and payload.get("scope") == "mcp-oauth"
+    if typ not in _PAT_LIKE_TYPES and not oauth:
+        return None
+    from src.repositories import RequiresPostgresBackend, account_merges_repo, users_repo
+
+    try:
+        survivor_id = account_merges_repo().merged_into(merged["id"])
+    except RequiresPostgresBackend:
+        return None
+    if not survivor_id:
+        return None
+    holder = _oauth_token_holder(token) if oauth else _moved_token_holder(payload)
+    if holder != survivor_id:
+        return None
+    return users_repo().get_by_id(survivor_id)
+
+
+def _minted_before_merge(payload: Mapping[str, Any], user_ids: list[str]) -> bool:
+    from src.repositories import RequiresPostgresBackend, account_merges_repo
+
+    try:
+        merged_at = account_merges_repo().last_merged_into(user_ids)
+    except RequiresPostgresBackend:
+        return False
+    if merged_at is None:
+        return False
+    from app.auth.jwt import ISSUED_AT_MICROS_CLAIM
+
+    micros = payload.get(ISSUED_AT_MICROS_CLAIM)
+    if isinstance(micros, int) and not isinstance(micros, bool):
+        return micros < int(merged_at.timestamp() * 1_000_000)
+    issued = payload.get("iat")
+    if isinstance(issued, bool) or not isinstance(issued, (int, float)):
+        return True
+    return int(issued) <= int(merged_at.timestamp())
+
+
+def _oauth_token_holder(token: str) -> str | None:
+    from app.auth.mcp_oauth import issued_access_token
+
+    access = issued_access_token(token)
+    return access.subject if access is not None else None
+
+
+def _moved_token_holder(payload: Mapping[str, Any]) -> str | None:
+    from src.repositories import access_token_repo, agents_repo
+
+    record = access_token_repo().get_by_id(payload.get("jti", ""))
+    if not record:
+        return None
+    agent_id = payload.get("agent_id") if payload.get("typ") == "agent_pat" else None
+    if (record.get("agent_id") or None) != (agent_id or None):
+        return None
+    if agent_id:
+        agent = agents_repo().get_by_id(agent_id)
+        if not agent or agent.get("owner_user_id") != record.get("user_id"):
+            return None
+    return record.get("user_id")
 
 
 def _channel_narrowed(session, intersection):
