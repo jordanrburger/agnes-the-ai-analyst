@@ -29,7 +29,7 @@ def test_every_collected_remote_test_file_belongs_to_exactly_one_shard_and_has_a
     node_ids = shards_mod.collect_node_ids()
     problems = shards_mod.check(shards_mod.load_shards(), node_ids)
     problems += domains_mod.check(domains_mod.load_domains(), node_ids)
-    assert problems == []
+    assert not problems, "\n".join(problems)
 
 
 def test_a_file_in_no_shard_and_a_file_in_two_shards_are_both_reported():

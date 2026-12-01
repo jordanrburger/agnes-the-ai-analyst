@@ -104,9 +104,9 @@ def normalize(test_id: str) -> str:
     path, rest = _split(test_id.strip())
     path = path.replace("\\", "/").removeprefix("./")
     marker = "/" + SUITE_PREFIX
-    checkout = REPO_ROOT.as_posix().rstrip("/") + "/"
-    if path.startswith(checkout):
-        path = path.removeprefix(checkout)
+    local_suite = REPO_ROOT.as_posix().rstrip("/") + "/" + SUITE_PREFIX
+    if path.startswith(local_suite):
+        path = SUITE_PREFIX + path.removeprefix(local_suite)
     elif _is_absolute(path) and marker in path:
         path = SUITE_PREFIX + path.rsplit(marker, 1)[1]
     if not path.startswith(SUITE_PREFIX):
@@ -140,10 +140,10 @@ def _prefix_problem(prefix: str) -> str | None:
 def load_domains(path: Path = DEFAULT_DOMAINS) -> DomainMap:
     try:
         raw = yaml.load(path.read_text(encoding="utf-8"), Loader=_UniqueKeyLoader)
-    except (OSError, ValueError, yaml.YAMLError) as exc:
-        raise DomainError(f"cannot read {path}: {type(exc).__name__}") from exc
     except DomainError as exc:
         raise DomainError(f"{path.name}: {exc}") from exc
+    except (OSError, ValueError, LookupError, AttributeError, TypeError, RecursionError, yaml.YAMLError) as exc:
+        raise DomainError(f"cannot read {path}: {type(exc).__name__}") from exc
     if not isinstance(raw, dict) or set(raw) != TOP_KEYS:
         raise DomainError(f"{path.name}: needs exactly the keys {sorted(TOP_KEYS)}")
     if type(raw["version"]) is not int or raw["version"] != SUPPORTED_VERSION:
@@ -232,6 +232,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("tests", nargs="*")
     parser.add_argument("--domains", type=Path, default=DEFAULT_DOMAINS)
     args = parser.parse_args(argv)
+    if args.command == "check" and args.tests:
+        parser.error("check takes no test ids")
+    if args.command == "resolve" and not args.tests:
+        parser.error("resolve needs at least one test id")
     try:
         domains = load_domains(args.domains)
         if args.command == "check":
