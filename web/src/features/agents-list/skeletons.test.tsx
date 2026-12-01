@@ -20,7 +20,7 @@ describe('compact list skeleton', () => {
   })
 
   it('marks the first paint compact before the bundle runs', () => {
-    const firstPaint = (search: string) => {
+    const firstPaint = (search: string, attribute = 'data-compact') => {
       window.history.replaceState(null, '', `/agents${search}`)
       const host = document.createElement('div')
       const tag = document.createElement('script')
@@ -31,12 +31,14 @@ describe('compact list skeleton', () => {
       } finally {
         Reflect.deleteProperty(document, 'currentScript')
       }
-      return host.hasAttribute('data-compact')
+      return host.hasAttribute(attribute)
     }
     window.localStorage.setItem('agnes.agents.display', JSON.stringify({ preview: 'hide' }))
     expect(firstPaint('')).toBe(true)
     expect(firstPaint('?order=name')).toBe(false)
     window.localStorage.clear()
     expect(firstPaint('?preview=hide')).toBe(true)
+    expect(firstPaint('?view=scheduled', 'data-no-display')).toBe(true)
+    expect(firstPaint('', 'data-no-display')).toBe(false)
   })
 })

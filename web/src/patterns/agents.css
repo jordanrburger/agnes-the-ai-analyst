@@ -2353,6 +2353,10 @@ body:has(#agent-panel-asks-before[aria-expanded='true'])
   flex: 1 1 100%;
 }
 
+.agents-skeleton[data-no-display] .agents-skeleton__display {
+  display: none;
+}
+
 .agents-skeleton[data-no-meta] .chat-thread-header__sub {
   display: none;
 }
