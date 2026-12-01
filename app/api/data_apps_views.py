@@ -222,7 +222,6 @@ _UNPROCESSABLE_CODES = frozenset(
         "identity_header_name_invalid",
         "identity_header_value_invalid",
         "identity_headers_missing",
-        "views_file_too_many_actions",
         "about_invalid",
         "chart_duplicate",
         "chart_invalid",

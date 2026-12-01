@@ -6,6 +6,7 @@ import { ConnectBody, ConnectChoice, useToolSelection } from '../features/connec
 import { connectGate } from '../features/connect/redirect'
 import { homeApi } from '../features/home/api'
 import { LandingPage, LandingSkeletonRows } from '../patterns/LandingPage'
+import { brandNames } from '../brand'
 
 interface ConnectSearch {
   tool?: string
@@ -27,8 +28,7 @@ function ConnectRoute() {
   const search = Route.useSearch()
   const client = useMemo(() => homeApi(api), [api])
   const query = useQuery({ queryKey: ['home', 'page'], queryFn: () => client.page() })
-  const brand = bootstrap.instance.brand || 'Agnes'
-  const brandShort = bootstrap.instance.brand_short || brand
+  const { full: brand, short: brandShort } = brandNames(bootstrap.instance)
   const data = query.data
   const selection = useToolSelection(data, search.tool ?? null)
 

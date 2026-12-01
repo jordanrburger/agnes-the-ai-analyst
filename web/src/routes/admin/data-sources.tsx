@@ -18,6 +18,7 @@ import { WorkspaceHelp } from '../../features/admin-data-sources/WorkspaceHelp'
 import { useSourceActions } from '../../features/admin-data-sources/SourceActions'
 import type { DataSource } from '../../features/admin-data-sources/types'
 import { humanError } from '../../api/errorMessages'
+import { brandNames } from '../../brand'
 
 const ADD_HREF = '/admin/data-sources?add=1'
 
@@ -113,7 +114,7 @@ function AdminDataSourcesRoute() {
           'Manage the sources for your tables and searchable documents.'
         ) : (
           <>
-            Where the tables come from — the sources {bootstrap.instance.brand || 'Agnes'} pulls
+            Where the tables come from — the sources {brandNames(bootstrap.instance).full} pulls
             from, what it registered, and how those tables reach people. Looking to connect an MCP
             server instead? See <AppLink href="/admin/mcp-sources">MCP sources</AppLink> — the tools
             an agent calls at runtime.
@@ -218,7 +219,7 @@ function AdminDataSourcesRoute() {
           sources={overview.data?.sources ?? []}
           availableDocumentSources={documentTypes}
           initial={initialChoice(search.add === undefined ? undefined : String(search.add))}
-          brand={bootstrap.instance.brand || 'Agnes'}
+          brand={brandNames(bootstrap.instance).full}
           fromPackageBuilder={fromPackageBuilder}
           onSharePoint={() => setSearch({ add: undefined, sharepoint: 'new', sp: undefined })}
           sharePoint={overview.data?.sharepoint_available === true}
