@@ -22,8 +22,8 @@ COMPONENTS = Path(__file__).parents[1] / "app/web/static/artifacts/agnes-compone
 
 _HARNESS = r"""
 const vm = require('node:vm');
-const SOURCE = __SOURCE__;
-const COMPONENTS = __COMPONENTS__;
+const SOURCE = require('node:fs').readFileSync(__SOURCE__, 'utf8');
+const COMPONENTS = require('node:fs').readFileSync(__COMPONENTS__, 'utf8');
 const SCENARIO = __SCENARIO__;
 
 const calls = [];
@@ -637,8 +637,8 @@ def _run(scenario: str) -> dict:
     if not node:
         pytest.skip("Node is needed to execute the live-data helper")
     script = (
-        _HARNESS.replace("__SOURCE__", json.dumps(HELPER.read_text()))
-        .replace("__COMPONENTS__", json.dumps(COMPONENTS.read_text()))
+        _HARNESS.replace("__SOURCE__", json.dumps(str(HELPER)))
+        .replace("__COMPONENTS__", json.dumps(str(COMPONENTS)))
         .replace("__SCENARIO__", json.dumps(scenario))
     )
     run = subprocess.run([node, "-"], input=script, capture_output=True, text=True, timeout=20, check=False)
@@ -785,8 +785,8 @@ STATUS_BAR = Path(__file__).parents[1] / "app/web/static/artifacts/status-bar.js
 
 _CHROME_HARNESS = r"""
 const vm = require('node:vm');
-const STATUS = __STATUS__;
-const HELPER = __HELPER__;
+const STATUS = require('node:fs').readFileSync(__STATUS__, 'utf8');
+const HELPER = require('node:fs').readFileSync(__HELPER__, 'utf8');
 
 function node(tag) {
   return {
@@ -859,8 +859,8 @@ def test_the_status_bar_says_disconnected_and_names_missing_columns_without_a_re
     node = shutil.which("node")
     if not node:
         pytest.skip("Node is needed to execute the reader chrome")
-    script = _CHROME_HARNESS.replace("__STATUS__", json.dumps(STATUS_BAR.read_text())).replace(
-        "__HELPER__", json.dumps(HELPER.read_text())
+    script = _CHROME_HARNESS.replace("__STATUS__", json.dumps(str(STATUS_BAR))).replace(
+        "__HELPER__", json.dumps(str(HELPER))
     )
     run = subprocess.run([node, "-e", script], capture_output=True, text=True, timeout=20, check=False)
     assert run.returncode == 0, run.stderr
@@ -892,7 +892,7 @@ def test_bind_marks_an_element_with_its_query_and_row_key():
 
 _FILTER_HARNESS = r"""
 const vm = require('node:vm');
-const COMPONENTS = __COMPONENTS__;
+const COMPONENTS = require('node:fs').readFileSync(__COMPONENTS__, 'utf8');
 const SCENARIO = __SCENARIO__;
 const DATA = __DATA__;
 
@@ -1340,7 +1340,7 @@ def _filter(scenario: str, data: object = None) -> dict:
         pytest.skip("Node is needed to execute the report components")
     script = (
         _FILTER_HARNESS.replace("__DATA__", json.dumps(data))
-        .replace("__COMPONENTS__", json.dumps(COMPONENTS.read_text()))
+        .replace("__COMPONENTS__", json.dumps(str(COMPONENTS)))
         .replace("__SCENARIO__", json.dumps(scenario))
     )
     run = subprocess.run([node, "-"], input=script, capture_output=True, encoding="utf-8", timeout=20, check=False)
@@ -1430,10 +1430,19 @@ def test_the_size_check_encodes_params_exactly_like_the_server():
     assert result == {"ascii": False, "pairs32": False, "pairs33": True}
 
 
-def test_a_component_added_later_refuses_a_report_param_of_another_type():
-    result = _filter("late_component_of_another_type")
+@pytest.mark.parametrize(
+    ("scenario", "refusal"),
+    [
+        ("late_component_of_another_type", "This number does not support Accounts filtering"),
+        ("late_date_target", "This number does not support Accounts filtering"),
+        ("late_panel_declares_another_type", "This number does not support Cutoff filtering"),
+        ("late_date_target_impossible_day", "This number does not support Accounts filtering"),
+    ],
+)
+def test_a_late_panel_refuses_a_report_value_that_does_not_fit_its_declaration(scenario, refusal):
+    result = _filter(scenario)
     assert result["newRuns"] == []
-    assert "This number does not support Accounts filtering" in result["late"]
+    assert refusal in result["late"]
 
 
 def test_a_published_default_missing_from_the_options_is_shown_and_kept_on_apply():
@@ -1452,12 +1461,6 @@ def test_a_data_sync_with_the_same_options_keeps_the_control_and_its_focus():
 def test_a_single_select_never_lists_more_than_the_cap():
     result = _filter("single_select_stays_within_the_cap")
     assert result == {"count": 200, "kept": True}
-
-
-def test_a_component_added_later_refuses_a_report_value_that_is_not_its_type():
-    result = _filter("late_date_target")
-    assert result["newRuns"] == []
-    assert "This number does not support Accounts filtering" in result["late"]
 
 
 def test_a_kpi_target_keeps_the_period_its_value_query_does_not_take():
@@ -1490,12 +1493,6 @@ def test_a_reattached_panel_follows_the_current_report_choice():
     assert "Filtered by accounts: B" in result["shown"]
 
 
-def test_a_late_panel_refuses_a_report_value_declared_with_another_type():
-    result = _filter("late_panel_declares_another_type")
-    assert result["newRuns"] == []
-    assert "This number does not support Cutoff filtering" in result["late"]
-
-
 def test_all_is_offered_only_when_the_kpi_target_query_reads_all_too():
     assert _filter("all_needs_the_kpi_target_query")["offered"] == ["Default", "A", "B"]
 
@@ -1508,12 +1505,6 @@ def test_a_filter_enables_itself_when_its_first_panel_mounts():
     result = _filter("filter_wakes_when_its_panel_mounts")
     assert "No number on this page takes accounts" in result["early"]
     assert result["disabled"] is False and result["offered"] == ["All", "A", "B"]
-
-
-def test_a_component_added_later_refuses_a_date_that_is_not_on_the_calendar():
-    result = _filter("late_date_target_impossible_day")
-    assert result["newRuns"] == []
-    assert "This number does not support Accounts filtering" in result["late"]
 
 
 def test_the_size_check_encodes_numbers_exactly_like_the_server():
