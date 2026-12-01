@@ -29,7 +29,7 @@ The places:
 - question: a fact about the organization that a colleague knows and the conversation did not settle.
 - drop: a detail of this one conversation, such as one account, one offer, or how a tool works.
 
-For a brief, subject names what the brief is about. For existing_table it must be one of the listed table ids; otherwise it is a short noun phrase naming the table or the access setup. For any other place leave subject empty and subject_kind null.
+For a brief, subject names what the brief is about. For existing_table it must be one of the listed table ids; otherwise it is a short noun phrase naming the table or the access setup. For any other place leave subject empty and subject_kind none.
 states_rule is true when the remark also states a rule a later answer must follow.
 reason is one short sentence, at most 300 characters.
 Respond with valid JSON matching the provided schema and nothing else."""
@@ -39,7 +39,7 @@ SORT_SCHEMA: dict = {
     "additionalProperties": False,
     "properties": {
         "place": {"type": "string", "enum": list(PLACES)},
-        "subject_kind": {"enum": [*SUBJECT_KINDS, None]},
+        "subject_kind": {"type": "string", "enum": [*SUBJECT_KINDS, "none"]},
         "subject": {"type": "string"},
         "states_rule": {"type": "boolean"},
         "reason": {"type": "string", "maxLength": MAX_REASON_CHARS},
