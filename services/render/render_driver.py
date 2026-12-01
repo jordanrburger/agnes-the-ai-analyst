@@ -14,6 +14,9 @@ MAX_ITEMS = 50
 MAX_TEXT = 500
 MAX_FULL_PAGE_HEIGHT = 8000
 SETTLE_MS = 500
+READY_POLL_MS = 100
+READY_RESERVE_S = 6
+READY_MARKER_JS = "() => window.__agnesReady === true || document.querySelector('meta[name=\"agnes-ready\"]') !== null"
 _BLOCK_SERVICE_WORKERS = (
     "try { if (navigator.serviceWorker) { navigator.serviceWorker.register = async () => undefined; } } catch (e) {}"
 )
@@ -53,8 +56,16 @@ def redact_text(text: str) -> str:
     return _SECRET_IN_TEXT.sub(r"\1REDACTED", str(text))
 
 
-def _clip(text: str) -> str:
-    return re.sub(r"[\x00-\x08\x0b-\x1f]", " ", redact_text(str(text)))[:MAX_TEXT]
+def scrub(text: str, secrets: tuple[str, ...] = ()) -> str:
+    out = str(text)
+    for secret in secrets:
+        if secret:
+            out = out.replace(secret, "REDACTED")
+    return out
+
+
+def _clip(text: str, secrets: tuple[str, ...] = ()) -> str:
+    return re.sub(r"[\x00-\x08\x0b-\x1f]", " ", redact_text(scrub(str(text), secrets)))[:MAX_TEXT]
 
 
 def _push(bucket: list, item) -> None:
@@ -73,7 +84,39 @@ def _wait_for_proxy(proxy: str, deadline: float) -> bool:
     return False
 
 
+def _browser_cookies(spec: dict) -> list[dict]:
+    return [
+        {
+            "name": str(c["name"]),
+            "value": str(c["value"]),
+            "url": f"https://{c['domain']}/",
+            "httpOnly": True,
+            "secure": True,
+            "sameSite": "Strict",
+        }
+        for c in spec.get("cookies") or []
+    ]
+
+
+def _wait_for_ready_marker(page, until: float) -> bool:
+    while True:
+        remaining_ms = int((until - time.monotonic()) * 1000)
+        if remaining_ms <= 0:
+            return False
+        try:
+            page.wait_for_function(READY_MARKER_JS, timeout=remaining_ms, polling=READY_POLL_MS)
+            return True
+        except Exception as exc:  # noqa: BLE001
+            if "Timeout" in type(exc).__name__:
+                return False
+            try:
+                page.wait_for_timeout(READY_POLL_MS)
+            except Exception:  # noqa: BLE001
+                return False
+
+
 def render_one(browser, target: dict, spec: dict, deadline: float) -> dict:
+    secrets = tuple(str(c.get("value") or "") for c in spec.get("cookies") or [])
     console_errors: list[str] = []
     page_errors: list[str] = []
     failed: list[dict] = []
@@ -85,21 +128,24 @@ def render_one(browser, target: dict, spec: dict, deadline: float) -> dict:
     )
     try:
         context.add_init_script(script=_BLOCK_SERVICE_WORKERS)
+        cookies = _browser_cookies(spec)
+        if cookies:
+            context.add_cookies(cookies)
         page = context.new_page()
 
         def on_console(msg) -> None:
             if msg.type == "error":
-                _push(console_errors, _clip(msg.text))
+                _push(console_errors, _clip(msg.text, secrets))
 
         def on_response(resp) -> None:
             if resp.status >= 400:
-                _push(failed, {"url": redact(resp.url), "status": int(resp.status)})
+                _push(failed, {"url": scrub(redact(resp.url), secrets), "status": int(resp.status)})
 
         def on_failed(req) -> None:
-            _push(failed, {"url": redact(req.url), "error": _clip(req.failure or "failed")})
+            _push(failed, {"url": scrub(redact(req.url), secrets), "error": _clip(req.failure or "failed", secrets)})
 
         def on_page_error(exc) -> None:
-            _push(page_errors, _clip(exc))
+            _push(page_errors, _clip(exc, secrets))
 
         page.on("console", on_console)
         page.on("pageerror", on_page_error)
@@ -120,12 +166,17 @@ def render_one(browser, target: dict, spec: dict, deadline: float) -> dict:
         except Exception as exc:  # noqa: BLE001
             timed_out = "Timeout" in type(exc).__name__
             if not timed_out:
-                _push(page_errors, _clip(f"navigation failed: {exc}"))
+                _push(page_errors, _clip(f"navigation failed: {exc}", secrets))
+        marker = None
         if ready:
-            try:
-                page.wait_for_load_state("networkidle", timeout=min(3000, budget_ms))
-            except Exception:  # noqa: BLE001
-                pass
+            if spec.get("ready_marker"):
+                until = min(time.monotonic() + budget_ms / 1000, deadline - READY_RESERVE_S)
+                marker = "seen" if _wait_for_ready_marker(page, until) else "absent"
+            if marker != "seen":
+                try:
+                    page.wait_for_load_state("networkidle", timeout=min(3000, budget_ms))
+                except Exception:  # noqa: BLE001
+                    pass
             page.wait_for_timeout(SETTLE_MS)
         metrics = {"horizontal_overflow": False, "text_chars": 0, "document_height": 0}
         try:
@@ -149,10 +200,11 @@ def render_one(browser, target: dict, spec: dict, deadline: float) -> dict:
             "label": target["label"],
             "width": target["width"],
             "height": target["height"],
-            "final_url": redact(page.url),
+            "final_url": scrub(redact(page.url), secrets),
             "http_status": status,
             "ready": ready,
             "timed_out": timed_out,
+            "ready_marker": marker,
             "console_errors": console_errors,
             "page_errors": page_errors,
             "failed_requests": failed,
