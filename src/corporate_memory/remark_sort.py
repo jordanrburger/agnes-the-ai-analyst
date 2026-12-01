@@ -91,10 +91,12 @@ def parse_placement(reply: Any, tables: Collection[str]) -> Placement | None:
     if place != "brief":
         return Placement(place, None, None, states_rule, reason)
     kind = reply.get("subject_kind")
-    subject = redact_contact_details(collapse(reply.get("subject"))).strip(_QUOTES)
-    if kind not in SUBJECT_KINDS or not subject:
+    if kind not in SUBJECT_KINDS:
         return None
-    return Placement(place, kind, table_subject(kind, subject, tables), states_rule, reason)
+    subject = table_subject(kind, redact_contact_details(collapse(reply.get("subject"))), tables)
+    if not subject:
+        return None
+    return Placement(place, kind, subject, states_rule, reason)
 
 
 def table_subject(kind: str, subject: str, tables: Collection[str]) -> str:

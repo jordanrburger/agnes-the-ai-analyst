@@ -9,6 +9,7 @@ from app.worker.kinds_session_data_requests import FILED_OUTCOMES, file_found_re
 from connectors.llm.exceptions import LLMRateLimitError, LLMTimeoutError
 from src.corporate_memory.briefs import BRIEF_KIND, BRIEF_SUBJECT, BriefText, routed, write_brief
 from src.corporate_memory.briefs_consolidate import (
+    CONSOLIDATE_ATTEMPTS,
     CONSOLIDATED,
     MAX_CONSOLIDATE_BRIEFS,
     BriefGroup,
@@ -422,6 +423,7 @@ class _Pass:
         except (LLMRateLimitError, LLMTimeoutError) as exc:
             raise self.agent._Stop from exc
         if groups is None:
+            self._consolidate_failed([str(b["id"]) for b in briefs if not consolidated(b)])
             return
         rows = {str(b["id"]): b for b in briefs}
         survivors: list[tuple[str, BriefGroup]] = []
@@ -441,6 +443,18 @@ class _Pass:
             pending = {**row, "payload": {**payload, "entities": list(dict.fromkeys(entities)), BRIEF_PENDING: True}}
             placement = Placement("brief", group.kind, group.subject, False, "")
             self._guarded(f"brief {group.subject}", self._write_group, [pending], placement)
+
+    def _consolidate_failed(self, gap_ids: list[str]) -> None:
+        with memory_items_repo().transaction() as conn:
+            for gap_id in gap_ids:
+                proposal = self.proposals.lock(gap_id, conn=conn)
+                if proposal is None or not _open(proposal) or consolidated(proposal):
+                    continue
+                attempts = (proposal.get("payload") or {}).get(CONSOLIDATE_ATTEMPTS)
+                tried = (attempts if isinstance(attempts, int) else 0) + 1
+                self.proposals.set_payload_value(gap_id, CONSOLIDATE_ATTEMPTS, tried, conn=conn)
+                if tried >= MAX_SORT_ATTEMPTS:
+                    self.proposals.set_payload_value(gap_id, CONSOLIDATED, True, conn=conn)
 
     def _merge_group(self, group: BriefGroup, survivors: list[tuple[str, BriefGroup]]) -> None:
         ids = list(group.ids)
