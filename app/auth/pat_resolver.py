@@ -1104,7 +1104,7 @@ def _minted_before_merge(payload: Mapping[str, Any], user_ids: list[str]) -> boo
     issued = payload.get("iat")
     if isinstance(issued, bool) or not isinstance(issued, (int, float)):
         return True
-    return issued < merged_at.timestamp()
+    return int(issued) < int(merged_at.timestamp())
 
 
 def _oauth_token_holder(token: str) -> str | None:
