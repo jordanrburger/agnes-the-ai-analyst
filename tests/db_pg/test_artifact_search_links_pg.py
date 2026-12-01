@@ -2262,58 +2262,113 @@ def test_stored_vectors_lose_the_endpoint_from_their_label_and_keep_their_model_
     }
 
 
-def test_section_vectors_move_into_their_rows_and_stay_there(state_backend, seeded_app_both, monkeypatch):
+_STORAGE_SQL = (
+    "SELECT attstorage FROM pg_attribute "
+    "WHERE attrelid = 'artifact_search_sections'::regclass AND attname = 'embedding'"
+)
+_NOTE_SQL = (
+    "SELECT col_description('artifact_search_sections'::regclass, attnum) FROM pg_attribute "
+    "WHERE attrelid = 'artifact_search_sections'::regclass AND attname = 'embedding'"
+)
+
+
+def _wide_sections(engine, artifact_ids: list[str]) -> int:
+    import sqlalchemy as sa
+
+    with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+        conn.execute(sa.text("ALTER TABLE artifact_search_sections ALTER COLUMN embedding SET STORAGE EXTERNAL"))
+        conn.execute(sa.text("COMMENT ON COLUMN artifact_search_sections.embedding IS NULL"))
+        conn.execute(
+            sa.text("DELETE FROM artifact_search_sections WHERE artifact_id = ANY(:ids)"), {"ids": artifact_ids}
+        )
+        for artifact_id in artifact_ids:
+            conn.execute(
+                sa.text(
+                    "INSERT INTO artifact_search_sections (artifact_id, page_id, ordinal, version_number, "
+                    "heading_path, text, embedding, model_fingerprint, index_stamp, generation) "
+                    "SELECT :id, '', g, 1, '', 'wide', (SELECT array_agg(random()::real) FROM generate_series(1, 1024))::vector, 'wide|1024|', 'x', 1 "
+                    "FROM generate_series(0, 1) g"
+                ),
+                {"id": artifact_id},
+            )
+        return _toast_bytes(conn)
+
+
+def _toast_bytes(conn) -> int:
+    import sqlalchemy as sa
+
+    conn.execute(sa.text("VACUUM artifact_search_sections"))
+    name = conn.execute(
+        sa.text("SELECT reltoastrelid::regclass::text FROM pg_class WHERE oid = 'artifact_search_sections'::regclass")
+    ).scalar()
+    return conn.execute(sa.text(f"SELECT coalesce(sum(length(chunk_data)), 0) FROM {name}")).scalar()
+
+
+def test_section_vectors_move_into_their_rows_in_batches_and_stay_there(state_backend, seeded_app_both, monkeypatch):
     _skip_unless_pg(state_backend)
     import sqlalchemy as sa
 
-    from src.repositories import artifacts_repo
+    from src.artifacts import links
+    from src.repositories import artifact_search_sections_pg, artifacts_repo
+
+    sections, _config = _vector_sections(monkeypatch)
+    _switches_on(monkeypatch, "better_search")
+    monkeypatch.setattr(artifact_search_sections_pg, "_INLINE_REWRITE_ARTIFACTS", 1)
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    ids = [_create(c, me, f"Wide vectors {n}", "Home text.")["id"] for n in range(3)]
+    engine = artifacts_repo().engine
+    before = _wide_sections(engine, ids)
+    assert before >= 6 * 4000
+
+    assert sections.ensure_inline_vectors(budget_s=0) is False
+    with engine.connect() as conn:
+        first = conn.execute(
+            sa.text("SELECT min(artifact_id) FROM artifact_search_sections WHERE artifact_id = ANY(:ids)"), {"ids": ids}
+        ).scalar()
+        assert conn.execute(sa.text(_NOTE_SQL)).scalar() == f"inline vectors: after {first}"
+        assert conn.execute(sa.text(_STORAGE_SQL)).scalar() == "m"
+
+    links.repair_vector_column()
+
+    with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+        assert conn.execute(sa.text(_NOTE_SQL)).scalar() == "inline vectors: done"
+        assert _toast_bytes(conn) < 1000
+        count = conn.execute(
+            sa.text(
+                "SELECT count(*) FROM artifact_search_sections WHERE artifact_id = ANY(:ids) AND embedding IS NOT NULL"
+            ),
+            {"ids": ids},
+        ).scalar()
+        assert count == 6
+    assert sections.ensure_inline_vectors() is True
+
+
+def test_section_vectors_are_only_switched_above_the_row_cap_and_wait_for_the_lock(
+    state_backend, seeded_app_both, monkeypatch
+):
+    _skip_unless_pg(state_backend)
+    import sqlalchemy as sa
+
+    from src.repositories import artifact_search_sections_pg, artifacts_repo
 
     sections, _config = _vector_sections(monkeypatch)
     c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     aid = _create(c, me, "Wide vectors", "Home text.")["id"]
     engine = artifacts_repo().engine
-    storage = "SELECT attstorage FROM pg_attribute WHERE attrelid = 'artifact_search_sections'::regclass AND attname = 'embedding'"
-    note = "SELECT col_description('artifact_search_sections'::regclass, attnum) FROM pg_attribute WHERE attrelid = 'artifact_search_sections'::regclass AND attname = 'embedding'"
+    before = _wide_sections(engine, [aid])
 
-    def toasted(conn) -> int:
-        conn.execute(sa.text("VACUUM artifact_search_sections"))
-        name = conn.execute(
-            sa.text(
-                "SELECT reltoastrelid::regclass::text FROM pg_class WHERE oid = 'artifact_search_sections'::regclass"
-            )
-        ).scalar()
-        return conn.execute(sa.text(f"SELECT count(*) FROM {name}")).scalar()
+    with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as holder:
+        holder.execute(sa.text("SELECT pg_advisory_lock(hashtext('artifact_search_sections:inline'))"))
+        try:
+            assert sections.ensure_inline_vectors() is False
+            with engine.connect() as conn:
+                assert conn.execute(sa.text(_STORAGE_SQL)).scalar() == "e"
+        finally:
+            holder.execute(sa.text("SELECT pg_advisory_unlock(hashtext('artifact_search_sections:inline'))"))
 
-    with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
-        conn.execute(sa.text("ALTER TABLE artifact_search_sections ALTER COLUMN embedding SET STORAGE EXTERNAL"))
-        conn.execute(sa.text("COMMENT ON COLUMN artifact_search_sections.embedding IS NULL"))
-        conn.execute(sa.text("DELETE FROM artifact_search_sections WHERE artifact_id = :id"), {"id": aid})
-        conn.execute(
-            sa.text(
-                "INSERT INTO artifact_search_sections (artifact_id, page_id, ordinal, version_number, heading_path, "
-                "text, embedding, model_fingerprint, index_stamp, generation) "
-                "SELECT :id, '', g, 1, '', 'wide', array_fill(0.5::real, ARRAY[1024])::vector, 'wide|1024|', 'x', 1 "
-                "FROM generate_series(0, 2) g"
-            ),
-            {"id": aid},
-        )
-        before = toasted(conn)
-        assert before >= 3
-        assert conn.execute(sa.text(storage)).scalar() == "e"
-
-    assert sections.ensure_inline_vectors(budget_s=0) is False
-    with engine.connect() as conn:
-        assert conn.execute(sa.text(note)).scalar().startswith("inline vectors: after ")
+    monkeypatch.setattr(artifact_search_sections_pg, "_INLINE_REWRITE_MAX_ROWS", 1)
     assert sections.ensure_inline_vectors() is True
-    with engine.connect() as conn:
-        assert conn.execute(sa.text(note)).scalar() == "inline vectors: done"
-
     with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
-        assert conn.execute(sa.text(storage)).scalar() == "m"
-        assert toasted(conn) <= before - 3
-        count = conn.execute(
-            sa.text("SELECT count(*) FROM artifact_search_sections WHERE artifact_id = :id AND embedding IS NOT NULL"),
-            {"id": aid},
-        ).scalar()
-        assert count == 3
-    assert sections.ensure_inline_vectors() is True
+        assert conn.execute(sa.text(_STORAGE_SQL)).scalar() == "m"
+        assert conn.execute(sa.text(_NOTE_SQL)).scalar() == "inline vectors: done"
+        assert _toast_bytes(conn) == before
