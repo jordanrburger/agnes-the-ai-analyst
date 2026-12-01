@@ -2561,7 +2561,7 @@ def test_kill_between_turns_persists_nothing_extra(manager: ChatManager):
 from tests.chat_fakes import FakeProvider
 
 
-def _make_pause_manager(tmp_path, linger_seconds=0):
+def _make_pause_manager(tmp_path, linger_seconds=0, idle_ttl_seconds=10**9):
     """ChatManager with FakeProvider and on_detach='pause'."""
     conn = migrated_system_db()
     repo = ChatRepository(conn)
@@ -2579,7 +2579,7 @@ def _make_pause_manager(tmp_path, linger_seconds=0):
             detach_linger_seconds=linger_seconds,
             idle_grace_seconds=linger_seconds,
             paused_ttl_seconds=7 * 24 * 3600,
-            idle_ttl_seconds=10**9,
+            idle_ttl_seconds=idle_ttl_seconds,
         ),
     )
 
@@ -3093,6 +3093,55 @@ def test_idle_ttl_pauses_instead_of_kills(tmp_path):
             await attach_task
         except (asyncio.CancelledError, Exception):
             pass
+
+    asyncio.run(_run())
+
+
+def test_idle_ttl_reaper_does_not_pause_a_session_mid_resume(tmp_path):
+    from app.chat.types import RELAY_PROTOCOL_VERSION
+
+    async def _run():
+        from datetime import datetime as _dt
+        from datetime import timedelta
+
+        mgr = _make_pause_manager(tmp_path, linger_seconds=0, idle_ttl_seconds=60)
+        provider = mgr._provider
+        s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
+        ws = FakeWS()
+        await mgr.attach(s.id, ws)
+        live = mgr._live[s.id]
+        live.sinks = []
+        parked = live.handle
+        await mgr._pause_live(live)
+        assert live.state == SessionState.PAUSED
+        assert provider.paused.get(parked.sandbox_id) is parked
+        row = mgr._repo.get_session(s.id)
+        assert mgr._repo.confirm_runner_protocol(
+            s.id, sandbox_id=row.sandbox_id, runner_pid=row.runner_pid, version=RELAY_PROTOCOL_VERSION
+        )
+        stale = _dt.now(UTC) - timedelta(hours=2)
+        live.last_activity = stale
+
+        parked.stdin_reached.clear()
+        parked.stdin_gate = asyncio.Event()
+        reopened = FakeWS()
+        resume_task = asyncio.create_task(mgr.attach(s.id, reopened))
+        await asyncio.wait_for(parked.stdin_reached.wait(), timeout=10)
+        live.last_activity = stale
+        reap_task = asyncio.create_task(mgr._reap_once())
+        assert await _wait_until(lambda: reap_task.done() or parked.sandbox_id in provider.paused)
+        assert parked.sandbox_id not in provider.paused, "the reaper paused a sandbox mid-resume"
+        parked.stdin_gate.set()
+        await asyncio.wait_for(asyncio.gather(reap_task, resume_task), timeout=10)
+
+        assert live.state == SessionState.ACTIVE
+        assert live.handle is parked
+        assert any(frame.get("type") == "ready" for frame in reopened.sent)
+        await asyncio.wait_for(mgr._reap_once(), timeout=10)
+        assert live.state == SessionState.ACTIVE
+        assert live.handle is parked
+
+        await mgr.kill(s.id, reason="test_done")
 
     asyncio.run(_run())
 

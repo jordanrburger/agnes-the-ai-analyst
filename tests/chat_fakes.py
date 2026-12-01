@@ -65,6 +65,8 @@ class FakeHandle:
         self.sandbox_id: str = "fake-sbx"
         self._lines: asyncio.Queue[bytes] = asyncio.Queue()
         self._stdin_buf: list[bytes] = []
+        self.stdin_reached = asyncio.Event()
+        self.stdin_gate: asyncio.Event | None = None
         self.killed = False
         #: How many readers are currently blocked awaiting the next line.
         #: Drives ``pump_parked`` — see its docstring.
@@ -79,7 +81,9 @@ class FakeHandle:
                 outer._stdin_buf.append(b)
 
             async def drain(self) -> None:
-                return None
+                outer.stdin_reached.set()
+                if outer.stdin_gate is not None:
+                    await outer.stdin_gate.wait()
 
         return S()
 
