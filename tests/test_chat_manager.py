@@ -2561,7 +2561,7 @@ def test_kill_between_turns_persists_nothing_extra(manager: ChatManager):
 from tests.chat_fakes import FakeProvider
 
 
-def _make_pause_manager(tmp_path, linger_seconds=0):
+def _make_pause_manager(tmp_path, linger_seconds=0, idle_ttl_seconds=10**9):
     """ChatManager with FakeProvider and on_detach='pause'."""
     conn = migrated_system_db()
     repo = ChatRepository(conn)
@@ -2579,7 +2579,7 @@ def _make_pause_manager(tmp_path, linger_seconds=0):
             detach_linger_seconds=linger_seconds,
             idle_grace_seconds=linger_seconds,
             paused_ttl_seconds=7 * 24 * 3600,
-            idle_ttl_seconds=10**9,
+            idle_ttl_seconds=idle_ttl_seconds,
         ),
     )
 
@@ -3104,7 +3104,7 @@ def test_idle_ttl_reaper_does_not_pause_a_session_mid_resume(tmp_path):
         from datetime import datetime as _dt
         from datetime import timedelta
 
-        mgr = _make_pause_manager(tmp_path, linger_seconds=0)
+        mgr = _make_pause_manager(tmp_path, linger_seconds=0, idle_ttl_seconds=60)
         provider = mgr._provider
         s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
         ws = FakeWS()
@@ -3124,15 +3124,6 @@ def test_idle_ttl_reaper_does_not_pause_a_session_mid_resume(tmp_path):
 
         parked.stdin_reached.clear()
         parked.stdin_gate = asyncio.Event()
-        original_config = mgr._config
-
-        class _PatchedConfig:
-            def __getattr__(self, name):
-                if name == "idle_ttl_seconds":
-                    return 60
-                return getattr(original_config, name)
-
-        mgr._config = _PatchedConfig()
         reopened = FakeWS()
         resume_task = asyncio.create_task(mgr.attach(s.id, reopened))
         await asyncio.wait_for(parked.stdin_reached.wait(), timeout=10)
@@ -3141,7 +3132,6 @@ def test_idle_ttl_reaper_does_not_pause_a_session_mid_resume(tmp_path):
         assert parked.sandbox_id not in provider.paused, "the reaper paused a sandbox mid-resume"
         parked.stdin_gate.set()
         await asyncio.wait_for(resume_task, timeout=10)
-        mgr._config = original_config
 
         assert live.state == SessionState.ACTIVE
         assert live.handle is parked
