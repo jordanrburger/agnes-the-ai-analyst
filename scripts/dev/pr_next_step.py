@@ -23,6 +23,7 @@ DEVIN_VERDICT_RE = re.compile(
 DEVIN_OUT_OF_DATE = "This report is out of date"
 DEVIN_ANALYSED_RE = re.compile(r"^Completed analysis")
 DEVIN_RETRY_COMMAND = "/devin review"
+DEVIN_TOO_LARGE_RE = re.compile(r"diff exceeds the size limit")
 BRIDGE_WORKFLOW = "devin-clean-approves.yml"
 BRIDGE_APPROVES = frozenset({"MEMBER", "OWNER"})
 RELEASE_CUT_LABEL = "release-cut"
@@ -100,6 +101,7 @@ class State(StrEnum):
     DEVIN_RETRIED = "devin-retried"
     DEVIN_NOT_STARTED = "devin-not-started"
     DEVIN_ANALYSING = "devin-analysing"
+    DEVIN_TOO_LARGE = "devin-diff-too-large"
     DEVIN_ERRORED = "devin-errored"
     DEVIN_SKIPPED = "devin-skipped"
     DEVIN_SETTLING = "devin-settling"
@@ -515,6 +517,20 @@ RULES: tuple[Rule, ...] = (
         "Devin is analysing {head}. Wait for the 'Devin Review' status to turn success.",
         deadline=lambda s: s.devin_done_at + DEVIN_ANALYSIS_TIMEOUT,
         escalation="Devin has been analysing {head} for over 15 minutes. " + TELL + "'Devin is stuck on PR #{n}.'",
+    ),
+    Rule(
+        State.DEVIN_TOO_LARGE,
+        Verdict.ACT,
+        lambda s, now: (
+            s.review_decision != "APPROVED"
+            and s.devin_on_head is not None
+            and bool(DEVIN_TOO_LARGE_RE.search(s.devin_on_head.description))
+        ),
+        "Devin will not review {head}: the diff is over its size limit, and retrying or reopening the same diff "
+        "changes nothing. Split PR #{n} into PRs that each pass CI and Devin and can merge on their own "
+        "(CONTRIBUTING.md, 'Keep a PR small enough for Devin'), check the 'Devin Review' status of every part, "
+        "then close this one. Do not ask for a manual approval instead. If no split builds on its own, tell the "
+        "human you work for what you tried.",
     ),
     Rule(
         State.DEVIN_ERRORED,
