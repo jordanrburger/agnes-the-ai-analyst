@@ -10897,7 +10897,7 @@ def register_foundation_tools(
     @tool(read_only=True)
     async def directory_search(
         query: str = "",
-        view: Literal["everyone", "my_unit", "leads", "agents", "operations", "coverage", "away"] = "everyone",
+        view: list[str] | str = "everyone",
         unit: str = "",
         include_agents: bool = False,
         limit: int = 20,
@@ -10909,7 +10909,7 @@ def register_foundation_tools(
 
         Args:
             query: Words to find; empty lists everyone in the view.
-            view: ``everyone``, ``my_unit`` (the person's own unit and below), ``leads`` (people someone reports to), ``operations`` (people agents asked in the last 7 days, most questions first, each with ``operations_count``) ``coverage`` (people and agents with a gap, each with ``coverage_reason``) or ``away`` (people who are away today).
+            view: ``everyone``, ``my_unit`` (the person's own unit and below), ``leads`` (people someone reports to), ``operations`` (people agents asked in the last 7 days, most questions first, each with ``operations_count``) ``coverage`` (people and agents with a gap, each with ``coverage_reason``) or ``away`` (people who are away today). A list of ``leads``, ``agents``, ``operations``, ``coverage`` and ``away`` keeps the rows of any of them, each row naming the ones it matches in ``matched_views``; ``everyone`` and ``my_unit`` work alone.
             unit: A unit path with `` / `` between the levels, to keep that unit and below.
             include_agents: Also list agents.
             limit: Rows per page, 1 to 200.
@@ -10919,7 +10919,11 @@ def register_foundation_tools(
 
         Mirrors ``GET /api/directory/people`` and ``agnes directory search``. ``people_disabled`` while the People section is off.
         """
-        params: dict[str, str | int] = {"view": view, "limit": limit}
+        views = [view] if isinstance(view, str) else view
+        params: dict[str, str | int | list[str]] = {
+            "view": [v.strip() for v in views if v.strip()] or ["everyone"],
+            "limit": limit,
+        }
         if cursor.strip():
             params["cursor"] = cursor.strip()
         if query.strip():
@@ -11011,7 +11015,7 @@ def register_foundation_tools(
         depth: int = 1,
         include_agents: bool = False,
         roots_offset: int = 0,
-        highlight: str = "",
+        highlight: list[str] | str = "",
         unit: str = "",
         reveal: bool = False,
         reveal_offset: int = 0,
@@ -11025,13 +11029,13 @@ def register_foundation_tools(
             depth: How many levels below the start to include, 0 to 64.
             include_agents: Also place the agents the person you work for may run or owns under the person accountable for them.
             roots_offset: Without ``root``, skip this many nodes at the top to read the next 50.
-            highlight: Mark one view and count it under every node: ``my_unit`` (people in the unit of the person you work for and below), ``leads`` (people someone reports to), ``agents`` (the agents they may see), ``needs_fixing`` (only for an admin with admin rights active: directory problems an admin can fix, each with ``fix_reason``), ``operations`` (people agents asked in the last 7 days, each with ``operations_count``), ``coverage`` (agents without a backup, people whose Responsibilities have no backup or who are the only holder of a topic, each with ``coverage_reason`` and for ``only_holder`` ``coverage_detail``; places the agents they may see), ``access_group`` (the people of the group named by ``access_group``), ``away`` (people who are away today; each person node carries ``away``, the absence they are away for today or the next one within 14 days). Empty for none. Each node then carries ``highlight_match`` and ``highlight_below`` (matches below it, opened or not) and the answer ``highlight_total``, so "which agents are in Sales" is one call with ``highlight="agents"`` and ``unit="Sales"``.
+            highlight: Mark a view and count it under every node, or a list of views to light up several at once (a node matching any of them is marked once and names the ones it matches in ``highlight_lenses``; ``my_unit`` works alone): ``my_unit`` (people in the unit of the person you work for and below), ``leads`` (people someone reports to), ``agents`` (the agents they may see), ``needs_fixing`` (only for an admin with admin rights active: directory problems an admin can fix, each with ``fix_reason``), ``operations`` (people agents asked in the last 7 days, each with ``operations_count``), ``coverage`` (agents without a backup, people whose Responsibilities have no backup or who are the only holder of a topic, each with ``coverage_reason`` and for ``only_holder`` ``coverage_detail``; places the agents they may see), ``access_group`` (the people of the group named by ``access_group``), ``away`` (people who are away today; each person node carries ``away``, the absence they are away for today or the next one within 14 days). Empty for none. Each node then carries ``highlight_match`` and ``highlight_below`` (matches below it, opened or not) and the answer ``highlight_total``, so "which agents are in Sales" is one call with ``highlight="agents"`` and ``unit="Sales"``.
             unit: A unit path with `` / `` between the levels: narrows ``highlight`` to that unit and below, or alone marks that unit. Empty for none.
             reveal: Also include the path from the start to each match, 200 matches at a time; ``highlight_revealed`` says how many were opened.
             reveal_offset: With ``reveal``, skip this many matches to open the next ones.
-            access_group: With ``highlight="access_group"``, the id of the group to mark, found with ``directory_groups``, or a list of up to 8 ids to mark their members together; empty otherwise.
+            access_group: With ``access_group`` among the highlights, the id of the group to mark, found with ``directory_groups``, or a list of up to 8 ids to mark their members together; empty otherwise.
 
-        To open a branch, call again with ``root`` set to its ``id`` and ``depth=1``. Mirrors ``GET /api/directory/reporting-lines`` and ``agnes directory reporting-lines``. ``people_disabled`` while the People section is off; 404 ``reporting_lines_node_not_found`` for an unknown ``root`` or ``focus``; 422 ``reporting_lines_focus_outside_root`` when ``focus`` is not under ``root``; 403 ``reporting_lines_highlight_forbidden`` for ``needs_fixing`` without admin rights active; 409 ``reporting_lines_agents_unavailable`` for ``agents`` from an agent session; 409 ``reporting_lines_view_unavailable`` for ``my_unit`` when the directory does not place the person you work for; 422 ``reporting_lines_access_group_required`` for ``highlight="access_group"`` without ``access_group``, ``reporting_lines_access_group_too_many`` above 8 groups and ``reporting_lines_access_group_without_lens`` for ``access_group`` with another highlight; 404 ``people_group_not_found`` for a group the person you work for may not see.
+        To open a branch, call again with ``root`` set to its ``id`` and ``depth=1``. Mirrors ``GET /api/directory/reporting-lines`` and ``agnes directory reporting-lines``. ``people_disabled`` while the People section is off; 404 ``reporting_lines_node_not_found`` for an unknown ``root`` or ``focus``; 422 ``reporting_lines_focus_outside_root`` when ``focus`` is not under ``root``; 403 ``reporting_lines_highlight_forbidden`` for ``needs_fixing`` without admin rights active; 409 ``reporting_lines_agents_unavailable`` for ``agents`` from an agent session; 409 ``reporting_lines_view_unavailable`` for ``my_unit`` when the directory does not place the person you work for; 422 ``reporting_lines_access_group_required`` for ``highlight="access_group"`` without ``access_group``, ``reporting_lines_access_group_too_many`` above 8 groups and ``reporting_lines_access_group_without_lens`` for ``access_group`` without ``access_group`` among the highlights; 422 ``reporting_lines_highlight_not_combinable`` for ``my_unit`` with another highlight; 404 ``people_group_not_found`` for a group the person you work for may not see.
         """
         params: dict[str, str | int | list[str]] = {"depth": depth}
         if focus.strip():
@@ -11042,8 +11046,10 @@ def register_foundation_tools(
             params["include_agents"] = "true"
         if roots_offset:
             params["roots_offset"] = roots_offset
-        if highlight.strip():
-            params["highlight"] = highlight.strip()
+        lenses = [highlight] if isinstance(highlight, str) else highlight
+        lenses = [h.strip() for h in lenses if h.strip()]
+        if lenses:
+            params["highlight"] = lenses
         if unit.strip():
             params["unit"] = unit.strip()
         if reveal:

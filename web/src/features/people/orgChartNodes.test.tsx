@@ -1,3 +1,4 @@
+import { render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { mergeLines, type LinesNode } from './model'
 import { chartCounts, chartNote, chartSub, lensNoun, lensOn, toChartTree } from './orgChartNodes'
@@ -168,14 +169,14 @@ describe('views on the chart', () => {
   ])
 
   it('mutes what does not match and says how many match below a card', () => {
-    const chart = toChartTree(lens, undefined, { group: 'agents' })
+    const chart = toChartTree(lens, undefined, { groups: ['agents'] })
     expect(chart.nodes.get('person:boss')).toMatchObject({ muted: true })
     expect(chart.nodes.get('person:boss')?.note).toMatch(/^7 agents below$/)
     expect(chart.nodes.get('person:lead')?.muted).toBe(false)
   })
 
   it('puts the reason on a card that needs fixing', () => {
-    const chart = toChartTree(lens, undefined, { group: 'needs_fixing' })
+    const chart = toChartTree(lens, undefined, { groups: ['needs_fixing'] })
     expect(chart.nodes.get('person:gone')).toMatchObject({
       note: "Manager isn't in the directory",
       noteTone: 'warning',
@@ -228,7 +229,7 @@ describe('the Operations and Coverage lenses', () => {
   ])
 
   it('tints a person by how many questions they got and says the count', () => {
-    const chart = toChartTree(lens, undefined, { group: 'operations' })
+    const chart = toChartTree(lens, undefined, { groups: ['operations'] })
     expect(chart.nodes.get('person:busy')?.heat).toBe(3)
     expect(chart.nodes.get('person:busy')?.note).toContain('12')
     expect(chart.nodes.get('person:calm')?.heat).toBe(1)
@@ -236,7 +237,7 @@ describe('the Operations and Coverage lenses', () => {
   })
 
   it('names the gap on the card', () => {
-    const chart = toChartTree(lens, undefined, { group: 'coverage' })
+    const chart = toChartTree(lens, undefined, { groups: ['coverage'] })
     expect(chart.nodes.get('person:solo')?.note).toContain('Payouts')
     expect(chart.nodes.get('person:solo')?.noteTone).toBe('warning')
     expect(chart.nodes.get('agent:bare')?.note).toBeTruthy()
@@ -246,8 +247,41 @@ describe('the Operations and Coverage lenses', () => {
 
 describe('the Group lens', () => {
   it('is on only once a group is picked and counts members', () => {
-    expect(lensOn({ group: 'access_group' })).toBe(false)
-    expect(lensOn({ group: 'access_group', accessGroups: ['g1'] })).toBe(true)
-    expect(lensNoun({ group: 'access_group', accessGroups: ['g1'] })).toEqual(['member', 'members'])
+    expect(lensOn({ groups: ['access_group'] })).toBe(false)
+    expect(lensOn({ groups: ['access_group'], accessGroups: ['g1'] })).toBe(true)
+    expect(lensNoun({ groups: ['access_group'], accessGroups: ['g1'] })).toEqual([
+      'member',
+      'members',
+    ])
+  })
+})
+
+describe('a chart with several highlights lit', () => {
+  it('names what each lit card matches and counts matches below', () => {
+    const ana = line('person:ana', null, 2, {
+      highlight_match: true,
+      highlight_below: 2,
+      highlight_lenses: ['leads', 'away'],
+    })
+    const one = { nodes: new Map([[ana.id, ana]]), children: new Map(), roots: [ana.id] }
+    const node = toChartTree(one, undefined, { groups: ['leads', 'away'] }).nodes.get(ana.id)
+    render(<>{node?.badges}</>)
+    expect(screen.getByText('Leads')).toBeTruthy()
+    expect(screen.queryByText('Away')).toBeNull()
+    expect(node?.note).toMatch(/2 matches below$/)
+    expect(lensNoun({ groups: ['leads', 'away'] })).toEqual(['match', 'matches'])
+  })
+
+  it('keeps the question tint on a card lit for Agent questions beside another highlight', () => {
+    const asked = line('person:ben', null, 0, {
+      highlight_match: true,
+      highlight_lenses: ['operations'],
+      operations_count: 12,
+    })
+    const one = { nodes: new Map([[asked.id, asked]]), children: new Map(), roots: [asked.id] }
+    const node = toChartTree(one, undefined, { groups: ['leads', 'operations'] }).nodes.get(
+      asked.id,
+    )
+    expect(node?.heat).toBeGreaterThan(0)
   })
 })

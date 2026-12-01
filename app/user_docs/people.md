@@ -50,10 +50,11 @@ default. Display holds, from the top:
   offers **Show the whole company**.
 - **Light up** has a switch for each highlight: **Leads**, **Agents**,
   **Groups**, **Agent questions**, **Coverage gaps**, **Away** and, for an admin
-  with admin rights active, **Needs fixing**, each with a line on what it shows. One at a
-  time is on: turning one on turns the previous one off, and turning it off
-  leaves nothing highlighted. With **Groups** on, the groups to colour open right
-  under its switch (see [Groups](#groups)).
+  with admin rights active, **Needs fixing**, each with a line on what it shows.
+  Turn on as many as you like: a card or row lights up when it matches any of
+  them, and **Display** names what is lit ("Leads, Agents, Away"). Each switch
+  turns off on its own; with none on, nothing is highlighted. With **Groups**
+  on, the groups to colour open right under its switch (see [Groups](#groups)).
 - **Levels shown**, on the Org chart only, sets how many levels open (2 to 5, 3
   by default).
 - **Reset to default** goes back to **My unit**, no highlight, agents included
@@ -61,7 +62,10 @@ default. Display holds, from the top:
 
 On the List, Who narrows the rows and a Highlight keeps only the people it
 picks and adds a column that says why: the groups, how many questions agents
-asked, the gap, until when someone is away, or what needs fixing. The Groups and Needs fixing lists are
+asked, the gap, until when someone is away, or what needs fixing. With several
+lit, the List keeps everyone any of them picks, adds each one's column and a
+**Lit for** column naming which ones picked the row; on the Org chart, a lit
+card carries a small label for each highlight it matches. The Groups and Needs fixing lists are
 built from the groups and the reporting lines, so they show only the person,
 the reason and the unit. On the Org chart, a Highlight opens the
 way to them. On the Org chart the search lists matching people, units and
