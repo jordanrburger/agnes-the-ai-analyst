@@ -268,7 +268,8 @@ def default_craft(agent: dict[str, Any] | None) -> str:
     except Exception:
         log.warning("chief of staff: craft unavailable for %s", agent.get("id"), exc_info=True)
         return ""
-    return f"# Your role: Chief of Staff\n\n{intro}{instructions()}\n{guide}{making}"
+    tone = str(agent.get("tone") or "").strip() or "concise"
+    return f"# Your role: Chief of Staff\n\n{intro}{instructions()}\n\nTone: {tone}.\n{guide}{making}"
 
 
 def _audit(user_id: str, action: str, agent_id: str, params: dict[str, Any]) -> None:

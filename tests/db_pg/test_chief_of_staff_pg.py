@@ -29,19 +29,19 @@ def test_the_default_agent_becomes_the_chief_of_staff_and_absorbs_the_old_one(tm
     import sqlalchemy as sa
 
     from app.chat.types import Surface
-
     from src.chief_of_staff.provisioning import default_craft, ensure_chief_of_staff
+    from src.corporate_memory.scope import MemoryReader
     from src.db_pg import get_engine
     from src.repositories import (
         agent_conversation_repo,
         agent_schedules_repo,
+        agent_settings_versions_repo,
         agents_repo,
         chat_session_repo,
         memory_notes_repo,
         personal_agents_repo,
         standing_instructions_repo,
     )
-    from src.corporate_memory.scope import MemoryReader
 
     agents_repo().create(
         id="ag-old-cos",
@@ -50,9 +50,11 @@ def test_the_default_agent_becomes_the_chief_of_staff_and_absorbs_the_old_one(tm
         slug="chief-of-staff",
         status="ready",
         system_prompt="Always answer in Czech.",
+        tone="warm and direct",
     )
     with get_engine().begin() as conn:
         personal_agents_repo().insert(conn, "owner1", "ag-old-cos")
+    agent_settings_versions_repo().set_priorities("ag-old-cos", "1. Hiring\n2. Q4 plan")
     personal_agents_repo().set_about("owner1", "I lead the data team.")
     home, _ = agent_conversation_repo().ensure_main(user_email="owner@test.com", agent_id="ag-old-cos")
     plain = chat_session_repo().create_session(user_email="owner@test.com", surface=Surface.WEB, agent_id="ag-old-cos")
@@ -101,9 +103,17 @@ def test_the_default_agent_becomes_the_chief_of_staff_and_absorbs_the_old_one(tm
     assert [m["text"] for m in moved] == ["Always answer in Czech."]
     assert agents_repo().get_runnable_by_slug("owner1", "chief-of-staff")["id"] == default["id"]
 
-    craft = default_craft(agents_repo().get_by_id(default["id"]))
+    from src.chief_of_staff.setup import _setup_started
+
+    assert agent_settings_versions_repo().get_priorities(default["id"]) == "1. Hiring\n2. Q4 plan"
+    merged_default = agents_repo().get_by_id(default["id"])
+    assert merged_default["tone"] == "warm and direct"
+    assert _setup_started(merged_default)
+
+    craft = default_craft(merged_default)
     assert "You are the Chief of Staff of Owner (owner@test.com)" in craft
     assert "I lead the data team." in craft
+    assert "Tone: warm and direct." in craft
 
     with get_engine().connect() as conn:
         merges = conn.execute(sa.text("SELECT params FROM audit_log WHERE action = 'chief_of_staff.merged'")).all()

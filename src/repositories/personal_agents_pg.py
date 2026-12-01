@@ -7,7 +7,6 @@ from sqlalchemy.engine import Connection, Engine
 
 from src.agent_instruction_history import RevisionMeta, audit_revision, record_revision_on
 
-
 _UNIQUE_NAME_TABLES = ("agent_schedules", "agent_triggers")
 _PLAIN_TABLES = (
     "agent_runs",
@@ -155,6 +154,22 @@ class PersonalAgentsPgRepository:
                 ),
                 moved,
             ).rowcount
+        counts["agent_priorities"] = conn.execute(
+            sa.text(
+                "UPDATE agent_priorities SET agent_id = :into, updated_at = CURRENT_TIMESTAMP "
+                "WHERE agent_id = :from AND NOT EXISTS (SELECT 1 FROM agent_priorities o WHERE o.agent_id = :into)"
+            ),
+            moved,
+        ).rowcount
+        counts["tone"] = conn.execute(
+            sa.text(
+                "UPDATE agents AS kept SET tone = gone.tone, updated_at = CURRENT_TIMESTAMP FROM agents AS gone "
+                "WHERE kept.id = :into AND gone.id = :from "
+                "AND btrim(COALESCE(gone.tone, '')) NOT IN ('', 'concise') "
+                "AND btrim(COALESCE(kept.tone, '')) IN ('', 'concise')"
+            ),
+            moved,
+        ).rowcount
         counts["agent_tasks"] = conn.execute(
             sa.text(
                 "UPDATE agent_tasks AS t SET agent_id = :into WHERE t.agent_id = :from AND ("
