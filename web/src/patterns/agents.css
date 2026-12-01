@@ -2188,7 +2188,7 @@ body:has(#agent-panel-asks-before[aria-expanded='true'])
 
 @media (pointer: fine) {
   .agents-simple .agents-topics .list-row:not([data-size='hero']) .list-row__main {
-    min-height: 0;
+    min-height: 24px;
     padding-block: 3px;
   }
 }
