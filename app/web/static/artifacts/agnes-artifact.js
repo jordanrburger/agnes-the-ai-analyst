@@ -1028,7 +1028,7 @@
             });
           }
           if (error.status === 409 && error.code === "code_review_pending") { followHold(); }
-          if (error.code === ROW_CAP && generation === cacheGeneration) {
+          if (error.code === ROW_CAP && generationOf(name) === generation) {
             delete cache[name];
             delete fetchedAt[name];
             forgetSeed(name);
