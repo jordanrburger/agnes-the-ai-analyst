@@ -1936,13 +1936,12 @@ def test_a_filtered_run_finishes_while_long_jobs_hold_both_light_slots(worker_db
     give_up = time.monotonic() + 8
 
     def reached() -> bool:
-        if time.monotonic() > give_up:
-            release.set()
-            return False
         if len(started) == 2 and "run" not in seen:
             seen["run"] = repo.enqueue("artifacts-filtered-run", {}, priority=PERSON_WAITING)["id"]
         run_id = seen.get("run")
         if run_id is None or repo.get(run_id)["status"] != "done":
+            if time.monotonic() > give_up:
+                release.set()
             return False
         seen["long"] = [repo.get(job_id)["status"] for job_id in long_ids]
         release.set()
