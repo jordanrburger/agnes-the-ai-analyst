@@ -368,6 +368,7 @@ _KNOWLEDGE_REFS: tuple[Ref, ...] = (
     *_moves("memory_question_asks", "user_id"),
     *_not_refs("memory_question_asks", "subject"),
     *_moves("memory_signals", "author_user_id", "owner_user_id", "user_id"),
+    *_not_refs("memory_signal_placements", "subject"),
     *_not_refs("memory_signals", "confirmed_by_user", "subject"),
     *_moves("metric_approvals", "approved_by", "owner_user_id", "revoked_by"),
     *_moves("metric_execution_policies", "updated_by"),
