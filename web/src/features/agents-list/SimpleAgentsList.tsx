@@ -35,6 +35,8 @@ export interface SimpleAgentsListProps {
   shared: { total: number; listed: number }
   onShared: () => void
   under?: (agent: AgentIndexRow) => ReactNode
+  display?: ReactNode
+  preview?: boolean
 }
 
 export function SimpleAgentsList({
@@ -57,6 +59,8 @@ export function SimpleAgentsList({
   shared,
   onShared,
   under,
+  display,
+  preview = true,
 }: SimpleAgentsListProps) {
   const phone = useNarrow(PHONE_QUERY)
   const [skeletonRows] = useState(rememberedListRows)
@@ -87,7 +91,7 @@ export function SimpleAgentsList({
                 agent={agent}
                 brand={brand}
                 open={agent.id === openId}
-                state={stateFor(agent)}
+                state={preview ? stateFor(agent) : { ...stateFor(agent), preview: null }}
                 renaming={agent.id === renamingId}
                 menu={menuFor(agent)}
                 onOpen={onOpen}
@@ -158,17 +162,20 @@ export function SimpleAgentsList({
         title="Agents"
         phone={phone}
         actions={
-          <Tooltip tooltip="New agent" triggerAsChild>
-            <Button
-              type="button"
-              variant="invisible"
-              size="icon-sm"
-              aria-label="New agent"
-              onClick={onNew}
-            >
-              <PlusIcon aria-hidden size={16} />
-            </Button>
-          </Tooltip>
+          <>
+            {display}
+            <Tooltip tooltip="New agent" triggerAsChild>
+              <Button
+                type="button"
+                variant="invisible"
+                size="icon-sm"
+                aria-label="New agent"
+                onClick={onNew}
+              >
+                <PlusIcon aria-hidden size={16} />
+              </Button>
+            </Tooltip>
+          </>
         }
         search={{
           label: 'Search agents',

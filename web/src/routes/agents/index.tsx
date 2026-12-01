@@ -74,6 +74,8 @@ import {
 import { useAgentActivity } from '../../features/agents-list/useAgentActivity'
 import { useReadOnOpen } from '../../features/agents-list/useReadOnOpen'
 import { TopicTree } from '../../features/agents-list/TopicTree'
+import { SimpleDisplayMenu } from '../../features/agents-list/SimpleDisplayMenu'
+import { readSimpleDisplay, simpleDisplaySearch } from '../../features/agents-list/simpleDisplay'
 import { conversationApi } from '../../features/agent-conversation/api'
 import { prefetchMainHistory } from '../../features/chat/historyCache'
 import type { RailConversation } from '../../features/chat/api'
@@ -165,6 +167,9 @@ type AgentsSearch = {
   category?: string
   topics_q?: string
   runs_q?: string
+  topics?: string
+  done?: string
+  preview?: string
 }
 
 function validateSearch(raw: Record<string, unknown>): AgentsSearch {
@@ -194,6 +199,9 @@ function validateSearch(raw: Record<string, unknown>): AgentsSearch {
     'category',
     'topics_q',
     'runs_q',
+    'topics',
+    'done',
+    'preview',
   ] as const) {
     const value = pick(key)
     if (value) out[key] = value
@@ -488,6 +496,8 @@ function AgentsRoute() {
       ),
     [schedulesByAgent],
   )
+  const simpleDisplay = readSimpleDisplay(search)
+  const simpleOrder = simpleDisplay.order
   const simpleRows = useMemo(
     () =>
       simpleList
@@ -496,9 +506,10 @@ function AgentsRoute() {
             (agents ?? []).filter((a) => a.listed !== false),
             latestActivity(activity, runActivity),
             brand,
+            simpleOrder,
           )
         : [],
-    [simpleList, defaultAgent, agents, activity, runActivity, brand],
+    [simpleList, defaultAgent, agents, activity, runActivity, brand, simpleOrder],
   )
   const listable = simpleList && Boolean(index.data?.listing_available)
   const sharedAgents = useMemo(
@@ -1419,12 +1430,20 @@ function AgentsRoute() {
         listed: sharedAgents.filter((a) => a.listed !== false).length,
       }}
       onShared={() => setSharedOpen(true)}
+      preview={simpleDisplay.preview}
+      display={
+        <SimpleDisplayMenu
+          value={simpleDisplay}
+          onChange={(next) => setSearch(simpleDisplaySearch(next))}
+          topicsOn={topicsOn}
+        />
+      }
       under={(agent) =>
         topicsOn &&
+        simpleDisplay.topics &&
         openAgent &&
         agent.id === openAgent.id &&
-        listTopics.isSuccess &&
-        listTopics.data.length > 0 ? (
+        listTopics.isSuccess ? (
           <TopicTree
             agentId={agent.id}
             agentName={agent.name}
@@ -1432,6 +1451,7 @@ function AgentsRoute() {
             sessionId={search.session ?? null}
             onOpen={openTopicInList}
             actions={topicActions}
+            doneMode={simpleDisplay.done ? 'shown' : 'hidden'}
           />
         ) : null
       }

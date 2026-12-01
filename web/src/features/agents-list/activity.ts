@@ -98,12 +98,23 @@ export function byRecentActivity(
   )
 }
 
+const byName = (agents: readonly AgentIndexRow[], brand: string): AgentIndexRow[] =>
+  [...agents].sort((x, y) =>
+    agentDisplayName(x, brand).localeCompare(agentDisplayName(y, brand), undefined, {
+      sensitivity: 'base',
+    }),
+  )
+
 export const simpleListOrder = (
   agnes: AgentIndexRow | undefined,
   agents: readonly AgentIndexRow[],
   activity: ActivityByAgent,
   brand: string,
-): AgentIndexRow[] => [...(agnes ? [agnes] : []), ...byRecentActivity(agents, activity, brand)]
+  order: 'activity' | 'name' = 'activity',
+): AgentIndexRow[] => [
+  ...(agnes ? [agnes] : []),
+  ...(order === 'name' ? byName(agents, brand) : byRecentActivity(agents, activity, brand)),
+]
 
 export const needsYouMark = agentProblem
 

@@ -86,6 +86,7 @@ export function TopicTree({
   sessionId,
   onOpen,
   actions,
+  doneMode = 'toggle',
 }: {
   agentId: string
   agentName: string
@@ -93,6 +94,7 @@ export function TopicTree({
   sessionId: string | null
   onOpen: (sessionId: string) => void
   actions: TopicActions
+  doneMode?: 'toggle' | 'shown' | 'hidden'
 }) {
   const lookNext = useLookNext()
   const [showDone, setShowDone] = useState(false)
@@ -114,17 +116,23 @@ export function TopicTree({
   const open = allOpen.filter(hit)
   const doneTopics = allDone.filter(hit)
   const viewingDone = !!sessionId && allDone.some((t) => t.session_id === sessionId)
+  const found = !!needle && doneTopics.length > 0
+  const expanded =
+    doneMode === 'shown'
+      ? true
+      : doneMode === 'hidden'
+        ? viewingDone || found
+        : showDone || (found && hiddenFor !== needle)
   const searchable =
     (!!needle && allOpen.length + allDone.length > 0) ||
-    allOpen.length + (showDone ? allDone.length : 0) > QUICK_FILTER_THRESHOLD
-  const expanded = showDone || (!!needle && doneTopics.length > 0 && hiddenFor !== needle)
+    allOpen.length + (expanded ? allDone.length : 0) > QUICK_FILTER_THRESHOLD
   useEffect(() => {
     if (viewingDone) setShowDone(true)
   }, [viewingDone])
   const searchNode = searchable ? (
     <div className="agents-topics__search">
       <ListSearch
-        count={allOpen.length + (showDone || needle ? allDone.length : 0)}
+        count={allOpen.length + (expanded || needle ? allDone.length : 0)}
         noun={{ one: 'topic', other: 'topics' }}
         value={term}
         onChange={setTerm}
@@ -148,7 +156,7 @@ export function TopicTree({
     />
   )
   const actionsNode =
-    doneTopics.length > 0 ? (
+    doneMode === 'toggle' && doneTopics.length > 0 ? (
       <div className="agents-topics__actions">
         <ButtonInline
           color="muted"
@@ -180,6 +188,7 @@ export function TopicTree({
         ))}
       </div>
     ) : null
+  if (!searchNode && !emptyNode && open.length === 0 && !actionsNode && !doneNode) return null
   if (!lookNext)
     return (
       <div className="agents-topics" role="group" aria-label={`Topics with ${agentName}`}>

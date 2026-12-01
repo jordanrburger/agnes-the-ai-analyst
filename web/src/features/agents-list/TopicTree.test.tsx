@@ -114,6 +114,49 @@ describe('TopicTree', () => {
     expect(doneToggle).toHaveAttribute('aria-expanded', 'false')
   })
 
+  const mountDone = (doneMode: 'shown' | 'hidden', topics: TopicItem[] = [topic('t1', 'Q3')]) => {
+    const closed = { ...topic('d1', 'Old invoice audit'), closed_at: '2026-10-01T00:00:00Z' }
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(JSON.stringify({ data: [closed] }), { status: 200 })),
+    )
+    return render(
+      <InRouter>
+        <QueryClientProvider client={new QueryClient()}>
+          <TopicTree
+            agentId="a1"
+            agentName="Cost watch"
+            topics={topics}
+            sessionId={null}
+            onOpen={vi.fn()}
+            actions={{ onRename: vi.fn(), onDone: vi.fn(), onReopen: vi.fn() }}
+            doneMode={doneMode}
+          />
+        </QueryClientProvider>
+      </InRouter>,
+    )
+  }
+
+  it('lists done topics without a toggle when the Display menu shows them', async () => {
+    mountDone('shown')
+    expect(await screen.findByRole('link', { name: 'Old invoice audit' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /done/i })).toBeNull()
+  })
+
+  it('leaves done topics and their toggle out when the Display menu hides them', async () => {
+    mountDone('hidden')
+    await new Promise((r) => setTimeout(r, 50))
+    expect(screen.getByRole('link', { name: 'Q3' })).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Old invoice audit' })).toBeNull()
+    expect(screen.queryByRole('button', { name: /done/i })).toBeNull()
+  })
+
+  it('draws nothing for an agent with only done topics while they are hidden', async () => {
+    const { container } = mountDone('hidden', [])
+    await new Promise((r) => setTimeout(r, 50))
+    expect(container.querySelector('.agents-topics')).toBeNull()
+  })
+
   it('reads every page of done topics', async () => {
     const pages = [
       { data: [{ ...topic('d1', 'One'), closed_at: 'x' }], has_more: true, next_cursor: 'c1' },
