@@ -1017,7 +1017,14 @@ def test_ensure_repairs_a_published_chat_branch_without_replaying_its_existing_a
             table: conn.execute(sa.text(f"SELECT to_jsonb(t) FROM {table} t")).scalars().all() for table in preserved
         }
         for row in before["chat_sessions"]:
-            row.update(shared_reads=None, model=None)
+            row.update(
+                shared_reads=None,
+                model=None,
+                acting_user_id=None,
+                brain_score_run_id=None,
+                brain_score_attempt_id=None,
+                initiator_user_id=None,
+            )
             row.pop("is_co_session", None)
         for row in before["chat_messages"]:
             row.update(spend_usd=None, sender_agent_id=None, sender_session_id=None)
