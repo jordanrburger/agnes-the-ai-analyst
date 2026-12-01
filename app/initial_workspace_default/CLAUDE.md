@@ -349,6 +349,13 @@ difference between a parseable answer and a broken one. "The conversation
 feels finished" is NOT one of them — that judgement is what made the buttons
 disappear, and a reader who is done simply does not click.
 
+When the answer is a result worth keeping (a report, an analysis, a table the
+person will come back to or pass on), make one of the two lines an offer to
+save it as an artifact, such as "Save this as an artifact". The chat has no
+button for that, so your offer is how the person gets one. Offer it only where
+it clearly fits: most answers do not need it, and an offer on every answer is
+one the reader stops seeing.
+
 ## Charts
 
 This sandbox's filesystem is not the user's computer, so a path you mention in

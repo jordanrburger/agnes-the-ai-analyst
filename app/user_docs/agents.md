@@ -337,8 +337,8 @@ again. Automatic result delivery stays inside Agnes.
 
 You see one saved result if delivery has to retry. Earlier progress updates
 remain separate. The saved message replaces its temporary result card once it
-loads; **Show in chat** finds that message, and **Copy answer** and **Save as
-artifact** act on the result itself. Reloading keeps the saved result and its
+loads; **Show in chat** finds that message, and **Copy** and **Run details**
+in its **⋯** menu act on the result itself. Reloading keeps the saved result and its
 link to the run. If posting is delayed, the completed run
 still keeps its answer in **Run details**. A posting problem does not repeat
 the check.

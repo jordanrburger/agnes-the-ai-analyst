@@ -10,6 +10,7 @@ export interface BubbleTarget {
 }
 
 export interface BubbleActionsApi {
+  canReact: boolean
   author: string
   quick: readonly string[]
   more: readonly string[]
@@ -25,6 +26,18 @@ const BubbleActionsContext = createContext<BubbleActionsApi | null>(null)
 export const BubbleActionsProvider = BubbleActionsContext.Provider
 
 export const useBubbleActions = () => useContext(BubbleActionsContext)
+
+export const COPY_ONLY_BUBBLES: BubbleActionsApi = {
+  canReact: false,
+  author: '',
+  quick: [],
+  more: [],
+  reactionOf: () => null,
+  react: () => undefined,
+  reply: () => undefined,
+  downTurn: null,
+  clearDown: () => undefined,
+}
 
 export const reactionKey = (turnId: string, anchor: string) => `${turnId} ${anchor}`
 

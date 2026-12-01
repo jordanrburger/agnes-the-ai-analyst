@@ -453,7 +453,7 @@ chat** at the bottom of the panel continues the same conversation on the chat pa
 On the chat page, a conversation that began in an app's Ask bar shows **Asked in** and
 the app's name next to its title; selecting it reopens the app. When the
 conversation runs as a named agent, selecting the agent's badge opens that agent's page.
-Each answer has the usual actions, including **Save as artifact**.
+Each answer can be copied and rated.
 
 An app can also send you here itself. When the app has an **Ask {{ brand }}**
 control of its own, for example one that appears over text you select, using it

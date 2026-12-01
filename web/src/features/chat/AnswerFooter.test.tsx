@@ -5,11 +5,12 @@ import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { ApiError } from '../../api/errors'
 import { AnswerFooter, type SendFeedback } from './AnswerFooter'
 import type { SendBadAnswer } from './badAnswer'
+import { BubbleActionsProvider, COPY_ONLY_BUBBLES } from './bubbleActions'
 import { Transcript, type TranscriptProps } from './Transcript'
 import { emptyTranscript } from './model'
-import { NEW_ARTIFACT_DRAFT_KEY } from '../artifacts-filters/newArtifactApi'
 import { PIN_COPY, pinFailureCopy, type PinCandidate, type PinToHome } from './pinHome'
 import { openAgentRunDetails } from './agentPage'
+import { usePinAnswer } from './usePinAnswer'
 
 const toastMock = vi.hoisted(() => ({
   success: vi.fn(),
@@ -21,17 +22,28 @@ vi.mock('../../patterns/toast', () => ({ toast: toastMock }))
 
 const candidate: PinCandidate = { sql: 'select 1 as revenue', title: 'Revenue' }
 
+const PinnableFooter = ({ pin }: { pin: PinToHome }) => {
+  const { pinned, pinNow } = usePinAnswer()
+  return (
+    <AnswerFooter
+      copyText=""
+      question="how much?"
+      turnId="t1"
+      onFeedback={async () => undefined}
+      answerItems={[
+        {
+          label: pinned ? PIN_COPY.pinned : PIN_COPY.label,
+          onSelect: () => pinNow({ candidate, pin }),
+        },
+      ]}
+    />
+  )
+}
+
 const renderFooter = (pin: PinToHome) =>
   render(
     <TooltipProvider>
-      <AnswerFooter
-        copyText=""
-        question="how much?"
-        turnId="t1"
-        onFeedback={async () => undefined}
-        onAskAgain={undefined}
-        pinToHome={{ candidate, pin }}
-      />
+      <PinnableFooter pin={pin} />
     </TooltipProvider>,
   )
 
@@ -99,8 +111,7 @@ describe('Bad answer comment', () => {
           question="how much?"
           turnId="t1"
           onFeedback={onFeedback}
-          onAskAgain={undefined}
-          pinToHome={undefined}
+          answerItems={[]}
         />
       </TooltipProvider>,
     )
@@ -125,8 +136,7 @@ describe('What was wrong card', () => {
           question="how much?"
           turnId="t1"
           onFeedback={async () => undefined}
-          onAskAgain={undefined}
-          pinToHome={undefined}
+          answerItems={[]}
           onBadAnswer={onBadAnswer}
           canFix
         />
@@ -160,8 +170,7 @@ describe('Copy message', () => {
           question="how much?"
           turnId="t1"
           onFeedback={async () => undefined}
-          onAskAgain={undefined}
-          pinToHome={undefined}
+          answerItems={[]}
         />
       </TooltipProvider>,
     )
@@ -187,15 +196,16 @@ describe('Copy message', () => {
 
 describe('scheduled result actions', () => {
   it.each([
-    { scheduled: true, standalone: false, question: 'How many invoices are overdue?' },
-    { scheduled: true, standalone: true, question: 'How many invoices are overdue?' },
-    { scheduled: false, standalone: false, question: 'How many invoices are overdue?' },
-    { scheduled: false, standalone: false, question: '' },
+    { scheduled: true, standalone: false, bubbles: false },
+    { scheduled: true, standalone: true, bubbles: false },
+    { scheduled: true, standalone: false, bubbles: true },
+    { scheduled: false, standalone: false, bubbles: false },
+    { scheduled: false, standalone: false, bubbles: true },
   ])(
-    'keeps toolbar actions bound to their answer ($scheduled, $standalone, $question)',
-    async ({ scheduled, standalone, question }) => {
+    'offers Run details only on a scheduled result, bound to its run ($scheduled, $standalone, $bubbles)',
+    async ({ scheduled, standalone, bubbles }) => {
       const user = userEvent.setup()
-      const onAskAgain = vi.fn()
+      const question = 'How many invoices are overdue?'
       const assign = vi.fn()
       if (standalone) {
         vi.stubGlobal('location', { ...window.location, assign })
@@ -208,63 +218,63 @@ describe('scheduled result actions', () => {
       })
       const answer = 'The scheduled revenue total is 400 USD.'
       const client = {} as TranscriptProps['notes']['client']
-      const writeText = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined)
-      vi.spyOn(window, 'open').mockReturnValue(null)
-      localStorage.removeItem(NEW_ARTIFACT_DRAFT_KEY)
       render(
         <TooltipProvider>
-          <Transcript
-            chatKey="chat-1"
-            state={{
-              ...emptyTranscript,
-              items: [
-                {
-                  kind: 'message',
-                  message: {
-                    id: 'question',
-                    role: 'user',
-                    parts: [{ type: 'text', text: question }],
+          <BubbleActionsProvider value={bubbles ? COPY_ONLY_BUBBLES : null}>
+            <Transcript
+              chatKey="chat-1"
+              state={{
+                ...emptyTranscript,
+                items: [
+                  {
+                    kind: 'message',
+                    message: {
+                      id: 'question',
+                      role: 'user',
+                      parts: [{ type: 'text', text: question }],
+                    },
                   },
-                },
-                {
-                  kind: 'message',
-                  message: {
-                    id: 'answer',
-                    persistedId: 'answer',
-                    role: 'assistant',
-                    producerRunId: scheduled ? 'run_1' : undefined,
-                    parts: [{ type: 'text', text: answer }],
+                  {
+                    kind: 'message',
+                    message: {
+                      id: 'answer',
+                      persistedId: 'answer',
+                      role: 'assistant',
+                      turnId: 't1',
+                      producerRunId: scheduled ? 'run_1' : undefined,
+                      parts: [{ type: 'text', text: answer }],
+                    },
                   },
-                },
-              ],
-            }}
-            identity={{ seed: 'agent-1', isDefault: false, name: 'Agnes' }}
-            viewer={{ name: 'Person', email: 'person@example.test' }}
-            topNotice={null}
-            revalidating={false}
-            hasOlder={false}
-            onOlder={vi.fn()}
-            onRetry={vi.fn()}
-            onDiscard={vi.fn()}
-            onContinue={null}
-            onFeedback={async () => {}}
-            onAskAgain={onAskAgain}
-            onRunDetails={onRunDetails}
-            decisionHandlers={{
-              brand: 'Agnes',
-              client,
-              memory: false,
-              onApproval: vi.fn(),
-              onAnswer: vi.fn(),
-              onDismiss: vi.fn(),
-            }}
-            notes={{ client, chatId: 'chat-1', agentId: 'agent-1' }}
-            suggest={null}
-            artifactCards={null}
-            fileChips={null}
-            citations={null}
-            paneErrored={new Set()}
-          />
+                ],
+              }}
+              identity={{ seed: 'agent-1', isDefault: false, name: 'Agnes' }}
+              viewer={{ name: 'Person', email: 'person@example.test' }}
+              topNotice={null}
+              revalidating={false}
+              hasOlder={false}
+              onOlder={vi.fn()}
+              onRetry={vi.fn()}
+              onDiscard={vi.fn()}
+              onContinue={null}
+              onFeedback={async () => {}}
+              onAskAgain={null}
+              onRunDetails={onRunDetails}
+              decisionHandlers={{
+                brand: 'Agnes',
+                client,
+                memory: false,
+                onApproval: vi.fn(),
+                onAnswer: vi.fn(),
+                onDismiss: vi.fn(),
+              }}
+              notes={{ client, chatId: 'chat-1', agentId: 'agent-1' }}
+              suggest={null}
+              artifactCards={null}
+              fileChips={null}
+              citations={null}
+              paneErrored={new Set()}
+            />
+          </BubbleActionsProvider>
         </TooltipProvider>,
       )
       if (scheduled) {
@@ -272,25 +282,22 @@ describe('scheduled result actions', () => {
           'data-run-ids',
           'run_1',
         )
-        expect(screen.queryByRole('button', { name: 'Ask the same question again' })).toBeNull()
-        expect(screen.queryByRole('button', { name: 'Make it an agent' })).toBeNull()
-        await user.click(screen.getByRole('button', { name: 'Run details' }))
+        if (bubbles) {
+          await user.click(screen.getByRole('button', { name: 'More actions' }))
+          await user.click(await screen.findByRole('menuitem', { name: 'Run details' }))
+        } else {
+          await user.click(screen.getByRole('button', { name: 'Run details' }))
+        }
         expect(onRunDetails).toHaveBeenCalledWith('run_1')
         if (standalone) expect(assign).toHaveBeenCalledWith('/agents?open=agent-1&run=run_1')
       } else {
         expect(screen.queryByRole('button', { name: 'Run details' })).toBeNull()
-        await user.click(screen.getByRole('button', { name: 'Ask the same question again' }))
-        expect(onAskAgain).toHaveBeenCalledTimes(1)
-        expect(screen.getByRole('button', { name: 'Make it an agent' })).toBeInTheDocument()
+        if (bubbles) {
+          await user.click(screen.getByRole('button', { name: 'More actions' }))
+          expect(await screen.findByRole('menuitem', { name: 'Copy' })).toBeInTheDocument()
+          expect(screen.queryByRole('menuitem', { name: 'Run details' })).toBeNull()
+        }
       }
-      await user.click(screen.getByRole('button', { name: /copy/i }))
-      expect(writeText).toHaveBeenCalledWith(answer)
-      await user.click(screen.getByRole('button', { name: 'Save as artifact' }))
-      expect(JSON.parse(localStorage.getItem(NEW_ARTIFACT_DRAFT_KEY) ?? '{}')).toMatchObject({
-        title: scheduled ? '' : question,
-        markdown: answer,
-      })
-      if (scheduled) expect(onAskAgain).not.toHaveBeenCalled()
     },
   )
 })
