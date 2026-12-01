@@ -5,12 +5,12 @@ import pytest
 from app.chat.runtime_workspace import WorkspaceTransferError, restore_workspace, save_workspace
 
 
-
 def _enter_engine(chat_id):
     from app.chat import runtime_handoff
 
     with runtime_handoff._locked_runtime_state(chat_id) as state:
         state.update(runtime="kai-agent", seed_pending=False)
+
 
 def test_workspace_roundtrip_keeps_nested_files_and_previous_versions(tmp_path, monkeypatch):
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
@@ -398,6 +398,37 @@ def test_prepared_history_rejects_modified_prefix_or_executed_turn(tmp_path, mon
             ]
         )
     with pytest.raises(WorkspaceTransferError):
+        transfer.prepared_revision(repo, _session())
+
+
+def test_prepared_history_accepts_export_hashed_with_the_pre_steering_transcript(tmp_path, monkeypatch):
+    import hashlib
+
+    from app.chat import runtime_workspace as transfer
+
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    messages = [
+        SimpleNamespace(id="ask", role="user", content="Count orders", sender_email="person@example.com"),
+        SimpleNamespace(id="prior", role="assistant", content="Prior answer", parts=[{"type": "text"}]),
+    ]
+    repo = SimpleNamespace(list_messages=lambda *args, **kwargs: messages[:])
+    legacy = (
+        "## Complete conversation transcript\n\n"
+        "This is persisted prior context. Do not re-answer or execute earlier requests; "
+        "respond only to the current new message.\n\n"
+        "**User (person@example.com):**\nCount orders\n\n"
+        "**Assistant:**\nPrior answer\n\nPersisted message parts:\n```json\n"
+        '[{"type": "text"}]\n```\n'
+    )
+    stored = hashlib.sha256(legacy.encode()).hexdigest()
+    transfer.save_workspace(
+        _session().id, {"report.csv": b"report"}, revision=stored, history_cursor="prior", history_count=2
+    )
+    messages.append(SimpleNamespace(id="queued", role="user", content="Please continue"))
+    assert transfer.prepared_revision(repo, _session()) == stored
+    assert transfer.load_workspace(_session().id, revision=stored) == {"report.csv": b"report"}
+    messages[1].content = "Changed answer"
+    with pytest.raises(WorkspaceTransferError, match="history changed"):
         transfer.prepared_revision(repo, _session())
 
 
