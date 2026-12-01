@@ -3750,6 +3750,8 @@ _ARTIFACTS_LIMIT_DEFAULTS: dict[str, int] = {
     # default a query's own `max_rows` is clamped to; the hard ceiling no
     # setting can raise lives in `src/artifacts/queries.py`.
     "max_rows_per_query": 5000,
+    "publish_row_check_s": 20,
+    "max_parameters_per_query": 20,
     "query_timeout_s": 60,
     "max_result_bytes": 5242880,
     "max_refreshes_per_day": 500,
@@ -4180,9 +4182,23 @@ def _set_or_default(raw: dict, key: str, default: Any) -> Any:
     return default if value is None else value
 
 
+ARTIFACTS_PUBLISH_ROW_CHECK_RANGE: tuple[int, int] = (1, 20)
+
+
+def _publish_row_check_s(value: Any) -> int:
+    default = int(_ARTIFACTS_LIMIT_DEFAULTS["publish_row_check_s"])
+    low, high = ARTIFACTS_PUBLISH_ROW_CHECK_RANGE
+    if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
+        return default
+    return value
+
+
 def artifacts_limits() -> dict:
     raw = dict(_artifacts_section("limits", default={}) or {})
-    out: dict = {k: int(_set_or_default(raw, k, d)) for k, d in _ARTIFACTS_LIMIT_DEFAULTS.items()}
+    out: dict = {
+        k: int(_set_or_default(raw, k, d)) for k, d in _ARTIFACTS_LIMIT_DEFAULTS.items() if k != "publish_row_check_s"
+    }
+    out["publish_row_check_s"] = _publish_row_check_s(raw.get("publish_row_check_s"))
     ds_raw = dict(_artifacts_section("design_systems", default={}) or {})
     out["design_systems"] = {k: int(_set_or_default(ds_raw, k, d)) for k, d in _ARTIFACTS_DS_LIMIT_DEFAULTS.items()}
     return out

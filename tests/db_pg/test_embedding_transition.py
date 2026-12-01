@@ -124,6 +124,50 @@ def test_the_legacy_model_backfill_finds_missing_chunks_without_reading_every_st
     assert _missing_query(chunks, "bge-small") == (["ck2", "ck3"], True)
 
 
+def test_the_missing_chunk_query_uses_the_partial_index_only_without_the_length_check(world):
+    chunks, _ = _repos()
+    with world.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO corpus_chunks (id, corpus_id, file_id, ordinal, text, embedding) "
+                "SELECT 'ck' || lpad(i::text, 6, '0'), 'c1', 'f1', i, 'text', "
+                "CASE WHEN i <= 5000 THEN array_fill(0.1::real, ARRAY[384]) END FROM generate_series(1, 5200) i"
+            )
+        )
+        conn.execute(sa.text("ANALYZE corpus_chunks"))
+    for model, uses_index in (("bge-small", True), ("bge-m3", False)):
+        clause, params = chunks._missing_filter(model)
+        with world.begin() as conn:
+            plan = "\n".join(
+                row[0]
+                for row in conn.execute(
+                    sa.text(
+                        f"EXPLAIN SELECT id, text FROM corpus_chunks c WHERE {clause} AND id > :after "
+                        "ORDER BY id LIMIT 10"
+                    ),
+                    {"after": "", **params},
+                )
+            )
+        assert ("idx_corpus_chunks_missing_embedding" in plan) is uses_index
+
+
+def test_the_serving_model_backfill_stores_its_vectors_in_the_chunk_row(world):
+    _chunk(world, "ck0", SMALL)
+    _chunk(world, "ck1", None)
+    _chunk(world, "ck2", None)
+    chunks, _ = _repos()
+    assert emb.serving_model_key() == "bge-small"
+
+    assert chunks.set_missing_embeddings({"ck1": SMALL}, model="bge-small") == 1
+    assert chunks.set_missing_embeddings({"ck2": LARGE}, model="bge-m3") == 1
+
+    with world.begin() as conn:
+        legacy = dict(conn.execute(sa.text("SELECT id, embedding IS NOT NULL FROM corpus_chunks")).all())
+        beside = conn.execute(sa.text("SELECT chunk_id, model FROM corpus_chunk_vectors")).all()
+    assert legacy == {"ck0": True, "ck1": True, "ck2": False}
+    assert beside == [("ck2", "bge-m3")]
+
+
 def test_a_stored_vector_of_another_model_is_not_served_as_the_serving_one(world, monkeypatch):
     _chunk(world, "ck1", SMALL)
     chunks, state = _repos()

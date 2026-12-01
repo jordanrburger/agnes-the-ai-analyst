@@ -126,6 +126,59 @@ def test_viewer_mode_needs_an_approved_author_then_an_admin_decision(
     assert revoked.status_code == 200 and revoked.json()["state"] == "needs_admin"
 
 
+def _age_reader_result(pub_id: str, user_id: str, seconds: int) -> None:
+    import json
+    from datetime import datetime, timedelta
+
+    from src.artifacts.live_data import live_data_service
+    from src.repositories import artifacts_repo
+
+    live = live_data_service()
+    key = live._viewer_cache_key(artifacts_repo().get(pub_id), {"id": user_id})
+    payload = json.loads(live.cache.kv_get(key))
+
+    def back(stamp):
+        return (datetime.fromisoformat(stamp) - timedelta(seconds=seconds)).isoformat() if stamp else stamp
+
+    payload["refreshed_at"] = back(payload.get("refreshed_at"))
+    for entry in payload["results"].values():
+        for field in ("refreshed_at", "last_attempt_at"):
+            entry[field] = back(entry.get(field))
+    live.cache.kv_set(key, json.dumps(payload), ttl_s=86400)
+
+
+def test_an_agent_read_of_a_due_kept_result_answers_it_with_as_of_and_due_without_refreshing(
+    state_backend, seeded_app_both, fake_store, no_model
+):
+    _skip_unless_pg(state_backend)
+    c = seeded_app_both["client"]
+    tok, admin = _auth(seeded_app_both["analyst_token"]), _auth(seeded_app_both["admin_token"])
+    queries = [{"name": "one", "sql": "SELECT 1 AS x", "description": "A constant"}]
+    pub = c.post("/api/artifacts", json={"html": HTML, "queries": queries}, headers=tok).json()
+    _approve_author("analyst1")
+    assert (
+        c.put(f"/api/artifacts/{pub['id']}/data-settings", json={"data_mode": "viewer"}, headers=tok).status_code == 200
+    )
+    c.get(f"/api/artifacts/{pub['id']}/code-review", headers=tok)
+    _run_pending(pub["id"])
+    approved = c.post(
+        f"/api/admin/artifacts/{pub['id']}/code-review",
+        json={"decision": "approve", "reason": "renders a constant"},
+        headers=admin,
+    )
+    assert approved.status_code == 200, approved.text
+
+    first = c.get(f"/api/artifacts/{pub['id']}/data/one", headers=tok)
+    assert first.status_code == 200, first.text
+    fresh = first.json()
+    assert fresh["rows"] == [[1]] and fresh["due"] is False and fresh["as_of"] == fresh["refreshed_at"]
+
+    _age_reader_result(pub["id"], "analyst1", 3 * 3600)
+    later = c.get(f"/api/artifacts/{pub['id']}/data/one", headers=tok).json()
+    assert later["rows"] == [[1]] and later["due"] is True and later["as_of"] == later["refreshed_at"]
+    assert later["refreshed_at"] < fresh["refreshed_at"]
+
+
 def test_code_review_of_a_missing_version_is_404(state_backend, seeded_app_both, fake_store):
     _skip_unless_pg(state_backend)
     c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])

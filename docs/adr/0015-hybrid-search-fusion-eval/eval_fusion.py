@@ -21,7 +21,7 @@ from src.ingest import embeddings as local_embeddings
 from tests.remote import _corpus
 
 MODES = ("lexical-only", "minmax", "raw", "max", "floor0.3")
-RERANK_MODE = "raw+rerank"
+RERANK_MODES = ("raw+rerank", "raw+gate+rerank")
 RERANK_FALLBACKS = collections.Counter()
 BULK_RUNS = ((4101, 50), (4303, 50), (5001, 50), (5002, 50), (5003, 50), (5004, 100), (5005, 150))
 
@@ -66,21 +66,25 @@ def remote_embedder():
 embed_texts, embed_query = remote_embedder()
 RERANKER = reranker_from_env()
 if RERANKER:
-    MODES += (RERANK_MODE,)
+    MODES += RERANK_MODES
 
 
-def rerank_order(candidates: list[dict], order: list[int], query: str) -> list[int]:
-    head, tail = order[: RERANKER.top_n], order[RERANKER.top_n :]
+def rerank_scores(candidates: list[dict], head: list[int], query: str) -> list[float] | None:
     try:
-        scores = search_models.rerank(
+        return search_models.rerank(
             RERANKER,
             query,
             [candidates[j]["text"][: RERANKER.passage_chars] for j in head],
             time.monotonic() + RERANKER.timeout_ms / 1000,
         )
     except search_models.SearchModelError:
-        RERANK_FALLBACKS["queries"] += 1
+        return None
+
+
+def reorder(mode: str, order: list[int], scores: list[float] | None, query: str) -> list[int]:
+    if scores is None or (mode == "raw+gate+rerank" and r._is_lookup_query(query)):
         return order
+    head, tail = order[: len(scores)], order[len(scores) :]
     ranked = sorted(range(len(head)), key=lambda i: (-scores[i], i))
     return [head[i] for i in ranked] + tail
 
@@ -120,16 +124,20 @@ def ranked_files(chunks: list[dict], query: str, k: int) -> dict[str, tuple[list
     cosines = [max(0.0, r._cosine(q_vec, c["embedding"])) for c in candidates]
     distinct = len({c["file_id"] for c in candidates})
     out = {}
+    raw_fused = [0.5 * a + 0.5 * b for a, b in zip(lex_norm, cosines)]
+    scores = None
+    if RERANKER:
+        base = sorted(range(len(candidates)), key=lambda j: (-raw_fused[j], candidates[j]["id"]))
+        scores = rerank_scores(candidates, base[: RERANKER.top_n], query)
+        RERANK_FALLBACKS["queries"] += scores is None
     for mode in MODES:
         if mode == "lexical-only":
             fused = lex_norm
         else:
-            fused = [
-                0.5 * a + 0.5 * b for a, b in zip(lex_norm, vector_component(mode.removesuffix("+rerank"), cosines))
-            ]
+            fused = [0.5 * a + 0.5 * b for a, b in zip(lex_norm, vector_component(mode.split("+")[0], cosines))]
         order = sorted(range(len(candidates)), key=lambda j: (-fused[j], candidates[j]["id"]))
-        if mode == RERANK_MODE:
-            order = rerank_order(candidates, order, query)
+        if mode in RERANK_MODES:
+            order = reorder(mode, order, scores, query)
         all_files = list(dict.fromkeys(candidates[j]["file_id"] for j in order))
         top_files = list(dict.fromkeys(candidates[j]["file_id"] for j in order[:k]))
         out[mode] = (top_files, all_files, r._confidence([fused[j] for j in order], distinct))
