@@ -113001,6 +113001,62 @@
         "title": "NoticeSettingsBody",
         "type": "object"
       },
+      "NotificationIn": {
+        "properties": {
+          "body": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The detail (up to 380 characters).",
+            "title": "Body"
+          },
+          "needs_you": {
+            "default": false,
+            "description": "True when a person has to act: it counts under Needs you on Home; false lands under Updates.",
+            "title": "Needs You",
+            "type": "boolean"
+          },
+          "severity": {
+            "default": "info",
+            "description": "`info`, `warning` or `critical`.",
+            "title": "Severity",
+            "type": "string"
+          },
+          "tab": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A tab of the app to open from the Inbox.",
+            "title": "Tab"
+          },
+          "title": {
+            "description": "What happened, in one line (up to 200 characters).",
+            "title": "Title",
+            "type": "string"
+          },
+          "to": {
+            "default": "owner",
+            "description": "Who gets it: `owner` or `admins` (only for an app an admin owns).",
+            "title": "To",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "title": "NotificationIn",
+        "type": "object"
+      },
       "NotificationItem": {
         "properties": {
           "body": {
@@ -113177,6 +113233,34 @@
           "items"
         ],
         "title": "NotificationList",
+        "type": "object"
+      },
+      "NotificationSent": {
+        "properties": {
+          "app": {
+            "title": "App",
+            "type": "string"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "recipients": {
+            "title": "Recipients",
+            "type": "integer"
+          },
+          "to": {
+            "title": "To",
+            "type": "string"
+          }
+        },
+        "required": [
+          "app",
+          "key",
+          "to",
+          "recipients"
+        ],
+        "title": "NotificationSent",
         "type": "object"
       },
       "NumberNote": {
@@ -157465,60 +157549,6 @@
         "title": "SignalCount",
         "type": "object"
       },
-      "SignalIn": {
-        "properties": {
-          "body": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Body"
-          },
-          "id": {
-            "description": "The app's own stable id for the signal; the same id keeps one Inbox item.",
-            "title": "Id",
-            "type": "string"
-          },
-          "kind": {
-            "description": "A kind declared under `signals` in `agnes-config/views.json`.",
-            "title": "Kind",
-            "type": "string"
-          },
-          "severity": {
-            "default": "warning",
-            "description": "`info`, `warning` or `critical`.",
-            "title": "Severity",
-            "type": "string"
-          },
-          "tab": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "A tab declared in `agnes-config/views.json` to open.",
-            "title": "Tab"
-          },
-          "title": {
-            "title": "Title",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "kind",
-          "title"
-        ],
-        "title": "SignalIn",
-        "type": "object"
-      },
       "SignalVolumeOut": {
         "properties": {
           "by_kind": {
@@ -157541,171 +157571,6 @@
           "by_origin"
         ],
         "title": "SignalVolumeOut",
-        "type": "object"
-      },
-      "SignalsFollowBody": {
-        "properties": {
-          "kinds": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "The kinds to show in your Inbox and on Home; null follows every declared kind.",
-            "title": "Kinds"
-          }
-        },
-        "title": "SignalsFollowBody",
-        "type": "object"
-      },
-      "SignalsPublishBody": {
-        "properties": {
-          "signals": {
-            "description": "Every signal that needs a person right now. Open signals missing from it are resolved.",
-            "items": {
-              "$ref": "#/components/schemas/SignalIn"
-            },
-            "title": "Signals",
-            "type": "array"
-          }
-        },
-        "required": [
-          "signals"
-        ],
-        "title": "SignalsPublishBody",
-        "type": "object"
-      },
-      "SignalsPublishOut": {
-        "properties": {
-          "added": {
-            "title": "Added",
-            "type": "integer"
-          },
-          "app": {
-            "title": "App",
-            "type": "string"
-          },
-          "changed": {
-            "title": "Changed",
-            "type": "integer"
-          },
-          "open": {
-            "title": "Open",
-            "type": "integer"
-          },
-          "resolved": {
-            "title": "Resolved",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "app",
-          "open",
-          "added",
-          "changed",
-          "resolved"
-        ],
-        "title": "SignalsPublishOut",
-        "type": "object"
-      },
-      "SignalsStateOut": {
-        "additionalProperties": true,
-        "properties": {
-          "app": {
-            "title": "App",
-            "type": "string"
-          },
-          "app_deployed": {
-            "default": false,
-            "description": "Whether the app has a deployed version to start.",
-            "title": "App Deployed",
-            "type": "boolean"
-          },
-          "app_state": {
-            "default": "",
-            "description": "`running`, `sleeping`, `stopped`, `error`, `created` and so on.",
-            "title": "App State",
-            "type": "string"
-          },
-          "can_start": {
-            "default": false,
-            "description": "Whether the caller may deploy or restart the app.",
-            "title": "Can Start",
-            "type": "boolean"
-          },
-          "declared": {
-            "title": "Declared",
-            "type": "boolean"
-          },
-          "following": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Following",
-            "type": "array"
-          },
-          "follows_all": {
-            "default": false,
-            "title": "Follows All",
-            "type": "boolean"
-          },
-          "kinds": {
-            "items": {
-              "additionalProperties": true,
-              "type": "object"
-            },
-            "title": "Kinds",
-            "type": "array"
-          },
-          "last_reported_at": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "When the app last reported its signals, whether or not anything changed.",
-            "title": "Last Reported At"
-          },
-          "last_reported_via": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "`publish` or `refresh`.",
-            "title": "Last Reported Via"
-          },
-          "signals": {
-            "items": {
-              "additionalProperties": true,
-              "type": "object"
-            },
-            "title": "Signals",
-            "type": "array"
-          },
-          "source": {
-            "default": "",
-            "title": "Source",
-            "type": "string"
-          }
-        },
-        "required": [
-          "app",
-          "declared"
-        ],
-        "title": "SignalsStateOut",
         "type": "object"
       },
       "SiteIn": {
@@ -268187,6 +268052,153 @@
         ]
       }
     },
+    "/api/data-apps/{slug}/notifications/{key}": {
+      "delete": {
+        "operationId": "close_data_app_notification_api_data_apps__slug__notifications__key__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "title": "Key",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Close Data App Notification",
+        "tags": [
+          "data-apps"
+        ]
+      },
+      "put": {
+        "operationId": "send_data_app_notification_api_data_apps__slug__notifications__key__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "title": "Key",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NotificationIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationSent"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Send Data App Notification",
+        "tags": [
+          "data-apps"
+        ]
+      }
+    },
     "/api/data-apps/{slug}/preview-grant": {
       "post": {
         "description": "Mint a short-TTL `data-app-preview:<slug>` cookie for the in-chat\npreview iframe (wave 3C, spec \u00a77 / Q4).\n\nChat-surface-internal: this is what `agnes_data_app_preview`'s live-URL\ncall hits server-side to hand the iframe a same-origin cookie so it can\nload `/apps/<slug>/` without a cross-origin login. Any caller who can\nalready *view* the app (owner, Admin, or a group grant \u2014 same predicate\nas `GET /{slug}`) may request one; unlike `git-credential`, this is not\nowner/Admin-only, since a granted viewer previewing a draft is a normal\npart of the review loop. No REST/CLI analogue is expected \u2014 see\n`_EXEMPT` in `tests/test_documentation_api_triple_surface.py`.",
@@ -268895,280 +268907,6 @@
           }
         },
         "summary": "Set Data App Secret",
-        "tags": [
-          "data-apps"
-        ]
-      }
-    },
-    "/api/data-apps/{slug}/signals": {
-      "get": {
-        "operationId": "get_data_app_signals_api_data_apps__slug__signals_get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "slug",
-            "required": true,
-            "schema": {
-              "title": "Slug",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SignalsStateOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Get Data App Signals",
-        "tags": [
-          "data-apps"
-        ]
-      },
-      "put": {
-        "operationId": "publish_data_app_signals_api_data_apps__slug__signals_put",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "slug",
-            "required": true,
-            "schema": {
-              "title": "Slug",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SignalsPublishBody"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SignalsPublishOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Publish Data App Signals",
-        "tags": [
-          "data-apps"
-        ]
-      }
-    },
-    "/api/data-apps/{slug}/signals/follow": {
-      "put": {
-        "operationId": "set_data_app_signals_follow_api_data_apps__slug__signals_follow_put",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "slug",
-            "required": true,
-            "schema": {
-              "title": "Slug",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SignalsFollowBody"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SignalsStateOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Set Data App Signals Follow",
-        "tags": [
-          "data-apps"
-        ]
-      }
-    },
-    "/api/data-apps/{slug}/signals/snapshots": {
-      "post": {
-        "operationId": "refresh_data_app_signals_api_data_apps__slug__signals_snapshots_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "slug",
-            "required": true,
-            "schema": {
-              "title": "Slug",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SignalsPublishOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Refresh Data App Signals",
         "tags": [
           "data-apps"
         ]
