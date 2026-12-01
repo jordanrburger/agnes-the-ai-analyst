@@ -361,6 +361,7 @@ SWEEP: dict[str, SweptFlag] = {
             ),
         ),
         surface_needs_on=("artifacts",),
+        surface_needs_off=("agent_workflows",),
     ),
     "agnes_features": SweptFlag(
         ("features", "agnes_features"),
