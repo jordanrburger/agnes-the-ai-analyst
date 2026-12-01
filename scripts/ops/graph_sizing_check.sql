@@ -22,13 +22,20 @@ size AS (
             ]) AS graph_table(name)
         ) AS graph_bytes
 ),
+runs AS (
+    SELECT
+        (llm_usage::jsonb ->> 'input_tokens')::numeric AS input_tokens,
+        (llm_usage::jsonb ->> 'output_tokens')::numeric AS output_tokens,
+        NULLIF((llm_usage::jsonb ->> 'documents')::numeric, 0) AS documents
+    FROM graph_ingest_runs
+),
 tokens AS (
     SELECT
-        SUM((llm_usage::jsonb ->> 'input_tokens')::numeric)
-            / NULLIF(SUM((llm_usage::jsonb ->> 'documents')::numeric), 0) AS input_per_document,
-        SUM((llm_usage::jsonb ->> 'output_tokens')::numeric)
-            / NULLIF(SUM((llm_usage::jsonb ->> 'documents')::numeric), 0) AS output_per_document
-    FROM graph_ingest_runs
+        SUM(input_tokens) FILTER (WHERE documents IS NOT NULL)
+            / SUM(documents) FILTER (WHERE input_tokens IS NOT NULL) AS input_per_document,
+        SUM(output_tokens) FILTER (WHERE documents IS NOT NULL)
+            / SUM(documents) FILTER (WHERE output_tokens IS NOT NULL) AS output_per_document
+    FROM runs
 ),
 reads AS (
     SELECT action, percentile_cont(0.95) WITHIN GROUP (ORDER BY duration_ms) AS p95_ms

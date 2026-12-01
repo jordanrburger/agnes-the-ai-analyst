@@ -222,7 +222,8 @@ times the documented one as `OVER`. Below 10,000 files fixed overhead dominates
 and it does not compare.
 
 ```bash
-docker compose exec -T postgres psql -U agnes -d agnes < scripts/ops/graph_sizing_check.sql
+docker compose exec -T app cat /app/scripts/ops/graph_sizing_check.sql \
+  | docker compose exec -T postgres psql -U agnes -d agnes
 ```
 
 ### Pinning the proxy and Postgres images
