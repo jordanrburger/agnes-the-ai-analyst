@@ -449,6 +449,19 @@ def _with_share_markdown(row: Any) -> Any:
     return with_share_markdown(row)
 
 
+_NO_CHIEF_OF_STAFF_CODES = frozenset({"chief_of_staff_disabled", "chief_of_staff_not_available"})
+
+
+def _no_chief_of_staff(r: httpx.Response) -> bool:
+    if r.status_code not in (404, 409):
+        return False
+    try:
+        detail = r.json().get("detail")
+    except ValueError:
+        return False
+    return isinstance(detail, dict) and detail.get("code") in _NO_CHIEF_OF_STAFF_CODES
+
+
 def _raise_for_status_with_detail(r: httpx.Response, *, cut_link_hint: bool = True, not_found_hint: str = "") -> None:
     """``raise_for_status()`` that keeps the response body in the message.
 
@@ -14672,7 +14685,7 @@ def register_foundation_tools(
         async with _self_call_client() as c:
             if not slug.strip():
                 own = await c.get(f"{base_url}/api/v1/me/chief-of-staff", headers=headers_fn(), timeout=30)
-                if own.status_code in (404, 409):
+                if _no_chief_of_staff(own):
                     listed = await c.get(f"{base_url}/api/v1/agents", headers=headers_fn(), timeout=30)
                     _raise_for_status_with_detail(listed)
                     rows = [row for row in listed.json().get("data") or [] if row.get("is_default")]
