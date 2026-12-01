@@ -5876,7 +5876,7 @@
         "type": "object"
       },
       "AdminTokenItem": {
-        "description": "Admin list row: adds owner identity + last IP for incident response.",
+        "description": "Admin list row with owner identity, last IP and stored scope.",
         "properties": {
           "created_at": {
             "title": "Created At",
@@ -5937,6 +5937,18 @@
               }
             ],
             "title": "Revoked At"
+          },
+          "scopes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Stored personal access token scope, if set.",
+            "title": "Scopes"
           },
           "surface": {
             "anyOf": [

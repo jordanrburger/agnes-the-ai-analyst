@@ -135,11 +135,12 @@ class TokenListItem(BaseModel):
 
 
 class AdminTokenItem(TokenListItem):
-    """Admin list row: adds owner identity + last IP for incident response."""
+    """Admin list row with owner identity, last IP and stored scope."""
 
     user_id: str
     user_email: Optional[str] = None
     last_used_ip: Optional[str] = None
+    scopes: str | None = Field(default=None, description="Stored personal access token scope, if set.")
 
 
 def _audit(conn, actor: str, action: str, target: str, params=None):
@@ -179,6 +180,7 @@ def _row_to_admin_item(row: dict) -> AdminTokenItem:
         user_email=row.get("user_email"),
         last_used_ip=row.get("last_used_ip"),
         surface=row.get("surface") or "all",
+        scopes=row.get("scopes"),
     )
 
 
