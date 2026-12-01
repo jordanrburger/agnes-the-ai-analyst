@@ -16,8 +16,8 @@ There is no role hierarchy, no inheritance and no "deny" rule. A person's
 access is simply everything their groups have been granted, added together.
 
 Manage it all on [Access](/admin/access). Accounts themselves live on
-[People](/admin/users). For the first-day setup order, see [Admin guide:
-setting up your instance](/documentation/admin-guide).
+[People](/admin/users). Only admins can open these pages. For the first-day
+setup order, see [Admin guide: setting up your instance](/documentation/admin-guide).
 
 ## Groups
 

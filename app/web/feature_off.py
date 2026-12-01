@@ -102,7 +102,10 @@ FEATURES: dict[str, OffFeature] = {
         "service_accounts_v2",
     ),
     "wallet": OffFeature(
-        "Wallet", "Budgets and purchases of paid data and tools, in one place.", "wallet", lambda: _wallet_available()
+        "Agent Wallet",
+        "Budgets and purchases of paid data and tools, in one place.",
+        "wallet",
+        lambda: _wallet_available(),
     ),
     "people": OffFeature(
         "People", "Who is who, whom they report to and what they answer for.", "people", _people_switch

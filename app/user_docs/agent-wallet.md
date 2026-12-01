@@ -23,7 +23,8 @@ funds, and the [wallet page](/wallet), for those who can open it, shows the
 same next to the wallet's status. It needs a Postgres-backed {{ brand }}
 instance, and an admin has to switch it on in
 [Instance settings](/admin/server-config) (the `wallet` switch). Nothing is
-spent until a person gives an agent a budget.
+spent until a person gives an agent a budget. If the switch is off and no
+wallet has been set up, the wallet page says the Agent Wallet isn’t turned on here.
 
 Three limits apply to every purchase, and the strictest wins: the Spending
 Mandate you gave the agent, your own Spending Allowance (a daily and a monthly

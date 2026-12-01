@@ -61,6 +61,7 @@ ERROR_COPY_FALLBACK = (
 )
 
 RIGHT_REFUSAL_COPY: dict[str, str] = {
+    "Admin access required": "Only admins can open this page.",
     "transcript_access_required": (
         "It needs Transcript access, which only a super admin grants. Ask one of them if your work needs it."
     ),
