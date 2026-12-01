@@ -703,7 +703,7 @@ def decide_drift(
         raise BrainScoreRefusal(
             403,
             "content_hidden",
-            "You may not view Agnes as this person, so you can't decide on their answer.",
+            "You may not view as this person, so you can't decide on their answer.",
         )
     run = _run_or_404(attempt["run_id"])
     weights = _plan(run).weights

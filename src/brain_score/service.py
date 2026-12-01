@@ -40,7 +40,7 @@ PEOPLE_READ = 50
 PEOPLE_SHOWN = 20
 RUNS_SHOWN = 20
 FULL_DATA_NOTE = "Full data access"
-CHECKS_UNAVAILABLE_MESSAGE = "Agnes could not read the expected answer right now. Nothing was saved; try again."
+CHECKS_UNAVAILABLE_MESSAGE = "The assistant could not read the expected answer right now. Nothing was saved; try again."
 
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2066-\u2069]")
 _LINE_BREAK = re.compile(r"[\t\n\r]")
@@ -156,7 +156,7 @@ def _not_permitted(persona_id: str | None) -> BrainScoreRefusal:
     return BrainScoreRefusal(
         403,
         "persona_not_permitted",
-        "You may not view Agnes as this person, so you can't use them as a persona.",
+        "You may not view as this person, so you can't use them as a persona.",
         persona_id=persona_id,
     )
 
@@ -723,7 +723,10 @@ def add_persona(caller: dict, set_id: str, user_id: str, label: str | None) -> d
         )
     if not bool(user.get("active", True)):
         raise BrainScoreRefusal(
-            422, "persona_inactive", "This account is deactivated, so Agnes can't answer as them.", field="user_id"
+            422,
+            "persona_inactive",
+            "This account is deactivated, so the assistant can't answer as them.",
+            field="user_id",
         )
     if not is_person(user):
         raise BrainScoreRefusal(
