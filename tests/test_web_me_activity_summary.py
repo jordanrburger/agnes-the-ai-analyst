@@ -429,6 +429,11 @@ class TestBuildActivityLeaderboard:
 
         assert act.build_activity_leaderboard("u1", 30, failing)["rows"] == plain
 
+        monkeypatch.setattr(act, "_LEADERBOARD_TOP_N", 1)
+        hidden = act.build_activity_leaderboard("u1", 30, lambda: {"u3@example.com": {"tokens": 7, "days": 2}})
+        assert "u3" not in {r["user_id"] for r in hidden["rows"]}
+        assert hidden["with_seat"] is True
+
     def test_top_count_reports_tied_places_past_ten(self, conn, monkeypatch):
         monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "1")
         day = datetime.now(UTC)

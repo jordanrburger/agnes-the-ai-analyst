@@ -166,6 +166,8 @@ def test_the_activity_sections_follow_the_table_grants_and_row_policies(seeded_a
     assert [r["tokens"] for r in redacted["leaderboard"]["rows"]] == [10, 7]
     policy(USAGE, f"SELECT * REPLACE (CAST(NULL AS VARCHAR) AS user_id) FROM {USAGE}")
     assert [r["tokens"] for r in read()["usage"]["leaderboard"]["rows"]] == [10, 7]
+    policy(USAGE, f'SELECT "date", email, actor_type, product, total_tokens FROM {USAGE}')
+    assert summary_board()["rows"] == merged["rows"]
     policy(USAGE, f"SELECT * FROM {USAGE} WHERE product = 'claude_code'")
     assert read()["usage"]["leaderboard"] is None
     policy(USAGE, None)
