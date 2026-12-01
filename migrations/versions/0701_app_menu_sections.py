@@ -11,6 +11,8 @@ depends_on = None
 
 
 def upgrade() -> None:
+    if sa.inspect(op.get_bind()).has_table("app_menu_sections"):
+        return
     op.create_table(
         "app_menu_sections",
         sa.Column("app_slug", sa.String(), nullable=False),

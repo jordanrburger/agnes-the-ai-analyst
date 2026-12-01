@@ -1,0 +1,100 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+pytestmark = pytest.mark.timeout(400)
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+RELEASE_HEAD = "0692_session_claude_account"
+MAIN_BEFORE = "0700_clear_false_outside_marks"
+LIFTED = "0701_app_menu_sections"
+
+
+def _cfg(url: str):
+    from alembic.config import Config
+
+    cfg = Config(str(REPO_ROOT / "alembic.ini"))
+    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
+    cfg.attributes["sqlalchemy.url"] = url
+    return cfg
+
+
+def _head() -> str:
+    from alembic.script import ScriptDirectory
+
+    heads = ScriptDirectory.from_config(_cfg("postgresql://unused")).get_heads()
+    assert len(heads) == 1
+    return heads[0]
+
+
+@pytest.fixture
+def pg_under_app(pg_engine, monkeypatch):
+    from src import db_pg
+
+    monkeypatch.setenv("DATABASE_URL", str(pg_engine.url))
+    monkeypatch.delenv("AGNES_DB_URL", raising=False)
+    db_pg.dispose()
+    yield pg_engine
+    db_pg.dispose()
+
+
+def _versions(engine) -> set[str]:
+    import sqlalchemy as sa
+
+    with engine.connect() as conn:
+        return {row[0] for row in conn.execute(sa.text("SELECT version_num FROM alembic_version"))}
+
+
+def _assert_at_head_with_menu_table(engine) -> None:
+    import sqlalchemy as sa
+
+    assert sa.inspect(engine).has_table("app_menu_sections")
+    assert sa.inspect(engine).has_table("agent_flags")
+    assert _versions(engine) == {_head()}
+
+
+def test_patch_first_order_reaches_the_same_schema(pg_under_app):
+    from alembic import command
+
+    cfg = _cfg(str(pg_under_app.url))
+    command.upgrade(cfg, RELEASE_HEAD)
+    command.upgrade(cfg, LIFTED)
+    assert _versions(pg_under_app) == {LIFTED}
+    command.upgrade(cfg, "heads")
+    _assert_at_head_with_menu_table(pg_under_app)
+
+
+def test_main_line_first_order_reaches_the_same_schema(pg_under_app):
+    from alembic import command
+
+    cfg = _cfg(str(pg_under_app.url))
+    command.upgrade(cfg, MAIN_BEFORE)
+    command.upgrade(cfg, "heads")
+    _assert_at_head_with_menu_table(pg_under_app)
+
+
+@pytest.mark.parametrize("stranded", ["0699_app_menu_sections", "0700_app_menu_sections"])
+def test_a_database_stamped_at_an_old_app_menu_id_is_repaired_to_head(pg_under_app, stranded):
+    import sqlalchemy as sa
+    from alembic import command
+    from alembic.operations import Operations
+    from alembic.runtime.migration import MigrationContext
+    from alembic.script import ScriptDirectory
+
+    from src.db_pg import ensure_pg_at_head
+
+    cfg = _cfg(str(pg_under_app.url))
+    base = "0698_agent_flags" if stranded == "0699_app_menu_sections" else "0699_upload_collection_labels"
+    command.upgrade(cfg, base)
+    script = ScriptDirectory.from_config(cfg)
+    with pg_under_app.begin() as conn:
+        with Operations.context(MigrationContext.configure(conn)):
+            script.get_revision(LIFTED).module.upgrade()
+        conn.execute(sa.text("UPDATE alembic_version SET version_num = :v"), {"v": stranded})
+
+    ensure_pg_at_head()
+
+    _assert_at_head_with_menu_table(pg_under_app)
