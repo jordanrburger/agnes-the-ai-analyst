@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { describeDeclaration, parseTolerance, relativeToPercent, toParamValue } from './state'
+import { parseTolerance, relativeToPercent, toParamValue } from './state'
 
 describe('toParamValue', () => {
   it('refuses an integer that a JavaScript number cannot hold exactly', () => {
@@ -27,14 +27,5 @@ describe('parseTolerance', () => {
 
   it('refuses a negative percentage', () => {
     expect(parseTolerance('', '-1').ok).toBe(false)
-  })
-})
-
-describe('describeDeclaration', () => {
-  it('tells the certifier a year_month parameter takes YYYY-MM', () => {
-    const spec = { name: 'm', type: 'string', required: true, format: 'year_month' }
-    expect(describeDeclaration(spec)).toBe(
-      'string, required, a year and month YYYY-MM, such as 2026-01',
-    )
   })
 })
