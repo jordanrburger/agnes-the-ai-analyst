@@ -157,8 +157,10 @@ export function AgentSetup({
             <Code>CLAUDE.local.md</Code>) are uploaded to your organization's {brand} server;
             sessions you mark private are skipped. Your agent may ask you to approve the
             installation steps — your existing permission mode is kept; afterwards the workspace
-            pre-approves <Code>agnes</Code> commands only. Agents that can't run a terminal get the
-            connector link instead.
+            pre-approves <Code>agnes</Code> commands only.
+            {connectorUi
+              ? " Agents that can't run a terminal get the connector link instead."
+              : null}
           </>
         }
       />

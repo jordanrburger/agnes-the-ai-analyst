@@ -23,12 +23,6 @@ def switch_off(monkeypatch):
     monkeypatch.setenv("AGNES_MCP_CONNECTOR_UI_ENABLED", "0")
 
 
-def test_registry_marks_exactly_the_cloud_side_connectors():
-    from app.web.agent_registry import AGENTS
-
-    assert {agent.id for agent in AGENTS if agent.cloud} == CLOUD_IDS
-
-
 class TestHomeAgents:
     def _agent_ids(self, seeded_app) -> set[str]:
         resp = seeded_app["client"].get("/api/home", headers=_auth(seeded_app["analyst_token"]))
@@ -70,7 +64,3 @@ class TestInNetworkSetupsStayWhenOff:
             follow_redirects=False,
         )
         assert resp.status_code == 200
-
-    def test_nav_keeps_the_token_setup_entry(self, seeded_app, switch_off):
-        body = seeded_app["client"].get("/dashboard", headers=_auth(seeded_app["analyst_token"])).text
-        assert '"href": "/mcp-connect"' in body

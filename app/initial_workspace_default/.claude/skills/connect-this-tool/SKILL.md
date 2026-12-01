@@ -148,7 +148,8 @@ and do not invent a setting or a config path.
   in with their own Agnes account. Send them to
   **/documentation/connect-cloud-assistants#gemini-enterprise**, which has the one-off
   command and every field of the form. Do not retype the command from
-  memory.
+  memory. It reaches this instance from Google's cloud: if that page does
+  not open, this instance is not reachable from there.
 - **Another client that asks for a Client ID and Client Secret**: the same
   one-off registration can work, but only when that client's callback
   address is allowed on this instance, which is an admin setting; see *When
@@ -162,8 +163,9 @@ and do not invent a setting or a config path.
   offers custom connectors in it only to personal Google accounts in the US,
   so a work account cannot add Agnes there.
 
-When it cannot connect, offer a client that works: Claude Desktop, claude.ai
-or ChatGPT with the connector URL, or Claude Code, Cursor or VS Code.
+When it cannot connect, offer a client that works: Claude Code, Cursor or
+VS Code, or, where **/home#connect** lists them, Claude Desktop, claude.ai or
+ChatGPT with the connector URL.
 
 ## Step 4 — confirm it actually landed
 

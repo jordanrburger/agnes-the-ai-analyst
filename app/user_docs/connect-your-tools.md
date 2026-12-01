@@ -1,14 +1,13 @@
 ---
 title: Connecting your AI tools
-summary: Use {{ brand }} from Claude Code, Codex, Cursor, VS Code and other MCP clients with one connector URL.
+summary: Use {{ brand }} from Claude Code, Cursor, VS Code and other MCP clients with one connector URL.
 section: Using Agnes in your tools
 order: 10
 ---
 
 You don't have to come to the {{ brand }} web app to use it. If you already work
-in an AI assistant such as Claude Code, Codex, Cursor or VS Code (Copilot),
-you can connect that assistant to {{ brand }}. It
-then gets the same data, definitions and skills you have here, with the same
+in an AI assistant such as Claude Code, Cursor or VS Code (Copilot), you
+can connect that assistant to {{ brand }}. It then gets the same data, definitions and skills you have here, with the same
 permissions.
 
 The connection uses MCP (Model Context Protocol), the standard way AI tools
@@ -99,11 +98,6 @@ have access to it. For Grok Bot, see
 To see exactly what your account can reach, ask your assistant to list its
 {{ brand }} tools once it is connected. The skills you have are in your
 [Library](/library).
-
-**Claude Desktop Cowork users:** each plugin's page has **Download for Cowork**.
-It gives you a zip file of that plugin, which you can upload as a personal
-plugin in Cowork. For live
-data, use the connector.
 
 ## Reading BigQuery with your own Google account
 

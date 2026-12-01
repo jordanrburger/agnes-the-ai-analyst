@@ -23,6 +23,11 @@ already have added {{ brand }} for the whole workspace. If it isn't there, the
 Claude.ai and Claude Desktop guides have a **Copy request for your admin**
 button with a ready-made message you can send.
 
+**Claude Desktop Cowork users:** each plugin's page has **Download for Cowork**.
+It gives you a zip file of that plugin, which you can upload as a personal
+plugin in Cowork. For live
+data, use the connector.
+
 ## Gemini Enterprise
 
 Gemini Enterprise can use {{ brand }} as a custom MCP server. Unlike Claude or

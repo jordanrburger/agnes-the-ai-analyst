@@ -111,7 +111,9 @@ export function ConnectChoice({
           Terminal
         </Segmented.Item>
       </Segmented>
-      <p className="setup-tools-note">{CHOICE_NOTE[choice]}</p>
+      <p className="setup-tools-note">
+        {choice === 'other' && !connectorUi ? 'Codex, Cursor and VS Code' : CHOICE_NOTE[choice]}
+      </p>
     </div>
   )
 }
