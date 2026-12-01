@@ -31,6 +31,7 @@ belongs in the edit loop instead:
 * a deleted or renamed ``migrations/shipped/<revision_id>`` marker (append-only)
 * a new Alembic revision without a rewritten ``migrations/HEAD``
 * (WARN) a new entity-scoped endpoint carrying authn but no authz dependency
+* (WARN) a LIKE or ILIKE pattern from a bound value without an ESCAPE clause
 
 Usage::
 
@@ -1297,6 +1298,63 @@ def check_stale_model_ids(added: dict[str, list[tuple[int, str]]], latest: tuple
     return findings
 
 
+_LIKE_PREFIXES = ("src/", "app/", "services/", "connectors/", "cli/")
+_SQL_LIKE_RE = re.compile(r"\bI?LIKE(?!\s+(?i:ANY|ALL)\b)\s+(?P<operand>.*)")
+_SQL_LOWER_LIKE_RE = re.compile(
+    r"\bi?like\s+(?!(?:any|all)\b)(?:\w+\()*\s*(?P<operand>(?::(?!func|meth|class|attr|mod|data|obj|exc)\w|\?).*)",
+    re.IGNORECASE,
+)
+_SQL_BIND_RE = re.compile(r"(?<!:):[A-Za-z_]\w*|\?|%s|%\(\w+\)s")
+_ORM_LIKE_RE = re.compile(r"\.i?like\(\s*(?!(?:[\"'][^\"'{}]*[\"'])\s*[,)])(?P<operand>.*)")
+_LIKE_ESCAPE_RE = re.compile(r"\bESCAPE\b|\bescape\s*=", re.IGNORECASE)
+LIKE_RULE_DOC = (
+    ".claude/skills/agnes-conventions/references/security.md#17-a-like-pattern-from-a-value-escapes-its-wildcards"
+)
+
+
+def _like_without_escape(text: str, following: str) -> bool:
+    for pattern, needs_bind in ((_SQL_LIKE_RE, True), (_SQL_LOWER_LIKE_RE, True), (_ORM_LIKE_RE, False)):
+        match = pattern.search(text)
+        if match is None:
+            continue
+        operand = match.group("operand")
+        if needs_bind and not _SQL_BIND_RE.search(operand):
+            continue
+        if _LIKE_ESCAPE_RE.search(operand) or _LIKE_ESCAPE_RE.search(following):
+            continue
+        return True
+    return False
+
+
+def check_like_escape(added: dict[str, list[tuple[int, str]]], sources: dict[str, str]) -> list[Finding]:
+    findings: list[Finding] = []
+    for path, lines in added.items():
+        if not path.endswith(".py") or not path.startswith(_LIKE_PREFIXES):
+            continue
+        source_lines = (sources.get(path) or "").splitlines()
+        for lineno, text in lines:
+            following = source_lines[lineno] if lineno < len(source_lines) else ""
+            if not _like_without_escape(text, following):
+                continue
+            findings.append(
+                Finding(
+                    file=path,
+                    line=lineno,
+                    severity=WARN,
+                    rule="a LIKE pattern built from a value escapes its wildcards",
+                    message=(
+                        "A LIKE or ILIKE whose pattern comes from a bound value has no ESCAPE, so a `%` or `_` "
+                        "in the value may match anything (an admin filter for `query_local` also matched "
+                        "`query.local`). For a prefix use `starts_with(column, :prefix)`; for a substring escape "
+                        "`\\`, `%` and `_` in the value and add `ESCAPE '\\'` (`escape=\"\\\\\"` in SQLAlchemy). "
+                        "A pattern a person types on purpose keeps its wildcards and still gets the ESCAPE clause."
+                    ),
+                    mirror=LIKE_RULE_DOC,
+                )
+            )
+    return findings
+
+
 CLI_PACKAGE_PREFIX = "cli/"
 TYPER_CHOICE_EXAMPLE = "cli/commands/data_apps.py"
 
@@ -1869,6 +1927,7 @@ def collect_findings(base: str, *, agent_rules_only: bool = False) -> list[Findi
         *check_markitdown_imports(added, sources),
         *check_stale_model_ids(added, latest_models(_read_or_empty(REPO_ROOT / LATEST_MODELS_PATH))),
         *check_cli_click_imports(added, sources),
+        *check_like_escape(added, sources),
     ]
     if agent_rules_only:
         return sorted(agent_rule_findings, key=lambda f: (order[f.severity], f.file, f.line))

@@ -11,6 +11,7 @@ from scripts.verify_syncmap import (
     check_async_route_blocking_repo,
     check_cloud_provider_dependencies,
     check_code_comments,
+    check_like_escape,
     check_markitdown_imports,
     check_new_env_reads,
     check_raw_page_headings,
@@ -492,3 +493,41 @@ def test_stale_claude_model_id_is_blocking_only_in_shipped_code(path, text, flag
 def test_latest_models_are_read_from_the_factory_without_importing_it():
     source = 'CURRENT_CLAUDE_MODELS: tuple[str, ...] = (\n    "claude-opus-5-5",\n    "claude-haiku-5-5",\n)\n'
     assert latest_models(source) == ("claude-opus-5-5", "claude-haiku-5-5")
+
+
+@pytest.mark.parametrize(
+    ("path", "text", "flagged"),
+    [
+        ("src/repositories/audit_pg.py", "    clauses.append(\"action LIKE :prefix || '%'\")", True),
+        ("app/api/foo.py", '    query += " AND title ILIKE :search"', True),
+        ("src/repositories/foo_pg.py", "    stmt = stmt.where(t.c.title.ilike(pattern))", True),
+        ("src/repositories/foo_pg.py", "    clauses.append(\"title ILIKE :q ESCAPE '\\\\'\")", False),
+        ("src/repositories/foo_pg.py", "    stmt = stmt.where(t.c.title.ilike(pattern, escape='\\\\'))", False),
+        ("src/repositories/foo_pg.py", "    clauses.append(\"source LIKE 'sync:%'\")", False),
+        ("src/repositories/foo_pg.py", '    clauses.append("starts_with(action, :prefix)")', False),
+        ("src/repositories/foo_pg.py", '    clauses.append("NOT path ILIKE ANY(:likes)")', False),
+        ("src/repositories/foo_pg.py", '    clauses.append("path LIKE  ANY(:likes)")', False),
+        ("src/repositories/foo_pg.py", '    sql = "where e.content ilike :pattern"', True),
+        ("src/repositories/foo_pg.py", '    """Best effort, like :func:`_cap_memory`."""', False),
+        ("src/foo.py", '    raise ValueError("A range must be text like A1:C10.")', False),
+        ("src/repositories/foo_pg.py", '    clauses.append("path ILIKE all(:likes)")', False),
+        ("tests/test_foo.py", '    query += " AND title ILIKE :search"', False),
+    ],
+)
+def test_bound_like_pattern_without_escape_warns_in_shipped_code(path, text, flagged):
+    findings = check_like_escape(_lines(path, text), {})
+    assert [f.severity for f in findings] == ([WARN] if flagged else [])
+
+
+def test_escape_clause_on_the_next_source_line_counts():
+    added, sources = _py(
+        "src/repositories/foo_pg.py",
+        """\
+        sql = (
+            "SELECT id FROM t WHERE path LIKE :like "
+            "ESCAPE '\\\\'"
+        )
+        """,
+        added=[2],
+    )
+    assert check_like_escape(added, sources) == []

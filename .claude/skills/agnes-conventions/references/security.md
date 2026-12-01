@@ -312,6 +312,25 @@ review ([`REVIEW.md` section 11](../../../../REVIEW.md#11-credentials-error-bodi
 
 Check: review ([`REVIEW.md` section 11](../../../../REVIEW.md#11-credentials-error-bodies-and-untrusted-sinks)).
 
+## 17. A LIKE pattern from a value escapes its wildcards
+
+A bound parameter keeps a value out of the SQL text, but inside a `LIKE` or
+`ILIKE` pattern its `%` and `_` are still wildcards: an admin activity filter
+for the prefix `query_local` also matched `query.local`. A prefix or exact match
+uses `starts_with(column, :prefix)` (Postgres and DuckDB) or `=`. A pattern
+built around a value (`'%' || value || '%'`) escapes `\`, `%` and `_` in the
+literal part it inserts and adds `ESCAPE '\'` to the clause (`escape="\\"`
+in SQLAlchemy); the clause alone fixes nothing. A filter documented as a
+pattern a person types keeps their wildcards and still gets the `ESCAPE`
+clause.
+
+Check: `scripts/verify_syncmap.py` (`check_like_escape`) warns on an added
+`LIKE`/`ILIKE` with a bound pattern and no `ESCAPE` on the line or the next
+one, and on an SQLAlchemy `.like()`/`.ilike()` with a non-literal pattern and no
+`escape=`. It is a line heuristic, so it is a warning, not a block; review
+checks that literal input is escaped and that a documented user pattern keeps
+its wildcards.
+
 ---
 
 **Reviewer quick-scan** (grep the diff): new `f'"{`-quoted identifier;
