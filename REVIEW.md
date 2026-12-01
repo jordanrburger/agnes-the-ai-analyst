@@ -255,7 +255,11 @@ large for Devin to review. Full text:
 - a new rollout or kill switch with neither operational need, or a second
   control for surfaces governed by the same rollout decision;
 - a new rollout switch that has no `issue` or no `introduced`, starts enabled,
-  or lacks its registry, documentation or sweep entry.
+  or lacks its registry, documentation or sweep entry;
+- a new or changed `SWEEP` entry in `tests/remote/test_admin_config.py` whose
+  PR does not show that switch's sweep case passing against a local instance
+  (`docs/feature-flags.md`, *How to add a switch*, step 6); an
+  `EXCLUDED_FROM_SWEEP` entry needs only its reason.
 
 **Do not flag:** missing scenario evidence on a change with no behavior to
 observe (documentation, a refactor, CI or tooling, tests); a permanent
@@ -459,9 +463,11 @@ passed. Full text in each linked playbook.
 - a new or changed query on a table that grows with content (chunks,
   vectors, messages, audit, search) whose work can grow with the table — a
   scan, a filter that inspects a wide value per row, a backlog walk past
-  finished rows — when the PR shows no `EXPLAIN (ANALYZE, BUFFERS)` from a
-  production-size local or staging copy, or shows a plan that reads or filters
-  out rows in proportion to the table; an index lookup by key needs none
+  finished rows — when the PR shows no analyzed plan from a production-size
+  local or staging copy (`EXPLAIN (ANALYZE, BUFFERS)` on Postgres, `EXPLAIN
+  ANALYZE` on DuckDB), or shows one that visits or discards rows the result
+  does not need, or rows it does need beyond the statement's time budget; an
+  index lookup by key needs none
   ([`repo-parity.md`](.claude/skills/agnes-conventions/references/repo-parity.md#query-cost-at-the-largest-instances-size));
 - a cancel, stop, retry, revoke or similar action that, when there is nothing
   to act on (no running turn, an already revoked token), changes state or

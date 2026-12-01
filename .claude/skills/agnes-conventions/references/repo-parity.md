@@ -59,10 +59,14 @@ test database hides both failures release QA found in that backfill
 
 **The rule.** A new or changed query on such a table whose work can grow with
 the table (a scan, a filter evaluated per row, a walk to the next unfinished
-row) shows in the PR that an access path bounds the work: `EXPLAIN (ANALYZE,
-BUFFERS)` from a production-size local or staging copy. A plan that reads or
-filters out rows in proportion to the table fails, whatever the evidence says
-about its timing. A lookup by key on an index needs no evidence. On a live
+row) shows in the PR its analyzed plan from a production-size local or staging
+copy: `EXPLAIN (ANALYZE, BUFFERS)` on Postgres, `EXPLAIN ANALYZE` on the
+DuckDB side of a repository pair. The plan fails when it visits or discards
+rows the result does not need (a walk past finished rows, a filter applied
+after a scan an index could have avoided), whatever its timing. Rows the
+result inherently needs (an exact count over every matching entry) are
+allowed when the plan reads only those and the measured time fits the
+statement's budget. A lookup by key on an index needs no evidence. On a live
 instance run only plain `EXPLAIN` and follow the stop rules of
 [`docs/runbooks/querying-production-db.md`](../../../../docs/runbooks/querying-production-db.md):
 `EXPLAIN ANALYZE` executes the query.
