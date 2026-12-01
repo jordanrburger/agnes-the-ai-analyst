@@ -110,7 +110,8 @@ the new value in the file. Grading against the recomputed number automatically c
 
 - `try` grades one pasted answer, which is how to check a question file before spending anything.
 - `ask` writes `manifest.json` (set hash, instance, agent, planned repeats, instance version), `attempts.jsonl` (answer,
-  clarifying questions, session id, tool calls, token usage) and then grades. It resumes: rerunning into the same `--out`
+  clarifying questions, session id, tool calls, token usage where the surface reports it; not for checks with scripted
+  replies) and then grades. It resumes: rerunning into the same `--out`
   skips attempts already answered, and refuses a directory that holds a run of another set version, instance or agent.
   `--only`, `--repeats`, `--agent`, `--timeout` and `--pause` shape the run.
 - When the agent hands a question to another agent (`message_agent`), the other agent's reply and the agent's final

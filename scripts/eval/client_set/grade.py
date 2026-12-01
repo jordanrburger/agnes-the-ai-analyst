@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from decimal import Decimal
@@ -177,7 +178,14 @@ def _month_mentioned(answer: str, value: str) -> bool:
     plain = _plain(answer)
     names = "|".join(_MONTHS[month])
     gap = r"(?:(?!(?:19|20)\d{2}\b)\w+\W+){0,2}"
-    return bool(re.search(rf"\b(?:{names})\W+{gap}{year}\b", plain) or re.search(rf"\b{year}\W+(?:{names})\b", plain))
+    if re.search(rf"\b(?:{names})\W+{gap}{year}\b", plain) or re.search(rf"\b{year}\W+(?:{names})\b", plain):
+        return True
+    for clause in re.split(r"[.;!?\n]", answer):
+        words = _plain(clause)
+        years = set(re.findall(r"\b(?:19|20)\d{2}\b", words))
+        if years == {year} and re.search(rf"\b(?:{names})\b", words):
+            return True
+    return False
 
 
 def _text_field(answer: str, value: str) -> bool:
@@ -320,11 +328,12 @@ def _line_at(answer: str, pos: int) -> str:
 
 
 def _allowed(check: Check, answer: str, amount: Amount) -> bool:
+    text = unicodedata.normalize("NFC", answer)
     for entry in check.expect.get("allowed_labelled_values") or []:
         if not check.tolerance.allows(abs(amount.value), abs(to_decimal(entry.get("value"), check.id))):
             continue
         label = entry.get("label")
-        if not label or mentions(_line_at(answer, amount.start), str(label)):
+        if not label or mentions(_line_at(text, amount.start), str(label)):
             return True
     return False
 
