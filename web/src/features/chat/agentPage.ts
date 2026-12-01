@@ -42,7 +42,9 @@ export function agentPageMenu(agent: AgentIndexRow, actions: AgentMenuActions): 
     ...(owner && canChangeLook(agent)
       ? [{ label: 'Change look…', onSelect: actions.changeLook }]
       : []),
-    ...(owner && named ? [{ label: 'Save as template…', onSelect: actions.saveTemplate }] : []),
+    ...(owner && named && !retired
+      ? [{ label: 'Save as template…', onSelect: actions.saveTemplate }]
+      : []),
     ...(named ? [{ label: 'Duplicate', onSelect: actions.duplicate }] : []),
     ...(owner && named && agent.deletable
       ? [{ label: 'Delete…', danger: true, onSelect: actions.remove }]

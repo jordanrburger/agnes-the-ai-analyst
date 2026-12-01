@@ -19,7 +19,7 @@ import { AgentAvatar } from '../../patterns/AgentAvatar'
 import { DialogShell } from '../../patterns/DialogShell'
 import { ListRow } from '../../patterns/ListRow'
 import { appliedCount } from '../../patterns/facets'
-import { BLANK_AGENT_HREF } from './AgentsWelcome'
+import { blankAgentHref } from './AgentsWelcome'
 import type { AgentsListApi } from './api'
 import { writeBuilderBrief } from './builderBrief'
 import {
@@ -208,7 +208,7 @@ export function NewAgentGallery({
     e.preventDefault()
     if (!brief.trim()) return
     writeBuilderBrief(brief)
-    window.location.assign(BLANK_AGENT_HREF)
+    window.location.assign(blankAgentHref())
   }
 
   const move = (event: KeyboardEvent, index: number) => {
@@ -379,7 +379,7 @@ export function NewAgentGallery({
           </Button>
           {onUseTemplate ? null : (
             <Button asChild variant="secondary">
-              <AppLink href={BLANK_AGENT_HREF}>Start blank</AppLink>
+              <AppLink href={blankAgentHref()}>Start blank</AppLink>
             </Button>
           )}
           {primary}

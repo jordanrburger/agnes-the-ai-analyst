@@ -519,9 +519,7 @@ function AgentsRoute() {
     const q = new URLSearchParams({ open: search.open, section: search.section })
     if (search.schedule) q.set('schedule', search.schedule)
     if (search.focus) q.set('focus', search.focus)
-    window.location.replace(
-      `${bootstrap.switches?.agent_builder_retired ? '/agents/settings' : '/agents/build'}?${q.toString()}`,
-    )
+    window.location.replace(`/agents/build?${q.toString()}`)
   }, [
     search.open,
     search.section,
@@ -952,7 +950,8 @@ function AgentsRoute() {
         })
       if (canChangeLook(agent))
         items.push({ label: 'Change look…', onSelect: () => openLook(agent) })
-      items.push({ label: 'Save as template…', onSelect: () => openSaveTemplate(agent) })
+      if (!retiredBuilder)
+        items.push({ label: 'Save as template…', onSelect: () => openSaveTemplate(agent) })
     }
     if (agent.deletable && agent.ownership.kind === 'mine') {
       items.push({ label: 'Delete', danger: true, onSelect: () => openDelete(agent) })
@@ -1442,10 +1441,14 @@ function AgentsRoute() {
         editTemplate.reset()
         setEditingTemplate(t)
       }}
-      onUpdateFromAgent={(t) => {
-        rememberFocus()
-        setRefreshingTemplate(t)
-      }}
+      onUpdateFromAgent={
+        retiredBuilder
+          ? undefined
+          : (t) => {
+              rememberFocus()
+              setRefreshingTemplate(t)
+            }
+      }
       updating={refreshTemplate.isPending}
       canChooseAgent={ownAgents.length > 0}
       onDelete={(t) => {
@@ -2028,10 +2031,12 @@ function AgentsRoute() {
                   editTemplate.reset()
                   setEditingTemplate(t)
                 },
-                onUpdateFromAgent: (t) => {
-                  rememberFocus()
-                  setRefreshingTemplate(t)
-                },
+                onUpdateFromAgent: retiredBuilder
+                  ? undefined
+                  : (t) => {
+                      rememberFocus()
+                      setRefreshingTemplate(t)
+                    },
                 onDelete: (t) => {
                   rememberFocus()
                   setDeletingTemplate(t)

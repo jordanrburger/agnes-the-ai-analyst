@@ -125,7 +125,9 @@ To turn an agent you built into a template, choose **Save as template** from
 its **More actions** menu. The template copies the role, instructions, tone and greeting, and
 never the agent's data, connections, memory, schedules or sharing. It stays
 private until you share it. Saving again under a name you already use creates
-another template with the next free name (`-2`, `-3`, ...).
+another template with the next free name (`-2`, `-3`, ...). Where your admin
+retired the agent builder, agents have no **Save as template**, and templates
+have no **Update from agent**: templates come from your team and from {{ brand }}.
 
 **Manage templates** in the New agent window opens your own templates. There
 you can **Edit** a template's name and description, **Update from agent** to

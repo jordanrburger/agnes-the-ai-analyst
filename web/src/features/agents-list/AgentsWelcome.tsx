@@ -5,6 +5,7 @@ import { AgentAvatar } from '../../patterns/AgentAvatar'
 import { LeaveGuard } from '../../patterns/leaveGuard'
 import type { AgentTemplate } from './api'
 import { writeBuilderBrief } from './builderBrief'
+import { builderRetired } from './model'
 
 const TEAM = ['analyst', 'watcher', 'digest', 'brief']
 
@@ -19,7 +20,7 @@ const TRAITS = [
 
 export const STARTERS_SHOWN = 3
 export const PAGE_STARTERS_SHOWN = 6
-export const BLANK_AGENT_HREF = '/agents/build?new=1'
+export const blankAgentHref = () => (builderRetired() ? '/agents' : '/agents/build?new=1')
 
 export interface WelcomeTemplateGroup {
   key: string
@@ -70,7 +71,7 @@ export function AgentsWelcome({
 
   const [handedOff, setHandedOff] = useState(false)
   useEffect(() => {
-    if (handedOff && !start) window.location.assign(BLANK_AGENT_HREF)
+    if (handedOff && !start) window.location.assign(blankAgentHref())
   }, [handedOff, start])
 
   const draft = (e: FormEvent) => {
@@ -214,7 +215,7 @@ export function AgentsWelcome({
             </Button>
           ) : (
             <Button variant="secondary" size="small" asChild>
-              <AppLink href={BLANK_AGENT_HREF}>Start blank</AppLink>
+              <AppLink href={blankAgentHref()}>Start blank</AppLink>
             </Button>
           )}
           <span>

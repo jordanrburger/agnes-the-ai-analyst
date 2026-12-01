@@ -311,10 +311,6 @@ function statusGroup(a: AgentIndexRow): (typeof STATUS_GROUPS)[number][0] {
   return 'rest'
 }
 
-export function builderHref(a: Pick<AgentIndexRow, 'id'>): string {
-  return `/agents/build?open=${encodeURIComponent(a.id)}`
-}
-
 export function builderRetired(): boolean {
   try {
     return readBootstrap().switches?.agent_builder_retired ?? false
