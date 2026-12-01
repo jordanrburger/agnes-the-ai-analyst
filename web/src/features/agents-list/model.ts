@@ -386,5 +386,8 @@ export function copyMadeWords(copy: DuplicatedAgent): { text: string; leftOut: b
     parts.length > 0
       ? `Left out: ${naturalList(parts)}.`
       : `Left out: ${howMany(copy.dropped_items)} attached ${pluralWord(copy.dropped_items, 'item')} you can’t access.`
-  return { text: `${made} ${left} Attach your own data in Edit agent.`, leftOut: true }
+  const fix = builderRetired()
+    ? 'Add your own data with Add in its Works with.'
+    : 'Attach your own data in Edit agent.'
+  return { text: `${made} ${left} ${fix}`, leftOut: true }
 }

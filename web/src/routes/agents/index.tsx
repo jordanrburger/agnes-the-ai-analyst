@@ -93,6 +93,7 @@ import {
   withPending,
 } from '../../features/agents-list/pendingAcks'
 import {
+  builderRetired,
   AGENT_FACETS,
   OWNER_MINE,
   OWNER_SHARED,
@@ -740,7 +741,7 @@ function AgentsRoute() {
         words.leftOut
           ? {
               action: {
-                label: 'Edit agent',
+                label: builderRetired() ? 'Open agent' : 'Edit agent',
                 onClick: () => window.location.assign(settingsHref(copy)),
               },
             }

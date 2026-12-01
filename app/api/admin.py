@@ -12720,7 +12720,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": _flag_default("features", "agent_builder_retired", False),
             "hint": (
                 "Retire the agent builder: + creates an agent that names itself after its job, the agent panel "
-                "edits name, schedules and data, and Advanced settings replaces the builder. OFF by default. "
+                "sets it up and the rest is changed by asking the agent in its chat; builder links open the "
+                "agent's chat. OFF by default. "
                 "Takes effect on the next page load."
             ),
         },
