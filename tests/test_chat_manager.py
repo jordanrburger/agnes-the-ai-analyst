@@ -3135,8 +3135,10 @@ def test_idle_ttl_reaper_does_not_pause_a_session_mid_resume(tmp_path):
 
         assert live.state == SessionState.ACTIVE
         assert live.handle is parked
-        assert live.last_activity > stale
         assert any(frame.get("type") == "ready" for frame in reopened.sent)
+        await asyncio.wait_for(mgr._reap_once(), timeout=10)
+        assert live.state == SessionState.ACTIVE
+        assert live.handle is parked
 
         await mgr.kill(s.id, reason="test_done")
 
