@@ -1,7 +1,7 @@
 """personal_agents.merged_agent_id: the Chief of Staff row merged into the person's default agent
 
-Revision ID: 0708_personal_agent_merged
-Revises: 0707_chat_message_copied_from
+Revision ID: 0710_personal_agent_merged
+Revises: 0709_artifact_prepared_numbers
 Create Date: 2026-12-01
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0708_personal_agent_merged"
-down_revision: str | Sequence[str] | None = "0707_chat_message_copied_from"
+revision: str = "0710_personal_agent_merged"
+down_revision: str | Sequence[str] | None = "0709_artifact_prepared_numbers"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
