@@ -12,20 +12,20 @@ import hashlib
 import logging
 from collections.abc import Sequence
 
+from src.corpus_allowlist import classify
 from src.ingest.chunking import chunk_text
-from src.ingest.collection_rebuild import AWAITING_REBUILD, is_awaiting_rebuild
 from src.ingest.collection_lock import (
     CollectionIngestBusy,
     CollectionLockLost,
     collection_ingest_lock,
     ensure_master_views,
 )
+from src.ingest.collection_rebuild import AWAITING_REBUILD, is_awaiting_rebuild
 from src.ingest.document import SourceDocument, embed_chunks, extract_document
 from src.ingest.embeddings import embedding_dimension, embedding_reuse_identity
-from src.corpus_allowlist import classify
 from src.ingest.formats import TABULAR_EXTS
 from src.ingest.pages import pdf_page_starts, stored_source_name
-from src.ingest.spreadsheet import TEXT_COLUMNS_NOTE
+from src.ingest.spreadsheet import TEXT_COLUMNS_NOTE, XLSX_EXTENSIONS, XLSX_SCHEMAS_KEY, XLSX_TYPING_NOTE_KEY
 from src.ingest.tabular import (
     EmptyExtraction,
     TabularIngest,
@@ -102,9 +102,10 @@ def _live_corpus_id(file_id: str) -> str:
 
 def mark_reingest_requested(file_id: str, previous_detail: dict | None) -> dict:
     previous = previous_detail or {}
+    schemas = xlsx_schema_detail(previous)
     if previous.get("reason") == _REINGEST_REQUESTED:
         previous = {"reason": previous.get("previous_reason"), "view_errors": previous.get("previous_view_errors")}
-    detail: dict = {"reason": _REINGEST_REQUESTED}
+    detail: dict = {"reason": _REINGEST_REQUESTED, **schemas}
     if previous.get("reason"):
         detail["previous_reason"] = str(previous["reason"])
     if previous.get("view_errors"):
@@ -270,6 +271,7 @@ def _set_unsearchable_status(cf_repo, started_row: dict, *, status: str, detail:
     superseded = _superseded_status(cf_repo, started_row)
     if superseded is not None:
         return superseded
+    schemas = xlsx_schema_detail(started_row.get("processing_detail"))
     if not _clear_chunks_with_retry(file_id):
         cf_repo.set_status(
             file_id,
@@ -277,10 +279,11 @@ def _set_unsearchable_status(cf_repo, started_row: dict, *, status: str, detail:
             detail={
                 "tier": 1,
                 "reason": "chunk_cleanup_failed: earlier text may still be searchable; reingest the file",
+                **schemas,
             },
         )
         return "rejected"
-    cf_repo.set_status(file_id, status=status, detail=detail)
+    cf_repo.set_status(file_id, status=status, detail={**schemas, **detail})
     return status
 
 
@@ -308,6 +311,15 @@ def _awaiting_detail(detail: dict, started_row: dict) -> dict:
 
 def keeps_text_vectors(filename: str) -> bool:
     return classify(filename) in ("tier1", "tier2") and _ext_of(filename, None) not in TABULAR_EXTS
+
+
+def xlsx_schema_detail(detail: dict | None) -> dict:
+    schemas = (detail or {}).get(XLSX_SCHEMAS_KEY)
+    return {XLSX_SCHEMAS_KEY: schemas} if schemas else {}
+
+
+def is_xlsx_file(row: dict) -> bool:
+    return _ext_of(row.get("filename") or "", row.get("file_type")) in XLSX_EXTENSIONS
 
 
 def is_tabular_file(row: dict) -> bool:
@@ -398,7 +410,8 @@ def ingest_file(
     storage_path = row.get("storage_path")
     file_type = row.get("file_type")
 
-    cf_repo.set_status(file_id, status="processing")
+    schemas = xlsx_schema_detail(row.get("processing_detail"))
+    cf_repo.set_status(file_id, status="processing", detail=schemas or None)
     if not storage_path:
         return _set_unsearchable_status(cf_repo, row, status="rejected", detail={"reason": "no_storage_path"})
 
@@ -431,17 +444,22 @@ def ingest_file(
                     filename=filename,
                     registered_by=_owner,
                     rebuild=not defer_rebuild,
+                    xlsx_schemas=schemas.get(XLSX_SCHEMAS_KEY),
                 )
                 lock.ensure_held()
                 table_ids = [str(t) for t in loaded.table_ids]
                 missing_views = {} if defer_rebuild else ensure_master_views(corpus_id, table_ids)
                 lock.ensure_held()
+            for table in loaded.table_ids:
+                schema = getattr(table, "xlsx_schema", None)
+                if schema is not None:
+                    schemas.setdefault(XLSX_SCHEMAS_KEY, {})[str(table)] = schema
             if missing_views:
                 return _set_unsearchable_status(
                     cf_repo,
                     row,
                     status="needs_review",
-                    detail=_view_unavailable_detail(table_ids, missing_views, row),
+                    detail={**_view_unavailable_detail(table_ids, missing_views, row), **schemas},
                 )
             detail = {
                 "tier": 1,
@@ -449,10 +467,16 @@ def ingest_file(
                 "derived_table_id": table_ids[0],
                 "derived_table_ids": table_ids,
                 "note": _tabular_note(loaded.table_ids, loaded.skipped),
+                **schemas,
             }
             if loaded.columns_read_as_text:
                 detail["columns_read_as_text"] = True
-                detail["note"] = f"{detail['note']} {_text_columns_note(loaded)}"
+                notes = list(loaded.typing_notes)
+                if loaded.text_sheets or not notes:
+                    notes.append(_text_columns_note(loaded))
+                typing_note = " ".join(notes)
+                detail[XLSX_TYPING_NOTE_KEY] = typing_note
+                detail["note"] = f"{detail['note']} {typing_note}"
             if defer_rebuild:
                 cf_repo.set_status(file_id, status="processing", detail=_awaiting_detail(detail, row))
                 return "processing"

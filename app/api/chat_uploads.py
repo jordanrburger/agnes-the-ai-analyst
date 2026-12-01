@@ -58,6 +58,7 @@ from pathlib import Path
 import duckdb
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Request, UploadFile
 from pydantic import BaseModel
+from starlette.concurrency import run_in_threadpool
 
 from app.auth.access import require_chat_access
 from app.chat.workdir import (
@@ -84,9 +85,9 @@ from src.corpus_allowlist import library_refusal
 from src.ingest.csv_types import csv_relation
 from src.ingest.spreadsheet import (
     LEGACY_XLS_REFUSAL,
-    TEXT_COLUMNS_NOTE,
     ExcelExtensionUnavailable,
     SpreadsheetUnreadable,
+    fallback_columns_note,
     is_legacy_xls,
     open_xlsx,
 )
@@ -106,6 +107,7 @@ router = APIRouter(prefix="/api/chat", tags=["chat"])
 MAX_CHAT_UPLOAD_BYTES: int = 20 * 1024 * 1024  # 20 MB
 
 _CHUNK_SIZE = 64 * 1024  # 64 KB read chunks
+_WORKSPACE_TABLE_REGISTRATION_LOCK = asyncio.Lock()
 
 # What an upload may be — see src/chat_upload_types.py for why the allowlist
 # and the "does this qualify" decision live there rather than here: it is the
@@ -347,7 +349,7 @@ def _register_workspace_table(
     uploads_dir: Path,
     file_path: Path,
     table_name: str,
-) -> bool:
+) -> str:
     """Register a data file as a workspace-local queryable table.
 
     Writes/refreshes an ``extract.duckdb`` under ``uploads_dir`` following
@@ -397,7 +399,7 @@ def _register_workspace_table(
                 source_relation, source_params = csv_relation(conn, source)
             except duckdb.Error as exc:
                 raise UnreadableUpload(_unreadable_upload_message(file_path.name)) from exc
-        columns_read_as_text = False
+        typing_note = ""
         if reader == "read_xlsx":
             try:
                 xlsx = open_xlsx(conn, source)
@@ -414,7 +416,8 @@ def _register_workspace_table(
                 raise UnreadableUpload(str(exc)) from exc
             source_relation = xlsx.relation
             source_params = []
-            columns_read_as_text = xlsx.columns_read_as_text
+            if xlsx.fallback_columns:
+                typing_note = fallback_columns_note(xlsx.fallback_columns)
 
         # Drop any prior object of the same name first. CREATE OR REPLACE TABLE
         # refuses to replace an object of a different type — e.g. a pre-fix
@@ -449,7 +452,7 @@ def _register_workspace_table(
             raise
     finally:
         conn.close()
-    return columns_read_as_text
+    return typing_note
 
 
 # ---------------------------------------------------------------------------
@@ -635,14 +638,17 @@ async def chat_upload(
         # --- optional table registration ------------------------------------
         resolved_table_name: str | None = None
         registration_error: str | None = None
-        columns_read_as_text = False
+        typing_note = ""
         if register_as_table:
             if table_name:
                 candidate_table_name = _derive_table_name(table_name)
             else:
                 candidate_table_name = _derive_table_name(Path(safe_name).stem)
             try:
-                columns_read_as_text = _register_workspace_table(uploads_dir, dest, candidate_table_name)
+                async with _WORKSPACE_TABLE_REGISTRATION_LOCK:
+                    typing_note = await run_in_threadpool(
+                        _register_workspace_table, uploads_dir, dest, candidate_table_name
+                    )
                 resolved_table_name = candidate_table_name
             except UnreadableUpload as exc:
                 registration_error = str(exc)
@@ -716,8 +722,8 @@ async def chat_upload(
             )
         else:
             hint = f"Added '{safe_name}'. {get_instance_brand_short()} can read it in this conversation."
-        if columns_read_as_text:
-            hint += f" {TEXT_COLUMNS_NOTE}"
+        if typing_note:
+            hint += f" {typing_note}"
         if artefact_slug:
             hint += " Saved to your Library."
 

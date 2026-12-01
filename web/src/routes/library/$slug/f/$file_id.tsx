@@ -221,13 +221,16 @@ function FileRoute() {
         ),
         menu: menu(file),
       })}
-      notes={(file) =>
-        file.processing_status === 'indexed' ? null : (
+      notes={(file) => {
+        if (file.processing_status === 'indexed') {
+          return file.typing_note ? <Note tone="warn">{file.typing_note}</Note> : null
+        }
+        return (
           <Note tone={file.processing_status === 'rejected' ? 'danger' : 'warn'}>
             {indexingProse(file, brand)}
           </Note>
         )
-      }
+      }}
       sections={(file) =>
         mainSections(file, {
           graph: graph.data,

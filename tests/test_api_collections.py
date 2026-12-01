@@ -1941,6 +1941,46 @@ def test_ingest_reingest_and_replace_succeed_while_a_reader_holds_the_extract(se
     assert meta == {tables[first]: 3, tables[second]: 2}
 
 
+def test_reingest_keeps_the_schema_of_a_preexisting_workbook(seeded_app, tmp_path, monkeypatch):
+    from src.ingest.spreadsheet import XLSX_SCHEMAS_KEY, open_xlsx
+    from src.repositories import corpus_files_repo
+    from tests.spreadsheet_fixtures import write_late_text_workbook
+
+    client = seeded_app["client"]
+    headers = _auth(seeded_app["admin_token"])
+    collection = client.post("/api/collections", json={"name": "Legacy workbook"}, headers=headers).json()
+    corpus_id = collection["id"]
+    book = write_late_text_workbook(tmp_path / "operations.xlsx")
+    with monkeypatch.context() as legacy:
+        legacy.setattr(
+            "src.ingest.tabular.open_xlsx", lambda conn, path, *, sheet: open_xlsx(conn, path, sheet=sheet, legacy=True)
+        )
+        uploaded = client.post(
+            f"/api/collections/{corpus_id}/files",
+            headers=headers,
+            files={
+                "files": (
+                    book.name,
+                    book.read_bytes(),
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                )
+            },
+        )
+    assert uploaded.status_code == 201, uploaded.text
+    file_id = uploaded.json()[0]["file_id"]
+    repo = corpus_files_repo()
+    detail = repo.get(file_id)["processing_detail"]
+    table_id = detail["derived_table_id"]
+    assert detail.pop(XLSX_SCHEMAS_KEY)[table_id]["column_types"] == {"id": "VARCHAR", "note": "VARCHAR"}
+    repo.set_status(file_id, status="indexed", detail=detail)
+
+    reingest = client.post(f"/api/collections/{corpus_id}/files/{file_id}/reingest", headers=headers)
+    assert reingest.status_code == 202, reingest.text
+    row = repo.get(file_id)
+    assert row["processing_status"] == "indexed"
+    assert row["processing_detail"][XLSX_SCHEMAS_KEY][table_id]["column_types"] == {"id": "VARCHAR", "note": "VARCHAR"}
+
+
 def test_reingest_resets_status_and_reruns(seeded_app, tmp_path):
     """needs_review file + fixed content -> reingest -> indexed."""
     from src.repositories import corpus_files_repo, file_corpora_repo

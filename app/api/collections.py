@@ -1062,6 +1062,18 @@ POLICY_REFUSAL_REASON = (
 )
 
 
+def _reingest_detail(row: dict, tables: list[dict]) -> dict:
+    from src.ingest.runner import is_xlsx_file
+    from src.ingest.spreadsheet import XLSX_SCHEMAS_KEY
+    from src.ingest.tabular import existing_xlsx_schemas
+
+    detail = row.get("processing_detail") or {}
+    if not tables or not is_xlsx_file(row):
+        return detail
+    schemas = existing_xlsx_schemas([table["id"] for table in tables], detail.get(XLSX_SCHEMAS_KEY) or {})
+    return {**detail, XLSX_SCHEMAS_KEY: schemas} if schemas else detail
+
+
 def _reingest_without_rebuild(corpus_id: str, file_id: str, owe: Callable[[str], None]) -> None:
     from src.ingest.runner import ingest_file, is_tabular_file
 
@@ -1071,12 +1083,17 @@ def _reingest_without_rebuild(corpus_id: str, file_id: str, owe: Callable[[str],
             f"{corpus_id} carries an access policy; an admin must clear it before the file "
             "can be re-ingested"
         )
-    if _derived_rows_for_file(corpus_id, file_id):
+    row = corpus_files_repo().get(file_id)
+    tables = _derived_rows_for_file(corpus_id, file_id)
+    if tables:
+        if row:
+            detail = _reingest_detail(row, tables)
+            if detail != (row.get("processing_detail") or {}):
+                corpus_files_repo().set_status(file_id, status=row["processing_status"], detail=detail)
         owe(corpus_id)
         sources = _purge_derived_tabular_row_for_file(corpus_id, file_id, rebuild=False)
         for other in sources - {f"collection_{corpus_id}"}:
             owe(other.removeprefix("collection_"))
-    row = corpus_files_repo().get(file_id)
     try:
         ingest_file(file_id, defer_rebuild=True)
     finally:
@@ -1114,8 +1131,12 @@ def _ingest_files_then_rebuild(corpus_id: str, file_ids: list[str]) -> None:
 
 def _park_failed_reingest(file_id: str, reason: str) -> None:
     cf_repo = corpus_files_repo()
-    if (cf_repo.get(file_id) or {}).get("processing_status") == "pending":
-        cf_repo.set_status(file_id, status="needs_review", detail={"tier": 1, "reason": reason})
+    from src.ingest.runner import xlsx_schema_detail
+
+    row = cf_repo.get(file_id) or {}
+    if row.get("processing_status") == "pending":
+        schemas = xlsx_schema_detail(row.get("processing_detail"))
+        cf_repo.set_status(file_id, status="needs_review", detail={"tier": 1, "reason": reason, **schemas})
 
 
 @router.patch("/{collection_id}")
@@ -1766,7 +1787,10 @@ def _upsert_corpus_file(
 
     claims_purged = 0
     if existing is not None:
+        from src.ingest.runner import xlsx_schema_detail
+
         file_id = existing["id"]
+        schemas = xlsx_schema_detail(existing.get("processing_detail"))
         content_changed = existing.get("sha256") != sha256
         old_blob = existing.get("storage_path")
         if content_changed:
@@ -1776,7 +1800,7 @@ def _upsert_corpus_file(
             # purge, and only on the branch that actually purges — an
             # unchanged-content resync stays a no-op.
             _refuse_reingest_of_policied_file(collection_id, file_id)
-            cf_repo.set_status(file_id, status="pending")
+            cf_repo.set_status(file_id, status="pending", detail=schemas or None)
             try:
                 claims_purged = _purge_children_and_content(
                     collection_id, existing, new_filename=filename, defer_row_purge=defer_row_purge
@@ -1801,7 +1825,7 @@ def _upsert_corpus_file(
         # itself is idempotent over chunks.
         needs_processing = content_changed or _ingest_incomplete(existing)
         if needs_processing:
-            cf_repo.set_status(file_id, status="pending")
+            cf_repo.set_status(file_id, status="pending", detail=schemas or None)
         # The old blob is cleaned up whenever the row's storage_path moved,
         # not only when content changed: storage paths are content-addressed
         # as {sha256}{ext} with ext derived from the FILENAME, so an
@@ -2937,7 +2961,8 @@ def reingest_file(
             raise HTTPException(status_code=409, detail="reingest_in_progress")
         _refuse_reingest_of_policied_file(collection_id, file_id)
         if role_enabled(Role.WORKER):
-            mark_reingest_requested(file_id, row.get("processing_detail"))
+            detail = _reingest_detail(row, _derived_rows_for_file(collection_id, file_id))
+            mark_reingest_requested(file_id, detail)
             try:
                 _purge_derived_tabular_row_for_file(collection_id, file_id, rebuild=False)
             except Exception:

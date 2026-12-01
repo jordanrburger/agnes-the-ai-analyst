@@ -44226,6 +44226,17 @@
             "title": "Tables",
             "type": "array"
           },
+          "typing_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Typing Note"
+          },
           "via_collection": {
             "title": "Via Collection",
             "type": "boolean"
@@ -44554,6 +44565,17 @@
           "size_label": {
             "title": "Size Label",
             "type": "string"
+          },
+          "typing_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Typing Note"
           }
         },
         "required": [
