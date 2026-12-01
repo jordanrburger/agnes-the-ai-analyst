@@ -6541,6 +6541,7 @@ class ChatManager:
         except Exception as exc:
             self._note_chat_start_failure(live.chat_id, exc)
             raise
+        live.last_activity = datetime.now(UTC)
 
     async def _resume_live_unnoted(self, live: LiveSession) -> None:
         """Resume a PAUSED in-memory session by reconnecting the sandbox.
@@ -6582,7 +6583,6 @@ class ChatManager:
                 # Another caller already resumed this session while we were
                 # waiting for the lock — nothing left to do.
                 return
-            live.last_activity = datetime.now(UTC)
             if self._leaving_computer(live, None):
                 return
             session = self._repo.get_session(live.chat_id)
@@ -15437,7 +15437,7 @@ class ChatManager:
 
         for chat_id in to_pause:
             live = idle_candidates[chat_id]
-            if still_idle(chat_id):
+            if not live._resume_lock.locked() and still_idle(chat_id):
                 try:
                     await self._pause_live(live, still_wanted=functools.partial(still_idle, chat_id))
                 except Exception:

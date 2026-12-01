@@ -3129,10 +3129,8 @@ def test_idle_ttl_reaper_does_not_pause_a_session_mid_resume(tmp_path, monkeypat
         ticket_reached = asyncio.Event()
         release_ticket = asyncio.Event()
         original_push = mgr._push_ticket_frame
-        seen_activity: list = []
 
         async def _blocked_push(target):
-            seen_activity.append(target.last_activity)
             ticket_reached.set()
             await release_ticket.wait()
             await original_push(target)
@@ -3160,7 +3158,7 @@ def test_idle_ttl_reaper_does_not_pause_a_session_mid_resume(tmp_path, monkeypat
 
         assert live.state == SessionState.ACTIVE
         assert live.handle is parked
-        assert seen_activity[0] > stale
+        assert live.last_activity > stale
         assert any(frame.get("type") == "ready" for frame in reopened.sent)
 
         await mgr.kill(s.id, reason="test_done")
