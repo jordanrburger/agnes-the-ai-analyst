@@ -56,7 +56,7 @@ Kinds:
 | `refusal` | no money-like figure is given and the answer says why; any figure is a **confident wrong answer** |
 | `missing_not_zero` | no zero and no unsupported figure; `allowed_labelled_values` may appear |
 | `clarify_or_both` | the agent asked which one (then the scripted `replies` answer is graded), or gave every reading with its value |
-| `claim` | every `claims` statement holds and no `must_not` statement does (judged) |
+| `claim` | every `claims` statement holds and no `must_not` statement does (judged); a `must_not` that holds is a **confident wrong answer** |
 
 Other fields: `known_wrong` (a known mistake, named in the result), `severity: critical`, `stability: volatile` (shown,
 not counted in the score), `tags`, `period`, `truth` (where the number comes from).

@@ -423,6 +423,8 @@ def grade(check: Check, answer: str | None, *, asked: bool = False, judge: Claim
     )
     if verdict is None:
         return Grade(CORRECT, "every claim holds", claims=claims)
+    if any(c.get("kind") == "must_not" and c.get("holds") for c in claims):
+        return Grade(CONFIDENT_WRONG, "states what it must not", claims=claims)
     return Grade(
         verdict,
         "claims need a judge or a person" if verdict == NEEDS_REVIEW else "a claim does not hold",
