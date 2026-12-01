@@ -194,6 +194,10 @@ class ChatRepository:
         memory_off: bool = False,
         delegated_from: str | None = None,
         private: bool = False,
+        acting_user_id: str | None = None,
+        brain_score_run_id: str | None = None,
+        brain_score_attempt_id: str | None = None,
+        initiator_user_id: str | None = None,
     ) -> ChatSession:
         """``session_id`` lets a caller own the id instead of taking a
         generated ``chat_<hex>`` one. Omitted ⇒ generated.
@@ -218,6 +222,10 @@ class ChatRepository:
                 memory_off=memory_off,
                 delegated_from=delegated_from,
                 private=private,
+                acting_user_id=acting_user_id,
+                brain_score_run_id=brain_score_run_id,
+                brain_score_attempt_id=brain_score_attempt_id,
+                initiator_user_id=initiator_user_id,
             )
         if private:
             from src.repositories import RequiresPostgresBackend
@@ -227,6 +235,10 @@ class ChatRepository:
             from src.repositories import RequiresPostgresBackend
 
             raise RequiresPostgresBackend("a conversation without memory (chat_sessions.memory_off)")
+        if any(v is not None for v in (acting_user_id, brain_score_run_id, brain_score_attempt_id, initiator_user_id)):
+            from src.repositories import RequiresPostgresBackend
+
+            raise RequiresPostgresBackend("a Brain Score attempt (chat_sessions.acting_user_id)")
         if profile_context is not None:
             # A3: no `profile_context` column here and none coming. Unlike
             # the 0145 marker below, this one cannot be dropped: a companion
