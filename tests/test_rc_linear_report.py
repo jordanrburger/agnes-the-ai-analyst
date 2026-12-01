@@ -199,3 +199,10 @@ def test_a_regressed_fix_names_its_closed_predecessor_as_text():
     assert actions[0].kind == "create"
     assert "An earlier fix regressed: [TEAG-3](" in actions[0].body
     assert "{'identifier'" not in actions[0].body
+
+
+def test_only_an_exact_fingerprint_line_matches_an_issue():
+    node = {"id": "i", "identifier": "TEAG-9", "url": "https://linear.app/x/issue/TEAG-9", "comments": {"nodes": []}}
+    own = {**node, "description": f"body\nrc-fingerprint: {FP}\n"}
+    quoted = {**node, "identifier": "TEAG-10", "description": f"see > rc-fingerprint: {FP} in TEAG-9"}
+    assert [issue.identifier for issue in lr.issues_marked_with([own, quoted], FP)] == ["TEAG-9"]

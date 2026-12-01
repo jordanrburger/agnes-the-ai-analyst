@@ -448,6 +448,10 @@ def find_parent(client: Linear, team_key: str, project_id: str, title: str) -> I
 def find_matches(client: Linear, team_key: str, fp: str) -> list[Issue]:
     variables = {"key": team_key, "text": FINGERPRINT_PREFIX + fp, "first": PAGE_SIZE, "comments": COMMENT_PAGE_SIZE}
     nodes = client.call(MATCHES_QUERY, variables, "fingerprintLookup").get("issues", {}).get("nodes", [])
+    return issues_marked_with(nodes, fp)
+
+
+def issues_marked_with(nodes: Sequence[Mapping[str, Any]], fp: str) -> list[Issue]:
     return [
         Issue(
             id=node["id"],
@@ -459,6 +463,7 @@ def find_matches(client: Linear, team_key: str, fp: str) -> list[Issue]:
             comments=tuple(comment.get("body") or "" for comment in node.get("comments", {}).get("nodes", [])),
         )
         for node in nodes
+        if _carries_marker(node.get("description") or "", FINGERPRINT_PREFIX + fp)
     ]
 
 
