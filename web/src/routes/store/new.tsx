@@ -2,6 +2,7 @@ import { createFileRoute } from '@tanstack/react-router'
 import { BuilderShell } from '../../patterns'
 import { isEntityType, type EntityType } from '../../features/store-upload/model'
 import { useStoreUpload } from '../../features/store-upload/useStoreUpload'
+import { useValidatedSearch } from '../../useValidatedSearch'
 
 function validateSearch(raw: Record<string, unknown>): { type?: EntityType } {
   return isEntityType(raw.type) ? { type: raw.type } : {}
@@ -14,7 +15,7 @@ export const Route = createFileRoute('/store/new')({
 })
 
 function StoreNewPage() {
-  const { type } = Route.useSearch()
+  const { type } = useValidatedSearch(Route)
   const { api, bootstrap } = Route.useRouteContext()
   const { shell, primaryAction } = useStoreUpload(api, bootstrap.user.is_admin, type)
   return (

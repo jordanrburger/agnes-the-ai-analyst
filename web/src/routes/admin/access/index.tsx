@@ -6,6 +6,7 @@ import { useAccessByGroup } from '../../../features/admin-access/AccessByGroup'
 import { ACCESS_HEADER } from '../../../features/admin-access/header'
 import { BUILD_APPS } from '../../../features/admin-access/BuildApps'
 import { clearWhenChanged } from '../../../patterns/listState'
+import { useValidatedSearch } from '../../../useValidatedSearch'
 
 type Dialog = 'new' | 'edit' | 'grant'
 type AccessSearch = {
@@ -48,7 +49,7 @@ export const Route = createFileRoute('/admin/access/')({
 
 function AccessRoute() {
   const { api, bootstrap } = Route.useRouteContext()
-  const search = Route.useSearch()
+  const search = useValidatedSearch(Route)
   const navigate = Route.useNavigate()
   useEffect(() => {
     if (search.elsewhere) window.location.replace(window.location.href)

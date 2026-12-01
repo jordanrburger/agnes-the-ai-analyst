@@ -17,6 +17,7 @@ import { picksFrom, ScopePicker } from '../../features/channels/ScopePicker'
 import { LoadFailed, Note } from '../../patterns'
 import { FormPage, type FormPageSection, type FormValues } from '../../patterns/FormPage'
 import { toast } from '../../patterns/toast'
+import { useValidatedSearch } from '../../useValidatedSearch'
 
 interface NewChannelSearch {
   agent?: string
@@ -51,7 +52,7 @@ function NewChannelRoute() {
   const client = useMemo(() => channelsApi(api), [api])
   const queryClient = useQueryClient()
   const navigate = Route.useNavigate()
-  const { agent: agentRef } = Route.useSearch()
+  const { agent: agentRef } = useValidatedSearch(Route)
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set())
   const [created, setCreated] = useState<Channel | null>(null)
 

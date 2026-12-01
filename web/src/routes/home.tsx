@@ -6,6 +6,7 @@ import { HomePage } from '../features/home/HomePage'
 import { searchFlag } from '../searchParams'
 import { termParams } from '../patterns/listState'
 import { brandNames } from '../brand'
+import { useValidatedSearch } from '../useValidatedSearch'
 
 interface HomeSearch {
   installed?: boolean
@@ -30,7 +31,7 @@ export const Route = createFileRoute('/home')({
 
 function HomeRoute() {
   const { api, bootstrap } = Route.useRouteContext()
-  const search = Route.useSearch()
+  const search = useValidatedSearch(Route)
   const client = useMemo(() => homeApi(api), [api])
 
   useEffect(() => {

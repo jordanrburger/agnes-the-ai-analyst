@@ -34,6 +34,7 @@ import type {
 import { UnclampedSubtitle } from '../../../../features/improvement/UnclampedSubtitle'
 import { pluralize } from '../../../../patterns/pluralize'
 import { ImprovementTabs } from '../../../../features/improvement/ImprovementTabs'
+import { useValidatedSearch } from '../../../../useValidatedSearch'
 
 const PROPOSAL_PAGE = 200
 
@@ -114,7 +115,7 @@ function ItemsRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => improvementApi(api), [api])
   const navigate = Route.useNavigate()
-  const routed = Route.useSearch()
+  const routed = useValidatedSearch(Route)
   const search = useMemo(() => validateSearch(routed), [routed])
   const view = search.view ?? 'active'
   const update = useCallback(
