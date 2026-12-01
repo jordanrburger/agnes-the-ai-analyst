@@ -851,6 +851,10 @@ function AgentsRoute() {
     briefStarted.current = search.brief
     createNow.mutate()
   }, [oneClick, search.brief, search.open, createNow])
+  useEffect(() => {
+    if (!search.brief || !search.open) return
+    void navigate({ search: (s) => ({ ...s, brief: undefined }), replace: true })
+  }, [search.brief, search.open, navigate])
   const rename = useMutation({
     mutationFn: ({ agent, name }: { agent: AgentIndexRow; name: string }) =>
       client.rename(agent.id, name),
