@@ -95,6 +95,10 @@ interface CellProps {
   onOpenAttempt: (attemptId: string) => void
 }
 
+const QUESTION_COLUMN = 'tw:sticky tw:left-0 tw:z-10 tw:bg-card'
+
+const PERSON_COLUMN = 'tw:px-1 tw:text-center'
+
 const SELECTED_CELL = {
   background: 'var(--ds-state-selected-bg)',
   color: 'var(--ds-state-selected-ink)',
@@ -181,10 +185,20 @@ export function RunGrid({
     <Table aria-label="Answers by question and person" containerClassName="tw:overflow-x-auto">
       <Table.Header>
         <Table.Row>
-          <Table.Head className="tw:min-w-64">Question</Table.Head>
+          <Table.Head className={QUESTION_COLUMN}>
+            <span className="tw:block tw:min-w-40">Question</span>
+          </Table.Head>
           {personas.map((persona) => (
-            <Table.Head key={persona.id} className="tw:text-center">
-              {personaName(persona)}
+            <Table.Head
+              key={persona.id}
+              className={`${PERSON_COLUMN} tw:text-xs tw:whitespace-normal`}
+            >
+              <span
+                title={personaName(persona)}
+                className="tw:mx-auto tw:line-clamp-2 tw:w-14 tw:break-words"
+              >
+                {personaName(persona)}
+              </span>
             </Table.Head>
           ))}
         </Table.Row>
@@ -192,8 +206,8 @@ export function RunGrid({
       <Table.Body>
         {rows.map((question) => (
           <Table.Row key={question.id}>
-            <Table.Cell className="tw:min-w-64">
-              <span className="tw:flex tw:flex-col tw:items-start tw:gap-0.5">
+            <Table.Cell className={QUESTION_COLUMN}>
+              <span className="tw:flex tw:min-w-40 tw:flex-col tw:items-start tw:gap-0.5">
                 <ButtonInline
                   color="dark"
                   className="tw:text-left"
@@ -207,7 +221,7 @@ export function RunGrid({
               </span>
             </Table.Cell>
             {personas.map((persona) => (
-              <Table.Cell key={persona.id} className="tw:text-center">
+              <Table.Cell key={persona.id} className={PERSON_COLUMN}>
                 <GridCellView
                   question={question}
                   persona={persona}
