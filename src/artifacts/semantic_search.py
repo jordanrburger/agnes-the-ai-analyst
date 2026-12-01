@@ -32,6 +32,7 @@ VECTOR_WEIGHT = 1.0
 LEXICAL_WEIGHT = 0.3
 CANDIDATES = 100
 ANN_SECTIONS = 400
+ANN_ENOUGH = 30
 MAX_RESULTS = 200
 SNIPPET_CHARS = 240
 HYDRATION_RESERVE_MS = 150
@@ -411,6 +412,7 @@ def _semantic(
                 include_ids=list(lexical),
                 dimensions=config.dimensions,
                 ann_sections=ANN_SECTIONS,
+                ann_enough=ANN_ENOUGH,
                 include_pages=_pages_enabled(),
                 memory=memory,
                 memory_deadline=deadline,

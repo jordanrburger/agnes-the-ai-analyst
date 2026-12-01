@@ -1765,6 +1765,7 @@ class ArtifactsPgRepository:
         include_ids: Collection[str] = (),
         dimensions: int | None = None,
         ann_sections: int = 400,
+        ann_enough: int | None = None,
         include_pages: bool = True,
         memory: Callable[[int, bool], dict[str, Any]] | None = None,
         memory_deadline: float | None = None,
@@ -1818,13 +1819,14 @@ class ArtifactsPgRepository:
                     _enable_iterative_scan(conn)
                 widest = _ANN_MAX_INDEX_SECTIONS if index_model else _ANN_MAX_SECTIONS
                 first = max(1, min(int(ann_sections), widest))
+                enough = min(params["limit"], ann_enough or params["limit"])
                 for ann in dict.fromkeys((first, widest)):
                     conn.execute(
                         sa.text("SELECT set_config('hnsw.ef_search', :ef, true)"), {"ef": str(hnsw_ef_search(ann))}
                     )
                     statement = _semantic_candidates_sql(where, dims, pages=include_pages, index_model=index_model)
                     rows = conn.execute(sa.text(statement), {**params, "ann": ann}).mappings().all()
-                    if sum(1 for r in rows if r["in_top"] and r["rn"] == 1) >= params["limit"]:
+                    if sum(1 for r in rows if r["in_top"] and r["rn"] == 1) >= enough:
                         return _semantic_entries(rows)
             statement = _semantic_candidates_sql(where, None, pages=include_pages)
             remaining = statement_budget_ms()
