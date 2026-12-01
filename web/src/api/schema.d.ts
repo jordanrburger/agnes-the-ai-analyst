@@ -46846,6 +46846,7 @@ export interface components {
             schedule?: string | null;
             schedule_id?: string | null;
             timezone?: string | null;
+            tools?: string[] | null;
         };
         ProposedOrganisationMerge: {
             canonical_id: string;
@@ -48985,6 +48986,8 @@ export interface components {
             status: string;
             target_schedule_id?: string | null;
             timezone: string;
+            tools: components["schemas"]["ScheduleToolOut"][];
+            tools_granted: string[];
             undoable: boolean;
             undone_at?: string | null;
         };
@@ -49042,6 +49045,12 @@ export interface components {
             schedule: string;
             schedule_label?: string | null;
             timezone: string;
+        };
+        ScheduleToolOut: {
+            key: string;
+            mutating: boolean;
+            name: string;
+            source: string;
         };
         SchedulerJobRow: {
             area: string;

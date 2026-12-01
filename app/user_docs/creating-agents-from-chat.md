@@ -105,6 +105,15 @@ When the agent adds or changes one of its schedules, the time zone it names
 applies only to that schedule: every schedule it does not change keeps its own
 time and time zone.
 
+A schedule runs when nobody is watching, so the agent checks the tools its runs will use before
+the schedule is saved. A tool that would otherwise ask you, such as reading your email or
+calendar, is approved for the agent's runs nobody watches when the schedule is saved, and the
+card lists those tools under **Will run without asking you**, with the ones that can change data
+listed apart. When a tool can never run without you (sending an email, sending a Slack message,
+a service you are not signed in to, a tool your groups may not use), the agent tells you why and
+saves nothing until you sort it out or leave that step out. **Undo** on the schedule also takes
+back the approvals it added, unless another schedule of the agent still needs them.
+
 Where your admin turned it on, a schedule you ask for in the web chat with only a
 clock time ("every Monday at 9:00") uses your own time zone from your settings. If you
 never chose one, it uses the time zone of the browser you are chatting from, for that

@@ -14,7 +14,12 @@ pytestmark = pytest.mark.pg_only
 
 OWNER = "owner@test.com"
 GRANTEE = "grantee@test.com"
-TERMS = {"name": "Morning warning", "schedule": "cron 0 9 * * 1-5", "prompt": "Warn me about open invoices."}
+TERMS = {
+    "name": "Morning warning",
+    "schedule": "cron 0 9 * * 1-5",
+    "prompt": "Warn me about open invoices.",
+    "tools": [],
+}
 PROPOSALS = "/api/v1/agent-schedule-proposals"
 LIST = "/api/v1/agent-schedule-proposals/schedules"
 
@@ -653,3 +658,57 @@ def test_a_default_agents_routine_applied_in_its_chat_reports_there(world, monke
     assert _undo(world, moved["id"]).status_code == 200
     restored = agent_schedules_repo().get(body["schedule_id"])
     assert restored["home_session_id"] == session.id and restored["timezone"] is None
+
+
+def test_a_schedule_is_saved_only_with_its_tools_approved_for_runs_nobody_watches(world, monkeypatch):
+    from app.chat.schedule_tools import ScheduleTools
+    from src.repositories import agent_schedules_repo, agent_tool_approvals_repo
+
+    approvals = agent_tool_approvals_repo()
+    approvals.replace(world.agent_id, ["tool:mail.read"], actor_id="owner1")
+    needs: dict[str, ScheduleTools] = {}
+
+    def checked(agent, owner_id, names):
+        return needs[",".join(names)]
+
+    def grant(key, mutating=False):
+        return {"key": key, "name": key.split(".")[-1], "source": "Mail", "mutating": mutating}
+
+    monkeypatch.setattr("app.api.agent_schedule_proposals.check_schedule_tools", checked)
+    needs["mail.read,mail.label"] = ScheduleTools(grants=[grant("tool:mail.read"), grant("tool:mail.label", True)])
+    needs["mail.label"] = ScheduleTools(grants=[grant("tool:mail.label", True)])
+    needs["mail.send"] = ScheduleTools(
+        blockers=[{"name": "mail.send", "source": "Mail", "code": "always_asks", "message": "m", "remedy": "r"}]
+    )
+    needs["slack.read"] = ScheduleTools(grants=[grant("tool:slack.read")])
+    _level("except_critical")
+    session = _live_turn(world)
+    credential = _chat_credential("owner1", OWNER, session.id)
+
+    missing = _post_proposal(world, credential, **{**TERMS, "tools": None})
+    assert missing.status_code == 400 and missing.json()["detail"]["code"] == "tools_required"
+    blocked = _propose(world, session, tools=["mail.send"])
+    assert blocked.status_code == 409 and blocked.json()["detail"]["code"] == "schedule_tools_blocked"
+    assert blocked.json()["detail"]["tools"][0]["code"] == "always_asks"
+    assert agent_schedules_repo().list_for_agent(world.agent_id) == []
+
+    first = _propose(world, session, tools=["mail.read", "mail.label"]).json()
+    assert first["status"] == "applied" and first["tools_granted"] == ["tool:mail.label"]
+    assert [t["key"] for t in first["tools"]] == ["tool:mail.read", "tool:mail.label"]
+    assert approvals.list_keys(world.agent_id) == ["tool:mail.label", "tool:mail.read"]
+    second = _propose(world, session, name="Evening labels", tools=["mail.label"]).json()
+    assert second["tools_granted"] == []
+    third = _propose(world, session, name="Slack digest", tools=["slack.read"]).json()
+    assert approvals.list_keys(world.agent_id) == ["tool:mail.label", "tool:mail.read", "tool:slack.read"]
+
+    assert _undo(world, first["id"]).status_code == 200
+    assert _undo(world, third["id"]).status_code == 200
+    assert approvals.list_keys(world.agent_id) == ["tool:mail.label", "tool:mail.read"]
+
+    _level("ask")
+    pending = _propose(world, session, name="Later", tools=["slack.read"]).json()
+    assert pending["status"] == "pending" and pending["tools_granted"] == []
+    assert "tool:slack.read" not in approvals.list_keys(world.agent_id)
+    confirmed = _confirm(world, pending["id"]).json()["proposal"]
+    assert confirmed["tools_granted"] == ["tool:slack.read"]
+    assert "tool:slack.read" in approvals.list_keys(world.agent_id)

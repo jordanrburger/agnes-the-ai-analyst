@@ -6871,6 +6871,7 @@ def register_foundation_tools(
         timezone: str = "",
         action: str = "create",
         schedule_id: str = "",
+        tools: list[str] | None = None,
     ) -> dict:
         """Create, change, pause, resume or delete a recurring run (a routine) of THIS agent for the person you are working for: `action` is `create` (a new schedule), `update` (change the name, cadence, time zone or prompt of one), `pause`, `resume` or `delete`. Use it only when that person asked, in this conversation, for it ("warn me every working day at 9:00", "move the morning report to 8:16", "pause the weekly digest"). This is the only way to change the routines of the agent of this chat; never send them through `agent_settings_update`. In the person's own turn the change is usually applied at once and the chat shows it with Undo. Runs without a prompt. Only for the agent of this chat: for another of the person's agents, including one you just created, set its schedules with `agent_settings_update` and that agent's `agent_id`.
 
@@ -6880,6 +6881,8 @@ def register_foundation_tools(
 
         Write `cadence` in the person's local time: `daily HH:MM` (several times: `daily 09:00,15:00`), `cron m h dom mon dow` with 0 for Sunday (weekdays at 9:00 is `cron 0 9 * * 1-5`), or `every Nm` / `every Nh`. Leave `timezone` empty to keep the schedule's own time zone (update) or use the person's own (create); pass an IANA name such as `Europe/Prague` only when the person named a place. `prompt` is what the agent is asked on every run, written as a complete instruction because nobody is there to answer questions.
 
+        A schedule runs when nobody is watching, so every tool it needs must be allowed for such runs before it is saved. On `create` (and on an `update` that changes what the schedule does) pass `tools`: every connected-service and Agnes tool the prompt will make the run call, by the exact name in your tool list (for example `search_threads`, `slack_search_public_and_private`, `list_events`, `linear_list_issues`; an empty list when it calls none). Agnes checks each one now; the ones that would ask a person are approved for this agent's unattended runs when the schedule is saved, and the result's `tools` lists them. Mention in one line that its runs may use them without asking. If it answers `schedule_tools_blocked`, nothing was saved: tell the person which tool cannot run unattended and why (`tools[].message`, `tools[].remedy`), resolve it with them (connect a service, sign in, ask an admin) or drop that step from the prompt, then propose again. Never save a schedule you know will fail.
+
         Args:
             name: Short name of the schedule, up to 64 characters (create: required; update: only to rename).
             cadence: When it runs, in the grammar above (create: required; update: only to change it).
@@ -6887,8 +6890,9 @@ def register_foundation_tools(
             timezone: IANA time zone of the cadence; empty to keep or default.
             action: `create`, `update`, `pause`, `resume` or `delete`.
             schedule_id: The schedule's id from `agent_schedule_list`; required for every action but `create`.
+            tools: Every tool the schedule's runs will call (create: required, an empty list when none; update: when what the schedule does changes).
 
-        Returns `{"status": "applied" | "proposed", "proposal_id", "action", "confirm_in_chat", "confirm_url", "expires_at", "timezone", "schedule_label", "schedule_id", "next_runs", "changed_fields"}`. When refused (`{"status": "denied", "reason", "message"}`, plus `existing` for `schedule_name_exists`) tell the person the message, or fix the call: for example the chat is not their own web chat with this agent, the agent is still a draft, or too many proposals are waiting. Mirrors ``POST /api/v1/agent-schedule-proposals``.
+        Returns `{"status": "applied" | "proposed", "proposal_id", "action", "confirm_in_chat", "confirm_url", "expires_at", "timezone", "schedule_label", "schedule_id", "next_runs", "changed_fields", "tools", "tools_granted"}`. When refused (`{"status": "denied", "reason", "message"}`, plus `existing` for `schedule_name_exists` and `tools` for `schedule_tools_blocked`) tell the person the message, or fix the call: for example the chat is not their own web chat with this agent, the agent is still a draft, or too many proposals are waiting. Mirrors ``POST /api/v1/agent-schedule-proposals``.
         """
         payload: dict[str, Any] = {"action": (action or "create").strip().lower()}
         for key, value in (("name", name), ("schedule", cadence), ("prompt", prompt), ("timezone", timezone)):
@@ -6896,6 +6900,8 @@ def register_foundation_tools(
                 payload[key] = value if key == "prompt" else value.strip()
         if schedule_id.strip():
             payload["schedule_id"] = schedule_id.strip()
+        if tools is not None:
+            payload["tools"] = [str(name) for name in tools]
         status, data = await _wallet_call("POST", "/api/v1/agent-schedule-proposals", json_body=payload)
         if status in (200, 201):
             from app.agent_autonomy import autonomous_agent_enabled
@@ -6913,6 +6919,8 @@ def register_foundation_tools(
                 "schedule_id": data.get("schedule_id"),
                 "next_runs": data.get("next_runs"),
                 "changed_fields": data.get("changed_fields"),
+                "tools": data.get("tools") or [],
+                "tools_granted": data.get("tools_granted") or [],
             }
         detail = data.get("detail") if isinstance(data, dict) else None
         if isinstance(detail, dict):
@@ -6921,8 +6929,9 @@ def register_foundation_tools(
                 "reason": detail.get("code") or f"http_{status}",
                 "message": detail.get("message") or "",
             }
-            if detail.get("existing"):
-                denied["existing"] = detail["existing"]
+            for extra in ("existing", "tools"):
+                if detail.get(extra):
+                    denied[extra] = detail[extra]
             return denied
         return {"status": "denied", "reason": data.get("error") or f"http_{status}", "message": ""}
 

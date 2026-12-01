@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.agent_autonomy import autonomous_agent_enabled
@@ -19,6 +19,7 @@ from app.api.agent_schedules import (
 from app.api.agent_topics import require_posting_session, require_reporting_session
 from app.auth.access import require_agent_profiles_enabled
 from app.auth.dependencies import require_human_credential, require_session_token
+from app.chat.schedule_tools import MAX_SCHEDULE_TOOLS, check_schedule_tools
 from src.audit_helpers import log_safe
 from src.human_turn import HumanTurnRefused, verified_human_turn
 from src.repositories import (
@@ -91,6 +92,17 @@ _MESSAGES = {
     "schedule_management_disabled": "Changing existing schedules from chat is not available on this instance.",
     "timezone_lookup_failed": "The owner's time zone could not be read. Try again in a moment.",
     "proposal_not_undoable": "Only a change that was applied can be undone.",
+    "tools_required": (
+        "List in `tools` every connected-service and Agnes tool the schedule's runs will call, by the exact name in your "
+        "tool list (an empty list when it calls none). The schedule runs when nobody is watching, so each tool is "
+        "checked now and approved for those runs when the schedule is saved."
+    ),
+    "schedule_tools_blocked": (
+        "This schedule would fail when nobody is watching: some of its tools cannot run then. `tools` names each "
+        "one with the reason and what fixes it. Tell the person, resolve it with them (connect, sign in, ask an "
+        "admin) or leave that step out of the schedule's prompt, then propose it again. Nothing was saved."
+    ),
+    "tools_check_failed": "The schedule's tools could not be checked right now, so nothing was saved. Try again.",
 }
 
 _UNDO_MESSAGES = {
@@ -125,6 +137,14 @@ class ProposeScheduleRequest(BaseModel):
     schedule: str | None = None
     prompt: str | None = None
     timezone: str | None = None
+    tools: list[str] | None = Field(default=None, max_length=MAX_SCHEDULE_TOOLS)
+
+
+class ScheduleToolOut(BaseModel):
+    key: str
+    name: str
+    source: str
+    mutating: bool
 
 
 class ScheduleTermsOut(BaseModel):
@@ -163,6 +183,8 @@ class ScheduleProposalOut(BaseModel):
     undone_at: str | None = None
     next_runs: list[str] = []
     confirm_url: str | None = None
+    tools: list[ScheduleToolOut] = []
+    tools_granted: list[str] = []
 
 
 class ConfirmScheduleProposalOut(BaseModel):
@@ -337,6 +359,8 @@ def _view(row: dict[str, Any], agent: dict[str, Any] | None = None) -> dict[str,
         "undone_at": row["undone_at"].isoformat() if row.get("undone_at") else None,
         "next_runs": [moment.isoformat() for moment in upcoming],
         "confirm_url": confirm_link(row["id"]) if row["status"] == "pending" else None,
+        "tools": row.get("tool_grants") or [],
+        "tools_granted": row.get("granted_keys") or [],
     }
 
 
@@ -461,6 +485,23 @@ def _plan(body: ProposeScheduleRequest, agent_id: str, owner_id: str) -> dict[st
     }
 
 
+def _schedule_tool_grants(
+    body: ProposeScheduleRequest, agent: dict[str, Any], owner_id: str
+) -> list[dict[str, Any]] | None:
+    if body.action in ("pause", "resume", "delete"):
+        return None
+    if body.tools is None:
+        if body.action == "create":
+            raise _err(400, "tools_required")
+        return None
+    checked = check_schedule_tools(agent, owner_id, body.tools)
+    if checked.unchecked:
+        raise _err(503, "tools_check_failed")
+    if checked.blockers:
+        raise _err(409, "schedule_tools_blocked", tools=checked.blockers)
+    return checked.grants
+
+
 def _applies_at_once(owner_id: str, agent_id: str) -> bool:
     from app.api.agent_settings_level import level_for
     from app.chat import approval_level
@@ -478,6 +519,19 @@ def _settle_applied(agent: dict[str, Any] | None, row: dict[str, Any], user_id: 
 
     if agent is not None and row["action"] != "delete" and row["schedule_id"]:
         home_schedules(agent, row.get("session_id"), [str(row["schedule_id"])])
+    if row.get("granted_keys"):
+        log_safe(
+            user_id=user_id,
+            action="agent.tool_approvals.update",
+            resource=f"agent:{row['agent_id']}",
+            params={
+                "agent_id": row["agent_id"],
+                "added": list(row["granted_keys"]),
+                "removed": [],
+                "proposal_id": row["id"],
+                "schedule_id": row["schedule_id"],
+            },
+        )
     if row["action"] == "delete" and row["schedule_id"]:
         from app.services.agent_attention_notify import resolve_schedule_attention
 
@@ -525,7 +579,7 @@ def propose_schedule(
     body: ProposeScheduleRequest,
     principal: tuple[str, str, str] = Depends(require_posting_session),
 ) -> dict:
-    """Record a change to this agent's schedules that the agent proposes for its owner, from inside the owner's live web chat: `action` is `create` (default; needs `name`, `schedule`, `prompt`), `update` (needs `schedule_id` and at least one of `name`, `schedule`, `prompt`, `timezone`), `pause`, `resume` or `delete` (each needs `schedule_id`). When the owner's approval level for this agent is Everything or Everything except critical (and the autonomous agent switch is on), the change is applied at once in the same transaction and the answer has `status: "applied"`, `applied_in_turn: true` and `undoable: true`: the chat shows it with Undo (`POST /api/v1/schedule-proposals/{id}/undo`). Otherwise (Always ask) the answer has `status: "pending"` and nothing changes until the owner presses the action button on the card in the chat or on the page at `confirm_url`. The agent and the owner come from the session, never from the body. A new schedule's time zone is the one given, else the owner's, else the instance default; an update keeps the schedule's own time zone unless one is given. `403 not_your_agent` for anyone but the agent's owner, `403 human_turn_required` for a scheduled, triggered, delegated, API or channel run, `409 agent_is_draft` / `agent_paused` / `default_agent` (a paused agent can still have schedules paused or deleted; a default agent is refused only where its chat cannot show scheduled runs, and a schedule confirmed from a default agent's chat reports its runs into that chat), `409 schedule_name_exists` (with the existing schedule's id and terms: propose an `update` of it), `409 no_change`, `409 schedule_already_paused` / `schedule_not_paused`, `409 schedule_management_disabled` (only `create` is allowed while the autonomous agent switch is off), `404 schedule_not_found`, `429 too_many_pending_proposals`; an applied change can also be refused with `400 schedule_limit`, `409 schedule_name_taken` or `409 schedule_changed`, and then nothing was recorded. A newer proposal for the same schedule replaces older pending ones; sending the same proposal again within two minutes returns the pending one."""
+    """Record a change to this agent's schedules that the agent proposes for its owner, from inside the owner's live web chat: `action` is `create` (default; needs `name`, `schedule`, `prompt`), `update` (needs `schedule_id` and at least one of `name`, `schedule`, `prompt`, `timezone`), `pause`, `resume` or `delete` (each needs `schedule_id`). When the owner's approval level for this agent is Everything or Everything except critical (and the autonomous agent switch is on), the change is applied at once in the same transaction and the answer has `status: "applied"`, `applied_in_turn: true` and `undoable: true`: the chat shows it with Undo (`POST /api/v1/schedule-proposals/{id}/undo`). Otherwise (Always ask) the answer has `status: "pending"` and nothing changes until the owner presses the action button on the card in the chat or on the page at `confirm_url`. The agent and the owner come from the session, never from the body. A new schedule's time zone is the one given, else the owner's, else the instance default; an update keeps the schedule's own time zone unless one is given. `403 not_your_agent` for anyone but the agent's owner, `403 human_turn_required` for a scheduled, triggered, delegated, API or channel run, `409 agent_is_draft` / `agent_paused` / `default_agent` (a paused agent can still have schedules paused or deleted; a default agent is refused only where its chat cannot show scheduled runs, and a schedule confirmed from a default agent's chat reports its runs into that chat), `409 schedule_name_exists` (with the existing schedule's id and terms: propose an `update` of it), `409 no_change`, `409 schedule_already_paused` / `schedule_not_paused`, `409 schedule_management_disabled` (only `create` is allowed while the autonomous agent switch is off), `404 schedule_not_found`, `429 too_many_pending_proposals`. A `create` needs `tools`, and an `update` may give it: every connected-service and Agnes tool the routine calls, by its exact name (an empty list when it calls none). Each is checked the way a run nobody watches sees it; a tool that would ask is listed in the answer's `tools` and approved for the agent's unattended runs when the change is applied (`tools_granted` names the approvals that were new, and Undo withdraws those no other routine of the agent needs). `400 tools_required` without `tools` on a create, `409 schedule_tools_blocked` with `tools` (each `name`, `source`, `code`, `message`, `remedy`) when a tool can never run unattended (an action that always asks a person, a missing sign-in, no grant, a tool outside the agent's connections, an unknown name), and `503 tools_check_failed`; nothing is recorded then. An applied change can also be refused with `400 schedule_limit`, `409 schedule_name_taken` or `409 schedule_changed`, and then nothing was recorded. A newer proposal for the same schedule replaces older pending ones; sending the same proposal again within two minutes returns the pending one."""
     from app.chat.browser_zone import chat_schedule_zone
 
     caller_user_id = principal[1]
@@ -534,6 +588,9 @@ def propose_schedule(
         zone = chat_schedule_zone(body.timezone, str(caller_user_id), session_id, principal[2])
         body = body if zone == body.timezone else body.model_copy(update={"timezone": zone})
     planned = _plan(body, agent_id, str(caller_user_id))
+    tool_grants = _schedule_tool_grants(body, agent, str(caller_user_id))
+    if tool_grants is not None:
+        planned["tool_grants"] = tool_grants
     if _applies_at_once(str(caller_user_id), agent_id):
         return _apply_in_turn(body.action, planned, agent, str(caller_user_id), session_id)
     try:
@@ -716,6 +773,19 @@ def undo_schedule_proposal(proposal_id: str, user: dict = Depends(require_human_
                 "undo_action": INVERSE_ACTION[row["action"]],
             },
         )
+        if row.get("withdrawn_keys"):
+            log_safe(
+                user_id=str(user["id"]),
+                action="agent.tool_approvals.update",
+                resource=f"agent:{row['agent_id']}",
+                params={
+                    "agent_id": row["agent_id"],
+                    "added": [],
+                    "removed": list(row["withdrawn_keys"]),
+                    "proposal_id": row["id"],
+                    "schedule_id": row["schedule_id"],
+                },
+            )
     schedule = None
     if row["action"] != "create" and row["schedule_id"]:
         schedule = agent_schedules_repo().get(row["schedule_id"])

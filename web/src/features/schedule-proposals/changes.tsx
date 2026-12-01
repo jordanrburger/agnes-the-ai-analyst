@@ -62,6 +62,30 @@ function FieldChange({ field, before, after }: { field: string; before: Terms; a
   )
 }
 
+type ScheduleTool = ScheduleProposal['tools'][number]
+
+function bySource(tools: ScheduleTool[]): string {
+  const groups = new Map<string, string[]>()
+  for (const tool of tools) groups.set(tool.source, [...(groups.get(tool.source) ?? []), tool.name])
+  return [...groups].map(([source, names]) => `${source}: ${names.join(', ')}`).join(' · ')
+}
+
+function ScheduleTools({ row }: { row: ScheduleProposal }) {
+  if (row.tools.length === 0) return null
+  const reads = row.tools.filter((tool) => !tool.mutating)
+  const writes = row.tools.filter((tool) => tool.mutating)
+  const settled = row.status === 'applied'
+  return (
+    <div className="tw:flex tw:flex-col tw:gap-1 tw:text-sm">
+      <span className="tw:font-semibold">
+        {settled ? 'Runs without asking you' : 'Will run without asking you'}
+      </span>
+      {reads.length > 0 && <p className="tw:m-0">Reads with {bySource(reads)}</p>}
+      {writes.length > 0 && <p className="tw:m-0">Can change data with {bySource(writes)}</p>}
+    </div>
+  )
+}
+
 function NextRuns({ row }: { row: ScheduleProposal }) {
   if (row.next_runs.length === 0) return null
   return (
@@ -90,6 +114,7 @@ export function ProposalChanges({
           </p>
         )}
         <PromptText prompt={row.prompt} />
+        <ScheduleTools row={row} />
         {!drawn && <NextRuns row={row} />}
       </div>
     )
@@ -98,12 +123,13 @@ export function ProposalChanges({
     const before = row.before
     const after = row.after
     const fields = row.changed_fields.filter((field) => !drawn || field !== 'schedule')
-    if (drawn && fields.length === 0) return null
+    if (drawn && fields.length === 0 && row.tools.length === 0) return null
     return (
       <div className="tw:flex tw:flex-col tw:gap-2">
         {fields.map((field) => (
           <FieldChange key={field} field={field} before={before} after={after} />
         ))}
+        <ScheduleTools row={row} />
         {!drawn && <NextRuns row={row} />}
       </div>
     )
