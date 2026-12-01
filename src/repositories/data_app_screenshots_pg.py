@@ -83,7 +83,9 @@ class DataAppScreenshotsPgRepository:
                 sa.text(
                     "UPDATE data_app_screenshots SET status = 'failed', outcome = 'deadline_passed', "
                     "lease_token = NULL, lease_until = NULL, finished_at = now(), updated_at = now() "
-                    "WHERE deadline_at <= now() AND (status = 'queued' OR (status = 'running' AND lease_until <= now()))"
+                    "WHERE (app_id, deployment_id) IN (SELECT app_id, deployment_id FROM data_app_screenshots "
+                    "WHERE deadline_at <= now() AND (status = 'queued' OR (status = 'running' AND lease_until <= now())) "
+                    "FOR UPDATE SKIP LOCKED)"
                 )
             )
             if conn.execute(sa.text(BROWSER_BUSY_SQL)).fetchone() is not None:
