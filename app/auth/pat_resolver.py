@@ -30,7 +30,7 @@ import duckdb
 from fastapi import Request
 
 from app.auth.admin_gate import ADMIN_CHANGE_CLAIM, verified_admin_change
-from app.auth.jwt import verify_token
+from app.auth.jwt import verify_token_with_expiry
 
 if TYPE_CHECKING:
     from app.auth.session_principal import Principal
@@ -40,6 +40,7 @@ logger = logging.getLogger(__name__)
 ResolutionReason = Literal[
     "no_token",
     "invalid_token",
+    "token_expired",
     "user_not_found",
     "deactivated",
     "pat_unknown",
@@ -50,6 +51,7 @@ ResolutionReason = Literal[
     "agent_pat_agent_deleted",
     "agent_owner_deactivated",
     "data_app_owner_deactivated",
+    "data_app_viewer_token_expired",
     "agent_paused",
     "task_yielded",
     "pat_scope_forbidden",
@@ -57,6 +59,11 @@ ResolutionReason = Literal[
     "pat_parent_expired",
     "session_revoked",
     "wrong_token_type",
+    "channel_session_token_required",
+    "channel_seat_unknown",
+    "channel_turn_unknown",
+    "context_epoch_changed",
+    "mcp_oauth_token_inactive",
     "channel_capability_not_allowed",
     "channel_turn_not_running",
     "channel_scope_not_shared",
@@ -296,17 +303,21 @@ def _session_anchor_refusal(
         expires_at = datetime.fromtimestamp(exp, tz=UTC)
     except (OverflowError, OSError, ValueError):
         return "invalid_token"
-    if check_expiry and expires_at <= datetime.now(UTC):
-        return "invalid_token"
     if sub == user.get("id"):
         session_user: Mapping[str, Any] | None = user
     else:
         from src.repositories import users_repo
 
         session_user = users_repo().get_by_id(sub)
-    if not session_user or not bool(session_user.get("active", True)):
+    if not session_user:
+        return "user_not_found"
+    if not bool(session_user.get("active", True)):
+        return "deactivated"
+    if session_revoked(dict(session_user), issued_at):
         return "session_revoked"
-    return "session_revoked" if session_revoked(dict(session_user), issued_at) else None
+    if check_expiry and expires_at <= datetime.now(UTC):
+        return "token_expired"
+    return None
 
 
 def credential_anchor_refusal(
@@ -323,7 +334,7 @@ def credential_anchor_refusal(
         if not isinstance(oauth_token_hash, str) or not _SHA256_HEX_RE.fullmatch(oauth_token_hash):
             return "invalid_token"
         if not access_token_hash_is_live(oauth_token_hash, check_expiry=check_expiry):
-            return "invalid_token"
+            return "mcp_oauth_token_inactive"
     return None
 
 
@@ -568,6 +579,54 @@ def _carry_reader_session(user: dict[str, Any], payload: dict[str, Any]) -> None
         user["reader_session_id"] = str(claim)
 
 
+def _pat_record_refusal(record: Mapping[str, Any], token: str) -> ResolutionReason | None:
+    stored_hash = record.get("token_hash")
+    if stored_hash and hashlib.sha256(token.encode()).hexdigest() != stored_hash:
+        return "pat_mismatch"
+    if record.get("revoked_at") is not None:
+        return "pat_revoked"
+    return None
+
+
+def _expired_token_refusal(payload: dict, token: str) -> ResolutionReason:
+    from src.repositories import access_token_repo, users_repo
+
+    typ = payload.get("typ")
+    if typ == DATA_APP_VIEWER_TYP:
+        return "data_app_viewer_token_expired"
+    if typ not in _PAT_LIKE_TYPES and typ != "session":
+        return "token_expired"
+
+    tokens_repo = access_token_repo() if typ in _PAT_LIKE_TYPES else None
+    if tokens_repo is not None:
+        record = tokens_repo.get_by_id(payload.get("jti", ""))
+        if not record:
+            return "pat_unknown"
+        record_refusal = _pat_record_refusal(record, token)
+        if record_refusal:
+            return record_refusal
+
+    user = users_repo().get_by_id(payload.get("sub", ""))
+    if not user:
+        return "user_not_found"
+    if not bool(user.get("active", True)):
+        return "deactivated"
+
+    if tokens_repo is None:
+        if payload.get("scope") == "mcp-oauth":
+            return "mcp_oauth_token_inactive"
+        return "session_revoked" if session_revoked(user, payload.get("iat")) else "token_expired"
+
+    ancestry = token_ancestry(payload)
+    if ancestry is None:
+        return "invalid_token"
+    return (
+        lineage_refusal(tokens_repo, ancestry, check_expiry=False)
+        or credential_anchor_refusal(user, payload, check_expiry=False)
+        or "pat_expired"
+    )
+
+
 def resolve_token_to_user(
     conn: duckdb.DuckDBPyConnection | None,
     token: str,
@@ -612,11 +671,16 @@ def resolve_token_to_user(
     if not token:
         return None, "no_token"
 
-    payload = verify_token(token)
+    payload, expired = verify_token_with_expiry(token)
     if not payload:
         return None, "invalid_token"
-    if payload.get("typ") not in GENERAL_AUTH_TOKEN_TYPES:
+    typ = payload.get("typ")
+    if typ is not None and not isinstance(typ, str):
+        return None, "invalid_token"
+    if typ not in GENERAL_AUTH_TOKEN_TYPES:
         return None, "wrong_token_type"
+    if expired:
+        return None, _expired_token_refusal(payload, token)
 
     if ADMIN_CHANGE_CLAIM in payload:
         mark = verified_admin_change(request, payload, bound=True)
@@ -695,7 +759,6 @@ def resolve_token_to_user(
         _stash_payload(request, payload)
         return viewer_principal, None
 
-    typ = payload.get("typ")
     chat_session_id = payload.get("chat_session_id")
     channel_session = None
 
@@ -809,7 +872,7 @@ def resolve_token_to_user(
             return None, "invalid_token"
         channel_session = session if is_channel_session(session) else None
         if session is not None and getattr(session, "channel_thread_id", None):
-            return None, "invalid_token"
+            return None, "channel_session_token_required"
         if session is not None and getattr(session, "agent_id", None):
             from app.auth.run_identity import agent_is_paused
 
@@ -866,7 +929,7 @@ def resolve_token_to_user(
             from app.auth.mcp_oauth import issued_access_token
 
             if issued_access_token(token) is None:
-                return None, "invalid_token"
+                return None, "mcp_oauth_token_inactive"
             # F0 audit-context (Task 1): stamp so
             # src.audit_helpers.client_kind_from_user classifies every
             # request authenticated by an MCP-OAuth connector token (Claude
@@ -908,8 +971,9 @@ def resolve_token_to_user(
     record = tokens_repo.get_by_id(payload.get("jti", ""))
     if not record:
         return None, "pat_unknown"
-    if record.get("revoked_at") is not None:
-        return None, "pat_revoked"
+    record_refusal = _pat_record_refusal(record, token)
+    if record_refusal:
+        return None, record_refusal
 
     # Minted-successor binding. A token carrying `parent_token_id` is only as
     # alive as the credential that minted it — so revoking that credential
@@ -930,14 +994,6 @@ def resolve_token_to_user(
         return None, "pat_expired"
     if _stored_scope_refused(record, user, payload) or _job_run_refused(payload):
         return None, "pat_scope_forbidden"
-
-    # Defense-in-depth: stored token_hash must match sha256(bearer JWT).
-    # Protects against a forged-but-unrevoked JWT using a stolen signing key.
-    stored_hash = record.get("token_hash")
-    if stored_hash:
-        actual = hashlib.sha256(token.encode()).hexdigest()
-        if actual != stored_hash:
-            return None, "pat_mismatch"
 
     # Defense-in-depth (agent delete): `DELETE /api/v1/agents/{id}` soft-
     # deletes the agent row and then revokes its PATs as two separate,

@@ -61,6 +61,7 @@ import { topicItemKey } from '../../features/knowledge/TopicItemPanel'
 import { useReportOrAsk } from '../../features/knowledge/ReportOrAsk'
 import { knowledgeHeader } from '../../features/knowledge/tabs'
 import { useFolded } from '../../features/knowledge/useFolded'
+import { useValidatedSearch } from '../../useValidatedSearch'
 
 interface KnowledgeDecisionsSearch {
   q?: string
@@ -131,7 +132,7 @@ function KnowledgeDecisionsRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => decisionsApi(api), [api])
   const requestsClient = useMemo(() => decisionRequestsApi(api), [api])
-  const search = Route.useSearch()
+  const search = useValidatedSearch(Route)
   const navigate = Route.useNavigate()
   const [term, setTerm] = useState(search.q ?? '')
   const [selection, setSelection] = useState<FacetSelection>({})

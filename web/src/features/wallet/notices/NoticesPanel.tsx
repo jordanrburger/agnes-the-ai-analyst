@@ -71,7 +71,7 @@ export function NoticesPanel({
   const kind = search.kind ?? ''
   const status = search.status
   const filtered = Boolean(kind || status || search.q)
-  const { term, setTerm } = useUrlSearchTerm()
+  const { term, setTerm } = useUrlSearchTerm('q', { search })
   const columns = useMemo(
     () => noticeColumns(network, canChat, canManage),
     [network, canChat, canManage],

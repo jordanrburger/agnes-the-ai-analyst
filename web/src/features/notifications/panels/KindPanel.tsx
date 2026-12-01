@@ -24,6 +24,7 @@ export interface KindPanelProps {
   panel: PanelSpec
   agentProfiles: boolean
   now: Date
+  find?: string
   onMarkRead: (item: NotificationItem) => void
   onRemove: (item: NotificationItem) => void
   onViewDetails: (artifactId: string) => void
@@ -37,6 +38,7 @@ export function KindPanel({
   panel,
   agentProfiles,
   now,
+  find,
   onMarkRead,
   onRemove,
   onViewDetails,
@@ -122,7 +124,14 @@ export function KindPanel({
   }
   if (panel.name === 'owner_digest') {
     return (
-      <OwnerDigestPanel key={item.id} api={api} item={item} now={now} onOpenPage={onOpenPage} />
+      <OwnerDigestPanel
+        key={item.id}
+        api={api}
+        item={item}
+        now={now}
+        query={find}
+        onOpenPage={onOpenPage}
+      />
     )
   }
   if (panel.name === 'agent_shared') {

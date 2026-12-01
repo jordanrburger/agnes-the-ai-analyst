@@ -3,8 +3,8 @@ from __future__ import annotations
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0706_drop_data_app_signals"
-down_revision = "0705_agent_app_append"
+revision = "0707_drop_data_app_signals"
+down_revision = "0706_data_app_screenshots"
 branch_labels = None
 depends_on = None
 

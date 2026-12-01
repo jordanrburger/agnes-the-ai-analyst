@@ -4,6 +4,7 @@ import { resultsFromSearch } from '../../../../features/report-action/api'
 import { useReportActionPage } from '../../../../features/report-action/ReportActionPage'
 import { DetailPage } from '../../../../patterns'
 import type { ActionEntity } from '../../../../features/report-action/api'
+import { useValidatedSearch } from '../../../../useValidatedSearch'
 
 type ActionSearch = { preview?: string; run?: string; v?: number }
 
@@ -19,7 +20,7 @@ export const Route = createFileRoute('/artifacts/$artifact_id/actions/$action_id
 
 function ReportActionRoute() {
   const { artifact_id, action_id } = Route.useParams()
-  const { preview, run, v } = Route.useSearch()
+  const { preview, run, v } = useValidatedSearch(Route)
   const { api, bootstrap } = Route.useRouteContext()
   const searchStr = useLocation().searchStr
   useEffect(() => {

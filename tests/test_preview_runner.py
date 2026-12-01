@@ -195,3 +195,193 @@ def test_a_sidecar_that_never_took_a_screenshot_never_reconciles_and_the_first_s
     preview_api.preview_shot(_payload(), x_runner_token="t")
 
     assert client.removed == ["agnes-preview-old"] and preview_api._used.is_set()
+
+
+APP_HOST = "s.apps.example.com"
+TOKEN = "as.secret-grant-value-0123456789"
+
+
+def _app_payload(**extra) -> dict:
+    from services.apps_runner.preview_cookies import cookie_spec
+
+    base = {
+        "url": f"https://{APP_HOST}/",
+        "allow_hosts": [APP_HOST],
+        "cookies": [cookie_spec(TOKEN, APP_HOST)],
+        "ready_marker": True,
+    }
+    return _payload(**{**base, **extra})
+
+
+def test_the_runner_takes_only_the_reserved_host_only_grant_cookie_for_the_target_host(runner):
+    from fastapi import HTTPException
+
+    from services.apps_runner.preview_cookies import cookie_spec
+
+    good = cookie_spec(TOKEN, APP_HOST)
+    refused = [
+        "not-a-list",
+        [good, good],
+        [{**good, "name": "session"}],
+        [{**good, "extra": "x"}],
+        [{k: v for k, v in good.items() if k != "same_site"}],
+        [{**good, "domain": "other.apps.example.com"}],
+        [{**good, "domain": ".apps.example.com"}],
+        [{**good, "path": "/admin"}],
+        [{**good, "secure": False}],
+        [{**good, "http_only": "yes"}],
+        [{**good, "same_site": "Lax"}],
+        [{**good, "value": "short"}],
+        [{**good, "value": TOKEN + ";Domain=example.com"}],
+        [{**good, "value": "a" * 300}],
+    ]
+    client = runner([_ok()])
+    for cookies in refused:
+        with pytest.raises(HTTPException) as caught:
+            preview_api.preview_shot(_app_payload(cookies=cookies), x_runner_token="t")
+        assert caught.value.detail == "bad_preview_cookies", cookies
+    with pytest.raises(HTTPException) as caught:
+        preview_api.preview_shot(_app_payload(url=f"http://{APP_HOST}/"), x_runner_token="t")
+    assert caught.value.detail == "bad_preview_cookies"
+    with pytest.raises(HTTPException) as caught:
+        preview_api.preview_shot(_app_payload(ready_marker="yes"), x_runner_token="t")
+    assert caught.value.detail == "bad_preview_marker"
+    assert client.execs == []
+
+    result = preview_api.preview_shot(_app_payload(), x_runner_token="t")
+
+    assert result["accepted"] == {"cookies": 1, "ready_marker": True}
+    spec = json.loads(base64.urlsafe_b64decode(client.execs[0][-1]))
+    assert spec["cookies"] == [good] and spec["ready_marker"] is True
+    assert TOKEN not in json.dumps(result)
+
+
+class _Ctx:
+    def __init__(self, page) -> None:
+        self.page = page
+        self.cookies: list[dict] = []
+
+    def add_init_script(self, script) -> None:
+        pass
+
+    def add_cookies(self, cookies) -> None:
+        self.cookies.extend(cookies)
+
+    def new_page(self):
+        return self.page
+
+    def close(self) -> None:
+        pass
+
+
+class _Browser:
+    def __init__(self, page) -> None:
+        self.context = _Ctx(page)
+
+    def new_context(self, **kwargs):
+        return self.context
+
+
+class _Page:
+    def __init__(self, marker: list, responses: list | None = None) -> None:
+        self.marker = list(marker)
+        self.responses = list(responses or [])
+        self.handlers: dict = {}
+        self.steps: list[str] = []
+        self.marker_timeouts: list[int] = []
+        self.url = f"https://{APP_HOST}/?t={TOKEN}"
+
+    def on(self, name, handler) -> None:
+        self.handlers[name] = handler
+
+    def goto(self, url, wait_until, timeout):
+        from types import SimpleNamespace
+
+        self.handlers["console"](SimpleNamespace(type="error", text=f"saw {TOKEN}"))
+        self.handlers["pageerror"](f"failed with {TOKEN}")
+        self.handlers["response"](SimpleNamespace(status=404, url=f"https://{APP_HOST}/x?{TOKEN}"))
+        for status, url in self.responses:
+            self.handlers["response"](SimpleNamespace(status=status, url=url))
+        return SimpleNamespace(status=200)
+
+    def wait_for_function(self, script, timeout, polling) -> None:
+        self.steps.append("marker")
+        self.marker_timeouts.append(timeout)
+        outcome = self.marker.pop(0)
+        if outcome == "navigated":
+            raise RuntimeError("Execution context was destroyed")
+        if outcome == "absent":
+            raise TimeoutError("waiting for function")
+
+    def wait_for_load_state(self, state, timeout) -> None:
+        self.steps.append(state)
+
+    def wait_for_timeout(self, ms) -> None:
+        pass
+
+    def evaluate(self, script) -> dict:
+        return {"horizontal_overflow": False, "text_chars": 10, "document_height": 768}
+
+    def screenshot(self, **kwargs) -> bytes:
+        return b"png"
+
+
+def _shoot(page, deadline_s: float = 60, **spec_extra) -> tuple[dict, _Browser]:
+    import time
+
+    from services.apps_runner.preview_cookies import cookie_spec
+    from services.render import render_driver
+
+    browser = _Browser(page)
+    target = {"label": "desktop", "width": 1024, "height": 768, "url": f"https://{APP_HOST}/"}
+    spec = {"cookies": [cookie_spec(TOKEN, APP_HOST)], "wait_ms": 15000, **spec_extra}
+    return render_driver.render_one(browser, target, spec, time.monotonic() + deadline_s), browser
+
+
+def test_the_grant_cookie_reaches_the_browser_context_and_never_the_diagnostics():
+    result, browser = _shoot(_Page([]))
+
+    assert browser.context.cookies == [
+        {
+            "name": "__Host-agnes_app_shot",
+            "value": TOKEN,
+            "url": f"https://{APP_HOST}/",
+            "httpOnly": True,
+            "secure": True,
+            "sameSite": "Strict",
+        }
+    ]
+    assert result["console_errors"] and result["page_errors"] and result["failed_requests"]
+    assert TOKEN not in json.dumps(result)
+
+
+def test_the_ready_marker_replaces_the_network_wait_and_its_absence_falls_back_to_it():
+    seen_after_navigation, _ = _shoot(_Page(["navigated", "seen"]), ready_marker=True)
+    page = _Page(["absent"])
+    absent, _ = _shoot(page, ready_marker=True)
+
+    assert seen_after_navigation["ready_marker"] == "seen"
+    assert absent["ready_marker"] == "absent" and page.steps == ["marker", "networkidle"]
+    assert absent["png_b64"]
+
+
+def test_at_the_shortest_preview_timeout_the_ready_marker_is_still_polled():
+    page = _Page(["seen"])
+
+    result, _ = _shoot(page, deadline_s=5, ready_marker=True)
+
+    assert result["ready_marker"] == "seen"
+    assert page.steps == ["marker"] and 2000 < page.marker_timeouts[0] <= 3500
+
+
+def test_a_server_error_from_the_app_is_reported_even_after_the_kept_diagnostics_are_full():
+    noise = [(404, f"https://{APP_HOST}/asset{n}.png") for n in range(60)]
+    late = _Page([], responses=[*noise, (502, f"https://{APP_HOST}/api/data")])
+    elsewhere = _Page([], responses=[(503, "https://cdn.example.net/lib.js")])
+
+    result, _ = _shoot(late)
+    other, _ = _shoot(elsewhere)
+
+    assert len(result["failed_requests"]) == 50
+    assert result["own_host_server_error"] is True
+    assert other["own_host_server_error"] is False

@@ -575,9 +575,23 @@ def _run_as_owner(owner: dict[str, Any], sql: str, inputs: dict[str, InputRelati
     except Exception as exc:  # noqa: BLE001
         raise _execution_failed(_detail_text(str(exc)), execution_failure_category(exc)) from None
     if outcome.truncated:
-        raise _coded(
-            422, "result_too_large", f"the query returned more than {results.MAX_ROWS} rows; narrow the reference run"
-        )
+        reason = getattr(outcome, "truncated_reason", None)
+        limit = getattr(outcome, "truncated_limit", None)
+        if reason == "row_ceiling" and limit is not None:
+            guidance = (
+                "Narrow the reference run or ask an admin to raise the ceiling."
+                if limit < results.MAX_ROWS
+                else f"Narrow the reference run to its fixed limit of {results.MAX_ROWS:,} rows."
+            )
+            message = f"the reference run reached the server row ceiling query.max_rows of {limit:,}. {guidance}"
+        elif reason == "size_cap" and limit is not None:
+            message = (
+                f"the reference run reached the answer size cap query.max_result_bytes ({limit:,} bytes). "
+                "Select fewer columns or narrow the reference run."
+            )
+        else:
+            message = f"the query returned more than {results.MAX_ROWS} rows. Narrow the reference run."
+        raise _coded(422, "result_too_large", message)
     try:
         return results.normalize_actual([str(c) for c in outcome.columns], outcome.rows)
     except CertifiedQueryError as exc:

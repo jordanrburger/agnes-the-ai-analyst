@@ -13,6 +13,7 @@ import {
 import { DetailPage, LoadFailed, StateView, useLookNext } from '../../patterns'
 import { termParams } from '../../patterns/listState'
 import { brandNames } from '../../brand'
+import { useValidatedSearch } from '../../useValidatedSearch'
 
 const VIEW_ALIASES: Record<string, RecordView> = { token: 'tokens', data: 'queries', syncs: 'sync' }
 
@@ -44,7 +45,7 @@ export const Route = createFileRoute('/me/activity')({
 
 function MeActivityRoute() {
   const lookNext = useLookNext()
-  const { days = 30, view = 'sessions', rhythm = 'tokens' } = Route.useSearch()
+  const { days = 30, view = 'sessions', rhythm = 'tokens' } = useValidatedSearch(Route)
   const navigate = Route.useNavigate()
   const { api, bootstrap } = Route.useRouteContext()
   const adminChanges = bootstrap.flags?.guards.chat_admin_writes === true

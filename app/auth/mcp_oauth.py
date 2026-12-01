@@ -833,7 +833,7 @@ async def _consent_page(request: Request) -> Response:
         return _finished_or_expired_response(pending)
 
     # Check if the user is logged in (Agnes session cookie / header).
-    user = _get_session_user(request)
+    user = await run_in_threadpool(_get_session_user, request)
     if user is None:
         # Not logged in — redirect to Google/email login then come back.
         login_url = _login_url(request, pending)
@@ -881,7 +881,7 @@ async def _consent_submit(request: Request) -> Response:
     # Both outcomes are the user's decision about their own pending
     # authorization, and deny is now destructive (it burns the link), so the
     # session check covers the whole branch — not just allow.
-    user = _get_session_user(request)
+    user = await run_in_threadpool(_get_session_user, request)
     if user is None:
         return HTMLResponse("<h2>Not authenticated.</h2>", status_code=401)
 
