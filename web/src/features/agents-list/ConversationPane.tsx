@@ -80,7 +80,6 @@ export interface ConversationPaneProps {
   onShare?: () => void
   onDuplicate?: () => void
   onDelete?: () => void
-  onListing?: () => void
   onSchedulesChanged?: () => void
   onMarkHandled?: (schedule: ScheduleRow) => void
   onAgentCreated?: () => void
@@ -436,7 +435,6 @@ export function ConversationPane(props: ConversationPaneProps) {
     }
   }, [])
 
-  const listable = Boolean(props.onListing)
   const actions = useMemo<AgentMenuActions>(
     () => ({
       share: () => latest.current.onShare?.(),
@@ -444,9 +442,8 @@ export function ConversationPane(props: ConversationPaneProps) {
       saveTemplate: () => latest.current.onSaveTemplate?.(),
       duplicate: () => latest.current.onDuplicate?.(),
       remove: () => latest.current.onDelete?.(),
-      ...(listable ? { listing: () => latest.current.onListing?.() } : {}),
     }),
-    [listable],
+    [],
   )
 
   useLayoutEffect(() => {

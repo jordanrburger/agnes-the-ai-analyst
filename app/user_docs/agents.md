@@ -682,19 +682,6 @@ and opens its chat; with no name it gets one. The magnifier next to **+**
 opens a search box. The list shows no hint about **Admin → Agents** to
 admins.
 
-In this list, agents other people shared with you show only once you add
-them or write to them directly (in chat or a Slack or Teams DM), so it holds your own agents and the shared ones you
-use. **Shared
-with you** at the bottom of the list says how many agents are shared with you
-and how many of them are in your list; it opens all of them, each with
-**Add** or **Remove**. Click an agent's name there to open it without adding
-it. A shared agent in your list has **Remove from your list** in its **⋯**
-menu, and a shared agent you opened from a link has **Add to your list** in
-the menu at the top of its page. Removing an agent from your list changes
-only your list: the agent stays shared with you, its link still works and you
-can still reach it in chat, Slack or the CLI; writing to it again does not
-bring it back, only **Add** does.
-
 ## The agent panel
 
 The panel beside an agent's chat on [Agents](/agents) is a narrow column of
