@@ -44778,6 +44778,7 @@ export interface components {
         };
         NoteWritten: {
             agent_id: string;
+            checked_by?: ("agnes" | "reviewer") | null;
             client?: string | null;
             client_session_id?: string | null;
             flags: {

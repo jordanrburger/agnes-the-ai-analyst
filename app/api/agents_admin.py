@@ -3870,10 +3870,13 @@ async def update_agent_memory(
     elif payload.action == "suggest":
         from app.api.agent_memory import current_memory_config
 
-        try:
-            signal = suggest_memory_note(
+        def suggest() -> dict:
+            return suggest_memory_note(
                 note=target, user_id=user["id"], content=payload.content, cfg=current_memory_config()
             )
+
+        try:
+            signal = await run_in_threadpool(suggest)
         except SuggestRefused as exc:
             if exc.code in _SCOPE_MOVE_REFUSALS:
                 raise _scope_move_refused(
