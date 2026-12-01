@@ -3098,13 +3098,6 @@ def test_idle_ttl_pauses_instead_of_kills(tmp_path):
 
 
 def test_idle_ttl_reaper_does_not_pause_a_session_mid_resume(tmp_path):
-    """Regression: `_resume_live` sets the session ACTIVE and then writes the
-    fresh ticket to the sandbox's stdin. A reaper tick in that window used to
-    see an ACTIVE session with the pre-pause `last_activity` and pause the
-    container again, so the stdin write failed with docker 409 and the chat
-    failed to open. The reaper must leave a session alone while its
-    `_resume_lock` is held, and a resume must count as activity."""
-
     async def _run():
         from datetime import datetime as _dt
         from datetime import timedelta
@@ -3118,8 +3111,22 @@ def test_idle_ttl_reaper_does_not_pause_a_session_mid_resume(tmp_path):
         await _wait_until(lambda: s.id in mgr._live)
         live = mgr._live[s.id]
         live.sinks = []
-        live.last_activity = _dt.now(UTC) - timedelta(hours=2)
+        await mgr._pause_live(live)
+        assert live.state == SessionState.PAUSED
+        provider.paused.clear()
+        stale = _dt.now(UTC) - timedelta(hours=2)
+        live.last_activity = stale
 
+        ticket_reached = asyncio.Event()
+        release_ticket = asyncio.Event()
+        original_push = mgr._push_ticket_frame
+
+        async def _blocked_push(target):
+            ticket_reached.set()
+            await release_ticket.wait()
+            await original_push(target)
+
+        mgr._push_ticket_frame = _blocked_push
         original_config = mgr._config
 
         class _PatchedConfig:
@@ -3129,18 +3136,19 @@ def test_idle_ttl_reaper_does_not_pause_a_session_mid_resume(tmp_path):
                 return getattr(original_config, name)
 
         mgr._config = _PatchedConfig()
-        async with live._resume_lock:
-            await mgr._reap_once()
+        resume_task = asyncio.create_task(mgr._resume_live(live))
+        await asyncio.wait_for(ticket_reached.wait(), timeout=10)
+        assert live.last_activity > stale
+        live.last_activity = stale
+        await asyncio.wait_for(mgr._reap_once(), timeout=10)
+        assert not provider.paused
+        release_ticket.set()
+        await asyncio.wait_for(resume_task, timeout=10)
         mgr._config = original_config
-        assert live.state == SessionState.ACTIVE
-        assert not provider.paused, "a session mid-resume must not be paused by the idle reaper"
+        mgr._push_ticket_frame = original_push
 
-        await mgr._pause_live(live)
-        assert live.state == SessionState.PAUSED
-        live.last_activity = _dt.now(UTC) - timedelta(hours=2)
-        await mgr._resume_live(live)
         assert live.state == SessionState.ACTIVE
-        assert (_dt.now(UTC) - live.last_activity).total_seconds() < 60, "a resume must refresh last_activity"
+        assert not provider.paused
 
         await mgr.kill(s.id, reason="test_done")
         attach_task.cancel()

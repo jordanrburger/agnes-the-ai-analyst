@@ -6327,7 +6327,12 @@ class ChatManager:
         await self._pause_live(live)
 
     async def _pause_live(
-        self, live: LiveSession, *, kill_on_failure: bool = True, interrupt_reason: str = "session_paused"
+        self,
+        live: LiveSession,
+        *,
+        kill_on_failure: bool = True,
+        interrupt_reason: str = "session_paused",
+        still_wanted: Callable[[], bool] | None = None,
     ) -> None:
         """Snapshot the sandbox and mark the session PAUSED.
 
@@ -6348,6 +6353,18 @@ class ChatManager:
         partial-save.
         """
         # Fold active-time segment before changing state.
+        async with live._resume_lock:
+            if live.state not in (SessionState.ACTIVE, SessionState.IDLE):
+                return
+            if still_wanted is not None and not still_wanted():
+                return
+            needs_kill = await self._pause_live_locked(
+                live, kill_on_failure=kill_on_failure, interrupt_reason=interrupt_reason
+            )
+        if needs_kill:
+            await self.kill(live.chat_id, reason="pause_failed")
+
+    async def _pause_live_locked(self, live: LiveSession, *, kill_on_failure: bool, interrupt_reason: str) -> bool:
         if live.state == SessionState.ACTIVE:
             live.active_seconds_accum += time.monotonic() - live.active_since
         live.state = SessionState.PAUSED
@@ -6377,8 +6394,7 @@ class ChatManager:
             if not kill_on_failure:
                 raise
             logger.exception("pause failed for %s — falling back to kill", live.chat_id)
-            await self.kill(live.chat_id, reason="pause_failed")
-            return
+            return True
         self._interrupt_bound_turns(live, interrupt_reason)
         await self._install_runner(live, None)
         # A turn still in flight when the session parks has no future writer
@@ -6400,6 +6416,7 @@ class ChatManager:
         if live.turn_in_flight:
             self._close_turn(live, {"type": "done"}, reason="session_paused")
         self._repo.set_sandbox_paused_at(live.chat_id, datetime.now(UTC))
+        return False
 
     def _delegation_depth_of(self, session: ChatSession) -> int:
         """The depth-1 delegation guard's input for ``session``, derived from
@@ -7000,22 +7017,24 @@ class ChatManager:
         live.turn_id = self._last_turn_marker(session.id)
         await turn_record.on_spawn(live, session, materialized=False)
         await self._durable.adopt(live)
-        self._live[session.id] = live
-        await self._claim_routing_lease(session.id)
-        self._repo.set_sandbox_paused_at(session.id, None)
-        if is_action_mode_session(session):
-            await asyncio.to_thread(action_dispatch.retire_session, session.id, "session_resumed")
-        # This branch only runs when session.id IS a known-current-protocol
-        # session (the legacy branch above returns early), but the runner's
-        # relay memory does not survive the pause/resume round trip, so it
-        # still needs a fresh ticket before serving messages.
-        self._revoke_native_tickets(session.id)
-        await self._push_ticket_frame(live)
-        pump_task = asyncio.create_task(self._pump_subprocess_to_ws(live))
-        wait_task = asyncio.create_task(self._wait_for_exit_and_respawn(live, session_dir))
-        live.tasks = [pump_task, wait_task]
-        live.current_pump = pump_task
-        live.current_wait = wait_task
+        async with live._resume_lock:
+            self._live[session.id] = live
+            await self._claim_routing_lease(session.id)
+            self._repo.set_sandbox_paused_at(session.id, None)
+            if is_action_mode_session(session):
+                await asyncio.to_thread(action_dispatch.retire_session, session.id, "session_resumed")
+            # This branch only runs when session.id IS a known-current-protocol
+            # session (the legacy branch above returns early), but the runner's
+            # relay memory does not survive the pause/resume round trip, so it
+            # still needs a fresh ticket before serving messages.
+            self._revoke_native_tickets(session.id)
+            await self._push_ticket_frame(live)
+            pump_task = asyncio.create_task(self._pump_subprocess_to_ws(live))
+            wait_task = asyncio.create_task(self._wait_for_exit_and_respawn(live, session_dir))
+            live.tasks = [pump_task, wait_task]
+            live.current_pump = pump_task
+            live.current_wait = wait_task
+            live.last_activity = datetime.now(UTC)
         # wave-2F task 4: see _spawn_live's identical line — this is the
         # other site that creates a brand-new LiveSession object (the
         # post-restart resume path), so it needs its own consumer start too.
@@ -15294,6 +15313,17 @@ class ChatManager:
         await self._keep_repository_leases()
 
         to_pause: list[str] = []
+        idle_candidates: dict[str, LiveSession] = {}
+
+        def still_idle(chat_id: str) -> bool:
+            live = idle_candidates[chat_id]
+            return (
+                self._live.get(chat_id) is live
+                and live.state in (SessionState.ACTIVE, SessionState.IDLE)
+                and not live.turn_in_flight
+                and (datetime.now(UTC) - live.last_activity).total_seconds() > idle_cutoff
+            )
+
         to_kill: list[tuple[str, str]] = []
 
         for chat_id, live in list(self._live.items()):
@@ -15333,10 +15363,8 @@ class ChatManager:
                 # leaves the session permanently unusable but never freed.
                 to_kill.append((chat_id, "max_session_seconds"))
                 continue
-            if live._resume_lock.locked():
-                continue
             # Idle TTL: last_activity recency check.
-            if (now - live.last_activity).total_seconds() > idle_cutoff:
+            if not live._resume_lock.locked() and (now - live.last_activity).total_seconds() > idle_cutoff:
                 if self._config.on_detach != "pause":
                     # Same exemption as the pause branch below, extended to
                     # kill mode (#2834 / TEAG-215): idle_ttl_seconds and
@@ -15353,6 +15381,7 @@ class ChatManager:
                     # the keepalive sweep, same as the pause branch does.
                     if not live.turn_in_flight:
                         to_kill.append((chat_id, "idle_ttl"))
+                        idle_candidates[chat_id] = live
                         continue
                 else:
                     # #1973: pausing mid-turn discards the in-flight answer —
@@ -15368,6 +15397,7 @@ class ChatManager:
                     # is the case that most needs the sandbox kept alive.
                     if not live.turn_in_flight:
                         to_pause.append(chat_id)
+                        idle_candidates[chat_id] = live
                         continue
             # Keepalive heartbeat for ACTIVE sessions with at least one sink —
             # or with a turn still running, which is the case a mid-answer
@@ -15383,10 +15413,10 @@ class ChatManager:
                     logger.debug("keepalive failed for %s", chat_id)
 
         for chat_id in to_pause:
-            live = self._live.get(chat_id)
-            if live is not None and not live._resume_lock.locked():
+            live = idle_candidates[chat_id]
+            if still_idle(chat_id):
                 try:
-                    await self._pause_live(live)
+                    await self._pause_live(live, still_wanted=functools.partial(still_idle, chat_id))
                 except Exception:
                     logger.exception("reaper pause failed for %s — killing", chat_id)
                     await self.kill(chat_id, reason="reaper_pause_failed")
@@ -15395,6 +15425,8 @@ class ChatManager:
             # #867: per-item guard so one session that fails to kill doesn't
             # abort the rest of the sweep (and, with the loop guard above, can't
             # kill the reaper). Each sweep makes as much progress as it can.
+            if reason == "idle_ttl" and (idle_candidates[chat_id]._resume_lock.locked() or not still_idle(chat_id)):
+                continue
             try:
                 await self.kill(chat_id, reason=reason)
             except Exception:
