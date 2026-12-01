@@ -3992,7 +3992,9 @@ CATALOG: dict[str, AuditEvent] = {
     "data_app.table_rows_append": AuditEvent(
         "data_app.table_rows_append",
         "mutation",
-        "Rows were appended to a hosted data app's own table. Params carry row/byte counts only, never row content.",
+        "Rows were appended to a hosted data app's own table. Params carry the table, row/byte counts, how the "
+        "caller wrote (`via`), where the submitter came from, whether a keyed retry replayed, and the agent id when "
+        "an agent appended; never row content.",
     ),
     "data_app.agent_view_read": AuditEvent(
         "data_app.agent_view_read",
@@ -4032,8 +4034,10 @@ CATALOG: dict[str, AuditEvent] = {
     "data_app.agent_access_set": AuditEvent(
         "data_app.agent_access_set",
         "mutation",
-        "The owner or an admin turned agent access on or off for a hosted data app. Params carry the new value "
-        "and the resulting status.",
+        "The owner or an admin changed agent access for a hosted data app: turned it on or off, or set which "
+        "agents may read it or write to its tables. Also written when an agent's schedule is saved with "
+        "`via: schedule_proposal` and the proposal id, after it added the agent to the app's writers. Params carry "
+        "the new value, the resulting status and the number of agents that may write.",
     ),
     "data_app.agent_access_synced": AuditEvent(
         "data_app.agent_access_synced",
