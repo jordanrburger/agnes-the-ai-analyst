@@ -24,7 +24,7 @@ SUFFIXES = {".py", ".ts", ".tsx", ".js", ".html", ".jinja", ".md", ".txt"}
 SKIP_DIRS = {"tests", "__tests__", "testing", "node_modules", "vendor", "spa", "__pycache__", "fonts"}
 GENERATED = {"routeTree.gen.ts", "schema.d.ts"}
 
-PRODUCT_NAME = re.compile(r"(?<!X-)\bAgnes\b(?!\.app\b|-macOS\b| CLI\b| Cowork\b| Desktop\b)")
+PRODUCT_NAME = re.compile(r"(?<!X-)(?<!\.)\bAgnes\b(?!\.app\b|\.\w|-macOS\b| CLI\b| Cowork\b| Desktop\b)")
 MARKUP_COMMENTS = re.compile(r"\{#.*?#\}|<!--.*?-->", re.DOTALL)
 BLOCK_COMMENTS = re.compile(r"/\*.*?\*/", re.DOTALL)
 PY_STRING_TOKENS = {token.STRING, getattr(token, "FSTRING_MIDDLE", token.STRING)}
