@@ -49,7 +49,7 @@ A run leaves a person out, and says why, when:
 - you may not view as them;
 - their default agent is limited to some tables, tools or memory, so a run cannot answer as them yet.
 
-A run never goes past its budget. When the budget would be crossed, the remaining questions are marked **Skipped** and the run has no score. {{ brand }} asks one question at a time per person, and a few people at once.
+A run stops at its budget. Its cost counts every answer together with the grading and diagnosis of that answer, and an answer still running when the budget is reached can take the run slightly over it. When the budget would be crossed, the remaining questions are marked **Skipped** and the run has no score. {{ brand }} asks one question at a time per person, and a few people at once.
 
 Choose **Stop run** to cancel. Answers already graded stay, and the run is marked incomplete with no score.
 

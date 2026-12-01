@@ -34,6 +34,7 @@ logger = logging.getLogger(__name__)
 
 ACTIVE = ("queued", "running")
 SWITCH = "brain_score"
+WORKLOAD = "brain_score"
 CANCELLED_ERROR = "cancelled"
 ATTEMPT_FAILED = "attempt_failed"
 RUN_ENDED = "run_ended"
@@ -41,6 +42,7 @@ _MICRO = Decimal("0.000001")
 _DIAGNOSED = frozenset({"wrong", "leak", "asked_back"})
 _UNSUPPORTED_RIGHT = frozenset({"improvised", "none"})
 _UNGRADED = frozenset({"error", "skipped_budget"})
+_GRADING_PURPOSES = ("answer_judge", "diagnosis")
 _STOP_STATUS = {
     "budget": "stopped_budget",
     "switched_off": "incomplete",
@@ -85,6 +87,24 @@ def session_cost_usd(chat_id: str | None) -> Decimal:
     except Exception:
         logger.exception("brain score: reading the cost of session %s failed", chat_id)
         return Decimal(0)
+
+
+def grading_cost_usd(attempt_id: str, since: datetime) -> Decimal:
+    from src.repositories import llm_calls_repo
+
+    try:
+        spent = llm_calls_repo().cost_usd_since(
+            workload=WORKLOAD, purposes=_GRADING_PURPOSES, since=since, subject_id=attempt_id
+        )
+        return Decimal(str(spent)).quantize(_MICRO, rounding=ROUND_CEILING)
+    except Exception:
+        logger.exception("brain score: reading the grading cost of attempt %s failed", attempt_id)
+        return Decimal(0)
+
+
+def attempt_cost_usd(slot: dict, chat_id: str | None, answered_usd: Decimal = Decimal(0)) -> Decimal:
+    grading = grading_cost_usd(str(slot["id"]), slot["started_at"])
+    return max(session_cost_usd(chat_id), answered_usd + grading)
 
 
 def stop_status(reason: str) -> str:
@@ -184,7 +204,9 @@ def _recover_reclaim(ctx: _Run) -> None:
                 ctx.executor.kill(attempt["chat_id"])
             except Exception:
                 logger.exception("brain score: closing the orphaned session %s failed", attempt["chat_id"])
-        repo.release_slot(attempt["id"], claimed_at=attempt["started_at"], spent=session_cost_usd(attempt["chat_id"]))
+        repo.release_slot(
+            attempt["id"], claimed_at=attempt["started_at"], spent=attempt_cost_usd(attempt, attempt["chat_id"])
+        )
 
 
 def _expectation(ctx: _Run, question_id: str, persona_id: str) -> dict:
@@ -298,7 +320,9 @@ def _graded(ctx: _Run, slot: dict, outcome: AttemptOutcome, expectation: dict, q
         return _Graded("done", "incomplete", path, {}, None, trace, answer)
     if asked_back(outcome.messages):
         return _Graded("done", "asked_back", path, {}, None, trace, answer)
-    with llm_context(workload="brain_score", purpose="answer_judge", session_id=outcome.chat_id, job_id=ctx.job_id):
+    with llm_context(
+        workload=WORKLOAD, purpose="answer_judge", session_id=outcome.chat_id, job_id=ctx.job_id, subject_id=slot["id"]
+    ):
         grade = grade_answer(
             answer, checks, expectation["expected_text"], judge=ctx.judge, question=question["question"]
         )
@@ -307,14 +331,22 @@ def _graded(ctx: _Run, slot: dict, outcome: AttemptOutcome, expectation: dict, q
 
 
 def _diagnosis(
-    ctx: _Run, graded: _Graded, outcome: AttemptOutcome, persona: dict, expectation: dict, question: dict
+    ctx: _Run,
+    slot: dict,
+    graded: _Graded,
+    outcome: AttemptOutcome,
+    persona: dict,
+    expectation: dict,
+    question: dict,
 ) -> dict | None:
     path = graded.path.grade if graded.path else "none"
     missed = graded.answer_grade in _DIAGNOSED or (graded.answer_grade == "right" and path in _UNSUPPORTED_RIGHT)
     if not missed:
         return None
     try:
-        with llm_context(workload="brain_score", purpose="diagnosis", session_id=outcome.chat_id, job_id=ctx.job_id):
+        with llm_context(
+            workload=WORKLOAD, purpose="diagnosis", session_id=outcome.chat_id, job_id=ctx.job_id, subject_id=slot["id"]
+        ):
             return ctx.diagnoser.diagnose(
                 question=question["question"],
                 expected_text=expectation["expected_text"],
@@ -351,7 +383,7 @@ def _record(ctx: _Run, slot: dict, persona: dict, outcome: AttemptOutcome) -> No
     try:
         expectation = _expectation(ctx, slot["question_id"], slot["persona_id"])
         graded = _graded(ctx, slot, outcome, expectation, question)
-        diagnosis = _diagnosis(ctx, graded, outcome, persona, expectation, question)
+        diagnosis = _diagnosis(ctx, slot, graded, outcome, persona, expectation, question)
     except Exception:
         logger.exception("brain score: grading attempt %s failed", slot["id"])
         graded = _Graded("error", "error", None, {}, None, build_trace(outcome.messages), outcome.answer)
@@ -363,7 +395,7 @@ def _record(ctx: _Run, slot: dict, persona: dict, outcome: AttemptOutcome) -> No
     brain_score_repo().finish_attempt(
         slot["id"],
         claimed_at=slot["started_at"],
-        actual=max(outcome.cost_usd, session_cost_usd(outcome.chat_id)),
+        actual=attempt_cost_usd(slot, outcome.chat_id, outcome.cost_usd),
         status=graded.status,
         answer=graded.answer,
         answer_grade=graded.answer_grade,
@@ -392,7 +424,7 @@ def _fail_attempt(ctx: _Run, slot: dict) -> None:
         recorded = repo.finish_attempt(
             slot["id"],
             claimed_at=slot["started_at"],
-            actual=session_cost_usd(chat_id),
+            actual=attempt_cost_usd(slot, chat_id),
             status="error",
             answer_grade="error",
             original_answer_grade="error",
@@ -409,7 +441,9 @@ def _release_own(ctx: _Run, slot: dict, chat_id: str | None) -> None:
     try:
         if chat_id:
             ctx.executor.kill(chat_id)
-        brain_score_repo().release_slot(slot["id"], claimed_at=slot["started_at"], spent=session_cost_usd(chat_id))
+        brain_score_repo().release_slot(
+            slot["id"], claimed_at=slot["started_at"], spent=attempt_cost_usd(slot, chat_id)
+        )
     except Exception:
         logger.exception("brain score: releasing attempt %s after losing it failed", slot["id"])
 
@@ -429,6 +463,8 @@ def _attempt(ctx: _Run, persona: dict, slot: dict) -> None:
             brain_score_repo().release_slot(slot["id"], claimed_at=slot["started_at"])
             return
         outcome = _answered(ctx, slot, binding, ctx.questions[slot["question_id"]]["question"], hold)
+        if outcome.chat_id and not hold.lost and _covered(slot, outcome.chat_id, hold) == OVER_BUDGET:
+            ctx.stop.set("stopped_budget", "budget")
         if ctx.lease_lost() or hold.lost:
             _release_own(ctx, slot, outcome.chat_id)
             return
@@ -487,7 +523,7 @@ def _reconcile(run_id: str) -> None:
         if not attempt["chat_id"]:
             continue
         stored = Decimal(str(attempt["cost_usd"] or 0))
-        current = session_cost_usd(attempt["chat_id"])
+        current = attempt_cost_usd(attempt, attempt["chat_id"])
         if current > stored:
             repo.record_attempt(attempt["id"], cost_usd=current)
             repo.settle(run_id, Decimal(0), current - stored)

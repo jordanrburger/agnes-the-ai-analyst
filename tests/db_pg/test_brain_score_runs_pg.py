@@ -12,6 +12,8 @@ from src.brain_score import runner
 from src.brain_score.runner import AttemptOutcome, run_brain_score
 from src.brain_score.types import Checks, ExpectedValue
 from src.observability.llm_context import current_llm_context
+from src.observability.llm_ledger import record_call
+from src.observability.llm_record import build_record
 from src.repositories import brain_score_repo, jobs_repo, users_repo
 
 pytestmark = [pytest.mark.pg, pytest.mark.parametrize("state_backend", ["pg"], indirect=True)]
@@ -93,6 +95,23 @@ class StubDiagnoser:
     def diagnose(self, **kwargs):
         self.contexts.append(current_llm_context())
         return dict(DIAGNOSIS)
+
+
+class CostlyDiagnoser(StubDiagnoser):
+    def diagnose(self, **kwargs):
+        record = build_record(
+            kind="generation",
+            context=current_llm_context(),
+            provider="stub",
+            upstream="stub",
+            model_requested="stub",
+            model_response=None,
+            usage=None,
+            latency_ms=1,
+            status="ok",
+        )
+        record_call(replace(record, cost_usd=0.25))
+        return super().diagnose(**kwargs)
 
 
 @pytest.fixture
@@ -182,6 +201,17 @@ def test_a_run_grades_every_slot_and_scores_it(scored_set, monkeypatch):
     assert len(diagnoser.contexts) == 3
     assert all((c.workload, c.purpose, c.job_id) == ("brain_score", "diagnosis", "job_1") for c in diagnoser.contexts)
     assert {c.session_id for c in diagnoser.contexts} <= {a["chat_id"] for a in grades.values()}
+
+
+def test_judge_and_diagnosis_calls_are_charged_to_their_attempt(scored_set, monkeypatch):
+    _settings(monkeypatch)
+    monkeypatch.setattr("app.api.broker_agent_policy.shared_session_spend_usd", lambda session_id: 0.10)
+    run_id = _confirmed_run(scored_set)
+    executor = StubExecutor(ANSWERS, Decimal("0.10"))
+    run_brain_score(run_id, executor=executor, judge=StubJudge(), diagnoser=CostlyDiagnoser())
+    costs = sorted(Decimal(str(a["cost_usd"])) for a in brain_score_repo().list_attempts(run_id))
+    assert costs == [Decimal("0.10"), Decimal("0.35"), Decimal("0.35"), Decimal("0.35")]
+    assert Decimal(str(brain_score_repo().get_run(run_id)["cost_usd"])) == Decimal("1.15")
 
 
 def test_a_reservation_over_budget_stops_dispatch_and_leaves_no_score(scored_set, monkeypatch):
