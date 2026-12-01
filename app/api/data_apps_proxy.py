@@ -1046,7 +1046,7 @@ async def _audit_access(slug: str, user: dict) -> None:
     )
 
 
-_SCREENSHOT_METHODS = frozenset({"GET", "HEAD", "OPTIONS", "POST"})
+_SCREENSHOT_METHODS = frozenset({"GET", "HEAD", "POST"})
 
 
 def _screenshot_refusal(detail: str, status_code: int = 403, headers: dict[str, str] | None = None) -> JSONResponse:

@@ -258,7 +258,7 @@ class _Silent(httpx.AsyncBaseTransport):
 
 def test_a_grant_request_to_an_app_that_accepts_but_never_answers_gets_503_within_the_bound(world, shot, monkeypatch):
     import socket
-    import time
+    from concurrent.futures import ThreadPoolExecutor
 
     import app.api.data_apps_proxy as proxy_api
     from src.repositories import data_apps_repo
@@ -269,15 +269,14 @@ def test_a_grant_request_to_an_app_that_accepts_but_never_answers_gets_503_withi
     port = listener.getsockname()[1]
     monkeypatch.setattr(proxy_api, "_upstream_client", lambda: httpx.AsyncClient(transport=_Silent(port)))
     monkeypatch.setattr(proxy_api, "_screenshot_timeout", lambda: httpx.Timeout(connect=1, read=0.5, write=1, pool=1))
+    pool = ThreadPoolExecutor(max_workers=1)
     try:
-        started = time.monotonic()
-        response = _get(world, shot.grant.token)
-        elapsed = time.monotonic() - started
+        response = pool.submit(_get, world, shot.grant.token).result(timeout=10)
     finally:
         listener.close()
+        pool.shutdown(wait=False, cancel_futures=True)
 
     assert (response.status_code, response.json()["detail"]) == (503, "app_not_running")
-    assert elapsed < 10
     after = data_apps_repo().get(world.app_id)
     assert after["state"] == "running" and after["last_request_at"] is None
 
@@ -290,9 +289,9 @@ def test_a_grant_refuses_methods_that_change_data_and_allows_the_ones_a_first_sc
         assert response.status_code == 405, method
     assert world.upstream == []
 
-    for method in ("GET", "HEAD", "OPTIONS", "POST"):
+    for method in ("GET", "HEAD", "POST"):
         assert world.client.request(method, "/_dash-update-component", headers=headers).status_code == 200, method
-    assert [r.method for r in world.upstream] == ["GET", "HEAD", "OPTIONS", "POST"]
+    assert [r.method for r in world.upstream] == ["GET", "HEAD", "POST"]
 
 
 def test_a_cookie_the_app_set_itself_under_the_grant_name_does_not_lock_visitors_out(world):

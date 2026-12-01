@@ -2414,7 +2414,7 @@ deleted app).
 **Proxy.** The app proxy accepts the cookie only on the app's own subdomain and
 only as a screenshot request (a value that is not shaped like a grant is
 ignored, so an app cannot lock visitors out by setting the cookie itself); it
-allows `GET`, `HEAD`, `OPTIONS` and `POST` (`405` otherwise), waits at most
+allows `GET`, `HEAD` and `POST` (`405` otherwise), waits at most
 `render.previews.timeout_seconds` for the app to answer, never falls back to
 another credential, never
 wakes, resumes or restarts the app (`503 app_not_running`), writes no
