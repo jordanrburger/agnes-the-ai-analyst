@@ -249,7 +249,30 @@ def _visible_draft(row: Dict[str, Any], scope: ReadScope) -> Dict[str, Any]:
     dry_run = row.get("dry_run_results")
     if dry_run and not _file_readable(dry_run, scope, reserved):
         visible["dry_run_results"] = None
+    visible["document_sample"] = [
+        entry for entry in row.get("document_sample") or [] if _file_readable(entry, scope, reserved)
+    ]
     return visible
+
+
+def _with_hidden_examples(
+    sent: Optional[Dict[str, Any]], stored: Optional[Dict[str, Any]], scope: ReadScope, reserved: frozenset[str]
+) -> Optional[Dict[str, Any]]:
+    if sent is None:
+        return None
+    merged: Dict[str, Any] = {}
+    for name, spec in sent.items():
+        previous = (stored or {}).get(name)
+        if (
+            isinstance(spec, dict)
+            and isinstance(previous, dict)
+            and EXAMPLE_KEY in previous
+            and EXAMPLE_KEY not in spec
+            and not _file_readable(previous[EXAMPLE_KEY], scope, reserved)
+        ):
+            spec = {**spec, EXAMPLE_KEY: previous[EXAMPLE_KEY]}
+        merged[name] = spec
+    return merged
 
 
 def _draft_impact(row: Dict[str, Any], scope: ReadScope) -> Dict[str, Any]:
@@ -356,11 +379,18 @@ def update_draft(
             if not (isinstance(entry, dict) and entry.get("collection_id") == chosen)
         ]
         sample = kept + _suggested_sample(chosen, body.suggest_sample.size, scope)
+    reserved = reserved_collection_ids()
+    if sample is not None:
+        sample = sample + [
+            entry
+            for entry in current.get("document_sample") or []
+            if not _file_readable(entry, scope, reserved) and entry not in sample
+        ]
     row = ontology_drafts_repo().update(
         draft_id,
         name=body.name,
-        node_types=body.node_types,
-        edge_types=body.edge_types,
+        node_types=_with_hidden_examples(body.node_types, current.get("node_types"), scope, reserved),
+        edge_types=_with_hidden_examples(body.edge_types, current.get("edge_types"), scope, reserved),
         document_sample=sample,
         questions=body.questions,
         dry_run_results=body.dry_run_results,

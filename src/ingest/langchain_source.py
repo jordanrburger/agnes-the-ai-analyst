@@ -74,14 +74,23 @@ class LangChainSource:
         stored = corpus_file_sources_repo().stable_ids(self._collection_id, self._prefix)
         self._pending = {}
         self._spool = TemporaryDirectory(prefix="agnes-loader-")
+        emptied: set[str] = set()
         for index, document in enumerate(self._documents()):
-            if document.stable_id in self._pending:
+            if document.stable_id in self._pending or document.stable_id in emptied:
                 raise DuplicateDocumentId(document.stable_id)
+            unreadable = getattr(self._loader, "unreadable_sources", None)
+            if (
+                unreadable is not None
+                and not document.markdown.strip()
+                and document.stable_id.removeprefix(self._prefix) not in {_canonical(s) for s in unreadable}
+            ):
+                emptied.add(document.stable_id)
+                continue
             spooled = Path(self._spool.name) / str(index)
             spooled.write_bytes(document.markdown.encode("utf-8", "surrogatepass"))
             self._pending[document.stable_id] = (replace(document, markdown=""), spooled)
         seen = set(self._pending)
-        gone = sorted(stored - seen) if seen or self._trust_empty_listing else []
+        gone = sorted(stored - seen) if seen or emptied or self._trust_empty_listing else []
         if self._refuses(len(stored), len(gone)):
             raise UnsafeDeletion(
                 f"{len(gone)} of {len(stored)} stored documents under {self._prefix} are missing from the listing"

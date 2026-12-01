@@ -303,3 +303,39 @@ def test_two_drive_connections_on_one_collection_never_delete_each_others_docume
     assert conflict["errors"] == [
         {"slug": "Conflict", "error": "the Collection is reserved by a document source with per-reader access"}
     ]
+
+
+class _DriveLikeLoader(Loader):
+    def __init__(self, *pages: Page, unreadable: tuple[str, ...] = ()) -> None:
+        super().__init__(*pages)
+        self.unreadable_sources = set(unreadable)
+
+
+def test_a_loader_that_reports_unreadable_sources_clears_a_document_it_exported_empty_and_keeps_one_it_could_not_read(
+    repos,
+):
+    first = "https://docs.example.com/document/d/aaa"
+    second = "https://docs.example.com/document/d/bbb"
+    sync_documents(
+        LangChainSource(
+            _DriveLikeLoader(
+                Page("The zephyrine budget.", {"source": first}), Page("The quokka plan.", {"source": second})
+            ),
+            CORPUS_ID,
+            "drive",
+        ),
+        CORPUS_ID,
+    )
+    assert _found("zephyrine")
+    result = sync_documents(
+        LangChainSource(
+            _DriveLikeLoader(Page("", {"source": first}), Page("", {"source": second}), unreadable=(second,)),
+            CORPUS_ID,
+            "drive",
+            guard_floor=100,
+        ),
+        CORPUS_ID,
+    )
+    assert not _found("zephyrine")
+    assert _found("quokka")
+    assert len(result.failed) == 1

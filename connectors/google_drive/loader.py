@@ -133,10 +133,12 @@ class DriveFolderLoader:
         self._folder_id = folder_id
         self._recursive = recursive
         self.unreadable: list[str] = []
+        self.unreadable_sources: set[str] = set()
         self._drive_id: str | None = None
 
     def lazy_load(self) -> Iterator[DriveDocument]:
         self.unreadable = []
+        self.unreadable_sources = set()
         service = build_drive_service(build_credentials(self._info))
         folder = (
             service.files()
@@ -163,6 +165,7 @@ class DriveFolderLoader:
             data = service.files().export(fileId=entry["id"], mimeType="text/plain").execute(num_retries=API_RETRIES)
         except HttpError as exc:
             self.unreadable.append(f"{entry.get('name') or entry['id']}: {drive_error_reason(exc)}")
+            self.unreadable_sources.add(DOCUMENT_URL.format(entry["id"]))
             return ""
         return data.decode("utf-8", "replace") if isinstance(data, bytes) else str(data)
 

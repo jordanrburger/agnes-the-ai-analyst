@@ -11,6 +11,7 @@ MAX_LENGTH = 512
 _models: dict[str, object] = {}
 _failed: set[str] = set()
 _load_lock = threading.Lock()
+_warm_lock = threading.Lock()
 _score_lock = threading.Lock()
 _warming: set[str] = set()
 
@@ -41,7 +42,7 @@ def status(hf_id: str) -> str:
         return "ready"
     if hf_id in _failed:
         return "failed"
-    with _load_lock:
+    with _warm_lock:
         start = hf_id not in _warming
         _warming.add(hf_id)
     if start:

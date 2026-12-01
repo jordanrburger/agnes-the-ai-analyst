@@ -359,6 +359,13 @@ def test_ontology_builder_cannot_sample_a_managed_document(tmp_path, monkeypatch
     for shown in (stored, current, listed):
         assert shown["node_types"] == {"service": {}}
         assert shown["dry_run_results"] is None
+        assert shown["document_sample"] == []
+    edited = {"service": {}, "team": {"description": "Owners."}}
+    client.put(f"{base}/drafts/{draft}", json={"node_types": edited, "document_sample": []}, headers=headers)
+    kept = repos.ontology_drafts_repo().get(draft)
+    assert kept["node_types"]["service"] == quoted["service"]
+    assert kept["node_types"]["team"] == {"description": "Owners."}
+    assert kept["document_sample"] == [reference]
     from_sample = client.post(
         f"{base}/drafts/{draft}/propose", json={"use_draft_sample": True, "replace": True}, headers=headers
     )
