@@ -7,6 +7,7 @@ import { createApiClient } from '../../api/client'
 import type { Bootstrap } from '../../bootstrap'
 import { DataAppDetailTestProviders } from '../../features/data-app-detail/testProviders'
 import { createAppRouter } from '../../router'
+import { codePageHref } from '../../features/data-app-code/FullScreenLink'
 
 vi.mock('@keboola/design/editors', () => ({
   CodeEditor: ({ value, ariaLabel }: { value: string; ariaLabel?: string }) => (
@@ -44,6 +45,9 @@ function stubServer(file: string) {
         repo_mode: 'internal',
         state: 'running',
         kind: 'hosted',
+        owner_user_id: 'u1',
+        data_package_ids: [],
+        reachable: false,
       })
     if (pathname === '/api/data-apps/demo') return json({ slug: 'demo', drafts: [] })
     if (pathname.endsWith('/deployments')) return json({ count: 0, deployments: [] })
@@ -98,7 +102,10 @@ function mount(path: string) {
     csrf_token: 'csrf-test',
     instance: { name: 'Acme Analyst', brand: 'Agnes' },
     route: path,
-    routes: [{ path: '/apps/detail/{slug}/code', spa: true }],
+    routes: [
+      { path: '/apps/detail/{slug}/code', spa: true },
+      { path: '/apps/detail/{slug}', spa: true },
+    ],
     switches: { plugins_destination: false },
   }
   const api = createApiClient('csrf-test', 'http://localhost')
@@ -116,20 +123,23 @@ function mount(path: string) {
 afterEach(() => vi.unstubAllGlobals())
 
 describe('app code on the whole screen', () => {
-  it.each(['server.py', '[2025]', '"quarter"'])(
-    'opens %s from a shared link and carries it back to the app',
-    async (file) => {
-      stubServer(file)
-      mount(`${PATH}?file=${encodeURIComponent(file)}`)
-      expect(await screen.findByRole('textbox', { name: `Code of ${file}` })).toBeTruthy()
-      expect(screen.getByRole('link', { name: 'Sales dashboard (draft)' })).toBeTruthy()
-      expect(await screen.findByRole('button', { name: 'Publish' })).toBeTruthy()
-      expect(screen.getByText('public')).toBeTruthy()
-      const back = screen.getByRole('link', { name: 'Exit full screen' }).getAttribute('href') ?? ''
-      expect(new URL(back, 'http://localhost').searchParams.get('file')).toBe(file)
-      await userEvent.click(screen.getByRole('button', { name: 'Changes' }))
-      const panel = await screen.findByRole('complementary', { name: 'Changes' })
-      expect(within(panel).getByText(file)).toBeTruthy()
-    },
-  )
+  it.each([
+    ['server.py', `${PATH}?file=server.py`],
+    ['[2025]', `${PATH}?file=%5B2025%5D`],
+    ['[2025]', `${PATH}?file=%22%5B2025%5D%22`],
+    ['"[2025]"', codePageHref('demo--draft', '"[2025]"')],
+  ])('opens %s from a shared link and carries it back to the app', async (file, path) => {
+    stubServer(file)
+    mount(path)
+    expect(await screen.findByRole('textbox', { name: `Code of ${file}` })).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'Sales dashboard (draft)' })).toBeTruthy()
+    expect(await screen.findByRole('button', { name: 'Publish' })).toBeTruthy()
+    expect(screen.getByText('public')).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'Changes' }))
+    const panel = await screen.findByRole('complementary', { name: 'Changes' })
+    expect(within(panel).getByText(file)).toBeTruthy()
+    await userEvent.click(screen.getByRole('link', { name: 'Exit full screen' }))
+    expect(await screen.findByRole('button', { name: 'Hide code' })).toBeTruthy()
+    expect(await screen.findByRole('textbox', { name: `Code of ${file}` })).toBeTruthy()
+  })
 })

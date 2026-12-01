@@ -81,8 +81,8 @@ function StoreModerationRoute() {
   const queryClient = useQueryClient()
   const [writing, setWriting] = useState<readonly string[]>([])
   const { shares_q: sharesQ, requests_q: requestsQ } = useValidatedSearch(Route)
-  const sharesSearch = useUrlSearchTerm(SHARES_PARAM)
-  const requestsSearch = useUrlSearchTerm(REQUESTS_PARAM)
+  const sharesSearch = useUrlSearchTerm(SHARES_PARAM, { search: { q: sharesQ } })
+  const requestsSearch = useUrlSearchTerm(REQUESTS_PARAM, { search: { q: requestsQ } })
   const beginWrite = (target: string) => setWriting((current) => [...current, target])
   const endWrite = (target: string) => setWriting((current) => without(current, target))
 

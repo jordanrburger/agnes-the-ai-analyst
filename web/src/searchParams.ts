@@ -16,10 +16,17 @@ function parseValue(value: string): unknown {
   }
 }
 
+function parseFilePath(raw: string): string {
+  const decoded = parseValue(raw)
+  if (typeof decoded === 'string' && decoded !== raw && parseValue(decoded) !== decoded)
+    return decoded
+  return raw
+}
+
 export function parseSearch(searchStr: string): Record<string, unknown> {
   const search: Record<string, unknown> = Object.create(null)
   for (const [key, raw] of new URLSearchParams(searchStr)) {
-    const value = key === 'file' ? raw : parseValue(raw)
+    const value = key === 'file' ? parseFilePath(raw) : parseValue(raw)
     const previous = search[key]
     if (previous === undefined) search[key] = value
     else if (Array.isArray(previous)) previous.push(value)
@@ -28,16 +35,7 @@ export function parseSearch(searchStr: string): Record<string, unknown> {
   return search
 }
 
-const stringifyStructuredSearch = stringifySearchWith(JSON.stringify, parseStructured)
-
-export function stringifySearch(search: object): string {
-  const serialized = stringifyStructuredSearch(search)
-  const file = 'file' in search ? search.file : undefined
-  if (typeof file !== 'string' || !STRUCTURED.test(file)) return serialized
-  const params = new URLSearchParams(serialized)
-  params.set('file', file)
-  return `?${params}`
-}
+export const stringifySearch = stringifySearchWith(JSON.stringify, parseStructured)
 
 export const searchFlag = (value: unknown): boolean =>
   value === true || value === 1 || value === '1' || value === 'true'
