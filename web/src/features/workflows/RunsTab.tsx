@@ -384,7 +384,14 @@ export function RunsTab({
         <FactList
           layout="properties"
           label="Schedule"
-          facts={[{ label: 'Next scheduled opportunity', value: scheduleValue(schedule) }]}
+          facts={[
+            {
+              label: 'Next run',
+              value: scheduleValue(schedule),
+              title:
+                'The earliest time the schedule may start a run, not a promise of the exact minute.',
+            },
+          ]}
         />
       )}
       {foreign && (
@@ -396,9 +403,11 @@ export function RunsTab({
         <StateView
           state="empty"
           message={
-            canStart || latestToTest !== null
-              ? 'This workflow has not run yet. Start a test run to see what it would do.'
-              : 'This workflow has not run yet.'
+            canStart
+              ? 'This workflow has not run yet. Use Start test run to see what it would do.'
+              : latestToTest !== null
+                ? `This workflow has not run yet. Use Test version ${latestToTest} to see what it would do.`
+                : 'This workflow has not run yet.'
           }
         />
       ) : (

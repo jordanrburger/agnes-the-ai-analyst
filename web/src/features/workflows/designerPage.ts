@@ -1,4 +1,5 @@
 import type { DesignerAbout } from './DesignerBubble'
+import { runName } from './RunStrip'
 import { runMark } from './runs'
 import type { RunInvocation, RunStep, WorkflowRun, WorkflowRunDetail } from './types'
 
@@ -94,6 +95,8 @@ export function runsSummary(runs: readonly WorkflowRun[]): string {
   ])
 }
 
+const lower = (text: string): string => text.charAt(0).toLowerCase() + text.slice(1)
+
 export function pageAbout({
   tab,
   runId,
@@ -102,6 +105,7 @@ export function pageAbout({
   version,
   head,
   shownVersion = null,
+  now = new Date(),
 }: {
   tab: PageTab
   runId: string | null
@@ -110,15 +114,18 @@ export function pageAbout({
   version: number | null
   head: number | null
   shownVersion?: number | null
+  now?: Date
 }): PageAbout | null {
   switch (tab) {
     case 'diagram':
       return null
     case 'runs': {
       if (runId) {
-        const state = run ? ` (${runMark(run.run).label.toLowerCase()})` : ''
+        const title = run
+          ? `${lower(runName(run.run, now))} (${runMark(run.run).label.toLowerCase()})`
+          : 'this run'
         return {
-          about: { name: `run:${runId}`, title: `run ${runId}${state}` },
+          about: { name: `run:${runId}`, title, hint: runId },
           context: { tab, run_id: runId, ...(run ? { summary: runSummary(run) } : {}) },
         }
       }
