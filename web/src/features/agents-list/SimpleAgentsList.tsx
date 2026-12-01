@@ -100,6 +100,7 @@ export function SimpleAgentsList({
                 onRename={onRename}
                 onRenameDone={onRenameDone}
                 topicToggle={topicToggle?.(agent)}
+                compact={!preview}
               />
               {under?.(agent)}
             </Fragment>
@@ -118,7 +119,9 @@ export function SimpleAgentsList({
 
   const body = () => {
     if (state === 'loading')
-      return <AgentListSkeleton rows={skeletonRows} label="Loading your agents…" />
+      return (
+        <AgentListSkeleton rows={skeletonRows} label="Loading your agents…" compact={!preview} />
+      )
     if (state === 'failed')
       return (
         <StateView
@@ -189,7 +192,11 @@ export function SimpleAgentsList({
         }}
       />
       {notices ? <div className="agents-split__notes">{notices}</div> : null}
-      <div className="agents-split__scroll agents-simple" onKeyDown={onListKeys}>
+      <div
+        className="agents-split__scroll agents-simple"
+        data-compact={preview ? undefined : ''}
+        onKeyDown={onListKeys}
+      >
         {body()}
       </div>
     </div>

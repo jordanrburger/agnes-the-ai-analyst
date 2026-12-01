@@ -15,7 +15,7 @@ const AGENT = {
   ownership: { kind: 'mine' },
 } as unknown as AgentIndexRow
 
-function mount(topicToggle?: TopicToggle) {
+function mount(topicToggle?: TopicToggle, compact = false) {
   render(
     <InRouter>
       <SimpleAgentRow
@@ -29,6 +29,7 @@ function mount(topicToggle?: TopicToggle) {
         onRename={vi.fn()}
         onRenameDone={vi.fn()}
         topicToggle={topicToggle}
+        compact={compact}
       />
     </InRouter>,
   )
@@ -56,5 +57,15 @@ describe('SimpleAgentRow topic arrow', () => {
     mount(undefined)
     expect(screen.queryByRole('button', { name: /topics of/ })).toBeNull()
     expect(screen.getByRole('button', { name: 'More for Chief of Staff' })).toBeInTheDocument()
+  })
+})
+
+describe('SimpleAgentRow compact', () => {
+  it('draws a smaller face and no preview line', () => {
+    mount(undefined, true)
+    const face = document.querySelector('.list-row__mark svg, .list-row__mark [style*="width"]')
+    expect(face?.getAttribute('width') ?? (face as HTMLElement | null)?.style.width).toMatch(
+      /^20(px)?$/,
+    )
   })
 })

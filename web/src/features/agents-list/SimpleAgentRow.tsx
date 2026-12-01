@@ -91,6 +91,7 @@ export interface SimpleAgentRowProps {
   onRename: (agent: AgentIndexRow, name: string) => void
   onRenameDone: () => void
   topicToggle?: TopicToggle
+  compact?: boolean
 }
 
 export function SimpleAgentRow({
@@ -104,6 +105,7 @@ export function SimpleAgentRow({
   onRename,
   onRenameDone,
   topicToggle,
+  compact = false,
 }: SimpleAgentRowProps) {
   const rowMenu = useRowMenu(menu)
   if (renaming)
@@ -122,7 +124,7 @@ export function SimpleAgentRow({
       mark={
         <AgentAvatar
           seed={agent.id}
-          size={28}
+          size={compact ? 20 : 28}
           state={faceState(agentStatus(agent))}
           look={agent.avatar}
         />

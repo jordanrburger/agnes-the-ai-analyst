@@ -2157,6 +2157,36 @@ body:has(#agent-panel-asks-before[aria-expanded='true'])
 }
 
 @media (pointer: fine) {
+  :is(.agents-simple[data-compact], .agents-skeleton[data-compact])
+    .list-row:not([data-size='hero'])
+    .list-row__main {
+    min-height: 0;
+    padding-block: 6px;
+  }
+}
+
+:is(
+    .agents-simple[data-compact],
+    .agents-skeleton[data-compact],
+    .agents-skeleton__list[data-compact]
+  )
+  [data-skeleton-row]
+  .list-row__sub {
+  display: none;
+}
+
+:is(
+    .agents-simple[data-compact],
+    .agents-skeleton[data-compact],
+    .agents-skeleton__list[data-compact]
+  )
+  [data-skeleton-row]
+  .skeleton-shape[data-size='avatar'] {
+  width: 20px;
+  height: 20px;
+}
+
+@media (pointer: fine) {
   .agents-simple .agents-topics .list-row:not([data-size='hero']) .list-row__main {
     min-height: 0;
     padding-block: 5px;

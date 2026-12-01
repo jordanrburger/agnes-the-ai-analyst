@@ -5,6 +5,7 @@
   Agents list and in the conversation history menu. The rail's + button and title field for a new topic are gone.
 - **Display menu on the Agents list.** The sliders button beside + chooses whether topics, done topics and each
   agent's last message show, and orders agents by recent activity or by name. Done topics are hidden by default.
+  Without the last message the rows shrink to one line with a smaller picture.
 - **Show or hide an agent's topics.** An agent with open topics has an arrow beside its row in the Agents list that
   shows or hides its topics; the open agent's topics show by default and the list remembers your choice.
 - **Continue from here (new topic).** A finished answer's ⋯ starts a topic holding the conversation up to that answer,

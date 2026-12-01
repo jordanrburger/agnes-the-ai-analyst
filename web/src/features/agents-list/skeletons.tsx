@@ -89,7 +89,15 @@ export function openFromLocation(): string | null {
   }
 }
 
-export const AGENTS_SHAPE_SCRIPT = `(function(){try{var s=document.currentScript.parentElement;var raw=localStorage.getItem('${LIST_ROWS_KEY}');var n=raw===null?${LIST_ROWS_DEFAULT}:Number(raw);if(Number.isInteger(n)&&n>=0){s.querySelectorAll('[data-skeleton-row]').forEach(function(r,i){if(i>=n)r.remove()})}if(localStorage.getItem('agnes.agent-conversation.panel')==='closed')s.setAttribute('data-panel','closed');var t=s.getBoundingClientRect().top+window.scrollY;s.style.setProperty('--split-view-height','max(240px, calc(100dvh - '+t+'px))');var o=new URLSearchParams(location.search).get('open');if(o)s.setAttribute('data-open','');var m=JSON.parse(localStorage.getItem('${HEADER_META_KEY}')||'null');if(m){var v=o&&m.ids&&o in m.ids?m.ids[o]:m.last;if(v===false)s.setAttribute('data-no-meta','')}}catch(e){}})()`
+export function compactFromLocation(): boolean {
+  try {
+    return new URLSearchParams(window.location.search).get('preview') === 'hide'
+  } catch {
+    return false
+  }
+}
+
+export const AGENTS_SHAPE_SCRIPT = `(function(){try{var s=document.currentScript.parentElement;if(new URLSearchParams(location.search).get('preview')==='hide')s.setAttribute('data-compact','');var raw=localStorage.getItem('${LIST_ROWS_KEY}');var n=raw===null?${LIST_ROWS_DEFAULT}:Number(raw);if(Number.isInteger(n)&&n>=0){s.querySelectorAll('[data-skeleton-row]').forEach(function(r,i){if(i>=n)r.remove()})}if(localStorage.getItem('agnes.agent-conversation.panel')==='closed')s.setAttribute('data-panel','closed');var t=s.getBoundingClientRect().top+window.scrollY;s.style.setProperty('--split-view-height','max(240px, calc(100dvh - '+t+'px))');var o=new URLSearchParams(location.search).get('open');if(o)s.setAttribute('data-open','');var m=JSON.parse(localStorage.getItem('${HEADER_META_KEY}')||'null');if(m){var v=o&&m.ids&&o in m.ids?m.ids[o]:m.last;if(v===false)s.setAttribute('data-no-meta','')}}catch(e){}})()`
 
 function Line({ width, height = 'xxs' }: { width: SkeletonTextWidth; height?: 'xxs' | 'xs' }) {
   return <SkeletonText width={width} size={height === 'xs' ? 'title' : 'line'} />
@@ -121,12 +129,18 @@ function SkeletonRow({ index }: { index: number }) {
 export function AgentListSkeleton({
   rows = LIST_ROWS_DEFAULT,
   label,
+  compact = false,
 }: {
   rows?: number
   label?: string
+  compact?: boolean
 }) {
   return (
-    <div className="agents-skeleton__list" role={label ? 'status' : undefined}>
+    <div
+      className="agents-skeleton__list"
+      role={label ? 'status' : undefined}
+      data-compact={compact ? '' : undefined}
+    >
       {label ? <span className="tw:sr-only">{label}</span> : null}
       <div className="agents-simple__agnes" aria-hidden="true">
         <ListRow
@@ -242,11 +256,13 @@ export function AgentsPageSkeleton({
   panelClosed = false,
   meta = true,
   open = false,
+  compact = false,
 }: {
   rows?: number
   panelClosed?: boolean
   meta?: boolean
   open?: boolean
+  compact?: boolean
 }) {
   const ref = useRef<HTMLDivElement | null>(null)
   useLayoutEffect(() => {
@@ -263,6 +279,7 @@ export function AgentsPageSkeleton({
       data-panel={panelClosed ? 'closed' : undefined}
       data-open={open ? '' : undefined}
       data-no-meta={meta ? undefined : ''}
+      data-compact={compact ? '' : undefined}
       data-page-skeleton
       role="status"
     >
