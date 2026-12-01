@@ -4,7 +4,7 @@
   sees it, the ones that would ask are approved for the agent's unattended runs when the schedule
   is saved, and the card lists them. A tool that can never run unattended (sending email or Slack,
   a missing sign-in, no grant) stops the schedule with the reason, so it no longer fails on its
-  first morning. Undo takes the approvals back. See
+  first morning. See
   [Creating agents from chat](/documentation/creating-agents-from-chat).
 
 ### Removed

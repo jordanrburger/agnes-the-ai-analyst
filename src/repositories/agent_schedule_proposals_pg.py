@@ -150,11 +150,6 @@ def _conflict_code(exc: ScheduleConflict) -> str:
     return "schedule_name_taken" if exc.code == "name_taken" else "schedule_changed"
 
 
-def _keys(value: Any) -> set[str]:
-    grants = json.loads(value) if isinstance(value, str) else value
-    return {str(grant["key"]) if isinstance(grant, dict) else str(grant) for grant in grants or []}
-
-
 def _grant_tools_on(conn: Any, proposal: dict[str, Any], owner_user_id: str) -> list[str]:
     keys = sorted({str(grant["key"]) for grant in proposal.get("tool_grants") or [] if not grant.get("standing")})
     if not keys:
@@ -168,34 +163,6 @@ def _grant_tools_on(conn: Any, proposal: dict[str, Any], owner_user_id: str) -> 
         {"a": proposal["agent_id"], "u": owner_user_id, "keys": keys},
     ).scalars()
     return sorted(str(key) for key in inserted)
-
-
-def _withdraw_tools_on(conn: Any, proposal: dict[str, Any]) -> list[str]:
-    used = _keys(proposal.get("tool_grants"))
-    if not used:
-        return []
-    others = conn.execute(
-        sa.text(
-            "SELECT p.id, p.status, p.tool_grants, p.granted_keys, s.id AS live FROM agent_schedule_proposals p "
-            "LEFT JOIN agent_schedules s ON s.id = p.schedule_id "
-            "WHERE p.agent_id = :a AND p.id <> :id AND p.action IN ('create', 'update') "
-            "AND (p.tool_grants IS NOT NULL OR p.granted_keys IS NOT NULL)"
-        ),
-        {"a": proposal["agent_id"], "id": proposal["id"]},
-    ).mappings()
-    still_needed: set[str] = set()
-    granted_by_schedules = _keys(proposal.get("granted_keys"))
-    for row in others:
-        granted_by_schedules |= _keys(row["granted_keys"])
-        if row["status"] in ("applied", "created") and row["live"] is not None:
-            still_needed |= _keys(row["tool_grants"])
-    withdrawn = sorted((used & granted_by_schedules) - still_needed)
-    if withdrawn:
-        conn.execute(
-            sa.text("DELETE FROM agent_tool_approvals WHERE agent_id = :a AND grant_key = ANY(:keys)"),
-            {"a": proposal["agent_id"], "keys": withdrawn},
-        )
-    return withdrawn
 
 
 class AgentScheduleProposalsPgRepository:
@@ -464,7 +431,13 @@ class AgentScheduleProposalsPgRepository:
             return self._stamp(conn, id, "declined", now)
 
     def confirm(
-        self, id: str, owner_user_id: str, cap: int, schedule_id: str, default_allowed: bool = False
+        self,
+        id: str,
+        owner_user_id: str,
+        cap: int,
+        schedule_id: str,
+        default_allowed: bool = False,
+        tool_grants: list[dict[str, Any]] | None = None,
     ) -> tuple[dict[str, Any], bool]:
         now = datetime.now(UTC)
         with self._engine.begin() as conn:
@@ -479,6 +452,12 @@ class AgentScheduleProposalsPgRepository:
                 raise ProposalRefusal("proposal_expired")
             if proposal["status"] == "superseded":
                 raise ProposalRefusal("proposal_superseded")
+            if tool_grants is not None:
+                conn.execute(
+                    sa.text("UPDATE agent_schedule_proposals SET tool_grants = CAST(:g AS JSONB) WHERE id = :id"),
+                    {"g": json.dumps(tool_grants), "id": id},
+                )
+                proposal = {**proposal, "tool_grants": tool_grants}
             applied_id, revision = self._apply_on(conn, proposal, owner_user_id, cap, schedule_id, default_allowed, now)
             granted = _grant_tools_on(conn, proposal, owner_user_id)
             return self._stamp(conn, id, "applied", now, applied_id, revision, granted=granted), True
@@ -504,7 +483,6 @@ class AgentScheduleProposalsPgRepository:
                 restored = self._invert_on(conn, proposal, cap, schedule_id, now)
             except ScheduleConflict as exc:
                 raise ProposalRefusal(_conflict_code(exc), 409) from exc
-            withdrawn = _withdraw_tools_on(conn, proposal)
             conn.execute(
                 sa.text(
                     "UPDATE agent_schedule_proposals SET status = 'undone', undone_at = :now, schedule_id = :sid "
@@ -519,7 +497,7 @@ class AgentScheduleProposalsPgRepository:
             )
             decoded = _decode(row, now)
             assert decoded is not None
-            return {**decoded, "withdrawn_keys": withdrawn}, True
+            return decoded, True
 
     def _invert_on(self, conn: Any, proposal: dict[str, Any], cap: int, schedule_id: str, now: datetime) -> str | None:
         action = proposal["action"]

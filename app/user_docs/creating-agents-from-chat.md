@@ -111,8 +111,9 @@ calendar, is approved for the agent's runs nobody watches when the schedule is s
 card lists those tools under **Will run without asking you**, with the ones that can change data
 listed apart. When a tool can never run without you (sending an email, sending a Slack message,
 a service you are not signed in to, a tool your groups may not use), the agent tells you why and
-saves nothing until you sort it out or leave that step out. **Undo** on the schedule also takes
-back the approvals it added, unless another schedule of the agent still needs them.
+saves nothing until you sort it out or leave that step out. **Undo** on the schedule removes
+the schedule but keeps those approvals; remove them in the agent's **Unattended approvals**
+section if you no longer want them.
 
 Where your admin turned it on, a schedule you ask for in the web chat with only a
 clock time ("every Monday at 9:00") uses your own time zone from your settings. If you

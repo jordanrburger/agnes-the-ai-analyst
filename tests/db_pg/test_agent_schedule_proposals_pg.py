@@ -704,20 +704,21 @@ def test_a_schedule_is_saved_only_with_its_tools_approved_for_runs_nobody_watche
 
     assert _undo(world, first["id"]).status_code == 200
     assert _undo(world, third["id"]).status_code == 200
-    assert approvals.list_keys(world.agent_id) == ["tool:mail.label", "tool:mail.read"]
-    assert _undo(world, second["id"]).status_code == 200
-    assert approvals.list_keys(world.agent_id) == ["tool:mail.read"]
-    second = _propose(world, session, name="Evening labels", tools=["mail.label"]).json()
-    assert approvals.list_keys(world.agent_id) == ["tool:mail.read"]
+    assert approvals.list_keys(world.agent_id) == ["tool:mail.label", "tool:mail.read", "tool:slack.read"]
     approvals.replace(world.agent_id, ["tool:mail.label", "tool:mail.read"], actor_id="owner1")
 
     _level("ask")
     pending = _propose(world, session, name="Later", tools=["slack.read"]).json()
+    twin = _propose(world, session, name="Later twin", tools=["slack.read"]).json()
     assert pending["status"] == "pending" and pending["tools_granted"] == []
     assert "tool:slack.read" not in approvals.list_keys(world.agent_id)
     confirmed = _confirm(world, pending["id"]).json()["proposal"]
     assert confirmed["tools_granted"] == ["tool:slack.read"]
     assert "tool:slack.read" in approvals.list_keys(world.agent_id)
+    needs["slack.read"] = ScheduleTools(grants=[grant("tool:slack.read", standing=True)])
+    second_confirm = _confirm(world, twin["id"])
+    assert second_confirm.status_code == 200
+    assert second_confirm.json()["proposal"]["tools"][0]["standing"] is True
 
     needs["cal.read"] = ScheduleTools(grants=[grant("tool:cal.read")])
     stale = _propose(world, session, name="Calendar", tools=["cal.read"]).json()

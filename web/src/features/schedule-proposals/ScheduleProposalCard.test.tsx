@@ -122,6 +122,43 @@ describe('ScheduleProposalCard', () => {
     await waitFor(() => expect(confirm).toHaveBeenCalled())
   })
 
+  it('names each blocked tool and its remedy when confirming is refused', async () => {
+    const { toast } = await import('../../patterns/toast')
+    const client = {
+      detail: async () => row('pending'),
+      confirm: vi.fn(async () => {
+        throw {
+          detail: {
+            code: 'schedule_tools_blocked',
+            message: 'Nothing was applied.',
+            tools: [
+              {
+                name: 'list_events',
+                source: 'Calendar',
+                message: 'You are not signed in.',
+                remedy: 'Connect Calendar.',
+              },
+            ],
+          },
+        }
+      }),
+      decline: vi.fn(),
+      undo: vi.fn(),
+    } as unknown as ScheduleProposalsClient
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <ScheduleProposalCard client={client} proposalId="p1" confirmUrl={null} />
+      </QueryClientProvider>,
+    )
+    await screen.findByText('Daily report')
+    fireEvent.click(screen.getAllByRole('button').at(-1) as HTMLElement)
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(
+        'Nothing was applied. Calendar: list_events. You are not signed in. Connect Calendar.',
+      ),
+    )
+  })
+
   it('offers nothing to press when the schedule changed since the proposal', async () => {
     renderCard('pending', {
       action: 'pause',
