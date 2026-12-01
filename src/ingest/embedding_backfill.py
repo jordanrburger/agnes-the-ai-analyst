@@ -39,6 +39,7 @@ CPU_BATCH_SIZE = 8
 TIME_BUDGET_SECONDS = 60.0
 CONTINUATION_PRIORITY = -1
 FILL_WINDOW = 2000
+CATCH_UP_SECONDS = 600.0
 
 
 def backfill_missing_embeddings(
@@ -144,14 +145,15 @@ def _end_pass(state, model: str, embedded: int) -> dict[str, Any]:
     holding = is_endpoint_key(model) and search_vector_key() != model
     if holding and fill["found"] <= FILL_WINDOW:
         switch_search_to(model)
-        return _walked(embedded, True, 2 * SERVING_TTL_S)
+        return _walked(embedded, True, CATCH_UP_SECONDS)
     rest = 0.0
     if not holding and not fill["found"]:
         switched = state.switched_at()
-        if switched is None or (fill["pass_started_at"] - switched).total_seconds() >= 2 * SERVING_TTL_S:
+        elapsed = 0.0 if switched is None else (fill["pass_started_at"] - switched).total_seconds()
+        if elapsed >= CATCH_UP_SECONDS:
             state.finish_fill(model)
             return _walked(embedded, False, 0.0)
-        rest = 2 * SERVING_TTL_S
+        rest = CATCH_UP_SECONDS - elapsed
     state.restart_fill(model)
     return _walked(embedded, True, rest)
 

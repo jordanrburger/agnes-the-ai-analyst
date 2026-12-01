@@ -1,4 +1,4 @@
-"""embedding_fill: the saved position of the walk that fills the vectors of one embedding model
+"""embedding_fill
 
 Revision ID: 0708_embedding_fill
 Revises: 0707_chat_message_copied_from

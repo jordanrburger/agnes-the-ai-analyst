@@ -17,7 +17,10 @@ from sqlalchemy.engine import Engine
 
 from src.ingest.embeddings import (
     BUILTIN_MODELS,
+    BUILTIN_TAGGED,
+    ENDPOINT_TAGGED,
     LEGACY_BUILTIN,
+    UNTAGGED,
     VECTOR_SAMPLE_ROWS,
     embedding_dimension,
     is_endpoint_key,
@@ -545,19 +548,21 @@ class CorpusChunksPgRepository:
                 ).scalar()
             )
 
-    def sample_vector_shapes(self, rows: int) -> set[tuple[int, bool]]:
+    def sample_vector_shapes(self, rows: int) -> set[tuple[int, int]]:
         with self._engine.begin() as conn:
             conn.execute(sa.text(f"SET LOCAL statement_timeout = {_RETIRE_TIMEOUT_MS}"))
             found = conn.execute(
                 sa.text(
-                    f"SELECT DISTINCT cardinality(embedding), COALESCE({ENDPOINT_TAG.format(column='embedding_model')}, false) FROM ("
+                    f"SELECT DISTINCT cardinality(embedding), CASE WHEN embedding_model IS NULL THEN {UNTAGGED} "
+                    f"WHEN {ENDPOINT_TAG.format(column='embedding_model')} THEN {ENDPOINT_TAGGED} "
+                    f"ELSE {BUILTIN_TAGGED} END FROM ("
                     "(SELECT embedding, embedding_model FROM corpus_chunks ORDER BY id LIMIT :rows) UNION ALL "
                     "(SELECT embedding, embedding_model FROM corpus_chunks ORDER BY id DESC LIMIT :rows)) edges "
                     "WHERE embedding IS NOT NULL"
                 ),
                 {"rows": int(rows)},
             ).all()
-        return {(int(r[0]), bool(r[1])) for r in found}
+        return {(int(r[0]), int(r[1])) for r in found}
 
     def has_side_vectors(self, model: str) -> bool:
         with self._engine.begin() as conn:
@@ -566,7 +571,7 @@ class CorpusChunksPgRepository:
 
     def stored_models(self) -> set[str]:
         found: set[str] = set()
-        in_column = {size for size, endpoint in self.sample_vector_shapes(VECTOR_SAMPLE_ROWS) if not endpoint}
+        in_column = {size for size, kind in self.sample_vector_shapes(VECTOR_SAMPLE_ROWS) if kind != ENDPOINT_TAGGED}
         legacy_first = sorted(BUILTIN_MODELS.items(), key=lambda item: item[0] != LEGACY_BUILTIN)
         with self._engine.begin() as conn:
             for key, (_, dim) in legacy_first:

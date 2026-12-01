@@ -635,7 +635,7 @@ def test_an_endpoint_fills_beside_the_builtin_vectors_then_takes_over_and_rolls_
 
     _chunk(world, "ck4", None)
     switched = embedding_backfill.backfill_missing_embeddings()
-    assert (switched["embedded"], switched["rest_seconds"]) == (1, 2 * emb.SERVING_TTL_S)
+    assert (switched["embedded"], switched["rest_seconds"]) == (1, embedding_backfill.CATCH_UP_SECONDS)
     assert state.search() == key
     assert _vectors(chunks, ["ck1", "ck2"]) == {"ck1": "endpoint", "ck2": "endpoint"}
     asked = len(served["requests"])
@@ -677,6 +677,7 @@ def test_an_endpoint_fills_beside_the_builtin_vectors_then_takes_over_and_rolls_
     ("builtin", "stored", "dimensions", "extra", "held"),
     [
         ("bge-m3", [1024], 1024, True, False),
+        ("bge-m3", ["tagged"], 1024, True, True),
         ("bge-small", [384], 8, True, True),
         ("bge-small", ["beside"], 8, True, True),
         ("bge-small", [384], 8, False, False),
@@ -693,7 +694,12 @@ def test_an_endpoint_is_held_back_only_when_there_are_builtin_vectors_to_keep_se
     monkeypatch.setitem(sys.modules, "sentence_transformers", module)
     settings[("embeddings", "dimensions")] = dimensions
     for i, size in enumerate(stored):
-        _chunk(world, f"ck{i}", None if size == "beside" else [0.1] * size)
+        _chunk(world, f"ck{i}", LARGE if size == "tagged" else None if size == "beside" else [0.1] * size)
+        if size == "tagged":
+            with world.begin() as conn:
+                conn.execute(
+                    sa.text("UPDATE corpus_chunks SET embedding_model = 'BAAI/bge-m3' WHERE id = :id"), {"id": f"ck{i}"}
+                )
         if size == "beside":
             with world.begin() as conn:
                 conn.execute(

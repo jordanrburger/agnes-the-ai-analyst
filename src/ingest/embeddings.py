@@ -31,6 +31,7 @@ MIN_COSINE_DEFAULT = {"bge-m3": 0.5, "bge-small": 0.58}
 SAME_TOPIC_COSINE = {"bge-m3": 0.57, "bge-small": 0.70}
 LEGACY_BUILTIN = "bge-small"
 BUILTIN_SEARCH = "builtin"
+UNTAGGED, BUILTIN_TAGGED, ENDPOINT_TAGGED = 0, 1, 2
 VECTOR_SAMPLE_ROWS = 2000
 CPU_PERCENT_DEFAULT = 25
 TRANSITION_READY = True
@@ -137,11 +138,15 @@ def _can_hold(builtin: str, endpoint_dimensions: int | None) -> bool:
 
     chunks = corpus_chunks_repo()
     shapes = chunks.sample_vector_shapes(VECTOR_SAMPLE_ROWS)
-    if (BUILTIN_MODELS[builtin][1], False) not in shapes and not chunks.has_side_vectors(builtin):
+    dimension = BUILTIN_MODELS[builtin][1]
+    held = any(size == dimension and kind != ENDPOINT_TAGGED for size, kind in shapes)
+    if not held and not chunks.has_side_vectors(builtin):
         return False
     if endpoint_dimensions is None:
         return True
-    return not any(tagged or size == endpoint_dimensions for size, tagged in shapes)
+    if any(kind == ENDPOINT_TAGGED for _, kind in shapes):
+        return False
+    return (dimension, BUILTIN_TAGGED) in shapes or not any(size == endpoint_dimensions for size, _ in shapes)
 
 
 def _stored_search(config) -> str:
@@ -258,6 +263,10 @@ def serving_model_key() -> str:
         return cached[1] if cached is not None else target
     _serving_cache = (time.monotonic(), key)
     return key
+
+
+def fingerprint_vector_key() -> str | None:
+    return None if _endpoint_config() is not None else vector_model_key()
 
 
 def vector_model_key() -> str | None:
