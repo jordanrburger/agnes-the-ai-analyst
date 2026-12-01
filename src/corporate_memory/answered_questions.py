@@ -247,6 +247,19 @@ def _aware(moment: datetime) -> datetime:
     return moment if moment.tzinfo else moment.replace(tzinfo=UTC)
 
 
+def _checked_until(questions: Sequence[Any], loaded: datetime) -> datetime:
+    from src.corporate_memory.item_vectors import QUESTION_KIND, vector_model
+    from src.repositories import search_index_repo
+
+    model = vector_model()
+    if model is None:
+        return loaded
+    ids = [str(q.question_id) for q in questions]
+    stored = search_index_repo().kind_vectors(model.fingerprint, QUESTION_KIND, ids)
+    waiting = [_aware(q.last_seen_at) for q in questions if str(q.question_id) not in stored and q.last_seen_at]
+    return min([loaded, *(moment - timedelta(microseconds=1) for moment in waiting)])
+
+
 def after_store(item_id: str, judging: Any) -> list[Answered]:
     from src.repositories import memory_items_repo
 
@@ -257,8 +270,9 @@ def after_store(item_id: str, judging: Any) -> list[Answered]:
     questions = _open_questions()
     if not questions:
         return []
+    until = _checked_until(questions, loaded)
     found = check_fact(item, questions, extractor=judging.model(), nearest=judging.nearest)
-    _mark(item.get("proposal_id"), loaded)
+    _mark(item.get("proposal_id"), until)
     return found
 
 
@@ -285,9 +299,17 @@ def sweep(
     ]
     if not waiting:
         return []
+    current = items_repo.current_many([str(r["item_id"]) for r, _, _ in waiting], reader=_reader())
+    waiting = [
+        entry
+        for entry in waiting
+        if (item := current.get(str(entry[0]["item_id"]))) is not None
+        and item.get("status") in (None, "active")
+        and int(item.get("revision") or 0) == int(entry[0]["revision"])
+    ]
     waiting.sort(key=lambda entry: (entry[2] is not None, entry[2] or moment))
     waiting = waiting[:SWEEP_EXAMINED]
-    current = items_repo.current_many([str(r["item_id"]) for r, _, _ in waiting], reader=_reader())
+    until = _checked_until(questions, loaded)
     found: list[Answered] = []
     judged = 0
     for row, asked, _ in waiting:
@@ -309,5 +331,5 @@ def sweep(
             found += answered
             closed = {done.question_id for done in answered}
             questions[:] = [q for q in questions if str(q.question_id) not in closed]
-        _mark(str(row["proposal_id"]), loaded)
+        _mark(str(row["proposal_id"]), until)
     return found
