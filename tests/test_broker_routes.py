@@ -368,9 +368,7 @@ def test_admin_identity_replays_with_admin_closed_outside_admin_reads(broker_app
     from app import switches
 
     real = switches.switch_value
-    monkeypatch.setattr(
-        switches, "switch_value", lambda name: False if name == "chat_broker_admin_reads" else real(name)
-    )
+    monkeypatch.setattr(switches, "switch_value", lambda name: False if name == "chat_broker_admin_reads" else real(name))
 
     tok = _seed_admin_session("broker_admin_closed@test.com", "broker_admin_closed1")
 
@@ -495,7 +493,7 @@ def test_no_admin_get_route_mints_a_credential(broker_app):
     import inspect
     import re
 
-    from app.api.broker import _ADMIN_PATH_PREFIX, _ADMIN_READ_METHODS, _route_requires_admin
+    from app.api.broker import _ADMIN_READ_METHODS, _ADMIN_PATH_PREFIX, _route_requires_admin
 
     # Anything that hands a caller a fresh bearer-ish secret. Deliberately
     # narrow: a CSRF token minted for a rendered form is not this (it is
@@ -711,11 +709,11 @@ def test_anthropic_proxy_never_asks_upstream_for_an_encoding_it_cannot_decode(br
     completion opaque to the sandbox AND to `parse_usage`, so a real billed
     call reached the `llm_calls` ledger as 0 tokens / $0.00.
     """
+    import app.api.broker as broker_mod
+
     # httpx's own table — the point of the assertion is the RELATION between
     # what we ask for and what this client can decode, not one literal value.
     from httpx._decoders import SUPPORTED_DECODERS
-
-    import app.api.broker as broker_mod
 
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-static-KEY")
     monkeypatch.setattr(broker_mod.httpx, "AsyncClient", _HeaderCapturingClient)

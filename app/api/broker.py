@@ -29,8 +29,8 @@ import re
 import time
 import uuid
 from collections.abc import Awaitable, Callable
-from datetime import UTC, datetime
-from typing import Any
+from datetime import UTC, datetime, timezone
+from typing import Any, Dict, Optional
 from urllib.parse import unquote, urlsplit
 
 import httpcore
@@ -75,14 +75,16 @@ from app.auth.jwt import create_access_token
 from app.auth.pat_resolver import ADMIN_GATE_CLOSED_CLAIM
 from app.chat.turn_context import TurnRecord, read_turn, started_no_later_than
 from app.chat.turn_usage import add_turn_timing, add_turn_usage
-from src.agent_action_policy import is_action_mode_session
-from src.agent_scope_intersection import agent_is_passthrough
-from src.audit_context import broker_replay
-from src.audit_helpers import log_safe
 from src.observability import otel as _otel
 from src.observability.llm_context import LlmCallContext
 from src.observability.llm_error_reason import classify_error_reason
 from src.observability.llm_record import LlmCallRecord, build_record
+from src.agent_action_policy import is_action_mode_session
+from src.agent_scope_intersection import agent_is_passthrough
+from src.source_access import outside_text
+from src.audit_context import broker_replay
+from src.audit_helpers import log_safe
+from src.workflows.agent_claims import note_step_refusal
 from src.repositories import (
     access_token_repo,
     agents_repo,
@@ -92,8 +94,6 @@ from src.repositories import (
     ticket_repo,
     users_repo,
 )
-from src.source_access import outside_text
-from src.workflows.agent_claims import note_step_refusal
 
 logger = logging.getLogger(__name__)
 
@@ -476,9 +476,9 @@ _FORWARDED_RESPONSE_HEADER_PREFIXES = ("anthropic-ratelimit-",)
 _FORWARDED_RESPONSE_HEADERS = ("retry-after", "x-agnes-admin-change")
 
 
-def _passthrough_response_headers(resp: httpx.Response) -> dict[str, str]:
+def _passthrough_response_headers(resp: httpx.Response) -> Dict[str, str]:
     """Rate-limit headers from ``resp`` that the caller should see verbatim."""
-    out: dict[str, str] = {}
+    out: Dict[str, str] = {}
     for key, value in resp.headers.items():
         lowered = key.lower()
         if lowered in _FORWARDED_RESPONSE_HEADERS or lowered.startswith(_FORWARDED_RESPONSE_HEADER_PREFIXES):
@@ -504,7 +504,7 @@ def _retry_after_seconds(resp: httpx.Response, attempt: int) -> float:
     return min(max(wait, 0.0), _RETRY_AFTER_CAP_SEC) + random.uniform(0, 0.25)
 
 
-def _add_anthropic_beta(headers: dict[str, str], beta: str) -> None:
+def _add_anthropic_beta(headers: Dict[str, str], beta: str) -> None:
     """Ensure ``beta`` is present in the ``anthropic-beta`` header, appending to
     any value the in-sandbox SDK already set rather than overwriting it. The
     header lookup is case-insensitive (the SDK may send ``Anthropic-Beta``)."""
@@ -518,7 +518,7 @@ def _add_anthropic_beta(headers: dict[str, str], beta: str) -> None:
     headers["anthropic-beta"] = beta
 
 
-def require_broker_ticket(request: Request) -> dict[str, Any]:
+def require_broker_ticket(request: Request) -> Dict[str, Any]:
     """Resolve the bearer ticket on the request. 401s if missing/unknown/expired.
 
     Plain ``def`` (not ``async def``) so FastAPI offloads it to the anyio
@@ -599,7 +599,7 @@ def _deny_gateway_ticket_scope(row: dict[str, Any], *, expected_gateway: bool) -
     raise HTTPException(status_code=401, detail="ticket_scope_mismatch")
 
 
-def _require_scope(row: dict[str, Any], *scopes: str) -> None:
+def _require_scope(row: Dict[str, Any], *scopes: str) -> None:
     """Hard-deny (401) + audit a ticket presented against the wrong-scope route.
 
     A ticket minted for the MCP loopback must never authenticate the main
@@ -748,7 +748,7 @@ def _replay_actor_user_id(session_id: str | None, session: Any = None) -> str | 
         return None
 
 
-async def _replay(request: Request, row: dict[str, Any], body: dict[str, Any]) -> httpx.Response:
+async def _replay(request: Request, row: Dict[str, Any], body: Dict[str, Any]) -> httpx.Response:
     """Replay a ``{method, path, body}`` request in-process under a freshly
     minted session JWT for the ticket's resolved identity.
 
@@ -903,7 +903,7 @@ async def _replay(request: Request, row: dict[str, Any], body: dict[str, Any]) -
     return resp
 
 
-def _to_response(resp: httpx.Response, extra_headers: dict[str, str] | None = None) -> Response:
+def _to_response(resp: httpx.Response, extra_headers: Optional[Dict[str, str]] = None) -> Response:
     response = Response(
         content=resp.content,
         status_code=resp.status_code,
@@ -919,7 +919,9 @@ def _to_response(resp: httpx.Response, extra_headers: dict[str, str] | None = No
     return response
 
 
-def _agent_and_caller_for_ticket(row: dict[str, Any], session: Any = None) -> tuple[dict[str, Any] | None, str | None]:
+def _agent_and_caller_for_ticket(
+    row: Dict[str, Any], session: Any = None
+) -> "tuple[Optional[Dict[str, Any]], Optional[str]]":
     """Resolve the ticket's chat session once and return ``(agent_row,
     caller_user_id)``.
 
@@ -1041,7 +1043,7 @@ async def _copilot_background_request(request: Request, row: dict[str, Any]) -> 
 
 
 @router.post("/agnes-api")
-async def agnes_api(request: Request, row: dict[str, Any] = Depends(require_broker_ticket)) -> Response:
+async def agnes_api(request: Request, row: Dict[str, Any] = Depends(require_broker_ticket)) -> Response:
     """Replay a main-CLI request under the ticket's resolved identity."""
     _require_scope(row, "main")
     body = await request.json()
@@ -1050,7 +1052,7 @@ async def agnes_api(request: Request, row: dict[str, Any] = Depends(require_brok
 
 
 @router.post("/agnes-mcp")
-async def agnes_mcp(request: Request, row: dict[str, Any] = Depends(require_broker_ticket)) -> Response:
+async def agnes_mcp(request: Request, row: Dict[str, Any] = Depends(require_broker_ticket)) -> Response:
     """Replay an MCP-subprocess request under the ticket's resolved identity."""
     _require_scope(row, "mcp")
     body = await request.json()
@@ -1059,7 +1061,7 @@ async def agnes_mcp(request: Request, row: dict[str, Any] = Depends(require_brok
 
 
 @router.post("/agnes-foundation")
-async def agnes_foundation(request: Request, row: dict[str, Any] = Depends(require_broker_ticket)) -> Response:
+async def agnes_foundation(request: Request, row: Dict[str, Any] = Depends(require_broker_ticket)) -> Response:
     """Forward the native sandbox's Streamable-HTTP MCP request to Agnes's foundation MCP server.
 
     Gated on the ``foundation_mcp`` ticket scope, which no other broker route
@@ -1109,7 +1111,7 @@ def _within_data_apps_prefix(path: str) -> bool:
     return path == _DATA_APPS_PATH_PREFIX or path.startswith(_DATA_APPS_PATH_PREFIX + "/")
 
 
-def _ticket_owner_for_git(session_id: str) -> dict[str, Any]:
+def _ticket_owner_for_git(session_id: str) -> Dict[str, Any]:
     """The user a brokered git request runs as — solo sessions only.
 
     Deliberately narrower than `_mint_identity_jwt`. Pushing to an app's repo
@@ -1144,7 +1146,7 @@ async def data_apps_git_broker(
     slug: str,
     path: str,
     request: Request,
-    row: dict[str, Any] = Depends(require_broker_ticket),
+    row: Dict[str, Any] = Depends(require_broker_ticket),
 ) -> Response:
     """Carry a sandbox's git traffic to a hosted app's repo.
 
@@ -1292,7 +1294,7 @@ router.add_api_route(
 
 
 @router.post("/data-apps")
-async def data_apps_broker(request: Request, row: dict[str, Any] = Depends(require_broker_ticket)) -> Response:
+async def data_apps_broker(request: Request, row: Dict[str, Any] = Depends(require_broker_ticket)) -> Response:
     """Replay a sandboxed authoring agent's request under the ticket identity,
     confined to the `/api/data-apps` control-plane surface.
 
@@ -1372,11 +1374,11 @@ async def data_apps_broker(request: Request, row: dict[str, Any] = Depends(requi
     return _to_response(resp)
 
 
-def _completion_request_hints(raw_body: bytes, vertex_target: Any) -> tuple[str | None, bool]:
+def _completion_request_hints(raw_body: bytes, vertex_target: Any) -> "tuple[Optional[str], bool]":
     """``(model, stream)`` as the request declares them — the model from the
     Vertex path when the call is a native Vertex invocation, else from the
     Messages body. Never raises: a malformed body is the upstream's 400."""
-    model: str | None = getattr(vertex_target, "model", None) if vertex_target is not None else None
+    model: Optional[str] = getattr(vertex_target, "model", None) if vertex_target is not None else None
     stream = False
     try:
         parsed = json.loads(raw_body)
@@ -1388,7 +1390,7 @@ def _completion_request_hints(raw_body: bytes, vertex_target: Any) -> tuple[str 
     return model, stream
 
 
-def _turn_for_row(row: dict[str, Any], *, started_at: datetime) -> TurnRecord | None:
+def _turn_for_row(row: Dict[str, Any], *, started_at: datetime) -> Optional[TurnRecord]:
     """The live chat turn for the ticket's session, if one was published.
 
     ``None`` when the ticket carries no session, when no turn is in flight,
@@ -1420,11 +1422,11 @@ def _turn_for_row(row: dict[str, Any], *, started_at: datetime) -> TurnRecord | 
 
 
 def _completion_context(
-    row: dict[str, Any],
+    row: Dict[str, Any],
     *,
-    agent_row: dict[str, Any] | None,
-    caller_user_id: str | None,
-    turn: TurnRecord | None = None,
+    agent_row: Optional[Dict[str, Any]],
+    caller_user_id: Optional[str],
+    turn: Optional[TurnRecord] = None,
     job_id: str | None = None,
 ) -> LlmCallContext:
     """The labels for one brokered completion: what work it is, whose it is.
@@ -1481,7 +1483,7 @@ def _upstream_error_envelope(body: bytes | None) -> dict[str, Any] | None:
     return error if isinstance(error, dict) else None
 
 
-def _upstream_error_type(body: bytes | None) -> str | None:
+def _upstream_error_type(body: Optional[bytes]) -> Optional[str]:
     """The provider's own name for why it refused, or ``None``.
 
     A 4xx/5xx from the Messages API answers
@@ -1534,21 +1536,21 @@ def _record_completion(
     context: LlmCallContext,
     span: Any,
     upstream: str,
-    model_requested: str | None,
-    usage: dict[str, Any] | None,
-    status_code: int | None,
-    latency_ms: int | None,
-    summary: _otel.CompletionSummary,
-    error: BaseException | None = None,
+    model_requested: Optional[str],
+    usage: Optional[Dict[str, Any]],
+    status_code: Optional[int],
+    latency_ms: Optional[int],
+    summary: "_otel.CompletionSummary",
+    error: Optional[BaseException] = None,
     response_truncated: bool = False,
-    upstream_error_type: str | None = None,
+    upstream_error_type: Optional[str] = None,
     upstream_error_reason: str | None = None,
-    stream_ended_by: str | None = None,
-    bytes_forwarded: int | None = None,
+    stream_ended_by: Optional[str] = None,
+    bytes_forwarded: Optional[int] = None,
     call_id: str | None = None,
     provider: str | None = None,
     external_rates: bool = False,
-) -> LlmCallRecord | None:
+) -> Optional[LlmCallRecord]:
     """Build, price and buffer the ``llm_calls`` row for one completion.
 
     Runs for EVERY completion — export on or off, agent-bound or not, and
@@ -1651,7 +1653,7 @@ def _record_completion(
 
 async def _start_otel_completion_span(
     *,
-    row: dict[str, Any],
+    row: Dict[str, Any],
     raw_body: bytes,
     vertex_target: Any,
     upstream: str,
@@ -1706,16 +1708,16 @@ async def _routing_authority(request: Request, raw_body: bytes, chat_cfg: Any) -
 
 
 async def _agent_policy_gate(
-    row: dict[str, Any],
-    agent_row: dict[str, Any],
+    row: Dict[str, Any],
+    agent_row: Dict[str, Any],
     session: Any,
     chat_cfg: Any,
-    model_error: str | None,
-) -> tuple[dict[str, str], tuple[float, float] | None]:
+    model_error: Optional[str],
+) -> tuple[Dict[str, str], Optional[tuple[float, float]]]:
     budget_ttl_s = getattr(chat_cfg, "agent_api_budget_cache_ttl_s", 60)
     budget = agent_row.get("token_budget_monthly")
-    month_total: int | None = None
-    budget_headers: dict[str, str] = {}
+    month_total: Optional[int] = None
+    budget_headers: Dict[str, str] = {}
     if budget is not None:
         month_total = await asyncio.to_thread(cached_month_total, agent_row["id"], budget_ttl_s)
         budget_headers = {
@@ -1759,8 +1761,8 @@ _COUNT_DROPPED_HEADERS = frozenset(
 
 
 def _count_request(
-    body: bytes, model: str | None, *, upstream_base: str, vertex_mode: bool, chat_cfg: Any
-) -> tuple[str, bytes] | None:
+    body: bytes, model: Optional[str], *, upstream_base: str, vertex_mode: bool, chat_cfg: Any
+) -> Optional[tuple[str, bytes]]:
     try:
         payload = json.loads(body)
     except (TypeError, ValueError):
@@ -1783,8 +1785,8 @@ def _count_request(
 
 
 async def _count_input_tokens(
-    client: httpx.AsyncClient, target: tuple[str, bytes] | None, headers: dict[str, str]
-) -> int | None:
+    client: httpx.AsyncClient, target: Optional[tuple[str, bytes]], headers: Dict[str, str]
+) -> Optional[int]:
     if target is None:
         return None
     url, body = target
@@ -1802,7 +1804,7 @@ async def _count_input_tokens(
     return None
 
 
-def _budget_refusal(row: dict[str, Any], run_state: tuple[float, float]) -> HTTPException:
+def _budget_refusal(row: Dict[str, Any], run_state: tuple[float, float]) -> HTTPException:
     budget_limit, spent = run_state
     mark_budget_refused(row.get("session_id"), AnswerUnaffordable.code)
     return HTTPException(
@@ -1818,19 +1820,19 @@ def _budget_refusal(row: dict[str, Any], run_state: tuple[float, float]) -> HTTP
 
 
 async def _capped_to_run_budget(
-    row: dict[str, Any],
+    row: Dict[str, Any],
     body: bytes,
-    run_state: tuple[float, float] | None,
-    model: str | None,
+    run_state: Optional[tuple[float, float]],
+    model: Optional[str],
     wire: str = MESSAGES_WIRE,
     *,
     external_rates: bool = False,
-    count: Callable[[], Awaitable[int | None]] | None = None,
+    count: Optional[Callable[[], Awaitable[Optional[int]]]] = None,
 ) -> CappedBody:
     if run_state is None:
         return CappedBody(body, None)
 
-    def capped(tokens: int | None) -> CappedBody:
+    def capped(tokens: Optional[int]) -> CappedBody:
         return cap_body(body, run_state, model, wire, external_rates=external_rates, input_tokens=tokens)
 
     try:
@@ -1851,13 +1853,13 @@ async def _capped_to_run_budget(
 
 
 async def _note_capped_stop(
-    context: LlmCallContext | None,
-    capped: int | None,
-    stop_reason: str | None,
+    context: Optional[LlmCallContext],
+    capped: Optional[int],
+    stop_reason: Optional[str],
     *,
-    run_state: tuple[float, float] | None = None,
-    model: str | None = None,
-    usage: dict[str, Any] | None = None,
+    run_state: Optional[tuple[float, float]] = None,
+    model: Optional[str] = None,
+    usage: Optional[Dict[str, Any]] = None,
 ) -> None:
     if context is None:
         return
@@ -1867,7 +1869,7 @@ async def _note_capped_stop(
 
 @router.post("/anthropic", name="anthropic_proxy_bare")
 @router.post("/anthropic/{subpath:path}", name="anthropic_proxy_subpath")
-async def anthropic_proxy(request: Request, row: dict[str, Any] = Depends(require_broker_ticket)) -> Response:
+async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(require_broker_ticket)) -> Response:
     """Inject the real Anthropic API key server-side and forward to the
     pinned Anthropic API — the sandbox's dummy key is discarded, and the
     target host is never taken from the agent-supplied request.
@@ -2086,7 +2088,7 @@ async def _anthropic_forward(request: Request, row: dict[str, Any], *, upstream_
     agent_row: dict[str, Any] | None = None
     caller_user_id: str | None = None
     budget_headers: dict[str, str] = {}
-    run_state: tuple[float, float] | None = None
+    run_state: Optional[tuple[float, float]] = None
     if is_completion:
         # Off the event loop, and reusing `llm_scope_session` when the `llm`-scope
         # check above already read that row (issue #2246): this is 1-3
@@ -2288,7 +2290,7 @@ async def _anthropic_forward(request: Request, row: dict[str, Any], *, upstream_
         upstream_base = vertex_upstream_base(getattr(chat_cfg, "vertex_region", ""))
     else:
         upstream_base = _ANTHROPIC_BASE_URL
-    count_tokens_key: str | None = None
+    count_tokens_key: Optional[str] = None
     if is_count_tokens_post:
         count_tokens_key = broker_count_tokens_cache.cache_key(
             upstream_base, outbound_path, request.url.query, outbound_body, headers
@@ -2318,21 +2320,21 @@ async def _anthropic_forward(request: Request, row: dict[str, Any], *, upstream_
         upstream_label = "dispatcher"
     else:
         upstream_label = "vertex" if vertex_mode else "anthropic"
-    completion_context: LlmCallContext | None = None
-    requested_model: str | None = None
+    completion_context: Optional[LlmCallContext] = None
+    requested_model: Optional[str] = None
     # Which chat turn this call belongs to (spec 3.2). The engine propagates
     # no trace context, so the turn announces itself over the coordination
     # backend and the broker reads it here — one small read per completion.
     # A `traceparent` request header would be preferred if the engine ever
     # sent one; until then this is the only link that exists.
-    turn: TurnRecord | None = None
+    turn: Optional[TurnRecord] = None
     if is_completion:
         # The completion's own start, wall-clock — the reference finding A
         # compares the turn record's ``started_at`` against. Captured here,
         # before the coordination read, rather than reusing the monotonic
         # ``forward_started`` below (that clock has no wall-clock epoch to
         # compare against a published ISO timestamp with).
-        completion_started_at = datetime.now(UTC)
+        completion_started_at = datetime.now(timezone.utc)
         turn = _turn_for_row(row, started_at=completion_started_at)
         completion_context = _completion_context(row, agent_row=agent_row, caller_user_id=caller_user_id, turn=turn)
         requested_model, _requested_stream = _completion_request_hints(raw_body, vertex_target)
@@ -2447,8 +2449,8 @@ async def _anthropic_forward(request: Request, row: dict[str, Any], *, upstream_
                     raise
 
         async def count_input(
-            body: bytes = outbound_body, model: str | None = requested_model, sent: dict[str, str] = headers
-        ) -> int | None:
+            body: bytes = outbound_body, model: Optional[str] = requested_model, sent: Dict[str, str] = headers
+        ) -> Optional[int]:
             if use_dispatcher:
                 return None
             target = await asyncio.to_thread(
