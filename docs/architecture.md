@@ -2404,8 +2404,10 @@ grant is revoked when the job ends. A runner that does not echo
 the row back without spending a try, as do a busy browser, a refused payload
 and a runner that could not be reached at all; a runner connection that fails
 after the request was sent spends the try (`runner_lost`), because the app may
-have been opened. A usable picture (same checks as above, and no request to the app's own
-host answered with an error other than `404`) is
+have been opened. A usable picture (same checks as above, except that a `4xx` on a request
+never fails it, and, unless the first screen set the ready marker, no request to
+the app's own host answered with a `5xx`; the driver reports that as
+`own_host_server_error`, apart from its capped list of failed requests) is
 normalised to the same 1200x900 JPEG and stored in the data-app files object
 store at `data-app-screenshots/{app_id}/{deployment}-{lease}.jpg`, only when the
 main document answered 2xx; one transaction then takes the app's advisory lock,

@@ -47,9 +47,10 @@ is taken only for apps that read data as their owner or a Service account, never
 data as each viewer, and only on an instance where apps have their own web address. It stops showing
 when the app changes owner or the identity it reads data as, and when new code is deployed: until the new
 deployment's app screenshot is taken, the card shows the placeholder. Waking a sleeping app keeps the app
-screenshot, because the code is the same. {{ brand }} opens the app at most three times per deployment in total,
-and a failed attempt never replaces an earlier app screenshot; a first screen on which one of the app's own
-requests failed (an error answer from the app, not a missing file) counts as failed. If your app needs a signed-in person to draw anything, or opening it
+screenshot, because the code is the same. {{ brand }} opens the app at most three times for the same deployed code
+when the app screenshot keeps failing, and a failed attempt never replaces an earlier app screenshot; a first
+screen that is not marked ready and on which the app itself answered one of its own requests with a server error
+counts as failed. If your app needs a signed-in person to draw anything, or opening it
 has a side effect, upload a cover image instead. An app can tell {{ brand }} its first screen is ready by setting
 `window.__agnesReady = true` once its first data has rendered, or by adding
 `<meta name="agnes-ready">` to the page (in Streamlit,

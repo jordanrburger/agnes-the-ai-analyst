@@ -1,7 +1,7 @@
 ### Added
 - **A hosted data app's card now shows an app screenshot of its first screen.**
   After a new deployment reaches running, Agnes opens the app as a neutral
-  visitor (no name, email or groups, at most three times per deployment) and
+  visitor (no name, email or groups, at most three times per deployed code) and
   takes an app screenshot for its card on `/apps` and in Artifacts, unless the
   owner uploaded a cover image, which always wins. Only for apps that read data
   as their owner or a Service account, on an instance where apps have their own
