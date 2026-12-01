@@ -194,7 +194,53 @@ def check_fact(
         questions.remove(question)
         found.append(Answered(str(question.question_id), str(item["id"]), verdict[1]))
         logger.info("brain: open question %s answered by %s: %s", question.question_id, item["id"], verdict[1])
+    _settle_definitions(item, extractor=extractor, nearest=nearest)
     return found
+
+
+@dataclass(frozen=True)
+class _OpenDefinition:
+    question_id: str
+    subject: str
+    signal_ids: tuple[str, ...]
+
+
+def _open_definitions() -> list[_OpenDefinition]:
+    from src.corporate_memory.question_join import normalised_key
+    from src.repositories import memory_signal_placements_repo
+
+    grouped: dict[str, list[dict]] = {}
+    for row in memory_signal_placements_repo().open_definitions():
+        subject = str(row.get("subject") or "").strip()
+        if subject and str(row.get("scope") or "") == "all":
+            grouped.setdefault(normalised_key(subject), []).append(row)
+    return [
+        _OpenDefinition(
+            question_id=str(rows[0]["signal_id"]),
+            subject=str(rows[0]["subject"]).strip(),
+            signal_ids=tuple(str(r["signal_id"]) for r in rows),
+        )
+        for rows in grouped.values()
+    ]
+
+
+def _settle_definitions(item: dict, *, extractor: Any, nearest: Callable[[str], list]) -> int:
+    from src.repositories import memory_signal_placements_repo
+
+    settled = 0
+    try:
+        definitions = _open_definitions()
+        for definition in candidates(_fact_text(item), definitions):
+            others = [c for c in nearest(definition.subject) if c.id != item["id"]][:MAX_OTHER_FACTS]
+            facts = [(str(item["id"]), _fact_text(item)), *((str(c.id), c.text) for c in others)]
+            verdict = ask(extractor, definition, facts)
+            if verdict is None or verdict[0] != str(item["id"]):
+                continue
+            settled += memory_signal_placements_repo().settle(list(definition.signal_ids))
+            logger.info("brain: definition %s settled by %s: %s", definition.subject, item["id"], verdict[1])
+    except Exception:
+        logger.warning("brain: settling definitions for %s failed", item.get("id"), exc_info=True)
+    return settled
 
 
 def _open_questions() -> list[Any]:
@@ -239,8 +285,6 @@ def after_store(item_id: str, judging: Any) -> list[Answered]:
         return []
     loaded = datetime.now(UTC)
     questions = _open_questions()
-    if not questions:
-        return []
     found = check_fact(item, questions, extractor=judging.model(), nearest=judging.nearest)
     _mark(item.get("proposal_id"), loaded)
     return found

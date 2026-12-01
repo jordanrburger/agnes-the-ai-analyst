@@ -68,7 +68,7 @@ The tab says for each gap what kind it is and where it went (the metric owner, b
 
 With Brain autopilot on, the improvement agent sorts each remark from a conversation about missing or wrong knowledge into one of five places:
 
-- **A definition nobody has settled** is written only on the Brain Page about its subject, in a short **Not settled yet** part, and never as a fact. It appears nowhere else and nobody is notified. A definition waits until a page covers its subject.
+- **A definition nobody has settled** is written only on the Brain Page about its subject, in a short **Not settled yet** part, and never as a fact. It appears nowhere else and nobody is notified. A definition waits until a page covers its subject, and its line goes away once a stored fact that reaches everyone settles it.
 - **A brief**: one source gap for each table, each table to build from data {{ brand }} already has, and each access setup. Later remarks about the same subject join it and the brief is rewritten, so you read one gap instead of many.
 - **A data request**: data that is not in {{ brand }} is filed as a data request. When no request can be filed yet, for example because the daily limit is reached, the remark stays where it was: a source gap or an open question.
 - **An open question**: a question stays on the Open questions tab, and the same questions join. A source gap sorted here stays open as a source gap.
