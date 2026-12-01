@@ -2082,22 +2082,22 @@ _PART_OPS = {
 }
 
 
-def _meta_change(item: dict) -> str:
-    parts: list[str] = []
-    if "title" in item:
-        parts.append(f"title -> {_raw(item.get('title'))}")
-    if "summary" in item:
-        summary = item.get("summary")
-        parts.append("summary cleared" if summary == "" else f"summary -> {_raw(summary)}")
+def _meta_facts(ctx: _Ctx, position: int, item: dict) -> None:
+    fields = [name for name in ("keywords", "title", "summary") if name in item]
+    ctx.fact(f"Change {position}", "set " + ", ".join(fields) if fields else "no title, summary or keywords given")
     if "keywords" in item:
         keywords = item.get("keywords")
         if keywords in ("", []):
-            parts.append("keywords cleared")
+            ctx.fact("New keywords", "cleared")
         elif isinstance(keywords, list):
-            parts.append(f"keywords -> {', '.join(_raw(word) for word in keywords)}")
+            ctx.fact("New keywords", _raw(", ".join(str(word) for word in keywords)))
         else:
-            parts.append(f"keywords -> {_raw(keywords)}")
-    return "; ".join(parts) or "no title, summary or keywords given"
+            ctx.fact("New keywords", _raw(keywords))
+    if "title" in item:
+        ctx.fact("New title", _raw(item.get("title")))
+    if "summary" in item:
+        summary = item.get("summary")
+        ctx.fact("New summary", "cleared" if summary == "" else _raw(summary))
 
 
 def _artifact_render(ctx: _Ctx) -> None:
@@ -2151,7 +2151,7 @@ def _artifact_edit(ctx: _Ctx) -> None:
         for position, item in enumerate(items, start=1):
             kind = item.get("op")
             if kind == "set_meta":
-                ctx.fact(f"Change {position}", _raw(_meta_change(item)))
+                _meta_facts(ctx, position, item)
                 if ctx.get("to") == "working_copy":
                     ctx.refuse("title, summary and keywords change a published version, not a working copy")
                 continue

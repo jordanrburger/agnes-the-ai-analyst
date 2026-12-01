@@ -640,3 +640,28 @@ def test_r11_a_set_meta_title_with_repeated_spaces_keeps_its_parts_through_expor
     new = _import_now(c, tok, _export(c, tok, aid))
     assert ComposedArtifacts(_service()).is_composed(new, 2)
     assert c.get(f"/api/artifacts/imports/{new}", headers=tok).json()["report"]["parts_not_kept"] == []
+
+
+def test_r11_set_meta_counts_on_a_composed_version_when_its_text_replacement_changes_nothing(
+    state_backend, seeded_app_both, monkeypatch
+):
+    _, _, aid = _env(state_backend, seeded_app_both, monkeypatch)
+
+    saved = _edit(
+        aid,
+        [
+            {"op": "replace_text", "old": "The pilot takes six weeks.", "new": "The pilot takes six weeks."},
+            {"op": "set_meta", "keywords": ["pilot"]},
+        ],
+        key="same-text",
+    )
+
+    assert (saved["published_version"], saved["receipt"]["metadata_changed"]) == (2, ["keywords"])
+    assert saved["receipt"]["text_changes"] == 0 and not saved["receipt"]["parts"]["content"]["changed"]
+    with pytest.raises(ArtifactError) as nothing:
+        _edit(
+            aid,
+            [{"op": "replace_text", "old": "The pilot takes six weeks.", "new": "The pilot takes six weeks."}],
+            key="same-only",
+        )
+    assert (nothing.value.code, _live(aid)) == ("invalid_edit", 2)

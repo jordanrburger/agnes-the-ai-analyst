@@ -166,7 +166,7 @@ def _patch(text: str, old: str, new: str, *, index: int, part: str) -> str:
     return text.replace(old, new, 1)
 
 
-def apply(parts: model.Parts, ops: list[dict[str, Any]]) -> tuple[model.Parts, int]:
+def apply(parts: model.Parts, ops: list[dict[str, Any]], *, allow_unchanged: bool = False) -> tuple[model.Parts, int]:
     from src.artifacts import text_edit
     from src.artifacts.text_edit import Replacement
 
@@ -184,9 +184,14 @@ def apply(parts: model.Parts, ops: list[dict[str, Any]]) -> tuple[model.Parts, i
                         f"Operation {index + 1}: span ids belong to legacy HTML versions; use set_text with a block id",
                         operation=index,
                     )
-                planned = text_edit.plan(grammar.serialize(root), None, [Replacement(new=op["new"], old=op["old"])])
+                planned = text_edit.plan(
+                    grammar.serialize(root),
+                    None,
+                    [Replacement(new=op["new"], old=op["old"])],
+                    allow_unchanged=allow_unchanged,
+                )
                 root = grammar.parse(planned.html)
-                text_changes += 1
+                text_changes += planned.text_changes
             elif kind == "set_text":
                 grammar.set_text(root, op["block_id"], op["text"])
                 text_changes += 1
@@ -307,7 +312,7 @@ class ComposedEdit:
         taken = self._taken(artifact_id, take) if take else {}
         for role, loaded in taken.items():
             parts = parts.with_(**{role: copy.deepcopy(getattr(loaded.parts, role))})
-        parts, text_changes = apply(parts, ops)
+        parts, text_changes = apply(parts, ops, allow_unchanged=meta_changed)
         resolved = model.resolve_design(parts.design, self.artifacts.design_systems, self.artifacts.store)
         warnings = compatibility(parts, taken, resolved.css)
         built = self.composed.prepare(artifact_id, parts, title)

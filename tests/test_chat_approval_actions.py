@@ -1025,11 +1025,18 @@ def test_an_artifact_edit_card_shows_the_proposed_title_summary_and_keywords(rea
         "idempotency_key": "k",
         "ops": [{"op": "set_meta", "title": "Q4 revenue review", "summary": "", "keywords": []}],
     }
+    long_summary = {**args, "ops": [{"op": "set_meta", "summary": "s" * 2000, "keywords": []}]}
 
     card = _preview("artifact_edit", args)
     copy = _preview("artifact_edit", {**args, "to": "working_copy"})
+    long = _facts(_preview("artifact_edit", long_summary))
 
-    change = _facts(card)["Change 1"]
-    assert "title -> Q4 revenue review" in change and "summary cleared" in change and "keywords cleared" in change
-    assert "unsupported" not in change and card["refusals"] == []
+    facts = _facts(card)
+    assert (facts["New title"], facts["New summary"], facts["New keywords"]) == (
+        "Q4 revenue review",
+        "cleared",
+        "cleared",
+    )
+    assert "unsupported" not in facts["Change 1"] and card["refusals"] == []
+    assert long["New keywords"] == "cleared" and long["New summary"].startswith("sss")
     assert copy["refusals"] == ["title, summary and keywords change a published version, not a working copy"]
