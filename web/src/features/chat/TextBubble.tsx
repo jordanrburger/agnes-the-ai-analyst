@@ -32,7 +32,7 @@ export const inBubbles = (entries: readonly BubbleEntry[]): ReactNode[] => {
       <div
         key={`bubble-${out.length}`}
         data-answer-bubble
-        className="tw:w-fit tw:max-w-full tw:rounded-2xl tw:bg-muted tw:px-3 tw:py-2"
+        className="tw:w-fit tw:max-w-full tw:rounded-xl tw:bg-muted tw:px-3 tw:py-2 tw:wrap-anywhere"
       >
         {run}
       </div>,

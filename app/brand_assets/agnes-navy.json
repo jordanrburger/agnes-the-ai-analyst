@@ -138,6 +138,7 @@
         "--ds-map-rejected": "#dc2626",
         "--ds-map-superseded": "#6b7280",
         "--ds-mask": "#000000",
+        "--ds-message-user": "#eef0ff",
         "--ds-primary": "#15724c",
         "--ds-primary-dark": "#0f5e3e",
         "--ds-primary-ink": "#ffffff",
