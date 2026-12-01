@@ -39,9 +39,10 @@ function answer(key) {
 }
 
 const fetch = async (url, init) => {
-  const path = url.replace('/p/sh1/data', '') || '/';
+  const [bare, query] = url.split('?');
+  const path = bare.replace('/p/sh1/data', '') || '/';
   const key = init.method + ' ' + path;
-  calls.push({key, at: clock, auth: init.headers.Authorization || null, credentials: init.credentials});
+  calls.push({key, query: query || null, at: clock, auth: init.headers.Authorization || null, credentials: init.credentials});
   await new Promise(r => setImmediate(r));   // stay async, like the network
   let [status, body] = answer(key);
   if (status === 'defer') { [status, body] = await body; }
@@ -236,7 +237,7 @@ const scenarios = {
     let asked = 0;
     const gate = new Promise(r => { open = r; });
     const gated = async (url, init) => {
-      if (init.method === 'POST' && url.endsWith('/refresh')) { asked += 1; await gate; }
+      if (init.method === 'POST' && url.split('?')[0].endsWith('/refresh')) { asked += 1; await gate; }
       return fetch(url, init);
     };
     load({fetch: gated});
@@ -431,6 +432,193 @@ const scenarios = {
     return {a: a.rows, b: b.rows, bad: bad.rows, c, a2: a2.rows, late, lapsed, refreshes,
       reads: firstReads, laterReads: count('GET /a'), lapsedReads: count('GET /b'),
       cold: cold.rows, panel, coldReads: count('GET /d')};
+  },
+
+  async progressive_refresh_delivers_each_entry() {
+    const running = {run_id: 'r1', status: 'running', sequence: 0, completed: [], error: null, poll_after_ms: 500};
+    const first = {...running, sequence: 1, completed: ['a'], refused: {}, omitted: [],
+      snapshots: {a: {columns: ['v'], rows: [['a']]}}};
+    const quiet = {...running, sequence: 1, refused: {}, omitted: [], snapshots: {}};
+    const second = {...running, sequence: 2, completed: ['b'], refused: {}, omitted: [],
+      snapshots: {b: {columns: ['v'], rows: [['b']]}}};
+    const last = {...running, status: 'done', sequence: 3, completed: [], refused: {}, omitted: [],
+      snapshots: {}, refreshed: true, generation: 0};
+    routes = {
+      'GET /': [MANIFEST],
+      'POST /refresh': [[202, running]],
+      'GET /a': [[409, {error: 'refresh_required'}]],
+      'GET /b': [[409, {error: 'refresh_required'}]],
+      'GET /refresh/r1': [[200, first], [200, quiet], [200, second], [200, last]],
+    };
+    const Agnes = load();
+    await settle();
+    const got = {};
+    let summary = null;
+    let progress = 0;
+    let listening = false;
+    const panels = {};
+    Agnes.onData((freshness, reason) => {
+      if (reason === 'progress') { progress += 1; }
+      if (!listening) { return; }
+      ['a', 'b'].forEach(name => Agnes.data(name).then(r => { panels[name] = r.rows; }, () => {}));
+    });
+    listening = true;
+    ['a', 'b'].forEach(name => Agnes.data(name).then(r => { got[name] = r.rows; }));
+    await settle();
+    Agnes.refresh().then(s => { summary = s; });
+    await runNext();
+    const afterFirst = Object.keys(got);
+    for (let poll = 0; poll < 3; poll++) { await runNext(); await settle(); }
+    return {afterFirst, a: got.a, b: got.b, progress, panels, status: summary && summary.status, run: summary && summary.run_id,
+      leaked: summary ? ['snapshots', 'completed'].filter(k => k in summary) : null,
+      reads: {a: count('GET /a'), b: count('GET /b')},
+      posts: calls.filter(c => c.key === 'POST /refresh').map(c => c.query),
+      polls: calls.filter(c => c.key === 'GET /refresh/r1').map(c => c.query)};
+  },
+
+  async progress_updates_only_completed_panels() {
+    const running = {run_id: 'r1', status: 'running', sequence: 0, completed: [], error: null, poll_after_ms: 500};
+    const step = (sequence, completed, snapshots) => [200, {...running, sequence, completed, refused: {}, omitted: [], snapshots}];
+    routes = {
+      'GET /': [[200, {mode: 'viewer', refresh_min_interval_s: 60, queries: [
+        {name: 'a', parameters: [{name: 'from', type: 'date'}, {name: 'to', type: 'date'}]}, {name: 'b'}, {name: 'c'}, {name: 'd'}]}]],
+      'GET /b': [[409, {error: 'refresh_required'}]],
+      'GET /d': [[409, {error: 'refresh_required'}]],
+      'GET /c': [[200, {columns: ['value'], rows: [[1]]}]],
+      'POST /a/runs': [[200, {run_key: 'k1', status: 'ready', columns: ['value'], rows: [[42]]}]],
+      'POST /refresh': [[202, running]],
+      'GET /refresh/r1': [step(1, ['b'], {b: {columns: ['value'], rows: [[2]]}}), step(1, [], {}),
+        step(2, ['c'], {c: {columns: ['value'], rows: [[3]]}}), [200, {...running, status: 'done', sequence: 3,
+          completed: [], refused: {}, omitted: [], snapshots: {}, refreshed: true, generation: 0}]],
+    };
+    const defined = loadComponents();
+    await settle();
+    const filtered = new defined['agnes-kpi']();
+    filtered.setAttribute('query', 'a');
+    filtered.setAttribute('value', 'value');
+    filtered.connectedCallback();
+    filtered.applyRange({last_days: 90});
+    const plain = new defined['agnes-kpi']();
+    plain.setAttribute('query', 'b');
+    plain.setAttribute('value', 'value');
+    plain.connectedCallback();
+    const warm = new defined['agnes-kpi']();
+    warm.setAttribute('query', 'c');
+    warm.setAttribute('value', 'value');
+    warm.connectedCallback();
+    const targeted = new defined['agnes-kpi']();
+    targeted.setAttribute('query', 'b');
+    targeted.setAttribute('value', 'value');
+    targeted.setAttribute('target-query', 'd');
+    targeted.setAttribute('target-value', 'value');
+    targeted.connectedCallback();
+    await settle();
+    const tile = el => {
+      let found = null;
+      (function walk(n) { if (String(n.className || '').split(' ').includes('agnes-value')) { found = n.text; } (n.children || []).forEach(walk); })(el);
+      return found;
+    };
+    const before = count('POST /a/runs');
+    const warmBefore = count('GET /c');
+    await runNext();
+    await settle();
+    const valueBeforeTarget = tile(targeted);
+    for (let poll = 0; poll < 2; poll++) { await runNext(); await settle(); }
+    const during = count('POST /a/runs');
+    await runNext();
+    await settle();
+    return {before, during, plain: tile(plain), reads: count('GET /b'), warm: tile(warm), valueBeforeTarget,
+      warmReads: [warmBefore, count('GET /c')], progressive: calls.filter(c => c.key === 'POST /refresh').map(c => c.query)};
+  },
+
+  async a_late_read_never_replaces_a_delivered_entry() {
+    let release = null;
+    const deferred = new Promise(resolve => { release = resolve; });
+    const running = {run_id: 'r1', status: 'running', sequence: 0, completed: [], error: null, poll_after_ms: 500};
+    routes = {
+      'GET /': [MANIFEST],
+      'GET /a': [['defer', deferred]],
+      'POST /refresh': [[202, running]],
+      'GET /refresh/r1': [[200, {...running, sequence: 1, completed: ['a'], refused: {}, omitted: [],
+        snapshots: {a: {columns: ['v'], rows: [['new']]}}}], [200, {...running, sequence: 1, refused: {}, omitted: [], snapshots: {}}]],
+    };
+    const Agnes = load();
+    await settle();
+    let early = null;
+    let listened = null;
+    Agnes.data('a').then(r => { early = r.rows; });
+    await settle();
+    Agnes.onData((freshness, reason) => {
+      if (reason === 'progress') { Agnes.data('a').then(r => { listened = r.rows; }); }
+    });
+    Agnes.refresh();
+    await settle();
+    await runNext();
+    await settle();
+    release([200, {columns: ['v'], rows: [['old']]}]);
+    await settle();
+    const later = (await Agnes.data('a')).rows;
+    return {early, listened, later, reads: count('GET /a')};
+  },
+
+  async a_refusal_drops_delivered_progressive_entries() {
+    const running = {run_id: 'r1', status: 'running', sequence: 0, completed: [], error: null, poll_after_ms: 500};
+    const refused = [403, {error: 'audience_exceeded', reason: 'reader'}];
+    routes = {
+      'GET /': [MANIFEST],
+      'POST /refresh': [[202, running]],
+      'GET /refresh/r1': [[200, {...running, sequence: 1, completed: ['a'], refused: {}, omitted: [],
+        snapshots: {a: {columns: ['v'], rows: [['new']]}}}], [200, {...running, sequence: 1, refused: {}, omitted: [], snapshots: {}}]],
+      'GET /a': [refused],
+      'GET /b': [refused],
+    };
+    const Agnes = load();
+    await settle();
+    let delivered = null;
+    Agnes.onData((freshness, reason) => {
+      if (reason === 'progress') { Agnes.data('a').then(r => { delivered = r.rows; }); }
+    });
+    Agnes.refresh();
+    await settle();
+    await runNext();
+    await settle();
+    let blocked = null;
+    await Agnes.data('b').catch(e => { blocked = e.code; });
+    const before = count('GET /a');
+    let after = null;
+    await Agnes.data('a').then(r => { after = r.rows; }, e => { after = e.code; });
+    return {delivered, blocked, after, reads: count('GET /a') - before};
+  },
+
+  async kpi_value_outlasts_the_still_running_timer() {
+    routes = {
+      'GET /': [[200, {mode: 'viewer', refresh_min_interval_s: 60, queries: [
+        {name: 'a', parameters: [{name: 'from', type: 'date'}, {name: 'to', type: 'date'}]},
+        {name: 'd', parameters: [{name: 'from', type: 'date'}, {name: 'to', type: 'date'}]}]}]],
+      'POST /a/runs': [[200, {run_key: 'k1', status: 'ready', columns: ['value'], rows: [[42]]}]],
+      'POST /d/runs': [[202, {run_key: 'k2', status: 'running', name: 'd', max_wait_s: 3660}]],
+      'GET /d/runs/k2': [[202, {run_key: 'k2', status: 'running'}]],
+    };
+    const defined = loadComponents();
+    await settle();
+    const kpi = new defined['agnes-kpi']();
+    kpi.setAttribute('query', 'a');
+    kpi.setAttribute('value', 'value');
+    kpi.setAttribute('target-query', 'd');
+    kpi.setAttribute('target-value', 'value');
+    kpi.connectedCallback();
+    kpi.applyRange({last_days: 90});
+    await settle();
+    const tile = el => {
+      let found = null;
+      (function walk(n) { if (String(n.className || '').split(' ').includes('agnes-value')) { found = n.text; } (n.children || []).forEach(walk); })(el);
+      return found;
+    };
+    const start = clock;
+    const shown = tile(kpi);
+    let guard = 0;
+    while (clock - start < 16000 && guard++ < 200 && await runNext()) { }
+    return {shown, after: tile(kpi), elapsed: clock - start};
   },
 
   async announce_refetches_only_changed_data() {
@@ -783,6 +971,29 @@ def test_parallel_cold_panels_share_one_refresh():
     assert announced["synced"] == {"a": 1, "b": 2}
     assert announced["polled"] == {"a": 2, "b": 3}
     assert announced["changed"] == {"a": 3, "b": 4}
+
+    selective = _run("progress_updates_only_completed_panels")
+    assert selective["during"] == selective["before"] and selective["reads"] == 1
+    assert (selective["plain"], selective["warm"], selective["valueBeforeTarget"]) == ("2", "3", "2")
+    assert selective["warmReads"] == [1, 1] and selective["progressive"] == ["progressive=1"]
+
+    refused = _run("a_refusal_drops_delivered_progressive_entries")
+    assert refused == {"delivered": [["new"]], "blocked": "audience_exceeded", "after": "audience_exceeded", "reads": 1}
+
+    late = _run("a_late_read_never_replaces_a_delivered_entry")
+    assert (late["early"], late["listened"], late["later"], late["reads"]) == ([["new"]], [["new"]], [["new"]], 1)
+
+    kept = _run("kpi_value_outlasts_the_still_running_timer")
+    assert kept["shown"] == kept["after"] == "42" and kept["elapsed"] >= 15000
+
+    progressive = _run("progressive_refresh_delivers_each_entry")
+    assert progressive["afterFirst"] == ["a"]
+    assert progressive["a"] == [["a"]] and progressive["b"] == [["b"]]
+    assert progressive["reads"] == {"a": 1, "b": 1}
+    assert progressive["posts"] == ["progressive=1"]
+    assert progressive["polls"] == ["after=0", "after=1", "after=1", "after=2"]
+    assert (progressive["status"], progressive["run"], progressive["leaked"]) == ("done", "r1", [])
+    assert progressive["progress"] == 2 and progressive["panels"] == {"a": [["a"]], "b": [["b"]]}
 
 
 def test_a_query_over_its_row_cap_rejects_alone_with_its_message_and_drops_its_cached_numbers():

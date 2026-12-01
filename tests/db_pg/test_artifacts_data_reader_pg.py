@@ -451,7 +451,7 @@ def test_a_viewer_refresh_runs_as_the_reader_and_is_never_stored(client, stack, 
 
     refreshed = client.post(f"/p/{share}/data/refresh", headers=_auth(stack))
     assert refreshed.status_code == 200, refreshed.text
-    assert refreshed.json()["results"]["revenue"]["rows"] == [[1]]
+    assert refreshed.json()["snapshots"]["revenue"]["rows"] == [[1]]
     # As the reader, never as the owner or a service account.
     assert stack["runner"].calls[-1]["user"]["id"] == READER
     # Cached for that reader alone: nothing reached the object store or the
@@ -693,7 +693,7 @@ def test_readers_stay_on_the_approved_version_while_the_current_one_is_held(clie
     assert cr.as_seen_at(pub, "manage")["head_version"] == 2
     token = _page_token(stack, 1)
     refreshed = client.post(f"/p/{share}/data/refresh", headers=token)
-    assert refreshed.status_code == 200 and refreshed.json()["results"]["revenue"]["rows"] == [[1]]
+    assert refreshed.status_code == 200 and refreshed.json()["snapshots"]["revenue"]["rows"] == [[1]]
     status = cr.status(pub, repo=stack["repo"])
     assert status["reader_version"] == 1
     assert status["readers_message"] == "Readers see version 1 until this version passes the security check."
@@ -822,7 +822,9 @@ def _rows_reaching(client, share: str, frame) -> list:
     rows: list = []
     refreshed = client.post(f"/p/{share}/data/refresh", headers=auth)
     if refreshed.status_code == 200:
-        rows += refreshed.json()["results"]["revenue"]["rows"]
+        body = refreshed.json()
+        rows += (body.get("results") or {}).get("revenue", {}).get("rows") or []
+        rows += (body.get("snapshots") or {}).get("revenue", {}).get("rows") or []
     served = client.get(f"/p/{share}/data/revenue", headers=auth)
     if served.status_code == 200:
         rows += served.json()["rows"]
@@ -981,7 +983,9 @@ def test_an_admins_rows_follow_the_credential_that_opened_the_page(client, stack
     refreshed = client.post(f"/p/{share}/data/refresh", headers={"Authorization": f"Bearer {renewed.json()['token']}"})
     assert refreshed.status_code == 200, refreshed.text
     full = origin == "session" or (origin != "view_as" and surface == "all")
-    assert bool(refreshed.json()["results"]["revenue"].get("rows")) is full
+    body = refreshed.json()
+    shown = (body.get("snapshots") or {}).get("revenue") or body["results"]["revenue"]
+    assert bool(shown.get("rows")) is full
 
 
 def test_usage_rows_cached_at_full_reach_are_not_current_for_a_narrower_credential(stack, monkeypatch):
@@ -1073,3 +1077,116 @@ def test_a_refused_viewer_filtered_result_stays_for_the_credential_that_ran_it(s
     assert refused["status"] == "failed" and "rows" not in refused
     assert "access policy" in refused["error"]
     assert live.cache.kv_get(_entry_key("run-1")) is not None
+
+
+def _progressive(client, stack, monkeypatch, *, warm: bool = False) -> dict:
+    import threading
+    import time
+    from types import SimpleNamespace
+
+    from app.artifacts import viewer_refresh_runs as runs
+
+    monkeypatch.setattr(runs, "_ACTIVE", {})
+    monkeypatch.setattr(runs, "_RUNS", runs.OrderedDict())
+    monkeypatch.setattr(runs, "_EXECUTING", {})
+    now = [1000.0]
+    monkeypatch.setattr(runs, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    monkeypatch.setattr("src.artifacts.live_data._viewer_query_concurrency", lambda: (1, 8))
+    share = stack["artifact"]["share_id"]
+    _viewer_with_approved_v1(stack, monkeypatch)
+    queries = [{"name": f"q{n}", "sql": f"SELECT {n} AS n FROM orders"} for n in range(4)]
+    number = _publish(stack, queries)
+    _decide(stack, number, "approve")
+    second = threading.Event()
+    called: list[tuple[str, int]] = []
+    blocks = {"at": 2}
+
+    def run(sql: str, *, user: dict, max_rows: int, timeout_s: int, shared_identity: bool = False, http_request=None):
+        called.append((next(q["name"] for q in queries if q["sql"].split(" AS")[0] in sql), threading.get_ident()))
+        if len(called) == blocks["at"]:
+            second.wait(10)
+        return FakeResult(rows=[[len(called)]])
+
+    monkeypatch.setattr(stack["runner"], "run", run)
+    token = _page_token(stack, number)
+    if warm:
+        blocks["at"] = 6
+        assert client.post(f"/p/{share}/data/refresh", headers=token).status_code == 200
+        monkeypatch.setattr(stack["live"], "next_allowed_at", lambda artifact, viewer=None: None)
+    first = len(called) + 1
+    started = client.post(f"/p/{share}/data/refresh?progressive=1", headers=token)
+    assert started.status_code == 202, started.text
+    poll = f"/p/{share}/data/refresh/{started.json()['run_id']}"
+    deadline = time.monotonic() + 10
+    body = client.get(poll, headers=token).json()
+    while body["completed"] != ["q0"] and time.monotonic() < deadline:
+        body = client.get(poll, headers=token).json()
+    assert body["status"] == "running" and body["snapshots"]["q0"]["rows"] == [[first]]
+    assert client.get(f"/p/{share}/data/q0", headers=token).json()["rows"] == [[first]]
+    now[0] += runs.LEASE_S + 1
+    return {
+        "runs": runs,
+        "share": share,
+        "token": token,
+        "run_id": started.json()["run_id"],
+        "poll": poll,
+        "deadline": deadline,
+        "second": second,
+        "called": called,
+    }
+
+
+def _until_ended(client, world: dict, poll: str) -> dict:
+    import time
+
+    ended = client.get(f"{poll}?after=9", headers=world["token"]).json()
+    while ended["status"] == "running" and time.monotonic() < world["deadline"]:
+        ended = client.get(f"{poll}?after=9", headers=world["token"]).json()
+    return ended
+
+
+def test_a_progressive_refresh_publishes_each_entry_and_calls_nothing_once_its_reader_is_gone(
+    client, stack, monkeypatch
+):
+    world = _progressive(client, stack, monkeypatch)
+    share, token = world["share"], world["token"]
+    world["second"].set()
+    assert _until_ended(client, world, world["poll"])["status"] == "stopped"
+    assert [name for name, _ in world["called"]] == ["q0", "q1"]
+    assert client.get(f"/p/{share}/data/q1", headers=token).json()["rows"] == [[2]]
+    assert client.get(f"/p/{share}/data/q0", headers=token).json()["rows"] == [[1]]
+    skipped = client.get(f"/p/{share}/data/q2", headers=token)
+    assert (skipped.status_code, skipped.json()["error"]) == (409, "refresh_required")
+
+
+def test_a_stopped_refresh_of_a_warm_report_keeps_the_numbers_it_did_not_reach(client, stack, monkeypatch):
+    world = _progressive(client, stack, monkeypatch, warm=True)
+    share, token = world["share"], world["token"]
+    world["second"].set()
+    assert _until_ended(client, world, world["poll"])["status"] == "stopped"
+    names = ("q0", "q1", "q2", "q3")
+    rows = {name: client.get(f"/p/{share}/data/{name}", headers=token).json()["rows"] for name in names}
+    assert rows == {"q0": [[5]], "q1": [[6]], "q2": [[3]], "q3": [[4]]}
+    stamps = {q["name"]: q["refreshed_at"] for q in client.get(f"/p/{share}/data", headers=token).json()["queries"]}
+    assert stamps["q2"] < stamps["q0"]
+
+
+def test_a_reopened_report_runs_the_queries_an_abandoned_refresh_left_out(client, stack, monkeypatch):
+    import time
+
+    world = _progressive(client, stack, monkeypatch)
+    runs, share, token = world["runs"], world["share"], world["token"]
+    returned = client.post(f"/p/{share}/data/refresh?progressive=1", headers=token)
+    assert returned.status_code == 202 and returned.json()["run_id"] != world["run_id"]
+    assert set(runs._EXECUTING) == {world["run_id"], returned.json()["run_id"]}
+    world["second"].set()
+    assert _until_ended(client, world, world["poll"])["status"] == "stopped"
+    replacement = f"/p/{share}/data/refresh/{returned.json()['run_id']}"
+    assert _until_ended(client, world, replacement)["status"] == "done"
+    while runs._EXECUTING and time.monotonic() < world["deadline"]:
+        client.get(f"{replacement}?after=9", headers=token)
+    assert runs._EXECUTING == {}
+    first_thread = world["called"][0][1]
+    assert [name for name, thread in world["called"] if thread == first_thread] == ["q0", "q1"]
+    assert [name for name, thread in world["called"] if thread != first_thread] == ["q0", "q1", "q2", "q3"]
+    assert client.get(f"/p/{share}/data/q3", headers=token).status_code == 200

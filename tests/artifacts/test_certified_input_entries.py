@@ -1196,7 +1196,7 @@ def test_the_longest_learned_entry_starts_first_and_replays_follow_their_leader(
         "a_replay": Plan(walk, True, f"{tag}-replay", 0.2),
     }
     names = list(plans)
-    order = _order(list(plans.values()))
+    order = _order(list(plans.values()), len(plans))
     assert [names[index] for index in order] == [
         "a_long",
         "cold_paged",
@@ -1205,3 +1205,14 @@ def test_the_longest_learned_entry_starts_first_and_replays_follow_their_leader(
         "a_short",
         "a_replay",
     ]
+    mixed = _order(list(plans.values()), 3)
+    assert [names[index] for index in mixed] == [
+        "a_long",
+        "cold_paged",
+        "cold_one",
+        "a_plus_own",
+        "a_short",
+        "a_replay",
+    ]
+    pairs = _order(list(plans.values()), 2)
+    assert [names[index] for index in pairs][:4] == ["a_long", "cold_one", "cold_paged", "a_plus_own"]

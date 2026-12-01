@@ -7895,7 +7895,31 @@ host, all of them for **signed-in readers only**:
   its row cap), and such a name is left out of `results` too; `omitted` lists the snapshots left out to keep the answer within
   `artifacts.limits.max_result_bytes` (the budget reserves room to name every
   snapshot in `omitted`, so an omitted one may have fitted) — read those per name.
-  `results` itself is not bounded by that limit.
+  A name served in `snapshots` keeps its `results` entry without `rows` (its
+  status, error, row count and stamps stay), so rows are sent once; a name in
+  `omitted` keeps its rows in `results`. The budget starts from the answer with
+  every row in `results` and no snapshot; seeding a name costs its snapshot
+  minus the rows it removes from `results`, so seeding never takes an answer
+  that fitted over the limit. `results` itself is not bounded by that limit.
+  With `?progressive=1` a `viewer` refresh answers `202 {run_id, status,
+  sequence, poll_after_ms, lease_s}` at once and runs in the
+  server process as that reader; a second call from the same page while it runs
+  joins it. When the process is at its limit of running refreshes the call
+  answers inline as above.
+- `GET /p/{share_id}/data/refresh/{run_id}?after=<sequence>` — how far that
+  progressive refresh has got: `status` (`running`, `done`, `stopped` when no
+  poll kept it alive for `lease_s` and it scheduled no further query, `failed`
+  with `error: {status, body}`), a monotonic `sequence`, `completed` (the
+  entries committed since `after`; a repeated `after` repeats them), and
+  `snapshots`, `refused` and `omitted` for those entries under the same rules
+  and size bound as the refresh answer; once terminal also `generation`,
+  `refreshed`, `refreshed_at` and `next_allowed_at`. The run id is only a
+  locator: the run answers only a data token of the same reader, artifact,
+  rendered version, query set and session binding (`404 refresh_run_unknown`
+  otherwise, and after a process restart), each poll re-takes the refresh's
+  checks (held version, person session) and keeps the run alive. Every query
+  the run schedules and every result it publishes re-checks the reader's
+  token binding, level, audience and the held version first.
 - `POST /p/{share_id}/data/auto-refresh` — `shared`: `202 {enqueued, job_id,
   generation, max_wait_s}` after queueing a refresh of only the verified-metric
   entries whose metric allows refresh on open and whose snapshot is due, or

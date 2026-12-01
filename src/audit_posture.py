@@ -3116,6 +3116,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /_pub/p/{share_id}/data": "artifact.read",
     "GET /_pub/p/{share_id}/data/{name}": "artifact.read",
     "GET /_pub/p/{share_id}/data/{name}/runs/{run_key}": "artifact.read",
+    "GET /_pub/p/{share_id}/data/refresh/{run_id}": "artifact.read",
     "GET /_pub/p/{share_id}/data/jobs/{job_id}": "exempt:noise",
     "GET /_pub/p/{share_id}/fetch-progress": "exempt:noise",
     "GET /_pub/p/{share_id}/numbers": "artifact.read",

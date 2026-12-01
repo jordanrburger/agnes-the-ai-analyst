@@ -60,6 +60,7 @@
   var cache = {};                /* name -> snapshot */
   var fetchedAt = {};
   var rowReads = Object.create(null);
+  var entryGeneration = Object.create(null);
   var cacheGeneration = 0;
   var seeded = emptySeed();
   var seedTimer = null;
@@ -70,6 +71,7 @@
   var timer = null;
   var pollSeconds = 0;
   var refreshing = null;         /* the ONE refresh in flight, see Agnes.refresh */
+  var pass = null;
   var renewing = null;           /* the ONE token renewal in flight */
   var renewTimer = null;
   var renewAt = 0;               /* Date.now() after which the token is renewed first */
@@ -173,6 +175,8 @@
     disclosureEpoch += 1;
     resetCache();
     fetchedAt = {};
+    if (pass) { pass.delivered = Object.create(null); }
+    if (delivering) { delivering = Object.create(null); }
   }
 
   function refusedSince(epoch) {
@@ -388,9 +392,12 @@
     return seconds > 0 ? seconds : 3600;
   }
 
-  function announce(reason) {
+  function announce(reason, names) {
+    var said = reason === "sync" || reason === "progress" ? reason : undefined;
     for (var i = 0; i < listeners.length; i++) {
-      try { listeners[i](Agnes.freshness(), reason === "sync" ? "sync" : undefined); } catch (err) { continue; }
+      try {
+        if (said === "progress") { listeners[i](Agnes.freshness(), said, names.slice()); } else { listeners[i](Agnes.freshness(), said); }
+      } catch (err) { continue; }
     }
   }
 
@@ -716,7 +723,7 @@
   }
 
   function emptySeed() {
-    return { generation: -1, at: 0, bodies: Object.create(null), refusals: Object.create(null) };
+    return { generation: -1, at: Object.create(null), bodies: Object.create(null), refusals: Object.create(null) };
   }
 
   function releaseSeeds() {
@@ -732,15 +739,25 @@
 
   function seedFromRefresh(body) {
     releaseSeeds();
-    if (!body || body.job_id || !body.snapshots || typeof body.snapshots !== "object" || !Array.isArray(body.omitted)) { return; }
-    var bodies = Object.create(null);
-    var refusals = Object.create(null);
+    if (!body || body.job_id) { return; }
+    seedEntries(body);
+  }
+
+  function seedEntries(body) {
+    if (!body || !body.snapshots || typeof body.snapshots !== "object" || !Array.isArray(body.omitted)) { return; }
+    if (seeded.generation !== cacheGeneration) {
+      seeded = emptySeed();
+      seeded.generation = cacheGeneration;
+    }
+    var now = Date.now();
     var name;
     for (name in body.snapshots) {
       if (!Object.prototype.hasOwnProperty.call(body.snapshots, name)) { continue; }
       var entry = body.snapshots[name];
       if (entry && typeof entry === "object" && Array.isArray(entry.rows) && Array.isArray(entry.columns)) {
-        bodies[name] = entry;
+        forgetSeed(name);
+        seeded.bodies[name] = entry;
+        seeded.at[name] = now;
       }
     }
     var refused = body.refused && typeof body.refused === "object" ? body.refused : {};
@@ -749,28 +766,35 @@
       var refusal = refused[name];
       var capped = refusal && refusal.status === 422 && refusal.body && refusal.body.error === ROW_CAP;
       if (refusal && (refusal.status === 409 || capped) && refusal.body && typeof refusal.body.error === "string") {
-        refusals[name] = refusal;
+        forgetSeed(name);
+        seeded.refusals[name] = refusal;
+        seeded.at[name] = now;
       }
     }
-    seeded = { generation: cacheGeneration, at: Date.now(), bodies: bodies, refusals: refusals };
+    if (seedTimer) { window.clearTimeout(seedTimer); }
+    seedTimer = window.setTimeout(releaseSeeds, VERIFICATION_TTL_MS);
+  }
+
+  function keepSeeds(kept) {
+    kept.generation = cacheGeneration;
+    seeded = kept;
+    if (seedTimer) { window.clearTimeout(seedTimer); }
     seedTimer = window.setTimeout(releaseSeeds, VERIFICATION_TTL_MS);
   }
 
   function forgetSeed(name) {
     delete seeded.bodies[name];
     delete seeded.refusals[name];
+    delete seeded.at[name];
   }
 
   function takeSeed(name) {
     var body = seeded.bodies[name];
     var refusal = seeded.refusals[name];
+    var at = seeded.at[name] || 0;
     forgetSeed(name);
     if (disconnected || seeded.generation !== cacheGeneration) { return null; }
-    if (Date.now() - seeded.at >= VERIFICATION_TTL_MS) {
-      releaseSeeds();
-      return null;
-    }
-    var seed = body ? { body: body, at: seeded.at } : refusal ? { refusal: refusal, at: seeded.at } : null;
+    var seed = body ? { body: body, at: at } : refusal ? { refusal: refusal, at: at } : null;
     return seed && !seedLapsed(seed) ? seed : null;
   }
 
@@ -795,8 +819,152 @@
     if (delivering && delivering[name]) { return seedRead(delivering[name], name); }
     var seed = takeSeed(name);
     if (seed && delivering) { delivering[name] = seed; }
-    return seed ? seedRead(seed, name) : { promise: readRows(name), at: 0 };
+    if (seed && pass) { pass.delivered[name] = seed; }
+    if (seed) { return seedRead(seed, name); }
+    if (pass && pass.progressive && !disconnected) {
+      var kept = Object.prototype.hasOwnProperty.call(cache, name) && cache[name] ? { body: cache[name], at: fetchedAt[name] || 0 } : null;
+      if (kept && !(kept.body.verification && seedLapsed(kept))) {
+        return { promise: Promise.resolve(copyBody(kept.body)), at: kept.at };
+      }
+      if (pass.done[name] && pass.delivered[name] && pass.epoch === disclosureEpoch) {
+        return seedRead(pass.delivered[name], name);
+      }
+      if (!pass.done[name] && pass.cold[name]) { return { promise: Promise.reject(notYetRun()), at: 0 }; }
+    }
+    return { promise: readRows(name), at: 0 };
   }
+
+  function generationOf(name) {
+    return cacheGeneration + ":" + (entryGeneration[name] || 0);
+  }
+
+  function notYetRun() {
+    var error = helperError("refresh_required", "this query has not been run for you yet");
+    error.status = 409;
+    return error;
+  }
+
+  function progressed(poll) {
+    if (!pass) { return; }
+    var names = poll && Array.isArray(poll.completed) ? poll.completed : [];
+    var fresh = [];
+    for (var i = 0; i < names.length; i++) {
+      var name = names[i];
+      if (typeof name !== "string" || pass.done[name]) { continue; }
+      pass.done[name] = true;
+      entryGeneration[name] = (entryGeneration[name] || 0) + 1;
+      delete cache[name];
+      delete rowReads[name];
+      fresh.push(name);
+    }
+    if (!fresh.length) { return; }
+    seedEntries(poll);
+    var waiters = seedWaiters;
+    var woken = [];
+    var delivered = Object.create(null);
+    seedWaiters = [];
+    for (var j = 0; j < waiters.length; j++) {
+      var waiter = waiters[j];
+      if (!pass.done[waiter.name]) { seedWaiters.push(waiter); continue; }
+      if (!(waiter.name in delivered)) { delivered[waiter.name] = takeSeed(waiter.name); }
+      waiter.seed = delivered[waiter.name];
+      woken.push(waiter);
+    }
+    delivering = Object.create(null);
+    for (name in delivered) {
+      if (delivered[name]) { delivering[name] = delivered[name]; }
+    }
+    try {
+      for (var k = 0; k < woken.length; k++) { woken[k].wake(); }
+      announce("progress", fresh);
+    } finally {
+      for (name in delivering) { pass.delivered[name] = delivering[name]; }
+      delivering = null;
+    }
+  }
+
+  function followViewerRun(start) {
+    var started = Date.now();
+    var ceilingMs = followCeilingMs(start.max_wait_s);
+    var after = Number(start.sequence) || 0;
+    var delay = Number(start.poll_after_ms) > 0 ? Number(start.poll_after_ms) : 1000;
+    return new Promise(function (resolve, reject) {
+      function next() {
+        if (Date.now() - started + delay > ceilingMs) {
+          resolve({ run_id: start.run_id, status: "pending", error: null });
+          return;
+        }
+        window.setTimeout(poll, delay);
+      }
+      function poll() {
+        var path = "/refresh/" + encodeURIComponent(start.run_id) + "?after=" + after;
+        call(path, { method: "GET" }).then(function (body) {
+          if (Number(body.sequence) > after) { after = Number(body.sequence); }
+          progressed(body);
+          if (body.status === "running") { next(); return; }
+          if (body.status === "failed") { reject(runError(body.error)); return; }
+          resolve(body);
+        }, function (error) {
+          if (refusedError(error)) { reject(error); return; }
+          next();
+        });
+      }
+      window.setTimeout(poll, delay);
+    });
+  }
+
+  function runError(failure) {
+    var body = (failure && failure.body) || {};
+    var code = body.error || "refresh_failed";
+    var error = new Error(code);
+    error.status = (failure && failure.status) || 500;
+    error.code = code;
+    error.detail = body;
+    dropRowsIfRefused(error);
+    return error;
+  }
+
+  function startRefresh(retries) {
+    var path = !manifest || manifest.mode === "viewer" ? "/refresh?progressive=1" : "/refresh";
+    return call(path, { method: "POST" }).then(function (body) {
+      if (body && body.run_id) {
+        pass.progressive = true;
+        return followViewerRun(body).then(function (run) { return { body: body, run: run }; }, function (error) {
+          if (retries > 0 && error && error.status === 404 && error.code === "refresh_run_unknown") {
+            pass.done = Object.create(null);
+            pass.delivered = Object.create(null);
+            return startRefresh(retries - 1);
+          }
+          throw error;
+        });
+      }
+      var wait = body && body.job_id ? waitForJob(body.job_id, body.max_wait_s) : Promise.resolve(null);
+      return wait.then(function (job) { return { body: body, job: job }; });
+    });
+  }
+
+  function refreshSummary(outcome) {
+    var summary = {};
+    var source = outcome.run || outcome.body || {};
+    for (var key in source) {
+      if (Object.prototype.hasOwnProperty.call(source, key) && !(outcome.run && RUN_ONLY[key])) { summary[key] = source[key]; }
+    }
+    var job = outcome.job;
+    if (outcome.run) {
+      summary.status = outcome.run.status === "done" && outcome.run.refreshed === false ? "not_refreshed" : outcome.run.status;
+      summary.error = null;
+    } else if (job) {
+      summary.status = job.status;
+      summary.error = job.error || null;
+      if (job.generation !== undefined && job.generation !== null) { summary.generation = job.generation; }
+    } else {
+      summary.status = outcome.body && outcome.body.refreshed === false ? "not_refreshed" : "done";
+      summary.error = null;
+    }
+    return summary;
+  }
+
+  var RUN_ONLY = { completed: true, snapshots: true, refused: true, omitted: true, sequence: true, poll_after_ms: true };
 
   function deliverToWaiters() {
     var delivered = Object.create(null);
@@ -841,23 +1009,30 @@
        refresh rather than a failure, so that is what happens. */
     data: function (name) {
       var epoch = disclosureEpoch;
-      var generation = cacheGeneration;
+      var generation = generationOf(name);
       var read = readOnce(name);
       var at = read.at;
       return read.promise
         .catch(function (error) {
           if (error.status === 409 && error.code === "refresh_required") {
-            var waiter = { name: name, seed: null };
-            seedWaiters.push(waiter);
-            return Agnes.refresh().then(function () {
-              generation = cacheGeneration;
+            var waiter = { name: name, seed: null, wake: null };
+            var woken = new Promise(function (resolve) { waiter.wake = resolve; });
+            var refreshed = Agnes.refresh();
+            if (pass && pass.done[name]) {
+              waiter.wake();
+            } else {
+              if (pass) { pass.cold[name] = true; }
+              seedWaiters.push(waiter);
+            }
+            return Promise.race([woken, refreshed]).then(function () {
+              generation = generationOf(name);
               var again = waiter.seed ? seedRead(waiter.seed, name) : readOnce(name);
               at = again.at;
               return again.promise;
             });
           }
           if (error.status === 409 && error.code === "code_review_pending") { followHold(); }
-          if (error.code === ROW_CAP && generation === cacheGeneration) {
+          if (error.code === ROW_CAP && generationOf(name) === generation) {
             delete cache[name];
             delete fetchedAt[name];
             forgetSeed(name);
@@ -867,7 +1042,7 @@
         .then(function (body) {
           var late = refusedSince(epoch);
           if (late) { throw late; }
-          if (generation !== cacheGeneration) {
+          if (generationOf(name) !== generation) {
             return Object.prototype.hasOwnProperty.call(cache, name) ? copyBody(cache[name]) : Agnes.data(name);
           }
           cache[name] = body;
@@ -925,33 +1100,29 @@
          `refresh_required` share ONE refresh (in `viewer` mode each would
          otherwise run the whole query bundle against the warehouse). */
       if (refreshing) { return refreshing; }
-      refreshing = call("/refresh", { method: "POST" }).then(function (body) {
-        var wait = body && body.job_id ? waitForJob(body.job_id, body.max_wait_s) : Promise.resolve(null);
-        return wait.then(function (job) {
-          var summary = {};
-          for (var key in body) {
-            if (Object.prototype.hasOwnProperty.call(body, key)) { summary[key] = body[key]; }
-          }
-          if (job) {
-            summary.status = job.status;
-            summary.error = job.error || null;
-            if (job.generation !== undefined && job.generation !== null) { summary.generation = job.generation; }
-          } else {
-            summary.status = body && body.refreshed === false ? "not_refreshed" : "done";
-            summary.error = null;
-          }
-          resetCache();
-          seedFromRefresh(body);
-          var delivered = deliverToWaiters();
-          return loadManifest().then(function () {
-            delivering = delivered;
-            try { announce(); } finally { delivering = null; }
-            return summary;
-          });
+      pass = {
+        progressive: false, cold: Object.create(null), done: Object.create(null), delivered: Object.create(null),
+        epoch: disclosureEpoch
+      };
+      var current = pass;
+      refreshing = startRefresh(1).then(function (outcome) {
+        var summary = refreshSummary(outcome);
+        var kept = seeded;
+        resetCache();
+        if (outcome.run) { keepSeeds(kept); } else { seedFromRefresh(outcome.body); }
+        var delivered = deliverToWaiters();
+        for (var name in current.delivered) {
+          if (!delivered[name]) { delivered[name] = current.delivered[name]; }
+        }
+        return loadManifest().then(function () {
+          delivering = delivered;
+          try { announce(); } finally { delivering = null; }
+          return summary;
         });
       });
       var settle = function () {
         refreshing = null;
+        pass = null;
         seedWaiters = [];
         refreshState();
       };

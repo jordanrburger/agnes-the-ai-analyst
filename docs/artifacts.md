@@ -1201,8 +1201,16 @@ once after that refresh. When the viewer page signals that newer data exists
 (`agnes:data-sync`) and the re-read manifest shows no change in any query's
 refresh time, error, generation or completeness, the `<agnes-*>` components keep
 their rows and re-read only a panel whose last read failed; that sync announce is
-the one `onData` handlers receive with a second argument, `"sync"`. Every other
-announce re-reads every panel. In `shared` mode
+one of the two announces `onData` handlers receive with a second argument,
+`"sync"`. In `viewer` mode `Agnes.refresh()` asks for a progressive run
+(`POST /data/refresh?progressive=1`) and polls
+`/data/refresh/{run_id}`: each entry is seeded and delivered to the
+`Agnes.data(name)` calls waiting for it as soon as the server committed it,
+followed by an announce with the second argument `"progress"`; during the run a
+panel whose entry has not been refreshed yet keeps its last rows. The promise
+still resolves once the run ends, with `status` `done`, `not_refreshed`,
+`stopped` or `pending`, and the final announce follows. Every other announce
+re-reads every panel. In `shared` mode
 `Agnes.refresh()` waits for the worker job (polling `/data/jobs/{id}` with
 backoff, at most 60 s) before `onData` fires, and resolves with the final
 summary (`status`: `done`, `failed`, `pending` or `not_refreshed`); the reader chrome itself

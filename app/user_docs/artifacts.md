@@ -1695,7 +1695,10 @@ interval is refused. Until the next refresh
 is allowed, *Refresh data* in the document menu stays greyed out and says, in
 your local time, when it becomes available again; it turns back on by itself
 at that time. While a refresh is running, *Refresh data* says *Refreshing
-data…* and stays off until it finishes. A reload or a second tab that has no
+data…* and stays off until it finishes. When the data runs as each reader,
+each number appears as soon as it is ready instead of after the whole
+refresh; if you close the tab, the refresh starts no further queries. A
+reload or a second tab that has no
 numbers yet waits for that refresh instead of starting another one; a tab
 that already has numbers shows those and does not wait. If the refresh runs
 longer than the waiting limit (three minutes unless an admin changed the

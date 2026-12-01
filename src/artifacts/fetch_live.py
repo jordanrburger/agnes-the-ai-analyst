@@ -284,6 +284,7 @@ class Context:
     deadline: float = 0.0
     run_id: str = field(default_factory=lambda: uuid4().hex)
     progress: Any = None
+    watch: Any = None
 
     def meta(self) -> dict[str, Any]:
         return {
@@ -364,6 +365,10 @@ def _sql(ctx: Context, run: Any) -> dict[str, dict]:
 
 
 def _entries(ctx: Context, run: Any) -> dict[str, dict]:
+    if ctx.watch is not None and not ctx.watch.proceed():
+        return ctx.failed(
+            Failure(BUSY, "refresh_stopped", "this refresh stopped before these numbers were computed"), run
+        )
     failure = _first_failure(ctx.manifest, run)
     if failure is not None:
         return ctx.failed(failure, run)
@@ -505,7 +510,7 @@ def progress_for(live: Any, artifact: dict, manifest: Any, viewer: dict) -> dict
 
 
 def _execute(ctx: Context, lease: str | None = None) -> dict[str, dict]:
-    from src.artifacts.mcp_fetch import run_fetches
+    from src.artifacts.mcp_fetch import run_fetches, while_proceeding
     from src.run_async import run_async
 
     ctx.progress = _recorder(ctx, lease)
@@ -518,7 +523,7 @@ def _execute(ctx: Context, lease: str | None = None) -> dict[str, dict]:
                 run_date=ctx.plan.run_date,
                 deadline=ctx.deadline,
                 attribution=_attribution(ctx.artifact, ctx.run_id),
-                admit=_admit_fn(ctx.manifest),
+                admit=while_proceeding(_admit_fn(ctx.manifest), ctx.watch.proceed if ctx.watch else None),
                 limits=ctx.live.limits,
                 clock=_clock,
                 progress=recorder.update if recorder is not None else None,
@@ -716,6 +721,7 @@ def run(
     attempt: str,
     expires_at: str,
     ttl_s: int,
+    watch: Any = None,
 ) -> Batch:
     ctx = Context(
         live=live,
@@ -728,6 +734,7 @@ def run(
         attempt=attempt,
         expires_at=expires_at,
         ttl_s=ttl_s,
+        watch=watch,
     )
     if not fetch_queries(manifest):
         return Batch({})
