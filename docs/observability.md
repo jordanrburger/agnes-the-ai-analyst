@@ -845,6 +845,14 @@ A call a model route sent to its cascade or to a fallback model carries
 `agnes.route_hop`). A fallback is its own row beside the call that failed,
 which keeps its `status` and `error_type` (see [Fallback](llm-routing.md#fallback)).
 
+Brain Score runs write the `brain_score` workload with four purposes:
+`derive_checks` (reading an expected answer when a question is saved),
+`answer` (the model turns of a scored chat as the persona),
+`answer_judge` (grading an answer against its expected answer) and
+`diagnosis` (why a miss happened). A run's calls carry its `job_id`, so
+`agnes admin telemetry llm-calls --job-id <id>` shows what one run cost; the
+run's own cost figure sums the same rows.
+
 ### Reading it
 
 ```bash

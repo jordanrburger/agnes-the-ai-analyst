@@ -6472,11 +6472,13 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "Brain Score sets, questions and personas: an admin writes a set of questions, each with a "
-            "plain-words expected answer per persona, through /api/admin/brain-score and "
-            "`agnes brain-score`. ON by default. Off answers 404 brain_score_disabled on every "
-            "/api/admin/brain-score route and so in the `agnes brain-score` commands; stored sets are kept. "
-            "Read per request."
+            "Brain Score: an admin writes sets of questions, each with a plain-words expected answer per "
+            "persona, runs them (the brain-score-run job answers every question as every persona and grades "
+            "the result), and reads scores, diagnoses and changed answers in the Brain Score pages "
+            "(/knowledge/score), through /api/admin/brain-score, `agnes brain-score` and three read-only MCP "
+            "tools. ON by default. Off answers 404 brain_score_disabled on every /api/admin/brain-score route "
+            "and so in the `agnes brain-score` commands, hides the pages and the MCP tools, and stops a run "
+            "in progress; stored sets and runs are kept. Read per request."
         ),
     ),
 )

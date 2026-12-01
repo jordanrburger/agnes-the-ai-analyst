@@ -1218,7 +1218,9 @@ run and the attempt. `app/auth/scoring_identity.py` resolves it; `app/middleware
 
 - **Authority.** The token's `sub` is the persona, with a `brain_score` claim and the admin gate closed. The
   persona's grants and row policies apply (`$user_email`, `$user_id`, `$user_groups` bind to the persona).
-  Delivered: data overview, agent profile, standing instructions. Not delivered: personal notes.
+  Delivered for an agent session: the data overview, the agent profile and, only while the standing
+  instructions feature is on, the standing instructions. Agent memory notes are delivered for the persona.
+  Personal notes are not.
 - **Every request** rechecks the claim against the row, that the session is open and runner-owned, that the
   initiator is an active admin allowed to view as the persona, and that the persona is active; else `401`.
   The session is archived when the attempt ends, so its tokens stop at once.

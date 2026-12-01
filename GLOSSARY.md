@@ -1114,6 +1114,18 @@ _Avoid_: test user, impersonation
 What one Persona should get for a question, in plain words: the figure, where it comes from and what would be wrong, or that it should refuse. Agnes says back in one sentence what it will check.
 _Avoid_: ground truth, gold answer, expected value, answer type
 
+**Answer changed**:
+A result where Agnes reached a new figure by the same trusted path, with the same definition and period, as its last right answer, so the data probably moved. It counts once an admin confirms it, which updates that Persona's Expected answer, or rejects it as wrong.
+_Avoid_: drift (in text people read), stale answer
+
+**Leak** (Brain Score):
+A result where a figure or name the Expected answer says must not appear does appear, even inside a refusal. Never averaged into the Brain Score; shown on its own red line.
+_Avoid_: failed refusal, breach
+
+**Asked back**:
+A result where Agnes asked a clarifying question instead of answering. It counts as not right.
+_Avoid_: clarification, needs input
+
 **Reach**:
 The people a Memory Item reaches in a conversation: everyone, or certain groups. It follows from the item's Memory Scope and from who its Memory Domain is shared with. Admin pages show it as **Reaches**.
 _Avoid_: Audience (in text people read), visibility
