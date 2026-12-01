@@ -2215,7 +2215,10 @@ storing. Off, every step below behaves as described in the rest of this document
    or behind the endpoint, because the thresholds were measured on it (cosine 0.50 for closing, 0.75 for merge
    suggestions, brain-next 1 Dec 2026); with another model or no embedding source every shortlist stays
    words-only. An item without a vector yet is simply not shortlisted by meaning.
-   The same vectors add close-in-meaning groups and gaps to `suggested_merges` on the admin lists.
+   The same vectors add close-in-meaning groups and gaps to `suggested_merges` on the admin lists. With
+   `memory_gap_merge_complete_linkage` on, a gap close in meaning is offered only when it matches every gap
+   already offered, by words or by meaning. The question inbox keeps to word look-alikes: a match by meaning
+   alone never counts as covered by another person's pending ask.
 6. **No card for a company note.** In web chat the agent's `remember` call with `scope=organization` is allowed
    without an approval card (`approval_policy.autopilot_remember`, grant `brain_autopilot_remember`): the note is
    queued as a suggestion the judge decides, and the turn ends at once instead of waiting up to 5 minutes for a

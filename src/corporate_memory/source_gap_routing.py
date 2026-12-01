@@ -5,6 +5,7 @@ from datetime import datetime
 from typing import Any, Literal
 
 from src.corporate_memory.curator_routing import (
+    MATCH_SCORE,
     DomainProfile,
     GapRef,
     cluster_peers,
@@ -12,6 +13,7 @@ from src.corporate_memory.curator_routing import (
     domain_from_wording,
     domain_profiles,
     gap_wordings,
+    match_score,
     strict_gap_merges_on,
 )
 from src.corporate_memory.item_vectors import GAP_KIND, neighbours
@@ -188,12 +190,25 @@ def list_source_gaps(status: str) -> list[RoutedGap]:
         gap.linked_questions = by_gap.get(gap.gap_id, [])
     if status == "open":
         titles = {gap.gap_id: gap.title for gap in gaps}
-        peers = cluster_peers({gap.gap_id: gap.ref().wordings for gap in gaps}, complete=strict_gap_merges_on())
+        wordings = {gap.gap_id: gap.ref().wordings for gap in gaps}
+        complete = strict_gap_merges_on()
+        peers = cluster_peers(wordings, complete=complete)
         named = {gap.gap_id: gap.domain_id for gap in gaps if gap.domain_id and not gap.domain_suggested}
-        near = neighbours(GAP_KIND, list(titles), limit=SUGGESTED_NEIGHBOURS)
+        ranked = neighbours(GAP_KIND, list(titles))
+        near = {gap_id: set(others) for gap_id, others in ranked.items()}
+
+        def alike_pair(left: str, right: str) -> bool:
+            return right in near.get(left, ()) or match_score(wordings[left], wordings[right]) >= MATCH_SCORE
+
         for gap in gaps:
             words = peers.get(gap.gap_id, [])
-            alike = [*words, *(other for other in near.get(gap.gap_id, []) if other not in words)]
+            alike = list(words)
+            for other in ranked.get(gap.gap_id, []):
+                if len(alike) - len(words) >= SUGGESTED_NEIGHBOURS:
+                    break
+                if other in alike or (complete and not all(alike_pair(other, member) for member in alike)):
+                    continue
+                alike.append(other)
             gap.suggested_merges = [(other, titles[other]) for other in alike]
             if gap.domain_id is None:
                 found = domain_from_neighbours([[named[o]] for o in peers.get(gap.gap_id, []) if o in named])

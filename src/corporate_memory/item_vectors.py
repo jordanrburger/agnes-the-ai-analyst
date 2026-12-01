@@ -140,7 +140,7 @@ def nearest(kind: str, text: str, ids: Sequence[str], *, limit: int) -> list[str
     return [i for _, i in ranked[:limit]]
 
 
-def neighbours(kind: str, ids: Sequence[str], *, limit: int) -> dict[str, list[str]]:
+def neighbours(kind: str, ids: Sequence[str], *, limit: int | None = None) -> dict[str, list[str]]:
     model = vector_model()
     if model is None or len(ids) < 2:
         return {}
