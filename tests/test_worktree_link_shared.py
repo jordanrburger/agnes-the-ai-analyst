@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import pathlib
+import shutil
 import subprocess
 
 import pytest
@@ -41,7 +42,19 @@ def _fake_uv(tmp_path: pathlib.Path) -> str:
     uv = bin_dir / "uv"
     uv.write_text('#!/bin/bash\nmkdir -p .venv/bin && echo "$@" > .venv/bin/python\n', encoding="utf-8")
     uv.chmod(0o755)
-    return f"{bin_dir}:/usr/bin:/bin"
+    return f"{bin_dir}:{_path_without_uv(tmp_path)}"
+
+
+def _path_without_uv(tmp_path: pathlib.Path) -> str:
+    bin_dir = tmp_path / "tools"
+    bin_dir.mkdir(exist_ok=True)
+    for tool in ("bash", "git", "dirname", "basename", "readlink", "ln", "rm", "touch", "env", "mkdir"):
+        found = shutil.which(tool)
+        assert found, tool
+        link = bin_dir / tool
+        if not link.exists():
+            link.symlink_to(found)
+    return str(bin_dir)
 
 
 @pytest.fixture
@@ -106,11 +119,11 @@ def test_replaces_a_link_to_the_main_venv_with_an_own_synced_venv(repo, tmp_path
     assert (main / ".venv" / "bin").is_dir()
 
 
-def test_keeps_the_main_venv_link_without_uv(repo):
+def test_keeps_the_main_venv_link_without_uv(repo, tmp_path):
     main, worktree = repo
     (worktree / "uv.lock").write_text("", encoding="utf-8")
     (worktree / ".venv").symlink_to(main / ".venv")
-    result = _link(worktree, "/usr/bin:/bin")
+    result = _link(worktree, _path_without_uv(tmp_path))
     assert result.returncode == 0, result.stderr
     assert (worktree / ".venv").is_symlink()
 
