@@ -6336,7 +6336,11 @@ class ChatManager:
         if live.sinks or live.state != SessionState.ACTIVE:
             return  # a sink came back, or state already changed
         await self._pause_live(
-            live, still_wanted=functools.partial(self._still_idle_live, live.chat_id, live, check_sinks=True)
+            live,
+            still_wanted=lambda: (
+                self._still_idle_live(live.chat_id, live, check_sinks=True)
+                and not self._agent_job_turns.holds_chat(live.chat_id)
+            ),
         )
 
     async def _pause_live(
@@ -15527,7 +15531,7 @@ class ChatManager:
                     # with the TTL expiring) but the same bug. It resumes; the
                     # next tick, 60s later, will find its timestamp cleared.
                     live = self._live.get(session.id)
-                    if live is not None and live._resume_lock.locked():
+                    if live is not None and (live._resume_lock.locked() or live.state != SessionState.PAUSED):
                         continue
                     if self._foreign_runtime_ref(session) is not None:
                         continue
