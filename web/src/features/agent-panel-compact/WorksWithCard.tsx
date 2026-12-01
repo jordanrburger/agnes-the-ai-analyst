@@ -97,7 +97,7 @@ export function WorksWithCard({
       meta={reconnect > 0 ? `${reconnect} to reconnect` : undefined}
       actions={add}
     >
-      {empty ? (
+      {!reach.isSuccess ? null : empty ? (
         <StateView state="empty" message="No connections yet." />
       ) : (
         <ReachChips
