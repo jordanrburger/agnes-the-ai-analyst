@@ -101,7 +101,7 @@ from src.corporate_memory.scope_moves import promote as scope_promote
 from src.corporate_memory.scope_moves import withdraw as scope_withdraw
 from src.memory_note_flags import note_flags
 from src.object_store import object_store
-from src.plain_text import CONTROL_CHAR_RE, has_invisible_format, to_plain_text
+from src.plain_text import CONTROL_CHAR_RE, has_invisible_format, has_visible_character, to_plain_text
 from src.product_events import emit as product_events
 from src.rbac import _credential_surface
 from src.repositories import (
@@ -914,7 +914,12 @@ def _validate_status(value: str | None) -> None:
 def _validated_agent_name(value: Any) -> str:
     raw = value if isinstance(value, str) else ""
     name = raw.strip()
-    if not name or len(name) > AGENT_NAME_MAX or CONTROL_CHAR_RE.search(raw) or has_invisible_format(name):
+    if (
+        len(name) > AGENT_NAME_MAX
+        or not has_visible_character(name)
+        or CONTROL_CHAR_RE.search(raw)
+        or has_invisible_format(name)
+    ):
         raise _err(
             400,
             "invalid_name",

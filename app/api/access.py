@@ -93,6 +93,7 @@ from app.auth.group_sources import group_labels
 from app.auth.group_write_policy import confirm_owned_write, guard_group_write, is_google_managed
 from src import owned_groups
 from src.owned_groups import SWITCH as OWNED_GROUPS_SWITCH
+from src.plain_text import has_visible_character
 from src.repository_errors import RequiresPostgresBackend
 from src.repositories import (
     audit_repo,
@@ -1099,7 +1100,7 @@ async def create_group(
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     name = payload.name.strip()
-    if not name:
+    if not has_visible_character(name):
         raise HTTPException(status_code=400, detail="Group name is required")
     _reject_reserved_name(name)
     repo = user_groups_repo()
@@ -1145,9 +1146,10 @@ async def update_group(
     if not g or _hidden_from_viewer(g, is_super_admin_session(user, conn)):
         raise HTTPException(status_code=404, detail="Group not found")
     guard_group_write(g, user, confirmed)
-    if payload.name is not None and not payload.name.strip():
+    name = payload.name.strip() if payload.name is not None and payload.name != g["name"] else None
+    if name is not None and not has_visible_character(name):
         raise HTTPException(status_code=400, detail="Group name is required")
-    if g.get("is_system") and payload.name is not None and payload.name.strip() != g["name"]:
+    if g.get("is_system") and name is not None and name != g["name"]:
         # System groups: block renames (the canonical names "Admin" /
         # "Everyone" are referenced from app.auth.access and the
         # marketplace filter), but description edits are cosmetic and
@@ -1159,9 +1161,9 @@ async def update_group(
             detail="System groups cannot be renamed",
         )
     updates: dict = {}
-    if payload.name is not None and payload.name.strip() != g["name"]:
+    if name is not None and name != g["name"]:
         guard_protected_group(g, user, conn)
-        updates["name"] = payload.name.strip()
+        updates["name"] = name
     if payload.description is not None:
         updates["description"] = payload.description
     if updates:

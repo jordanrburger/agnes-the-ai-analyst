@@ -154,9 +154,9 @@ The configuration panel's sections:
 
 The builder's **Name** field takes up to 40 characters. Through the API or
 `agnes agent create` / `agnes agent update`, a name is one line of at most
-120 characters, without control characters, invisible formatting marks or
-invalid Unicode, and a description is at most 500 characters; a request that breaks either rule is
-refused and says which. A schedule's name follows the same rule for line
+120 characters with at least one visible character. Control characters, invisible
+formatting marks and invalid Unicode are refused. A description is at most
+500 characters. A schedule's name follows the same rule for line
 breaks, control characters and invalid Unicode. Accents and emoji remain valid
 in these names. Agent template names also reject invalid Unicode.
 The monthly token cap cannot be negative. A cap of 0 is a real cap: every run
