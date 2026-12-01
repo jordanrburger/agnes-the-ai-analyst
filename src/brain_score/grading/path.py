@@ -122,7 +122,7 @@ def _sources(trace: list[ToolResult]) -> dict[int, list[str]]:
     return sources
 
 
-def _trusted(
+def trusted_calls(
     trace: list[ToolResult], named: tuple[str | None, str | None], current: Mapping[str, str]
 ) -> dict[int, dict[str, str]]:
     kind, ident = named
@@ -169,15 +169,18 @@ def _tolerance(a: Amount, checks: Checks) -> Decimal:
     return max(hits, default=Decimal(0))
 
 
-def _supported(a: Amount, numbers: list[Decimal], tolerance: Decimal) -> bool:
+def support_value(a: Amount, n: Decimal, tolerance: Decimal) -> Decimal | None:
     gap = max(tolerance, half_unit(a))
-    for n in numbers:
-        for target in (n, n * 100) if a.percent else (n,):
-            if any(abs(stated - target) <= gap for stated in readings(a)):
-                return True
-            if (a.value < 0) == (target < 0) and rounded_match(a, target):
-                return True
-    return False
+    for target in (n, n * 100) if a.percent else (n,):
+        if any(abs(stated - target) <= gap for stated in readings(a)):
+            return target
+        if (a.value < 0) == (target < 0) and rounded_match(a, target):
+            return target
+    return None
+
+
+def _supported(a: Amount, numbers: list[Decimal], tolerance: Decimal) -> bool:
+    return any(support_value(a, n, tolerance) is not None for n in numbers)
 
 
 def _candidates_of(answer: str, checks: Checks) -> list[Amount]:
@@ -208,7 +211,7 @@ def classify_path(
     if not candidates:
         return PathGrade("none", evidence)
     sources = _sources(trace)
-    trusted = _trusted(trace, _named(trusted_path), current_definition_hashes)
+    trusted = trusted_calls(trace, _named(trusted_path), current_definition_hashes)
     numbers = {i: tool_numbers(trace[i]) for i in sources}
     support = [[i for i in sources if _supported(a, numbers[i], _tolerance(a, checks))] for a in candidates]
     evidence["unsupported"] = [a.raw for a, found in zip(candidates, support) if not found]

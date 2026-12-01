@@ -73,6 +73,8 @@ def _ids(name: str, data: dict[str, Any]) -> dict[str, str]:
             "approval_state": _str(approval.get("state")),
             "definition_hash": _str(approval.get("definition_hash")),
         }
+    elif name == "query":
+        found = {"row_scope": canonical_json(data["row_scope"]) if data.get("row_scope") is not None else None}
     else:
         return {}
     return {key: value for key, value in found.items() if value is not None}
@@ -98,6 +100,9 @@ def build_trace(messages: Iterable[dict]) -> list[ToolResult]:
 def _params(item: ToolResult) -> dict[str, Any]:
     if item.name == "certified_query_run" and isinstance(item.args.get("params"), dict):
         return dict(item.args["params"])
+    sql = item.args.get("sql")
+    if item.name == "query" and isinstance(sql, str) and sql.strip():
+        return {"sql": " ".join(sql.split()).rstrip(";").rstrip()}
     return {}
 
 
