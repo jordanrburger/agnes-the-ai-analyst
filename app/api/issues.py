@@ -1124,7 +1124,6 @@ async def _chat_screenshot(request: Request, user: Any, rel_path: str) -> bytes:
 
 
 async def screenshot_png(data: bytes) -> bytes:
-    """A screenshot as the report stores it: a PNG, WebP, JPEG or GIF image re-encoded as a PNG of at most 3 MiB."""
     import anyio
 
     from src.images.png import NotAnImage, as_png
@@ -1147,6 +1146,19 @@ async def _chat_attachment(request: Request, user: Any, rel_path: str) -> tuple[
 def _attach_screenshot(repo: Any, issue_id: str, png: bytes) -> None:
     publish_bytes(_screenshot_dir(issue_id), "screenshot.png", png)
     repo.set_screenshot(issue_id, f"issues/{issue_id}/screenshot.png")
+
+
+async def attach_streamed_screenshot(repo: Any, request: Request, issue_id: str) -> int:
+    chunks: list[bytes] = []
+    size = 0
+    async for chunk in request.stream():
+        size += len(chunk)
+        if size > _MAX_SCREENSHOT_BYTES:
+            raise _screenshot_too_large()
+        chunks.append(chunk)
+    png = await screenshot_png(b"".join(chunks))
+    await run_in_threadpool(_attach_screenshot, repo, issue_id, png)
+    return len(png)
 
 
 def _store_chat_upload(repo: Any, issue_id: str, comment_id: str, filename: str, data: bytes) -> dict:
@@ -1740,8 +1752,6 @@ async def get_comment_attachment(
 
 
 def upload_filename(request: Request, filename: str) -> str:
-    """The request-only checks of a file upload, before any database round trip: the body's content type and the
-    filename, normalized as every reader of the file will see it."""
     declared = (request.headers.get("content-type") or "").split(";", 1)[0].strip().lower()
     if declared != _UPLOAD_CONTENT_TYPE:
         raise _err(
@@ -1821,7 +1831,7 @@ async def post_comment_upload(
     """
     name = upload_filename(request, filename)
     row = _owned_or_admin(repo, issue_id, user)
-    refuse_closed_thread(repo, row)
+    await run_in_threadpool(refuse_closed_thread, repo, row)
     author_id, _ = _reporter(user)
     comment = repo.get_comment(comment_id)
     if not comment or str(comment["issue_id"]) != str(row["id"]) or not _is_comment_author(comment, user):
@@ -1841,12 +1851,6 @@ async def store_comment_upload(
     user_id: str | None,
     **audit: Any,
 ) -> dict:
-    """Stream one request body onto a comment as a file and schedule the comment's send.
-
-    The half of :func:`post_comment_upload` after its authorization, shared with the Issue Connector upload route:
-    whoever calls it has already decided the caller may attach to ``comment_id`` on ``row``. ``audit`` adds to the
-    ``issue.comment_upload`` params.
-    """
     # Minted here, never taken from the caller: it names the file on disk, and
     # it is written into a path below. A hex uuid is inside `ATTACHMENT_ID_RE`
     # by construction, which is what lets the serve route re-validate the
@@ -1871,7 +1875,7 @@ async def store_comment_upload(
                     # is unlinked on the way out and a refused upload leaves
                     # nothing behind.
                     raise _err(413, "upload_too_large", _too_large_message(cap))
-                fh.write(chunk)
+                await run_in_threadpool(fh.write, chunk)
         if not size:
             raise _err(400, "empty_upload", "the upload body is empty")
 
@@ -1897,7 +1901,8 @@ async def store_comment_upload(
 
     from src.audit_helpers import log_safe
 
-    log_safe(
+    await run_in_threadpool(
+        log_safe,
         user_id=user_id,
         action="issue.comment_upload",
         resource=row["id"],

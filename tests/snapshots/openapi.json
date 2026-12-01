@@ -48733,6 +48733,7 @@
             "type": "integer"
           },
           "body": {
+            "default": "",
             "description": "May be empty when `attachment_count` announces files.",
             "maxLength": 8000,
             "title": "Body",
@@ -48795,8 +48796,7 @@
         },
         "required": [
           "message_id",
-          "poster",
-          "body"
+          "poster"
         ],
         "title": "ConnectorCommentCreate",
         "type": "object"
@@ -279671,7 +279671,7 @@
     },
     "/api/issue-connector/v1/comments/{comment_id}/uploads": {
       "post": {
-        "description": "Attach one file to a comment this connector added, on a report it filed or carries. The body is the file's\nbytes, sent as `application/octet-stream`; its name and type go in `filename` and `media_type`. The same caps as a\ncomment upload in the web app: at most 5 files a comment (`400 too_many_uploads`) and the instance's upload size\n(`413 upload_too_large`). `404 comment_not_found` for any other comment, `415 unsupported_content_type`,\n`409 replies_closed`, `409 marked_duplicate`.",
+        "description": "Attach one file to a comment this connector added with `attachment_count`, on a report it filed or carries.\nThe body is the file's bytes, sent as `application/octet-stream`; its name and type go in `filename` and\n`media_type`. The caps of a comment upload in the web app: at most 5 files a comment (`400 too_many_uploads`) and\nthe instance's upload size (`413 upload_too_large`). Each call adds a file, a retry included.\n`404 comment_not_found` for any other comment, `409 uploads_not_expected` for a comment that announced no files,\n`409 already_sent` once the comment has gone on to the support tracker, `415 unsupported_media_type`,\n`400 empty_upload`, `400 missing_filename`, `400 filename_too_long`, `409 replies_closed`,\n`409 marked_duplicate`.",
         "operationId": "upload_connector_comment_file_api_issue_connector_v1_comments__comment_id__uploads_post",
         "parameters": [
           {
@@ -280177,7 +280177,7 @@
     },
     "/api/issue-connector/v1/reports/{report_id}/screenshot": {
       "put": {
-        "description": "Attach the screenshot of a report this connector filed; a later one replaces it. The body is a PNG, JPEG, WebP\nor GIF image of at most 3 MiB, sent as `application/octet-stream` and stored as a PNG. `404 unknown_report` for a\nreport it did not file, `415 unsupported_content_type`, `413 screenshot_too_large`, `400 screenshot_not_image`.",
+        "description": "Attach the screenshot of a report this connector filed with `expect_screenshot`, once. The body is a PNG,\nJPEG, WebP or GIF image of at most 3 MiB, sent as `application/octet-stream` and stored as a PNG.\n`404 unknown_report` for a report it did not file, `409 screenshot_not_expected` for one filed without\n`expect_screenshot`, `409 screenshot_taken` once it has one, `409 already_sent` once it has gone on to the\nsupport tracker, `415 unsupported_media_type`, `413 screenshot_too_large`, `400 screenshot_not_image`.",
         "operationId": "put_connector_screenshot_api_issue_connector_v1_reports__report_id__screenshot_put",
         "parameters": [
           {

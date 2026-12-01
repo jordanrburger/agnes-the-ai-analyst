@@ -25,7 +25,6 @@ from app.auth.issue_connector import connector_error, require_issue_connector
 from app.auth.token_scopes import ISSUE_CONNECTOR_SCOPE
 from app.services.admin_queue_notify import refreshes_admin_queue
 from src.audit_helpers import log_safe
-from src.models.issue_reports import MAX_UPLOADS_PER_COMMENT
 from src.issue_answer_hold import MAX_TIMEOUT_MINUTES, MIN_TIMEOUT_MINUTES, VERDICT_SOLVED
 from src.db import SYSTEM_ADMIN_GROUP
 from src.issue_connector_feed import (
@@ -81,6 +80,7 @@ from src.issue_connectors import (
     violates,
     withheld_from_connectors,
 )
+from src.models.issue_reports import MAX_UPLOADS_PER_COMMENT
 from src.repositories import access_token_repo, issue_connectors_repo, user_groups_repo, users_repo
 from src.repositories.issue_connectors_pg import AckRefused, AnswersFirstTaken, ConnectorNameTaken
 from src.repositories.issue_reports_pg import (
@@ -131,6 +131,7 @@ async def _read_json_body(request: Request) -> JSONResponse | None:
 
 class _ConnectorRoute(APIRoute):
     reads_json = True
+    invalid_message = "The request body is not valid."
 
     def get_route_handler(self) -> Any:
         handler = super().get_route_handler()
@@ -146,7 +147,7 @@ class _ConnectorRoute(APIRoute):
             except RequestValidationError as exc:
                 keep = ("loc", "msg", "type")
                 errors = [{k: error[k] for k in keep if k in error} for error in exc.errors()]
-                detail = {"error": "invalid_payload", "message": "The request body is not valid.", "errors": errors}
+                detail = {"error": "invalid_payload", "message": self.invalid_message, "errors": errors}
                 return JSONResponse(status_code=400, content=jsonable_encoder({"detail": detail}))
             finally:
                 reset_capped_for_request(capped)
@@ -156,6 +157,7 @@ class _ConnectorRoute(APIRoute):
 
 class _ConnectorFileRoute(_ConnectorRoute):
     reads_json = False
+    invalid_message = "The request is not valid."
 
 
 connector_router = APIRouter(
@@ -593,7 +595,9 @@ class ConnectorCommentCreate(BaseModel):
         min_length=1, max_length=MESSAGE_ID_MAX_LENGTH, description="The comment's idempotency key."
     )
     poster: ConnectorPoster
-    body: str = Field(max_length=BODY_MAX_LENGTH, description="May be empty when `attachment_count` announces files.")
+    body: str = Field(
+        default="", max_length=BODY_MAX_LENGTH, description="May be empty when `attachment_count` announces files."
+    )
     attachment_count: int = Field(
         default=0,
         ge=0,
@@ -1012,11 +1016,26 @@ class ConnectorUploadAdded(BaseModel):
     size_bytes: int
 
 
-def _own_comment(connector: dict[str, Any], comment_id: str, repo: Any) -> dict[str, Any] | None:
+def _own_comment(connector: dict[str, Any], comment_id: str, repo: Any) -> tuple[dict[str, Any], dict[str, Any]]:
+    missing = connector_error(404, "comment_not_found", "No comment this connector added has that id.")
     issue_id = issue_connectors_repo().inbound_comment_issue(connector["id"], comment_id)
     if issue_id is None or issue_connectors_repo().link_by_issue(connector["id"], issue_id) is None:
-        return None
-    return repo.get(issue_id)
+        raise missing
+    row, comment = repo.get(issue_id), repo.get_comment(comment_id)
+    if row is None or comment is None:
+        raise missing
+    if not comment.get("attachments_expected"):
+        raise connector_error(
+            409, "uploads_not_expected", "Announce the files with attachment_count when adding the comment."
+        )
+    if comment.get("external_comment_id"):
+        raise connector_error(409, "already_sent", "The comment has gone on to the support tracker without this file.")
+    return row, comment
+
+
+def _octet_stream(request: Request) -> None:
+    if _content_type(request) != "application/octet-stream":
+        raise connector_error(415, "unsupported_media_type", "Send the file's bytes as application/octet-stream.")
 
 
 @_file_route("POST", "/comments/{comment_id}/uploads", status_code=201, response_model=ConnectorUploadAdded)
@@ -1029,30 +1048,52 @@ async def upload_connector_comment_file(
     connector: dict = Depends(require_issue_connector),
     repo: Any = Depends(_issues_repo),
 ) -> ConnectorUploadAdded:
-    """Attach one file to a comment this connector added, on a report it filed or carries. The body is the file's
-    bytes, sent as `application/octet-stream`; its name and type go in `filename` and `media_type`. The same caps as a
-    comment upload in the web app: at most 5 files a comment (`400 too_many_uploads`) and the instance's upload size
-    (`413 upload_too_large`). `404 comment_not_found` for any other comment, `415 unsupported_content_type`,
-    `409 replies_closed`, `409 marked_duplicate`."""
+    """Attach one file to a comment this connector added with `attachment_count`, on a report it filed or carries.
+    The body is the file's bytes, sent as `application/octet-stream`; its name and type go in `filename` and
+    `media_type`. The caps of a comment upload in the web app: at most 5 files a comment (`400 too_many_uploads`) and
+    the instance's upload size (`413 upload_too_large`). Each call adds a file, a retry included.
+    `404 comment_not_found` for any other comment, `409 uploads_not_expected` for a comment that announced no files,
+    `409 already_sent` once the comment has gone on to the support tracker, `415 unsupported_media_type`,
+    `400 empty_upload`, `400 missing_filename`, `400 filename_too_long`, `409 replies_closed`,
+    `409 marked_duplicate`."""
     from app.api.issues import refuse_closed_thread, store_comment_upload, upload_filename
 
+    _octet_stream(request)
     name = upload_filename(request, filename)
-    row = await run_in_threadpool(_own_comment, connector, comment_id, repo)
-    if row is None:
-        raise connector_error(404, "comment_not_found", "No comment this connector added has that id.")
-    await run_in_threadpool(refuse_closed_thread, repo, row)
-    upload = await store_comment_upload(
-        repo,
-        request,
-        background,
-        row,
-        comment_id,
-        name,
-        media_type,
-        user_id=connector["service_account_id"],
-        connector_id=connector["id"],
-    )
+    row, _comment = await run_in_threadpool(_own_comment, connector, comment_id, repo)
+    try:
+        await run_in_threadpool(refuse_closed_thread, repo, row)
+        upload = await store_comment_upload(
+            repo,
+            request,
+            background,
+            row,
+            comment_id,
+            name,
+            media_type,
+            user_id=connector["service_account_id"],
+            connector_id=connector["id"],
+        )
+    except HTTPException as refused:
+        if isinstance(refused.detail, dict) and refused.detail.get("error") == "marked_duplicate":
+            refused.detail = {k: v for k, v in refused.detail.items() if k != "hint"}
+            raise await _with_original(refused, connector["id"], row["id"], request) from None
+        raise
     return ConnectorUploadAdded(**upload)
+
+
+def _screenshot_target(connector: dict[str, Any], report_id: str, repo: Any) -> dict[str, Any]:
+    link = issue_connectors_repo().link_by_issue(connector["id"], report_id)
+    row = repo.get(link["issue_id"]) if link is not None and link["role"] == "origin" else None
+    if row is None:
+        raise connector_error(404, "unknown_report", "This connector filed no report with that id.")
+    if not row.get("screenshot_expected"):
+        raise connector_error(409, "screenshot_not_expected", "File the report with expect_screenshot first.")
+    if row.get("screenshot_path"):
+        raise connector_error(409, "screenshot_taken", "This report already has its screenshot.")
+    if row.get("external_key"):
+        raise connector_error(409, "already_sent", "The report has gone on to the support tracker without it.")
+    return row
 
 
 @_file_route("PUT", "/reports/{report_id}/screenshot", status_code=204, response_class=Response)
@@ -1062,32 +1103,22 @@ async def put_connector_screenshot(
     connector: dict = Depends(require_issue_connector),
     repo: Any = Depends(_issues_repo),
 ) -> Response:
-    """Attach the screenshot of a report this connector filed; a later one replaces it. The body is a PNG, JPEG, WebP
-    or GIF image of at most 3 MiB, sent as `application/octet-stream` and stored as a PNG. `404 unknown_report` for a
-    report it did not file, `415 unsupported_content_type`, `413 screenshot_too_large`, `400 screenshot_not_image`."""
-    from app.api.issues import _MAX_SCREENSHOT_BYTES, _attach_screenshot, _screenshot_too_large, screenshot_png
+    """Attach the screenshot of a report this connector filed with `expect_screenshot`, once. The body is a PNG,
+    JPEG, WebP or GIF image of at most 3 MiB, sent as `application/octet-stream` and stored as a PNG.
+    `404 unknown_report` for a report it did not file, `409 screenshot_not_expected` for one filed without
+    `expect_screenshot`, `409 screenshot_taken` once it has one, `409 already_sent` once it has gone on to the
+    support tracker, `415 unsupported_media_type`, `413 screenshot_too_large`, `400 screenshot_not_image`."""
+    from app.api.issues import attach_streamed_screenshot
 
-    if _content_type(request) != "application/octet-stream":
-        raise connector_error(
-            415, "unsupported_content_type", "Send the screenshot's bytes as application/octet-stream."
-        )
-    link = await run_in_threadpool(issue_connectors_repo().link_by_issue, connector["id"], report_id)
-    if link is None or link["role"] != "origin":
-        raise connector_error(404, "unknown_report", "This connector filed no report with that id.")
-    chunks: list[bytes] = []
-    size = 0
-    async for chunk in request.stream():
-        size += len(chunk)
-        if size > _MAX_SCREENSHOT_BYTES:
-            raise _screenshot_too_large()
-        chunks.append(chunk)
-    png = await screenshot_png(b"".join(chunks))
-    await run_in_threadpool(_attach_screenshot, repo, link["issue_id"], png)
-    log_safe(
+    _octet_stream(request)
+    row = await run_in_threadpool(_screenshot_target, connector, report_id, repo)
+    size = await attach_streamed_screenshot(repo, request, row["id"])
+    await run_in_threadpool(
+        log_safe,
         user_id=connector["service_account_id"],
         action="issue.screenshot",
-        resource=link["issue_id"],
-        params={"bytes": len(png), "connector_id": connector["id"]},
+        resource=row["id"],
+        params={"bytes": size, "connector_id": connector["id"]},
     )
     return Response(status_code=204)
 

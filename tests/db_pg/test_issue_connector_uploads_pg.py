@@ -127,10 +127,15 @@ def test_a_comment_whose_files_never_come_goes_after_the_wait(env):
     assert env["sent"]["comments"] == [(comment_id, [])]
 
 
-def test_only_the_connectors_own_comments_take_files(env, monkeypatch):
+def test_only_the_connectors_own_comments_announcing_files_take_them(env, monkeypatch):
+    import app.services.support_sender as sender
+
+    monkeypatch.setattr(sender, "post_file", lambda row, before_routing=None: sender.SendResult())
     client = env["client"]
     issue_id = _file(env)
-    own = _say(env, "M2")
+    own = _say(env, "M2", attachment_count=5)
+    unannounced = _upload(env, _say(env, "M3"))
+    assert unannounced.status_code == 409 and unannounced.json()["detail"]["error"] == "uploads_not_expected"
     by_admin = add_comment(client, issue_id, env["admin_token"])["id"]
     other = _connector(client, env["admin"], "Another connector")
     _file(env, token=other, thread="T9")
@@ -144,7 +149,7 @@ def test_only_the_connectors_own_comments_take_files(env, monkeypatch):
     assert _upload(env, own, headers=OCTETS).status_code == 401
     assert _upload(env, own, headers=env["admin"] | OCTETS).status_code == 403
     typed = _upload(env, own, headers=env["token"] | {"Content-Type": "text/plain"})
-    assert typed.status_code == 415 and typed.json()["detail"]["error"] == "unsupported_content_type", typed.text
+    assert typed.status_code == 415 and typed.json()["detail"]["error"] == "unsupported_media_type", typed.text
 
     with monkeypatch.context() as patched:
         patched.setattr("app.api.issues._upload_cap", lambda: 10)
@@ -175,9 +180,13 @@ def test_the_filing_screenshot_rides_the_filing_and_the_filing_goes_on_without_i
     not_image = _screenshot(env, issue_id, data=b"not an image")
     assert not_image.status_code == 400, not_image.text
     assert _screenshot(env, issue_id, data=jpeg.getvalue()).status_code == 204
+    again = _screenshot(env, issue_id)
+    assert again.status_code == 409 and again.json()["detail"]["error"] == "screenshot_taken", again.text
+    unannounced = _screenshot(env, _file(env, thread="T3"))
+    assert unannounced.status_code == 409 and unannounced.json()["detail"]["error"] == "screenshot_not_expected"
 
     assert sender.deliver_report(issue_id) is True
-    (filed,) = env["sent"]["reports"]
+    (filed,) = [r for r in env["sent"]["reports"] if r["id"] == issue_id]
     assert filed["screenshot_path"] == f"issues/{issue_id}/screenshot.png"
     stored = env["client"].get(f"/api/issues/{issue_id}/screenshot", headers=env["admin"])
     assert stored.status_code == 200 and stored.content.startswith(b"\x89PNG"), stored.status_code
@@ -187,3 +196,5 @@ def test_the_filing_screenshot_rides_the_filing_and_the_filing_goes_on_without_i
     backdate(waiting, datetime.now(UTC) - timedelta(hours=1))
     assert sender.deliver_report(waiting) is True
     assert env["sent"]["reports"][-1]["id"] == waiting and not env["sent"]["reports"][-1]["screenshot_path"]
+    late = _screenshot(env, waiting)
+    assert late.status_code == 409 and late.json()["detail"]["error"] == "already_sent", late.text

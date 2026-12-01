@@ -7383,16 +7383,18 @@ still answers the original.
   lands or 15 minutes pass. Audited as `issue.connector_report_filed`.
 - `PUT /api/issue-connector/v1/reports/{report_id}/screenshot` — the body is
   the image (PNG, JPEG, WebP or GIF) sent as `application/octet-stream`,
-  stored as the report's screenshot, a PNG of at most 3 MiB; a second upload
-  replaces it. Only for a report this connector filed (`404 unknown_report`).
-  Answers `204`. `415 unsupported_content_type`, `413 screenshot_too_large`,
+  stored as the report's screenshot, a PNG of at most 3 MiB. Once per report,
+  for a report this connector filed with `expect_screenshot`. Answers `204`.
+  `404 unknown_report`, `409 screenshot_not_expected`, `409 screenshot_taken`
+  (a retry treats it as done), `409 already_sent` once the report has gone on
+  without it, `415 unsupported_media_type`, `413 screenshot_too_large`,
   `400 screenshot_not_image`. Audited as `issue.screenshot` with
   `connector_id`.
 - `POST /api/issue-connector/v1/comments` — body `{thread_ref | report_id,
   message_id, poster, body, attachment_count?, verdict?}`, exactly one of `thread_ref` and `report_id`.
   `attachment_count` (0 to 5) announces files that follow on the route below;
   the comment does not go on to the support tracker until that many have
-  landed or 15 minutes pass, and its `body` may then be empty.
+  landed or 15 minutes pass, and its `body` may then be empty or left out.
   Adds the comment and answers `201 {comment_id, replayed: false, echo:
   false, verdict_applied}`. `verdict` (`resolved`, `escalate` or `none`,
   optional): what a reporter's or participant's reply to an automated answer
@@ -7413,13 +7415,18 @@ still answers the original.
   with `verdict` and `verdict_applied` when a verdict was sent.
 - `POST /api/issue-connector/v1/comments/{comment_id}/uploads?filename=&media_type=`
   — the body is the file sent as `application/octet-stream`. Attaches it to a
-  comment this connector added, with the caps, storage and delivery of
-  `POST /api/issues/{issue_id}/comments/{comment_id}/uploads`: 5 files a comment (`400 too_many_uploads`), the instance's upload size
-  (`413 upload_too_large`). Answers `201 {id, comment_id, filename,
-  media_type, size_bytes}`. `404 comment_not_found` for any comment it did
-  not add or on a report it no longer carries, `415 unsupported_content_type`,
-  `409 replies_closed`, `409 marked_duplicate`. Uploads do not count against
-  `comment_cap_per_min`. Audited as `issue.comment_upload` with
+  comment this connector added with `attachment_count`, with the caps, storage
+  and delivery of `POST /api/issues/{issue_id}/comments/{comment_id}/uploads`:
+  5 files a comment (`400 too_many_uploads`), the instance's upload size
+  (`413 upload_too_large`). Each call adds a file, a retry included. Answers
+  `201 {id, comment_id, filename, media_type, size_bytes}`. `404
+  comment_not_found` for any comment it did not add or on a report it no
+  longer carries, `409 uploads_not_expected` for a comment that announced no
+  files, `409 already_sent` once the comment has gone on to the support
+  tracker, `415 unsupported_media_type`, `400 empty_upload`, `400
+  missing_filename`, `400 filename_too_long`, `409 replies_closed`, `409
+  marked_duplicate` (with `original` as on `POST /comments`). Uploads do not
+  count against `comment_cap_per_min`. Audited as `issue.comment_upload` with
   `connector_id`.
 - `POST /api/issue-connector/v1/resolve`: body `{thread_ref, actor, note?}`;
   `actor` is a `poster`, `note` (up to 4,000 characters) is the resolution
