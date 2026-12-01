@@ -1,12 +1,12 @@
 from src.corporate_memory.remark_sort import parse_placement
 
 
-def test_a_named_table_outside_the_registry_becomes_a_new_table():
+def test_a_named_table_outside_the_registry_stays_an_existing_table_as_named():
     p = parse_placement(
-        {"place": "brief", "subject_kind": "existing_table", "subject": "payroll_monthly", "states_rule": False, "reason": "r"},
+        {"place": "brief", "subject_kind": "existing_table", "subject": " `payroll_monthly` ", "states_rule": False, "reason": "r"},
         tables={"employee_snapshot"},
     )
-    assert (p.place, p.subject_kind, p.subject) == ("brief", "new_table", "payroll_monthly")
+    assert (p.place, p.subject_kind, p.subject) == ("brief", "existing_table", "payroll_monthly")
 
 
 def test_an_unknown_place_or_a_brief_without_subject_is_no_placement():

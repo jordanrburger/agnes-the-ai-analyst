@@ -8,6 +8,13 @@ from typing import Any
 from app.worker.kinds_session_data_requests import FILED_OUTCOMES, file_found_report
 from connectors.llm.exceptions import LLMRateLimitError, LLMTimeoutError
 from src.corporate_memory.briefs import BRIEF_KIND, BRIEF_SUBJECT, BriefText, routed, write_brief
+from src.corporate_memory.briefs_consolidate import (
+    CONSOLIDATED,
+    MAX_CONSOLIDATE_BRIEFS,
+    BriefGroup,
+    consolidate_briefs,
+    consolidated,
+)
 from src.corporate_memory.improvement_decision import ACCOUNT_LEVEL_LLM_ERRORS
 from src.corporate_memory.improvement_prompt import STATEMENT_FINDING
 from src.corporate_memory.policy import IMPROVEMENT_AGENT_ACTOR
@@ -32,7 +39,7 @@ SORTED_AS = "sorted_as"
 SORT_ATTEMPTS = "sort_attempts"
 CLOSING_PLACES = frozenset({"definition", "drop", "data_request"})
 CONVERSATION_EVIDENCE = "signal"
-COUNTS = ("gaps_sorted", "briefs_written", "gaps_merged", "gaps_closed", "questions_sorted")
+COUNTS = ("gaps_sorted", "briefs_written", "gaps_merged", "gaps_closed", "questions_sorted", "briefs_consolidated")
 UNFINISHED = "unfinished"
 SIGNAL_KEYS = (
     "id",
@@ -117,6 +124,18 @@ def _attempts(proposal: Mapping[str, Any]) -> int:
     return value if isinstance(value, int) else 0
 
 
+def _considered(briefs: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+    fresh = sorted(
+        (b for b in briefs if not consolidated(b)), key=lambda p: (str(p.get("created_at") or ""), str(p["id"]))
+    )
+    seen = sorted(
+        (b for b in briefs if consolidated(b)),
+        key=lambda p: (str(p.get("created_at") or ""), str(p["id"])),
+        reverse=True,
+    )
+    return [*fresh, *seen][:MAX_CONSOLIDATE_BRIEFS]
+
+
 def _remark(row: Mapping[str, Any], title: str) -> dict[str, Any]:
     return {
         "id": str(row.get("id") or row["evidence_id"]),
@@ -149,6 +168,7 @@ class _Pass:
         self._gaps()
         self._regroup()
         self._questions()
+        self._consolidate()
 
     def _guarded(self, what: str, step: Any, *args: Any) -> None:
         try:
@@ -381,6 +401,59 @@ class _Pass:
             return bool(
                 self.proposals.rewrite_payload(gap_id, payload=rewritten, directive_findings=findings, conn=conn)
             )
+
+    def _consolidate(self) -> None:
+        reader = MemoryReader.organisation()
+        scopes: dict[str, list[dict[str, Any]]] = {}
+        for proposal in self.proposals.open_for_target_kind(TARGET_KIND_SOURCE_GAP, reader=reader):
+            payload = proposal.get("payload") or {}
+            if _open(proposal) and payload.get(BRIEF_SUBJECT):
+                scopes.setdefault(_scope(payload), []).append(proposal)
+        for scope, briefs in scopes.items():
+            if len(briefs) > 1 and not all(consolidated(b) for b in briefs):
+                self._guarded(f"the briefs of scope {scope}", self._consolidate_scope, _considered(briefs))
+
+    def _consolidate_scope(self, briefs: list[dict[str, Any]]) -> None:
+        remaining = self.run.deadline - time.monotonic()
+        if remaining < self.agent.MIN_CALL_SECONDS:
+            raise self.agent._Stop
+        try:
+            groups = consolidate_briefs(self.run.extractor, briefs, self.run.tables, timeout_s=remaining)
+        except (LLMRateLimitError, LLMTimeoutError) as exc:
+            raise self.agent._Stop from exc
+        if groups is None:
+            return
+        rows = {str(b["id"]): b for b in briefs}
+        survivors: list[tuple[str, BriefGroup]] = []
+        for group in groups:
+            self._guarded(f"brief {group.subject}", self._merge_group, group, survivors)
+        merged = {i for _, group in survivors for i in group.ids}
+        skipped = {i for group in groups for i in group.ids} - merged
+        gone = {i for target, group in survivors for i in group.ids if i != target}
+        with memory_items_repo().transaction() as conn:
+            for gap_id in rows:
+                if gap_id not in gone and gap_id not in skipped:
+                    self.proposals.set_payload_value(gap_id, CONSOLIDATED, True, conn=conn)
+        for target, group in survivors:
+            row = rows[target]
+            payload = row.get("payload") or {}
+            entities = [str(e) for i in group.ids for e in (rows[i].get("payload") or {}).get("entities") or []]
+            pending = {**row, "payload": {**payload, "entities": list(dict.fromkeys(entities)), BRIEF_PENDING: True}}
+            placement = Placement("brief", group.kind, group.subject, False, "")
+            self._guarded(f"brief {group.subject}", self._write_group, [pending], placement)
+
+    def _merge_group(self, group: BriefGroup, survivors: list[tuple[str, BriefGroup]]) -> None:
+        ids = list(group.ids)
+        before = self.placements.gap_evidence(ids)
+        marks = {BRIEF_SUBJECT: group.subject, BRIEF_KIND: group.kind, BRIEF_PENDING: True}
+        try:
+            target_id = merge_gaps(ids, actor_id=IMPROVEMENT_AGENT_ACTOR, mark_target=marks)
+        except SourceGapError as exc:
+            logger.info("memory-improvement: briefs about %s were not consolidated: %s", group.subject, exc.code)
+            return
+        self.counts["briefs_consolidated"] += len(ids) - 1
+        self._repoint(target_id, [i for i in ids if i != target_id], before)
+        survivors.append((target_id, group))
 
     def _questions(self) -> None:
         unplaced: dict[str, list[dict[str, Any]]] = {}
