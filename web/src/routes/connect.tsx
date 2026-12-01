@@ -47,7 +47,7 @@ function ConnectRoute() {
         </p>
       }
       hero={
-        data && data.mcp_connector_ui ? (
+        data ? (
           <ConnectChoice
             agents={data.agents}
             choice={selection.choice}

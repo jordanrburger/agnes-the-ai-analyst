@@ -60,6 +60,7 @@ export function AgentSetup({
 }: AgentSetupProps) {
   const origin = window.location.origin
   const defaultFolder = `~/${workspaceDir || 'Agnes'}`
+  const hasConnectors = agents.some((agent) => agent.capability === 'connector')
   const [agentId, setAgentId] = useState(() => {
     const stored = readStored(AGENT_KEY)
     return agents.some((agent) => agent.id === stored) ? (stored as string) : 'claude-code'
@@ -155,8 +156,10 @@ export function AgentSetup({
             <Code>CLAUDE.local.md</Code>) are uploaded to your organization's {brand} server;
             sessions you mark private are skipped. Your agent may ask you to approve the
             installation steps — your existing permission mode is kept; afterwards the workspace
-            pre-approves <Code>agnes</Code> commands only. Agents that can't run a terminal get the
-            connector link instead.
+            pre-approves <Code>agnes</Code> commands only.
+            {hasConnectors
+              ? " Agents that can't run a terminal get the connector link instead."
+              : null}
           </>
         }
       />
@@ -175,16 +178,20 @@ export function AgentSetup({
                 </p>
                 <ClaudeCodeInstall />
               </div>
-              <p className="tw:m-0 tw:text-sm">
-                <strong>Nothing to install</strong> — use{' '}
-                <ButtonInline onClick={() => pickFromPrestep('claude-desktop')}>
-                  Claude Desktop
-                </ButtonInline>
-                ,{' '}
-                <ButtonInline onClick={() => pickFromPrestep('claude-ai')}>Claude.ai</ButtonInline>{' '}
-                or <ButtonInline onClick={() => pickFromPrestep('chatgpt')}>ChatGPT</ButtonInline>{' '}
-                with the connector URL. Picking one selects it below.
-              </p>
+              {hasConnectors ? (
+                <p className="tw:m-0 tw:text-sm">
+                  <strong>Nothing to install</strong> — use{' '}
+                  <ButtonInline onClick={() => pickFromPrestep('claude-desktop')}>
+                    Claude Desktop
+                  </ButtonInline>
+                  ,{' '}
+                  <ButtonInline onClick={() => pickFromPrestep('claude-ai')}>
+                    Claude.ai
+                  </ButtonInline>{' '}
+                  or <ButtonInline onClick={() => pickFromPrestep('chatgpt')}>ChatGPT</ButtonInline>{' '}
+                  with the connector URL. Picking one selects it below.
+                </p>
+              ) : null}
             </div>
           </Collapsible.Content>
         </Collapsible>

@@ -67,7 +67,7 @@ function McpConnectRoute() {
       notFound={
         <StateView
           state="not_found"
-          message="Connecting an editor is turned off on this instance."
+          message="The editor setup is not available."
           action={<AppLink href="/">Back to home</AppLink>}
         />
       }

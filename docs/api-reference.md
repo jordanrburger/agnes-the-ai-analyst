@@ -11978,8 +11978,7 @@ interactive OAuth browser flow. The token is returned once and must be saved by 
 `endpoint_url` (this instance's MCP SSE endpoint, from `PUBLIC_URL` / `server.public_url`, else
 the request's proxy-aware origin) and one `editors[]` entry per editor in the agent registry
 (`id`, `label`, `language`, a `snippet` holding `token_placeholder` where the token goes, and a
-Markdown `hint`). It never carries a token. `404 mcp_connector_ui_disabled` when the
-`mcp_connector_ui` switch is off.
+Markdown `hint`). It never carries a token.
 
 - /api/mcp-connect
 - /api/mcp-connect/token

@@ -1,0 +1,6 @@
+{
+  "apply": [
+    "0718_session_event_telemetry_row"
+  ],
+  "stamp": "0719_artifact_query_timing"
+}

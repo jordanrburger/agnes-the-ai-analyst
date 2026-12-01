@@ -86714,10 +86714,6 @@
             "title": "Macos App Download",
             "type": "boolean"
           },
-          "mcp_connector_ui": {
-            "title": "Mcp Connector Ui",
-            "type": "boolean"
-          },
           "news_intro_html": {
             "title": "News Intro Html",
             "type": "string"
@@ -86759,7 +86755,6 @@
           "agents",
           "example_prompts",
           "setup_script",
-          "mcp_connector_ui",
           "cli_profile_name",
           "macos_app_download",
           "macos_app_connect_url"
@@ -280335,7 +280330,7 @@
     },
     "/api/home": {
       "get": {
-        "description": "What the `/home` page shows the caller: whether they finished setup,\nthe agents the setup prompt can target, example prompts built from the\ndata they can query, the setup script for Claude Code, and the operator's\noverview and news intro as sanitized HTML, and what the connect and CLI\nsetup needs: whether the MCP connector is offered, the CLI profile name\nfor a second instance, and whether the macOS app is offered with its\nsign-in link.",
+        "description": "What the `/home` page shows the caller: whether they finished setup,\nthe agents the setup prompt can target, example prompts built from the\ndata they can query, the setup script for Claude Code, and the operator's\noverview and news intro as sanitized HTML, and what the connect and CLI\nsetup needs: the CLI profile name for a second instance, and whether the\nmacOS app is offered with its sign-in link.",
         "operationId": "get_home_api_home_get",
         "parameters": [
           {
@@ -348370,7 +348365,7 @@
     },
     "/me/ai-connector": {
       "get": {
-        "description": "AI Connector \u2014 consolidated into /home#connect.\n\nRedirects there unconditionally (302, not 301: a permanent redirect is\ncached by the browser forever, so it would be very hard to walk back if\nthe consolidation is revisited).\n\nChecked first (#1024): with the MCP connector UI hidden\n(``mcp.connector_ui_enabled: false`` \u2014 a VPN/intranet-only instance whose\ncloud-side MCP clients can never reach the endpoint), this whole page IS\nthe surface being hidden, so it bounces home instead.",
+        "description": "AI Connector \u2014 consolidated into /home#connect.\n\nRedirects there unconditionally (302, not 301: a permanent redirect is\ncached by the browser forever, so it would be very hard to walk back if\nthe consolidation is revisited).",
         "operationId": "me_ai_connector_page_me_ai_connector_get",
         "parameters": [
           {
