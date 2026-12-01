@@ -30925,6 +30925,7 @@ export interface components {
             url?: string | null;
             versions_url?: string | null;
             visibility?: string | null;
+            warnings?: components["schemas"]["ArtifactPublishWarning"][];
             writing_style_ref?: string | null;
         };
         ArtifactDataApprovalCreate: {
@@ -30981,7 +30982,7 @@ export interface components {
             support: boolean;
         };
         ArtifactDataError: {
-            code: "access_policy" | "refresh_failed";
+            code: "access_policy" | "refresh_failed" | "row_cap_exceeded";
             message: string;
             query?: string | null;
         };
@@ -31041,6 +31042,7 @@ export interface components {
                 [key: string]: unknown;
             } | null;
             description?: string | null;
+            error_code?: string | null;
             last_attempt_at?: string | null;
             last_error?: string | null;
             locked?: boolean | null;
@@ -31098,7 +31100,9 @@ export interface components {
         };
         ArtifactDataSnapshot: {
             columns?: unknown[] | null;
+            error_code?: string | null;
             generation?: number | null;
+            hint?: string | null;
             last_error?: string | null;
             refreshed_at?: string | null;
             row_count?: number | null;
@@ -31308,6 +31312,7 @@ export interface components {
             columns?: unknown[] | null;
             computed_at?: string | null;
             error?: string | null;
+            error_code?: string | null;
             expires_at?: string | null;
             filters?: {
                 [key: string]: unknown;
@@ -31927,6 +31932,12 @@ export interface components {
             people: components["schemas"]["ArtifactPresencePerson"][];
             visibility: "unset" | "visible" | "hidden";
         };
+        ArtifactPublishWarning: {
+            code: "row_check_unavailable";
+            query?: string | null;
+            reason: string;
+            reason_code: "deadline" | "engine_error" | "no_account" | "not_started" | "not_checked_viewer_mode" | "byte_limit";
+        };
         ArtifactQueriesChange: {
             added: string[];
             changed: string[];
@@ -31949,6 +31960,7 @@ export interface components {
                 [key: string]: unknown;
             } | null;
             description?: string | null;
+            due?: boolean | null;
             error?: string | null;
             error_connection?: components["schemas"]["ArtifactErrorConnection"] | null;
             mode: string;
@@ -32457,6 +32469,7 @@ export interface components {
             title?: string | null;
             url?: string | null;
             versions_url?: string | null;
+            warnings?: components["schemas"]["ArtifactPublishWarning"][];
             writing_style_digest?: string | null;
             writing_style_ref?: string | null;
         };

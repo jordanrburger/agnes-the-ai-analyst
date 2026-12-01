@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
+from src.artifacts import row_cap
 from src.artifacts.data_reads import read_once_per_request
 from src.artifacts.missing_columns import qualified
 
@@ -15,6 +16,7 @@ READER_NON_INTERACTIVE = "non_interactive"
 ERROR_MESSAGES: dict[str, str] = {
     "access_policy": "An access policy on this data could not be applied, so no numbers are shown.",
     "refresh_failed": "The last refresh of this query did not finish.",
+    row_cap.CODE: "This query returns more rows than live data allows, so no numbers are shown.",
 }
 _POLICY_PREFIX = "an access policy on this query's data could not be applied"
 _SOURCE_ID = re.compile(r"[A-Za-z0-9_.:-]{1,128}")
@@ -32,10 +34,11 @@ class Caller:
     level: str
 
 
-def safe_error(text: Any) -> dict[str, str] | None:
+def safe_error(text: Any, code: Any = None) -> dict[str, str] | None:
     if not text:
         return None
-    code = "access_policy" if str(text).startswith(_POLICY_PREFIX) else "refresh_failed"
+    if code != row_cap.CODE:
+        code = "access_policy" if str(text).startswith(_POLICY_PREFIX) else "refresh_failed"
     return {"code": code, "message": ERROR_MESSAGES[code]}
 
 
@@ -132,7 +135,7 @@ def summarise(manifest: dict) -> dict[str, Any]:
         if tried and (attempt is None or str(tried) > attempt):
             attempt = str(tried)
         if query.get("last_error") and last_error is None:
-            error = safe_error(query["last_error"])
+            error = safe_error(query["last_error"], query.get("error_code"))
             if error is not None:
                 last_error = {"query": _text(query.get("name")), **error}
         if query.get("truncated"):
