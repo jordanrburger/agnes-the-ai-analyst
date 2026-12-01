@@ -6507,6 +6507,18 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "An admin removed the extra AI budget given to one person for the current UTC day.",
     ),
+    "brain_score.request_refused": AuditEvent(
+        "brain_score.request_refused",
+        "system",
+        "A Brain Score attempt asked for something that changes state or mints a credential, and was refused "
+        "because an attempt is read-only.",
+    ),
+    "brain_score.authority_lost": AuditEvent(
+        "brain_score.authority_lost",
+        "auth",
+        "A Brain Score attempt stopped acting as its person: the admin who started it is no longer an active "
+        "admin allowed to view as that person, or the person is gone or deactivated.",
+    ),
 }
 
 

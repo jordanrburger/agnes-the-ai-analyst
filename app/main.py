@@ -772,19 +772,20 @@ async def _chat_docker_egress_proxy_ok(chat_config) -> bool:
 
 from app.api.access import me_router as me_access_router
 from app.api.access import router as access_router
+from app.api.access_policies import router as access_policies_router
 from app.api.activity import router as activity_router
 from app.api.admin import router as admin_router
 from app.api.admin_adoption import router as admin_adoption_router
 from app.api.admin_agents import router as admin_agents_router
 from app.api.admin_ai_key import router as admin_ai_key_router
-from app.api.package_access_requests import router as package_access_requests_router
-from app.api.admin_sensitivity_provider_key import router as admin_sensitivity_provider_key_router
 from app.api.admin_analytics import router as admin_analytics_router
 from app.api.admin_artifact_data_approvals import router as admin_artifact_data_approvals_router
 from app.api.admin_artifact_guests import router as admin_artifact_guests_router
 from app.api.admin_bigquery_test import router as admin_bigquery_test_router
+from app.api.admin_cards import router as admin_cards_router
 from app.api.admin_chat import router as admin_chat_router
 from app.api.admin_contributed_skills import router as admin_contributed_skills_router
+from app.api.admin_daily_budget import router as admin_daily_budget_router
 from app.api.admin_dashboard import router as admin_dashboard_router
 from app.api.admin_data_app_files_secrets import router as admin_data_app_files_secrets_router
 from app.api.admin_data_apps import router as admin_data_apps_router
@@ -792,15 +793,14 @@ from app.api.admin_datasource_secrets import router as admin_datasource_secrets_
 from app.api.admin_directory import router as admin_directory_router
 from app.api.admin_directory_absences import job_router as directory_absences_job_router
 from app.api.admin_directory_absences import router as admin_directory_absences_router
-from app.api.admin_unit_groups import router as admin_unit_groups_router
 from app.api.admin_directory_imports import job_router as directory_import_job_router
 from app.api.admin_directory_imports import router as admin_directory_imports_router
 from app.api.admin_directory_review import router as admin_directory_review_router
 from app.api.admin_directory_sources import router as admin_directory_sources_router
 from app.api.admin_directory_sync import router as admin_directory_sync_router
-from app.api.admin_people import router as admin_people_router
 from app.api.admin_doctor import router as admin_doctor_router
 from app.api.admin_extraction import router as admin_extraction_router
+from app.api.admin_google_chat import router as admin_google_chat_router
 from app.api.admin_graph import legacy_router as admin_graph_legacy_router
 from app.api.admin_graph import router as admin_graph_router
 from app.api.admin_group_sources import router as admin_group_sources_router
@@ -815,22 +815,19 @@ from app.api.admin_mcp_source_instructions import router as admin_mcp_source_ins
 from app.api.admin_memory_notes import router as admin_memory_notes_router
 from app.api.admin_ops_export import router as admin_ops_export_router
 from app.api.admin_otlp_headers import router as admin_otlp_headers_router
+from app.api.admin_people import router as admin_people_router
 from app.api.admin_processes import router as admin_processes_router
-from app.api.admin_scheduler import router as admin_scheduler_router
 from app.api.admin_product_events import router as admin_product_events_router
-from app.api.admin_cards import router as admin_cards_router
 from app.api.admin_push_secrets import router as admin_push_secrets_router
 from app.api.admin_reports import router as admin_reports_router
 from app.api.admin_route_compare import router as admin_route_compare_router
+from app.api.admin_scheduler import router as admin_scheduler_router
+from app.api.admin_search_key import router as admin_search_key_router
+from app.api.admin_sensitivity_provider_key import router as admin_sensitivity_provider_key_router
 from app.api.admin_service_accounts import router as admin_service_accounts_router
-from app.api.own_groups import router as own_groups_router
-from app.api.service_problems import router as service_problems_router
-from app.api.access_policies import router as access_policies_router
-from app.api.issue_connectors import admin_router as issue_connectors_admin_router
-from app.api.issue_connectors import connector_router as issue_connector_router
 from app.api.admin_session_analysis import router as admin_session_analysis_router
-from app.api.admin_session_sensitivity import router as admin_session_sensitivity_router
 from app.api.admin_session_history import router as admin_session_history_router
+from app.api.admin_session_sensitivity import router as admin_session_sensitivity_router
 from app.api.admin_session_taxonomy import router as admin_session_taxonomy_router
 from app.api.admin_session_taxonomy_findings import router as admin_session_taxonomy_findings_router
 from app.api.admin_session_taxonomy_health import router as admin_session_taxonomy_health_router
@@ -839,27 +836,23 @@ from app.api.admin_sharepoint import router as admin_sharepoint_router
 from app.api.admin_sharepoint_access import router as admin_sharepoint_access_router
 from app.api.admin_sharepoint_labels import router as admin_sharepoint_labels_router
 from app.api.admin_sharepoint_server_credentials import router as admin_sharepoint_server_credentials_router
-from app.api.sharepoint_sites import admin_router as sharepoint_sites_admin_router
-from app.api.sharepoint_sites import router as sharepoint_sites_router
 from app.api.admin_slack_secrets import router as admin_slack_secrets_router
 from app.api.admin_source_connections import router as source_connections_admin_router
 from app.api.admin_source_discovery import router as source_discovery_admin_router
 from app.api.admin_sso import router as admin_sso_router
 from app.api.admin_support_secrets import router as admin_support_secrets_router
-from app.api.admin_google_chat import router as admin_google_chat_router
 from app.api.admin_teams_secrets import router as admin_teams_secrets_router
 from app.api.admin_telemetry_health import router as admin_telemetry_health_router
-from app.api.admin_worker_load import router as admin_worker_load_router
 from app.api.admin_telemetry_ingest import router as admin_telemetry_ingest_router
+from app.api.admin_unit_groups import router as admin_unit_groups_router
 from app.api.admin_upgrade_freeze import router as admin_upgrade_freeze_router
 from app.api.admin_usage import router as admin_usage_router
 from app.api.admin_usage_summary import router as admin_usage_summary_router
 from app.api.admin_user_memory import router as admin_user_memory_router
 from app.api.admin_user_sessions import router as admin_user_sessions_router
-from app.api.admin_daily_budget import router as admin_daily_budget_router
-from app.api.admin_search_key import router as admin_search_key_router
 from app.api.admin_voice_secrets import router as admin_voice_secrets_router
 from app.api.admin_wallet_secrets import router as admin_wallet_secrets_router
+from app.api.admin_worker_load import router as admin_worker_load_router
 from app.api.admin_workflow_reply_mailbox import router as admin_workflow_reply_mailbox_router
 from app.api.agent_builder import router as agent_builder_router
 from app.api.agent_builder_page import router as agent_builder_page_router
@@ -867,25 +860,24 @@ from app.api.agent_computer import router as agent_computer_router
 from app.api.agent_conversations import router as agent_conversations_router
 from app.api.agent_credentials import router as agent_credentials_router
 from app.api.agent_execution_profile import router as agent_execution_profile_router
+from app.api.agent_flags import router as agent_flags_router
 from app.api.agent_instruction_revisions import router as agent_instruction_revisions_router
 from app.api.agent_instructions import router as agent_instructions_router
-from app.api.chief_of_staff import router as chief_of_staff_router
 from app.api.agent_memory import router as agent_memory_router
+from app.api.agent_messages import router as agent_messages_router
 from app.api.agent_panel import router as agent_panel_router
 from app.api.agent_pause import router as agent_pause_router
 from app.api.agent_questions import router as agent_questions_router
 from app.api.agent_runtime import router as agent_runtime_router
 from app.api.agent_runtime import shared_files_router as agent_runtime_shared_files_router
 from app.api.agent_schedule_proposals import router as agent_schedule_proposals_router
-from app.api.conversational_agents import router as conversational_agents_router
-from app.api.agent_settings_changes import router as agent_settings_changes_router
-from app.api.agent_settings_changes import undo_router as agent_settings_undo_router
-from app.api.chat_connections import router as chat_connections_router
 from app.api.agent_schedules import admin_router as agent_schedules_admin_router
 from app.api.agent_schedules import own_router as own_schedules_router
 from app.api.agent_schedules import router as agent_schedules_router
 from app.api.agent_self_settings import router as own_settings_router
 from app.api.agent_sessions import router as agent_sessions_router
+from app.api.agent_settings_changes import router as agent_settings_changes_router
+from app.api.agent_settings_changes import undo_router as agent_settings_undo_router
 from app.api.agent_tasks import router as agent_tasks_router
 from app.api.agent_templates import router as agent_templates_router
 from app.api.agent_tool_approvals import router as agent_tool_approvals_router
@@ -896,31 +888,31 @@ from app.api.agent_voice import router as agent_voice_router
 from app.api.agent_webhooks import router as agent_webhooks_router
 from app.api.agents_admin import router as agents_admin_router
 from app.api.agnes_features import router as agnes_features_router
+from app.api.app_menu import router as app_menu_router
 from app.api.artifact_actions import router as artifact_actions_router
-from app.api.artifact_spaces import router as artifact_spaces_router
+from app.api.artifact_assets import router as artifact_assets_router
 from app.api.artifact_comments import router as artifact_comments_router
 from app.api.artifact_content_grants import router as artifact_content_grants_router
 from app.api.artifact_decisions import router as artifact_decisions_router
 from app.api.artifact_editor_assistant import router as artifact_editor_assistant_router
-from app.api.artifact_follows import router as artifact_follows_router
-from app.api.artifact_recent_opens import router as artifact_recent_opens_router
-from app.api.artifact_viewer_state import router as artifact_viewer_state_router
-from app.api.artifact_assets import router as artifact_assets_router
-from app.api.artifact_pages import router as artifact_pages_router
-from app.api.artifact_sheets import router as artifact_sheets_router
 from app.api.artifact_edits import router as artifact_edits_router
-from app.api.render import router as render_router
-from app.api.artifact_starters import router as artifact_starters_router
+from app.api.artifact_follows import router as artifact_follows_router
 from app.api.artifact_guests import router as artifact_guests_router
+from app.api.artifact_pages import router as artifact_pages_router
+from app.api.artifact_recent_opens import router as artifact_recent_opens_router
+from app.api.artifact_sheets import router as artifact_sheets_router
+from app.api.artifact_spaces import router as artifact_spaces_router
+from app.api.artifact_starters import router as artifact_starters_router
+from app.api.artifact_thumbs import router as artifact_thumbs_router
+from app.api.artifact_viewer_state import router as artifact_viewer_state_router
 from app.api.artifact_watches import router as artifact_watches_router
 from app.api.artifact_working_copies import router as artifact_working_copies_router
-from app.api.artifact_thumbs import router as artifact_thumbs_router
 from app.api.artifacts import router as artifacts_router
 from app.api.artifacts_access_requests import router as artifacts_access_requests_router
 from app.api.artifacts_admin import router as artifacts_admin_router
 from app.api.artifacts_admin_overview import router as artifacts_admin_overview_router
-from app.api.artifacts_handover import router as artifacts_handover_router
 from app.api.artifacts_gc import router as artifacts_gc_router
+from app.api.artifacts_handover import router as artifacts_handover_router
 from app.api.artifacts_ownership import router as artifacts_ownership_router
 from app.api.artifacts_store_credentials_admin import router as artifacts_store_credentials_admin_router
 from app.api.artifacts_usage_telemetry_admin import router as artifacts_usage_telemetry_admin_router
@@ -932,9 +924,12 @@ from app.api.authoring_suggestions import (
     public_router as authoring_suggestions_public_router,
 )
 from app.api.bq_metadata_refresh import router as bq_metadata_refresh_router
+from app.api.brain_pages import router as brain_pages_router
 from app.api.broker import router as broker_router
 from app.api.cache_warmup import router as cache_warmup_router
 from app.api.cant_answer import router as cant_answer_router
+from app.api.capabilities import router as capabilities_router
+from app.api.capability_evidence import router as capability_evidence_router
 from app.api.catalog import router as catalog_router
 from app.api.certification_requests import admin_router as certification_requests_admin_router
 from app.api.certification_requests import router as certification_requests_router
@@ -947,8 +942,10 @@ from app.api.chat_channels import admin_router as chat_channels_admin_router
 from app.api.chat_channels import agent_router as chat_channels_agent_router
 from app.api.chat_channels import router as chat_channels_router
 from app.api.chat_citation import router as chat_citation_router
+from app.api.chat_connections import router as chat_connections_router
 from app.api.chat_session_files import router as chat_session_files_router
 from app.api.chat_uploads import router as chat_uploads_router
+from app.api.chief_of_staff import router as chief_of_staff_router
 from app.api.claude_md import router as claude_md_router
 from app.api.cli_artifacts import router as cli_artifacts_router
 from app.api.cli_auth import router as cli_auth_router
@@ -967,6 +964,7 @@ from app.api.config_surface import router as config_surface_router
 from app.api.connectors import router as connectors_router
 from app.api.content_system_examples import router as content_system_examples_router
 from app.api.content_systems import router as content_systems_router
+from app.api.conversational_agents import router as conversational_agents_router
 from app.api.conversations_export import router as conversations_export_router
 from app.api.cowork_bundle import (
     auth_router as cowork_auth_router,
@@ -977,28 +975,27 @@ from app.api.cowork_bundle import (
 from app.api.data import router as data_router
 from app.api.data_apps import router as data_apps_router
 from app.api.data_apps_alerts import router as data_apps_alerts_router
-from app.api.data_apps_jobs import router as data_apps_jobs_router
 from app.api.data_apps_code import router as data_apps_code_router
 from app.api.data_apps_collaborators import router as data_apps_collaborators_router
 from app.api.data_apps_deployments import router as data_apps_deployments_router
 from app.api.data_apps_files import router as data_apps_files_router
 from app.api.data_apps_git import router as data_apps_git_router
+from app.api.data_apps_jobs import router as data_apps_jobs_router
 from app.api.data_apps_proxy import router as data_apps_proxy_router
 from app.api.data_apps_query_cost import router as data_apps_query_cost_router
 from app.api.data_apps_secrets import router as data_apps_secrets_router
+from app.api.data_apps_signals import router as data_apps_signals_router
 from app.api.data_apps_tables import router as data_apps_tables_router
-from app.api.data_apps_views import router as data_apps_views_router
 from app.api.data_apps_usage import router as data_apps_usage_router
+from app.api.data_apps_views import router as data_apps_views_router
 from app.api.data_packages import router as data_packages_router
 from app.api.db_state import router as db_state_router
+from app.api.decision_offers import router as decision_offers_router
 from app.api.decision_requests import router as decision_requests_router
 from app.api.design_systems import admin_router as design_systems_admin_router
 from app.api.design_systems import router as design_systems_router
 from app.api.desktop_artifacts import router as desktop_artifacts_router
 from app.api.directory import router as directory_router
-from app.api.people import router as people_router
-from app.api.capabilities import router as capabilities_router
-from app.api.people_corrections import router as people_corrections_router
 from app.api.documentation import router as documentation_router
 from app.api.entity_builder import router as entity_builder_router
 from app.api.glossary import router as glossary_router
@@ -1006,34 +1003,29 @@ from app.api.graph import admin_router as graph_admin_router
 from app.api.graph import legacy_admin_router as graph_legacy_admin_router
 from app.api.graph import legacy_router as graph_legacy_router
 from app.api.graph import router as graph_router
-from app.api.help_records import router as help_records_router
-from app.api.capability_evidence import router as capability_evidence_router
 from app.api.health import router as health_router
+from app.api.help_records import router as help_records_router
 from app.api.home import router as home_api_router
 from app.api.home_brief import router as home_brief_router
 from app.api.home_day import router as home_day_router
 from app.api.home_layout import router as home_layout_router
 from app.api.home_pins import router as home_pins_router
-from app.api.nav_pins import router as nav_pins_router
-from app.api.app_menu import router as app_menu_router
-from app.api.data_apps_signals import router as data_apps_signals_router
-from app.api.agent_flags import router as agent_flags_router
-from app.api.monitoring import router as monitoring_router
 from app.api.initial_workspace import router as initial_workspace_router
+from app.api.issue_connectors import admin_router as issue_connectors_admin_router
+from app.api.issue_connectors import connector_router as issue_connector_router
 from app.api.issues import router as issues_router
 from app.api.jira_webhooks import router as jira_webhooks_router
 from app.api.jobs import router as jobs_router
 from app.api.keboola_semantic_layer_refresh import router as keboola_semantic_layer_refresh_router
 from app.api.knowledge_digests import router as knowledge_digests_router
 from app.api.knowledge_memory import router as knowledge_memory_router
-from app.api.knowledge_topics import router as knowledge_topics_router
 from app.api.knowledge_reports import router as knowledge_reports_router
 from app.api.knowledge_repository import admin_router as knowledge_repository_admin_router
 from app.api.knowledge_repository import router as knowledge_repository_router
 from app.api.knowledge_repository_git import router as knowledge_repository_git_router
 from app.api.knowledge_repository_shares import router as knowledge_repository_shares_router
-from app.api.shared_knowledge import router as shared_knowledge_router
 from app.api.knowledge_search import router as knowledge_search_router
+from app.api.knowledge_topics import router as knowledge_topics_router
 from app.api.library import router as library_router
 from app.api.library_collection import router as library_collection_router
 from app.api.library_collection_file import router as library_collection_file_router
@@ -1070,21 +1062,21 @@ from app.api.memory_domains import router as memory_domains_router
 from app.api.memory_open_questions import curated_router as memory_curated_questions_router
 from app.api.memory_open_questions import improvements_router as memory_improvements_router
 from app.api.memory_open_questions import router as memory_open_questions_router
-from app.api.memory_question_offers import router as memory_question_offers_router
 from app.api.memory_question_asks import router as memory_question_asks_router
-from app.api.decision_offers import router as decision_offers_router
-from app.api.memory_source_gaps import router as memory_source_gaps_router
+from app.api.memory_question_offers import router as memory_question_offers_router
 from app.api.memory_received import router as memory_received_router
-from app.api.brain_pages import router as brain_pages_router
 from app.api.memory_review import admin_router as memory_review_admin_router
 from app.api.memory_review import router as memory_review_router
 from app.api.memory_signals import router as memory_signals_router
+from app.api.memory_source_gaps import router as memory_source_gaps_router
 from app.api.metadata import router as metadata_router
 from app.api.metric_approvals import admin_router as metric_approvals_admin_router
 from app.api.metric_approvals import router as metric_approvals_router
 from app.api.metric_owner_waiting import router as metric_owner_waiting_router
 from app.api.metrics import router as metrics_router
+from app.api.monitoring import router as monitoring_router
 from app.api.my_stack import router as my_stack_router
+from app.api.nav_pins import router as nav_pins_router
 from app.api.news import reader_router as news_reader_router
 from app.api.news import router as news_router
 from app.api.notifications_inbox import router as notifications_inbox_router
@@ -1092,8 +1084,12 @@ from app.api.notifications_ws import router as notifications_ws_router
 from app.api.observability import router as observability_router
 from app.api.ontology import router as ontology_router
 from app.api.otlp import router as otlp_router
+from app.api.own_groups import router as own_groups_router
+from app.api.package_access_requests import router as package_access_requests_router
 from app.api.package_builder import router as package_builder_router  # data-package builder turns
 from app.api.page_data import router as page_data_router
+from app.api.people import router as people_router
+from app.api.people_corrections import router as people_corrections_router
 from app.api.prompts import router as prompts_router
 from app.api.push_devices import opened_router as push_opened_router
 from app.api.push_devices import router as push_devices_router
@@ -1105,6 +1101,9 @@ from app.api.recipes import (
 from app.api.recipes import (
     public_router as recipes_public_router,
 )
+from app.api.render import router as render_router
+from app.api.scim import router as scim_router
+from app.api.scim import scim_error_handler
 from app.api.scripts import router as scripts_router
 from app.api.semantic_annotations import router as semantic_annotations_router
 from app.api.semantic_dataset_links import router as semantic_dataset_links_router
@@ -1113,19 +1112,18 @@ from app.api.semantic_layer_coverage import router as semantic_layer_coverage_ro
 from app.api.semantic_model_builder import router as semantic_model_builder_router  # semantic-model builder turns
 from app.api.semantic_models import router as semantic_models_router
 from app.api.semantic_sources_refresh import router as semantic_sources_refresh_router
+from app.api.service_problems import router as service_problems_router
 from app.api.settings import router as settings_router
 from app.api.setup_advanced import router as setup_advanced_router
 from app.api.setup_install import router as setup_install_router
 from app.api.share_requests_admin import router as share_requests_admin_router  # C6: agent-share approval queue
-from app.api.scim import router as scim_router
-from app.api.scim import scim_error_handler
-from src.directory.scim import ScimError
+from app.api.shared_knowledge import router as shared_knowledge_router
+from app.api.sharepoint_sites import admin_router as sharepoint_sites_admin_router
+from app.api.sharepoint_sites import router as sharepoint_sites_router
 from app.api.sharepoint_webhooks import router as sharepoint_webhooks_router
 from app.api.sharing import router as sharing_router
-from app.api.agent_messages import router as agent_messages_router
 from app.api.sharing_rules import router as sharing_rules_router
 from app.api.slack import router as slack_router
-from app.api.teams import router as teams_router
 from app.api.source_credentials import router as source_credentials_router
 from app.api.stack import router as stack_router
 from app.api.stack_views import router as stack_views_router
@@ -1134,6 +1132,7 @@ from app.api.store import router as store_router
 from app.api.store_lint_admin import router as store_lint_admin_router
 from app.api.support import router as support_router
 from app.api.sync import router as sync_router
+from app.api.teams import router as teams_router
 from app.api.telegram import router as telegram_router
 from app.api.tokens import admin_router as tokens_admin_router
 from app.api.tokens import router as tokens_router
@@ -1163,8 +1162,8 @@ from app.api.welcome import router as welcome_router
 from app.api.whats_new import router as whats_new_router
 from app.api.workflow_approvals import router as workflow_approvals_router
 from app.api.workflow_event_webhooks import router as workflow_event_webhooks_router
-from app.api.workflow_recipients import router as workflow_recipients_router
 from app.api.workflow_forms import router as workflow_forms_router
+from app.api.workflow_recipients import router as workflow_recipients_router
 from app.api.workflow_run_card import router as workflow_run_card_router
 from app.api.workflow_runs import router as workflow_runs_router
 from app.api.workflow_step_data import router as workflow_step_data_router
@@ -1198,6 +1197,7 @@ from services.slack_bot.socket_mode_client import (
     socket_mode_preflight,
     socket_mode_runtime_preflight,
 )
+from src.directory.scim import ScimError
 
 logger = logging.getLogger(__name__)
 
@@ -2373,6 +2373,13 @@ async def lifespan(app):
         except Exception as e:
             logger.warning("Could not seed memory-check-runner user: %s", e)
 
+        try:
+            from app.auth.system_users import ensure_brain_score_runner_user
+
+            ensure_brain_score_runner_user()
+        except Exception as e:
+            logger.warning("Could not seed brain-score-runner user: %s", e)
+
         from app.services.admin_queue_notify import request_refresh
 
         request_refresh()
@@ -3408,9 +3415,7 @@ def create_app() -> FastAPI:
     from app.middleware.enforcement_snapshot import EnforcementSnapshotMiddleware
     from app.middleware.head_as_get import HeadAsGetMiddleware
     from app.middleware.sharepoint_turn_marks import SharePointTurnMarksMiddleware
-
     from app.middleware.worker_load import RouteCpuMiddleware
-
     from src.request_memo import ReadMemoMiddleware
 
     app.add_middleware(ReadMemoMiddleware)

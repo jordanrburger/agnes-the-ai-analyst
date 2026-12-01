@@ -1,0 +1,195 @@
+from __future__ import annotations
+
+import re
+from contextvars import ContextVar, Token
+from dataclasses import dataclass
+from typing import Any
+
+from app.auth.system_users import BRAIN_SCORE_RUNNER_USER_EMAIL
+
+SCORING_CLAIM = "brain_score"
+SCORING_VIA = "brain_score"
+SCORING_ORIGIN = "brain_score"
+REFUSAL_CODE = "brain_score_read_only"
+
+
+@dataclass(frozen=True)
+class ScoringBinding:
+    run_id: str
+    attempt_id: str
+    initiator_user_id: str
+    acting_user_id: str
+
+
+class ScoringAuthorityLost(Exception):
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+def _text(value: object) -> str | None:
+    return value if isinstance(value, str) and value else None
+
+
+def binding_from_claims(claims: dict) -> ScoringBinding | None:
+    carried = claims.get(SCORING_CLAIM) if isinstance(claims, dict) else None
+    if not isinstance(carried, dict):
+        return None
+    run_id = _text(carried.get("run"))
+    attempt_id = _text(carried.get("attempt"))
+    initiator = _text(carried.get("initiator"))
+    persona = _text(claims.get("sub"))
+    if run_id is None or attempt_id is None or initiator is None or persona is None:
+        return None
+    return ScoringBinding(run_id, attempt_id, initiator, persona)
+
+
+def binding_claims(binding: ScoringBinding) -> dict:
+    return {
+        SCORING_CLAIM: {
+            "run": binding.run_id,
+            "attempt": binding.attempt_id,
+            "initiator": binding.initiator_user_id,
+        }
+    }
+
+
+def binding_of_session(session: Any) -> ScoringBinding | None:
+    persona = getattr(session, "acting_user_id", None)
+    if persona is None:
+        return None
+    return ScoringBinding(
+        run_id=session.brain_score_run_id,
+        attempt_id=session.brain_score_attempt_id,
+        initiator_user_id=session.initiator_user_id,
+        acting_user_id=persona,
+    )
+
+
+def _is_active(row: dict | None) -> bool:
+    return row is not None and row.get("active") is not False and row.get("deactivated_at") is None
+
+
+def _check_authority(binding: ScoringBinding) -> None:
+    from app.auth.admin_gate import person_is_admin
+    from app.auth.view_as import viewer_still_permitted
+    from src.repositories import users_repo
+
+    users = users_repo()
+    if not _is_active(users.get_by_id(binding.initiator_user_id)):
+        raise ScoringAuthorityLost("initiator_inactive")
+    if not person_is_admin(binding.initiator_user_id):
+        raise ScoringAuthorityLost("initiator_not_admin")
+    if not viewer_still_permitted(binding.initiator_user_id, binding.acting_user_id):
+        raise ScoringAuthorityLost("viewer_not_permitted")
+    persona = users.get_by_id(binding.acting_user_id)
+    if persona is None:
+        raise ScoringAuthorityLost("persona_missing")
+    if not _is_active(persona):
+        raise ScoringAuthorityLost("persona_inactive")
+
+
+def revalidate(binding: ScoringBinding) -> None:
+    from src.audit_helpers import log_safe
+    from src.request_memo import memoized
+
+    key = ("brain_score_revalidate", binding.attempt_id, binding.initiator_user_id, binding.acting_user_id)
+    try:
+        memoized(key, lambda: _check_authority(binding))
+    except ScoringAuthorityLost as lost:
+        log_safe(
+            action="brain_score.authority_lost",
+            user_id=binding.initiator_user_id,
+            params={
+                "run": binding.run_id,
+                "attempt": binding.attempt_id,
+                "persona": binding.acting_user_id,
+                "reason": lost.reason,
+            },
+            result="denied",
+        )
+        raise
+
+
+def checked_binding(session: Any, claims_binding: ScoringBinding | None) -> ScoringBinding:
+    if session is None or session.archived:
+        raise ScoringAuthorityLost("session_closed")
+    binding = binding_of_session(session)
+    if binding is None or not is_scoring_runner(session.user_email):
+        raise ScoringAuthorityLost("binding_mismatch")
+    if claims_binding is not None and binding != claims_binding:
+        raise ScoringAuthorityLost("binding_mismatch")
+    revalidate(binding)
+    return binding
+
+
+def scoring_persona(binding: ScoringBinding) -> dict:
+    from src.repositories import users_repo
+    from src.source_access.principal import with_read_actor
+
+    persona = users_repo().get_by_id(binding.acting_user_id)
+    if persona is None:
+        raise ScoringAuthorityLost("persona_missing")
+    return with_read_actor(persona, actor_user_id=binding.initiator_user_id, via=SCORING_VIA)
+
+
+def is_scoring_runner(email: str | None) -> bool:
+    return (email or "").strip().lower() == BRAIN_SCORE_RUNNER_USER_EMAIL
+
+
+def is_scoring_caller(user: object) -> bool:
+    from src.source_access.principal import read_actor
+
+    actor = read_actor(user)
+    return actor is not None and actor.via == SCORING_VIA
+
+
+_active_binding: ContextVar[ScoringBinding | None] = ContextVar("brain_score_active_binding", default=None)
+
+
+def set_active_binding(binding: ScoringBinding | None) -> Token[ScoringBinding | None]:
+    return _active_binding.set(binding)
+
+
+def reset_active_binding(token: Token[ScoringBinding | None]) -> None:
+    _active_binding.reset(token)
+
+
+def active_binding() -> ScoringBinding | None:
+    return _active_binding.get()
+
+
+SCORING_READ_POSTS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"^/api/query(/[A-Za-z0-9_-]+)?$"),
+    re.compile(r"^/api/certified-queries/[^/]+/run$"),
+    re.compile(r"^/api/semantic-models/validate-query$"),
+    re.compile(r"^/api/(graph|facts)/(search|neighbors|edges|aggregate)$"),
+    re.compile(r"^/api/mcp/http/?$"),
+)
+
+SCORING_REFUSED_GETS: tuple[re.Pattern[str], ...] = (re.compile(r"^/api/v1/chat-connections/card$"),)
+
+SCORING_REFUSED_READ_TOOLS: frozenset[str] = frozenset(
+    {
+        "agent_job_file_download",
+        "agent_session_file_download",
+        "agnes_data_app_credentials",
+        "connection_offer",
+        "artifact_utm_link",
+    }
+)
+
+_READ_METHODS = frozenset({"GET", "HEAD"})
+
+
+def request_allowed(method: str, path: str) -> bool:
+    verb = (method or "").upper()
+    if verb in _READ_METHODS:
+        return not any(pattern.match(path) for pattern in SCORING_REFUSED_GETS)
+    if verb == "POST":
+        return any(pattern.match(path) for pattern in SCORING_READ_POSTS)
+    return False
+
+
+def tool_allowed(name: str, read_only: bool) -> bool:
+    return read_only and name.rsplit("__", 1)[-1] not in SCORING_REFUSED_READ_TOOLS
