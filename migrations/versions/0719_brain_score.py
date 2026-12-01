@@ -1,7 +1,7 @@
 """brain_score: sets, personas, questions, expectations, runs, attempts and expectation history
 
-Revision ID: 0707_brain_score
-Revises: 0706_data_app_screenshots
+Revision ID: 0719_brain_score
+Revises: 0718_session_event_telemetry_row
 Create Date: 2026-12-01
 """
 
@@ -13,8 +13,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0707_brain_score"
-down_revision: str | Sequence[str] | None = "0706_data_app_screenshots"
+revision: str = "0719_brain_score"
+down_revision: str | Sequence[str] | None = "0718_session_event_telemetry_row"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
