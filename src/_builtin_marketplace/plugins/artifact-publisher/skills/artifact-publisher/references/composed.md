@@ -81,7 +81,7 @@ applies the operations in order:
 | `{"op": "set_data", "dataset": "phases", "json_pointer": "/1/weeks", "value": 5}` | one value; `/-` appends to a list |
 | `{"op": "put_data", "dataset": "phases", "json": [...]}` | a whole dataset; `"json": null` removes it |
 | `{"op": "patch_part", "part": "design", "old": "gap:1rem", "new": "gap:2rem"}` | a piece of the CSS or the script that occurs once |
-| `{"op": "set_meta", "title": "...", "summary": "...", "keywords": [...]}` | the title, summary or keywords of the new version; fields left out keep the newest version's, keywords are a list without commas; `"summary": ""` clears the summary, `"keywords": []` or `""` clears the keywords, and automatic summaries may fill them again later; at most one per edit |
+| `{"op": "set_meta", "title": "...", "summary": "...", "keywords": [...]}` | the title, summary or keywords of the new version; fields left out keep the newest version's, keywords are a list without commas; `"summary": ""` clears the summary, `"keywords": []` or `""` clears the keywords; automatic summaries may write a cleared summary again (and keywords, if none are left), while keywords cleared next to a kept summary stay cleared; at most one per edit |
 
 "Keep today's text, bring back version 30's look":
 `artifact_edit(id, base_version=<newest>, ops=[], take={"design": 30, "behaviour": 30})`.

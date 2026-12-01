@@ -88,9 +88,10 @@ artifact_edit(
   that change; the rest keep the newest version's values, also with
   `from_version`. Keywords are a list, one word or phrase per item without
   commas. `"summary": ""` clears the summary; `"keywords": []` (or `""`)
-  clears the keywords. A cleared version is like any version without an
-  author summary: where automatic summaries are on, a new summary and
-  keywords may be written for it later. A title cannot be
+  clears the keywords. Where automatic summaries are on, a cleared
+  summary may be written again later (with keywords, if the version has
+  none); keywords cleared while the summary is kept stay cleared. A title
+  cannot be
   empty. Report the receipt's `metadata_changed` as part of its summary.
 - On any refusal (`companion_conflict`, `document_not_editable`,
   `text_not_found` you cannot resolve, `unsupported_op`) stop and tell the

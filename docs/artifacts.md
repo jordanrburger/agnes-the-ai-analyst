@@ -8966,8 +8966,10 @@ any JSON and are checked by the server alone.
   The values come from the newest version (the base), never from `from_version`: a left-out field keeps the
   newest version's value and its provenance (a generated summary stays generated, `summary_source` `llm`), an
   empty `summary` (or an empty `keywords` list or string) clears it, and an empty or blank `title` is
-  `422 invalid_edit`. A cleared version is like any version published without an author summary: where automatic
-  summaries are on, Agnes may write a new summary and keywords for it later. `keywords` is a list of at most 20
+  `422 invalid_edit`. Where automatic summaries are on, the summarizer may write a new summary for a version whose
+  summary was cleared, and keywords with it when the version has none (`set_llm_summary` fills only an empty
+  summary and an empty keyword list); keywords cleared while the version keeps a summary stay cleared, because
+  the summarizer skips a version that has one. `keywords` is a list of at most 20
   words or phrases of at most 40 characters each, without commas (the CLI splits `--keywords` on commas); the
   title's whitespace is collapsed before it is compiled into a composed page, so the page and the stored title
   agree. A text replacement that changes nothing is accepted when the same edit changes metadata. A sent title is

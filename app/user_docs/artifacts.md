@@ -1390,7 +1390,7 @@ Markdown companion exactly.
 
 The same edit can also change the title, summary or keywords, in the same new version, with or without a text
 change. What you leave out keeps the newest version's value, also when `--from-version` names an older page.
-An empty summary or keyword list clears it; a title cannot be empty. A cleared version is like any version without your own summary: where automatic summaries are on, {{ brand }} may write a new summary and keywords for it later. Changing the title needs Editor access.
+An empty summary or keyword list clears it; a title cannot be empty. Where automatic summaries are on, {{ brand }} may write a new summary for a version whose summary you cleared, and keywords with it if the version has none; keywords you clear while the version keeps its summary stay cleared. Changing the title needs Editor access.
 The receipt names what changed, for example `v14 from v13: 0 text changes, markup unchanged, metadata changed:
 title, keywords; the look was not checked.` Access, data, mode and design are never changed this way.
 

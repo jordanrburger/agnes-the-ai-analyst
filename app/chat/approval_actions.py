@@ -2088,7 +2088,7 @@ def _meta_facts(ctx: _Ctx, position: int, item: dict) -> None:
     if "keywords" in item:
         keywords = item.get("keywords")
         if keywords in ("", []):
-            ctx.fact("New keywords", "cleared")
+            ctx.fact("Remove keywords", "yes")
         elif isinstance(keywords, list):
             ctx.fact("New keywords", _raw(", ".join(str(word) for word in keywords)))
         else:
@@ -2097,7 +2097,10 @@ def _meta_facts(ctx: _Ctx, position: int, item: dict) -> None:
         ctx.fact("New title", _raw(item.get("title")))
     if "summary" in item:
         summary = item.get("summary")
-        ctx.fact("New summary", "cleared" if summary == "" else _raw(summary))
+        if summary == "":
+            ctx.fact("Remove summary", "yes")
+        else:
+            ctx.fact("New summary", _raw(summary))
 
 
 def _artifact_render(ctx: _Ctx) -> None:
