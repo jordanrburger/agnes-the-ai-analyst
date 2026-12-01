@@ -927,7 +927,29 @@
     var was = el._shell ? activeIn(host) : null;
     while (host.firstChild) { host.removeChild(host.firstChild); }
     host.appendChild(child);
-    if (was) { refocus(child, was._drillKey, shellFocus(el)); }
+    if (was) {
+      el._lostFocus = null;
+      var match = was._drillKey === undefined ? null : walkFind(child, function (item) { return item._drillKey === was._drillKey; });
+      if (match) {
+        refocus(child, was._drillKey, null);
+        return;
+      }
+      var fallback = shellFocus(el);
+      refocus(child, undefined, fallback);
+      if (was._drillKey !== undefined) { el._lostFocus = { key: was._drillKey, fallback: fallback }; }
+      return;
+    }
+    var lost = el._lostFocus;
+    if (!lost) { return; }
+    if (document.activeElement !== lost.fallback) {
+      el._lostFocus = null;
+      return;
+    }
+    var back = walkFind(child, function (item) { return item._drillKey === lost.key; });
+    if (back) {
+      el._lostFocus = null;
+      refocus(child, lost.key, null);
+    }
   }
 
   function renderKpi(el, results) {

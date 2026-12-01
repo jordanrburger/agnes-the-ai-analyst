@@ -2151,6 +2151,35 @@ const scenarios = {
       picked: picks(parent).filter(b => b.attrs['aria-pressed'] === 'true').length};
   },
 
+  async focus_returns_to_the_same_row_when_its_result_comes_back() {
+    const REGION = {name: 'region', type: 'string', default: 'EU'};
+    entries = {src: {parameters: [REGION]}, kq: {parameters: [LIST]}};
+    tables = {src: {columns: ['account'], rows: [['A'], ['B']]}};
+    window.Agnes.run = (name, options) => {
+      runs.push({name, options: JSON.parse(JSON.stringify(options))});
+      return Promise.resolve(Object.assign({columns: ['value'], rows: [[2]]}, tables[name], {filters_echo: {params: options.params || {}}}));
+    };
+    make('agnes-kpi', {query: 'kq', value: 'value'}, 'k1');
+    const region = make('agnes-filter', {param: 'region', for: 't1', options: 'EU,US,APAC'});
+    const table = make('agnes-table', {query: 'src', drill: 'accounts'}, 't1');
+    await settle();
+    const choose = text => {
+      const select = selectOf(region);
+      select.value = find(select, n => n.tagName === 'OPTION' && n.text === text)[0].value;
+      select.fire('change');
+    };
+    pickOf(table, 'B').focus();
+    choose('US');
+    const pending = document.activeElement !== pickOf(table, 'B');
+    await settle();
+    const back = document.activeElement === pickOf(table, 'B');
+    pickOf(table, 'B').focus();
+    choose('APAC');
+    selectOf(region).focus();
+    await settle();
+    return {pending, back, moved: document.activeElement === selectOf(region)};
+  },
+
   async a_filter_waits_for_the_report_before_saying_nothing_takes_it() {
     let loaded = false;
     window.Agnes.freshness = () => (loaded ? {mode: 'viewer', queries: [{name: 's'}]} : {mode: 'none', queries: []});
@@ -2525,3 +2554,8 @@ def test_a_parent_click_cannot_clear_a_child_that_lost_its_numbers():
 def test_a_parent_click_cannot_clear_a_child_whose_column_went_missing():
     result = _filter("a_parent_click_cannot_clear_a_child_whose_column_went_missing")
     assert result == {"childOff": True, "runs": [], "picked": 0}
+
+
+def test_focus_returns_to_the_same_row_when_its_result_comes_back():
+    result = _filter("focus_returns_to_the_same_row_when_its_result_comes_back")
+    assert result == {"pending": True, "back": True, "moved": True}
