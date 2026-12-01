@@ -58,7 +58,7 @@ export interface TopicToggle {
   onToggle: () => void
 }
 
-function TopicArrow({
+export function TopicArrow({
   name,
   toggle,
   compact,

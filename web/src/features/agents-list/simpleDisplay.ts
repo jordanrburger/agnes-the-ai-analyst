@@ -67,7 +67,7 @@ function displayFrom(search: SimpleDisplaySearch): SimpleDisplay {
   return {
     order: search.order === 'name' ? 'name' : 'activity',
     topics: search.topics !== 'hide',
-    done: search.done === 'show',
+    done: search.topics !== 'hide' && search.done === 'show',
     preview: search.preview !== 'hide',
   }
 }
@@ -98,7 +98,7 @@ export function withShownFields(display: SimpleDisplay, shown: readonly string[]
   return {
     ...display,
     topics: shown.includes('topics'),
-    done: shown.includes('done'),
+    done: shown.includes('topics') && shown.includes('done'),
     preview: shown.includes('preview'),
   }
 }

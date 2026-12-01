@@ -138,6 +138,7 @@ export function SimpleAgentsList({
             unread={stateFor(agnesShown).unread}
             menu={menuFor(agnesShown)}
             onOpen={onOpen}
+            topicToggle={topicToggle?.(agnesShown)}
           />
         ) : null}
         {agnesShown ? under?.(agnesShown) : null}

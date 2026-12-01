@@ -1,6 +1,6 @@
 import { Button } from '@keboola/design'
 import { useLayoutEffect, useRef } from 'react'
-import { PlusIcon } from '@keboola/design/icons'
+import { PlusIcon, SlidersHorizontal } from '@keboola/design/icons'
 import { chatColumn } from '../../patterns/ChatThread'
 import { ListPaneHeader } from '../../patterns/ListPaneHeader'
 import { ListRow } from '../../patterns/ListRow'
@@ -293,9 +293,14 @@ export function AgentsPageSkeleton({
           <ListPaneHeader
             title="Agents"
             actions={
-              <Button type="button" variant="invisible" size="icon-sm" aria-label="New agent">
-                <PlusIcon aria-hidden size={16} />
-              </Button>
+              <>
+                <Button type="button" variant="invisible" size="icon-sm" aria-label="Display">
+                  <SlidersHorizontal aria-hidden size={16} />
+                </Button>
+                <Button type="button" variant="invisible" size="icon-sm" aria-label="New agent">
+                  <PlusIcon aria-hidden size={16} />
+                </Button>
+              </>
             }
             search={{
               label: 'Search agents',

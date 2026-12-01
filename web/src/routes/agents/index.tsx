@@ -795,7 +795,14 @@ function AgentsRoute() {
         void startTopic(agent.id, (created) => {
           topicChanged()
           void navigate({
-            search: (s) => ({ ...s, open: agent.id, session: created.session_id, run: undefined }),
+            search: (s) => ({
+              ...s,
+              open: agent.id,
+              session: created.session_id,
+              run: undefined,
+              schedule: undefined,
+              drawer: undefined,
+            }),
           })
         }),
       onCopyTranscript: mainSession

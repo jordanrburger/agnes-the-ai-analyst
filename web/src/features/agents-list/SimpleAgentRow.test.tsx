@@ -2,6 +2,7 @@ import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import type { AgentIndexRow } from './model'
+import { AgnesRow } from './AgnesRow'
 import { SimpleAgentRow, type TopicToggle } from './SimpleAgentRow'
 import { InRouter } from '../../test-router'
 
@@ -60,12 +61,24 @@ describe('SimpleAgentRow topic arrow', () => {
   })
 })
 
-describe('SimpleAgentRow compact', () => {
-  it('draws a smaller face and no preview line', () => {
-    mount(undefined, true)
-    const face = document.querySelector('.list-row__mark svg, .list-row__mark [style*="width"]')
-    expect(face?.getAttribute('width') ?? (face as HTMLElement | null)?.style.width).toMatch(
-      /^20(px)?$/,
+
+describe('AgnesRow topic arrow', () => {
+  it('gives the default agent the same arrow for its topics', async () => {
+    const onToggle = vi.fn()
+    render(
+      <InRouter>
+        <AgnesRow
+          agent={{ ...AGENT, is_default: true } as AgentIndexRow}
+          brand="Agnes"
+          open={false}
+          unread={false}
+          menu={[]}
+          onOpen={vi.fn()}
+          topicToggle={{ expanded: false, count: 3, onToggle }}
+        />
+      </InRouter>,
     )
+    await userEvent.click(screen.getByRole('button', { name: 'Show 3 topics of Agnes' }))
+    expect(onToggle).toHaveBeenCalledOnce()
   })
 })

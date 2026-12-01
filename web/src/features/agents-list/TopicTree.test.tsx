@@ -66,7 +66,7 @@ describe('TopicTree', () => {
     document.documentElement.dataset.look = 'next'
     try {
       mount()
-      await new Promise((r) => setTimeout(r, 0))
+      await screen.findByRole('link', { name: /Q3 cost spikes/ })
       const items = document.querySelectorAll('.agents-topics .branch-list__item')
       expect(items).toHaveLength(2)
       items.forEach((item) => expect(item.textContent?.trim()).not.toBe(''))

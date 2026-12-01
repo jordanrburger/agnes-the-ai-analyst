@@ -54,9 +54,9 @@ describe('simple list display', () => {
       done: undefined,
       preview: undefined,
     })
-    const changed = { order: 'name', topics: false, done: true, preview: false } as const
+    const changed = { order: 'name', topics: true, done: true, preview: false } as const
     const search = simpleDisplaySearch(changed)
-    expect(search).toEqual({ order: 'name', topics: 'hide', done: 'show', preview: 'hide' })
+    expect(search).toEqual({ order: 'name', topics: undefined, done: 'show', preview: 'hide' })
     expect(readSimpleDisplay(search)).toEqual(changed)
     expect(simpleDisplayChanged(changed)).toBe(true)
   })
@@ -67,12 +67,17 @@ describe('simple list display', () => {
 
   it('maps the Show checkboxes both ways', () => {
     expect(shownFields(DEFAULT_SIMPLE_DISPLAY)).toEqual(['topics', 'preview'])
-    expect(withShownFields(DEFAULT_SIMPLE_DISPLAY, ['done'])).toEqual({
+    expect(withShownFields(DEFAULT_SIMPLE_DISPLAY, ['topics', 'done'])).toEqual({
       order: 'activity',
-      topics: false,
+      topics: true,
       done: true,
       preview: false,
     })
+  })
+
+  it('shows done topics only while topics are shown', () => {
+    expect(withShownFields(DEFAULT_SIMPLE_DISPLAY, ['done']).done).toBe(false)
+    expect(readSimpleDisplay({ topics: 'hide', done: 'show' }).done).toBe(false)
   })
 
   it('orders by name with the default agent kept first', () => {

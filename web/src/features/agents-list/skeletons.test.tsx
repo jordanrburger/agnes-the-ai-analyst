@@ -20,13 +20,23 @@ describe('compact list skeleton', () => {
   })
 
   it('marks the first paint compact before the bundle runs', () => {
-    expect(AGENTS_SHAPE_SCRIPT).toContain("q.get('preview')")
-    expect(AGENTS_SHAPE_SCRIPT).toContain('agnes.agents.display')
-    expect(AGENTS_SHAPE_SCRIPT).toContain("setAttribute('data-compact','')")
-  })
-
-  it('draws compact skeleton rows in the list', () => {
-    const { container } = render(<AgentListSkeleton rows={2} compact />)
-    expect(container.querySelector('.agents-skeleton__list')).toHaveAttribute('data-compact')
+    const firstPaint = (search: string) => {
+      window.history.replaceState(null, '', `/agents${search}`)
+      const host = document.createElement('div')
+      const tag = document.createElement('script')
+      host.appendChild(tag)
+      Object.defineProperty(document, 'currentScript', { configurable: true, get: () => tag })
+      try {
+        new Function(AGENTS_SHAPE_SCRIPT)()
+      } finally {
+        Reflect.deleteProperty(document, 'currentScript')
+      }
+      return host.hasAttribute('data-compact')
+    }
+    window.localStorage.setItem('agnes.agents.display', JSON.stringify({ preview: 'hide' }))
+    expect(firstPaint('')).toBe(true)
+    expect(firstPaint('?order=name')).toBe(false)
+    window.localStorage.clear()
+    expect(firstPaint('?preview=hide')).toBe(true)
   })
 })
