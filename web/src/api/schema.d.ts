@@ -33150,6 +33150,13 @@ export interface components {
         BrainSentencesOut: {
             sentences: components["schemas"]["BrainSentenceOut"][];
         };
+        BrainSource: {
+            changed_at?: string | null;
+            page_id: string;
+            taught_by?: string | null;
+            title: string;
+            url?: string | null;
+        };
         BrainSourceCardOut: {
             review_url?: string | null;
             sources: components["schemas"]["BrainSourceOut"][];
@@ -44123,6 +44130,7 @@ export interface components {
             user_id: string;
         };
         MessageSources: {
+            brain?: components["schemas"]["BrainSource"][] | null;
             cant_help?: components["schemas"]["CantHelp"] | null;
             card?: components["schemas"]["AnswerCard"] | null;
             claims: components["schemas"]["SourceClaim"][];
