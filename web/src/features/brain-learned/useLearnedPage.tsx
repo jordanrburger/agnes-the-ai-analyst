@@ -11,13 +11,14 @@ import {
   FactList,
   MetricCard,
   MetricCardGrid,
+  Pager,
   UrlTabs,
   momentText,
   shortDate,
   type Fact,
   type FeedStatus,
 } from '../../patterns'
-import { LandingBoard, LandingCard, LandingSection } from '../../patterns/LandingPage'
+import { LandingCard, LandingCardGrid, LandingSection } from '../../patterns/LandingPage'
 import { calendarDay } from '../../patterns/moment'
 import { pluralize } from '../../patterns/pluralize'
 import { toast } from '../../patterns/toast'
@@ -37,15 +38,31 @@ export const LEARNED_COPY = {
   eyebrow: 'This week in the Brain',
   week: 'This week',
   hot: 'What people are trying to settle',
-  noHot: 'Nothing waits for a decision.',
+  noHot: 'Nothing waits for a decision',
+  noHotBody:
+    'When someone contradicts what the Brain says, or many people keep asking something it cannot answer, it shows up here first.',
   settled: 'Settled this week',
-  noSettled: 'Nothing settled yet this week.',
+  noSettled:
+    'Nothing settled yet this week. Decisions made here show up so people know they can ask about them.',
   grew: 'Where the Brain grew',
   taught: 'Who taught it',
   changes: 'Every change',
   noChanges: 'Nothing changed in the last 30 days.',
   noRefused: 'Agnes refused nothing in the last 30 days.',
   undo: 'Undo',
+} as const
+
+export const PAGE_SIZE = 25
+
+export const DEFINITIONS = {
+  learned:
+    'New facts the Brain stored this week, from what people taught or corrected in their conversations.',
+  corrected:
+    'Facts the Brain already had whose statement changed this week, because someone said otherwise.',
+  waiting:
+    'Things only a person can settle: a new statement that contradicts what the Brain says, and, for admins, questions people keep asking that the Brain cannot answer.',
+  settled:
+    'Contradictions and open questions someone decided this week. The Brain now gives the decided answer.',
 } as const
 
 const KIND_WORD: Record<EventKind, string> = {
@@ -143,32 +160,44 @@ function eventFeed(
     onUndo,
     empty,
     now,
+    page,
   }: {
     selected: string | null
     onSelect: (id: string | null) => void
     onUndo: (event: LearnedEvent) => void
     empty: string
     now: Date
+    page: number
   },
 ) {
-  const current = events.find((event) => event.id === selected) ?? null
+  const last = Math.max(1, Math.ceil(events.length / PAGE_SIZE))
+  const shownPage = Math.min(Math.max(page, 1), last)
+  const shown = events.slice((shownPage - 1) * PAGE_SIZE, shownPage * PAGE_SIZE)
+  const current = shown.find((event) => event.id === selected) ?? null
   return (
-    <ActivityList<LearnedEvent>
-      layout="feed"
-      label={LEARNED_COPY.changes}
-      items={events}
-      id={eventId}
-      moment={eventMoment}
-      status={eventStatus}
-      title={eventTitle}
-      tag={eventTag}
-      selectedId={current?.id ?? null}
-      selectedPanel={current ? <EventPanel event={current} onUndo={onUndo} /> : undefined}
-      onActivate={(event) => onSelect(event.id === selected ? null : event.id)}
-      emptyMessage={empty}
-      now={now}
-      clamp={2}
-    />
+    <>
+      <ActivityList<LearnedEvent>
+        layout="feed"
+        label={LEARNED_COPY.changes}
+        items={shown}
+        id={eventId}
+        moment={eventMoment}
+        status={eventStatus}
+        title={eventTitle}
+        tag={eventTag}
+        selectedId={current?.id ?? null}
+        selectedPanel={current ? <EventPanel event={current} onUndo={onUndo} /> : undefined}
+        onActivate={(event) => onSelect(event.id === selected ? null : event.id)}
+        emptyMessage={empty}
+        now={now}
+        clamp={2}
+      />
+      <Pager
+        label="Pages of changes"
+        page={shownPage}
+        range={{ total: events.length, pageSize: PAGE_SIZE, noun: 'changes' }}
+      />
+    </>
   )
 }
 
@@ -232,18 +261,21 @@ function weekCards(data: Learned) {
     <MetricCardGrid label={LEARNED_COPY.week} columns={4}>
       <MetricCard
         label="Learned"
+        info={DEFINITIONS.learned}
         value={week.learned}
         delta={delta(week.learned, before.learned)}
         spark={daily.map((d) => d.learned)}
       />
       <MetricCard
         label="Corrected"
+        info={DEFINITIONS.corrected}
         value={week.changed}
         delta={delta(week.changed, before.changed)}
         spark={daily.map((d) => d.changed)}
       />
       <MetricCard
         label="Waiting for a decision"
+        info={DEFINITIONS.waiting}
         value={waiting}
         foot={
           week.contradictions_open
@@ -251,7 +283,7 @@ function weekCards(data: Learned) {
             : undefined
         }
       />
-      <MetricCard label="Settled" value={data.settled.length} />
+      <MetricCard label="Settled" info={DEFINITIONS.settled} value={data.settled.length} />
     </MetricCardGrid>
   )
 }
@@ -288,10 +320,12 @@ export function useLearnedPage(
   api: ApiClient,
   {
     selected,
+    page,
     onSelect,
     navigate,
   }: {
     selected: string | null
+    page: number
     onSelect: (id: string | null) => void
     navigate: (href: string) => void
   },
@@ -334,7 +368,7 @@ export function useLearnedPage(
 
   const blocks = (data: Learned): ReactNode => {
     const now = new Date()
-    const feedProps = { selected, onSelect, onUndo: setUndoing, now }
+    const feedProps = { selected, onSelect, onUndo: setUndoing, now, page }
     const changes = eventFeed(
       data.events.filter((event) => event.kind !== 'refused'),
       { ...feedProps, empty: LEARNED_COPY.noChanges },
@@ -344,46 +378,40 @@ export function useLearnedPage(
     return (
       <>
         {weekCards(data)}
-        <LandingSection
-          id="settle"
-          title={LEARNED_COPY.hot}
-          count={waiting}
-          quiet={lead ? undefined : LEARNED_COPY.noHot}
-        >
-          {lead ? <HotLead hot={lead} now={now} open={open} /> : null}
+        <LandingSection id="settle" title={LEARNED_COPY.hot} count={waiting}>
+          {lead ? (
+            <HotLead hot={lead} now={now} open={open} />
+          ) : (
+            <LandingCard title={LEARNED_COPY.noHot} empty={LEARNED_COPY.noHotBody} />
+          )}
           {rest.length ? (
             <ActivityList label={LEARNED_COPY.hot} items={hotRows(rest, now, open)} />
           ) : null}
         </LandingSection>
-        <LandingSection
-          title={LEARNED_COPY.settled}
-          count={data.settled.length}
-          quiet={data.settled.length ? undefined : LEARNED_COPY.noSettled}
-        >
-          {data.settled.length ? (
-            <ActivityList
-              label={LEARNED_COPY.settled}
-              items={data.settled.map((row) => ({
-                id: row.id,
-                tone: 'ready' as const,
-                title: row.title,
-                context: [
-                  row.answer && row.answer !== row.title ? row.answer : null,
-                  row.decided_by,
-                ]
-                  .filter(Boolean)
-                  .join(' · '),
-                when: momentText(row.at, now),
-              }))}
-            />
-          ) : null}
-        </LandingSection>
-        <LandingBoard
-          main={
-            <LandingCard
-              title={LEARNED_COPY.grew}
-              empty={data.pages.length ? undefined : 'No Brain page grew this week.'}
-            >
+        <LandingCardGrid>
+          <LandingCard title={LEARNED_COPY.settled} count={data.settled.length || undefined}>
+            {data.settled.length ? (
+              <ActivityList
+                label={LEARNED_COPY.settled}
+                items={data.settled.map((row) => ({
+                  id: row.id,
+                  tone: 'ready' as const,
+                  title: row.title,
+                  context: [
+                    row.answer && row.answer !== row.title ? row.answer : null,
+                    row.decided_by,
+                  ]
+                    .filter(Boolean)
+                    .join(' · '),
+                  when: momentText(row.at, now),
+                }))}
+              />
+            ) : (
+              LEARNED_COPY.noSettled
+            )}
+          </LandingCard>
+          <LandingCard title={LEARNED_COPY.grew} count={data.pages.length || undefined}>
+            {data.pages.length ? (
               <ActivityList
                 label={LEARNED_COPY.grew}
                 items={data.pages.map((page) => ({
@@ -394,14 +422,12 @@ export function useLearnedPage(
                   onOpen: () => open(page.url),
                 }))}
               />
-            </LandingCard>
-          }
-          side={
-            <LandingCard
-              title={LEARNED_COPY.taught}
-              count={data.week.people || undefined}
-              empty={data.teachers.length ? undefined : 'Nobody taught the Brain this week.'}
-            >
+            ) : (
+              'No Brain page grew this week.'
+            )}
+          </LandingCard>
+          <LandingCard title={LEARNED_COPY.taught} count={data.week.people || undefined}>
+            {data.teachers.length ? (
               <ActivityList
                 label={LEARNED_COPY.taught}
                 layout="compact"
@@ -412,16 +438,18 @@ export function useLearnedPage(
                   context: `taught ${pluralize(teacher.facts, 'fact')}`,
                 }))}
               />
-            </LandingCard>
-          }
-        />
+            ) : (
+              'Nobody taught the Brain this week.'
+            )}
+          </LandingCard>
+        </LandingCardGrid>
         <LandingSection title={LEARNED_COPY.changes}>
           {data.sees_refused ? (
             <UrlTabs
               label="Which changes"
               source={{ param: 'view' }}
               defaultTab="changes"
-              resetParams={['event']}
+              resetParams={['event', 'page']}
               tabs={[
                 { id: 'changes', title: 'All changes', content: changes },
                 {

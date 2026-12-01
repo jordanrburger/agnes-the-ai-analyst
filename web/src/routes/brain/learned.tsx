@@ -9,18 +9,19 @@ import {
 import { LoadFailed } from '../../patterns'
 import { LandingPage, LandingSkeletonRows } from '../../patterns/LandingPage'
 
-type LearnedSearch = { view?: 'refused'; event?: string }
+type LearnedSearch = { view?: 'refused'; event?: string; page?: number }
 
 export const Route = createFileRoute('/brain/learned')({
   validateSearch: (raw: Record<string, unknown>): LearnedSearch => ({
     view: raw.view === 'refused' ? 'refused' : undefined,
     event: typeof raw.event === 'string' && raw.event ? raw.event : undefined,
+    page: Number(raw.page) > 1 ? Math.trunc(Number(raw.page)) : undefined,
   }),
   component: BrainLearnedRoute,
 })
 
 function BrainLearnedRoute() {
-  const { event } = Route.useSearch()
+  const { event, page } = Route.useSearch()
   const navigate = Route.useNavigate()
   const { api, bootstrap } = Route.useRouteContext()
 
@@ -30,6 +31,7 @@ function BrainLearnedRoute() {
 
   const { query, blocks, dialog } = useLearnedPage(api, {
     selected: event ?? null,
+    page: page ?? 1,
     onSelect: (id) =>
       void navigate({
         search: (prev) => ({ ...prev, event: id ?? undefined }),

@@ -1,11 +1,13 @@
 import type { MouseEvent, ReactNode } from 'react'
 import { AppLink } from './AppLink'
 import { DeltaChip, type DeltaChipProps } from './DeltaChip'
+import { InfoTip } from './IconButton'
 import { Sparkline, type SparklineTone } from './Sparkline'
 import './MetricCard.css'
 
 export interface MetricCardProps {
   label: string
+  info?: string
   showSource?: boolean
   value?: ReactNode
   delta?: DeltaChipProps
@@ -47,6 +49,7 @@ function openFromCard(event: MouseEvent<HTMLElement>) {
 
 export function MetricCard({
   label,
+  info,
   showSource,
   value,
   delta,
@@ -120,6 +123,11 @@ export function MetricCard({
         ) : (
           label
         )}
+        {info ? (
+          <span className="metric-tile__info">
+            <InfoTip label={`What ${label} means`}>{info}</InfoTip>
+          </span>
+        ) : null}
       </h3>
       {mark && <span className="metric-tile__mark">{mark}</span>}
       {value !== undefined && (

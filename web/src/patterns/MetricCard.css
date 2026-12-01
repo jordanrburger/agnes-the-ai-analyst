@@ -568,3 +568,18 @@
     transition: none;
   }
 }
+
+.metric-tile__label:has(.metric-tile__info),
+.landing-page .metric-tile__label:has(.metric-tile__info) {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.metric-tile__label > .metric-tile__info,
+.landing-page .metric-tile__label > .metric-tile__info {
+  display: inline-flex;
+  flex: none;
+  overflow: visible;
+  color: var(--ds-text-muted);
+}
