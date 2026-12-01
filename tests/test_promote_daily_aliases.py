@@ -90,11 +90,13 @@ def _run(tmp_path: Path, *, ar_enabled: bool, fail_dest: str = "") -> tuple[subp
         "STUB_STATE": str(state),
         "STUB_FAIL_DEST": fail_dest,
         "SOURCE": "rapid",
+        "DIGEST": SOURCE_DIGEST,
         "REPO_SLUG": "o/r",
         "AR_ENABLED": "true" if ar_enabled else "false",
         "AR_REPO": "eu-docker.pkg.dev/p/repo/agnes",
         "GH_TOKEN": "unused",
         "GITHUB_STEP_SUMMARY": str(summary),
+        "GITHUB_OUTPUT": str(tmp_path / "output"),
         "RETRY_BACKOFF_SECONDS": "0",
     }
     proc = subprocess.run(["bash", "-c", _step_body()], env=env, capture_output=True, text=True, check=False)

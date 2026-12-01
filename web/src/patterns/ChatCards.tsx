@@ -14,10 +14,11 @@ export function ChatFold({ summary, children }: { summary: ReactNode; children: 
         <ButtonInline
           color="muted"
           variant="link-reverse"
+          className="chat-fold__toggle"
           aria-expanded={open}
           onClick={() => setOpen(!open)}
         >
-          <span className="tw:inline-flex tw:flex-wrap tw:items-center tw:justify-center tw:gap-1.5">
+          <span className="chat-fold__summary">
             {summary}
             <Chevron aria-hidden className="tw:size-4" />
           </span>

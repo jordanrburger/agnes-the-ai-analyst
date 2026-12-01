@@ -1353,7 +1353,7 @@ async def proxy_ws(websocket: WebSocket, slug: str, path: str):
         await _proxy_screenshot_ws(websocket, slug, path, shot_token)
         return
 
-    user, via_preview, credential_claims = _ws_resolve_caller(websocket, slug)
+    user, via_preview, credential_claims = await run_in_threadpool(_ws_resolve_caller, websocket, slug)
     if user is None:
         await websocket.close(code=4403, reason="forbidden")
         return

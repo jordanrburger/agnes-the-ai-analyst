@@ -90,7 +90,7 @@ export type TranscriptAction =
     }
 
 type HistoryPart = NonNullable<HistoryMessage['parts']>[number]
-type StoredPart = Exclude<HistoryPart, { type: 'context_cleared' }>
+type StoredPart = Exclude<HistoryPart, { type: 'context_cleared' } | { type: 'continued_from' }>
 type FramePart = NonNullable<AssistantMessageFrame['parts']>[number]
 
 const SENDER_LIMIT_NACK =
@@ -216,8 +216,11 @@ const producerRunId = (row: HistoryMessage): string | undefined => {
 export const historyToMessage = (row: HistoryMessage): ChatMessage | null => {
   if (row.role !== 'user' && row.role !== 'assistant') return null
   const stored =
-    row.parts?.flatMap((part) => (part.type === 'context_cleared' ? [] : [fromStoredPart(part)])) ??
-    []
+    row.parts?.flatMap((part) =>
+      part.type === 'context_cleared' || part.type === 'continued_from'
+        ? []
+        : [fromStoredPart(part)],
+    ) ?? []
   const calls =
     stored.length === 0
       ? (row.tool_calls ?? []).flatMap((c, i) =>
@@ -305,6 +308,22 @@ const isClearedRow = (row: HistoryMessage) =>
 
 const clearedItem = (cleared: ContextCleared): TranscriptItem => ({ kind: 'cleared', cleared })
 
+const continuedItem = (row: HistoryMessage): TranscriptItem | null => {
+  if (row.role !== 'system') return null
+  const part = (row.parts ?? []).find((p) => p.type === 'continued_from')
+  if (!part || part.type !== 'continued_from') return null
+  return {
+    kind: 'continued',
+    continued: {
+      id: row.id,
+      sourceSessionId: part.source_session_id,
+      sourceMessageId: part.source_message_id,
+      sourceTitle: part.source_title,
+      at: part.at,
+    },
+  }
+}
+
 const clearReason = (row: HistoryMessage) =>
   (row.parts ?? []).some(
     (part) => part.type === 'context_cleared' && part.reason === 'length_limit',
@@ -313,6 +332,8 @@ const clearReason = (row: HistoryMessage) =>
     : undefined
 
 const historyItems = (row: HistoryMessage, brand: string): TranscriptItem[] => {
+  const continued = continuedItem(row)
+  if (continued) return [continued]
   if (isClearedRow(row)) {
     const reason = clearReason(row)
     return [

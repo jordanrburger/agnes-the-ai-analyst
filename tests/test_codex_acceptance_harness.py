@@ -179,7 +179,7 @@ def test_results_plugin_marks_a_teardown_failure_and_writes_an_empty_selected_ru
     (tmp_path / "results.json").write_text(json.dumps({"results": [{"id": "old"}, {"id": "manual::x"}]}))
     empty = ResultsPlugin({"target": "t"})
     empty.pytest_collection_finish(SimpleNamespace(items=[item]))
-    empty.pytest_sessionfinish(None)
+    empty.pytest_sessionfinish(SimpleNamespace(config=SimpleNamespace(option=SimpleNamespace(collectonly=False))))
     assert [r["id"] for r in json.loads((tmp_path / "results.json").read_text())["results"]] == ["manual::x"]
 
 

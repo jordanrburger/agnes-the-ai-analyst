@@ -1076,6 +1076,7 @@ from app.api.decision_offers import router as decision_offers_router
 from app.api.memory_source_gaps import router as memory_source_gaps_router
 from app.api.memory_received import router as memory_received_router
 from app.api.brain_pages import router as brain_pages_router
+from app.api.brain_learned import router as brain_learned_router
 from app.api.memory_review import admin_router as memory_review_admin_router
 from app.api.memory_review import router as memory_review_router
 from app.api.memory_signals import router as memory_signals_router
@@ -4078,6 +4079,7 @@ def create_app() -> FastAPI:
     app.include_router(memory_review_router)
     app.include_router(memory_review_admin_router)
     app.include_router(brain_pages_router)
+    app.include_router(brain_learned_router)
     app.include_router(memory_received_router)
     app.include_router(memory_router)
     app.include_router(upload_router)

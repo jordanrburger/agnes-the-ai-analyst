@@ -196,7 +196,7 @@ agnes chat sessions unarchive  <chat_id> [--json]
 agnes chat sessions delete     <chat_id> [--permanent] [--yes] [--json]
 agnes chat sessions files            <chat_id> [--json]
 agnes chat sessions files download   <chat_id> <file_id> [--to PATH] [--force] [--json]
-agnes chat transcript          <chat_id> [--json]
+agnes chat transcript          <chat_id> [--json | --turns]
 agnes chat suggestions         [--json]
 ```
 
@@ -227,6 +227,8 @@ agnes chat suggestions         [--json]
   page — in the same markdown layout the web's "Copy transcript" button
   produces (header, per-message headings, tool-call `<details>` blocks).
   `--json` emits `{"messages": [...]}` only, with no title lookup.
+  `--turns` lists one line per finished answer, its turn id and question,
+  for `agnes chat topic continue --through-turn`.
 - `agnes chat suggestions` prints the chat empty state's "Suggested for
   you" starter prompts, scoped to your own reach — the same list
   `GET /api/chat/suggestions` and the `chat_suggestions` MCP tool serve.

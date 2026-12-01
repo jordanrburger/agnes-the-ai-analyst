@@ -33579,6 +33579,731 @@
         "title": "BpmnReportOut",
         "type": "object"
       },
+      "BrainLearnedContradictionOut": {
+        "properties": {
+          "conversations": {
+            "default": 0,
+            "description": "Conversations the newer statement came from.",
+            "title": "Conversations",
+            "type": "integer"
+          },
+          "current": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What the Brain says now.",
+            "title": "Current"
+          },
+          "current_by": {
+            "description": "Who taught what the Brain says now.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Current By",
+            "type": "array"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "item_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Item Id"
+          },
+          "last_seen": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Seen"
+          },
+          "newer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The newer statement that contradicts it.",
+            "title": "Newer"
+          },
+          "newer_by": {
+            "description": "Who said the newer statement.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Newer By",
+            "type": "array"
+          },
+          "page": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BrainLearnedPageOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "people": {
+            "default": 0,
+            "description": "People behind either side.",
+            "title": "People",
+            "type": "integer"
+          },
+          "question": {
+            "title": "Question",
+            "type": "string"
+          },
+          "requested_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requested At"
+          },
+          "settle_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The decide page, when the caller may decide the request.",
+            "title": "Settle Url"
+          },
+          "used_in": {
+            "default": 0,
+            "description": "Conversations that received the current fact over the last seven days.",
+            "title": "Used In",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "question",
+          "item_id",
+          "requested_at"
+        ],
+        "title": "BrainLearnedContradictionOut",
+        "type": "object"
+      },
+      "BrainLearnedDayOut": {
+        "properties": {
+          "changed": {
+            "title": "Changed",
+            "type": "integer"
+          },
+          "day": {
+            "description": "The UTC day, `YYYY-MM-DD`.",
+            "title": "Day",
+            "type": "string"
+          },
+          "learned": {
+            "title": "Learned",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "day",
+          "learned",
+          "changed"
+        ],
+        "title": "BrainLearnedDayOut",
+        "type": "object"
+      },
+      "BrainLearnedEventOut": {
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "before": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a changed fact, its statement before the change.",
+            "title": "Before"
+          },
+          "can_undo": {
+            "description": "The caller may retire the item (`POST /api/memory/items/{item_id}/retire`): a learned or changed fact that is still the item's current statement, for an admin or a curator of all its domains.",
+            "title": "Can Undo",
+            "type": "boolean"
+          },
+          "decided_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who decided: the instance brand for the autopilot, else a person's name.",
+            "title": "Decided By"
+          },
+          "fact": {
+            "description": "The fact in one line: the stored statement, or the refused or settled one.",
+            "title": "Fact",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "item_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Item Id"
+          },
+          "kind": {
+            "description": "`learned` (a new fact), `changed` (its statement changed), `removed` (retired), `refused` (a proposal the autopilot or a person rejected; admins only) or `settled` (a contradiction people settled).",
+            "enum": [
+              "learned",
+              "changed",
+              "removed",
+              "refused",
+              "settled"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "page": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BrainLearnedPageOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The Brain page it is on, when the caller may read it."
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why: the decision note, the retire note or the decision's rationale.",
+            "title": "Reason"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The fact's revision this change made; Undo retires only while it is current.",
+            "title": "Revision"
+          },
+          "sources": {
+            "description": "Who it came from.",
+            "items": {
+              "$ref": "#/components/schemas/BrainLearnedSourceOut"
+            },
+            "title": "Sources",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "at",
+          "fact",
+          "item_id",
+          "sources",
+          "can_undo"
+        ],
+        "title": "BrainLearnedEventOut",
+        "type": "object"
+      },
+      "BrainLearnedGrownPageOut": {
+        "properties": {
+          "facts": {
+            "title": "Facts",
+            "type": "integer"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "url",
+          "facts"
+        ],
+        "title": "BrainLearnedGrownPageOut",
+        "type": "object"
+      },
+      "BrainLearnedImprovementsOut": {
+        "properties": {
+          "missing_data": {
+            "description": "Open source gaps: facts that point at data the Brain cannot reach.",
+            "title": "Missing Data",
+            "type": "integer"
+          },
+          "questions_shared": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Open knowledge questions asked by two or more people; null without transcript access.",
+            "title": "Questions Shared"
+          },
+          "questions_single": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Open knowledge questions asked by one person; null without transcript access.",
+            "title": "Questions Single"
+          }
+        },
+        "required": [
+          "missing_data"
+        ],
+        "title": "BrainLearnedImprovementsOut",
+        "type": "object"
+      },
+      "BrainLearnedOut": {
+        "properties": {
+          "contradictions": {
+            "description": "Open contradictions, most people first.",
+            "items": {
+              "$ref": "#/components/schemas/BrainLearnedContradictionOut"
+            },
+            "title": "Contradictions",
+            "type": "array"
+          },
+          "daily": {
+            "description": "Facts learned and changed per day over the last 14 days.",
+            "items": {
+              "$ref": "#/components/schemas/BrainLearnedDayOut"
+            },
+            "title": "Daily",
+            "type": "array"
+          },
+          "days": {
+            "title": "Days",
+            "type": "integer"
+          },
+          "events": {
+            "description": "What changed over `days`, newest first.",
+            "items": {
+              "$ref": "#/components/schemas/BrainLearnedEventOut"
+            },
+            "title": "Events",
+            "type": "array"
+          },
+          "events_cut": {
+            "default": false,
+            "description": "True when `events` stops at the newest changes and older ones in the window are left out.",
+            "title": "Events Cut",
+            "type": "boolean"
+          },
+          "improvements": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BrainLearnedImprovementsOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Counts of what waits in Admin > Improvement; null for a caller who is not an admin."
+          },
+          "last_week": {
+            "$ref": "#/components/schemas/BrainLearnedTallyOut",
+            "description": "The same counts for the seven days before."
+          },
+          "pages": {
+            "description": "The Brain pages that grew the most this week.",
+            "items": {
+              "$ref": "#/components/schemas/BrainLearnedGrownPageOut"
+            },
+            "title": "Pages",
+            "type": "array"
+          },
+          "questions": {
+            "description": "Open knowledge questions asked by two or more people, most people first, at most ten; empty for a caller who is not an admin.",
+            "items": {
+              "$ref": "#/components/schemas/BrainLearnedQuestionOut"
+            },
+            "title": "Questions",
+            "type": "array"
+          },
+          "sees_refused": {
+            "title": "Sees Refused",
+            "type": "boolean"
+          },
+          "settled": {
+            "description": "Questions and contradictions settled this week.",
+            "items": {
+              "$ref": "#/components/schemas/BrainLearnedSettledOut"
+            },
+            "title": "Settled",
+            "type": "array"
+          },
+          "teachers": {
+            "description": "Who taught the most facts this week.",
+            "items": {
+              "$ref": "#/components/schemas/BrainLearnedTeacherOut"
+            },
+            "title": "Teachers",
+            "type": "array"
+          },
+          "week": {
+            "$ref": "#/components/schemas/BrainLearnedWeekOut",
+            "description": "Counts over the last seven days."
+          }
+        },
+        "required": [
+          "days",
+          "week",
+          "last_week",
+          "daily",
+          "questions",
+          "settled",
+          "teachers",
+          "pages",
+          "contradictions",
+          "events",
+          "sees_refused"
+        ],
+        "title": "BrainLearnedOut",
+        "type": "object"
+      },
+      "BrainLearnedPageOut": {
+        "properties": {
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url",
+          "title"
+        ],
+        "title": "BrainLearnedPageOut",
+        "type": "object"
+      },
+      "BrainLearnedQuestionOut": {
+        "properties": {
+          "conversations": {
+            "title": "Conversations",
+            "type": "integer"
+          },
+          "href": {
+            "description": "The question in Admin > Improvement.",
+            "title": "Href",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "last_seen": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Seen"
+          },
+          "people": {
+            "description": "Distinct people who asked it.",
+            "title": "People",
+            "type": "integer"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "who_decides": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The memory domain that owns the question, when it has one.",
+            "title": "Who Decides"
+          },
+          "wordings": {
+            "description": "How many different wordings of the question were grouped into it.",
+            "title": "Wordings",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "people",
+          "conversations",
+          "wordings",
+          "last_seen",
+          "href"
+        ],
+        "title": "BrainLearnedQuestionOut",
+        "type": "object"
+      },
+      "BrainLearnedSettledOut": {
+        "properties": {
+          "answer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Answer"
+          },
+          "at": {
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "decided_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided By"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "question",
+              "contradiction"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "people": {
+            "title": "People",
+            "type": "integer"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "title",
+          "answer",
+          "decided_by",
+          "at",
+          "people"
+        ],
+        "title": "BrainLearnedSettledOut",
+        "type": "object"
+      },
+      "BrainLearnedSourceOut": {
+        "properties": {
+          "conversation_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where the caller may open the conversation: their own chat, or the audited transcript for an admin who may read transcripts. Null otherwise, and always for a sensitive conversation.",
+            "title": "Conversation Url"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who said it; null when the person is unknown.",
+            "title": "Name"
+          }
+        },
+        "title": "BrainLearnedSourceOut",
+        "type": "object"
+      },
+      "BrainLearnedTallyOut": {
+        "properties": {
+          "changed": {
+            "title": "Changed",
+            "type": "integer"
+          },
+          "learned": {
+            "title": "Learned",
+            "type": "integer"
+          },
+          "removed": {
+            "title": "Removed",
+            "type": "integer"
+          },
+          "settled": {
+            "title": "Settled",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "learned",
+          "changed",
+          "removed",
+          "settled"
+        ],
+        "title": "BrainLearnedTallyOut",
+        "type": "object"
+      },
+      "BrainLearnedTeacherOut": {
+        "properties": {
+          "facts": {
+            "title": "Facts",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "facts"
+        ],
+        "title": "BrainLearnedTeacherOut",
+        "type": "object"
+      },
+      "BrainLearnedWeekOut": {
+        "properties": {
+          "changed": {
+            "title": "Changed",
+            "type": "integer"
+          },
+          "contradictions_open": {
+            "title": "Contradictions Open",
+            "type": "integer"
+          },
+          "learned": {
+            "title": "Learned",
+            "type": "integer"
+          },
+          "people": {
+            "default": 0,
+            "description": "People who taught the facts learned or changed this week.",
+            "title": "People",
+            "type": "integer"
+          },
+          "refused": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null for a caller who is not an admin.",
+            "title": "Refused"
+          },
+          "removed": {
+            "title": "Removed",
+            "type": "integer"
+          },
+          "settled": {
+            "title": "Settled",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "learned",
+          "changed",
+          "removed",
+          "settled",
+          "contradictions_open"
+        ],
+        "title": "BrainLearnedWeekOut",
+        "type": "object"
+      },
       "BrainPageEntryOut": {
         "properties": {
           "id": {
@@ -40926,6 +41651,7 @@
                   "discriminator": {
                     "mapping": {
                       "context_cleared": "#/components/schemas/MessageContextClearedPart",
+                      "continued_from": "#/components/schemas/MessageContinuedFromPart",
                       "text": "#/components/schemas/MessageTextPart",
                       "tool": "#/components/schemas/MessageToolPart"
                     },
@@ -40940,6 +41666,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/MessageContextClearedPart"
+                    },
+                    {
+                      "$ref": "#/components/schemas/MessageContinuedFromPart"
                     }
                   ]
                 },
@@ -44471,6 +45200,17 @@
             "title": "Tables",
             "type": "array"
           },
+          "typing_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Typing Note"
+          },
           "via_collection": {
             "title": "Via Collection",
             "type": "boolean"
@@ -44799,6 +45539,17 @@
           "size_label": {
             "title": "Size Label",
             "type": "string"
+          },
+          "typing_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Typing Note"
           }
         },
         "required": [
@@ -49922,6 +50673,138 @@
         "title": "ContextPolicyOut",
         "type": "object"
       },
+      "ContinueBody": {
+        "properties": {
+          "through_turn_id": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Through Turn Id",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "maxLength": 400,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "required": [
+          "through_turn_id"
+        ],
+        "title": "ContinueBody",
+        "type": "object"
+      },
+      "ContinueOut": {
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "agent_post_seq": {
+            "title": "Agent Post Seq",
+            "type": "integer"
+          },
+          "agent_slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Slug"
+          },
+          "closed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Closed At"
+          },
+          "copied": {
+            "title": "Copied",
+            "type": "integer"
+          },
+          "created_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "last_message_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Message At"
+          },
+          "message_count": {
+            "title": "Message Count",
+            "type": "integer"
+          },
+          "read_seq": {
+            "title": "Read Seq",
+            "type": "integer"
+          },
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "unread": {
+            "title": "Unread",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "session_id",
+          "kind",
+          "agent_id",
+          "message_count",
+          "agent_post_seq",
+          "read_seq",
+          "unread",
+          "copied"
+        ],
+        "title": "ContinueOut",
+        "type": "object"
+      },
       "ContinueTaskBody": {
         "properties": {
           "label": {
@@ -54062,15 +54945,18 @@
       "CreateTopicBody": {
         "properties": {
           "title": {
-            "maxLength": 400,
-            "minLength": 1,
-            "title": "Title",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 400,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
           }
         },
-        "required": [
-          "title"
-        ],
         "title": "CreateTopicBody",
         "type": "object"
       },
@@ -101496,6 +102382,12 @@
             "title": "Open",
             "type": "integer"
           },
+          "questions_answered": {
+            "default": 0,
+            "description": "Open knowledge questions this run closed because a stored fact answers them.",
+            "title": "Questions Answered",
+            "type": "integer"
+          },
           "rejected": {
             "title": "Rejected",
             "type": "integer"
@@ -105236,6 +106128,19 @@
       "MemoryRetireIn": {
         "additionalProperties": false,
         "properties": {
+          "expected_revision": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Retire only while the item is still at this revision; otherwise `409 item_changed`, so a retire confirmed on an older wording never removes a newer one.",
+            "title": "Expected Revision"
+          },
           "note": {
             "anyOf": [
               {
@@ -107491,6 +108396,42 @@
           "type"
         ],
         "title": "MessageContextClearedPart",
+        "type": "object"
+      },
+      "MessageContinuedFromPart": {
+        "additionalProperties": true,
+        "description": "The line a topic started with Continue from here opens with, pointing at the answer it continues.",
+        "properties": {
+          "at": {
+            "title": "At",
+            "type": "string"
+          },
+          "source_message_id": {
+            "title": "Source Message Id",
+            "type": "string"
+          },
+          "source_session_id": {
+            "title": "Source Session Id",
+            "type": "string"
+          },
+          "source_title": {
+            "title": "Source Title",
+            "type": "string"
+          },
+          "type": {
+            "const": "continued_from",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "source_session_id",
+          "source_message_id",
+          "source_title",
+          "at"
+        ],
+        "title": "MessageContinuedFromPart",
         "type": "object"
       },
       "MessageEdit": {
@@ -189974,7 +190915,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "2026.49.0"
+    "version": "2026.47.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -255417,6 +256358,76 @@
         ]
       }
     },
+    "/api/brain-pages/learned": {
+      "get": {
+        "description": "What the Brain learned: what changed in company memory and why, from recorded events. Facts learned, changed and removed, contradictions settled and still open, and for admins the proposals that were refused. Each event says the fact, the reason, who decided, who it came from and the Brain page it is on. A caller sees only the facts their sessions would receive, and a conversation link only where they may open it. Behind the `brain_learned_page` switch and Brain pages (404 while off).",
+        "operationId": "brain_learned_api_brain_pages_learned_get",
+        "parameters": [
+          {
+            "description": "How many days of events to list, at most 90.",
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "default": 30,
+              "description": "How many days of events to list, at most 90.",
+              "maximum": 90,
+              "minimum": 1,
+              "title": "Days",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrainLearnedOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Brain Learned",
+        "tags": [
+          "brain-pages"
+        ]
+      }
+    },
     "/api/brain-pages/pages/{artifact_id}/sentences": {
       "get": {
         "operationId": "page_sentences_api_brain_pages_pages__artifact_id__sentences_get",
@@ -263044,7 +264055,7 @@
     },
     "/api/collections/{collection_id}/files/{file_id}/reingest": {
       "post": {
-        "description": "Re-run ingestion for one file (after a fix, a new extractor, or a\npre-status-honesty backfill).\n\nPurges the file's derived artifacts first \u2014 the derived table_registry\nrow/parquet for tabular files (chunks are cleared by the ingest itself,\nwhich is idempotent) \u2014 then resets the row to ``pending`` and re-runs\n``ingest_file``. Returns 202 with the pending row. A tabular file then\nstays ``processing`` until one rebuild of its collection, shared with the\nfiles queued alongside it, makes its table queryable.\n\nWorker-role process (single-box ``all``) \u2192 purge runs inline, then\n``ingest_file`` is scheduled as a FastAPI BackgroundTask \u2014 unchanged from\nbefore this endpoint existed on role-split deployments, since purge always\ncompletes first.\n\nProcess WITHOUT the worker role (role-split ``api`` replica) \u2192 purge and\nre-ingest must run as ONE ordered unit on the worker plane, not decoupled:\nan enqueued purge job racing an in-process ``ingest_file`` BackgroundTask\ncould have the purge land *after* the re-ingest completes and delete the\nfreshly rebuilt table (same deterministic ``table_id``). So a single\n``collections-purge`` job is enqueued with ``reingest_after_purge=True``;\nthe worker handler purges, then calls ``ingest_file`` \u2014 always in that\norder, in one job.",
+        "description": "Re-run ingestion for one file (after a fix, a new extractor, or a\npre-status-honesty backfill).\n\nReturns 202 with the pending row. A tabular file stays ``processing``\nuntil the collection rebuild makes its table queryable. Excel tables keep\ntheir existing column types during re-ingest. If an Excel replacement\ncontains an incompatible value, the previous table stays queryable.\nOther tabular files purge the old table before re-ingest.\n\nWorker-role process (single-box ``all``) \u2192 purge runs inline, then\n``ingest_file`` is scheduled as a FastAPI BackgroundTask \u2014 unchanged from\nbefore this endpoint existed on role-split deployments, since purge always\ncompletes first.\n\nProcess WITHOUT the worker role (role-split ``api`` replica) \u2192 purge and\nre-ingest must run as ONE ordered unit on the worker plane, not decoupled:\nan enqueued purge job racing an in-process ``ingest_file`` BackgroundTask\ncould have the purge land *after* the re-ingest completes and delete the\nfreshly rebuilt table (same deterministic ``table_id``). So a single\n``collections-purge`` job is enqueued with ``reingest_after_purge=True``;\nthe worker handler purges, then calls ``ingest_file`` \u2014 always in that\norder, in one job.",
         "operationId": "reingest_file_api_collections__collection_id__files__file_id__reingest_post",
         "parameters": [
           {
@@ -309918,6 +310929,62 @@
       }
     },
     "/api/v1/agent-threads/{session_id}": {
+      "delete": {
+        "description": "Delete a topic and its messages for good: `409 main_conversation` for the main conversation, `409 turn_running` while an answer is being written in it, `409 topic_has_task` when an agent task delivers into it (mark it done instead).",
+        "operationId": "delete_agent_thread_api_v1_agent_threads__session_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Agent Thread",
+        "tags": [
+          "agent-topics"
+        ]
+      },
       "get": {
         "description": "One of the caller's own threads by id, main conversation or topic; `404 thread_not_found` for any thread that is not theirs.",
         "operationId": "get_agent_thread_api_v1_agent_threads__session_id__get",
@@ -310050,6 +311117,81 @@
           }
         },
         "summary": "Update Agent Thread",
+        "tags": [
+          "agent-topics"
+        ]
+      }
+    },
+    "/api/v1/agent-threads/{session_id}/continue": {
+      "post": {
+        "description": "Start a topic holding this conversation up to and including the answer of `through_turn_id`: `404 turn_not_found` when the turn is not in it, `409 turn_running` while that answer is being written, `409 session_restricted` for a conversation held as sensitive, `409 topic_limit_reached` at the open-topic limit.",
+        "operationId": "continue_agent_thread_api_v1_agent_threads__session_id__continue_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ContinueBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContinueOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Continue Agent Thread",
         "tags": [
           "agent-topics"
         ]

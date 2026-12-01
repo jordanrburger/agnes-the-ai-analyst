@@ -1033,6 +1033,7 @@ ingest_file routes one file: tabular files become parquet published atomically u
 
 - Uses:
   - → `wkConvert` Document conversion — Text extraction [in-process]
+  - → `xlsxParser` Excel ingest parser — Reads large Excel sheets and returns typed parquet before replacing a table [subprocess, stdio, files]
   - → `wkOrchestrator` SyncOrchestrator — Rebuilds the collection's source after a tabular ingest [in-process]
   - → `extracts` Extracts tree — collection parquet and extract.duckdb [File]
   - → `stateDisk` Instance data disk — Content-addressed corpus files [File]
@@ -2245,6 +2246,7 @@ The /api/chat REST and WebSocket routes (sessions, streaming, uploads, session f
   - → `objectStore` Object store — Reads harvested session deliverables after the sandbox is gone [S3]
   - → `apiArtifacts` Artifacts API — Saves a session file as an artifact [in-process]
   - → `stateDisk` Instance data disk — Stores chat uploads; serves session files from the user's workspace [File]
+  - → `xlsxParser` Excel ingest parser — Reads large Excel uploads registered as chat workspace tables [subprocess, stdio, files]
   - → `gwReplay` Replay and inbound streams — Replays the gap since last_seq; forwards a kill to the owning replica [in-process]
   - → `gwRouting` Routing lease — Reads which replica owns a session [in-process]
   - → `gwFileIntake` File intake and previews — Upload type checks, office and deck previews, thumbnails [in-process]
@@ -3631,6 +3633,16 @@ Short-lived Python child process, one per Sheet operation (create, import, apply
 
 - Used by:
   - ← `apiSheetEngine` Sheet engine — Starts one per operation; request and workbook in as files in a private working directory, result read back from it [subprocess, files]
+
+### Excel ingest parser — `xlsxParser`
+
+*Container · Python, openpyxl, DuckDB*
+
+Short-lived Python child process for each large worksheet read. Inspects the worksheet cells, keeps compatible column types, and hands typed parquet and the names of mixed columns back to the caller. Excel archive expansion and DuckDB memory are bounded, the parser uses a disposable working directory, each caller process runs at most two of these children at once, and the process group is killed at the deadline.
+
+- Used by:
+  - ← `apiCollectionsIngest` Collections ingestion — Reads large Excel sheets and returns typed parquet before replacing a table [subprocess, stdio, files]
+  - ← `gwChatApi` Chat API — Reads large Excel uploads registered as chat workspace tables [subprocess, stdio, files]
 
 ### Hosted data app — `dataApp`
 
