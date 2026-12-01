@@ -162,7 +162,7 @@ def run_corporate_memory_improve(payload: dict) -> dict | Deferred:
         direct_only=direct_only,
         backlog_only=backlog_only,
     )
-    if not direct_only:
+    if not direct_only and not backlog_only:
         stats["vectors"] = _refresh_vectors()
     if stats.get("backlog") is not None:
         stats["backlog_continued"] = _continue_backlog(stats["backlog"], backlog_only=backlog_only)

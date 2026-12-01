@@ -399,6 +399,7 @@ def sweep(
         if (item := current.get(str(entry[0]["item_id"]))) is not None
         and _eligible(item)
         and int(item.get("revision") or 0) == int(entry[0]["revision"])
+        and (entry[1] or candidates(_fact_text(item), entry[2], one_term=True))
     ]
     waiting.sort(key=lambda entry: (entry[3] is not None, entry[3] or moment))
     waiting = waiting[:SWEEP_EXAMINED]
