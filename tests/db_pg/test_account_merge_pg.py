@@ -519,6 +519,7 @@ def _repository_owners(env) -> list[str]:
 
 
 def test_merge_moves_the_duplicates_knowledge_repository_when_the_survivor_has_none(env):
+    from src.knowledge_repository.owner_shares import WRITE_BACK_KIND
     from src.knowledge_repository.storage import repo_path
 
     _knowledge_repository("dup1")
@@ -537,6 +538,11 @@ def test_merge_moves_the_duplicates_knowledge_repository_when_the_survivor_has_n
             sa.text("SELECT user_id, holder_kind, token_hash, generation FROM knowledge_repository_leases")
         ).one()
     assert tuple(lease) == ("analyst1", None, None, 4)
+    with env.engine.connect() as conn:
+        write_backs = conn.execute(
+            sa.text("SELECT idempotency_key FROM jobs WHERE kind = :kind"), {"kind": WRITE_BACK_KIND}
+        ).scalars()
+        assert list(write_backs) == [f"{WRITE_BACK_KIND}:analyst1"]
     assert _repository_owners(env) == ["analyst1"]
     assert (repo_path("analyst1") / "HEAD").read_text() == "dup1"
     assert not repo_path("dup1").exists()
@@ -628,9 +634,10 @@ def test_survivor_chat_session_token_minted_before_a_merge_is_refused(env, monke
     assert user["id"] == "analyst1"
 
 
-def test_a_chat_token_minted_in_the_same_second_as_the_merge_is_accepted(env):
+def test_a_chat_token_minted_just_after_the_merge_is_accepted_and_one_without_micros_is_not(env):
     import jwt
 
+    from app.auth.jwt import ALGORITHM, get_signing_secret
     from app.auth.access import mint_session_jwt
     from app.auth.pat_resolver import resolve_token_to_user
     from app.chat.types import Surface
@@ -640,17 +647,21 @@ def test_a_chat_token_minted_in_the_same_second_as_the_merge_is_accepted(env):
     survivor_email = users_repo().get_by_id("analyst1")["email"]
     chat = chat_session_repo().create_session(user_email=survivor_email, surface=Surface.WEB)
     fresh = mint_session_jwt(survivor_email, chat.id)
-    issued = jwt.decode(fresh, options={"verify_signature": False})["iat"]
+    claims = jwt.decode(fresh, options={"verify_signature": False})
     with env.engine.begin() as conn:
         conn.execute(
             sa.text("UPDATE account_merges SET merged_at = to_timestamp(:at) WHERE merged_user_id = 'dup1'"),
-            {"at": issued + 0.7},
+            {"at": (claims["iat_us"] - 1000) / 1_000_000},
         )
+    legacy = jwt.encode(
+        {key: value for key, value in claims.items() if key != "iat_us"}, get_signing_secret(), algorithm=ALGORITHM
+    )
 
     user, reason = resolve_token_to_user(None, fresh)
 
     assert reason is None
     assert user["id"] == "analyst1"
+    assert resolve_token_to_user(None, legacy) == (None, "invalid_token")
 
 
 def test_the_mention_scan_marks_a_column_it_could_not_finish_in_time(env, monkeypatch):

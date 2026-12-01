@@ -2841,6 +2841,7 @@
             "additionalProperties": {
               "type": "integer"
             },
+            "description": "JSON columns that still mention the duplicate's id or a former address after the merge, by `table.column`, with the number of rows that mention it; `-1` marks a column the scan could not finish (each column is cut off after 5 seconds and the whole scan after 60 seconds), so it was not checked.",
             "title": "Unhandled Json",
             "type": "object"
           },

@@ -749,6 +749,9 @@ def _move_files(report: MergeReport, merged_side: tuple[str, ...] = ()) -> Merge
         )
         if _knowledge_repository_followed(report.merged_id, report.survivor_id):
             files.update(move_knowledge_repository(report.merged_id, report.survivor_id))
+            from src.knowledge_repository.owner_shares import enqueue_write_back
+
+            enqueue_write_back(report.survivor_id)
     except Exception as error:
         logger.exception("account merge: the files step of %s failed", report.merged_id)
         files = {"files": f"error:{type(error).__name__}"}

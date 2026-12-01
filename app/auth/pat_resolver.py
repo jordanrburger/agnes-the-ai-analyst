@@ -1101,10 +1101,15 @@ def _minted_before_merge(payload: Mapping[str, Any], user_ids: list[str]) -> boo
         return False
     if merged_at is None:
         return False
+    from app.auth.jwt import ISSUED_AT_MICROS_CLAIM
+
+    micros = payload.get(ISSUED_AT_MICROS_CLAIM)
+    if isinstance(micros, int) and not isinstance(micros, bool):
+        return micros < int(merged_at.timestamp() * 1_000_000)
     issued = payload.get("iat")
     if isinstance(issued, bool) or not isinstance(issued, (int, float)):
         return True
-    return int(issued) < int(merged_at.timestamp())
+    return int(issued) <= int(merged_at.timestamp())
 
 
 def _oauth_token_holder(token: str) -> str | None:
