@@ -422,6 +422,8 @@ async def tail_ticket(
         raise HTTPException(status_code=404, detail="session_not_found")
     if _withheld_from_admins(session):
         raise HTTPException(status_code=403, detail="transcript_withheld")
+    if await run_in_threadpool(_scoring_withheld, session, admin["id"]):
+        raise HTTPException(status_code=403, detail="transcript_withheld")
     if _tail_unrated(admin, chat_id):
         raise HTTPException(status_code=403, detail=_TAIL_PENDING)
     ticket = _issue_admin_ticket(admin["id"])
@@ -472,6 +474,9 @@ async def admin_tail(ws: WebSocket, chat_id: str, ticket: str = ""):
     if _withheld_from_admins(s):
         await ws.close(code=4403, reason="transcript_withheld")
         return
+    if await asyncio.to_thread(_scoring_withheld, s, user_id):
+        await ws.close(code=4403, reason="transcript_withheld")
+        return
     if await asyncio.to_thread(_tail_unrated_for, user_id, chat_id):
         await ws.close(code=4403, reason="transcript_pending")
         return
@@ -516,6 +521,9 @@ async def admin_tail(ws: WebSocket, chat_id: str, ticket: str = ""):
                 if await asyncio.to_thread(_repository_touched_now, repo, chat_id):
                     await ws.close(code=4403, reason="transcript_withheld")
                     return
+                if await asyncio.to_thread(_scoring_withheld_now, repo, chat_id, user_id):
+                    await ws.close(code=4403, reason="transcript_withheld")
+                    return
                 for line in batch:
                     await ws.send_json({"type": "line", "text": line.rstrip()})
         except WebSocketDisconnect:
@@ -549,6 +557,31 @@ def _repository_touched_now(repo, chat_id: str) -> bool:
     except Exception:  # noqa: BLE001
         return True
     return current is None or _withheld_from_admins(current)
+
+
+def _scoring_withheld(session, viewer_user_id: str) -> bool:
+    from app.auth.admin_gate import person_is_admin
+    from app.auth.scoring_identity import binding_of_session
+    from app.auth.view_as import viewer_still_permitted
+    from src.repositories import users_repo
+
+    binding = binding_of_session(session)
+    if binding is None:
+        return False
+    if not person_is_admin(viewer_user_id):
+        return True
+    if not viewer_still_permitted(viewer_user_id, binding.acting_user_id):
+        return True
+    persona = users_repo().get_by_id(binding.acting_user_id)
+    return persona is None or persona.get("active") is False or persona.get("deactivated_at") is not None
+
+
+def _scoring_withheld_now(repo, chat_id: str, viewer_user_id: str) -> bool:
+    try:
+        current = repo.get_session(chat_id)
+        return current is None or _scoring_withheld(current, viewer_user_id)
+    except Exception:  # noqa: BLE001
+        return True
 
 
 def _withheld_from_admins(session) -> bool:

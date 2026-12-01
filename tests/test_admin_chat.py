@@ -462,6 +462,36 @@ def _tail_client(tmp_path, monkeypatch, sessions: dict[str, str]) -> TestClient:
     return TestClient(app)
 
 
+class _ScoringTailRepo:
+    def get_session(self, chat_id: str):
+        from types import SimpleNamespace
+
+        return SimpleNamespace(
+            id=chat_id,
+            user_email="brain-score-runner@system.local",
+            acting_user_id="persona1",
+            initiator_user_id="admin1",
+            brain_score_run_id="run1",
+            brain_score_attempt_id="att1",
+        )
+
+
+def test_chat_tail_hides_runner_session_from_admin_who_may_not_view_as_persona(tmp_path, monkeypatch):
+    persona = {"id": "persona1", "email": "persona@test.com", "active": True, "deactivated_at": None}
+    monkeypatch.setattr("src.repositories.users_repo", lambda: MagicMock(get_by_id=lambda uid: persona))
+    monkeypatch.setattr("app.auth.admin_gate.person_is_admin", lambda uid: True)
+    monkeypatch.setattr("app.auth.view_as.viewer_still_permitted", lambda viewer, target, conn=None: False)
+    client = _tail_client(tmp_path, monkeypatch, {})
+    client.app.state.chat_repo = _ScoringTailRepo()
+    assert client.post("/admin/chat/c1/tail-ticket").status_code == 403
+
+    monkeypatch.setattr("app.auth.view_as.viewer_still_permitted", lambda viewer, target, conn=None: True)
+    assert client.post("/admin/chat/c1/tail-ticket").status_code == 200
+
+    persona["active"] = False
+    assert client.post("/admin/chat/c1/tail-ticket").status_code == 403
+
+
 def _first_tail_frame(client: TestClient, chat_id: str) -> dict:
     ticket = client.post(f"/admin/chat/{chat_id}/tail-ticket").json()["ticket"]
     with client.websocket_connect(f"/admin/chat/{chat_id}/tail?ticket={ticket}") as ws:
