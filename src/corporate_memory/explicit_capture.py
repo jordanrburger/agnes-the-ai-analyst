@@ -80,34 +80,40 @@ QUOTE_MAX_CHARS = 2000
 QUOTE_WINDOW = 40
 
 
+def _said(content: str) -> str:
+    from app.chat.artifact_selection import question_of
+
+    return question_of(content).strip()
+
+
 def persons_words(note: Mapping[str, Any]) -> str:
     session_id, turn_id = note.get("source_session_id"), note.get("source_turn_id")
     if not session_id or not turn_id:
         return ""
     try:
-        from app.chat.artifact_selection import question_of
         from src.repositories import chat_message_repo
 
-        recent = chat_message_repo().list_recent_messages(str(session_id), limit=QUOTE_WINDOW)
-        said = [m for m in reversed(recent) if m.role == "user" and m.content]
-        at = next((i for i, m in enumerate(said) if m.turn_id == turn_id), None)
-        if at is None:
+        messages = chat_message_repo()
+        asked = next(
+            (
+                m
+                for m in messages.list_messages_for_turn(str(session_id), str(turn_id))
+                if m.role == "user" and m.content
+            ),
+            None,
+        )
+        if asked is None:
             return ""
-        words = [question_of(m.content).strip() for m in said[max(0, at - 1) : at + 1]]
+        recent = [m for m in messages.list_recent_messages(str(session_id), limit=QUOTE_WINDOW) if m.role == "user"]
+        at = next((i for i, m in enumerate(recent) if m.id == asked.id), None)
+        before = recent[at + 1] if at is not None and at + 1 < len(recent) and recent[at + 1].content else None
+        words = [_said(m.content) for m in (before, asked) if m is not None]
         return "\n".join(w for w in words if w)[-QUOTE_MAX_CHARS:]
     except Exception:
         logger.warning(
             "explicit capture: the person's words for note %s could not be read", note.get("id"), exc_info=True
         )
         return ""
-
-
-def _quote(note: Mapping[str, Any], content: str | None) -> str:
-    if content is not None:
-        return content
-    if not note.get("source_session_id"):
-        return str(note.get("content") or "")
-    return persons_words(note)
 
 
 def not_suggestable(note: Mapping[str, Any]) -> bool:
@@ -145,7 +151,7 @@ def suggest_memory_note(*, note: dict, user_id: str, content: str | None, cfg) -
             subject=prepared.subject,
             statement=prepared.statement,
             pii_findings=prepared.pii_findings,
-            evidence_quote=redact_contact_details(_quote(note, content)),
+            evidence_quote=redact_contact_details(persons_words(note)),
         )
     except ScopeMoveRefused as exc:
         raise SuggestRefused(exc.status, exc.code) from exc
