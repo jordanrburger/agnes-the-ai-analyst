@@ -202,6 +202,7 @@ from src.models.data_package_quality_reports import DataPackageQualityReport
 from src.models.brain_pages import BrainArea, BrainAssignment, BrainCommentLink, BrainPageState, BrainRestructure, BrainTopic
 from src.models.home_pins import HomePin
 from src.models.nav_pins import NavPin
+from src.models.app_menu_sections import AppMenuSection
 from src.models.monitoring import (
     MonitoringDeliveryReceipt,
     MonitoringEvaluation,
@@ -700,6 +701,7 @@ __all__ = [
     "BrainTopic",
     "HomePin",
     "NavPin",
+    "AppMenuSection",
     "MonitoringDeliveryReceipt",
     "MonitoringEvaluation",
     "MonitoringEvaluationRequest",

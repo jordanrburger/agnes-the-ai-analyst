@@ -5,19 +5,84 @@ import collections
 import csv
 import datetime
 import json
+import os
 import sys
+import time
 import tempfile
+import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
+from src.artifacts import search_models
 from src.ingest import retrieval as r
 from src.ingest.chunking import chunk_text
-from src.ingest.embeddings import embed_query, embed_texts
+from src.ingest import embeddings as local_embeddings
 from tests.remote import _corpus
 
 MODES = ("lexical-only", "minmax", "raw", "max", "floor0.3")
+RERANK_MODE = "raw+rerank"
+RERANK_FALLBACKS = collections.Counter()
 BULK_RUNS = ((4101, 50), (4303, 50), (5001, 50), (5002, 50), (5003, 50), (5004, 100), (5005, 150))
+
+
+def reranker_from_env() -> search_models.RerankerConfig | None:
+    url = os.environ.get("EVAL_RERANKER_URL", "").strip()
+    if not url:
+        return None
+    key = os.environ.get("EVAL_RERANKER_KEY", "")
+    search_models._api_key = lambda: key or None
+    search_models._require_allowed = lambda _url: None
+    return search_models.RerankerConfig(
+        url=url,
+        model=os.environ.get("EVAL_RERANKER_MODEL", "Qwen/Qwen3-Reranker-4B"),
+        prompt_template=os.environ.get("EVAL_RERANKER_TEMPLATE", "qwen3"),
+        timeout_ms=int(os.environ.get("EVAL_RERANKER_TIMEOUT_MS", "5000")),
+        top_n=int(os.environ.get("EVAL_RERANKER_TOP_N", "20")),
+    )
+
+
+def remote_embedder():
+    url = os.environ.get("EVAL_EMBED_URL", "").strip()
+    if not url:
+        return local_embeddings.embed_texts, local_embeddings.embed_query
+    model = os.environ.get("EVAL_EMBED_MODEL", "BAAI/bge-m3")
+    key = os.environ.get("EVAL_EMBED_KEY") or os.environ.get("EVAL_RERANKER_KEY", "")
+
+    def texts(batch: list[str]) -> list[list[float]]:
+        out: list[list[float]] = []
+        for i in range(0, len(batch), 32):
+            body = json.dumps({"model": model, "input": batch[i : i + 32]}).encode()
+            request = urllib.request.Request(
+                url, body, {"Content-Type": "application/json", "Authorization": f"Bearer {key}"}
+            )
+            with urllib.request.urlopen(request, timeout=120) as response:
+                out += [d["embedding"] for d in sorted(json.load(response)["data"], key=lambda d: d["index"])]
+        return out
+
+    return texts, lambda query: texts([query])[0]
+
+
+embed_texts, embed_query = remote_embedder()
+RERANKER = reranker_from_env()
+if RERANKER:
+    MODES += (RERANK_MODE,)
+
+
+def rerank_order(candidates: list[dict], order: list[int], query: str) -> list[int]:
+    head, tail = order[: RERANKER.top_n], order[RERANKER.top_n :]
+    try:
+        scores = search_models.rerank(
+            RERANKER,
+            query,
+            [candidates[j]["text"][: RERANKER.passage_chars] for j in head],
+            time.monotonic() + RERANKER.timeout_ms / 1000,
+        )
+    except search_models.SearchModelError:
+        RERANK_FALLBACKS["queries"] += 1
+        return order
+    ranked = sorted(range(len(head)), key=lambda i: (-scores[i], i))
+    return [head[i] for i in ranked] + tail
 
 
 def build_chunks(docs: list[tuple[str, str]]) -> list[dict]:
@@ -59,8 +124,12 @@ def ranked_files(chunks: list[dict], query: str, k: int) -> dict[str, tuple[list
         if mode == "lexical-only":
             fused = lex_norm
         else:
-            fused = [0.5 * a + 0.5 * b for a, b in zip(lex_norm, vector_component(mode, cosines))]
+            fused = [
+                0.5 * a + 0.5 * b for a, b in zip(lex_norm, vector_component(mode.removesuffix("+rerank"), cosines))
+            ]
         order = sorted(range(len(candidates)), key=lambda j: (-fused[j], candidates[j]["id"]))
+        if mode == RERANK_MODE:
+            order = rerank_order(candidates, order, query)
         all_files = list(dict.fromkeys(candidates[j]["file_id"] for j in order))
         top_files = list(dict.fromkeys(candidates[j]["file_id"] for j in order[:k]))
         out[mode] = (top_files, all_files, r._confidence([fused[j] for j in order], distinct))
@@ -99,8 +168,11 @@ def append_rows(path: Path, label: str, title: str, stats: dict) -> None:
 
 
 def report(title: str, stats: dict, rows: tuple[Path, str] | None = None) -> None:
+    if RERANKER:
+        print(f"re-ranker fell back to the fused order for {RERANK_FALLBACKS['queries']} queries so far")
     if rows is not None:
-        append_rows(rows[0], rows[1], title, stats)
+        label = f"{rows[1]} [re-ranker fallbacks: {RERANK_FALLBACKS['queries']}]" if RERANKER else rows[1]
+        append_rows(rows[0], label, title, stats)
     print(f"\n## {title}")
     print(f"{'kind':12s} {'mode':13s} {'hit@1':>8s} {'hit@10':>8s} {'fileMRR':>7s} {'cand':>8s}  high/medium/low")
     for (kind, mode), s in sorted(stats.items(), key=lambda kv: (kv[0][0], MODES.index(kv[0][1]))):

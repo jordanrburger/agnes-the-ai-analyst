@@ -2,6 +2,7 @@ import { Button } from '@keboola/design'
 import { useState } from 'react'
 import { StateView } from '../../patterns'
 import { copyText } from '../../patterns/useCopy'
+import { copiedLinkMessage } from '../share-dialog/copiedLink'
 import type { UseArtifactSharing } from './useArtifactSharing'
 
 export function SharingSummary({ sharing }: { sharing: UseArtifactSharing }) {
@@ -14,7 +15,7 @@ export function SharingSummary({ sharing }: { sharing: UseArtifactSharing }) {
     const copied = await copyText(sharing.savedUrl, { copied: null })
     setCopyMessage({
       text: copied
-        ? `Link copied. Current access: ${sharing.savedSummary}.${sharing.dirty ? ' Your sharing changes are not saved.' : ''}`
+        ? copiedLinkMessage(sharing.savedSummary, sharing.dirty)
         : 'Could not copy the link. Try again.',
       access: sharing.savedSummary,
       dirty: sharing.dirty,

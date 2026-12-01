@@ -251,8 +251,8 @@ class AuditPgRepository:
             where.append("action = :action_eq")
             params["action_eq"] = action
         if action_prefix is not None:
-            where.append("action LIKE :action_prefix")
-            params["action_prefix"] = action_prefix + "%"
+            where.append("starts_with(action, :action_prefix)")
+            params["action_prefix"] = action_prefix
         if action_in:
             in_keys: List[str] = []
             for i, a in enumerate(action_in):
@@ -264,8 +264,8 @@ class AuditPgRepository:
             where.append("resource = :resource_eq")
             params["resource_eq"] = resource
         if resource_prefix is not None:
-            where.append("resource LIKE :resource_prefix")
-            params["resource_prefix"] = resource_prefix + "%"
+            where.append("starts_with(resource, :resource_prefix)")
+            params["resource_prefix"] = resource_prefix
         if result_pattern is not None:
             where.append("result LIKE :result_pattern")
             params["result_pattern"] = result_pattern

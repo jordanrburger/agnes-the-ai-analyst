@@ -50,4 +50,26 @@ describe('AskAppBar', () => {
       'Ask Agnes about Finance Overview — Control Room…',
     )
   })
+
+  it('keeps the page context visible once a question is typed', () => {
+    const context = {
+      kind: 'data_app' as const,
+      id: 'finance/cash-flow',
+      label: 'Finance app — Cash flow',
+    }
+    const { rerender } = render(
+      <AskAppBar {...base} onSubmit={vi.fn()} availability={{ enabled: true }} context={context} />,
+    )
+    expect(screen.queryByText('About Finance app — Cash flow')).toBeNull()
+    rerender(
+      <AskAppBar
+        {...base}
+        value="Why did cash drop?"
+        onSubmit={vi.fn()}
+        availability={{ enabled: true }}
+        context={context}
+      />,
+    )
+    expect(screen.getByText('About Finance app — Cash flow')).toBeInTheDocument()
+  })
 })

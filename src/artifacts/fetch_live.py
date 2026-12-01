@@ -12,6 +12,7 @@ from datetime import UTC, date, datetime
 from typing import Any
 from uuid import uuid4
 
+from src.artifacts import row_cap
 from src.artifacts.errors import ArtifactError
 
 log = logging.getLogger(__name__)
@@ -172,6 +173,7 @@ class Failure:
     source: str | None = None
     source_id: str | None = None
     detail: str | None = None
+    partial: bool = False
 
     @property
     def authorization(self) -> bool:
@@ -282,6 +284,7 @@ class Context:
     deadline: float = 0.0
     run_id: str = field(default_factory=lambda: uuid4().hex)
     progress: Any = None
+    watch: Any = None
 
     def meta(self) -> dict[str, Any]:
         return {
@@ -298,7 +301,7 @@ class Context:
 
         out: dict[str, dict] = {}
         for query in fetch_queries(self.manifest):
-            prior = None if failure.authorization else self.previous.get(query.name)
+            prior = None if failure.authorization or failure.partial else self.previous.get(query.name)
             if isinstance(prior, dict) and prior.get("over") != OVER_FETCHES:
                 prior = None
             entry = _viewer_carry_forward(prior, self.prior_refreshed_at, failure.message, self.attempt)
@@ -320,6 +323,8 @@ class Context:
                 entry["fetch_binding"] = kept.get("fetch_binding")
             if failure.kind == NEEDS_CONNECTION and failure.source:
                 entry["error_connection"] = failure.source
+            if failure.partial and failure.reason == row_cap.CODE:
+                entry.update(truncated=True, error_code=row_cap.CODE)
             out[query.name] = entry
         return out
 
@@ -360,6 +365,10 @@ def _sql(ctx: Context, run: Any) -> dict[str, dict]:
 
 
 def _entries(ctx: Context, run: Any) -> dict[str, dict]:
+    if ctx.watch is not None and not ctx.watch.proceed():
+        return ctx.failed(
+            Failure(BUSY, "refresh_stopped", "this refresh stopped before these numbers were computed"), run
+        )
     failure = _first_failure(ctx.manifest, run)
     if failure is not None:
         return ctx.failed(failure, run)
@@ -377,9 +386,11 @@ def _entries(ctx: Context, run: Any) -> dict[str, dict]:
         if "error" in result:
             code = str(result["error"])
             kind = "deadline" if code == "sql_timeout" else ("sql" if code in SQL_TRANSIENT else "invalid")
-            failed = _single(ctx, query).failed(
-                Failure(kind, code, f"{query.name}: {result.get('message') or code}"), run
+            partial = code in (row_cap.CODE, row_cap.BYTES_CODE)
+            message = (
+                str(result.get("message") or code) if partial else f"{query.name}: {result.get('message') or code}"
             )
+            failed = _single(ctx, query).failed(Failure(kind, code, message, partial=partial), run)
             out[query.name] = failed[query.name]
             continue
         entry = {
@@ -499,7 +510,7 @@ def progress_for(live: Any, artifact: dict, manifest: Any, viewer: dict) -> dict
 
 
 def _execute(ctx: Context, lease: str | None = None) -> dict[str, dict]:
-    from src.artifacts.mcp_fetch import run_fetches
+    from src.artifacts.mcp_fetch import run_fetches, while_proceeding
     from src.run_async import run_async
 
     ctx.progress = _recorder(ctx, lease)
@@ -512,7 +523,7 @@ def _execute(ctx: Context, lease: str | None = None) -> dict[str, dict]:
                 run_date=ctx.plan.run_date,
                 deadline=ctx.deadline,
                 attribution=_attribution(ctx.artifact, ctx.run_id),
-                admit=_admit_fn(ctx.manifest),
+                admit=while_proceeding(_admit_fn(ctx.manifest), ctx.watch.proceed if ctx.watch else None),
                 limits=ctx.live.limits,
                 clock=_clock,
                 progress=recorder.update if recorder is not None else None,
@@ -710,6 +721,7 @@ def run(
     attempt: str,
     expires_at: str,
     ttl_s: int,
+    watch: Any = None,
 ) -> Batch:
     ctx = Context(
         live=live,
@@ -722,6 +734,7 @@ def run(
         attempt=attempt,
         expires_at=expires_at,
         ttl_s=ttl_s,
+        watch=watch,
     )
     if not fetch_queries(manifest):
         return Batch({})

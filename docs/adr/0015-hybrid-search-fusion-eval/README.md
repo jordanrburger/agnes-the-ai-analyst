@@ -11,6 +11,41 @@ python docs/adr/0015-hybrid-search-fusion-eval/eval_fusion.py \
 
 Drop `--skip-bulk` to run the bulk corpus as well. `--queries` selects the Halvorsen query set, a bundled file name or the path of a file of the same shape (for example the `held-out.json` of a split of these queries), and needs `--halvorsen`.
 
+## Re-ranker variant
+
+Set `EVAL_RERANKER_URL` (the full rerank endpoint) and the harness adds a `raw+rerank` row: the `raw`
+(the fusion `rank_chunks` ships) order, its first `EVAL_RERANKER_TOP_N` (default 20) passages re-ordered by the re-ranker, the rest unchanged.
+`EVAL_RERANKER_KEY` carries the key, `EVAL_RERANKER_MODEL` (default `Qwen/Qwen3-Reranker-4B`),
+`EVAL_RERANKER_TEMPLATE` (default `qwen3`) and `EVAL_RERANKER_TIMEOUT_MS` (default 5000) tune the call. It uses
+the production `rerank()`, so the prompt wrapping and the answer parsing are the ones `collections_rerank`
+runs. The host allowlist is skipped, because the harness runs outside an instance. A call that fails or times out keeps the fused order, as `collections_rerank` does, and the count is printed above
+each table. The `high/medium/low` column of this row still reads the fused scores and means nothing for it. The
+key also replaces the key of an embedding endpoint configured on the machine; use `EVAL_EMBED_URL` there.
+
+`EVAL_EMBED_URL` (an OpenAI-style `/v1/embeddings` endpoint, with `EVAL_EMBED_MODEL`, default `BAAI/bge-m3`, and
+`EVAL_EMBED_KEY`, default the re-ranker key) replaces the local model, so the run needs no `embeddings` extra.
+
+This is the benchmark `features.collections_rerank` waits for: run both corpora, English and the Czech/Slovak
+sets, and turn the switch on only if the row beats `raw` on paraphrases without losing identifiers.
+
+### Result, 2026-11-30
+
+bge-m3 and Qwen3-Reranker-4B on the shared GPU host, top 20 re-ranked, 0 fallbacks. `hit@1` and file MRR, `raw` against `raw+rerank`:
+
+| Set | Kind | raw | raw+rerank |
+|---|---|---|---|
+| Halvorsen EN | paraphrase (60) | 19, 0.469 | 28, 0.597 |
+| Halvorsen EN | keyword (60) | 58, 0.983 | 50, 0.901 |
+| Halvorsen EN | identifier (33) | 26, 0.866 | 30, 0.928 |
+| Halvorsen CS / SK | paraphrase (60) | 4, 0.100 / 4, 0.108 | 8, 0.176 / 9, 0.184 |
+| Bulk uploads (500 docs) | identifier | 500, 1.000 | 195, 0.493 |
+| Bulk uploads (500 docs) | question | 500, 1.000 | 218, 0.477 |
+
+The re-ranker wins on paraphrases and loses on exact terms, the failure ADR 0015 warns about. On the bulk corpus,
+where documents differ only by an identifier, it loses half the hits. `features.collections_rerank` therefore
+stays off. A rule such as skipping the re-ranker when the query holds an identifier, or fusing its score with the
+lexical one instead of replacing the order, needs its own run of this harness first.
+
 ## Query sets
 
 | File | Content |
