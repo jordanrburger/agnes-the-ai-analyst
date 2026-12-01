@@ -1118,6 +1118,10 @@ _Avoid_: Brain (the rail destination), knowledge base, wiki, Area
 One page about one subject, such as MRR, written by Agnes for people in plain prose as a Markdown page from at least three Memory Items (fewer when one is a whole procedure), with a short "In short" at the top. Brain Pages have origin `brain`, live apart from ordinary artifacts and are listed under the Brain menu. Where two people disagree, it says so and who said what. Agnes publishes and rewrites it when its memory changes; people never edit it, they comment.
 _Avoid_: Topic Page, Area, wiki page, article, Topic (a business concept in Brain)
 
+**What the Brain learned**:
+The page in the Brain Space (`/brain/learned`, behind the `brain_learned_page` switch) that tells what changed in company memory this week and why, read from recorded events rather than from page text. It shows the open contradictions (a Disputed Memory Item with an open decision request), most people first, and for admins **Improvements**: Open Knowledge Questions asked by several people, those asked once, and missing data (open source gaps). Each change in its feed is one kind: **Learned** (a new Memory Item), **Corrected** (its statement changed), **Removed** (retired), **Contradiction settled** or, for admins only, **Refused** (an Improvement Proposal that Agnes or a person rejected). **Undo** retires the Memory Item and is offered only to people who may retire it.
+_Avoid_: Changelog, activity log, history (alone), audit log
+
 **Source Note**:
 The small marker in the margin of a Brain Page next to a sentence. Clicking it opens a card with who said it and when; the words themselves show only to Domain Owners of the item's domain and admins, and the link to the conversation only to people who may open it.
 _Avoid_: Footnote, citation, Sources table
@@ -2293,7 +2297,7 @@ A person's one lasting conversation with one agent, kept with its full history a
 _Avoid_: Thread on its own (a Channel Thread is the lasting conversation inside a Chat Channel), main chat, agent chat, session (a session is one chat's runtime, an Agent Conversation outlives many), topic (what a conversation is about)
 
 **Agent Topic**:
-One of several lasting conversations a person keeps with one agent next to their Agent Conversation, each with its own title, history and unread mark, for one matter such as a client or a project. The person opens it, or the agent opens it when it meets a new matter; it is private to that person. The interface lists a person's topics as "Your topics". When the matter is resolved the person marks it done (the API says closed): hidden from the list, history kept, reopenable, and the agent never posts into it. Exists only where agent topics are turned on.
+One of several lasting conversations a person keeps with one agent next to their Agent Conversation, each with its own title, history and unread mark, for one matter such as a client or a project. The person opens it, or the agent opens it when it meets a new matter; it is private to that person. The interface lists a person's topics as "Your topics". A person can start one from any finished answer with Continue from here (new topic), which copies the conversation up to that answer into it; never call this a fork or a branch. A topic started without a title is called New topic until its first answer names it. When the matter is resolved the person marks it done (the API says closed): hidden from the list, history kept, reopenable, and the agent never posts into it. A person can also delete a topic for good, unless an agent task delivers into it. Exists only where agent topics are turned on.
 _Avoid_: Thread on its own (a Channel Thread is the lasting conversation inside a Chat Channel), subject, case, folder, session (a session is one chat's runtime), topic on its own (what a conversation is about, and a session-analysis cluster)
 
 **Background Run**:

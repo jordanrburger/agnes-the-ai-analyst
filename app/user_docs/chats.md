@@ -646,7 +646,7 @@ message; the bottom group sets something up:
 | Upload files | Data exports (CSV, Parquet, Excel), screenshots, PDFs, Word, PowerPoint, text and Markdown files. Pick several at once; each lands in the conversation the same way as dropping it on the message box. Rename a CSV saved as `.txt` to `.csv` first; save old `.xls` files as `.xlsx` or CSV. | 20 MB each |
 | From another chat | Reuse a file you already uploaded in another conversation. | — |
 | Artifact | A published document you can read — a report, a dashboard, a write-up — for {{ brand }} to read with your next message. Only where your instance has Artifacts turned on; see [Artifacts](/documentation/artifacts). | 5 per message |
-| Spreadsheet to query | A CSV, Parquet or `.xlsx` file {{ brand }} should query like a table. **Query it like a table** is ticked; untick it to just attach the file, and optionally name the table. Whole numbers in a CSV too large for a 64-bit integer keep their exact value. | 20 MB |
+| Spreadsheet to query | A CSV, Parquet or `.xlsx` file {{ brand }} should query like a table. **Query it like a table** is ticked; untick it to just attach the file, and optionally name the table. Whole numbers in a CSV too large for a 64-bit integer keep their exact value. The upload confirmation names any Excel columns loaded as text because they contain mixed types. | 20 MB |
 | Skill, agent or plugin | A packaged skill, agent or plugin (ZIP or `.skill`). It goes to [Plugins](/plugins), private to you unless you choose to share it. | 50 MB |
 | Connections | See which services {{ brand }} can use for you, and connect more. In an agent's conversation it reads **Connect a service** and connects one to that agent. Only where connections are turned on. | — |
 

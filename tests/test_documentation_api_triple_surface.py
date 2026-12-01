@@ -1333,8 +1333,8 @@ _AGENT_QUESTION_ASK_REASON = (
 )
 _AGENT_TOPIC_REASON = (
     "agent topics — a person's own topics with an agent (list/create/rename/"
-    "close/reopen/mark-read). The CLI reaches them through `agnes chat topics` "
-    "and `agnes chat topic new|rename|close|reopen|read`. No MCP analogue by design: topics are "
+    "close/reopen/mark-read/continue/delete). The CLI reaches them through `agnes chat topics` "
+    "and `agnes chat topic new|rename|close|reopen|read|continue|delete`. No MCP analogue by design: topics are "
     "a person-to-agent surface next to the conversation, whose turns are an "
     "open SSE stream"
 )
@@ -4089,6 +4089,7 @@ _EXEMPT: dict[str, str] = {
     "/api/v1/agents/{agent_id}/topics": _AGENT_TOPIC_REASON,
     "/api/v1/agent-threads/{session_id}": _AGENT_TOPIC_REASON,
     "/api/v1/agent-threads/{session_id}/read": _AGENT_TOPIC_REASON,
+    "/api/v1/agent-threads/{session_id}/continue": _AGENT_TOPIC_REASON,
     "/api/v1/agent-posts": _AGENT_POST_REASON,
     "/api/v1/agent-messages": _AGENT_MESSAGE_REASON,
     "/api/v1/conversational-agents": (
@@ -5000,6 +5001,11 @@ _EXEMPT: dict[str, str] = {
     "/api/memory/items/{item_id}": "same item store as /api/memory/items; CLI only, never MCP",
     "/api/memory/items/{item_id}/retire": "a reviewer retires an item; CLI only, never MCP",
     "/api/memory/items/{item_id}/usage": "a reviewer reads which conversations used an item; CLI only, never MCP",
+    "/api/brain-pages/learned": (
+        "the What the Brain learned page in the web UI; the same changes are in the CLI (agnes admin memory "
+        "items, agnes admin memory proposals) and deliberately never MCP: an agent never undoes what goes into "
+        "its own memory"
+    ),
     "/api/brain-pages/pages/{artifact_id}/sentences": (
         "the viewer's list of a Brain Page's sentences, used only to place its margin dots; the page's "
         "text itself is the artifact's Markdown source, already readable through the CLI and MCP artifact reads"

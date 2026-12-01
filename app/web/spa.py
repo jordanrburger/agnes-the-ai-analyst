@@ -93,6 +93,7 @@ from app.web.csrf import get_or_mint_web_csrf, set_web_csrf_cookie
 from app.web.feature_off import FEATURES, PATH_NAMES, feature_off, off_payload
 from app.web.look import look_next
 from app.web.nav_availability import (
+    agent_topics_nav_enabled,
     artifacts_enabled,
     artifacts_nav_enabled,
     company_decisions_available,
@@ -164,6 +165,12 @@ def _topic_findings_available() -> bool:
     from app.switches import switch_value
 
     return _corporate_memory_available() and bool(switch_value("session_analysis"))
+
+
+def _brain_learned_available() -> bool:
+    from src.brain_pages.learned import enabled
+
+    return enabled()
 
 
 def _memory_reviewer_visible(user: dict[str, Any]) -> bool:
@@ -392,6 +399,7 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "corporate_memory_v2": _corporate_memory_available,
     "cant_answer_reports": _cant_answer_reports_available,
     "topic_findings": _topic_findings_available,
+    "brain_learned": _brain_learned_available,
     "password_login": lambda: provider_allowed("password"),
     "email_login": lambda: provider_allowed("email"),
     "password_provider": _password_provider_allowed,
@@ -427,6 +435,7 @@ REQUEST_GUARDS: dict[str, Callable[[Request, dict[str, Any] | None], bool]] = {
 NOT_FOUND_GUARDS: Final = frozenset(
     {
         "knowledge",
+        "brain_learned",
         "knowledge_decisions",
         "agnes_features",
         "artifact_web_editor",
@@ -2356,6 +2365,7 @@ def build_bootstrap(
         "watch_channel_edit": get_watch_channel_edit_enabled(),
         "agent_first_prompts": get_agent_first_prompts_enabled(),
         "simple_agents_list": get_simple_agents_list_enabled(),
+        "agent_topics": agent_topics_nav_enabled(raw_user),
         "agent_chat_setup": agent_chat_setup_available(),
         "agent_opens_ready": bool(switch_value("agent_opens_ready")),
         "mcp_display_names": bool(switch_value("mcp_display_names")),

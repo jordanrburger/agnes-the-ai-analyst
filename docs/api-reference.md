@@ -12644,6 +12644,42 @@ Behind the `brain_pages` switch: `404` while it is off, on the DuckDB backend
 or while corporate memory is off. Both need a person's own sign-in or personal
 access token.
 
+- /api/brain-pages/learned
+  What the Brain learned: what changed in company memory and why, from
+  recorded events, never from a diff of page text. `?days=` (1 to 90, default
+  30) is how far back `events` go. The answer is `{days, week, contradictions,
+  events, events_cut, sees_refused, last_week, daily, questions, improvements, settled,
+  teachers, pages}`:
+  `week` counts the last seven days (`learned`, `changed`, `removed`,
+  `settled`, `refused` (`null` unless the caller is an admin),
+  `contradictions_open` and `people` who taught); `last_week` has the same
+  counts for the seven days before; `daily` counts facts learned and changed
+  per UTC day over 14 days; `contradictions` come most people first;
+  `questions` are the open knowledge questions asked by two or more people,
+  at most ten (admins with transcript access only) (`{id, title, people, conversations, wordings,
+  last_seen, who_decides, href}`); `improvements` counts
+  `questions_shared`, `questions_single` and `missing_data` (open source
+  gaps), `null` unless the caller is an admin, and the two question counts are
+  `null` for an admin without transcript access; `settled` lists questions and
+  contradictions decided this week; `teachers` and `pages` rank who taught and which Brain
+  pages grew this week; `contradictions` are the open conflicts
+  between stored memory and a new statement (`{id, question, item_id, current,
+  requested_at, settle_url, page}`, `settle_url` the decide page only when the
+  caller may decide the request); each event is `{id, kind, at, fact, item_id,
+  reason, decided_by, sources, page, can_undo, before, revision}` with `kind` one of `learned`,
+  `changed`, `removed`, `refused` (admins only) or `settled`. `reason` is the
+  decision note, `decided_by` is the instance brand for the autopilot, `sources` are
+  `{name, conversation_url}` with the same conversation rule as the source
+  card below (a sensitive conversation is never linked), `page` the Brain page
+  `{url, title}` the caller may read, `before` what the fact said earlier (only
+  when the caller may read that earlier wording), `revision` the revision the change
+  made, and `can_undo` true when the caller may retire the item with
+  `POST /api/memory/items/{item_id}/retire` (Undo sends `expected_revision`).
+  `events_cut` is true when the list stops at the newest changes it could read
+  for the caller. A caller
+  sees only the facts their sessions would receive. Needs a person's own
+  sign-in or token; `404` unless `brain_learned_page` and `brain_pages` are
+  on.
 - /api/brain-pages/pages/{artifact_id}/sentences
   The sentences of a Brain Page in page order, `{sentences: [{id, text}]}`, as
   of the page revision in `?revision=` (default the head). The viewer sends
@@ -13264,8 +13300,9 @@ task_succeeded, outcome_type}], totals: {conversations, delivered, retrieved,
 succeeded, with_facets}}`; `task_succeeded` and `outcome_type` come from session
 analysis and are `null` for a conversation it has not analysed, and `totals`
 counts distinct conversations) and
-`POST /api/memory/items/{item_id}/retire` (`{"note"?}`, an unknown field is a
-`422`) are the rebuilt memory's item store, under the same rules: a curator
+`POST /api/memory/items/{item_id}/retire` (`{"note"?, "expected_revision"?}`, an unknown field is a
+`422`; with `expected_revision` it retires only while the item is still at that revision, else
+`409 item_changed`) are the rebuilt memory's item store, under the same rules: a curator
 reads the items that touch their domains, sees only the revisions written while
 the item was in a domain they curate, and retires only one whose domains they
 all curate. Retiring an item also closes its open `retire` proposals as applied and an
@@ -13423,7 +13460,7 @@ reason in `decision_note`. A conflict, a proposal naming an agreed metric or
 glossary term, or one that widens an item is held for people instead (a
 conflict also gets its decision request). With `"rejected": true` it instead
 reopens up to `limit` proposals Agnes rejected and judges them again. The answer counts `approved`,
-`rejected`, `held`, `skipped` and `error`, gives `open` and `remaining` (open
+`rejected`, `held`, `skipped` and `error`, `questions_answered` (open knowledge questions the run closed because a stored fact answers them), gives `open` and `remaining` (open
 proposals this run did not reach) and one row per proposal in `results`
 (`proposal_id`, `outcome`, `reason`, `item_id`, `seconds`, and `trimmed` when
 Agnes stored a statement shortened to the person's own words). CLI:
@@ -15032,9 +15069,13 @@ Besides the main conversation a person can keep several topics with an agent, ea
 
 `GET /api/v1/agent-threads/{session_id}` — one thread body (with `agent_slug`) for a thread of the caller's; `404 thread_not_found` for any other.
 
-`POST /api/v1/agents/{agent_id}/topics` — `{title}` → `201` with the thread body. Opens a topic and creates the main conversation if there is none. The title is trimmed, inner whitespace collapsed and capped at 120 characters; a blank title, or one with line breaks, control characters or invisible formatting characters (bidi overrides, zero-width spaces, a BOM; the zero-width joiner of composed emoji is allowed) is `422`, and the same rule applies to a rename. `409 topic_limit_reached` (body also carries `limit`) when the caller already has `agent_conversations.max_open_topics_per_agent` open topics (default 20) with this agent; the count and the insert are serialized per person and agent, so concurrent creates cannot pass the limit.
+`POST /api/v1/agents/{agent_id}/topics` — `{title?}` → `201` with the thread body. Opens a topic and creates the main conversation if there is none. Without a title the topic starts untitled (`title: null`) and the chat auto-title names it from the first message typed in it; a rename always wins. A title is trimmed, inner whitespace collapsed and capped at 120 characters; a blank title, or one with line breaks, control characters or invisible formatting characters (bidi overrides, zero-width spaces, a BOM; the zero-width joiner of composed emoji is allowed) is `422`, and the same rule applies to a rename. `409 topic_limit_reached` (body also carries `limit`) when the caller already has `agent_conversations.max_open_topics_per_agent` open topics (default 20) with this agent; the count and the insert are serialized per person and agent, so concurrent creates cannot pass the limit.
 
 `PATCH /api/v1/agent-threads/{session_id}` — `{title?, closed?}` → the thread body. Renames a topic and/or closes it (`closed: true`) or reopens it (`closed: false`). `409 turn_running` while an answer is being written in the topic, `409 topic_limit_reached` when reopening would pass the open-topic limit, `409 main_conversation` for the main conversation, `404 thread_not_found` for a thread that is not the caller's. A closed topic is hidden from the rail, keeps its history, refuses new messages (`409 topic_closed`) and is never written to by the agent. A body with both a rename and a close or reopen is applied in one transaction or not at all. Archiving a topic through `PUT /api/chat/sessions/{id}/archived` closes it and restoring reopens it; `PUT /api/chat/sessions/{id}/title` refuses a topic (`409 agent_topic`), rename with this route.
+
+`DELETE /api/v1/agent-threads/{session_id}` — `204`. Deletes a topic and its messages for good: stops the runs and the sandbox first (a teardown that cannot be confirmed is refused and retryable, as for `DELETE /api/chat/sessions/{id}/permanent`), keeps the `llm_calls` spend rows with their identity scrubbed, and purges what was derived from it. `409 main_conversation` for the main conversation, `409 turn_running` while an answer is being written in it, `409 topic_has_task` when an agent task delivers into it (close it instead), `404 thread_not_found` for a thread that is not the caller's. Audited as `agent.topic.delete` with the purge report as params (`result: error` when a purge step failed). CLI: `agnes chat topic delete <topic-id> [--yes] [--json]`.
+
+`POST /api/v1/agent-threads/{session_id}/continue` — `{through_turn_id, title?}` → `201` with the thread body plus `copied`. Starts a topic holding this conversation (the main conversation or a topic, open or done) up to and including the answer of `through_turn_id`, after the last `/clear` before it, then a `continued_from` marker part pointing at that answer. Copies keep role, content, parts and time, get new ids and one new turn id per source turn, record `copied_from_message_id`, and carry no tokens or spend; session analysis and the auto-title never read them. `404 turn_not_found` when the turn is not in this conversation, `409 turn_running` while its answer is being written, `409 session_restricted` for a conversation held as sensitive, `409 topic_limit_reached` (with `limit`) at the open-topic limit. Audited as `agent.topic.continue` on the new topic with `source_session_id`, `topic_id`, `through_turn_id` and `copied`. CLI: `agnes chat topic continue <session-id> --through-turn <turn-id> [--title T] [--json]`; `agnes chat transcript <session-id> --turns` lists the turn ids of finished answers.
 
 `POST /api/v1/agent-threads/{session_id}/read` — `{seq}` → the thread body. Session-addressed twin of the conversation read route: moves `read_seq` forward to `seq`, never backward and never past `agent_post_seq`. Works for the main conversation and topics. CLI: `agnes chat topic read <topic-id> --seq N [--json]`.
 
@@ -15048,6 +15089,7 @@ Covered by the path list:
 - /api/v1/agents/{agent_id}/topics
 - /api/v1/agent-threads/{session_id}
 - /api/v1/agent-threads/{session_id}/read
+- /api/v1/agent-threads/{session_id}/continue
 - /api/v1/agent-posts
 - /api/v1/agent-messages
 

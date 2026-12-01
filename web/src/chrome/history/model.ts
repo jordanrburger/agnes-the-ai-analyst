@@ -155,7 +155,7 @@ export function channelLabel(channel: Channel, agentName: string): string {
 }
 
 export function topicTitle(topic: { title?: string | null }): string {
-  return topic.title || 'Untitled topic'
+  return topic.title || 'New topic'
 }
 
 export function limitMessage(limit: unknown): string {

@@ -1896,6 +1896,28 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="brain_learned_page",
+        purpose="rollout",
+        issue=8420,
+        introduced="2026-11-30",
+        config_keys=("features", "brain_learned_page"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "What the Brain learned: a page everyone can open from the Brain Space (`/brain/learned`) that shows "
+            "what changed in company memory and why, from recorded events: facts learned, changed and removed, "
+            "contradictions settled and still open, each with the reason it was decided, the Brain page it is on and who it "
+            "came from. People who may retire memory get Undo on a learned or changed fact; admins also see what "
+            "the autopilot refused. Each viewer sees only what their sessions would receive. Brain pages and Brain Spaces "
+            "link to it from their menu. Needs `brain_pages` on. Off: the page and its API answer 404 and the menu "
+            "item is gone. Read on every call."
+        ),
+    ),
+    Switch(
         name="memory_defined_term_guard",
         purpose="rollout",
         issue=3839,

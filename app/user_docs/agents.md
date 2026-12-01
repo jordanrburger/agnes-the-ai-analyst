@@ -673,7 +673,9 @@ your chat list too. Below her are your other agents in one list, ordered by
 the newest message from you or another agent, its opening message, or the
 newest finished run: an agent that just received work, such as a handoff, or
 that {{ brand }} just created for you, moves up under {{ brand }}.
-Changing an agent's settings doesn't move it. Each row shows the agent's
+Changing an agent's settings doesn't move it. **Display** (the sliders beside
+**+**) orders the list by **Name** instead, hides the preview line (the rows then shrink to one line) and chooses
+whether topics and done topics show under the open agent; the list remembers your choice in this browser. Each row shows the agent's
 picture, name and a one-line preview of its last message. A dot and a bold
 name mean it posted something you haven't read yet, including the greeting of
 an agent {{ brand }} created for you; opening the agent clears it. A separate mark shows when it needs you: a question, a failed run or one
