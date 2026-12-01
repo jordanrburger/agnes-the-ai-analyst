@@ -1645,7 +1645,7 @@ RESOURCE_TYPES: dict[ResourceType, ResourceTypeSpec] = {
         family=ResourceFamily.CAPABILITY,
         display_name="Agents",
         description=(
-            "An assistant a person set up in Agnes. Grant a group access "
+            "An assistant a person set up. Grant a group access "
             "so its members can use the agent with their own access, limited to "
             "the agent's. Owners "
             "share their own agents from the Agents page; each new group waits "

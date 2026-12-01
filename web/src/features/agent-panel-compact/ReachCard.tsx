@@ -67,7 +67,7 @@ export function ReachCard({ api, agentId }: { api: ApiClient; agentId: string })
     <PanelCard card="reach" title="Where you reach it" summary={parts.join(' · ')}>
       <SettingRow
         label="Web chat"
-        description="Always on, here and in the Agnes app."
+        description="Always on, here and in the mobile app."
         control={({ controlId, descriptionId }) => (
           <Switch id={controlId} aria-describedby={descriptionId} checked disabled />
         )}

@@ -2,6 +2,7 @@ import { createFileRoute, redirect } from '@tanstack/react-router'
 import { BuilderShell, DetailPage } from '../../patterns'
 import type { BuilderSearch } from '../../features/agent-builder/useAgentBuilder'
 import { useAgentBuilderShell } from '../../features/agent-builder/useAgentBuilderShell'
+import { useValidatedSearch } from '../../useValidatedSearch'
 import { searchFlag } from '../../searchParams'
 
 const text = (value: unknown): string | undefined =>
@@ -34,7 +35,7 @@ export const Route = createFileRoute('/agents/settings')({
 })
 
 function AgentSettingsPage() {
-  const search = Route.useSearch()
+  const search = useValidatedSearch(Route)
   const { api, bootstrap } = Route.useRouteContext()
   const { shell, about } = useAgentBuilderShell(api, search, bootstrap.user.is_admin, 'settings')
   if (about) return <DetailPage {...about} />

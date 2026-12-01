@@ -10,5 +10,7 @@
     "guard": "agent_profiles",
     "admin": false
   },
-  "gate": {}
+  "gate": {
+    "skip": "Never renders a page on its own: without ?open=<agent id> it returns to /agents, and with agent_builder_retired on it always redirects to the agent's chat (/agents?open=\u2026). The settings sections it shows are the builder's, gated under /agents/build."
+  }
 }
