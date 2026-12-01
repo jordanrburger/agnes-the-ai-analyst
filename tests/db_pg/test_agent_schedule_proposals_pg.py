@@ -720,6 +720,13 @@ def test_a_schedule_is_saved_only_with_its_tools_approved_for_runs_nobody_watche
     assert second_confirm.status_code == 200
     assert second_confirm.json()["proposal"]["tools"][0]["standing"] is True
 
+    _level("except_critical")
+    needs["gone"] = ScheduleTools(grants=[grant("tool:revoked.read", standing=True)])
+    vanished = _propose(world, session, name="Vanished", tools=["gone"])
+    assert vanished.status_code == 409 and vanished.json()["detail"]["code"] == "schedule_tools_changed"
+    assert agent_schedules_repo().get_by_name(world.agent_id, "Vanished") is None
+    _level("ask")
+
     needs["cal.read"] = ScheduleTools(grants=[grant("tool:cal.read")])
     stale = _propose(world, session, name="Calendar", tools=["cal.read"]).json()
     needs["cal.read"] = ScheduleTools(grants=[grant("tool:cal.read"), grant("tool:cal.write", True)])
