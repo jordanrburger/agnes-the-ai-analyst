@@ -4,6 +4,7 @@ import logging
 import re
 from typing import Any
 
+from src.anonymization import redact_contact_details
 from src.brain_pages.write import UNSETTLED_HEADING, Section, Sentence, clean, unsettled_ids
 
 logger = logging.getLogger(__name__)
@@ -17,6 +18,7 @@ STATEMENT_CHARS = 400
 TITLE_CHARS = 120
 LISTED_TITLES = 10
 STATE_KEY = "definitions:assign"
+FALLBACK_LEAD = "Not decided yet"
 _DELIMITER = re.compile(r"\b(?:BEGIN|END)\s+DATA\b", re.IGNORECASE)
 _PUNCTUATION = re.compile(r"[^\w\s]")
 
@@ -133,7 +135,7 @@ def unsettled_for(topic_id: str, definitions: list[dict]) -> list[str]:
     for row in definitions:
         if str(row.get("topic_id") or "") != topic_id:
             continue
-        line = clean(row.get("subject"))
+        line = clean(redact_contact_details(clean(row.get("subject"))))
         key = _key(line)
         if not key or key in seen:
             continue
@@ -149,7 +151,14 @@ def as_items(lines: list[str]) -> list[dict]:
     ]
 
 
+def fallback_sentence(line: str) -> str:
+    text = f"{FALLBACK_LEAD}: {clean(line).rstrip(' .')}"
+    return text if text.endswith(("?", "!")) else f"{text}."
+
+
 def fallback_part(lines: list[str]) -> Section | None:
     ids = tuple(unsettled_ids(lines))
-    paragraphs = [[Sentence(line, (line_id,), ())] for line_id, line in zip(ids, lines, strict=True) if line]
+    paragraphs = [
+        [Sentence(fallback_sentence(line), (line_id,), ())] for line_id, line in zip(ids, lines, strict=True) if line
+    ]
     return Section(UNSETTLED_HEADING, ids, paragraphs) if paragraphs else None

@@ -248,6 +248,7 @@ class PageBuilder:
             rows = [d for d in placements.open_definitions() if d.get("scope") == ALL]
         except Exception:
             logger.warning("brain pages: could not read open definitions; pages keep their last list", exc_info=True)
+            self._keep_unsettled(pages)
             return
         topics = {str(p.topic["id"]): p for p in pages}
         waiting = [d for d in rows if str(d.get("topic_id") or "") not in topics]
@@ -257,6 +258,17 @@ class PageBuilder:
             lines = unsettled_for(topic_id, rows)
             if lines:
                 self.unsettled[topic_id] = lines
+
+    def _keep_unsettled(self, pages: list[Page]) -> None:
+        for page in pages:
+            artifact_id = page.topic.get("artifact_id")
+            state = self.repo.page_state(str(artifact_id)) if artifact_id else None
+            if state is None:
+                continue
+            record = self.repo.page_record(str(artifact_id), int(state["published_revision"])) or {}
+            lines = [str(line) for line in record.get(UNSETTLED) or []]
+            if lines:
+                self.unsettled[str(page.topic["id"])] = lines
 
     def _assign_definitions(self, waiting: list[dict], topics: dict[str, Page], placements: Any) -> None:
         structure = [

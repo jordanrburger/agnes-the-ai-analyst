@@ -179,6 +179,11 @@ def _section(raw: Any, item_ids: set[str], entity_keys: set[str]) -> Section | N
     return Section(heading, ids, paragraphs)
 
 
+def _citable(raw: Any, item_ids: set[str], open_ids: frozenset[str]) -> set[str]:
+    heading = clean(raw.get("heading")) if isinstance(raw, dict) else ""
+    return item_ids | open_ids if open_ids and heading.casefold() == UNSETTLED_HEADING.casefold() else item_ids
+
+
 def parse_draft(
     answer: dict, *, title: str, item_ids: set[str], entity_keys: set[str], open_ids: frozenset[str] = frozenset()
 ) -> Draft:
@@ -190,8 +195,11 @@ def parse_draft(
             in_short.append(found)
         if len(in_short) >= IN_SHORT_MAX:
             break
-    cited = item_ids | open_ids
-    sections = [s for s in (_section(r, cited, entity_keys) for r in _list(raw.get("sections"))) if s is not None]
+    sections = [
+        s
+        for s in (_section(r, _citable(r, item_ids, open_ids), entity_keys) for r in _list(raw.get("sections")))
+        if s is not None
+    ]
     return Draft(title=title, in_short=in_short, sections=sections)
 
 
