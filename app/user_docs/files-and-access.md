@@ -364,25 +364,25 @@ agnes admin grant create <group> collection <collection id> --level edit  # admi
 
 ### Counts over filenames and document text
 
-Ask Agnes how many files in a Collection match a title, how many have identical
+Ask your agent how many files in a Collection match a title, how many have identical
 prepared content, or how often a whole word occurs in a series. You can specify
 a date range using dates in the filenames, for example `2025-03-14`,
 `20250314` or `14.03.2025`. If a matching title has an ambiguous or missing
-date, Agnes reports that the dated count is incomplete. The answer can group
+date, the agent reports that the dated count is incomplete. The answer can group
 files by month and show how many contain the word. A Collection total covers
 every matching file you can read there. A folder total requires checking file
 IDs and paths against the complete inventory and counting only the matches in that folder.
 
 For files with the same title, equal SHA-256 hashes confirm identical prepared
 text. Files with different hashes may still be revisions of the same source.
-Agnes cites the original URL when available and otherwise identifies the file by its ID.
+The agent cites the original URL when available and otherwise identifies the file by its ID.
 
 Use the plain title or the text inside the filename's markers in a search result,
 omitting only the final prepared extension. For example, use `Travel Policy.docx`
 for `Travel Policy.docx.md` and `Travel Policy` for `Travel Policy.md`.
 
 The calculation uses your current visible inventory and the full prepared text
-of each matching file. It works on already indexed files. If Agnes cannot
+of each matching file. It works on already indexed files. If the agent cannot
 verify coverage, it reports an incomplete result. The same operation is available
 with `agnes collections document-counts` and the MCP tool `collections_document_counts`.
 
@@ -402,22 +402,22 @@ For specific subjects, select a column with `--where-field` and repeat
 matching record for every requested value.
 
 For original text or Markdown, an exact answer can rely on a Reviewed Evidence Manifest that an
-administrator approved. Agnes cites the original lines and relies on the reviewer to record every
+administrator approved. The agent cites the original lines and relies on the reviewer to record every
 relevant row. An exact answer needs evidence for the full set of documents you can read.
 Mixed units, unverified conversions, unreviewed prose or changes in access
-can make an answer incomplete. Agnes withholds partial totals. After a new approval, ask an
+can make an answer incomplete. The agent withholds partial totals. After a new approval, ask an
 administrator to refresh access for your account.
 
-In a web conversation that you own and can keep private, ask Agnes to prepare
-a private document result. Agnes can find the table and column names when an
+In a web conversation that you own and can keep private, ask your agent to prepare
+a private document result. The agent can find the table and column names when an
 administrator has published them for the Collection. An Approved Calculation
-lets Agnes use the approved scope and unit when you ask in ordinary language.
-Agnes can look for an approved list, total or relationship based on what you ask.
+lets your agent use the approved scope and unit when you ask in ordinary language.
+The agent can look for an approved list, total or relationship based on what you ask.
 Approved totals of percentage rates can display the sum in percentage points.
 Name the subjects you want included. When the card shows **Selected names**,
 enter or verify the full names, one per line, and select **Confirm names and show result**.
-Agnes can prefill complete names you put in quotation marks in your question.
-For other calculations, select **Show private result**. Agnes makes the
+The agent can prefill complete names you put in quotation marks in your question.
+For other calculations, select **Show private result**. The agent makes the
 conversation private before checking sources under your account and running
 the calculation. Sharing is blocked even if no result appears. When several
 fields identify a record, the result shows each field's original value. Expand

@@ -11,7 +11,7 @@ class AudienceClassIn(BaseModel):
     """One per-scope audience-class row (2026-08-30 plan, Task 8; spec
     §4.1-4.3) — ``name`` is the tag Slice 4b's ``claims.audience`` column
     will carry (same identifier pattern that column's ingest validation
-    uses), ``group_ids`` is the set of Agnes groups whose membership defines
+    uses), ``group_ids`` is the set of groups whose membership defines
     "holds this class". Order carries no ordinal field of its own — position
     in ``ConfirmScopeBody.audience_classes``'s list IS the privilege rank."""
 

@@ -18,14 +18,15 @@ const statusText = {
   hidden: 'Result hidden. Open it again for a fresh calculation.',
   loading: 'Checking access…',
   unavailable:
-    'This result is unavailable. Check your source access or ask Agnes for a fresh result in your private conversation.',
+    'This result is unavailable. Check your source access or ask the assistant for a fresh result in your private conversation.',
   expired: 'Your session expired. Sign in again to view the result.',
-  invalid: 'Agnes could not use this calculation. Ask for a new private document result.',
+  invalid: 'The assistant could not use this calculation. Ask for a new private document result.',
   unsupported:
     'Some documents cannot support a complete calculation. Ask for a result from supported tables.',
   incomplete:
-    'Agnes could not verify a complete answer. Check the selected tables and calculation.',
-  incompleteSelection: 'Agnes could not verify every selected name. Check the names and try again.',
+    'The assistant could not verify a complete answer. Check the selected tables and calculation.',
+  incompleteSelection:
+    'The assistant could not verify every selected name. Check the names and try again.',
   failed: 'The result could not be loaded. Try again.',
   selectionChanged: 'Result cleared because the names changed.',
 }
@@ -240,8 +241,8 @@ function PrivateAnswer({
         </p>
       )}
       <p className="tw:text-sm tw:text-muted-foreground">
-        Use a conversation you own. Agnes makes it private before calculating, so sharing is blocked
-        even if no result appears. Results are visible for up to 30 seconds.
+        Use a conversation you own. The assistant makes it private before calculating, so sharing is
+        blocked even if no result appears. Results are visible for up to 30 seconds.
       </p>
       {proposedNames && (
         <div className="tw:flex tw:flex-col tw:gap-1">

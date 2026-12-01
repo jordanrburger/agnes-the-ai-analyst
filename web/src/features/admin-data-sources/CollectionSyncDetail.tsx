@@ -162,7 +162,7 @@ export function CollectionSyncDetail({
   const latest = watch.finished && !overviewIsCurrent ? watch.sync : cell
   const canSync = connection?.has_secret === true
   const credential = drive ? 'Google service account key' : 'scoped API token'
-  const missingCredential = `Agnes could not confirm a stored ${credential}. Check again, or edit the connection if it still needs one.`
+  const missingCredential = `The server could not confirm a stored ${credential}. Check again, or edit the connection if it still needs one.`
   const title = drive ? 'Google Drive folder' : 'Confluence space'
   const editHref = drive ? driveEditHref(source.id) : confluenceEditHref(source.id)
   const scope = drive ? 'folder' : 'space'

@@ -51,7 +51,7 @@ const STATES: Record<
 const INACTIVE_READER = {
   tone: 'unavailable' as const,
   label: 'Deactivated',
-  detail: 'This person is deactivated in Agnes. You can remove their saved credential.',
+  detail: 'This person is deactivated here. You can remove their saved credential.',
 }
 
 type ReaderPerson = PersonOption & { active?: boolean }
@@ -196,7 +196,7 @@ function ReaderEditor({ kind, connectionId, client, person }: EditorProps) {
       const detail = failure instanceof ApiError ? failure.detail : undefined
       if (action === 'write' && detail === 'document_reader_identity_mismatch') {
         setIdentityError(
-          'Check the object ID and have this reader sign in to Agnes with the matching Microsoft Entra account, then try again.',
+          'Check the object ID and have this reader sign in here with the matching Microsoft Entra account, then try again.',
         )
         return
       }
@@ -231,8 +231,7 @@ function ReaderEditor({ kind, connectionId, client, person }: EditorProps) {
         action={<ButtonInline onClick={() => void reader.refetch()}>Try again</ButtonInline>}
       />
     )
-  const inactiveReason =
-    person.active === false ? 'This reader is deactivated in Agnes.' : undefined
+  const inactiveReason = person.active === false ? 'This reader is deactivated here.' : undefined
   return (
     <>
       <FactList
@@ -329,7 +328,7 @@ function ReaderEditor({ kind, connectionId, client, person }: EditorProps) {
             <p>
               Have {person.name || person.email} grant delegated access to the Entra app configured
               for this source. Use the refresh token from your organization’s credential
-              provisioning process and the Entra user object ID linked to this reader’s Agnes
+              provisioning process and the Entra user object ID linked to this reader’s user
               account.
             </p>
           ) : (
@@ -397,7 +396,7 @@ function ReaderEditor({ kind, connectionId, client, person }: EditorProps) {
       <ConfirmAction
         open={dialog === 'remove'}
         title="Remove this reader’s access?"
-        body={`${person.name || person.email} will lose access to this source’s documents in Agnes. This also removes their saved credential.`}
+        body={`${person.name || person.email} will lose access to this source’s documents here. This also removes their saved credential.`}
         confirmLabel="Remove access"
         busy={busy}
         onCancel={close}

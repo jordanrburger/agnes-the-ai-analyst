@@ -6,7 +6,7 @@ if TYPE_CHECKING:
     from src.ingest.document_calculations import ApprovedCalculationSelection
 
 _PRIVATE_RESULT_HINT = (
-    "Ask the reader to open the private result. Agnes shows it if access and completeness checks pass. "
+    "Ask the reader to open the private result. It appears if access and completeness checks pass. "
     "The values and citations are private. Do not state or estimate them."
 )
 
