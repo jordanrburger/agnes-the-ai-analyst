@@ -74,7 +74,8 @@ indexed `EXISTS`, or a `LIMIT` with no residual filter or sort and no large
 must visit every row matching a non-unique key can read millions of rows and
 do. For a write (`UPDATE`, `DELETE`, `INSERT ... SELECT`), take the analyzed
 plan on a disposable copy, or inside an explicit transaction that ends in
-`ROLLBACK` when every effect is transactional. On a live
+`ROLLBACK` only when every effect is transactional (a sequence advanced by an
+`INSERT` is not rolled back). On a live
 instance run only plain `EXPLAIN` and follow the stop rules of
 [`docs/runbooks/querying-production-db.md`](../../../../docs/runbooks/querying-production-db.md):
 `EXPLAIN ANALYZE` executes the query.
