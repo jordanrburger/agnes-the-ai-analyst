@@ -80,6 +80,27 @@ def test_the_default_agent_becomes_the_chief_of_staff_and_absorbs_the_old_one(tm
         reader=MemoryReader.notebook_of_user("owner1"),
     )
 
+    default_id = agents_repo().get_or_create_default("owner1")["id"]
+    with get_engine().begin() as conn:
+        for statement in (
+            "INSERT INTO chat_channels (id, name, agent_id, created_by_user_id) "
+            "VALUES ('ch-1', 'Team', 'ag-old-cos', 'owner1')",
+            "INSERT INTO artifacts (id, share_id, owner_user_id, title, chat_agent_id, expiry_reminder_agent_id) "
+            "VALUES ('art-1', 'share-1', 'owner1', 'Plan', 'ag-old-cos', 'ag-old-cos')",
+            "INSERT INTO artifact_agent_content_grants (artifact_id, agent_id, granted_by) "
+            "VALUES ('art-1', 'ag-old-cos', 'owner1')",
+            "INSERT INTO user_agent_approval_levels (user_id, agent_id, level) "
+            "VALUES ('owner1', 'ag-old-cos', 'everything')",
+            "INSERT INTO agent_responsibilities (agent_id, position, text) VALUES "
+            "(:default, 1, 'Keep the inbox at zero'), ('ag-old-cos', 1, 'Prepare the Monday brief')",
+            "INSERT INTO agent_exchange_policies (owner_user_id, agent_id) VALUES ('owner1', 'ag-old-cos')",
+            "INSERT INTO wallets (id, address, network, chain_id, asset) "
+            "VALUES ('w-1', '0xabc', 'base-sepolia', 84532, '0xdef')",
+            "INSERT INTO spending_mandates (id, wallet_id, funding_user_id, agent_id, task, amount_atomic, expires_at) "
+            "VALUES ('m-1', 'w-1', 'owner1', 'ag-old-cos', 'Buy reports', 1000, now() + interval '30 days')",
+        ):
+            conn.execute(sa.text(statement), {"default": default_id})
+
     headers = _auth(tokens["owner_token"])
     mine = client.get("/api/v1/me/chief-of-staff", headers=headers)
     assert mine.status_code == 200, mine.text
@@ -102,6 +123,33 @@ def test_the_default_agent_becomes_the_chief_of_staff_and_absorbs_the_old_one(tm
     moved = standing_instructions_repo().list_active(default["id"], "owner1")
     assert [m["text"] for m in moved] == ["Always answer in Czech."]
     assert agents_repo().get_runnable_by_slug("owner1", "chief-of-staff")["id"] == default["id"]
+
+    with get_engine().connect() as conn:
+        on_default = {
+            name: conn.execute(sa.text(query), {"default": default["id"]}).scalar()
+            for name, query in {
+                "channels": "SELECT count(*) FROM chat_channels WHERE agent_id = :default",
+                "artifact": "SELECT count(*) FROM artifacts WHERE chat_agent_id = :default "
+                "AND expiry_reminder_agent_id = :default",
+                "content_grants": "SELECT count(*) FROM artifact_agent_content_grants WHERE agent_id = :default",
+                "approval": "SELECT level FROM user_agent_approval_levels WHERE agent_id = :default",
+                "exchange": "SELECT count(*) FROM agent_exchange_policies WHERE agent_id = :default",
+                "mandates": "SELECT count(*) FROM spending_mandates WHERE agent_id = :default",
+            }.items()
+        }
+        duties = conn.execute(
+            sa.text("SELECT position, text FROM agent_responsibilities WHERE agent_id = :default ORDER BY position"),
+            {"default": default["id"]},
+        ).all()
+    assert on_default == {
+        "channels": 1,
+        "artifact": 1,
+        "content_grants": 1,
+        "approval": "everything",
+        "exchange": 1,
+        "mandates": 1,
+    }
+    assert [tuple(row) for row in duties] == [(1, "Keep the inbox at zero"), (2, "Prepare the Monday brief")]
 
     from src.chief_of_staff.setup import _setup_started
 

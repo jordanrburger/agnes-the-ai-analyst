@@ -18,13 +18,18 @@ _PLAIN_TABLES = (
     "agent_webhooks",
     "monitoring_sets",
     "report_action_runs",
+    "chat_channels",
+    "agent_exchange_policies",
 )
 _KEYED_TABLES: dict[str, tuple[str, ...]] = {
     "agent_tool_approvals": ("grant_key",),
     "agent_contacts": ("user_id",),
     "agent_credentials": ("binding_kind", "binding_ref"),
     "user_agent_admin_tools": ("user_id",),
+    "artifact_agent_content_grants": ("artifact_id",),
+    "user_agent_approval_levels": ("user_id",),
 }
+_ARTIFACT_AGENT_COLUMNS = ("chat_agent_id", "expiry_reminder_agent_id")
 
 
 class PersonalAgentsPgRepository:
@@ -153,6 +158,27 @@ class PersonalAgentsPgRepository:
                 ),
                 moved,
             ).rowcount
+        for column in _ARTIFACT_AGENT_COLUMNS:
+            counts[f"artifacts_{column}"] = conn.execute(
+                sa.text(f"UPDATE artifacts SET {column} = :into WHERE {column} = :from"), moved
+            ).rowcount
+        counts["agent_responsibilities"] = conn.execute(
+            sa.text(
+                "UPDATE agent_responsibilities SET agent_id = :into, position = position + "
+                "(SELECT COALESCE(max(o.position), 0) FROM agent_responsibilities o WHERE o.agent_id = :into) "
+                "WHERE agent_id = :from"
+            ),
+            moved,
+        ).rowcount
+        counts["spending_mandates"] = conn.execute(
+            sa.text(
+                "UPDATE spending_mandates AS t SET agent_id = :into WHERE t.agent_id = :from "
+                "AND NOT (t.session_id IS NULL AND t.status = 'active' AND EXISTS (SELECT 1 FROM spending_mandates o "
+                "WHERE o.agent_id = :into AND o.funding_user_id = t.funding_user_id "
+                "AND o.session_id IS NULL AND o.status = 'active'))"
+            ),
+            moved,
+        ).rowcount
         counts["agent_priorities"] = conn.execute(
             sa.text(
                 "UPDATE agent_priorities SET agent_id = :into, updated_at = CURRENT_TIMESTAMP "
