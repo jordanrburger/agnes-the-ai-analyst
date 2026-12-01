@@ -230,9 +230,13 @@ def test_an_open_screenshot_websocket_closes_on_revoke_and_when_the_grant_stops_
     from app.api.data_apps_proxy import _screenshot_ws_guard
     from app.render import app_screenshot_grants
 
+    async def registered(token: str) -> None:
+        while app_screenshot_grants.grant_key(token) not in app_screenshot_grants._ws_listeners:
+            await asyncio.sleep(0.01)
+
     async def revoked() -> str:
         guard = asyncio.ensure_future(_screenshot_ws_guard("as.revoked-token", lambda: True, 30))
-        await asyncio.sleep(0)
+        await asyncio.wait_for(registered("as.revoked-token"), timeout=5)
         threading.Thread(target=app_screenshot_grants.revoke_app_screenshot, args=("as.revoked-token",)).start()
         return await asyncio.wait_for(guard, timeout=5)
 
@@ -337,3 +341,68 @@ def test_a_grant_request_that_also_carries_a_session_is_not_recorded_as_the_pers
 
     assert response.status_code == 200, response.text
     assert _access_rows() == 0
+
+
+def _on_loop() -> bool:
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return False
+    return True
+
+
+def test_screenshot_websocket_listeners_are_kept_off_the_event_loop_and_never_leak(monkeypatch):
+    from app.api.data_apps_proxy import _screenshot_ws_guard
+    from app.render import app_screenshot_grants
+
+    real_watch = app_screenshot_grants.watch_ws
+    calls: list[tuple[str, bool]] = []
+
+    def watch(token, on_revoke):
+        calls.append(("watch", _on_loop()))
+        unwatch = real_watch(token, on_revoke)
+
+        def tracked_unwatch() -> None:
+            calls.append(("unwatch", _on_loop()))
+            unwatch()
+
+        return tracked_unwatch
+
+    monkeypatch.setattr(app_screenshot_grants, "watch_ws", watch)
+    revoked_early = threading.Event()
+
+    async def revoked_before_it_was_watched() -> str:
+        revoked_early.set()
+        return await asyncio.wait_for(
+            _screenshot_ws_guard("as.early-token", lambda: not revoked_early.is_set(), 30), timeout=5
+        )
+
+    async def cancelled_while_registering() -> None:
+        guard = asyncio.ensure_future(_screenshot_ws_guard("as.cancelled-token", lambda: True, 30))
+        await asyncio.sleep(0)
+        guard.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await guard
+
+    assert asyncio.run(revoked_before_it_was_watched()) == "screenshot_ended"
+    asyncio.run(cancelled_while_registering())
+
+    assert app_screenshot_grants._ws_listeners == {}
+    assert calls and all(on_loop is False for _, on_loop in calls)
+    assert [name for name, _ in calls].count("watch") == [name for name, _ in calls].count("unwatch")
+
+
+def test_a_screenshot_request_reads_its_timeout_off_the_event_loop(world, shot, monkeypatch):
+    import app.api.data_apps_proxy as proxy_api
+
+    real_timeout = proxy_api._screenshot_timeout
+    seen: list[bool] = []
+
+    def timeout() -> httpx.Timeout:
+        seen.append(_on_loop())
+        return real_timeout()
+
+    monkeypatch.setattr(proxy_api, "_screenshot_timeout", timeout)
+
+    assert _get(world, shot.grant.token).status_code == 200
+    assert seen == [False]

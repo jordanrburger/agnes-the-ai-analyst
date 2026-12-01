@@ -1061,6 +1061,10 @@ def _screenshot_timeout() -> httpx.Timeout:
     return httpx.Timeout(connect=5, read=preview_settings().timeout_seconds, write=30, pool=5)
 
 
+def _screenshot_forwarding(row: dict[str, Any]) -> tuple[dict[str, str], httpx.Timeout]:
+    return build_screenshot_viewer_headers(row), _screenshot_timeout()
+
+
 async def _check_screenshot(connection: Request | WebSocket, slug: str, token: str) -> AppShotPass | str:
     if connection.scope.get("agnes_data_app_subdomain") != slug:
         return app_screenshot_grants.REFUSED
@@ -1080,9 +1084,9 @@ async def _serve_screenshot_request(request: Request, slug: str, path: str, toke
         return await _serve_app_file(request, row, path[len(files.FILES_URL_SEGMENT) + 1 :])
     if row["state"] != "running":
         return _screenshot_refusal("app_not_running", 503)
-    viewer_headers = await run_in_threadpool(build_screenshot_viewer_headers, row)
+    viewer_headers, timeout = await run_in_threadpool(_screenshot_forwarding, row)
     try:
-        return await _proxy(request, slug, path, viewer_headers, timeout=_screenshot_timeout())
+        return await _proxy(request, slug, path, viewer_headers, timeout=timeout)
     except (httpx.ConnectError, httpx.TimeoutException):
         return _screenshot_refusal("app_not_running", 503)
 
@@ -1402,6 +1406,13 @@ async def proxy_ws(websocket: WebSocket, slug: str, path: str):
 _SCREENSHOT_WS_RECHECK_S = 5.0
 
 
+async def _settled(task: asyncio.Future) -> Any:
+    while not task.done():
+        with contextlib.suppress(asyncio.CancelledError):
+            await asyncio.wait({task})
+    return None if task.cancelled() or task.exception() is not None else task.result()
+
+
 async def _screenshot_ws_guard(token: str, still_valid: Callable[[], bool], interval_s: float) -> str:
     loop = asyncio.get_running_loop()
     revoked = asyncio.Event()
@@ -1409,8 +1420,10 @@ async def _screenshot_ws_guard(token: str, still_valid: Callable[[], bool], inte
     def on_revoke() -> None:
         loop.call_soon_threadsafe(revoked.set)
 
-    unwatch = app_screenshot_grants.watch_ws(token, on_revoke)
+    registering = asyncio.ensure_future(run_in_threadpool(app_screenshot_grants.watch_ws, token, on_revoke))
+    unwatch: Callable[[], None] | None = None
     try:
+        unwatch = await asyncio.shield(registering)
         while True:
             if revoked.is_set():
                 return "screenshot_revoked"
@@ -1421,7 +1434,10 @@ async def _screenshot_ws_guard(token: str, still_valid: Callable[[], bool], inte
             except TimeoutError:
                 continue
     finally:
-        unwatch()
+        if unwatch is None:
+            unwatch = await _settled(registering)
+        if unwatch is not None:
+            await _settled(asyncio.ensure_future(run_in_threadpool(unwatch)))
 
 
 async def _proxy_screenshot_ws(websocket: WebSocket, slug: str, path: str, token: str) -> None:
