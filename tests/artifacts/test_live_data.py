@@ -1561,6 +1561,20 @@ def test_a_shared_artifact_accepts_ctes_table_functions_and_values_over_register
     [
         ({"sql": "SELECT * FROM `project.dataset.orders` JOIN ghost USING (id)"}, ["ghost (not in the table catalog)"]),
         ({"sql": "WITH g AS (SELECT 1 AS id) SELECT * FROM `project.dataset.orders` JOIN g USING (id)"}, []),
+        (
+            {
+                "sql": "SELECT id FROM `project.dataset.orders` WHERE EXISTS (WITH ghost AS (SELECT 1) "
+                "SELECT * FROM ghost) UNION ALL SELECT id FROM ghost"
+            },
+            ["ghost (not in the table catalog)"],
+        ),
+        (
+            {
+                "sql": "SELECT * FROM `project.dataset.orders` MATCH_RECOGNIZE (PARTITION BY id ORDER BY ts "
+                "MEASURES 1 AS m PATTERN (a) DEFINE a AS true)"
+            },
+            [],
+        ),
         ({"sql": "SELECT count(*) AS n FROM agnes_sessions"}, ["agnes_sessions (not in the table catalog)"]),
         (
             {"sql": "", "metric": {"id": "m1"}, "pin": {"table": "dropped_table"}},
@@ -1574,6 +1588,15 @@ def test_the_backing_account_check_names_every_table_outside_the_catalog(live, q
 
     manifest = Manifest(queries=(Query(name="q", description=None, max_rows=None, **query),))
     assert live.tables_unreadable_by("svc", manifest) == refused
+
+
+def test_an_internal_table_without_a_catalog_row_counts_only_for_workflow_resolution():
+    from app.api.query import UnresolvedTableDependency, resolve_table_dependencies
+
+    sql = "SELECT count(*) AS n FROM agnes_sessions"
+    assert resolve_table_dependencies(sql, catalog=FakeCatalog(), require_resolved=True) == ["agnes_sessions"]
+    with pytest.raises(UnresolvedTableDependency):
+        resolve_table_dependencies(sql, catalog=FakeCatalog(), require_registered=True)
 
 
 def test_a_query_the_head_no_longer_has_is_not_servable(svc, repos, live):
