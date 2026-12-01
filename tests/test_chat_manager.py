@@ -3128,10 +3128,11 @@ def test_idle_ttl_reaper_does_not_pause_a_session_mid_resume(tmp_path):
         resume_task = asyncio.create_task(mgr.attach(s.id, reopened))
         await asyncio.wait_for(parked.stdin_reached.wait(), timeout=10)
         live.last_activity = stale
-        await asyncio.wait_for(mgr._reap_once(), timeout=10)
+        reap_task = asyncio.create_task(mgr._reap_once())
+        await _wait_until(lambda: reap_task.done() or parked.sandbox_id in provider.paused)
         assert parked.sandbox_id not in provider.paused, "the reaper paused a sandbox mid-resume"
         parked.stdin_gate.set()
-        await asyncio.wait_for(resume_task, timeout=10)
+        await asyncio.wait_for(asyncio.gather(reap_task, resume_task), timeout=10)
 
         assert live.state == SessionState.ACTIVE
         assert live.handle is parked
