@@ -1779,9 +1779,13 @@ filter: `<agnes-filter param="region">` drives the parameter of that name on
 the components listed in `for`, or with `scope="report"` on every component
 whose query declares it. Without `multiple` the reader picks one value from a
 list; with `multiple` (list parameters only) they tick several and choose
-*Apply*. The choices come from `options="EMEA,US"` or from another query of
-the report with `options-query` and `options-column`, and a search box
-appears when there are more than six. A list parameter is declared as
+*Apply*. A text parameter that holds a month can add `"format": "year_month"`,
+so only a month written `2026-01` (month 01 to 12) is accepted: a default,
+an option or a reader's choice such as `2026-13` or `2026-1` is refused with
+"must be a year and month YYYY-MM". The choices come from
+`options="EMEA,US"` or from another query of the report with
+`options-query` and `options-column`, and a search box appears when there
+are more than six. A list parameter is declared as
 `string[]` or `int[]` and goes in the SQL as `account IN ($accounts)`; order
 and repeats do not matter, and a reader can pick up to 100 values. An empty
 choice matches nothing unless the query guards for it with
