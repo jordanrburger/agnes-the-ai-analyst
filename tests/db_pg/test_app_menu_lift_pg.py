@@ -62,6 +62,12 @@ def test_patch_first_order_reaches_the_same_schema(pg_under_app):
     from alembic import command
 
     cfg = _cfg(str(pg_under_app.url))
+    from alembic.script import ScriptDirectory
+
+    script = ScriptDirectory.from_config(cfg)
+    patch_line = [rev.revision for rev in script.iterate_revisions(LIFTED, RELEASE_HEAD)]
+    assert patch_line == [LIFTED, LIFTED_PASSTHROUGH, RELEASE_HEAD]
+
     command.upgrade(cfg, RELEASE_HEAD)
     command.upgrade(cfg, LIFTED_PASSTHROUGH)
     assert _versions(pg_under_app) == {LIFTED_PASSTHROUGH}
