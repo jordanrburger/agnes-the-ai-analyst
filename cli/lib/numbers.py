@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import math
 
 import typer
@@ -7,7 +8,7 @@ import typer
 
 class FiniteFloat:
     def __init__(self, *, minimum: float | None = None, maximum: float | None = None) -> None:
-        self.__name__ = "float"
+        self.__name__ = "float" if minimum is None and maximum is None else "float range"
         self.minimum = minimum
         self.maximum = maximum
 
@@ -29,3 +30,18 @@ def require_finite(number: float, text: str, hint: str) -> float:
     if not math.isfinite(number):
         raise typer.BadParameter(f"{text!r} is not a finite number.", param_hint=hint)
     return number
+
+
+def _refuse_constant(name: str) -> float:
+    raise ValueError(f"{name} is not a finite number")
+
+
+def _finite_json_float(text: str) -> float:
+    number = float(text)
+    if not math.isfinite(number):
+        raise ValueError(f"{text} is not a finite number")
+    return number
+
+
+def loads_finite_json(text: str):
+    return json.loads(text, parse_constant=_refuse_constant, parse_float=_finite_json_float)

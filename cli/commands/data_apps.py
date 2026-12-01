@@ -126,7 +126,7 @@ from typer.core import TyperGroup
 from cli.client import AgnesTransportError, api_delete, api_get, api_patch, api_post, api_put
 from cli.config import get_token
 from cli.error_render import plain_sentence
-from cli.lib.numbers import FiniteFloat, require_finite
+from cli.lib.numbers import FiniteFloat, loads_finite_json, require_finite
 from cli.lib.user_input import not_utf8, read_user_text
 from cli.query_hints import data_app_error_hint, data_app_not_found_hint, data_app_parent_hint
 from src.data_apps import sizes, tables
@@ -3243,9 +3243,12 @@ def _param_value(field: dict | None, raw: str, hint: str) -> object:
         if kind == "integer":
             return int(raw)
         if kind == "number":
-            return require_finite(float(raw), raw, hint) if any(c in raw for c in ".eE") else int(raw)
+            try:
+                return int(raw)
+            except ValueError:
+                return require_finite(float(raw), raw, hint)
         if kind in ("array", "object"):
-            return json_lib.loads(raw)
+            return loads_finite_json(raw)
     except ValueError:
         return raw
     return raw
@@ -3263,7 +3266,7 @@ def _read_params(text: str) -> dict:
     else:
         raw = text
     try:
-        value = json_lib.loads(raw)
+        value = loads_finite_json(raw)
     except ValueError as exc:
         typer.echo(f"Error: --params is not valid JSON: {exc}", err=True)
         raise typer.Exit(2) from exc

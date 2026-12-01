@@ -221,8 +221,9 @@ next correct step, not just echo the server error:
 ## Bad input is a usage error, never an internal error
 
 A parameter value the command cannot use is a usage error (exit 2) that names
-the parameter, raised while the arguments are parsed or before the command
-sends its own request. Command-specific refusals keep their documented exit
+the parameter: a declared float while the arguments are parsed, a value whose
+type comes from a server schema after that schema is read and before the
+command's own request. Command-specific refusals keep their documented exit
 code. `Error: internal CLI error` is reserved for bugs.
 
 - A float parameter (scalar or repeated) is declared with
@@ -230,7 +231,8 @@ code. `Error: internal CLI error` is reserved for bugs.
   never a plain `float` with Typer's `min`/`max`: `nan` passes a `<= 0` or
   range check and infinity passes a minimum, and both then fail later (in
   `json.dumps`, a timeout). The parser does not render a range in `--help`, so
-  put the bounds in the help text. Typer applies a parser to every slot of a
+  put the bounds in the help text (the metavar reads `FLOAT RANGE` when a
+  bound is set). Typer applies a parser to every slot of a
   tuple, so a float goes in its own option, never in a tuple.
   `tests/test_cli_finite_numbers.py` walks the whole command tree and fails on
   a float parameter that accepts `nan`, `inf` or `-inf`, and on a tuple with a
@@ -238,7 +240,9 @@ code. `Error: internal CLI error` is reserved for bugs.
 - A number parsed from text inside a command (a `float:` filter value, a
   `--param` typed by a query or job schema) goes through `require_finite`
   from `cli/lib/numbers.py`, which raises `typer.BadParameter` naming the
-  option and key; the tree guard cannot see it.
+  option and key, and JSON a user supplies goes through `loads_finite_json`
+  (it refuses `NaN`, `Infinity` and an overflowing `1e309`); the tree guard
+  cannot see either.
 - A file is read through `cli/lib/user_input.py` (`read_user_text`), which
   accepts UTF-8 and BOM-marked UTF-16 and, for other bytes, names the file and
   the byte and exits 1 (`not_utf8`); `-` for stdin goes through
