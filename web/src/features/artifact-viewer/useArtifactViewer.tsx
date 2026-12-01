@@ -149,6 +149,7 @@ import {
 } from './bridge'
 import type { DataProgress, DataStatus } from './liveData'
 import { DataMark, heldItems, liveItems, useLiveData } from './liveDataView'
+import { usePreparedNumbers } from '../prepared-numbers/viewer'
 import { useOfferDecision } from '../ownership-transfer/useOfferDecision'
 import { useRailHold } from '../agents-list/useRailHold'
 import { offerItems } from './offer'
@@ -1654,6 +1655,13 @@ export function useArtifactViewer(
       postToFrame(message)
     },
   })
+  const prepared = usePreparedNumbers(
+    api,
+    id,
+    live.state,
+    bootstrap.switches?.artifact_prepared_numbers === true,
+    bootstrap.instance.brand || bootstrap.instance.name,
+  )
   const liveRef = useRef(live.controller)
   liveRef.current = live.controller
   const presenceVersion = onPage ? pageVersion : showing
@@ -2385,6 +2393,7 @@ export function useArtifactViewer(
             data={
               <DataMark
                 state={live.state}
+                prepared={prepared.mark}
                 onRefresh={() => void live.controller?.refresh()}
                 onRetry={() => void live.controller?.read()}
               />
@@ -2862,6 +2871,7 @@ export function useArtifactViewer(
   const overlays = data ? (
     <>
       {wcTools.dialogs}
+      {prepared.dialog}
       <EmbedPlayerDialog player={player} />
       {navConfirm && (
         <ConfirmAction

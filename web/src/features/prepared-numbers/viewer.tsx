@@ -1,0 +1,105 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import type { ApiClient } from '../../api/client'
+import { humanError } from '../../api/errorMessages'
+import { ConfirmAction, dayAndClock } from '../../patterns'
+import { toast } from '../../patterns/toast'
+import type { LiveDataState } from '../artifact-viewer/liveData'
+import { CONSENT_TEXT, preparedNumbersApi, preparedStateKey, type PreparedNumbersState } from './api'
+
+const OFFER_AFTER_MS = 10_000
+const BUSY = ['checking', 'waiting', 'running', 'confirming']
+
+export interface PreparedMark {
+  facts: string[]
+  action: { label: string; onSelect: () => void } | null
+}
+
+export function preparedFacts(state: PreparedNumbersState | null, slowSeconds: number | null): string[] {
+  if (!state?.available) return []
+  const facts: string[] = []
+  if (state.consent && state.state === 'needs_reconsent')
+    facts.push('This report changed. Keep your numbers ready?')
+  else if (state.consent && state.prepared_at)
+    facts.push(`Prepared for you ${dayAndClock(state.prepared_at)} · only you can see this`)
+  if (state.consent && state.state === 'paused_signin')
+    facts.push('Reconnect your sign-in to keep your numbers ready.')
+  if (state.consent && state.state === 'paused_capacity') facts.push('Not prepared today: capacity.')
+  if (!state.consent && slowSeconds !== null)
+    facts.push(`These numbers took ${slowSeconds} s. Keep them ready?`)
+  return facts
+}
+
+export function usePreparedNumbers(
+  api: ApiClient,
+  artifactId: string,
+  live: LiveDataState,
+  switchOn: boolean,
+  brand: string,
+): { mark: PreparedMark | null; dialog: ReactNode } {
+  const client = useMemo(() => preparedNumbersApi(api), [api])
+  const queryClient = useQueryClient()
+  const status = live.status
+  const enabled = switchOn && status?.mode === 'viewer' && status.reader === 'self' && !status.held
+  const key = preparedStateKey(artifactId)
+  const state = useQuery({ queryKey: key, queryFn: () => client.state(artifactId), enabled, retry: false })
+  const [asking, setAsking] = useState(false)
+  const [slowSeconds, setSlowSeconds] = useState<number | null>(null)
+  const started = useRef<number | null>(null)
+
+  useEffect(() => {
+    if (BUSY.includes(live.refresh)) {
+      if (started.current === null) started.current = Date.now()
+      return
+    }
+    if (started.current === null) return
+    const took = Date.now() - started.current
+    started.current = null
+    if (live.refresh === 'done' && took > OFFER_AFTER_MS) setSlowSeconds(Math.round(took / 1000))
+  }, [live.refresh])
+
+  const keep = useMutation({
+    mutationFn: () => client.on(artifactId),
+    onSuccess: (next) => {
+      queryClient.setQueryData(key, next)
+      setAsking(false)
+      toast.success('Your numbers will be kept ready')
+    },
+  })
+  const stop = useMutation({
+    mutationFn: () => client.off(artifactId),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: key })
+      toast.success('Stopped keeping your numbers ready')
+    },
+    onError: (e: unknown) => toast.error(humanError(e)),
+  })
+
+  if (!enabled || !state.data?.available) return { mark: null, dialog: null }
+  const current = state.data
+  const on = current.consent && current.state !== 'needs_reconsent'
+  const mark: PreparedMark = {
+    facts: preparedFacts(current, slowSeconds),
+    action: on
+      ? { label: 'Stop keeping my numbers ready', onSelect: () => stop.mutate() }
+      : { label: 'Keep my numbers ready', onSelect: () => setAsking(true) },
+  }
+  const dialog = (
+    <ConfirmAction
+      open={asking}
+      tone="primary"
+      title="Keep your numbers ready?"
+      body={`${brand} ${CONSENT_TEXT}`}
+      confirmLabel="Keep my numbers ready"
+      busyLabel="Switching on…"
+      busy={keep.isPending}
+      error={keep.isError ? humanError(keep.error) : undefined}
+      onCancel={() => {
+        keep.reset()
+        setAsking(false)
+      }}
+      onConfirm={() => keep.mutate()}
+    />
+  )
+  return { mark, dialog }
+}

@@ -53,6 +53,11 @@
 
   var base = "/p/" + encodeURIComponent(share) + "/data";
   var progressUrl = "/p/" + encodeURIComponent(share) + "/fetch-progress";
+  var preparedUrl = "/p/" + encodeURIComponent(share) + "/prepared";
+  var preparedShown = null;
+  var preparedGate = null;
+  var preparedOpen = null;
+  var lastRefreshMs = null;
   var listeners = [];
   var progressListeners = [];
   var PROGRESS_POLL_MS = 1000;
@@ -426,6 +431,42 @@
         scheduleCadenceCheck(CADENCE_SKEW_RETRY_MS);
       });
     }, Math.min(wait, MAX_TIMEOUT_MS));
+  }
+
+  function preparedWanted() {
+    var flag = manifest && manifest.mode === "viewer" ? manifest.prepared : null;
+    return !!(token && flag && flag.consent && flag.state !== "needs_reconsent" && !manifest.held);
+  }
+
+  function takePrepared() {
+    if (!preparedWanted()) { return Promise.resolve(false); }
+    return call("", { method: "GET", url: preparedUrl }).then(function (body) {
+      var snapshots = body && body.snapshots && typeof body.snapshots === "object" ? body.snapshots : {};
+      var names = Object.keys(snapshots);
+      if (!body || !body.prepared_at || !names.length) { return false; }
+      seedEntries({ snapshots: snapshots, refused: {}, omitted: [] });
+      preparedShown = { at: body.prepared_at, names: names };
+      return true;
+    }, function () { return false; });
+  }
+
+  function openPrepared(loaded) {
+    if (!preparedOpen) { return Promise.resolve(false); }
+    var finish = preparedOpen;
+    preparedOpen = null;
+    var step = loaded ? takePrepared() : Promise.resolve(false);
+    return step.then(function (shown) {
+      finish();
+      if (shown) {
+        announce();
+        window.setTimeout(function () {
+          Agnes.refresh().then(function (summary) {
+            if (summary && summary.status === "done") { preparedShown = null; announce(); }
+          }, function () {});
+        }, 0);
+      }
+      return shown;
+    });
   }
 
   function loadManifest() {
@@ -1008,6 +1049,13 @@
        has not been run for this reader yet answers 409, which is a request to
        refresh rather than a failure, so that is what happens. */
     data: function (name) {
+      if (preparedGate) {
+        var gate = preparedGate;
+        return gate.then(function () {
+          if (preparedGate === gate) { preparedGate = null; }
+          return Agnes.data(name);
+        });
+      }
       var epoch = disclosureEpoch;
       var generation = generationOf(name);
       var read = readOnce(name);
@@ -1105,7 +1153,9 @@
         epoch: disclosureEpoch
       };
       var current = pass;
+      var refreshStarted = Date.now();
       refreshing = startRefresh(1).then(function (outcome) {
+        lastRefreshMs = Date.now() - refreshStarted;
         var summary = refreshSummary(outcome);
         var kept = seeded;
         resetCache();
@@ -1214,8 +1264,19 @@
            past its expiry): nothing more will load until a reload. */
         disconnected: disconnected,
         message: disconnected ? RELOAD_MESSAGE : null,
-        queries: queries
+        queries: queries,
+        prepared: (manifest && manifest.prepared) || null,
+        prepared_at: preparedShown ? preparedShown.at : null,
+        consent_url: "/p/" + encodeURIComponent(share) + "/prepared/consent",
+        last_refresh_s: lastRefreshMs === null ? null : Math.round(lastRefreshMs / 1000)
       };
+    },
+
+    preparedOff: function () {
+      return call("", { method: "DELETE", url: preparedUrl + "/consent" }).then(function () {
+        preparedShown = null;
+        return loadManifest().then(function () { announce(); });
+      });
     },
 
     /* Called once the first manifest has loaded, and after every refresh. */
@@ -1804,7 +1865,15 @@
     }
     var screenAsked = script.getAttribute("data-screen") === "1";
 
+    if (token) {
+      preparedGate = new Promise(function (resolve) { preparedOpen = resolve; });
+    }
     loadManifest().then(function () {
+      return openPrepared(true);
+    }, function (error) {
+      openPrepared(false);
+      throw error;
+    }).then(function () {
       manifestSettled = true;
       announce();
       document.dispatchEvent(new CustomEvent("agnes:data", { detail: Agnes.freshness() }));

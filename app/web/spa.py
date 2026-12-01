@@ -227,6 +227,12 @@ def _artifact_web_editor_available() -> bool:
     return _artifacts_available() and bool(switch_value("artifact_web_editor"))
 
 
+def _artifact_prepared_numbers_available() -> bool:
+    from app.switches import switch_value
+
+    return _artifacts_available() and bool(switch_value("artifact_prepared_numbers"))
+
+
 def _artifact_sheets_available() -> bool:
     from app.switches import switch_value
 
@@ -381,6 +387,7 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "artifacts": _artifacts_available,
     "artifact_web_editor": _artifact_web_editor_available,
     "artifact_sheets": _artifact_sheets_available,
+    "artifact_prepared_numbers": _artifact_prepared_numbers_available,
     "store_moderation": get_store_moderation_enabled,
     "chat_user_memory": _chat_user_memory_available,
     "contribute_skill": get_contribute_skill_enabled,
@@ -431,6 +438,7 @@ NOT_FOUND_GUARDS: Final = frozenset(
         "agnes_features",
         "artifact_web_editor",
         "artifact_sheets",
+        "artifact_prepared_numbers",
         "metric_governance",
         "company_decisions",
         "password_login",
@@ -2365,6 +2373,7 @@ def build_bootstrap(
         "artifact_embeds": bool(switch_value("artifact_embeds")),
         "artifact_viewer": bool(switch_value("artifact_viewer")),
         "artifact_recently_opened": bool(switch_value("artifact_recently_opened")),
+        "artifact_prepared_numbers": bool(switch_value("artifact_prepared_numbers")),
         "artifact_agnes_panel": bool(switch_value("artifact_agnes_panel")),
         "artifact_space_reader": uid is not None and reader_enabled(),
         "data_app_service_identity": bool(switch_value("data_app_service_identity")),

@@ -367,6 +367,7 @@ instance.yaml (the static file plus the admin-writable overlay, re-read when its
   - ← `apiSharepointAccess` SharePoint read scope — Reads sharepoint.read_model on every call [in-process]
   - ← `apiDirectory` Directory API — The directory switch [in-process]
   - ← `apiPeople` People API — The people switch, people.hidden_groups, people.unlisted_groups, capabilities.help_counts, capabilities.propose_after and capabilities.stale_after_days [in-process]
+  - ← `apiArtifactsPreparedNumbers` Prepared numbers — The switch, the morning window and the vault key that wraps each data key [in-process]
   - ← `wkProductEventsJobs` Product-event jobs — The switch, the settings and the receiver's vault secrets [in-process]
   - ← `wkOpsExport` Ops export job — The switch, the settings and the Storage token in the vault [in-process]
   - ← `wkMirror` Object store and distribution mirror — Distribution bucket and signed-URL mode [in-process]
@@ -1304,6 +1305,7 @@ Registration, introspection and grants of upstream MCP servers, member access, p
   - → `apiMcp` MCP server — Registers passthrough tools [in-process]
   - → `apiConfig` Runtime configuration, switches and secrets — Per-user source secrets and OAuth tokens [in-process]
   - → `appState` App state — mcp_sources, tool_registry, tool grants and source status [SQL]
+  - → `apiArtifactsPreparedNumbers` Prepared numbers — Switches prepared numbers off when the person disconnects a source [in-process]
 - Used by:
   - ← `apiCatalog` Catalog and table metadata API — Certify and the daily certified query check fetch a query's MCP inputs as its owner through the reader-only passthrough service and the fetch engine [in-process]
   - ← `apiAgentAuthority` Agent authority and runs — MCP passthrough and tool policy for agent sessions [in-process]
@@ -1391,6 +1393,7 @@ Main-origin /api/artifacts: publish and versions, sharing, comments, decisions, 
   - → `wkArtifactsJobs` Artifacts maintenance jobs — Suggests a summary on request, sends the telemetry test batch, reads and resets review state [in-process]
   - → `coordination` Coordination backend — One-time reader embed and editor preview codes and per-user rate windows [in-process or Redis]
   - → `apiAccess` Access gates — Owner and admin checks under the Reader, Commenter and Editor role model [in-process]
+  - → `apiArtifactsPreparedNumbers` Prepared numbers — The person's consent from the artifact viewer and their list of reports kept ready [in-process]
 - Used by:
   - ← `apiArtifactsReader` Artifacts reader host — Similar sections: Nearby at section level under the reader's list filters [in-process]
   - ← `apiWeb` Web pages — Artifact attention conditions for the admin dashboard Needs fixing signals [in-process]
@@ -1453,6 +1456,7 @@ The artifacts.host side, reached only through ArtifactsHostMiddleware: renders /
   - → `appState` App state — Artifacts, comments, shares, reader sessions, the asset references of each revision, a public-link reader's visit reports, a reader's live-cursor choice, guest invitations and sign-in challenges, a reader's unsent form answers and the receipts of the answers they sent, and the guest sign-in key in the vault [SQL]
   - → `smtpRelay` SMTP relay — Guest sign-in codes and links [SMTP]
   - → `apiProductEvents` Product events — Records product events [in-process]
+  - → `apiArtifactsPreparedNumbers` Prepared numbers — Hands the reader their prepared numbers, switches them off, renders the trusted consent page and keeps the result of a completed refresh [in-process]
 - Used by:
   - ← `apiArtifacts` Artifacts API — Lists who is reading an artifact page from the live-cursor rooms and applies a reader's Show/Hide choice to their open sockets [in-process]
   - ← `appleAssociatedDomains` Apple associated domains CDN — Fetches the app association file, no sign-in [HTTPS]
@@ -1536,9 +1540,26 @@ Runs an artifact version's queries.json through the same catalog query path as P
   - ← `apiArtifacts` Artifacts API — Reads data manifests and snapshots; queues a shared refresh; summarises a version's freshness for the viewer [in-process]
   - ← `apiArtifactsReader` Artifacts reader host — Serves live data and queues a refresh [in-process]
   - ← `apiArtifactsService` Artifacts service — Validates a version's queries.json at publish; runs new or changed shared-mode queries once against the row cap before writing [in-process]
+  - ← `apiArtifactsPreparedNumbers` Prepared numbers — Runs a reader's refresh for a preparation through a private result cache; re-checks kept results with the serve-time checks [in-process]
   - ← `gwArtifactChat` Ask Agnes in artifacts — Reads the selected queries' results to ground a selection [in-process]
   - ← `wkRuntime` Job runtime — artifacts-refresh under a per-artifact lease [in-process]
   - ← `wkMonitoring` Indicator evaluation — Refreshes and reads authorized numeric snapshots [in-process]
+
+##### Prepared numbers — `apiArtifactsPreparedNumbers`
+
+*Component · Python*
+
+Keep my numbers ready for per-reader reports (switch artifact_prepared_numbers): a reader's consent, given only in their own browser session and bound to the report's computation, data mode and the reader's sign-in; the reader's last results sealed with AES-256-GCM under a vault-wrapped key per reader, report and consent generation and kept at most 72 hours; one read route that answers only the reader's own browser session after every serve-time check; and the morning preparation, which runs the reader's refresh with the same checks through a private result cache and writes only to this store.
+
+- Uses:
+  - → `apiArtifactsLiveData` Artifacts live data — Runs a reader's refresh for a preparation through a private result cache; re-checks kept results with the serve-time checks [in-process]
+  - → `appState` App state — artifact_prepared_consents and artifact_prepared_results (sealed results, wrapped keys) [SQL]
+  - → `apiConfig` Runtime configuration, switches and secrets — The switch, the morning window and the vault key that wraps each data key [in-process]
+- Used by:
+  - ← `apiArtifactsReader` Artifacts reader host — Hands the reader their prepared numbers, switches them off, renders the trusted consent page and keeps the result of a completed refresh [in-process]
+  - ← `apiArtifacts` Artifacts API — The person's consent from the artifact viewer and their list of reports kept ready [in-process]
+  - ← `apiMcpSources` MCP sources — Switches prepared numbers off when the person disconnects a source [in-process]
+  - ← `wkRuntime` Job runtime — artifacts-prepare (window, capacity, sweep) and artifacts-prepare-pair, one preparation at a time [in-process]
 
 ##### Artifacts blob store — `apiArtifactsBlobStore`
 
@@ -2658,6 +2679,7 @@ Durable jobs: lane slots claim with claim_next (FOR UPDATE SKIP LOCKED, a fresh 
   - → `appsRunner` apps-runner — render-sweep checks the preview service's status and takes queued artifact preview screenshots, one at a time [HTTP]
   - → `wkSpPermissions` SharePoint permission store — sp-acl-walk, sp-membership-refresh [in-process]
   - → `wkSpFreshness` SharePoint freshness — sp-delta, sp-content-delta, sp-acl-refresh, sp-reconcile, sp-freshness-dispatch, sp-directory-delta [in-process]
+  - → `apiArtifactsPreparedNumbers` Prepared numbers — artifacts-prepare (window, capacity, sweep) and artifacts-prepare-pair, one preparation at a time [in-process]
 - Used by:
   - ← `apiAppFactory` App factory and process roles — Starts the worker loop when the worker role is enabled [in-process]
   - ← `apiAuthProviders` Sign-in providers — An Entra sign-in with a missing or stale Membership Snapshot marks it due now and queues the users part [job queue]
@@ -3796,6 +3818,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `apiDirectory` Directory API — org_sources, directory_source_rows, directory_imports, directory_admin_edits and directory_people, and the user_org_attributes read model derived from them; reads users [SQL]
   - ← `apiPeople` People API — job_descriptions, help_records, directory_corrections, agent_units, capabilities and capability_evidence; agents.parent_agent_id, agents.unit_path and agent_contacts.is_backup; reads users, agents, group members and grants [SQL]
   - ← `apiInstanceAdmin` Instance admin and operations — The admin queue counts open directory_corrections and agents whose owner was deactivated [SQL]
+  - ← `apiArtifactsPreparedNumbers` Prepared numbers — artifact_prepared_consents and artifact_prepared_results (sealed results, wrapped keys) [SQL]
   - ← `gwChatApi` Chat API — chat_sessions, chat_messages and durable pending-turn receipts [SQL]
   - ← `gwAgentSessions` Agent sessions API — agent_runs, jobs, session artifacts, main conversations, topics and post receipts [SQL]
   - ← `gwChatChannels` Chat Channels — chat_channels, members, scope items, threads, messages, turns and the seat session rows [SQL]
