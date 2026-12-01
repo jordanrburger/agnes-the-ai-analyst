@@ -1349,7 +1349,8 @@ def _string_expressions(source: str) -> list[list[tuple[int, str, bool]]]:
                 continue
             if name == "STRING":
                 single_line = token.start[0] == token.end[0]
-                current.append((token.start[0], _string_value(token.string), single_line))
+                value = _string_value(token.string) if single_line else _PY_STRING_RE.sub(r"\g<body>", token.string)
+                current.append((token.start[0], value, single_line))
             elif name == "FSTRING_START":
                 fstring_starts.append(token.end)
             elif name == "FSTRING_END":
@@ -1471,7 +1472,7 @@ def _source_for(lines: list[tuple[int, str]], source: str | None) -> str:
 def check_like_escape(added: dict[str, list[tuple[int, str]]], sources: dict[str, str]) -> list[Finding]:
     findings: list[Finding] = []
     for path, lines in added.items():
-        if not path.endswith(".py") or not path.startswith(_LIKE_PREFIXES):
+        if not path.endswith(".py") or not path.startswith(_LIKE_PREFIXES) or "/tests/" in path:
             continue
         source = _source_for(lines, sources.get(path))
         added_linenos = {n for n, _ in lines}

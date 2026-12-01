@@ -563,5 +563,11 @@ def test_a_like_inside_multiline_sql_is_reported_on_its_own_line():
     assert [f.line for f in _like_findings(source, added=[4])] == [4]
 
 
-def test_tests_are_outside_the_like_check():
-    assert check_like_escape({"tests/test_foo.py": [(1, 'q = " AND title ILIKE :search"')]}, {}) == []
+@pytest.mark.parametrize("path", ["tests/test_foo.py", "connectors/jira/tests/test_foo.py"])
+def test_tests_are_outside_the_like_check(path):
+    assert check_like_escape({path: [(1, 'q = " AND title ILIKE :search"')]}, {}) == []
+
+
+def test_a_line_after_an_escaped_newline_in_multiline_sql_is_reported_on_its_own_line():
+    source = 'q = """-- header\\n\nWHERE name LIKE :q\n"""\n'
+    assert [f.line for f in _like_findings(source, added=[2])] == [2]
