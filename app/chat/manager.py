@@ -4162,7 +4162,7 @@ class ChatManager:
         for chat_id, live in list(self._live.items()):
             if self._live_computer_id(live) != computer_id or live.state == SessionState.DEAD:
                 continue
-            if live.turn_in_flight:
+            if live.turn_in_flight or live._resume_lock.locked():
                 continue
             try:
                 if live.state == SessionState.ACTIVE:
@@ -4855,6 +4855,7 @@ class ChatManager:
             self._cancel_linger(live)
             return live
         if live is not None and live.state == SessionState.PAUSED:
+            self._cancel_linger(live)
             await self._resume_live(live)
             return live
         if live is not None:
@@ -6541,7 +6542,8 @@ class ChatManager:
         except Exception as exc:
             self._note_chat_start_failure(live.chat_id, exc)
             raise
-        live.last_activity = datetime.now(UTC)
+        if live.state == SessionState.ACTIVE and live.current_pump is not None:
+            live.last_activity = datetime.now(UTC)
 
     async def _resume_live_unnoted(self, live: LiveSession) -> None:
         """Resume a PAUSED in-memory session by reconnecting the sandbox.
