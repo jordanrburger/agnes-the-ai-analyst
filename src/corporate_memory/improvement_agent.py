@@ -9,9 +9,12 @@ from collections.abc import Callable
 from typing import Any
 
 from connectors.llm.exceptions import LLMRateLimitError, LLMTimeoutError
+from app.worker.kinds_session_data_requests import FILED_OUTCOMES, file_found_report
 from src.anonymization import redact_contact_details
 from src.company_decisions.memory_conflicts import file_for_proposal
 from src.corporate_memory.autopilot import APPROVED, REJECTED, Judging, autopilot_on, settle_quietly
+from src.corporate_memory.backlog_regroup import regroup_backlog
+from src.corporate_memory.briefs import ACCESS_SUBJECT, join_brief
 from src.corporate_memory.check_recovery import same_as_item
 from src.corporate_memory.conflict_owner import (
     RESOLVE_CONFLICT,
@@ -62,11 +65,14 @@ from src.corporate_memory.knowledge_scope import (
 )
 from src.corporate_memory.personal_capture import route_pending_personal
 from src.corporate_memory.promotion import settle_promotions_quietly
+from src.corporate_memory.question_join import QuestionGroups, join_question
+from src.corporate_memory.remark_sort import Placement, sort_remark
 from src.corporate_memory.policy import (
     AUTO_ACTIONS,
     CONFLICT_AWARE_KEY,
     DEFINED_TERMS_KEY,
     IMPROVEMENT_AGENT_ACTOR,
+    ORG_WIDE_HINT,
     OUTSIDE_LISTED_GROUPS_KEY,
     OWNER_ACTIONS,
     SCOPE_HELD_KEY,
@@ -102,9 +108,11 @@ from src.repositories import (
     improvement_proposals_repo,
     memory_domains_repo,
     memory_items_repo,
+    memory_signal_placements_repo,
     memory_signals_repo,
     resource_grants_repo,
     resource_source_tags_repo,
+    table_registry_repo,
     user_group_members_repo,
     user_groups_repo,
     users_repo,
@@ -121,7 +129,8 @@ from src.repositories.improvement_proposals_pg import (
     normalise_statement,
 )
 from src.repositories.memory_item_links_pg import PROMOTION_SOURCE
-from src.repositories.memory_signals_pg import ITEM_REPORT_SOURCE, KAI_MEMORY_SOURCE
+from src.repositories.memory_signal_placements_pg import PLACES
+from src.repositories.memory_signals_pg import ITEM_REPORT_SOURCE, KAI_MEMORY_SOURCE, ORIGIN_SESSION_ANALYSIS
 from src.semantic.metric_owner_routes import metric_id_for_entities
 from src.service_accounts import HUMAN_KIND
 from src.session_analysis.record import SIGNALS_PROMPT_VERSION
@@ -129,6 +138,7 @@ from src.session_analysis.record import SIGNALS_PROMPT_VERSION
 logger = logging.getLogger(__name__)
 
 MAX_SIGNALS_PER_RUN = 200
+BACKLOG_ONLY_SECONDS = 240
 CONVERSATION_PAGE_SIZE = 200
 MIN_CALL_SECONDS = 5.0
 DIRECT_LEASE_SECONDS = 300
@@ -141,6 +151,10 @@ PROPOSAL_NOT_OPEN = "proposal_not_open"
 MATCHES_REJECTED = "matches_rejected"
 REOPEN_MIN_NEW_USERS = 2
 ROUTED_AS_MEMORY_KEY = "routed_as_memory"
+OFFERED_FOR_KEY = "offered_for"
+SORTED_KINDS = frozenset({SOURCE_GAP, "knowledge_missing"})
+SORTED_KEY = "_sorted"
+RULE_KIND = "user_taught"
 
 
 class _Stop(Exception):
@@ -208,8 +222,10 @@ def _fix_gap(decision: Decision, signal: dict) -> Decision:
     return replace(filed, title=decision.title or filed.title, statement=decision.statement or filed.statement, fallback=False)
 
 
-def _gap_route(decision: Decision, entities: list[str]) -> dict[str, Any]:
-    if decision.statement_kind != STATEMENT_FINDING:
+def _gap_route(statement_kind: str, entities: list[str], subject_kind: str | None = None) -> dict[str, Any]:
+    if subject_kind == ACCESS_SUBJECT:
+        return {"gap_kind": GAP_FIX, "metric_id": None}
+    if statement_kind != STATEMENT_FINDING:
         return {"gap_kind": GAP_KNOWLEDGE}
     return {"gap_kind": GAP_FIX, "metric_id": metric_id_for_entities(entities)}
 
@@ -267,13 +283,34 @@ def _subject_id(signal: dict) -> str:
     return f"{signal.get('source')}/{signal.get('thread_id')}#{signal.get('signal_ordinal')}"
 
 
+def access_brief(stored: dict | None, placement: Placement | None) -> bool:
+    if stored is not None:
+        return stored.get("place") == "brief" and stored.get("subject_kind") == ACCESS_SUBJECT
+    return placement is not None and placement.place == "brief" and placement.subject_kind == ACCESS_SUBJECT
+
+
+def _asks(signal: dict) -> bool:
+    return signal.get("signal_kind") in SKIPPED_KINDS
+
+
+def _table_ids() -> list[str]:
+    try:
+        return [str(t["id"]) for t in table_registry_repo().list_all() if t.get("id")]
+    except Exception:
+        logger.exception("memory-improvement: could not load the table registry; remarks are sorted without tables")
+        return []
+
+
 class _Run:
     def __init__(self, extractor, *, deadline: float, policy: str | None, embed) -> None:
         self.extractor = extractor
         self.deadline = deadline
         self.policy = policy
         self.proposals = improvement_proposals_repo()
+        self.embed = embed
         self.index = CandidateIndex(load_candidates(), embed=embed)
+        self.brief_index: CandidateIndex | None = None
+        self.question_groups: QuestionGroups | None = None
         self.rejected = {
             kind: CandidateIndex(load_rejected_candidates(target_kind=kind), embed=embed)
             for kind in (TARGET_KIND_MEMORY, TARGET_KIND_SOURCE_GAP)
@@ -281,6 +318,7 @@ class _Run:
         self.reopened: set[str] = set()
         self.autopilot = autopilot_on()
         self.domains = [] if self.autopilot else _offered_domains()
+        self.tables = _table_ids() if self.autopilot else []
         groups = user_groups_repo().list_all()
         self.system_groups = frozenset(g["name"] for g in groups if g.get("is_system"))
         self.group_ids = {g["name"]: g["id"] for g in groups if not g.get("is_system")}
@@ -325,6 +363,9 @@ class _Run:
             "stopped_early": False,
             "direct_signals": 0,
             "direct_exhausted": 0,
+            "already_placed": 0,
+            **{f"placed_{place}": 0 for place in PLACES},
+            "questions_joined": 0,
         }
         self.touched: list[str] = []
         self._last_touched: str | None = None
@@ -486,6 +527,8 @@ class _Run:
             return
         touched = self._last_touched
         self._write(_fix_gap(decision, gap_signal), gap_signal)
+        if self._last_touched is not None and self._last_touched != touched:
+            self.proposals.set_payload_value(self._last_touched, OFFERED_FOR_KEY, proposal_id)
         self._last_touched = touched
         self.proposals.set_payload_value(proposal_id, OWNER_OFFERED_KEY, terms)
 
@@ -519,6 +562,17 @@ class _Run:
         if self.knowledge_groups is not None:
             return author_scope(self._groups_of(signal.get("user_id")), self.knowledge_groups)
         return team_scope(self._team_groups_of(signal.get("user_id")))
+
+    def _placement_scope(self, signal: dict) -> str | None:
+        hint = signal.get("audience_hint")
+        if hint in (None, ORG_WIDE_HINT):
+            return self._author_scope(signal).scope
+        user_id = signal.get("user_id")
+        own = f"user:{user_id}" if user_id else None
+        if hint != TEAM_HINT:
+            return own
+        team = team_scope(self._team_groups_of(user_id))
+        return own if team.held_reason else team.scope
 
     def _receivable(self, signal: dict, *, any_choice: bool = True) -> Callable[[Candidate], bool] | None:
         if not self._scoped(signal):
@@ -581,7 +635,7 @@ class _Run:
             CONFLICT_AWARE_KEY: True,
         }
         if _target_kind(signal) == TARGET_KIND_SOURCE_GAP:
-            payload.update(_gap_route(decision, payload["entities"]))
+            payload.update(_gap_route(decision.statement_kind, payload["entities"]))
         hold = self._definition_hold(signal)
         if hold:
             payload[DEFINED_TERMS_KEY] = hold
@@ -733,11 +787,23 @@ class _Run:
         self._last_touched = None
         norm = normalise(signal.get("statement") or "")
         key = (_target_kind(signal), norm)
-        if signal.get("signal_kind") in SKIPPED_KINDS or not norm or key in handled:
+        sortable = self._sortable(signal)
+        if (signal.get("signal_kind") in SKIPPED_KINDS and not sortable) or not norm or key in handled:
             self.stats["skipped"] += 1
             return None
         if belongs_to_semantic_layer(signal, self.semantic_coverage):
+            if sortable:
+                taken, touched = self._place(signal, handled, access_only=True)
+                if taken:
+                    return touched
             return self._semantic_layer_gap(signal, handled, key)
+        if sortable:
+            taken, touched = self._place(signal, handled)
+            if taken:
+                return touched
+            if signal.get("signal_kind") in SKIPPED_KINDS:
+                self.stats["skipped"] += 1
+                return None
         existing = self.proposals.open_proposal_with_statement(
             norm,
             target_kind=_target_kind(signal),
@@ -805,6 +871,94 @@ class _Run:
             self._write(decision, signal, reopen)
         handled.add(key)
         return self._last_touched
+
+    def _sortable(self, signal: dict) -> bool:
+        return (
+            self.autopilot
+            and signal.get("origin") == ORIGIN_SESSION_ANALYSIS
+            and signal.get("signal_kind") in SORTED_KINDS
+            and not signal.get(SORTED_KEY)
+        )
+
+    def _place(
+        self, signal: dict, handled: set[tuple[str, str]], *, access_only: bool = False
+    ) -> tuple[bool, str | None]:
+        key = (_target_kind(signal), normalise(signal.get("statement") or ""))
+        signal_id = str(signal["id"])
+        try:
+            stored = memory_signal_placements_repo().placed([signal_id]).get(signal_id)
+            placement = None if stored is not None else self._sort(signal)
+        except (_Stop, *ACCOUNT_LEVEL_LLM_ERRORS):
+            raise
+        except Exception:
+            logger.exception("memory-improvement: sorting signal %s failed; it takes the usual path", signal_id)
+            return False, None
+        if access_only and not access_brief(stored, placement):
+            return False, None
+        if stored is not None:
+            self.stats["already_placed"] += 1
+            place = str(stored.get("place") or "")
+            states_rule = place == "brief" and bool(stored.get("states_rule"))
+            touched = stored.get("proposal_id") if place == "brief" else None
+            if place == "question" and not _asks(signal):
+                return False, None
+            if place == "question":
+                join_question(self, signal)
+        elif placement is not None:
+            self.stats["signals"] += 1
+            taken, touched = self._route(signal, placement)
+            if not taken:
+                return False, None
+            states_rule = placement.place == "brief" and placement.states_rule
+            if placement.place == "question" and not _asks(signal):
+                return False, None
+        else:
+            return False, None
+        if states_rule:
+            self.handle({**signal, "signal_kind": RULE_KIND, SORTED_KEY: True}, handled)
+        handled.add(key)
+        self._last_touched = touched
+        return True, touched
+
+    def _sort(self, signal: dict) -> Placement | None:
+        remaining = self.deadline - time.monotonic()
+        if remaining < MIN_CALL_SECONDS:
+            raise _Stop
+        try:
+            return sort_remark(self.extractor, signal, self.tables, timeout_s=remaining)
+        except (LLMRateLimitError, LLMTimeoutError) as exc:
+            raise _Stop from exc
+
+    def _store(self, signal: dict, placement: Placement, proposal_id: str | None = None) -> None:
+        memory_signal_placements_repo().place(
+            str(signal["id"]),
+            place=placement.place,
+            subject_kind=placement.subject_kind,
+            subject=placement.subject,
+            scope=self._placement_scope(signal),
+            states_rule=placement.states_rule,
+            reason=placement.reason,
+            proposal_id=proposal_id,
+        )
+
+    def _route(self, signal: dict, placement: Placement) -> tuple[bool, str | None]:
+        touched: str | None = None
+        if placement.place == "brief":
+            touched = join_brief(self, signal, placement)
+        elif placement.place == "data_request":
+            outcome, request_id = file_found_report(signal, placement.subject or str(signal.get("subject") or ""))
+            if outcome not in FILED_OUTCOMES:
+                logger.info(
+                    "memory-improvement: signal %s asks for data; no Data Request was filed (%s)", signal["id"], outcome
+                )
+                return False, None
+            self._store(signal, placement, request_id)
+        else:
+            self._store(signal, placement)
+            if placement.place == "question" and _asks(signal):
+                join_question(self, signal)
+        self.stats[f"placed_{placement.place}"] += 1
+        return True, touched
 
     def _same_as_item(self, decision: Decision) -> bool:
         return same_as_item(decision.action, decision.target_id, decision.statement)
@@ -1144,17 +1298,26 @@ def run_improvement(
     policy: str | None = None,
     embed=None,
     direct_only: bool = False,
+    backlog_only: bool = False,
 ) -> dict:
     run = _Run(extractor, deadline=deadline, policy=policy, embed=embed)
     repo = memory_signals_repo()
+    backlog: dict[str, int] | None = None
     try:
-        run.drain_direct(repo, max_signals)
-        if not direct_only and not run.stats["stopped_early"]:
+        if not backlog_only:
+            run.drain_direct(repo, max_signals)
+        if not direct_only and not backlog_only and not run.stats["stopped_early"]:
             run.drain(repo, max_signals)
+        if run.autopilot and not direct_only and not run.stats["stopped_early"]:
+            if backlog_only:
+                run.deadline = time.monotonic() + BACKLOG_ONLY_SECONDS
+            backlog = regroup_backlog(run, budget_s=run.deadline - time.monotonic())
     except ACCOUNT_LEVEL_LLM_ERRORS:
         logger.warning("memory-improvement: stopped by an account-level model error after %s", run.snapshot())
         raise
     stats = run.snapshot()
+    if backlog is not None:
+        stats["backlog"] = backlog
     from src.corporate_memory.agent_capture import route_pending_agents
 
     stats["personal_notes_routed"] = route_pending_personal()["written"]
