@@ -187,6 +187,8 @@ def ensure_chief_of_staff(user_id: str) -> dict[str, Any] | None:
             bindings.rebind(conn, user_id, str(default["id"]))
             action = "chief_of_staff.bound"
             params = {"replaced_agent_id": str(binding["agent_id"])}
+        if action == "chief_of_staff.bound":
+            bindings.pin_home_on(conn, owner_email=str(owner.get("email") or ""), agent_id=str(default["id"]))
     if action is not None:
         _audit(user_id, action, str(default["id"]), params)
     return agents.get_by_id(str(default["id"])) or default

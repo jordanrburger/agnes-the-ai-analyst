@@ -71,6 +71,50 @@ def _rename_clashes(conn: Connection, table: str, moved: dict[str, str]) -> None
         conn.execute(sa.text(f"UPDATE {table} SET name = :name WHERE id = :id"), {"name": renamed, "id": row_id})
 
 
+_PIN_HOME = (
+    "UPDATE chat_sessions SET pinned_at = COALESCE(pinned_at, CURRENT_TIMESTAMP) "
+    "WHERE user_email = :email AND agent_id = :into AND agent_thread = 'main' AND NOT archived"
+)
+
+
+def _settle_home(conn: Connection, owner_email: str, moved: dict[str, str]) -> dict[str, int]:
+    params = {**moved, "email": owner_email}
+    incoming = conn.execute(
+        sa.text(
+            "SELECT id FROM chat_sessions WHERE user_email = :email AND agent_id = :from AND agent_thread = 'main' "
+            "FOR UPDATE"
+        ),
+        params,
+    ).scalar()
+    counts = {"home_conversation": 0, "former_home_archived": 0, "former_home_kept": 0}
+    if incoming is None:
+        conn.execute(sa.text(_PIN_HOME), params)
+        return counts
+    counts["former_home_archived"] = conn.execute(
+        sa.text(
+            "UPDATE chat_sessions AS s SET agent_thread = NULL, pinned_at = NULL, archived = TRUE "
+            "WHERE s.user_email = :email AND s.agent_id = :into AND s.agent_thread = 'main' "
+            "AND s.message_count = 0 AND NOT EXISTS (SELECT 1 FROM chat_messages m WHERE m.session_id = s.id)"
+        ),
+        params,
+    ).rowcount
+    counts["former_home_kept"] = conn.execute(
+        sa.text(
+            "UPDATE chat_sessions SET agent_thread = NULL, pinned_at = NULL "
+            "WHERE user_email = :email AND agent_id = :into AND agent_thread = 'main'"
+        ),
+        params,
+    ).rowcount
+    counts["home_conversation"] = conn.execute(
+        sa.text(
+            "UPDATE chat_sessions SET agent_id = :into, archived = FALSE, "
+            "pinned_at = COALESCE(pinned_at, CURRENT_TIMESTAMP) WHERE id = :home"
+        ),
+        {**params, "home": incoming},
+    ).rowcount
+    return counts
+
+
 def _move_in_flight(conn: Connection, moved: dict[str, str]) -> dict[str, int]:
     return {
         "conversations": conn.execute(
@@ -156,6 +200,9 @@ class PersonalAgentsPgRepository:
             {"uid": user_id, "aid": agent_id},
         )
 
+    def pin_home_on(self, conn: Connection, *, owner_email: str, agent_id: str) -> None:
+        conn.execute(sa.text(_PIN_HOME), {"email": owner_email, "into": agent_id})
+
     def merged_into(self, agent_id: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
             row = (
@@ -172,22 +219,7 @@ class PersonalAgentsPgRepository:
 
         into = str(into_agent["id"])
         moved = {"from": from_agent_id, "into": into}
-        counts: dict[str, int] = {}
-        home = conn.execute(
-            sa.text(
-                "SELECT id FROM chat_sessions WHERE user_email = :email AND agent_id = :into AND agent_thread = 'main'"
-            ),
-            {"email": owner_email, "into": into},
-        ).first()
-        counts["home_conversation"] = 0
-        if home is None:
-            counts["home_conversation"] = conn.execute(
-                sa.text(
-                    "UPDATE chat_sessions SET agent_id = :into, pinned_at = COALESCE(pinned_at, CURRENT_TIMESTAMP) "
-                    "WHERE agent_id = :from AND agent_thread = 'main' AND user_email = :email"
-                ),
-                {**moved, "email": owner_email},
-            ).rowcount
+        counts: dict[str, int] = _settle_home(conn, owner_email, moved)
         counts["conversations"] = (
             conn.execute(
                 sa.text("UPDATE chat_sessions SET agent_id = :into, agent_thread = NULL WHERE agent_id = :from"), moved

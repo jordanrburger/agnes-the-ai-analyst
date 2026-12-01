@@ -200,6 +200,71 @@ def test_the_default_agent_becomes_the_chief_of_staff_and_absorbs_the_old_one(tm
     assert [row.id for row in listed][:2] == [home.id, plain.id]
 
 
+@pytest.mark.parametrize("default_main_has_messages", [False, True])
+def test_the_chief_of_staff_main_replaces_an_existing_main_of_the_default(
+    tmp_path, monkeypatch, pg_engine, default_main_has_messages
+):
+    _switches(monkeypatch, "chief_of_staff", "agent_conversations")
+    _pg_client(tmp_path, monkeypatch, pg_engine)
+    _make_owner_and_group()
+    from src.chief_of_staff.provisioning import ensure_chief_of_staff, home_route
+    from src.db_pg import get_engine
+    from src.personal_agent import conversation
+    from src.repositories import (
+        agent_conversation_repo,
+        agent_schedules_repo,
+        agents_repo,
+        chat_message_repo,
+        chat_session_repo,
+        personal_agents_repo,
+        users_repo,
+    )
+
+    monkeypatch.setattr(conversation, "_may_chat", lambda user_id: True)
+    users_repo().update("owner1", onboarded=True)
+    monkeypatch.delenv("AGNES_HOME_ROUTE", raising=False)
+    agents_repo().create(id="ag-old-cos", owner_user_id="owner1", name="Chief of Staff", slug="chief-of-staff")
+    with get_engine().begin() as conn:
+        personal_agents_repo().insert(conn, "owner1", "ag-old-cos")
+    cos_main, _ = agent_conversation_repo().ensure_main(user_email="owner@test.com", agent_id="ag-old-cos")
+    chat_message_repo().append_message(session_id=cos_main.id, role="user", content="All my history.")
+    default_id = agents_repo().get_or_create_default("owner1")["id"]
+    old_main, _ = agent_conversation_repo().ensure_main(user_email="owner@test.com", agent_id=default_id)
+    if default_main_has_messages:
+        chat_message_repo().append_message(session_id=old_main.id, role="user", content="Hello default.")
+    agent_schedules_repo().create(
+        id="s-brief", agent_id="ag-old-cos", name="Morning brief", schedule="daily 08:00", prompt="Brief me."
+    )
+
+    assert ensure_chief_of_staff("owner1")["id"] == default_id
+
+    home = chat_session_repo().get_session(cos_main.id)
+    assert (home.agent_id, home.agent_thread, home.archived) == (default_id, "main", False)
+    assert home.pinned_at is not None
+    assert agent_conversation_repo().get_main("owner@test.com", default_id).id == cos_main.id
+    former = chat_session_repo().get_session(old_main.id)
+    assert (former.agent_id, former.agent_thread, former.pinned_at) == (default_id, None, None)
+    assert former.archived is (not default_main_has_messages)
+    assert agent_schedules_repo().get_by_name(default_id, "Morning brief")["home_session_id"] == cos_main.id
+    assert home_route("owner1") == f"/chat?session={cos_main.id}"
+
+
+def test_a_person_bound_without_a_chief_of_staff_gets_their_main_pinned(tmp_path, monkeypatch, pg_engine):
+    _switches(monkeypatch, "chief_of_staff", "agent_conversations")
+    _pg_client(tmp_path, monkeypatch, pg_engine)
+    _make_owner_and_group()
+    from src.chief_of_staff.provisioning import ensure_chief_of_staff
+    from src.repositories import agent_conversation_repo, agents_repo, chat_session_repo
+
+    default_id = agents_repo().get_or_create_default("owner1")["id"]
+    main, _ = agent_conversation_repo().ensure_main(user_email="owner@test.com", agent_id=default_id)
+    assert chat_session_repo().get_session(main.id).pinned_at is None
+
+    assert ensure_chief_of_staff("owner1")["id"] == default_id
+
+    assert chat_session_repo().get_session(main.id).pinned_at is not None
+
+
 def test_a_former_chief_of_staff_agent_key_cannot_read_a_plain_chat_of_the_default(tmp_path, monkeypatch, pg_engine):
     _switches(monkeypatch, "chief_of_staff", "agent_conversations")
     client, _ = _pg_client(tmp_path, monkeypatch, pg_engine)
