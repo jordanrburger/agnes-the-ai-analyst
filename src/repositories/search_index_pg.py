@@ -164,17 +164,44 @@ class SearchIndexPgRepository:
                 ).scalar()
             )
 
-    def documents_missing(self, model: str, limit: int, after_id: int = 0) -> list[tuple[int, str, str]]:
+    def documents_missing(
+        self, model: str, limit: int, after_id: int = 0, kinds: Sequence[str] | None = None
+    ) -> list[tuple[int, str, str]]:
+        kind_filter = " AND d.kind = ANY(:kinds)" if kinds else ""
+        params: dict[str, Any] = {"model": model, "limit": int(limit), "after": int(after_id)}
+        if kinds:
+            params["kinds"] = list(kinds)
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    "SELECT d.id, d.content, d.content_hash FROM search_documents d WHERE d.id > :after AND NOT EXISTS "
-                    "(SELECT 1 FROM search_vectors v WHERE v.doc_id = d.id AND v.model = :model) "
+                    f"SELECT d.id, d.content, d.content_hash FROM search_documents d WHERE d.id > :after{kind_filter} "
+                    "AND NOT EXISTS (SELECT 1 FROM search_vectors v WHERE v.doc_id = d.id AND v.model = :model) "
                     "ORDER BY d.id LIMIT :limit"
                 ),
-                {"model": model, "limit": int(limit), "after": int(after_id)},
+                params,
             )
             return [(row.id, row.content, row.content_hash) for row in rows]
+
+    def kind_hashes(self, kind: str) -> dict[str, str]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text("SELECT source_id, content_hash FROM search_documents WHERE kind = :kind"), {"kind": kind}
+            )
+            return {row.source_id: row.content_hash for row in rows}
+
+    def kind_vectors(self, model: str, kind: str, source_ids: Sequence[str]) -> dict[str, list[float]]:
+        if not source_ids:
+            return {}
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT d.source_id, v.embedding FROM search_documents d "
+                    "JOIN search_vectors v ON v.doc_id = d.id AND v.model = :model "
+                    "WHERE d.kind = :kind AND d.source_id = ANY(:ids)"
+                ),
+                {"model": model, "kind": kind, "ids": list(source_ids)},
+            )
+            return {row.source_id: list(row.embedding) for row in rows}
 
     def delete_other_models(self, keep: Sequence[str]) -> int:
         with self._engine.begin() as conn:

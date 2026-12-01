@@ -6855,12 +6855,28 @@ FIELDS: dict[str, _Field] = {
         "help": "Off: an instance that sets no built-in search model keeps BGE-small and embeds no stored text again. On: it moves to BGE-M3 and embeds its stored texts again in the background. Off by default.",
         "control": "toggle",
     },
-    "search.embeddings.builtin_model": {
-        "label": "Built-in search model",
+    "search.keboola_gpu_applied": {
+        "label": "Keboola GPU copied values",
         "area": "integrations",
         "group": "Artifact search",
         "tier": "advanced",
-        "help": "The model built into the image. It reads document collections and artifacts when no model address is set below, and always reads notes, corporate memory and session analysis. Changing it re-embeds the stored texts in the background; until then a text matches by words only.",
+        "help": "What choosing Keboola GPU copied into the model settings. The server writes it.",
+        "hidden": "internal",
+    },
+    "features.keboola_gpu_search": {
+        "label": "Keboola GPU search model",
+        "area": "integrations",
+        "group": "Artifact search",
+        "tier": "advanced",
+        "help": "Lets the search model Keboola GPU be chosen. Whoever runs the server switches it on. Off by default.",
+        "hidden": "internal",
+    },
+    "search.embeddings.builtin_model": {
+        "label": "Search model",
+        "area": "integrations",
+        "group": "Artifact search",
+        "tier": "advanced",
+        "help": "A built-in model reads document collections and artifacts when no model address is set below, and always reads notes, corporate memory and session analysis. Keboola GPU fills in the embedding and re-ranking model settings below from this server's setup. Changing the model re-embeds stored texts in the background; until then a text matches by words only.",
         "control": "radio",
         "option_labels": {
             "bge-small": [
@@ -6870,6 +6886,10 @@ FIELDS: dict[str, _Field] = {
             "bge-m3": [
                 "BGE-M3",
                 "Many languages, 1024 numbers per text. About 10 times slower on a CPU: set it on one instance and watch the CPU.",
+            ],
+            "keboola-gpu": [
+                "Keboola GPU",
+                "A model service from Keboola. You add only its access key (agnes admin search-key set). Text of documents and artifacts is sent to it.",
             ],
         },
     },
@@ -8886,6 +8906,26 @@ for _key, (_label, _help) in _CHAT_ADMIN_TRUST_FIELDS.items():
         "tier": "advanced",
         "help": _help,
         "control": "chips",
+    }
+
+
+_KEBOOLA_GPU_FIELDS = {
+    "embeddings_url": "Keboola GPU embeddings address",
+    "embeddings_model": "Keboola GPU embedding model",
+    "dimensions": "Keboola GPU embedding size",
+    "reranker_url": "Keboola GPU re-ranking address",
+    "reranker_model": "Keboola GPU re-ranking model",
+    "reranker_prompt_template": "Keboola GPU re-ranking prompt",
+    "timeout_ms": "Keboola GPU wait",
+}
+for _key, _label in _KEBOOLA_GPU_FIELDS.items():
+    FIELDS[f"search.keboola_gpu.{_key}"] = {
+        "label": _label,
+        "area": "integrations",
+        "group": "Artifact search",
+        "tier": "advanced",
+        "help": "Part of the Keboola GPU preset. Whoever runs the server writes it into the instance configuration.",
+        "hidden": "internal",
     }
 
 
