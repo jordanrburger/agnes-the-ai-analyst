@@ -128,6 +128,13 @@ Detail: [`docs/corporate-memory-v2.md`](../../docs/corporate-memory-v2.md),
    with one model call as `agnes-autopilot`. Conflicts, defined terms and
    widening an item stay with people (`held_for_people`). An open question a
    stored fact answers is closed by Agnes (`answered_questions.py`).
+   Under autopilot the improvement run also sorts each `source_gap` and
+   `knowledge_missing` remark into one of five places (definition, brief,
+   data request, question, drop); a brief is one living source gap per
+   subject, and the open backlog is regrouped once the same way. Open
+   definitions are shown only on Brain Pages, under "Not settled yet"
+   (`src/brain_pages/unsettled.py`, org-wide only). Conversation analysis
+   records access problems as source gaps on every instance.
 7. **Store.** Memory Items with a scope (`src/corporate_memory/scope.py`),
    Memory Notes, agent notes, definitions (`src/semantic/`), decisions
    (`src/company_decisions/`). A memory item that names a defined term waits

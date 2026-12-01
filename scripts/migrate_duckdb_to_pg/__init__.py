@@ -401,6 +401,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "memory_check_attempts": ["session_id"],
     "memory_open_questions": ["question_key"],
     "memory_open_question_groups": ["question_key"],
+    "memory_signal_placements": ["signal_id"],
     "agent_job_bindings": ["job_id"],
     "copilot_background_runs": ["job_id"],
     "agent_turn_outcomes": ["chat_id", "turn_id"],
