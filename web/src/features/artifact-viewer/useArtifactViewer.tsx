@@ -1655,7 +1655,7 @@ export function useArtifactViewer(
       postToFrame(message)
     },
   })
-  const prepared = usePreparedNumbers(
+  const preparedNumbers = usePreparedNumbers(
     api,
     id,
     live.state,
@@ -2393,7 +2393,7 @@ export function useArtifactViewer(
             data={
               <DataMark
                 state={live.state}
-                prepared={prepared.mark}
+                prepared={preparedNumbers.mark}
                 onRefresh={() => void live.controller?.refresh()}
                 onRetry={() => void live.controller?.read()}
               />
@@ -2871,7 +2871,7 @@ export function useArtifactViewer(
   const overlays = data ? (
     <>
       {wcTools.dialogs}
-      {prepared.dialog}
+      {preparedNumbers.dialog}
       <EmbedPlayerDialog player={player} />
       {navConfirm && (
         <ConfirmAction

@@ -37,21 +37,13 @@ function PreparedNumbersRoute() {
         title: 'Reports kept ready with this sign-in',
         subtitle: `${brand} keeps your numbers of these reports encrypted and prepares them each working-day morning with your own sign-in. Only you can see them.`,
         back: { href: '/settings/connections', label: 'Connections' },
-        secondaryAction: (
-          <OffForAll
-            disabled={!data.items.length}
-            onConfirm={async () => {
-              await api.offForAll()
-              refresh()
-            }}
-          />
-        ),
+        secondaryAction: <OffForAll api={api} empty={!data.items.length} onChanged={refresh} />,
       })}
       sections={(data) => [
         {
           id: 'reports',
           title: 'Reports',
-          body: <PreparedList items={data.items} onOff={api.off} onChanged={refresh} />,
+          body: <PreparedList api={api} items={data.items} onChanged={refresh} />,
         },
       ]}
     />

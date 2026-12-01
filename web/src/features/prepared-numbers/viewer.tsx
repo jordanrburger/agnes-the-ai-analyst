@@ -44,6 +44,7 @@ export function usePreparedNumbers(
   const key = preparedStateKey(artifactId)
   const state = useQuery({ queryKey: key, queryFn: () => client.state(artifactId), enabled, retry: false })
   const [asking, setAsking] = useState(false)
+  const [stopping, setStopping] = useState(false)
   const [slowSeconds, setSlowSeconds] = useState<number | null>(null)
   const started = useRef<number | null>(null)
 
@@ -70,9 +71,9 @@ export function usePreparedNumbers(
     mutationFn: () => client.off(artifactId),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: key })
+      setStopping(false)
       toast.success('Stopped keeping your numbers ready')
     },
-    onError: (e: unknown) => toast.error(humanError(e)),
   })
 
   if (!enabled || !state.data?.available) return { mark: null, dialog: null }
@@ -81,11 +82,26 @@ export function usePreparedNumbers(
   const mark: PreparedMark = {
     facts: preparedFacts(current, slowSeconds),
     action: on
-      ? { label: 'Stop keeping my numbers ready', onSelect: () => stop.mutate() }
+      ? { label: 'Stop keeping my numbers ready', onSelect: () => setStopping(true) }
       : { label: 'Keep my numbers ready', onSelect: () => setAsking(true) },
   }
   const dialog = (
-    <ConfirmAction
+    <>
+      <ConfirmAction
+        open={stopping}
+        title="Stop keeping your numbers ready?"
+        body="The numbers kept for you for this report are deleted at once and nothing is prepared in the morning."
+        confirmLabel="Stop and delete"
+        busyLabel="Switching off…"
+        busy={stop.isPending}
+        error={stop.isError ? humanError(stop.error) : undefined}
+        onCancel={() => {
+          stop.reset()
+          setStopping(false)
+        }}
+        onConfirm={() => stop.mutate()}
+      />
+      <ConfirmAction
       open={asking}
       tone="primary"
       title="Keep your numbers ready?"
@@ -100,6 +116,7 @@ export function usePreparedNumbers(
       }}
       onConfirm={() => keep.mutate()}
     />
+    </>
   )
   return { mark, dialog }
 }
