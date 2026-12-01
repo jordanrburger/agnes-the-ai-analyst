@@ -39,6 +39,7 @@ class BrainLearnedEventOut(BaseModel):
     reason: str | None = Field(None, description="Why: the decision note, the retire note or the decision's rationale.")
     decided_by: str | None = Field(None, description="Who decided: the instance brand for the autopilot, else a person's name.")
     sources: list[BrainLearnedSourceOut] = Field(description="Who it came from.")
+    revision: int | None = Field(None, description="The fact's revision this change made; Undo retires only while it is current.")
     page: BrainLearnedPageOut | None = Field(None, description="The Brain page it is on, when the caller may read it.")
     before: str | None = Field(None, description="For a changed fact, its statement before the change.")
     can_undo: bool = Field(
@@ -60,7 +61,7 @@ class BrainLearnedContradictionOut(BaseModel):
     used_in: int = Field(0, description="Conversations that received the current fact over the last seven days.")
     requested_at: datetime | None
     last_seen: datetime | None = None
-    settle_url: str | None = Field(None, description="The decide page, when the caller may open the request.")
+    settle_url: str | None = Field(None, description="The decide page, when the caller may decide the request.")
     page: BrainLearnedPageOut | None = None
 
 
@@ -143,6 +144,9 @@ class BrainLearnedOut(BaseModel):
     contradictions: list[BrainLearnedContradictionOut] = Field(description="Open contradictions, most people first.")
     events: list[BrainLearnedEventOut] = Field(description="What changed over `days`, newest first.")
     sees_refused: bool
+    events_cut: bool = Field(
+        False, description="True when `events` stops at the newest changes and older ones in the window are left out."
+    )
 
 
 def _require_learned_page(_user: dict = Depends(require_person_credential)) -> None:

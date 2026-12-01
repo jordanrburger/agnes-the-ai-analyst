@@ -970,6 +970,12 @@ class MemoryRetireIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     note: str | None = Field(None, max_length=2000, description="Why the item is retired; kept on the item.")
+    expected_revision: int | None = Field(
+        None,
+        ge=1,
+        description="Retire only while the item is still at this revision; otherwise `409 item_changed`, so a "
+        "retire confirmed on an older wording never removes a newer one.",
+    )
 
 
 class MemoryReachPreviewOut(BaseModel):
@@ -2672,7 +2678,13 @@ def retire_memory_item(item_id: str, body: MemoryRetireIn, reviewer: _Reviewer =
     left open.
     """
     try:
-        retired = retire_item(item_id, curated=reviewer.curated, actor_id=reviewer.id, note=body.note)
+        retired = retire_item(
+            item_id,
+            curated=reviewer.curated,
+            actor_id=reviewer.id,
+            note=body.note,
+            expected_revision=body.expected_revision,
+        )
     except ReviewError as exc:
         if exc.code == "target_not_active" and _close_retire_proposals(item_id, reviewer, body.note):
             invalidate_counts()

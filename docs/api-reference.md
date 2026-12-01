@@ -13285,8 +13285,9 @@ task_succeeded, outcome_type}], totals: {conversations, delivered, retrieved,
 succeeded, with_facets}}`; `task_succeeded` and `outcome_type` come from session
 analysis and are `null` for a conversation it has not analysed, and `totals`
 counts distinct conversations) and
-`POST /api/memory/items/{item_id}/retire` (`{"note"?}`, an unknown field is a
-`422`) are the rebuilt memory's item store, under the same rules: a curator
+`POST /api/memory/items/{item_id}/retire` (`{"note"?, "expected_revision"?}`, an unknown field is a
+`422`; with `expected_revision` it retires only while the item is still at that revision, else
+`409 item_changed`) are the rebuilt memory's item store, under the same rules: a curator
 reads the items that touch their domains, sees only the revisions written while
 the item was in a domain they curate, and retires only one whose domains they
 all curate. Retiring an item also closes its open `retire` proposals as applied and an

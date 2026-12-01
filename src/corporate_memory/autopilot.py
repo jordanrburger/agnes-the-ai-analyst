@@ -51,7 +51,9 @@ def held_for_people(
 
     payload = proposal.get("payload") or {}
     conflict = is_conflict(proposal) or proposal.get("action") == "resolve_conflict" or payload.get("conflict_item_ids")
-    if conflict and not payload.get(AGREEMENT_KEY):
+    agreement = payload.get(AGREEMENT_KEY)
+    agreed = isinstance(agreement, dict) and not agreement.get("lost_to")
+    if conflict and not agreed:
         return HELD_CONFLICT
     if payload.get(DEFINED_TERMS_KEY):
         return HELD_DEFINED_TERMS
@@ -139,21 +141,27 @@ def _target(proposal: dict[str, Any]) -> dict[str, Any] | None:
     return memory_items_repo().get(str(target_id), reader=MemoryReader.organisation())
 
 
-def _audit(settled: Settled, proposal: dict[str, Any]) -> None:
+def audit_decision(proposal_id: str, *, approve: bool, proposal: dict[str, Any], item_id: str | None) -> None:
     from src.audit_helpers import log_safe
 
     log_safe(
         user_id=None,
         action="memory.proposal_decide",
-        resource=f"improvement_proposal:{settled.proposal_id}",
+        resource=f"improvement_proposal:{proposal_id}",
         params={
-            "decision": "approve" if settled.outcome == APPROVED else "reject",
+            "decision": "approve" if approve else "reject",
             "action": proposal.get("action"),
-            "item_id": settled.item_id,
+            "item_id": item_id,
             "decided_as": "autopilot",
         },
         result="success",
         client_kind="system",
+    )
+
+
+def _audit(settled: Settled, proposal: dict[str, Any]) -> None:
+    audit_decision(
+        settled.proposal_id, approve=settled.outcome == APPROVED, proposal=proposal, item_id=settled.item_id
     )
 
 
@@ -308,11 +316,13 @@ def _answer_questions(item_id: str, judging: Judging) -> None:
         logger.exception("brain: open questions answered by %s could not be checked; the next sweep retries", item_id)
 
 
-def _sweep_questions(judging: Judging) -> int:
+def _sweep_questions(judging: Judging, deadline: float | None = None) -> int:
     from src.corporate_memory.answered_questions import sweep as sweep_answered
 
+    if deadline is not None and time.monotonic() >= deadline:
+        return 0
     try:
-        return len(sweep_answered(judging))
+        return len(sweep_answered(judging, deadline=deadline))
     except Exception:
         logger.exception("brain: open questions could not be checked against stored facts")
         return 0
@@ -323,8 +333,17 @@ def _settle_by_agreement(item_id: str, judging: Judging):
 
     if not item_id:
         return None
+    def screen(proposal: dict[str, Any], statement: str) -> bool:
+        from src.corporate_memory.ai_judge import screen_conflict
+
+        payload = {**(proposal.get("payload") or {}), "statement": statement}
+        verdict = screen_conflict(
+            judging.model(), {**proposal, "payload": payload}, target=_target(proposal), timeout_s=JUDGE_TIMEOUT_SECONDS
+        )
+        return verdict is not None and verdict.approve
+
     try:
-        return settle_by_agreement(item_id, extractor=judging.extractor)
+        return settle_by_agreement(item_id, extractor=judging.extractor, screen=screen)
     except Exception:
         logger.exception("brain agreement: item %s could not be checked; the next sweep retries", item_id)
         return None
@@ -456,7 +475,7 @@ def sweep(*, limit: int = SWEEP_LIMIT, deadline: float | None = None, extractor=
     return {
         **_summary(judging, opened=len(ids), remaining=remaining),
         "repaired": repaired,
-        "questions_answered": _sweep_questions(judging),
+        "questions_answered": _sweep_questions(judging, deadline),
     }
 
 

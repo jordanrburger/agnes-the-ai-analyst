@@ -175,6 +175,7 @@ CHECK_KINDS = (
 
 
 PASSED_TO_OWNERS_KEY = "passed_to_owners"
+QUESTIONS_CHECKED_KEY = "questions_checked_at"
 
 
 @dataclass(frozen=True)
@@ -2008,6 +2009,15 @@ class ImprovementProposalsPgRepository:
         )
         with self._engine.connect() as conn:
             return [dict(r._mapping) for r in conn.execute(stmt)]
+
+    def mark_questions_checked(self, proposal_id: str, at: datetime) -> bool:
+        proposals = self._proposals
+        payload = proposals.c.payload.op("||")(
+            sa.func.jsonb_build_object(QUESTIONS_CHECKED_KEY, sa.literal(at.isoformat(), sa.Text))
+        )
+        stmt = sa.update(proposals).where(proposals.c.id == proposal_id).values(payload=payload)
+        with self._conn(None) as c:
+            return (c.execute(stmt).rowcount or 0) == 1
 
     def set_payload_value(self, proposal_id: str, key: str, value: Any, *, conn: Connection | None = None) -> bool:
         proposals = self._proposals

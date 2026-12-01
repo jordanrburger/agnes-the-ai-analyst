@@ -1022,13 +1022,22 @@ def _audit_policy_apply(proposal_id: str, result: dict, owner: str | None) -> No
 
 
 def retire_item(
-    item_id: str, *, curated: set[str] | None = None, actor_id: str | None = None, note: str | None = None
+    item_id: str,
+    *,
+    curated: set[str] | None = None,
+    actor_id: str | None = None,
+    note: str | None = None,
+    expected_revision: int | None = None,
 ) -> dict:
     items = memory_items_repo()
     with items.transaction() as conn:
         statuses = items.lock_items([item_id], conn=conn)
         if item_id not in statuses:
             raise ReviewError("item_not_found", 404)
+        if expected_revision is not None:
+            current = items.get(item_id, conn=conn, reader=MemoryReader.organisation()) or {}
+            if int(current.get("revision") or 0) != expected_revision:
+                raise ReviewError("item_changed", 409)
         _require_curated(
             curated, items.domain_ids_for([item_id], conn=conn, reader=MemoryReader.organisation()).get(item_id, [])
         )

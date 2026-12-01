@@ -179,6 +179,7 @@ function eventFeed(
     now,
     page,
     brand,
+    cut,
   }: {
     selected: string | null
     onSelect: (id: string | null) => void
@@ -187,6 +188,7 @@ function eventFeed(
     now: Date
     page: number
     brand: string
+    cut: boolean
   },
 ) {
   const last = Math.max(1, Math.ceil(events.length / PAGE_SIZE))
@@ -216,7 +218,11 @@ function eventFeed(
       <Pager
         label="Pages of changes"
         page={shownPage}
-        range={{ total: events.length, pageSize: PAGE_SIZE, noun: 'changes' }}
+        range={{
+          total: events.length,
+          pageSize: PAGE_SIZE,
+          noun: cut ? 'newest changes' : 'changes',
+        }}
       />
     </>
   )
@@ -395,7 +401,7 @@ export function useLearnedPage(
     queryFn: () => client.learned(30),
   })
   const undo = useMutation({
-    mutationFn: (event: LearnedEvent) => client.undo(event.item_id ?? ''),
+    mutationFn: (event: LearnedEvent) => client.undo(event.item_id ?? '', event.revision),
     onSuccess: () => {
       toast.success('Undone. The Brain no longer uses this fact.')
       setUndoing(null)
@@ -425,7 +431,15 @@ export function useLearnedPage(
 
   const blocks = (data: Learned): ReactNode => {
     const now = new Date()
-    const feedProps = { selected, onSelect, onUndo: setUndoing, now, page, brand }
+    const feedProps = {
+      selected,
+      onSelect,
+      onUndo: setUndoing,
+      now,
+      page,
+      brand,
+      cut: data.events_cut ?? false,
+    }
     const changes = eventFeed(
       data.events.filter((event) => event.kind !== 'refused'),
       { ...feedProps, empty: LEARNED_COPY.noChanges },

@@ -146,6 +146,23 @@ def isolation_world(tmp_path, monkeypatch, pg_engine):
         payload={"statement": statement, "scope": "user:analyst1", "domain_ids": []},
         created_by="admin1",
     )
+    refused = improvement_proposals_repo().create(
+        action="create",
+        subject=SECRET,
+        payload={"statement": statement, "scope": "user:analyst1", "domain_ids": []},
+        created_by="admin1",
+    )
+    with pg_engine.begin() as conn:
+        improvement_proposals_repo().mark_decided(
+            refused["id"],
+            status="rejected",
+            decided_by="admin1",
+            note=SECRET,
+            policy_decision="review",
+            payload=refused["payload"],
+            directive_findings=[],
+            conn=conn,
+        )
     signal = {
         "signal_ordinal": 0,
         "user_id": "analyst1",
@@ -459,7 +476,7 @@ def _argument(name, world, conn):
         "capture_id": f"artcomment:{SECRET}",
         "capture_ids": [f"artcomment:{SECRET}"],
         "filters": ItemFilter(),
-        "status": "pending",
+        "status": "rejected",
     }
     return values[name]
 

@@ -510,12 +510,18 @@ def items_usage(
 def items_retire(
     item_id: str,
     note: Optional[str] = typer.Option(None, "--note"),
+    expected_revision: Optional[int] = typer.Option(
+        None, "--expected-revision", help="Retire only while the item is still at this revision"
+    ),
     yes: bool = typer.Option(False, "--yes", "-y"),
 ):
     """Retire a memory item so it is no longer delivered."""
     if not yes:
         typer.confirm(f"Retire memory item {item_id}?", abort=True)
-    resp = api_post(f"/api/memory/items/{item_id}/retire", json={"note": note} if note else {})
+    body: dict = {"note": note} if note else {}
+    if expected_revision is not None:
+        body["expected_revision"] = expected_revision
+    resp = api_post(f"/api/memory/items/{item_id}/retire", json=body)
     if resp.status_code != 200:
         _fail(resp, "retire memory item")
     typer.echo(f"{item_id}: {resp.json()['status']}")

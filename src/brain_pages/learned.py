@@ -20,6 +20,7 @@ CONTRADICTION = "contradiction"
 DAYS = (7, 30, 90)
 SOURCE_LIMIT = 500
 CONFLICT_LIMIT = 200
+HISTORY_BATCHES = 10
 LEARNED = "learned"
 CHANGED = "changed"
 REMOVED = "removed"
@@ -100,6 +101,38 @@ def _item_visible(viewer: Viewer, item: Mapping[str, Any] | None, revision: Mapp
             }
         )
     return _readable(viewer, rows)
+
+
+def _row_readable(viewer: Viewer, key: str, scope: Any, domain_ids: Any, proposal_id: Any) -> bool:
+    from src.corporate_memory.delivery import admits
+    from src.corporate_memory.proposal_dependencies import readable_candidates
+    from src.corporate_memory.scope import ALL
+
+    row = {"id": key, "status": ITEM_ACTIVE, "scope": str(scope or ALL), "domain_ids": list(domain_ids or [])}
+    if not admits(viewer.audience, row):
+        return False
+    if not proposal_id:
+        return True
+    return bool(readable_candidates(viewer.audience.scope, [{**row, "proposal_id": str(proposal_id)}]))
+
+
+def _proposal_readable(viewer: Viewer, proposal: Mapping[str, Any] | None) -> bool:
+    if proposal is None:
+        return False
+    payload = proposal.get("payload") or {}
+    return _row_readable(
+        viewer, f"proposal:{proposal['id']}", payload.get("scope"), payload.get("domain_ids"), proposal["id"]
+    )
+
+
+def _before_readable(viewer: Viewer, row: Mapping[str, Any]) -> bool:
+    return _row_readable(
+        viewer,
+        f"before:{row['id']}",
+        row.get("previous_scope"),
+        row.get("previous_domain_ids"),
+        row.get("previous_proposal_id"),
+    )
 
 
 def _may_retire(viewer: Viewer, item: Mapping[str, Any]) -> bool:
@@ -183,26 +216,47 @@ def _event(
         "page": None,
         "can_undo": False,
         "before": None,
+        "revision": None,
     }
 
 
-def _revision_events(viewer: Viewer, since: datetime) -> tuple[list[dict], dict[str, dict]]:
+def _visible_revisions(viewer: Viewer, since: datetime) -> tuple[list[dict], dict[str, dict], bool]:
     from src.repositories import memory_items_repo
 
     repo = memory_items_repo()
-    rows = repo.revisions_since(since, limit=SOURCE_LIMIT, reader=org_reader())
-    current = repo.current_many([str(r["item_id"]) for r in rows], reader=org_reader())
-    proposals = _proposals(str(r["proposal_id"]) for r in rows if r.get("proposal_id"))
-    shown = []
-    for row in rows:
-        item = current.get(str(row["item_id"]))
-        if item is None or not _item_visible(viewer, {**item, "private_source_at": row.get("private_source_at")}, row):
-            continue
-        if int(row["revision"]) > 1 and " ".join(str(row.get("previous_statement") or "").split()) == " ".join(
-            str(row.get("statement") or "").split()
-        ):
-            continue
-        shown.append(row)
+    shown: list[dict] = []
+    current: dict[str, dict] = {}
+    seen: set[str] = set()
+    until: datetime | None = None
+    for _ in range(HISTORY_BATCHES):
+        batch = repo.revisions_since(since, limit=SOURCE_LIMIT, reader=org_reader(), until=until)
+        rows = [r for r in batch if str(r["id"]) not in seen]
+        if not rows:
+            return shown, current, len(batch) >= SOURCE_LIMIT
+        seen |= {str(r["id"]) for r in rows}
+        current.update(repo.current_many([str(r["item_id"]) for r in rows], reader=org_reader()))
+        for row in rows:
+            item = current.get(str(row["item_id"]))
+            if item is None:
+                continue
+            if not _item_visible(viewer, {**item, "private_source_at": row.get("private_source_at")}, row):
+                continue
+            if int(row["revision"]) > 1 and " ".join(str(row.get("previous_statement") or "").split()) == " ".join(
+                str(row.get("statement") or "").split()
+            ):
+                continue
+            shown.append(row)
+            if len(shown) >= SOURCE_LIMIT:
+                return shown, current, True
+        if len(batch) < SOURCE_LIMIT:
+            return shown, current, False
+        until = min(_stamp(r["created_at"]) for r in rows)
+    return shown, current, True
+
+
+def _revision_events(viewer: Viewer, since: datetime) -> tuple[list[dict], dict[str, dict], bool]:
+    shown, current, cut = _visible_revisions(viewer, since)
+    proposals = _proposals(str(r["proposal_id"]) for r in shown if r.get("proposal_id"))
     sources = _sources(viewer, (str(r["proposal_id"]) for r in shown if r.get("proposal_id")))
     events = []
     for row in shown:
@@ -224,10 +278,11 @@ def _revision_events(viewer: Viewer, since: datetime) -> tuple[list[dict], dict[
             sources=from_people,
         )
         event["can_undo"] = int(item.get("revision") or 0) == int(row["revision"]) and _may_retire(viewer, item)
-        if int(row["revision"]) > 1:
+        event["revision"] = int(row["revision"])
+        if int(row["revision"]) > 1 and _before_readable(viewer, row):
             event["before"] = " ".join(str(row.get("previous_statement") or "").split()) or None
         events.append(event)
-    return events, current
+    return events, current, cut
 
 
 def _removed_events(viewer: Viewer, since: datetime) -> list[dict]:
@@ -301,10 +356,15 @@ def _conflict_item(row: Mapping[str, Any], proposals: dict[str, dict], items: di
     return items.get(str(proposal["target_id"]))
 
 
-def _conflict_visible(viewer: Viewer, row: Mapping[str, Any], item: Mapping[str, Any] | None) -> bool:
+def _conflict_visible(
+    viewer: Viewer, row: Mapping[str, Any], item: Mapping[str, Any] | None, proposals: dict[str, dict]
+) -> bool:
     from src.company_decisions.requests import can_see
 
-    return can_see(viewer.caller, dict(row)) or _item_visible(viewer, item)
+    if can_see(viewer.caller, dict(row)):
+        return True
+    proposal = proposals.get(str(row.get("origin_ref") or ""))
+    return _item_visible(viewer, item) and _proposal_readable(viewer, proposal)
 
 
 def _evidence_reach(proposal_ids: Iterable[str]) -> dict[str, dict[str, Any]]:
@@ -335,14 +395,14 @@ def _names(viewer: Viewer, user_ids: Iterable[str]) -> list[str]:
 
 
 def _open_conflicts(viewer: Viewer, week_start: datetime) -> list[dict]:
-    from src.company_decisions.requests import can_see
+    from src.company_decisions.requests import can_decide
     from src.repositories import decision_requests_repo, memory_item_usage_repo, memory_items_repo
     from src.repositories.decision_requests_pg import OPEN
     from src.repositories.memory_item_usage_pg import DELIVERED, RETRIEVED
 
     rows = decision_requests_repo().memory_conflicts(statuses=[OPEN], since=None, limit=CONFLICT_LIMIT)
     proposals, items = _conflict_items(rows)
-    shown = [r for r in rows if _conflict_visible(viewer, r, _conflict_item(r, proposals, items))]
+    shown = [r for r in rows if _conflict_visible(viewer, r, _conflict_item(r, proposals, items), proposals)]
     reach = _evidence_reach(str(r.get("origin_ref") or "") for r in shown)
     item_ids = [str(i["id"]) for i in (_conflict_item(r, proposals, items) for r in shown) if i]
     teachers = memory_items_repo().teachers(item_ids, reader=org_reader()) if item_ids else {}
@@ -376,7 +436,7 @@ def _open_conflicts(viewer: Viewer, week_start: datetime) -> list[dict]:
                 "used_in": int(used.get(str(item["id"]), 0)) if item else 0,
                 "requested_at": row.get("requested_at"),
                 "last_seen": evidence["last"] or row.get("requested_at"),
-                "settle_url": settle_path(str(row["id"])) if can_see(viewer.caller, dict(row)) else None,
+                "settle_url": settle_path(str(row["id"])) if can_decide(viewer.caller, dict(row)) else None,
                 "page": None,
             }
         )
@@ -391,7 +451,7 @@ def _question_title(subject: str) -> str:
 def _questions(viewer: Viewer) -> tuple[list[Any], list[Any]]:
     from src.corporate_memory.open_questions import closed_groups, open_groups
 
-    if not viewer.admin:
+    if not viewer.admin or not viewer.reads_transcripts:
         return [], []
     return open_groups(), closed_groups()
 
@@ -494,14 +554,14 @@ def _agreed(row: Mapping[str, Any], proposals: dict[str, dict]) -> bool:
 
 
 def _settled_events(viewer: Viewer, since: datetime) -> list[dict]:
-    from src.corporate_memory.autopilot import AUTOPILOT_NAME
+    from src.corporate_memory.autopilot import AUTOPILOT_ACTOR
     from src.repositories import company_decisions_repo, decision_requests_repo
     from src.repositories.decision_requests_pg import DECIDED, WITHDRAWN
 
     rows = decision_requests_repo().memory_conflicts(statuses=[DECIDED, WITHDRAWN], since=since, limit=SOURCE_LIMIT)
     proposals, items = _conflict_items(rows)
     rows = [r for r in rows if r.get("status") == DECIDED or _agreed(r, proposals)]
-    shown = [r for r in rows if _conflict_visible(viewer, r, _conflict_item(r, proposals, items))]
+    shown = [r for r in rows if _conflict_visible(viewer, r, _conflict_item(r, proposals, items), proposals)]
     decisions = company_decisions_repo().get_many(str(r["decision_id"]) for r in shown if r.get("decision_id"))
     events = []
     for row in shown:
@@ -517,7 +577,7 @@ def _settled_events(viewer: Viewer, since: datetime) -> list[dict]:
                 fact=(statement if agreed else decision.get("statement")) or row.get("question") or "",
                 item_id=str(item["id"]) if item else None,
                 reason=row.get("close_note") if agreed else decision.get("rationale") or row.get("close_note"),
-                decided_by=AUTOPILOT_NAME if agreed else str(decision.get("decided_by_name") or "").strip() or None,
+                decided_by=_decider(viewer, AUTOPILOT_ACTOR) if agreed else str(decision.get("decided_by_name") or "").strip() or None,
             )
         )
     return events
@@ -546,7 +606,7 @@ def learned(user: dict, *, days: int, now: datetime | None = None) -> dict[str, 
     moment = now or datetime.now(UTC)
     since = moment - max(timedelta(days=days), FORTNIGHT)
     week_start = moment - WEEK
-    revisions, _ = _revision_events(viewer, since)
+    revisions, _, cut = _revision_events(viewer, since)
     events = [
         *revisions,
         *_removed_events(viewer, since),
@@ -602,4 +662,5 @@ def learned(user: dict, *, days: int, now: datetime | None = None) -> dict[str, 
         "contradictions": conflicts,
         "events": [e for e in events if _stamp(e["at"]) >= shown_since],
         "sees_refused": viewer.admin,
+        "events_cut": cut,
     }

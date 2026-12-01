@@ -33319,7 +33319,7 @@
                 "type": "null"
               }
             ],
-            "description": "The decide page, when the caller may open the request.",
+            "description": "The decide page, when the caller may decide the request.",
             "title": "Settle Url"
           },
           "used_in": {
@@ -33453,6 +33453,18 @@
             "description": "Why: the decision note, the retire note or the decision's rationale.",
             "title": "Reason"
           },
+          "revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The fact's revision this change made; Undo retires only while it is current.",
+            "title": "Revision"
+          },
           "sources": {
             "description": "Who it came from.",
             "items": {
@@ -33552,6 +33564,12 @@
             },
             "title": "Events",
             "type": "array"
+          },
+          "events_cut": {
+            "default": false,
+            "description": "True when `events` stops at the newest changes and older ones in the window are left out.",
+            "title": "Events Cut",
+            "type": "boolean"
           },
           "improvements": {
             "anyOf": [
@@ -105311,6 +105329,19 @@
       "MemoryRetireIn": {
         "additionalProperties": false,
         "properties": {
+          "expected_revision": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Retire only while the item is still at this revision; otherwise `409 item_changed`, so a retire confirmed on an older wording never removes a newer one.",
+            "title": "Expected Revision"
+          },
           "note": {
             "anyOf": [
               {

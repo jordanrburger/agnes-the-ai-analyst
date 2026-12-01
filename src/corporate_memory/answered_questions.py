@@ -1,17 +1,19 @@
 from __future__ import annotations
 
 import logging
+import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from src.corporate_memory.scope import MemoryReader
+from src.repositories.improvement_proposals_pg import QUESTIONS_CHECKED_KEY
 
 logger = logging.getLogger(__name__)
 
 PURPOSE = "memory_question_answered"
-CHECKED_KEY = "questions_checked_at"
+CHECKED_KEY = QUESTIONS_CHECKED_KEY
 MAX_QUESTIONS_PER_FACT = 3
 MAX_OTHER_FACTS = 2
 MIN_SHARED_WORDS = 2
@@ -120,22 +122,31 @@ def _fact_text(item: dict) -> str:
     return f"{item.get('title') or ''}. {item.get('statement') or ''}"
 
 
-def _close(question: Any, item: dict, reason: str) -> None:
+def _close(question: Any, item: dict, reason: str) -> bool:
     from src.corporate_memory.autopilot import AUTOPILOT_ACTOR
     from src.corporate_memory.open_questions import close_group
     from src.repositories import memory_open_questions_repo
-    from src.repositories.memory_open_questions_pg import QUESTION_ANSWERED
+    from src.repositories.memory_open_questions_pg import QUESTION_ANSWERED, QUESTION_DECISIONS
 
     note = reason or f"Answered by: {item.get('statement') or ''}"
-    with memory_open_questions_repo().transaction() as conn:
-        close_group(
-            question,
-            status=QUESTION_ANSWERED,
-            actor_id=AUTOPILOT_ACTOR,
-            note=note,
-            answer_signal_id=None,
-            conn=conn,
-        )
+    repo = memory_open_questions_repo()
+    with repo.question_lock(str(question.question_id)) as held:
+        if not held:
+            return False
+        with repo.transaction() as conn:
+            for wording in question.wordings:
+                row = repo.get(wording.question_key, conn=conn, reader=_reader())
+                if row is not None and row.get("status") in QUESTION_DECISIONS:
+                    return False
+            close_group(
+                question,
+                status=QUESTION_ANSWERED,
+                actor_id=AUTOPILOT_ACTOR,
+                note=note,
+                answer_signal_id=None,
+                conn=conn,
+            )
+    return True
 
 
 def check_fact(
@@ -154,7 +165,8 @@ def check_fact(
         verdict = ask(extractor, question, facts)
         if verdict is None or verdict[0] != str(item["id"]):
             continue
-        _close(question, item, verdict[1])
+        if not _close(question, item, verdict[1]):
+            continue
         questions.remove(question)
         found.append(Answered(str(question.question_id), str(item["id"]), verdict[1]))
         logger.info("brain: open question %s answered by %s: %s", question.question_id, item["id"], verdict[1])
@@ -171,7 +183,7 @@ def _mark(proposal_id: str | None) -> None:
     from src.repositories import improvement_proposals_repo
 
     if proposal_id:
-        improvement_proposals_repo().set_payload_value(proposal_id, CHECKED_KEY, datetime.now(UTC).isoformat())
+        improvement_proposals_repo().mark_questions_checked(proposal_id, datetime.now(UTC))
 
 
 def after_store(item_id: str, judging: Any) -> list[Answered]:
@@ -186,7 +198,9 @@ def after_store(item_id: str, judging: Any) -> list[Answered]:
     return found
 
 
-def sweep(judging: Any, *, limit: int = SWEEP_FACTS, now: datetime | None = None) -> list[Answered]:
+def sweep(
+    judging: Any, *, limit: int = SWEEP_FACTS, now: datetime | None = None, deadline: float | None = None
+) -> list[Answered]:
     from src.repositories import improvement_proposals_repo, memory_items_repo
 
     moment = now or datetime.now(UTC)
@@ -207,6 +221,8 @@ def sweep(judging: Any, *, limit: int = SWEEP_FACTS, now: datetime | None = None
     current = items_repo.current_many([str(r["item_id"]) for r in waiting], reader=_reader())
     found: list[Answered] = []
     for row in waiting:
+        if deadline is not None and time.monotonic() >= deadline:
+            break
         item = current.get(str(row["item_id"]))
         if item is not None and questions and int(item.get("revision") or 0) == int(row["revision"]):
             found += check_fact(item, questions, extractor=judging.model(), nearest=judging.nearest)

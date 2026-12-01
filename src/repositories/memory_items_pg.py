@@ -516,13 +516,16 @@ class MemoryItemsPgRepository:
         with self._engine.connect() as conn:
             return {row["id"]: row for row in self._rows(conn, stmt)}
 
-    def revisions_since(self, since: datetime, *, limit: int, reader: MemoryReader) -> list[dict]:
+    def revisions_since(
+        self, since: datetime, *, limit: int, reader: MemoryReader, until: datetime | None = None
+    ) -> list[dict]:
         reader.require_organisation()
         revisions, items = self._revisions, self._items
         recent = sa.select(revisions.c.item_id).where(revisions.c.created_at >= since)
-        previous = sa.func.lag(revisions.c.statement).over(
-            partition_by=revisions.c.item_id, order_by=revisions.c.revision
-        )
+
+        def previous(column: Any) -> Any:
+            return sa.func.lag(column).over(partition_by=revisions.c.item_id, order_by=revisions.c.revision)
+
         ranked = (
             sa.select(
                 revisions.c.id,
@@ -535,7 +538,10 @@ class MemoryItemsPgRepository:
                 revisions.c.proposal_id,
                 revisions.c.created_by,
                 revisions.c.created_at,
-                previous.label("previous_statement"),
+                previous(revisions.c.statement).label("previous_statement"),
+                previous(revisions.c.scope).label("previous_scope"),
+                previous(revisions.c.domain_ids).label("previous_domain_ids"),
+                previous(revisions.c.proposal_id).label("previous_proposal_id"),
             )
             .where(revisions.c.item_id.in_(recent))
             .subquery()
@@ -543,12 +549,23 @@ class MemoryItemsPgRepository:
         stmt = (
             sa.select(ranked, items.c.status.label("item_status"), items.c.private_source_at)
             .join(items, items.c.id == ranked.c.item_id)
-            .where(ranked.c.created_at >= since, reader.item_clause(items))
+            .where(
+                ranked.c.created_at >= since,
+                ranked.c.created_at <= until if until is not None else sa.true(),
+                reader.item_clause(items),
+            )
             .order_by(ranked.c.created_at.desc(), ranked.c.id)
             .limit(limit)
         )
         with self._engine.connect() as conn:
-            return [{**r._mapping, "domain_ids": list(r.domain_ids or [])} for r in conn.execute(stmt)]
+            return [
+                {
+                    **r._mapping,
+                    "domain_ids": list(r.domain_ids or []),
+                    "previous_domain_ids": list(r.previous_domain_ids or []),
+                }
+                for r in conn.execute(stmt)
+            ]
 
     def retired_since(self, since: datetime, *, limit: int, reader: MemoryReader) -> list[dict]:
         reader.require_organisation()

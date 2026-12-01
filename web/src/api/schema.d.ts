@@ -33161,6 +33161,7 @@ export interface components {
             kind: "learned" | "changed" | "removed" | "refused" | "settled";
             page?: components["schemas"]["BrainLearnedPageOut"] | null;
             reason?: string | null;
+            revision?: number | null;
             sources: components["schemas"]["BrainLearnedSourceOut"][];
         };
         BrainLearnedGrownPageOut: {
@@ -33178,6 +33179,7 @@ export interface components {
             daily: components["schemas"]["BrainLearnedDayOut"][];
             days: number;
             events: components["schemas"]["BrainLearnedEventOut"][];
+            events_cut: boolean;
             improvements?: components["schemas"]["BrainLearnedImprovementsOut"] | null;
             last_week: components["schemas"]["BrainLearnedTallyOut"];
             pages: components["schemas"]["BrainLearnedGrownPageOut"][];
@@ -43903,6 +43905,7 @@ export interface components {
             to: "memory";
         };
         MemoryRetireIn: {
+            expected_revision?: number | null;
             note?: string | null;
         };
         MemoryRetiredItemOut: {
