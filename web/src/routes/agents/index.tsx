@@ -76,6 +76,12 @@ import { useReadOnOpen } from '../../features/agents-list/useReadOnOpen'
 import { TopicTree } from '../../features/agents-list/TopicTree'
 import { SimpleDisplayMenu } from '../../features/agents-list/SimpleDisplayMenu'
 import { readSimpleDisplay, simpleDisplaySearch } from '../../features/agents-list/simpleDisplay'
+import {
+  openTopicsOf,
+  readTopicExpansion,
+  topicsExpanded,
+  withTopicExpansion,
+} from '../../features/agents-list/topicExpansion'
 import { conversationApi } from '../../features/agent-conversation/api'
 import { prefetchMainHistory } from '../../features/chat/historyCache'
 import type { RailConversation } from '../../features/chat/api'
@@ -1062,6 +1068,7 @@ function AgentsRoute() {
     () => document.getElementById('rail-agents')?.dataset.topics === '1',
   )
   const topicsOn = railTopics || bootstrap.switches?.agent_topics === true
+  const [topicChoices, setTopicChoices] = useState(readTopicExpansion)
   const listTopics = useQuery({
     queryKey: ['agent-topics-list', openAgent?.id ?? null],
     queryFn: () => conversationApi.topics(openAgent?.id ?? ''),
@@ -1175,6 +1182,12 @@ function AgentsRoute() {
       search: (s) => ({ ...s, open: openAgent.id, session: sessionId, run: undefined }),
     })
   }
+  const openTopicOf = (agent: AgentIndexRow, sessionId: string) =>
+    void navigate({ search: (s) => ({ ...s, open: agent.id, session: sessionId, run: undefined }) })
+  const topicsOf = (agent: AgentIndexRow) =>
+    agent.id === openAgent?.id && listTopics.isSuccess
+      ? listTopics.data
+      : openTopicsOf(byAgent.get(agent.id))
 
   const listState = index.isPending ? 'loading' : index.isError ? 'failed' : 'ready'
   const schedulesState = ownerSchedules.isPending
@@ -1439,23 +1452,36 @@ function AgentsRoute() {
           topicsOn={topicsOn}
         />
       }
-      under={(agent) =>
-        topicsOn &&
-        simpleDisplay.topics &&
-        openAgent &&
-        agent.id === openAgent.id &&
-        listTopics.isSuccess ? (
+      topicToggle={(agent) => {
+        if (!topicsOn || !simpleDisplay.topics) return undefined
+        const count = topicsOf(agent).filter((t) => !t.closed_at).length
+        if (count === 0) return undefined
+        const expanded = topicsExpanded(agent.id, openAgent?.id, topicChoices)
+        return {
+          expanded,
+          count,
+          onToggle: () => setTopicChoices(withTopicExpansion(topicChoices, agent.id, !expanded)),
+        }
+      }}
+      under={(agent) => {
+        if (!topicsOn || !simpleDisplay.topics) return null
+        const isOpen = agent.id === openAgent?.id
+        if (isOpen && !listTopics.isSuccess) return null
+        const topics = topicsOf(agent)
+        const shown =
+          topicsExpanded(agent.id, openAgent?.id, topicChoices) || (isOpen && topics.length === 0)
+        return shown ? (
           <TopicTree
             agentId={agent.id}
             agentName={agent.name}
-            topics={listTopics.data}
-            sessionId={search.session ?? null}
-            onOpen={openTopicInList}
+            topics={topics}
+            sessionId={isOpen ? (search.session ?? null) : null}
+            onOpen={isOpen ? openTopicInList : (sessionId) => openTopicOf(agent, sessionId)}
             actions={topicActions}
             doneMode={simpleDisplay.done ? 'shown' : 'hidden'}
           />
         ) : null
-      }
+      }}
     />
   ) : (
     <AgentsList

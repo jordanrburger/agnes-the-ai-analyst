@@ -101,6 +101,7 @@ export function TopicTree({
   const done = useQuery({
     queryKey: [DONE_TOPICS_KEY, agentId],
     queryFn: () => conversationApi.doneTopics(agentId),
+    enabled: doneMode !== 'hidden' || sessionId !== null,
     retry: false,
   })
   const { term, setTerm } = useUrlSearchTerm('topics_q', {

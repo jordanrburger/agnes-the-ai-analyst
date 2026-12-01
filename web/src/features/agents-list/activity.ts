@@ -9,6 +9,7 @@ export interface ConversationActivity {
   last_message_role?: 'user' | 'assistant' | null
   agent_post_seq?: number
   read_seq?: number
+  topics?: { session_id: string; title?: string | null; unread: boolean }[]
 }
 
 export interface FinishedRun {

@@ -2213,6 +2213,26 @@ body:has(#agent-panel-asks-before[aria-expanded='true'])
   }
 }
 
+@media (hover: hover) {
+  .agents-split__scroll.agents-simple
+    .list-row[data-action-reveal]:has(.agents-topic-toggle)
+    .list-row__action {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .agents-split__scroll.agents-simple
+    .list-row[data-action-reveal]:has(.agents-topic-toggle):not(
+      :hover,
+      :focus-within,
+      :has(.list-row__action [data-state='open'])
+    )
+    .list-row__action
+    > :not(.agents-topic-toggle) {
+    visibility: hidden;
+  }
+}
+
 @media (hover: none) {
   .agents-simple .list-row[data-action-reveal]:not([data-size='hero']) .list-row__action {
     position: static;

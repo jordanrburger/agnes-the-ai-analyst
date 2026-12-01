@@ -10,7 +10,7 @@ import { PHONE_QUERY, useNarrow } from '../../patterns/useNarrow'
 import { onListKeys } from './AgentRow'
 import { AgnesRow } from './AgnesRow'
 import { NoMatches } from './NoMatches'
-import { SimpleAgentRow } from './SimpleAgentRow'
+import { SimpleAgentRow, type TopicToggle } from './SimpleAgentRow'
 import { AgentListSkeleton, rememberedListRows, rememberListRows } from './skeletons'
 import type { RowState } from './activity'
 import { searchText, type AgentIndexRow } from './model'
@@ -37,6 +37,7 @@ export interface SimpleAgentsListProps {
   under?: (agent: AgentIndexRow) => ReactNode
   display?: ReactNode
   preview?: boolean
+  topicToggle?: (agent: AgentIndexRow) => TopicToggle | undefined
 }
 
 export function SimpleAgentsList({
@@ -61,6 +62,7 @@ export function SimpleAgentsList({
   under,
   display,
   preview = true,
+  topicToggle,
 }: SimpleAgentsListProps) {
   const phone = useNarrow(PHONE_QUERY)
   const [skeletonRows] = useState(rememberedListRows)
@@ -97,6 +99,7 @@ export function SimpleAgentsList({
                 onOpen={onOpen}
                 onRename={onRename}
                 onRenameDone={onRenameDone}
+                topicToggle={topicToggle?.(agent)}
               />
               {under?.(agent)}
             </Fragment>
