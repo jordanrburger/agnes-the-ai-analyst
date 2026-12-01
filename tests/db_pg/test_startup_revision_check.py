@@ -521,6 +521,11 @@ def test_ensure_boots_a_database_stamped_with_an_earlier_search_index_id(pg_unde
             ("document_source_collections", "document_reader_workbooks", "memory_signal_placements"),
         ),
         ("0716_personal_agent_merged", "0715_ontology_type_undo", ("memory_signal_placements",)),
+        (
+            "0717_personal_agent_merged",
+            "0716_memory_signal_placements",
+            ("account_email_changes", "account_merges"),
+        ),
     ],
 )
 def test_ensure_boots_a_database_stamped_with_an_earlier_personal_agent_merged_id(

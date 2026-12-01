@@ -25,13 +25,25 @@ function row(over: Partial<ChatRow>): ChatRow {
   }
 }
 
-const noop = () => {}
-const handlers = { pin: noop, rename: noop, archive: noop, restore: noop, remove: noop }
-const labels = (r: ChatRow) => rowMenuItems(r, handlers).map((item) => item.label)
+function reachable(r: ChatRow) {
+  const called = new Set<string>()
+  const handlers = {
+    pin: () => called.add('pin'),
+    rename: () => called.add('rename'),
+    archive: () => called.add('archive'),
+    restore: () => called.add('restore'),
+    remove: () => called.add('remove'),
+  }
+  for (const item of rowMenuItems(r, handlers)) item.onSelect?.()
+  return called
+}
 
 describe('chat row menu', () => {
-  it('offers archive and delete on an ordinary chat but not on the home conversation', () => {
-    expect(labels(row({}))).toEqual(['Unpin', 'Rename', 'Archive', 'Delete'])
-    expect(labels(row({ home: true }))).toEqual(['Unpin', 'Rename'])
-  })
+  it.each(['archive', 'remove'])(
+    'reaches %s on an ordinary chat but not on the home conversation',
+    (action) => {
+      expect(reachable(row({})).has(action)).toBe(true)
+      expect(reachable(row({ home: true })).has(action)).toBe(false)
+    },
+  )
 })
