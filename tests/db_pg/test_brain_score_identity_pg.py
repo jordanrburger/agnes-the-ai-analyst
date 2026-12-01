@@ -680,3 +680,95 @@ def test_query_audit_row_names_initiator_persona_run_and_quota_charges_runner(sc
     tracker.record_bytes("analyst@test.com", tracker._max_daily_bytes + 1)
     uncapped = client.post("/api/query", headers=scoring_world.chat_headers(), json={"sql": "SELECT count(*) FROM ue"})
     assert uncapped.status_code != 429, uncapped.text
+
+
+@pytest.fixture
+def tail_world(scoring_world, super_admin_on):
+    from src.repositories import (
+        chat_session_repo,
+        resource_grants_repo,
+        user_group_members_repo,
+        user_groups_repo,
+        users_repo,
+    )
+
+    scoring_world.client.app.state.chat_repo = chat_session_repo()
+
+    super_admin_on(["admin@test.com", "analyst@test.com"])
+    users_repo().create(id="admin2", email="admin2@test.com", name="Admin Two")
+    user_group_members_repo().add_member("admin2", _admin_group_id(), source="system_seed")
+    group = user_groups_repo().create(name="compliance", description="t", created_by="t")
+    user_group_members_repo().add_member("admin2", group["id"], source="admin", added_by="t")
+    resource_grants_repo().create(group["id"], "transcript_access", "transcript_access", "t")
+
+    def headers(user_id: str, email: str) -> dict:
+        return {"Authorization": f"Bearer {create_access_token(user_id, email)}"}
+
+    scoring_world.tail_headers = {
+        "admin1": headers("admin1", "admin@test.com"),
+        "admin2": headers("admin2", "admin2@test.com"),
+    }
+    return scoring_world
+
+
+def test_tail_ticket_and_socket_refuse_an_admin_who_may_not_view_as_a_protected_persona(tail_world):
+    from starlette.websockets import WebSocketDisconnect
+
+    from app.api.admin_chat import _issue_admin_ticket
+
+    path = f"/admin/chat/{tail_world.session_id}"
+    refused = tail_world.client.post(f"{path}/tail-ticket", headers=tail_world.tail_headers["admin2"])
+    assert refused.status_code == 403 and refused.json()["detail"] == "transcript_withheld"
+    assert tail_world.client.post(f"{path}/tail-ticket", headers=tail_world.tail_headers["admin1"]).status_code == 200
+    with pytest.raises(WebSocketDisconnect) as closed:
+        with tail_world.client.websocket_connect(f"{path}/tail?ticket={_issue_admin_ticket('admin2')}") as ws:
+            ws.receive_json()
+    assert closed.value.code == 4403
+
+
+def test_tail_refuses_a_runner_session_without_a_binding(tail_world):
+    from app.auth.system_users import BRAIN_SCORE_RUNNER_USER_EMAIL
+    from app.chat.types import Surface
+    from src.repositories import chat_session_repo
+
+    unbound = chat_session_repo().create_session(user_email=BRAIN_SCORE_RUNNER_USER_EMAIL, surface=Surface.API).id
+    response = tail_world.client.post(f"/admin/chat/{unbound}/tail-ticket", headers=tail_world.tail_headers["admin1"])
+    assert response.status_code == 403
+
+
+def test_an_admin_cannot_view_as_the_runner(scoring_world, monkeypatch):
+    from app.auth import view_as
+    from app.auth.dependencies import _maybe_view_as
+    from app.web.server_routes import _begin_view_as
+
+    monkeypatch.setattr(view_as, "binding_is_possible", lambda token: True)
+    monkeypatch.setattr("app.auth.dependencies.non_interactive_credential_kind", lambda request: None)
+    admin = {"id": INITIATOR, "email": "admin@test.com"}
+    request = SimpleNamespace(cookies={})
+    with pytest.raises(HTTPException) as refused:
+        _begin_view_as(request, admin, scoring_world.runner["id"], "/")
+    assert refused.value.status_code == 403
+    ticket = view_as.sign_ticket(
+        viewer_user_id=INITIATOR,
+        viewer_email="admin@test.com",
+        target_user_id=scoring_world.runner["id"],
+        target_email=scoring_world.runner["email"],
+    )
+    token = view_as.set_active_for_request(view_as.verify_ticket(ticket))
+    try:
+        assert _maybe_view_as(admin, None) is None
+    finally:
+        view_as.reset_for_request(token)
+
+
+def test_owner_routes_answer_404_for_a_scoring_session(scoring_world):
+    from src.repositories import agents_repo, chat_session_repo
+
+    scoring_world.client.app.state.chat_repo = chat_session_repo()
+
+    agents_repo().create(id="own", owner_user_id=PERSONA, name="Own", slug="own")
+    session_id = scoring_world.bind_second_session(attempt="att-own", agent_id="own")
+    for sid in (scoring_world.session_id, session_id):
+        for path in (f"/api/chat/sessions/{sid}/messages", f"/api/v1/sessions/{sid}"):
+            response = scoring_world.client.get(path, headers=scoring_world.analyst_headers)
+            assert response.status_code == 404, path

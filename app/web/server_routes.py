@@ -423,6 +423,10 @@ def _begin_view_as(request: Request, user: dict, user_id: str, return_to: str) -
     if not target:
         raise HTTPException(status_code=404, detail="User not found")
     guard_protected_account(str(target["id"]), user)
+    from app.auth.scoring_identity import is_scoring_runner
+
+    if is_scoring_runner(target.get("email")):
+        raise HTTPException(status_code=403, detail="view_as_refused_system_identity")
     if not bool(target.get("active", True)):
         raise HTTPException(status_code=400, detail="view_as_inactive_user")
 

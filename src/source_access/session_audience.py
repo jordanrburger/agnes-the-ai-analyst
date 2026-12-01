@@ -263,8 +263,11 @@ def delegated_answer_may_return(parent_id: str, child_id: str) -> bool:
 def hidden_under_view_as(session: object, user: object) -> bool:
     if session is None:
         return False
+    from app.auth.scoring_identity import session_is_scoring
     from src.source_access.principal import is_view_as
 
+    if session_is_scoring(session):
+        return True
     if not is_view_as(user):
         return False
     if getattr(session, "private_since", None) is not None:

@@ -26,7 +26,7 @@ from app.chat.readiness import (
     test_vertex_credentials,
     test_wif_credentials,
 )
-from app.chat.workdir import session_dir_for
+from app.chat.runtime_workspace import workspace_dir
 from app.coordination.base import CoordinationUnavailable
 from app.coordination.factory import coordination
 from src.audit_helpers import log_safe
@@ -421,8 +421,10 @@ async def tail_ticket(
     if session is None:
         raise HTTPException(status_code=404, detail="session_not_found")
     if _withheld_from_admins(session):
+        _log_tail_withheld(admin["id"], chat_id)
         raise HTTPException(status_code=403, detail="transcript_withheld")
     if await run_in_threadpool(_scoring_withheld, session, admin["id"]):
+        _log_tail_withheld(admin["id"], chat_id)
         raise HTTPException(status_code=403, detail="transcript_withheld")
     if _tail_unrated(admin, chat_id):
         raise HTTPException(status_code=403, detail=_TAIL_PENDING)
@@ -472,9 +474,11 @@ async def admin_tail(ws: WebSocket, chat_id: str, ticket: str = ""):
         await ws.close(code=4404)
         return
     if _withheld_from_admins(s):
+        _log_tail_withheld(user_id, chat_id)
         await ws.close(code=4403, reason="transcript_withheld")
         return
     if await asyncio.to_thread(_scoring_withheld, s, user_id):
+        _log_tail_withheld(user_id, chat_id)
         await ws.close(code=4403, reason="transcript_withheld")
         return
     if await asyncio.to_thread(_tail_unrated_for, user_id, chat_id):
@@ -499,7 +503,7 @@ async def admin_tail(ws: WebSocket, chat_id: str, ticket: str = ""):
         await ws.close()
         return
     try:
-        log_path = session_dir_for(s.user_email, chat_id) / "run.log"
+        log_path = await asyncio.to_thread(workspace_dir, s) / "run.log"
     except ValueError:
         await ws.send_json({"type": "no_log"})
         await ws.close()
@@ -560,20 +564,30 @@ def _repository_touched_now(repo, chat_id: str) -> bool:
 
 
 def _scoring_withheld(session, viewer_user_id: str) -> bool:
-    from app.auth.admin_gate import person_is_admin
-    from app.auth.scoring_identity import binding_of_session
-    from app.auth.view_as import viewer_still_permitted
-    from src.repositories import users_repo
+    from dataclasses import replace
+
+    from app.auth.admin_gate import run_with_gate_state
+    from app.auth.scoring_identity import ScoringAuthorityLost, _check_authority, binding_of_session, session_is_scoring
 
     binding = binding_of_session(session)
     if binding is None:
-        return False
-    if not person_is_admin(viewer_user_id):
+        return session_is_scoring(session)
+    try:
+        run_with_gate_state(None, _check_authority, replace(binding, initiator_user_id=viewer_user_id))
+    except ScoringAuthorityLost:
         return True
-    if not viewer_still_permitted(viewer_user_id, binding.acting_user_id):
-        return True
-    persona = users_repo().get_by_id(binding.acting_user_id)
-    return persona is None or persona.get("active") is False or persona.get("deactivated_at") is not None
+    return False
+
+
+def _log_tail_withheld(user_id: str, chat_id: str) -> None:
+    log_safe(
+        user_id=user_id,
+        action="chat.session.tail_rejected",
+        resource=f"chat_session:{chat_id}",
+        params={"reason": "transcript_withheld"},
+        result="denied",
+        client_kind="web",
+    )
 
 
 def _scoring_withheld_now(repo, chat_id: str, viewer_user_id: str) -> bool:
