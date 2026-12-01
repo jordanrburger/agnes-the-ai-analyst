@@ -44,7 +44,9 @@ def _chunk_statements(engine) -> list[str]:
     seen: list[str] = []
 
     def record(conn, cursor, statement, parameters, context, executemany):
-        if "corpus_chunks" in statement and not statement.lstrip().startswith("SELECT EXISTS"):
+        if "corpus_chunks" in statement and not statement.lstrip().startswith(
+            ("SELECT EXISTS", "SELECT DISTINCT cardinality(")
+        ):
             seen.append(statement)
 
     sa.event.listen(engine, "before_cursor_execute", record)
