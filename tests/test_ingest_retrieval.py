@@ -987,14 +987,24 @@ def test_search_reranks_the_candidates_and_keeps_the_order_when_the_reranker_fai
         ],
     )
     scope = collection_scope([cid])
-    query = "invoice payment terms"
+    query = "which invoice payment terms apply to this contract"
     plain = search(scope, query, k=2)
+    lookups = (
+        "invoice payment terms",
+        "Invoice Payment Terms Contract Overview",
+        "which invoice payment terms apply to INV-42",
+    )
+    lookup_plain = [search(scope, text, k=2) for text in lookups]
     assert len(plain) == 2
     assert 3 not in [h["ordinal"] for h in plain]
     assert rerank_endpoint["requests"] == []
 
     on["collections_rerank"] = True
-    rerank_endpoint.update(mode="error", favour="zzmarker")
+    rerank_endpoint.update(mode="ok", favour="zzmarker")
+    assert [search(scope, text, k=2) for text in lookups] == lookup_plain
+    assert rerank_endpoint["requests"] == []
+
+    rerank_endpoint.update(mode="error")
     failed = search(scope, query, k=2)
     assert [h["chunk_id"] for h in failed] == [h["chunk_id"] for h in plain]
 
