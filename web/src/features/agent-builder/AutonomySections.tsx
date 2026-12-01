@@ -24,7 +24,9 @@ export function AutonomySections({
   toolsRuntime,
   modelRouting,
   afterExecution,
+  keys,
 }: {
+  keys?: readonly AutonomyKey[]
   autonomy: Autonomy
   first: number
   open: SectionOpenState
@@ -39,23 +41,30 @@ export function AutonomySections({
     open: open.isOpen(key),
     onOpenChange: (next) => open.setOpen(key, next),
   })
+  const shown = (key: AutonomyKey) => !keys || keys.includes(key)
   return (
     <>
-      <TriggersSection
-        chrome={chrome('triggers')}
-        autonomy={autonomy}
-        inboundEnabled={inboundEnabled}
-      />
-      <ApprovalsSection chrome={chrome('approvals')} autonomy={autonomy} />
-      <GitAccessSection chrome={chrome('credentials')} autonomy={autonomy} />
-      <ExecutionSection
-        chrome={chrome('execution')}
-        autonomy={autonomy}
-        toolsRuntime={toolsRuntime}
-        modelRouting={modelRouting}
-      />
-      {afterExecution?.(first + AUTONOMY_KEYS.indexOf('execution') + 1)}
-      <RunsSection chrome={chrome('runs')} autonomy={autonomy} />
+      {shown('triggers') && (
+        <TriggersSection
+          chrome={chrome('triggers')}
+          autonomy={autonomy}
+          inboundEnabled={inboundEnabled}
+        />
+      )}
+      {shown('approvals') && <ApprovalsSection chrome={chrome('approvals')} autonomy={autonomy} />}
+      {shown('credentials') && (
+        <GitAccessSection chrome={chrome('credentials')} autonomy={autonomy} />
+      )}
+      {shown('execution') && (
+        <ExecutionSection
+          chrome={chrome('execution')}
+          autonomy={autonomy}
+          toolsRuntime={toolsRuntime}
+          modelRouting={modelRouting}
+        />
+      )}
+      {shown('execution') && afterExecution?.(first + AUTONOMY_KEYS.indexOf('execution') + 1)}
+      {shown('runs') && <RunsSection chrome={chrome('runs')} autonomy={autonomy} />}
     </>
   )
 }

@@ -95,6 +95,8 @@ export function compactPanelApi(api: ApiClient) {
     client: api,
     saveKnowledge: (agentId: string, knowledge: string[]) =>
       unwrap(api.PUT('/api/v1/agents/{agent_id}', { ...agentPath(agentId), body: { knowledge } })),
+    savePlugins: (agentId: string, plugins: string[]) =>
+      unwrap(api.PUT('/api/v1/agents/{agent_id}', { ...agentPath(agentId), body: { plugins } })),
     adminTools: (agentId: string): Promise<AgentAdminTools> =>
       unwrap(api.GET('/api/me/preferences/admin-tools/agents/{agent_id}', agentPath(agentId))),
     setAdminTools: (agentId: string, enabled: boolean): Promise<AgentAdminTools> =>

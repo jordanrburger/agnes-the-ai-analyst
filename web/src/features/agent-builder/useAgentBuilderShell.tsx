@@ -28,7 +28,9 @@ import { ChannelsSection } from './ChannelsSection'
 import { AutonomySections, sectionId } from './AutonomySections'
 import { AUTONOMY_KEYS, partialSaveToast } from './autonomyModel'
 import { BoundariesSection } from './BoundariesSection'
-import { ConfigPane } from './ConfigPane'
+import { AddressField, ConfigPane } from './ConfigPane'
+import { IdentitySection } from './IdentitySection'
+import { SettingsGroup } from './SettingsGroup'
 import { plannedSurfaces } from './ingredients'
 import { InstructionHistorySection } from './InstructionHistorySection'
 import { LeadTabs, type LeadTab } from './LeadTabs'
@@ -589,6 +591,155 @@ export function useAgentBuilderShell(
       (channelsShown ? 1 : 0) +
       (context.switches.instruction_history && !historyGone ? 1 : 0)
     : voiceStart
+  const inGroup = (...keys: string[]) => !!linked && keys.includes(linked)
+  const historyShown = owner && !isNew && !!context.switches.instruction_history
+  const settingsConfig = (
+    <SectionLinkContext.Provider value={linked}>
+      {voiceBar}
+      <SettingsGroup
+        title="How it talks"
+        note="its tone, greeting and instructions"
+        defaultOpen={!linked || inGroup('identity', 'instructions', 'history', 'standing')}
+      >
+        <IdentitySection
+          number={1}
+          agent={agent}
+          readOnly={!editable}
+          onEdit={builder.edit}
+          toneOnly
+        />
+        {instructionsShown && (
+          <InstructionsArtifactSection
+            key={`instructions-${agent.id}`}
+            chrome={chrome('instructions', 2)}
+            client={more.client}
+            agentId={agent.id}
+          />
+        )}
+        {historyShown && (
+          <InstructionHistorySection
+            api={api}
+            agentId={agent.id}
+            slug={agent.slug}
+            instructions={agent.instructions}
+            dirty={builder.dirty}
+            number={3}
+            onRestored={builder.adoptInstructions}
+          />
+        )}
+        {standingShown && <StandingSection api={api} agentId={agent.id} owner={owner} number={4} />}
+      </SettingsGroup>
+      <SettingsGroup
+        title="Where it works"
+        note="chat, team channels and voice calls"
+        defaultOpen={inGroup('surfaces', 'channels', 'voice')}
+      >
+        {ingredients.moreSections}
+        {owner && !isNew && context.switches.chat_channels && (
+          <ChannelsSection api={api} agentId={agent.id} number={2} />
+        )}
+        {voiceShown && (
+          <VoiceSection
+            chrome={chrome('voice', 3)}
+            work={more}
+            ready={context.voice.ready}
+            agentName={agent.name}
+            slug={agent.slug ?? ''}
+          />
+        )}
+      </SettingsGroup>
+      <SettingsGroup
+        title="What it may do on its own"
+        note="without asking you first"
+        defaultOpen={inGroup('approvals', 'triggers', 'actionpolicy', 'spending')}
+      >
+        {target && (
+          <AutonomySections
+            key={`own-${target.id}`}
+            autonomy={autonomy}
+            first={1}
+            keys={['approvals', 'triggers']}
+            open={{
+              isOpen: (key) => !!openSections[key],
+              setOpen: (key, open) => setOpenSections((was) => ({ ...was, [key]: open })),
+            }}
+            inboundEnabled={context.switches.inbound_triggers}
+            toolsRuntime={context.switches.tools_runtime}
+            modelRouting={!!context.switches.model_routing}
+          />
+        )}
+        {mineOwner && (
+          <ActionPolicySection
+            chrome={chrome('actionpolicy', 3)}
+            work={more}
+            reportActions={context.switches.report_actions}
+          />
+        )}
+        {(ownerSpending || recipientSpending) && context.wallet && (
+          <SpendingSection
+            key={`spending-${agent.id}`}
+            chrome={chrome('spending', 4)}
+            client={more.client}
+            agent={spendingAgent}
+            wallet={context.wallet}
+          />
+        )}
+        {recipientApprovals && (
+          <SharedApprovalsSection
+            key={`approvals-${agent.id}`}
+            chrome={chrome('approvals', 5)}
+            agentId={agent.id}
+            client={autonomy.client}
+          />
+        )}
+      </SettingsGroup>
+      <SettingsGroup
+        title="Limits"
+        note="how long and how much a run may take"
+        defaultOpen={inGroup('execution', 'boundaries')}
+      >
+        {target && (
+          <AutonomySections
+            key={`limits-${target.id}`}
+            autonomy={autonomy}
+            first={1}
+            keys={['execution']}
+            open={{
+              isOpen: (key) => !!openSections[key],
+              setOpen: (key, open) => setOpenSections((was) => ({ ...was, [key]: open })),
+            }}
+            inboundEnabled={context.switches.inbound_triggers}
+            toolsRuntime={context.switches.tools_runtime}
+            modelRouting={!!context.switches.model_routing}
+          />
+        )}
+        <BoundariesSection number={2} facts={autonomy.facts.data} limits={context.daily_limit} />
+      </SettingsGroup>
+      <SettingsGroup
+        title="For developers"
+        note="its address for scripts and Git access"
+        defaultOpen={inGroup('credentials', 'address')}
+      >
+        <AddressField agent={agent} />
+        {target && (
+          <AutonomySections
+            key={`dev-${target.id}`}
+            autonomy={autonomy}
+            first={1}
+            keys={['credentials']}
+            open={{
+              isOpen: (key) => !!openSections[key],
+              setOpen: (key, open) => setOpenSections((was) => ({ ...was, [key]: open })),
+            }}
+            inboundEnabled={context.switches.inbound_triggers}
+            toolsRuntime={context.switches.tools_runtime}
+            modelRouting={!!context.switches.model_routing}
+          />
+        )}
+      </SettingsGroup>
+      {dialogs}
+    </SectionLinkContext.Provider>
+  )
   const shell: BuilderShellProps = {
     header,
     configLabel: 'Configuration',
@@ -771,7 +922,7 @@ export function useAgentBuilderShell(
   if (!settingsMode) return { shell, about }
   const settingsHeader: BuilderShellProps['header'] = {
     title: name,
-    subtitle: 'Advanced settings',
+    subtitle: editable ? 'Advanced settings · changes save as you make them' : 'Advanced settings',
     back: {
       href: `/agents?open=${encodeURIComponent(agent.id)}`,
       label: `Back to ${name}’s chat`,
@@ -792,9 +943,8 @@ export function useAgentBuilderShell(
   return {
     shell: {
       header: settingsHeader,
-      config: shell.config,
+      config: settingsConfig,
       configLabel: 'Advanced settings',
-      configHint: editable ? 'changes save as you make them' : undefined,
       dirty: shell.dirty,
       leave: shell.leave,
       tabParam: shell.tabParam,

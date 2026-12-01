@@ -70,11 +70,14 @@ Where your admin retired the agent builder, you make and change agents without i
   agent its role, instructions, tone and greeting; the data and schedule it suggests arrive as a
   card you apply or decline. **Use template** in the template gallery does the same for a new agent.
 - The [agent panel](#the-agent-panel) beside the conversation edits the name, what it does, its
-  instructions and what it checks with you, adds or edits a schedule, and adds data or files.
-- **Advanced settings**, in the panel and in the conversation's ⋯ menu, holds everything else:
-  tone and greeting, data and capabilities, schedules, triggers, approvals, allowed actions, run
-  limits, credentials, team channels, voice, spending and boundaries. Each change saves as you make
-  it. Links to the old builder open this page.
+  instructions and what it checks with you, adds or edits a schedule, and adds data or files, a
+  skill or plugin, or a connection.
+- **Advanced settings**, in the panel and in the conversation's ⋯ menu, holds the rest in five
+  groups: **How it talks** (tone, greeting, where its instructions come from), **Where it works**
+  (chat, team channels, voice calls), **What it may do on its own** (approvals, triggers, allowed
+  actions, spending), **Limits** (run limits and daily boundaries) and **For developers** (its
+  address for scripts and Git access). Each change saves as you make it. Links to the old builder
+  open this page, or the agent's chat for its schedules, data and runs.
 - Asking {{ brand }} in a chat to create or change an agent works as before.
 
 ## Building an agent

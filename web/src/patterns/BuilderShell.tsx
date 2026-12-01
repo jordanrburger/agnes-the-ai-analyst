@@ -451,20 +451,24 @@ function Pane({
   label,
   hint,
   progress,
+  bare = false,
   children,
 }: {
   label: string
   hint?: string
   progress?: ReactNode
+  bare?: boolean
   children: ReactNode
 }) {
   return (
     <section className="builder-shell__config" aria-label={label}>
-      <header className="builder-shell__config-head">
-        <h2>{label}</h2>
-        {hint && <p>{hint}</p>}
-        {progress}
-      </header>
+      {bare ? null : (
+        <header className="builder-shell__config-head">
+          <h2>{label}</h2>
+          {hint && <p>{hint}</p>}
+          {progress}
+        </header>
+      )}
       <div className="builder-shell__config-body">{children}</div>
     </section>
   )
@@ -501,7 +505,7 @@ export function BuilderShell(props: BuilderShellProps) {
       <div className="builder-shell builder-shell--settings">
         <PageHeader {...header} />
         <div className="builder-shell__settings">
-          <Pane label={configLabel} hint={configHint} progress={configAside}>
+          <Pane label={configLabel} bare>
             {config}
           </Pane>
         </div>

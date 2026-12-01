@@ -202,7 +202,6 @@ describe('BuilderShell settingsOnly', () => {
           header={{ title: 'Brain', subtitle: 'Advanced settings' }}
           settingsOnly
           configLabel="Advanced settings"
-          configHint="changes save as you make them"
           config={<p>Triggers</p>}
         />
       ),
@@ -213,7 +212,7 @@ describe('BuilderShell settingsOnly', () => {
     })
     render(<RouterProvider router={router} />)
     expect(await screen.findByText('Triggers')).toBeInTheDocument()
-    expect(screen.getByText('changes save as you make them')).toBeInTheDocument()
+    expect(screen.getAllByText('Advanced settings')).toHaveLength(1)
     expect(screen.queryByRole('region', { name: 'Conversation' })).toBeNull()
   })
 })

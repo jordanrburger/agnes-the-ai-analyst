@@ -1,4 +1,5 @@
-import { createFileRoute } from '@tanstack/react-router'
+import { createFileRoute, redirect } from '@tanstack/react-router'
+import { PANEL_SECTIONS } from '../../features/agent-builder/sectionLink'
 import { BuilderShell, DetailPage } from '../../patterns'
 import type { BuilderSearch } from '../../features/agent-builder/useAgentBuilder'
 import { useAgentBuilderShell } from '../../features/agent-builder/useAgentBuilderShell'
@@ -20,6 +21,14 @@ function validateSearch(raw: Record<string, unknown>): BuilderSearch {
 
 export const Route = createFileRoute('/agents/settings')({
   validateSearch,
+  beforeLoad: ({ search }) => {
+    if (search.open && search.section && PANEL_SECTIONS.includes(search.section))
+      throw redirect({
+        to: '/agents',
+        search: { open: search.open, ...(search.schedule ? { schedule: search.schedule } : {}) },
+        replace: true,
+      })
+  },
   component: AgentSettingsPage,
 })
 

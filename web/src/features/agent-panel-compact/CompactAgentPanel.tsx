@@ -28,6 +28,7 @@ import { OutputsCard } from './OutputsCard'
 import { ScheduleCard } from './ScheduleCard'
 import { WorksWithCard } from './WorksWithCard'
 import { AddDataDialog } from './AddDataDialog'
+import { AddSkillDialog } from './AddSkillDialog'
 
 const FIRST_PAINT_HOLD_MS = 10_000
 const UNITS_QUERY = JSON.stringify(unitsKey)
@@ -158,6 +159,7 @@ export function CompactAgentPanel({
   const canManage = !recipient && agent.editable && !agent.is_default
   const [editing, setEditing] = useState(false)
   const [addingData, setAddingData] = useState(false)
+  const [addingSkill, setAddingSkill] = useState(false)
   const queryClient = useQueryClient()
   const runStop = useRunStopping(client)
   const [stopping, setStopping] = useState<string | null>(null)
@@ -229,8 +231,16 @@ export function CompactAgentPanel({
               client={client}
               onAdd={onAddConnection}
               onAddData={canManage && builderRetired() ? () => setAddingData(true) : undefined}
+              onAddSkill={canManage && builderRetired() ? () => setAddingSkill(true) : undefined}
               connectionMarks={connectionMarks}
             />
+            {addingSkill ? (
+              <AddSkillDialog
+                api={panelApi}
+                agentId={agent.id}
+                onClose={() => setAddingSkill(false)}
+              />
+            ) : null}
             {addingData ? (
               <AddDataDialog
                 api={panelApi}

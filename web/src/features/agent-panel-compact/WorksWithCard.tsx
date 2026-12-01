@@ -15,12 +15,14 @@ export function WorksWithCard({
   client,
   onAdd,
   onAddData,
+  onAddSkill,
   connectionMarks = false,
 }: {
   agent: AgentIndexRow
   client: AgentsListApi
   onAdd?: () => void
   onAddData?: () => void
+  onAddSkill?: () => void
   connectionMarks?: boolean
 }) {
   const reach = useQuery<AgentReach>({
@@ -43,6 +45,7 @@ export function WorksWithCard({
         }
         items={[
           { label: 'Data or files…', onSelect: onAddData },
+          ...(onAddSkill ? [{ label: 'Skill or plugin…', onSelect: onAddSkill }] : []),
           { label: 'Connection…', onSelect: onAdd },
         ]}
       />

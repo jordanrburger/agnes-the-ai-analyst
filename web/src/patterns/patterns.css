@@ -6714,6 +6714,10 @@ button.resource-chip:active {
   flex-direction: column;
 }
 
+.builder-shell__settings .builder-section__number {
+  display: none;
+}
+
 .builder-shell__panes,
 .builder-shell__stack,
 .builder-shell__body {
