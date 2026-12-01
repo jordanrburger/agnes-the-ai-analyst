@@ -4,6 +4,7 @@ import {
   AppLink,
   IndexBody,
   KpiTiles,
+  LoadFailed,
   StateView,
   Timestamp,
   pluralize,
@@ -133,7 +134,7 @@ export function HomeUsage({ api, window }: { api: ApiClient; window: AdoptionWin
     queryFn: () => adoptionApi(api).home(window),
   })
   if (query.isPending) return <StateView state="loading" message="Loading Home usage…" />
-  if (query.isError) return <StateView state="failed" message="Failed to load Home usage." />
+  if (query.isError) return <LoadFailed what="Home usage" query={query} />
   const home = query.data
   if (!home.available)
     return <StateView state="empty" message="Home usage needs an instance that runs on Postgres." />
