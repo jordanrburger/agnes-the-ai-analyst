@@ -2253,7 +2253,7 @@ const scenarios = {
     await settle();
     const enabled = picks(table).filter(b => !b.disabled);
     if (enabled.length) { enabled[0].fire('click'); await settle(); }
-    return {buttons: enabled.length, note: noteOf(table).indexOf('Sign in') >= 0, runs: runs.length, shown: kpi.textContent};
+    return {buttons: enabled.length, off: table.getAttribute('data-agnes-filter-off'), runs: runs.length, shown: kpi.textContent};
   },
 
   async an_explicit_target_reattached_later_takes_the_current_choice() {
@@ -2367,7 +2367,7 @@ const scenarios = {
     const kpi = make('agnes-kpi', {query: 'kq', value: 'value'}, 'k1');
     const filter = make('agnes-filter', {param: 'accounts', scope: 'report', options: 'A,B'});
     await settle();
-    return {disabled: !!selectOf(filter).disabled, note: filter.textContent.indexOf('Sign in to filter') >= 0, runs: runs.length,
+    return {disabled: !!selectOf(filter).disabled, off: filter.getAttribute('data-agnes-filter-off'), runs: runs.length,
       shown: kpi.textContent.indexOf('Filtered by') < 0};
   },
 
@@ -2377,7 +2377,7 @@ const scenarios = {
     make('agnes-kpi', {query: 'kq', value: 'value'}, 'k1');
     const filter = make('agnes-filter', {dimension: 'region', for: 'k1', options: 'EU,US'});
     await settle();
-    return {disabled: !!selectOf(filter).disabled, note: filter.textContent.indexOf('Sign in to filter') >= 0,
+    return {disabled: !!selectOf(filter).disabled, off: filter.getAttribute('data-agnes-filter-off'),
       reset: !!button(filter, 'Reset').disabled};
   },
 
@@ -2387,7 +2387,7 @@ const scenarios = {
     make('agnes-kpi', {query: 'kq', value: 'value'}, 'k1');
     const period = make('agnes-time-filter', {scope: 'report', presets: '7'});
     await settle();
-    return {disabled: !!selectOf(period).disabled, note: period.textContent.indexOf('Sign in to filter') >= 0,
+    return {disabled: !!selectOf(period).disabled, off: period.getAttribute('data-agnes-filter-off'),
       reset: !!button(period, 'Reset').disabled};
   },
 
@@ -2457,8 +2457,8 @@ const scenarios = {
     (docListeners['agnes:data-disconnected'] || []).forEach(fn => fn({type: 'agnes:data-disconnected'}));
     await settle();
     const after = [param, dimension, period].map(el => !!selectOf(el).disabled).concat([picks(table).filter(b => !b.disabled).length]);
-    const notes = [param, dimension, period].map(el => el.textContent.indexOf('Reload the page to filter') >= 0);
-    return {before, after, notes, drill: noteOf(table).indexOf('Reload the page to filter') >= 0};
+    const reasons = [param, dimension, period, table].map(el => el.getAttribute('data-agnes-filter-off'));
+    return {before, after, reasons, runs: runs.length};
   },
 
   async a_cascade_retires_the_choice_of_a_detached_child_target() {
@@ -2485,6 +2485,34 @@ const scenarios = {
     panel.connectedCallback();
     await settle();
     return {sent: sent(from, 'kq'), childPicked: picks(child).filter(b => b.attrs['aria-pressed'] === 'true').length};
+  },
+
+  async a_cascade_passes_through_a_drill_with_detached_targets() {
+    const CAMP = {name: 'campaigns', type: 'string[]', default: [], all: true};
+    const GROUPS = {name: 'groups', type: 'string[]', default: [], all: true};
+    entries = {acc: {parameters: []}, camp: {parameters: [LIST]}, grp: {parameters: [LIST]},
+      kc: {parameters: [LIST, CAMP]}, kg: {parameters: [LIST, GROUPS]}};
+    tables = {acc: {columns: ['account'], rows: [['a1'], ['a2']]}, camp: {columns: ['campaign'], rows: [['c1']]},
+      grp: {columns: ['group'], rows: [['g1']]}};
+    window.Agnes.run = (name, options) => {
+      runs.push({name, options: JSON.parse(JSON.stringify(options))});
+      return Promise.resolve(Object.assign({columns: ['value'], rows: [[2]]}, tables[name], {filters_echo: {params: options.params || {}}}));
+    };
+    const parent = make('agnes-table', {query: 'acc', drill: 'accounts', 'drill-clears': 'campaigns'}, 'p1');
+    const campaign = make('agnes-table', {query: 'camp', drill: 'campaigns', 'drill-for': 'k1', 'drill-clears': 'groups'}, 'c1');
+    const group = make('agnes-table', {query: 'grp', drill: 'groups'}, 'g1');
+    const hidden = make('agnes-kpi', {query: 'kc', value: 'value'}, 'k1');
+    make('agnes-kpi', {query: 'kg', value: 'value'}, 'k2');
+    await settle();
+    await tap(parent, 'a1');
+    await tap(campaign, 'c1');
+    await tap(group, 'g1');
+    hidden.isConnected = false;
+    delete byId.k1;
+    hidden.disconnectedCallback();
+    const from = runs.length;
+    await tap(parent, 'a2');
+    return {visible: sent(from, 'kg'), groupPicked: picks(group).filter(b => b.attrs['aria-pressed'] === 'true').length};
   },
 
   async a_filter_waits_for_the_report_before_saying_nothing_takes_it() {
@@ -2863,7 +2891,7 @@ def test_choose_values_offer_only_the_current_result():
 
 def test_a_signed_out_snapshot_keeps_its_numbers_and_says_why():
     result = _filter("a_signed_out_snapshot_keeps_its_numbers_and_says_why")
-    assert (result["buttons"], result["note"], result["runs"]) == (0, True, 0)
+    assert (result["buttons"], result["off"], result["runs"]) == (0, "sign_in", 0)
     assert "Filtered by" not in result["shown"]
 
 
@@ -2884,9 +2912,9 @@ def test_a_report_reset_clears_a_remembered_explicit_choice():
     assert result == {"sent": [], "shown": True}
 
 
-def test_every_filter_on_a_signed_out_snapshot_is_off_with_a_sign_in_note():
-    off = {"disabled": True, "note": True}
-    on = {"disabled": False, "note": False}
+def test_every_filter_on_a_signed_out_snapshot_is_off_and_keeps_the_numbers():
+    off = {"disabled": True, "off": "sign_in"}
+    on = {"disabled": False, "off": None}
     param = _filter("a_param_filter_on_a_signed_out_snapshot", {"can": False})
     assert param == {**off, "runs": 0, "shown": True}
     assert _filter("a_param_filter_on_a_signed_out_snapshot", {"can": True}) == {**on, "runs": 0, "shown": True}
@@ -2907,6 +2935,11 @@ def test_every_filter_on_a_signed_out_snapshot_is_off_with_a_sign_in_note():
         ("focus_returns_to_the_same_row_when_its_result_comes_back", {"pending": True, "back": True, "moved": True}),
         ("focus_memory_ends_when_the_reader_moves_or_the_query_changes", {"returned": True, "requeried": True}),
         ("plain_explicit_filters_keep_a_reattached_panel_as_before", {"latest": True, "untouched": True}),
+        ("a_cascade_retires_the_choice_of_a_detached_child_target", {"sent": [{"accounts": ["a2"]}], "childPicked": 0}),
+        (
+            "a_cascade_passes_through_a_drill_with_detached_targets",
+            {"visible": [{"accounts": ["a2"]}], "groupPicked": 0},
+        ),
     ],
 )
 def test_a_component_scenario_reaches_its_expected_state(scenario, expected):
@@ -2928,9 +2961,4 @@ def test_controls_turn_off_when_the_page_disconnects():
     result = _filter("controls_turn_off_when_the_page_disconnects")
     assert result["before"] == [False, False, False, 1]
     assert result["after"] == [True, True, True, 0]
-    assert result["notes"] == [True, True, True] and result["drill"] is True
-
-
-def test_a_cascade_retires_the_choice_of_a_detached_child_target():
-    result = _filter("a_cascade_retires_the_choice_of_a_detached_child_target")
-    assert result == {"sent": [{"accounts": ["a2"]}], "childPicked": 0}
+    assert result["reasons"] == ["disconnected"] * 4 and result["runs"] == 0

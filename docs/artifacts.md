@@ -1245,7 +1245,9 @@ Every reader with a data token (shared and viewer modes, password links,
 embeds) is unaffected. When the token can no longer be renewed the page
 disconnects: `can_filter` turns `false` as well, and on the
 `agnes:data-disconnected` event every control switches off the same way
-with "Reload the page to filter these numbers".
+with "Reload the page to filter these numbers". A switched-off control or
+click-to-filter source carries `data-agnes-filter-off="sign_in"` or
+`"disconnected"`.
 
 **Reader-filtered runs of verified-metric entries.** A metric entry in
 `queries.json` can opt in with `"reader_filters": ["region", ...]` and
@@ -1436,7 +1438,9 @@ format (`src/semantic/certified_query.py::normalize_parameters`: name, type,
   declared for it on the page, valid or not and however late it joined:
   any disabled drill (one whose targets are all detached does not count)
   or any two of them covering partly overlapping sets of numbers refuses
-  the whole change (two plain filters with partly
+  the whole change (a `drill-clears` cascade follows every declared drill
+  source of a cleared parameter, mounted or not, so it passes through a
+  drill whose targets are detached; two plain filters with partly
   overlapping `for` and no drill involved keep working as before), and
   refuses a click when another multi-select filter whose value would
   change holds unapplied ticks (a filter's own *Reset* always discards its

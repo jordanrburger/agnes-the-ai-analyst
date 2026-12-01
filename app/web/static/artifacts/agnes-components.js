@@ -1322,6 +1322,7 @@
   }
 
   function lockFilter(el) {
+    markOff(el, false);
     var box = el.firstChild;
     if (!box || box._locked) { return; }
     box._locked = true;
@@ -1711,6 +1712,7 @@
         steps.push({ name: channel.name, value: undefined, targets: channel.targets, drivers: channel.drivers, report: channel.report });
         queue = queue.concat(clearsOf(channel));
       });
+      queue = queue.concat(clearsOf({ drivers: declaredDrivers(param) }));
     }
     var problem = channelProblem(origin, steps, cleared);
     if (problem) { return problem; }
@@ -1982,6 +1984,14 @@
     try { return window.Agnes.freshness() || {}; } catch (err) { return {}; }
   }
 
+  function markOff(el, available) {
+    if (available) {
+      el.removeAttribute("data-agnes-filter-off");
+    } else {
+      el.setAttribute("data-agnes-filter-off", filterState().disconnected ? "disconnected" : "sign_in");
+    }
+  }
+
   function filterNote() {
     return filterState().disconnected ? "Reload the page to filter these numbers" : SIGN_IN;
   }
@@ -2230,6 +2240,7 @@
   function paintDrill(el) {
     var shell = el._shell;
     if (!shell) { return; }
+    markOff(el, filteringAvailable());
     var cfg = drillConfig(el);
     var valid = drillValid(el);
     settleValidity(el, valid);
@@ -2631,8 +2642,10 @@
     }
     if (!filteringAvailable()) {
       problemBox(el, filterNote());
+      markOff(el, false);
       return;
     }
+    markOff(el, true);
     if (el.hasAttribute("multiple") && !shape.list) {
       problemBox(el, "multiple needs a list parameter (string[] or int[]); " + shape.name + " takes one value");
       return;

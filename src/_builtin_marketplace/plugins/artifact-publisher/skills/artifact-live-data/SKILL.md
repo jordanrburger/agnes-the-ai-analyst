@@ -584,10 +584,12 @@ document.addEventListener("DOMContentLoaded", () => {
   `Agnes.data(name)` with `error.code === "row_cap_exceeded"` and the
   reason in `error.message` ("query 'orders' returns more than 5000 rows;
   live data is never shown in part"). Nothing of it is shown, its earlier
-  rows are dropped, and the other queries keep working; `Agnes.run` rejects
-  with the same code for a filtered or parameter run. `result_too_large`
+  rows are dropped, and the other queries keep working. `result_too_large`
   (413) is the same failure when the byte limit (5 MiB per result by
-  default) cut the rows first. Show the message
+  default) cut the rows first. A filtered or parameter run reports either
+  code differently: its run answers HTTP 200 with `"status": "failed"` and
+  `"error_code": "row_cap_exceeded"` or `"result_too_large"`, and
+  `Agnes.run` rejects with that code. Show the message
   in that panel. To fix the query: aggregate in SQL (`GROUP BY`, `SUM`),
   add a reader filter (a date parameter), write a top-N list as
   `ORDER BY … LIMIT N` (exactly N rows is fine), or build a hosted data App
