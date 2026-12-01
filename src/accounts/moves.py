@@ -140,7 +140,7 @@ def scan_unhandled_json(
         if table == "audit_log" or table in exclude or f"{table}.{column}" in exclude:
             continue
         cast = f"CAST({quote(conn, column)} AS text)"
-        predicate = " OR ".join(f"{cast} ILIKE '%' || :{name} || '%'" for name in params)
+        predicate = " OR ".join(f"{cast} ILIKE '%' || :{name} || '%' ESCAPE '\\'" for name in params)
         count = conn.execute(sa.text(f"SELECT count(*) FROM {quote(conn, table)} WHERE {predicate}"), params).scalar()
         if count:
             found[f"{table}.{column}"] = count
