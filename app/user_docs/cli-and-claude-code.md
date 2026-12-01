@@ -296,6 +296,12 @@ json`), and `--limit` caps the rows returned (1,000 unless you set it). Any
 other format, or a limit below 1, stops the command with an error before the
 query runs.
 
+When a server answer is truncated, the CLI prints the limit and its value
+on stderr. Increase `--limit` if you reached the requested row count. If you
+reached the server row ceiling (`query.max_rows`) or answer size cap
+(`query.max_result_bytes`), narrow the query or ask an admin to raise the
+setting. The MCP `query` tool includes the same guidance in its answer.
+
 **Use snapshots for big remote tables.** Rather than querying a huge remote
 table over and over, copy just the part you need to your computer:
 

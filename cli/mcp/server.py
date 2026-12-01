@@ -690,6 +690,9 @@ def query(
     "scope": "local" | "server", "note": str (only on a fallback),
     "row_scope": {"policied_tables": [...], "note": str} | None,
     "semantic_validation": {...} | None}``.
+    A truncated server answer includes ``truncated_reason`` (``limit``,
+    ``row_ceiling`` or ``size_cap``), its value in ``truncated_limit`` and a
+    ``truncation_note`` explaining what to change.
     ``row_scope`` is present when a table this query touched has an access
     policy applied — the result is YOUR scoped slice, not the whole table.
     When present, state that qualification in your answer; never present an

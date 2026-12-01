@@ -13755,11 +13755,19 @@ A policy that fails on a table the caller is not granted answers like any
 table they cannot read (`403 bq_path_access_denied` for a BigQuery path);
 `500 policy_error` carries `table` only when the caller is granted it.
 
-The rows of one answer are capped by `query.max_result_bytes` (approximate
-bytes, default 256 MiB) as well as by `limit`: once the next row would pass
-the cap, the answer holds the rows that fit and `truncated: true`, so
-`row_count` can be lower than `limit` on a truncated answer. The same cap
-applies to `POST /api/query/hybrid`.
+When a row is left out, the answer includes `truncated: true`,
+`truncated_reason` and the effective value in `truncated_limit`:
+
+| Reason | Value | How to return more |
+|--------|-------|--------------------|
+| `limit` | Request limit in rows (default 1000) | Increase the request's `limit`. |
+| `row_ceiling` | Server ceiling `query.max_rows` in rows (default 1000000), when it clamps a larger request limit | Filter the rows or ask an admin to raise the ceiling. |
+| `size_cap` | Approximate size cap `query.max_result_bytes` in bytes (default 256 MiB) | Select fewer columns, filter the rows, or ask an admin to raise the cap. |
+
+The result reports the first limit that prevents another row from being
+returned. When the request limit equals the server ceiling, the reason is
+`limit`. Both fields are `null` on a complete answer, even when its row count
+equals the effective limit. The byte cap also applies to `POST /api/query/hybrid`.
 
 A statement longer than `query.max_sql_bytes` (UTF-8 bytes, default 1 MiB)
 is refused `413` with `detail.error: "sql_too_long"`, `sql_bytes` and

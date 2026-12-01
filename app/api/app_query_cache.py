@@ -272,6 +272,7 @@ def run_for_app(
     compute: Callable[[], Any],
     *,
     solo: Callable[[], Any] | None = None,
+    row_ceiling: int | None = None,
 ) -> Any:
     alone = solo or compute
     ttl = cache_seconds()
@@ -282,5 +283,5 @@ def run_for_app(
         return alone()
     versions = table_versions(tables) if tables else None
     rules = table_rules(tables) if tables else None
-    key = (scope, sql, limit, max_result_bytes(), versions, rules)
+    key = (scope, sql, limit, row_ceiling, max_result_bytes(), versions, rules)
     return app_query_cache.run(key, ttl, versions is not None and rules is not None, compute)

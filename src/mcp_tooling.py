@@ -37,6 +37,7 @@ from mcp.types import CallToolResult, ContentBlock, ImageContent, TextContent
 
 from src.group_refs import AmbiguousGroup, match_group
 from src.group_refs import describe as describe_groups
+from src.query_error_hints import query_truncation_hint
 
 DEFAULT_MAX_OUTPUT_CHARS = 100_000
 MAX_OUTPUT_CHARS_ENV = "AGNES_MCP_MAX_OUTPUT_CHARS"
@@ -110,6 +111,8 @@ def ensure_query_output_size(payload: Any) -> Any:
     Shared by both MCP query surfaces (HTTP foundation + CLI stdio) so a
     borderline result cannot fail on one transport and succeed on the other.
     """
+    if isinstance(payload, dict) and (hint := query_truncation_hint(payload)):
+        payload = {**payload, "truncation_note": hint}
     if not isinstance(payload, dict) or not isinstance(payload.get("semantic_validation"), dict):
         return ensure_output_size(payload, "query")
     advisory: dict = payload["semantic_validation"]

@@ -22,11 +22,34 @@ answer, because the original DuckDB error is always still there too.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 
 ColumnsOf = Callable[[str], list[str] | None]
 
 _LISTED_COLUMNS_LIMIT = 1500
+
+
+def query_truncation_hint(result: Mapping[str, object], *, limit_option: str = "limit") -> str | None:
+    cap = result.get("truncated_limit")
+    if not result.get("truncated") or type(cap) is not int:
+        return None
+    row_unit = "row" if cap == 1 else "rows"
+    match result.get("truncated_reason"):
+        case "limit":
+            return f"Request {limit_option} ({cap:,} {row_unit}) reached. Increase {limit_option} to request more rows."
+        case "row_ceiling":
+            return (
+                f"Server row ceiling query.max_rows ({cap:,} {row_unit}) reached. "
+                "Filter the rows or ask an admin to raise it."
+            )
+        case "size_cap":
+            byte_unit = "byte" if cap == 1 else "bytes"
+            return (
+                f"Server answer size cap query.max_result_bytes ({cap:,} {byte_unit}) reached. "
+                "Select fewer columns, filter the rows, or ask an admin to raise it."
+            )
+    return None
+
 
 # ---------------------------------------------------------------------------
 # column not found on a relation

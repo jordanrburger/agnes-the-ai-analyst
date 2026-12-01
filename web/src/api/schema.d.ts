@@ -47166,6 +47166,8 @@ export interface components {
                 [key: string]: unknown;
             } | null;
             truncated: boolean;
+            truncated_limit?: number | null;
+            truncated_reason?: ("limit" | "row_ceiling" | "size_cap") | null;
         };
         QuestionAnswerBody: {
             answers?: {
