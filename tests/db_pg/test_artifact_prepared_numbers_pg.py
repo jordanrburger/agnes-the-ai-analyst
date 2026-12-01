@@ -524,3 +524,19 @@ def test_a_public_link_alone_does_not_open_a_report_for_consent(main_origin, sta
     answer = main_origin.get(f"/api/me/prepared-numbers/{stack['artifact']['id']}", headers=_main_session())
     assert answer.status_code == 404
     assert answer.json()["detail"]["error"] == "artifact_not_found"
+
+
+def test_a_bad_csrf_token_cannot_tell_an_existing_report_from_a_missing_one(main_origin, stack):
+    without = {k: v for k, v in _main_session().items() if k != "X-CSRF-Token"}
+    existing = main_origin.put(f"/api/me/prepared-numbers/{stack['artifact']['id']}", headers=without)
+    missing = main_origin.put("/api/me/prepared-numbers/art_does_not_exist", headers=without)
+    assert existing.status_code == missing.status_code == 403
+    assert existing.json() == missing.json()
+
+
+def test_the_reader_switches_off_from_the_viewer_with_the_pages_csrf_token(main_origin, stack, prepared):
+    _consent(stack)
+    path = f"/api/me/prepared-numbers/{stack['artifact']['id']}"
+    answer = main_origin.delete(path, headers=_main_session())
+    assert answer.status_code == 204, answer.text
+    assert prepared.get_consent(stack["artifact"]["id"], READER) is None

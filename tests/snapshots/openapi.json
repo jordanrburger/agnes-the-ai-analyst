@@ -289622,7 +289622,7 @@
     },
     "/api/me/prepared-numbers": {
       "delete": {
-        "description": "Switch off prepared numbers for every report and delete what Agnes kept.\n\nOnly the person in their own browser session. ``404\nprepared_numbers_disabled`` while the switch is off.",
+        "description": "Switch off prepared numbers for every report and delete what the server kept.\n\nOnly the person in their own browser session. ``404\nprepared_numbers_disabled`` while the switch is off.",
         "operationId": "switch_off_all_prepared_numbers_api_me_prepared_numbers_delete",
         "parameters": [
           {
@@ -289669,7 +289669,7 @@
         ]
       },
       "get": {
-        "description": "The reports Agnes keeps ready for the caller with their own sign-in.\n\nOnly the person in their own browser session: a personal access token, an\nagent, a chat session or an admin's view-as get ``403\ninteractive_session_required``. ``404 prepared_numbers_disabled`` while the\n``artifact_prepared_numbers`` switch is off. Carries no numbers.",
+        "description": "The reports this instance keeps ready for the caller with their own sign-in.\n\nOnly the person in their own browser session: a personal access token, an\nagent, a chat session or an admin's view-as get ``403\ninteractive_session_required``. ``404 prepared_numbers_disabled`` while the\n``artifact_prepared_numbers`` switch is off. Carries no numbers.",
         "operationId": "list_prepared_numbers_api_me_prepared_numbers_get",
         "parameters": [
           {
@@ -289725,7 +289725,7 @@
     },
     "/api/me/prepared-numbers/{artifact_id}": {
       "delete": {
-        "description": "Stop keeping the caller's numbers of this report and delete what Agnes kept.\n\nOnly the person in their own browser session. Switching off an artifact the\ncaller can no longer read still works: it only deletes their own row.",
+        "description": "Stop keeping the caller's numbers of this report and delete what the server kept.\n\nOnly the person in their own browser session. Switching off an artifact the\ncaller can no longer read still works: it only deletes their own row.",
         "operationId": "switch_off_prepared_numbers_api_me_prepared_numbers__artifact_id__delete",
         "parameters": [
           {
@@ -289781,7 +289781,7 @@
         ]
       },
       "get": {
-        "description": "Whether the caller keeps their numbers of this report ready, and since when.\n\nOnly the person in their own browser session. Never carries a number.",
+        "description": "Whether the caller keeps their numbers of this report ready, and since when.\n\nOnly the person in their own browser session with read access to the report; anyone else, and a\nreport that does not exist, get the same ``404 artifact_not_found``. Never carries a number.",
         "operationId": "prepared_numbers_state_api_me_prepared_numbers__artifact_id__get",
         "parameters": [
           {
@@ -289844,7 +289844,7 @@
         ]
       },
       "put": {
-        "description": "Keep the caller's numbers of this per-reader report ready.\n\nAgnes keeps the caller's last numbers encrypted for at most 72 hours and\ncomputes them again each working-day morning with the caller's own sign-in.\nOnly the person in their own browser session may switch it on: a personal\naccess token, an agent, a chat session or an admin's view-as get ``403\ninteractive_session_required``. ``409 not_per_reader`` for a report without\nper-reader data, ``409 vault_key_unstable`` when the server has no stable\nencryption key.",
+        "description": "Keep the caller's numbers of this per-reader report ready.\n\nThe server keeps the caller's last numbers encrypted for at most 72 hours and\ncomputes them again each working-day morning with the caller's own sign-in.\nOnly the person in their own browser session may switch it on: a personal\naccess token, an agent, a chat session or an admin's view-as get ``403\ninteractive_session_required`` on the list routes and ``404 artifact_not_found`` here, the same\nanswer as for a missing report. ``409 not_per_reader`` for a report without\nper-reader data, ``409 vault_key_unstable`` when the server has no stable\nencryption key.",
         "operationId": "switch_on_prepared_numbers_api_me_prepared_numbers__artifact_id__put",
         "parameters": [
           {

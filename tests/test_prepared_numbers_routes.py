@@ -43,20 +43,10 @@ def test_a_session_driven_by_a_chat_cannot_reach_consent(client, method, path):
     assert answer.json()["detail"]["error"] == "interactive_session_required"
 
 
-@pytest.mark.parametrize("method", ["DELETE"])
-def test_a_consent_change_without_the_page_csrf_token_is_refused(client, method):
-    refused = client.request(method, f"/api/me/prepared-numbers/{ARTIFACT}", headers=_session())
+def test_a_switch_off_without_the_page_csrf_token_is_refused(client):
+    refused = client.delete(f"/api/me/prepared-numbers/{ARTIFACT}", headers=_session())
     assert refused.status_code == 403
     assert refused.json()["detail"]["error"] == "csrf_check_failed"
-
-    client.cookies.set("web_csrf", "page-token")
-    try:
-        passed = client.request(
-            method, f"/api/me/prepared-numbers/{ARTIFACT}", headers={**_session(), "X-CSRF-Token": "page-token"}
-        )
-    finally:
-        client.cookies.delete("web_csrf")
-    assert passed.status_code not in (401, 403), passed.text
 
 
 def test_a_queued_preparation_outside_the_morning_window_does_nothing(monkeypatch):

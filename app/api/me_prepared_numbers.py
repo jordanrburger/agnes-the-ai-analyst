@@ -90,7 +90,7 @@ def _granted(user: Any, artifact: dict | None) -> bool:
     return at_least(effective_level(_without_admin(user), artifact), "read")
 
 
-def _person_with_report(artifact_id: str, request: Request, user: Any) -> tuple[str, dict]:
+def _person_with_report(artifact_id: str, request: Request, user: Any, *, change: bool = False) -> tuple[str, dict]:
     from src.artifacts.code_review import reader_view
     from src.artifacts.prepared_numbers import main_origin_person
     from src.repositories import artifacts_repo
@@ -98,6 +98,8 @@ def _person_with_report(artifact_id: str, request: Request, user: Any) -> tuple[
     person = main_origin_person(request, user)
     if person is None:
         raise _not_found()
+    if change:
+        _csrf(request)
     artifact = artifacts_repo().get(artifact_id)
     if not _granted(user, artifact):
         raise _not_found()
@@ -196,8 +198,7 @@ def switch_on_prepared_numbers(artifact_id: str, request: Request, user: Any = D
     encryption key.
     """
     _enabled()
-    person, artifact = _person_with_report(artifact_id, request, user)
-    _csrf(request)
+    person, artifact = _person_with_report(artifact_id, request, user, change=True)
     from src.artifacts import prepared_numbers
     from src.artifacts.errors import ArtifactError
     from src.artifacts.live_data import live_data_service
