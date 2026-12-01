@@ -1,0 +1,239 @@
+from __future__ import annotations
+
+import asyncio
+import threading
+from types import SimpleNamespace
+
+import httpx
+import jwt
+import pytest
+import sqlalchemy as sa
+import yaml
+from starlette.websockets import WebSocketDisconnect
+
+SLUG = "sales"
+OTHER = "hr"
+BASE = "apps.example.com"
+HOST = f"{SLUG}.{BASE}"
+COOKIE = "__Host-agnes_app_shot"
+
+
+class _Body(httpx.AsyncByteStream):
+    async def __aiter__(self):
+        yield b"<html>sales</html>"
+
+    async def aclose(self) -> None:
+        pass
+
+
+def _app(slug: str) -> str:
+    from src.repositories import data_apps_repo
+
+    repo = data_apps_repo()
+    app_id = repo.create(slug=slug, name=slug.title(), owner_user_id="analyst1")
+    repo.set_state(app_id, "running")
+    repo.record_deploy(app_id, "abc123")
+    repo.update(app_id, service_token_id="tok-" + slug)
+    return app_id
+
+
+def _deploy(app_id: str) -> str:
+    from src.repositories import data_app_deployments_repo
+
+    deployments = data_app_deployments_repo()
+    started = deployments.begin(
+        app_id=app_id,
+        sha="abc123",
+        mode="prod",
+        ref="main",
+        trigger="manual",
+        triggered_by="",
+        rollback_of=None,
+        keep=20,
+    )
+    deployments.finish(started["id"], state="succeeded", sha="abc123")
+    return str(started["id"])
+
+
+@pytest.fixture
+def world(state_backend, seeded_app_both, monkeypatch, tmp_path):
+    import app.api.data_apps_proxy as proxy_api
+    from app import instance_config
+    from app.coordination.factory import reset_coordination_for_tests
+
+    (tmp_path / "state" / "instance.yaml").write_text(
+        yaml.dump({"data_apps": {"enabled": True, "subdomain_base": BASE}})
+    )
+    instance_config._instance_config = None
+    reset_coordination_for_tests()
+    upstream: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        upstream.append(request)
+        headers = [
+            ("content-type", "text/html"),
+            ("set-cookie", f"{COOKIE}=forged; Path=/; Secure; HttpOnly"),
+            ("set-cookie", "theme=dark; Path=/"),
+        ]
+        return httpx.Response(200, headers=headers, stream=_Body())
+
+    monkeypatch.setattr(
+        proxy_api, "_upstream_client", lambda: httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    )
+    app_id = _app(SLUG)
+    world = SimpleNamespace(client=seeded_app_both["client"], app_id=app_id, upstream=upstream, backend=state_backend)
+    yield world
+    instance_config._instance_config = None
+    reset_coordination_for_tests()
+
+
+@pytest.fixture
+def shot(world):
+    from app.render import app_screenshot_grants
+    from src.repositories import data_app_screenshots_repo, data_apps_repo
+
+    if world.backend != "pg":
+        pytest.skip("app screenshots are Postgres-only (A3 ratchet)")
+    deployment_id = _deploy(world.app_id)
+    repo = data_app_screenshots_repo()
+    repo.enqueue(world.app_id, deployment_id, "deployed", deadline_s=900)
+    row = repo.claim(lease_s=300, max_attempts=3)
+    grant = app_screenshot_grants.mint_app_screenshot(
+        row=data_apps_repo().get(world.app_id), deployment_id=deployment_id, lease_token=row["lease_token"], ttl_s=300
+    )
+    return SimpleNamespace(grant=grant, deployment_id=deployment_id, lease=row["lease_token"], repo=repo)
+
+
+def _get(world, token: str, path: str = "/", host: str = HOST) -> httpx.Response:
+    return world.client.get(path, headers={"host": host, "cookie": f"{COOKIE}={token}", "accept": "text/html"})
+
+
+def _switch(monkeypatch, on: bool) -> None:
+    from app import switches
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: on if name == "data_app_screenshots" else real(name))
+
+
+def _access_rows() -> int:
+    from src.repositories import data_app_screenshots_repo
+
+    with data_app_screenshots_repo().engine.connect() as conn:
+        return int(conn.execute(sa.text("SELECT count(*) FROM audit_log WHERE action = 'data_app.access'")).scalar())
+
+
+def test_a_grant_opens_its_app_as_a_neutral_viewer_and_leaves_no_trace_of_a_person(world, shot):
+    from src.repositories import data_apps_repo
+
+    assert shot.grant.cookie["name"] == COOKIE and shot.grant.url == f"https://{HOST}/"
+
+    response = _get(world, shot.grant.token)
+
+    assert response.status_code == 200, response.text
+    sent = world.upstream[-1]
+    assert "cookie" not in sent.headers and "x-agnes-viewer-token" not in sent.headers
+    claims = jwt.decode(sent.headers["x-agnes-viewer"], options={"verify_signature": False})
+    assert claims["sub"] == "agnes:screenshot" and claims["email"] == "" and claims["groups"] == []
+    assert claims["via"] == "screenshot"
+    cookies = response.headers.get_list("set-cookie")
+    assert any(c.startswith("theme=") for c in cookies)
+    assert not any(c.lower().startswith(COOKIE.lower()) for c in cookies)
+    assert data_apps_repo().get(world.app_id)["last_request_at"] is None
+    assert _access_rows() == 0
+
+
+def test_a_grant_is_bound_to_its_app_host_and_the_app_proxy(world, shot):
+    from src.repositories import data_apps_repo
+
+    _app(OTHER)
+    token = shot.grant.token
+
+    assert _get(world, token, host=f"{OTHER}.{BASE}").status_code == 403
+    assert _get(world, token, path=f"/apps/{SLUG}/", host="testserver").status_code == 403
+    assert _get(world, token, path="/api/data-apps", host="testserver").status_code == 401
+    assert _get(world, "as.forged-token-value-000000000000").status_code == 403
+    with (
+        pytest.raises(WebSocketDisconnect) as closed,
+        world.client.websocket_connect("/ws", headers={"host": f"{OTHER}.{BASE}", "cookie": f"{COOKIE}={token}"}),
+    ):
+        pass
+    assert closed.value.code == 4403
+    assert world.upstream == []
+    assert data_apps_repo().get(world.app_id)["last_request_at"] is None
+
+
+def test_a_grant_stops_working_when_the_job_ends_the_switch_turns_off_or_a_new_deployment_lands(
+    world, shot, monkeypatch
+):
+    from app.render import app_screenshot_grants
+
+    token = shot.grant.token
+    assert _get(world, token).status_code == 200
+
+    _switch(monkeypatch, False)
+    assert _get(world, token).status_code == 403
+    with pytest.raises(app_screenshot_grants.AppShotRefused):
+        app_screenshot_grants.mint_app_screenshot(
+            row={"id": world.app_id, "slug": SLUG}, deployment_id=shot.deployment_id, lease_token=shot.lease, ttl_s=60
+        )
+    _switch(monkeypatch, True)
+    assert _get(world, token).status_code == 200
+
+    newer = _deploy(world.app_id)
+    assert _get(world, token).status_code == 403
+    assert shot.repo.enqueue(world.app_id, newer, "deployed", deadline_s=900)
+    assert not shot.repo.lease_holds(world.app_id, shot.deployment_id, shot.lease)
+
+    app_screenshot_grants.revoke_app_screenshot(token)
+    assert _get(world, token).status_code == 403
+
+
+def test_a_grant_never_wakes_resumes_or_restarts_an_app(world, shot, monkeypatch):
+    import app.api.data_apps_proxy as proxy_api
+    from src.repositories import data_apps_repo
+
+    repo = data_apps_repo()
+    for state in ("sleeping", "deploying", "stopped", "error"):
+        repo.set_state(world.app_id, state)
+        response = _get(world, shot.grant.token)
+        assert (response.status_code, response.json()["detail"]) == (503, "app_not_running"), state
+        assert repo.get(world.app_id)["state"] == state
+
+    def refused(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("refused", request=request)
+
+    monkeypatch.setattr(
+        proxy_api, "_upstream_client", lambda: httpx.AsyncClient(transport=httpx.MockTransport(refused))
+    )
+    repo.set_state(world.app_id, "running")
+    assert _get(world, shot.grant.token).status_code == 503
+    after = repo.get(world.app_id)
+    assert after["state"] == "running" and after["last_request_at"] is None
+
+
+def test_on_duckdb_a_grant_cookie_is_refused_cleanly(world):
+    if world.backend != "duckdb":
+        pytest.skip("the DuckDB backend path")
+
+    assert _get(world, "as.any-token-value-0000000000000000").status_code == 403
+    assert world.upstream == []
+
+
+def test_an_open_screenshot_websocket_closes_on_revoke_and_when_the_grant_stops_holding():
+    from app.api.data_apps_proxy import _screenshot_ws_guard
+    from app.render import app_screenshot_grants
+
+    async def revoked() -> str:
+        guard = asyncio.ensure_future(_screenshot_ws_guard("as.revoked-token", lambda: True, 30))
+        await asyncio.sleep(0)
+        threading.Thread(target=app_screenshot_grants.revoke_app_screenshot, args=("as.revoked-token",)).start()
+        return await asyncio.wait_for(guard, timeout=5)
+
+    checks = iter([True, False])
+
+    async def lapsed() -> str:
+        return await asyncio.wait_for(_screenshot_ws_guard("as.lapsed-token", lambda: next(checks), 0.01), timeout=5)
+
+    assert asyncio.run(revoked()) == "screenshot_revoked"
+    assert asyncio.run(lapsed()) == "screenshot_ended"
+    assert app_screenshot_grants._ws_listeners == {}
