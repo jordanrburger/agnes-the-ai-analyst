@@ -635,9 +635,10 @@ add rows: you declare and extend tables in `agnes-config/tables.json` or with
 `agnes app tables declare`, and delete them with `agnes app tables delete`. Each
 row the agent adds is stamped `agent:<agent id>` as its submitter, and the audit
 log records the append under the agent's owner with the agent's id. This applies
-to agents that run with their own scope. An agent whose every mode is `all` runs
-with its owner's own sign-in, so it writes, declares and deletes as its owner
-would, and its rows carry the owner as submitter.
+to agents that run with their own scope. An agent whose every mode is `all`,
+run by its owner outside action mode, uses its owner's own sign-in instead, so it
+writes, declares and deletes as its owner would; its appends are recorded under
+the owner and its rows carry no submitter.
 
 A table cannot be deleted while it is a member of a data package: the delete
 is refused and names the packages you can see. Ask a package manager to remove

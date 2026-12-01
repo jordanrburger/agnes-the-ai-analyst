@@ -1952,8 +1952,7 @@ class TestAgentAppend:
         view = declared.json()["view"]
         env["run_owed_rebuilds"]()
         access = data_app_agent_access_repo()
-        access.set_enabled(env["app_id"], True, "owner1")
-        access.set_allowed_agents(env["app_id"], ["ag1"], "owner1")
+        access.set_access(env["app_id"], enabled=True, agent_ids=["ag1"], set_agents=True, updated_by="owner1")
         self._switch(env, True)
 
         current = {"user": self._agent()}
@@ -1973,11 +1972,12 @@ class TestAgentAppend:
             current["user"] = self._agent(caller="other1")
             assert client.post(f"{base}/rows", json={"rows": [{"q1": "x"}]}).status_code == 403
 
-            access.set_allowed_agents(env["app_id"], None, "owner1")
+            access.set_access(env["app_id"], enabled=None, agent_ids=None, set_agents=True, updated_by="owner1")
             current["user"] = self._agent()
             assert client.post(f"{base}/rows", json={"rows": [{"q1": "x"}]}).status_code == 403
 
-            access.set_allowed_agents(env["app_id"], ["ag1"], "owner1")
+            access.set_access(env["app_id"], enabled=None, agent_ids=["ag1"], set_agents=True, updated_by="owner1")
+            assert access.get(env["app_id"])["enabled"] is True
             self._switch(env, False)
             assert client.post(f"{base}/rows", json={"rows": [{"q1": "x"}]}).status_code == 403
         finally:

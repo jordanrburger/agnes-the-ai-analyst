@@ -441,10 +441,10 @@ the `/agents` builder as clients, and run one-shot with
   edit the app (`views_service.agent_may_append_tables`). Declaring, listing and deleting
   tables stay refused to every agent. Each row's `_submitted_by` is `agent:<agent_id>`, and
   the `data_app.table_rows_append` audit row is written under the agent's owner with
-  `agent_id` and `via: agent`. This covers agent-scoped sessions; an agent whose every mode is
-  `all` runs with its owner's own sign-in and is authorized as the owner, as for reads. Over MCP
-  the tool works on stdio (`agnes mcp`) and Streamable HTTP; the SSE transport refuses every
-  agent-session token, as for every other tool.
+  `agent_id` and `via: agent`. This covers sessions that carry an agent-session token; an
+  all-`all` agent run by its owner outside action mode gets the owner's own token
+  (`app/api/broker.py`) and is authorized as the owner. Over MCP the agent reaches the tool on
+  stdio (`agnes mcp`); the SSE and Streamable HTTP transports refuse agent-session tokens.
 - **The broker enforces model and budget.** The secret broker holds each agent to its
   pinned model and to `token_budget_monthly` before forwarding to the LLM, refusing an
   exhausted budget with `429 budget_exhausted` (`app/api/broker_agent_policy.py::check_budget`).

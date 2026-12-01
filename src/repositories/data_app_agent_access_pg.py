@@ -67,3 +67,28 @@ class DataAppAgentAccessPgRepository:
                 ),
                 {"id": app_id, "ids": payload, "by": updated_by},
             )
+
+    def set_access(
+        self,
+        app_id: str,
+        *,
+        enabled: bool | None,
+        agent_ids: list[str] | None,
+        set_agents: bool,
+        updated_by: str | None,
+    ) -> None:
+        payload = None if agent_ids is None else json.dumps(agent_ids)
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "INSERT INTO data_app_agent_access (app_id, enabled, allowed_agent_ids, updated_by, updated_at) "
+                    "VALUES (:id, COALESCE(CAST(:enabled AS boolean), false), "
+                    "CASE WHEN :set_agents THEN CAST(:ids AS jsonb) END, :by, now()) "
+                    "ON CONFLICT (app_id) DO UPDATE SET "
+                    "enabled = COALESCE(CAST(:enabled AS boolean), data_app_agent_access.enabled), "
+                    "allowed_agent_ids = CASE WHEN :set_agents THEN EXCLUDED.allowed_agent_ids "
+                    "ELSE data_app_agent_access.allowed_agent_ids END, "
+                    "updated_by = EXCLUDED.updated_by, updated_at = now()"
+                ),
+                {"id": app_id, "enabled": enabled, "ids": payload, "set_agents": set_agents, "by": updated_by},
+            )

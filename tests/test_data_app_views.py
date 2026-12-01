@@ -256,22 +256,18 @@ class TestAuditSurface:
 
 
 class TestAgentAllowlist:
-    def test_the_limit_is_saved_before_agent_access_is_turned_on(self, monkeypatch):
-        calls: list[str] = []
+    def test_the_limit_and_the_switch_are_saved_in_one_write(self, monkeypatch):
+        calls: list[dict] = []
 
         class Recorder(_FakeAccessRepo):
-            def set_allowed_agents(self, app_id, agent_ids, updated_by):
-                calls.append("agents")
-                super().set_allowed_agents(app_id, agent_ids, updated_by)
-
-            def set_enabled(self, app_id, enabled, updated_by):
-                calls.append("enabled")
-                super().set_enabled(app_id, enabled, updated_by)
+            def set_access(self, app_id, **fields):
+                calls.append(fields)
+                super().set_access(app_id, **fields)
 
         monkeypatch.setattr(views_service, "_repo", lambda: Recorder({}))
         monkeypatch.setattr(views_service, "_read_manifest", lambda row: None)
         views_service.set_agent_access({"id": "a1", "slug": "demo"}, True, "u1", agents=None)
-        assert calls == ["agents", "enabled"]
+        assert calls == [{"enabled": True, "agent_ids": None, "set_agents": True, "updated_by": "u1"}]
 
     def test_only_the_listed_agents_may_read(self, monkeypatch):
         store: dict = {"a1": {"enabled": True, "allowed_agent_ids": ["ag1"]}}
@@ -524,6 +520,13 @@ class _FakeAccessRepo:
 
     def set_allowed_agents(self, app_id, agent_ids, updated_by):
         self.store.setdefault(app_id, {"enabled": False})["allowed_agent_ids"] = agent_ids
+
+    def set_access(self, app_id, *, enabled, agent_ids, set_agents, updated_by):
+        entry = self.store.setdefault(app_id, {"enabled": False})
+        if enabled is not None:
+            entry["enabled"] = enabled
+        if set_agents:
+            entry["allowed_agent_ids"] = agent_ids
 
     def mark_synced(self, app_id, manifest_sha, synced_by):
         entry = self.store.setdefault(app_id, {"enabled": False})
