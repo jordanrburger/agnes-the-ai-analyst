@@ -8,8 +8,11 @@
   codes add fields (an `audience_exceeded` names the uncovered groups,
   `invalid_queries` lists per-query findings). Request-validation failures
   (a wrong field type) are FastAPI's own `422` with a `detail` list instead.
-  The CLI prints each finding as `  <name>: <reason>` and exits 1; with
-  `--json` it prints the whole refusal object on stdout.
+  The CLI prints `Error: <message> (HTTP <status>)`, any `  hint: <hint>`
+  and each finding as `  <name>: <reason>` on stderr and exits 1; with
+  `--json` it prints the `detail` object plus `status` as JSON on stdout
+  (a FastAPI `detail` list becomes `{"error": "invalid_request", "message",
+  "errors"}`) and exits 1.
 - **MCP tools** raise an error whose message ends with that `detail` as
   JSON — read the `error` code and `hint` from it.
 - **Reader host** (`/p/…`): JSON errors are top-level

@@ -562,9 +562,10 @@ CLI: `agnes artifact update ID --base-version 4 --html report.html
 [--design-system ds_abc123@3 | --no-design-system] [--queries queries.json]`.
 The CLI update always needs the page (`--html`, `--markdown` or `--parts`),
 even to change only `--queries`; without it it exits 2. On a refusal it
-prints each finding as `  <name>: <reason>` and exits 1; with `--json` it
-prints the whole refusal object (`error`, `message`, `findings` or
-`errors`, `status`) on stdout.
+prints `Error: <message> (HTTP <status>)`, any `  hint: <hint>`, then each
+finding as `  <name>: <reason>` (at most 20) on stderr and exits 1; with
+`--json` it prints the refusal's `detail` object (`error`, `message`,
+`hint`, `findings` or `errors`, …) plus `status` as JSON on stdout and exits 1.
 
 What a new version does NOT inherit, so send it again every time:
 
