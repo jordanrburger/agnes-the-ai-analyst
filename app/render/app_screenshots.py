@@ -355,6 +355,25 @@ def document_succeeded(result: Mapping[str, Any]) -> bool:
     return isinstance(status, int) and not isinstance(status, bool) and 200 <= status < 300
 
 
+def app_request_failed(result: Mapping[str, Any], host: str) -> bool:
+    from urllib.parse import urlsplit
+
+    items = result.get("results")
+    item = items[0] if isinstance(items, list) and items and isinstance(items[0], Mapping) else None
+    failed = item.get("failed_requests") if item is not None else None
+    for entry in failed if isinstance(failed, list) else []:
+        status = entry.get("status") if isinstance(entry, Mapping) else None
+        if not isinstance(status, int) or isinstance(status, bool) or status < 400 or status == 404:
+            continue
+        try:
+            entry_host = (urlsplit(str(entry.get("url") or "")).hostname or "").rstrip(".").lower()
+        except ValueError:
+            continue
+        if entry_host == host:
+            return True
+    return False
+
+
 def runner_carried_cookie(result: Mapping[str, Any]) -> bool:
     accepted = result.get("accepted")
     if not isinstance(accepted, Mapping):
@@ -434,6 +453,8 @@ def _capture(row: dict[str, Any], grant: grants.AppShotGrant, slug: str | None) 
     png, problem = _screenshot(result)
     if problem is None and not document_succeeded(result):
         problem = "http_status"
+    if problem is None and app_request_failed(result, grant.host):
+        problem = "app_request_failed"
     if problem is not None or png is None:
         return _retry(row, problem or "no_screenshot", render_s, slug)
     return _store_picture(row, png, render_s, grant.authority, slug)

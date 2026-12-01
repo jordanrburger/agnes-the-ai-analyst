@@ -25,12 +25,12 @@ def _png(*, blank: bool = False) -> bytes:
     return out.getvalue()
 
 
-def _result(*, accepted: bool = True, blank: bool = False, status: int = 200) -> dict:
+def _result(*, accepted: bool = True, blank: bool = False, status: int = 200, failed: list[dict] | None = None) -> dict:
     item = {
         "http_status": status,
         "ready": True,
         "png_b64": base64.b64encode(_png(blank=blank)).decode(),
-        "failed_requests": [],
+        "failed_requests": failed or [],
     }
     result: dict = {"ok": True, "results": [item], "generation": 1}
     if accepted:
@@ -830,3 +830,29 @@ def test_clearing_an_expired_handoff_still_counts_as_releasing_it():
 
     assert browser_turn.take_back(browser_turn.ARTIFACT_PREVIEWS) is True
     assert browser_turn.take_back(browser_turn.ARTIFACT_PREVIEWS) is False
+
+
+def test_a_first_screen_whose_own_data_request_failed_keeps_the_previous_picture(pg):
+    from src.repositories import data_app_screenshots_repo
+
+    _deploy(pg.app_id)
+    assert _run() == "rendered"
+    good = _picture(pg.app_id)
+    newer = _deploy(pg.app_id)
+    pg.respond = lambda spec: _result(failed=[{"url": f"https://{SLUG}.{BASE}/api/data", "status": 502}])
+
+    assert _run() == "retry"
+
+    assert data_app_screenshots_repo().get(pg.app_id, newer)["outcome"] == "app_request_failed"
+    assert _picture(pg.app_id)["cover_key"] == good["cover_key"]
+
+    pg.respond = lambda spec: _result(
+        failed=[
+            {"url": f"https://{SLUG}.{BASE}/favicon.ico", "status": 404},
+            {"url": "https://cdn.example.net/lib.js", "status": 503},
+            {"url": f"https://{SLUG}.{BASE}/socket", "error": "net::ERR_ABORTED"},
+        ]
+    )
+    _due(pg.app_id)
+    assert _run() == "rendered"
+    assert _picture(pg.app_id)["deployment_id"] == newer
