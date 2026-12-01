@@ -59,6 +59,8 @@ def _query(item: Any, timed_out: bool) -> dict[str, Any] | None:
 def summarize(raw: Any, *, applicable: bool) -> dict[str, Any]:
     if not applicable:
         return {"state": "not_applicable", "queries": []}
+    if isinstance(raw, dict) and raw.get("no_time"):
+        return {"state": "timed_out", "reason": "no_time_to_check", "queries": []}
     if not isinstance(raw, dict) or not raw.get("runtime"):
         return {"state": "unobservable", "reason": "no_live_data_runtime", "queries": []}
     observed = _dict(raw.get("observed"))

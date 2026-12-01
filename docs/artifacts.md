@@ -1312,7 +1312,12 @@ a URL render). A failed or refused manifest stays a finding even when single
 queries answered. Anything but `ready` or `not_applicable` makes the outcome
 `errors_found`, except `unobservable` with `reason: runner_without_live_data`:
 a render runner older than the app reports no live data, which is shown but
-not counted as a finding. Console messages and failed-request addresses the
+not counted as a finding. Requests the page makes to its own artifact's
+live-data routes (`/p/{share}/data` and below, on the reader host) are not
+listed as failed requests or console errors: their outcome is in `live_data`
+per query, which tells failed, refused and withheld apart. When no time is left
+to read the page's live data, the viewport reports `timed_out` with reason
+`no_time_to_check`. Console messages and failed-request addresses the
 render collects have tokens (JWT-shaped values, bearer values, token query
 parameters) replaced with `REDACTED`. A finished render's report stays
 readable to its caller for its retention period, also after the

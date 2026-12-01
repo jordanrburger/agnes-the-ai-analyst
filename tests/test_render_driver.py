@@ -321,6 +321,9 @@ def test_a_ready_marker_that_never_appears_still_leaves_time_for_the_screenshot(
 
     assert result["ready_marker"] == "absent"
     assert result["png_b64"]
+    summary = live_data.summarize(result["live_data"], applicable=True)
+    assert summary["state"] in ("timed_out", "ready")
+    assert summary["state"] != "unobservable"
 
 
 def test_every_viewport_is_opened_and_captured_when_the_reserve_exceeds_a_short_job(clock):
@@ -333,64 +336,52 @@ def test_every_viewport_is_opened_and_captured_when_the_reserve_exceeds_a_short_
     assert [page.gotos for page in browser.pages] == [1, 1]
 
 
-def _answer(code: str):
-    async def body():
-        return {"error": code}
+def test_live_data_route_failures_are_reported_in_live_data_not_as_failed_requests(clock):
+    failed_query = [{"name": "sales", "state": "failed", "reason": "boom", "rows": None, "generation": 1}]
+    browser = _Browser(clock, [lambda elapsed: _state(settled=True, generation=1, queries=failed_query)])
 
-    return body
+    def response(status: int, url: str, method: str = "GET"):
+        return ("response", SimpleNamespace(status=status, url=url, request=SimpleNamespace(method=method)))
 
-
-@pytest.mark.parametrize(
-    ("case", "held"),
-    [
-        ("recovered", False),
-        ("named_refresh", False),
-        ("named_token", False),
-        ("not_loaded", True),
-        ("other_share", True),
-        ("other_port", True),
-        ("other_code", True),
-        ("loaded_before", True),
-    ],
-)
-def test_a_first_read_refresh_request_is_dropped_only_when_its_own_query_loaded_after_it(clock, case, held):
-    name = {"named_refresh": "refresh", "named_token": "token"}.get(case, "sales")
-    url = {
-        "other_share": "https://hub/p/other/data/sales",
-        "other_port": "https://hub:8443/p/s/data/sales",
-    }.get(case, f"https://hub/p/s/data/{name}")
-    state = "failed" if case == "not_loaded" else "ready"
-    done_at = 500_000 if case == "loaded_before" else 2_000_000
-    query = [{"name": name, "state": state, "rows": 1, "generation": 1, "done_at": done_at}]
-    browser = _Browser(clock, [lambda elapsed: _state(settled=True, generation=1, queries=query)])
-    code = "audience_exceeded" if case == "other_code" else "refresh_required"
     browser.emit = [
-        ("response", SimpleNamespace(status=409, url=url, request=SimpleNamespace(method="GET"), json=_answer(code))),
+        response(409, "https://hub/p/s/data/sales"),
+        response(403, "https://hub/p/s/data/refresh", "POST"),
+        response(500, "https://hub/p/s/data/sales/runs/k1"),
+        response(500, "https://hub/p/s/data/x/../../data/a%2Fb"),
         (
             "console",
             SimpleNamespace(
                 type="error",
                 text="Failed to load resource: the server responded with a status of 409 ()",
-                location={"url": url},
+                location={"url": "https://hub/p/s/data/sales"},
             ),
         ),
-        (
-            "response",
-            SimpleNamespace(
-                status=409,
-                url="https://hub/p/s/data/auto-refresh",
-                request=SimpleNamespace(method="POST"),
-                json=_answer("view_as_read_only"),
-            ),
-        ),
+        response(404, "https://hub/p/other/data/sales"),
+        response(404, "https://hub:8443/p/s/data/sales"),
+        response(404, "https://hub/p/s/v/1/asset.png"),
     ]
 
     (result,) = asyncio.run(driver.render_all(browser, _spec(1), clock.now + 60, []))
 
-    reported = [item["url"] for item in result["failed_requests"]]
-    assert "https://hub/p/s/data/auto-refresh" in reported
-    assert (url in reported) is held
-    assert bool(result["console_errors"]) is held
+    reported = sorted(item["url"] for item in result["failed_requests"])
+    assert reported == [
+        "https://hub/p/other/data/sales",
+        "https://hub/p/s/v/1/asset.png",
+        "https://hub:8443/p/s/data/sales",
+    ]
+    assert result["console_errors"] == []
+    summary = live_data.summarize(result["live_data"], applicable=True)
+    assert summary["state"] == "failed" and summary["queries"][0]["reason"] == "boom"
+
+
+def test_with_no_time_left_to_read_live_data_the_viewport_reports_timed_out_not_unobservable(clock):
+    page = _Page(clock, lambda elapsed: _state(settled=True, generation=1, queries=[]))
+
+    raw = asyncio.run(driver.wait_for_data(page, clock.now + 1, clock.now + 2, []))
+
+    summary = live_data.summarize(raw, applicable=True)
+    assert (summary["state"], summary["reason"]) == ("timed_out", "no_time_to_check")
+    assert live_data.is_finding({"live_data": summary})
 
 
 def test_a_query_that_lands_during_capture_is_reported_as_loaded_not_timed_out(clock):
@@ -413,12 +404,18 @@ def test_a_query_that_lands_during_capture_is_reported_as_loaded_not_timed_out(c
     assert live_data.summarize(live, applicable=True)["state"] == "ready"
 
 
-def test_a_short_render_never_captures_a_viewport_whose_live_data_it_could_not_read(clock):
+@pytest.mark.parametrize(("seconds", "viewports"), [(10.7, 3), (3.9, 1)])
+def test_a_short_render_captures_every_viewport_main_would_and_never_blames_missing_time_on_the_page(
+    clock, seconds, viewports
+):
     loaded = [{"name": "a", "state": "ready", "rows": 1, "generation": 1}]
-    browser = _Browser(clock, [lambda elapsed: _state(settled=True, generation=1, queries=loaded)] * 3)
+    browser = _Browser(clock, [lambda elapsed: _state(settled=True, generation=1, queries=loaded)] * viewports)
 
-    results = asyncio.run(driver.render_all(browser, _spec(3), clock.now + 8, []))
+    results = asyncio.run(driver.render_all(browser, _spec(viewports), clock.now + seconds, []))
 
-    assert results[0].get("skipped") is None
+    assert len(results) == viewports
+    assert all(result.get("png_b64") for result in results)
     for result in results:
-        assert result.get("skipped") == "deadline" or result["live_data"]["runtime"] is True
+        summary = live_data.summarize(result["live_data"], applicable=True)
+        assert summary["state"] != "unobservable"
+        assert summary["state"] == "ready" or summary.get("reason") == "no_time_to_check"

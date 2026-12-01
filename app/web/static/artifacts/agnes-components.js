@@ -339,11 +339,11 @@
   };
 
   function bindingOutcome(name, result) {
-    if (result && result.ok) { return { name: name, state: "ready", reason: null, rows: result.rows.length, at: Date.now() }; }
+    if (result && result.ok) { return { name: name, state: "ready", reason: null, rows: result.rows.length }; }
     var code = (result && result.code) || null;
     var status = result && result.status;
     var state = code === "run_timeout" ? "timed_out" : (REFUSED_CODES[code] || status === 401 || status === 403) ? "refused" : "failed";
-    return { name: name, state: state, reason: code ? String(code).slice(0, 64) : "data_unavailable", rows: null, at: Date.now() };
+    return { name: name, state: state, reason: code ? String(code).slice(0, 64) : "data_unavailable", rows: null };
   }
 
   function unavailable(error) {
