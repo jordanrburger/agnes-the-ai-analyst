@@ -108,6 +108,7 @@ api -> appState "Reads and writes app state through the repository factory" "SQL
 api -> analytics "Answers read-only queries; some requests rebuild one source" "DuckDB"
 api -> extracts "Serves the parquet downloads Caddy does not; writes Jira, collection, MCP-materialized and data-app table extracts" "File"
 api -> coordination "Rate limits, caches, leases, notifications" "in-process or Redis"
+api -> httpErrorWorker "Sends large error JSON and its request ID and receives the annotated bytes" "stdio"
 api -> stateDisk "Config overlay, uploads, clones, collection files and queued backend-switch jobs" "File"
 api -> worker "Queues jobs" "job queue"
 api -> gateway "MCP tools' chat, agent and session-file calls on an instance split into processes" "HTTP"

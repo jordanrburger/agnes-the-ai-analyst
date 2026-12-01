@@ -290,6 +290,7 @@ REST routers, server-rendered pages and the MCP servers. Every router is mounted
   - → `analytics` Analytics plane — Answers read-only queries; some requests rebuild one source [DuckDB]
   - → `extracts` Extracts tree — Serves the parquet downloads Caddy does not; writes Jira, collection, MCP-materialized and data-app table extracts [File]
   - → `coordination` Coordination backend — Rate limits, caches, leases, notifications [in-process or Redis]
+  - → `httpErrorWorker` HTTP error JSON worker — Sends large error JSON and its request ID and receives the annotated bytes [stdio]
   - → `stateDisk` Instance data disk — Config overlay, uploads, clones, collection files and queued backend-switch jobs [File]
   - → `worker` role: worker — Queues jobs [job queue]
   - → `gateway` role: gateway — MCP tools' chat, agent and session-file calls on an instance split into processes [HTTP]
@@ -379,7 +380,7 @@ instance.yaml (the static file plus the admin-writable overlay, re-read when its
 
 *Component · Python, Starlette*
 
-The middleware wrapping every route on every role: request id, audit timing and fallback, security headers, the Origin and Sec-Fetch-Site CSRF gate, view-as read-only refusal, admin-gate-closed tokens, the artifacts body cap, gzip, and the data-app subdomain rewrite to /apps/\<slug>. Streaming paths stay outside response buffering.
+The middleware wrapping every route on every role: request id, audit timing and fallback, security headers, the Origin and Sec-Fetch-Site CSRF gate, view-as read-only refusal, admin-gate-closed tokens, the artifacts body cap, gzip, and the data-app subdomain rewrite to /apps/\<slug>. Agnes-generated HTTP 5xx responses carry the current request ID in the body and header. SCIM and upstream error bodies keep their format, and their request ID is in the header. Streaming success responses stay outside response buffering.
 
 - Uses:
   - → `apiAccess` Access gates — Refuses every non-read under view-as [in-process]
@@ -388,6 +389,7 @@ The middleware wrapping every route on every role: request id, audit timing and 
   - → `apiSourceAccess` BigQuery enforcement modes — Opens a per-request enforcement snapshot [in-process]
   - → `appState` App state — Writes the route's declared audit action when the handler wrote none [SQL]
   - → `apiAudit` Audit log — Request audit context, declared route posture and fallback writes [in-process]
+  - → `httpErrorWorker` HTTP error JSON worker — Sends error JSON above 1 MiB with the request ID for annotation [stdio]
 - Used by:
   - ← `apiAppFactory` App factory and process roles — Registers the middleware stack [in-process]
 
@@ -3719,6 +3721,16 @@ Short-lived Python child process for each large worksheet read. Inspects the wor
 - Used by:
   - ← `apiCollectionsIngest` Collections ingestion — Reads large Excel sheets and returns typed parquet before replacing a table [subprocess, stdio, files]
   - ← `gwChatApi` Chat API — Reads large Excel uploads registered as chat workspace tables [subprocess, stdio, files]
+
+### HTTP error JSON worker — `httpErrorWorker`
+
+*Container · Python, AnyIO*
+
+Reusable Python child processes that annotate Agnes-generated JSON server errors above 1 MiB. The web process passes response bytes and the resolved request ID over pipes. AnyIO starts workers on demand and terminates an active worker when its call is cancelled.
+
+- Used by:
+  - ← `api` role: api — Sends large error JSON and its request ID and receives the annotated bytes [stdio]
+  - ← `apiMiddleware` HTTP middleware — Sends error JSON above 1 MiB with the request ID for annotation [stdio]
 
 ### Hosted data app — `dataApp`
 
