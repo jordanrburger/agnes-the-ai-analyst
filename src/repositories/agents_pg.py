@@ -52,6 +52,25 @@ _UPDATABLE = frozenset(
 )
 
 
+def soft_delete_on(conn: sa.engine.Connection, agent_id: str) -> bool:
+    deleted = conn.execute(
+        sa.text("UPDATE agents SET deleted_at = :deleted_at WHERE id = :id RETURNING id"),
+        {"deleted_at": datetime.now(timezone.utc), "id": agent_id},
+    ).first()
+    if deleted is None:
+        return False
+    conn.execute(
+        sa.text(
+            "UPDATE agents AS child SET parent_agent_id = gone.parent_agent_id, "
+            "unit_path = CASE WHEN gone.parent_agent_id IS NULL THEN gone.unit_path END, updated_at = now() "
+            "FROM agents AS gone WHERE gone.id = :id AND child.parent_agent_id = :id AND child.id <> :id"
+        ),
+        {"id": agent_id},
+    )
+    conn.execute(sa.text("DELETE FROM agent_units WHERE lead_agent_id = :id"), {"id": agent_id})
+    return True
+
+
 def transfer_owner_on(
     conn: sa.engine.Connection, agent_id: str, *, from_user_id: str, to_user_id: str, slug: str
 ) -> bool:
@@ -363,21 +382,7 @@ class AgentsPgRepository:
     def soft_delete(self, agent_id: str) -> None:
         assert_unmanaged(agent_id)
         with self._engine.begin() as conn:
-            deleted = conn.execute(
-                sa.text("UPDATE agents SET deleted_at = :deleted_at WHERE id = :id RETURNING id"),
-                {"deleted_at": datetime.now(timezone.utc), "id": agent_id},
-            ).first()
-            if deleted is None:
-                return
-            conn.execute(
-                sa.text(
-                    "UPDATE agents AS child SET parent_agent_id = gone.parent_agent_id, "
-                    "unit_path = CASE WHEN gone.parent_agent_id IS NULL THEN gone.unit_path END, updated_at = now() "
-                    "FROM agents AS gone WHERE gone.id = :id AND child.parent_agent_id = :id AND child.id <> :id"
-                ),
-                {"id": agent_id},
-            )
-            conn.execute(sa.text("DELETE FROM agent_units WHERE lead_agent_id = :id"), {"id": agent_id})
+            soft_delete_on(conn, agent_id)
 
     def clear_memory_auto_notice(self, agent_id: str) -> None:
         with self._engine.begin() as conn:

@@ -177,7 +177,12 @@ def ensure_chief_of_staff(user_id: str) -> dict[str, Any] | None:
             pass
         elif previous is not None and _live_owned(previous, user_id) and not previous.get("is_default"):
             action = "chief_of_staff.merged"
-            params = {"merged_agent_id": str(previous["id"]), "moved": _merge(conn, owner, previous, default)}
+            moved = _merge(conn, owner, previous, default)
+            params = {
+                "merged_agent_id": str(previous["id"]),
+                "retired_agent_id": str(previous["id"]) if moved.pop("retired", 0) else None,
+                "moved": moved,
+            }
         else:
             bindings.rebind(conn, user_id, str(default["id"]))
             action = "chief_of_staff.bound"

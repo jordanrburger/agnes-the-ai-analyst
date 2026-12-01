@@ -109,6 +109,8 @@ class PersonalAgentsPgRepository:
     def merge_agent_on(
         self, conn: Connection, *, user_id: str, owner_email: str, from_agent_id: str, into_agent: dict[str, Any]
     ) -> dict[str, int]:
+        from src.repositories.agents_pg import soft_delete_on
+
         into = str(into_agent["id"])
         moved = {"from": from_agent_id, "into": into}
         counts: dict[str, int] = {}
@@ -225,10 +227,7 @@ class PersonalAgentsPgRepository:
             ),
             {**moved, "uid": user_id},
         )
-        conn.execute(
-            sa.text("UPDATE agents SET deleted_at = CURRENT_TIMESTAMP WHERE id = :from AND deleted_at IS NULL"),
-            moved,
-        )
+        counts["retired"] = int(soft_delete_on(conn, from_agent_id))
         return {key: value for key, value in counts.items() if value}
 
     def set_about(self, user_id: str, about: str) -> None:

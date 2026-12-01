@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from tests.db_pg.test_agent_share_approval_pg import _auth, _make_owner_and_group, _pg_client
@@ -166,6 +168,9 @@ def test_the_default_agent_becomes_the_chief_of_staff_and_absorbs_the_old_one(tm
     with get_engine().connect() as conn:
         merges = conn.execute(sa.text("SELECT params FROM audit_log WHERE action = 'chief_of_staff.merged'")).all()
     assert len(merges) == 1
+    merge_params = merges[0][0] if isinstance(merges[0][0], dict) else json.loads(merges[0][0])
+    assert merge_params["retired_agent_id"] == "ag-old-cos"
+    assert "retired" not in merge_params["moved"]
     assert ensure_chief_of_staff("owner1")["id"] == default["id"]
     with get_engine().connect() as conn:
         again = conn.execute(sa.text("SELECT count(*) FROM audit_log WHERE action LIKE 'chief_of_staff.%'")).scalar()
