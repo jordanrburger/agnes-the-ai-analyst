@@ -484,3 +484,30 @@ def test_cancelling_a_screenshot_websocket_while_its_listener_registers_ends_cle
 
     assert inspect.getcoroutinestate(guard) == inspect.CORO_CLOSED
     assert app_screenshot_grants._ws_listeners == {}
+
+
+def test_cancelling_a_screenshot_websocket_leaves_no_pump_running(monkeypatch):
+    import websockets
+
+    from app.api.data_apps_proxy import _bridge_ws, _screenshot_ws_guard
+    from app.render import app_screenshot_grants
+
+    monkeypatch.setattr(websockets, "connect", lambda *args, **kwargs: _QuietUpstream())
+    token = "as.pump-token"
+
+    async def cancel_while_pumping() -> list[asyncio.Task]:
+        guard = _screenshot_ws_guard(token, lambda: True, 30)
+        bridge = asyncio.ensure_future(_bridge_ws(_QuietClient(), SLUG, "", {}, guard=guard))
+
+        async def registered() -> None:
+            while app_screenshot_grants.grant_key(token) not in app_screenshot_grants._ws_listeners:
+                await asyncio.sleep(0.01)
+
+        await asyncio.wait_for(registered(), timeout=5)
+        bridge.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(bridge, timeout=5)
+        return [task for task in asyncio.all_tasks() if task is not asyncio.current_task() and not task.done()]
+
+    assert asyncio.run(cancel_while_pumping()) == []
+    assert app_screenshot_grants._ws_listeners == {}

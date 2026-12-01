@@ -1510,11 +1510,15 @@ async def _bridge_ws(
                         pass
 
             pumps = asyncio.gather(client_to_upstream(), upstream_to_client(), return_exceptions=True)
-            if guard is None:
-                await pumps
-            else:
-                owned, guard = guard, None
-                await _pump_until_guard_ends(websocket, upstream, pumps, owned)
+            try:
+                if guard is None:
+                    await pumps
+                else:
+                    owned, guard = guard, None
+                    await _pump_until_guard_ends(websocket, upstream, pumps, owned)
+            finally:
+                pumps.cancel()
+                await _settled(pumps)
     except Exception:
         # Broad on purpose: covers plain connect failures (OSError — refused/
         # unreachable/DNS) as well as the `websockets` library's own
