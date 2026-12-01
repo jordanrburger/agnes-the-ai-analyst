@@ -2197,7 +2197,8 @@ storing. Off, every step below behaves as described in the rest of this document
    **Answered questions** (`src/corporate_memory/answered_questions.py`). After Agnes stores a fact, and in each
    sweep for facts of the last 14 days checked before the latest ask of some open question (the proposal's payload
    key `questions_checked_at`, the time the questions were loaded; at most 100 facts examined a sweep, least
-   recently checked first, among current active revisions only, and at most 20 of them judged; while an open question has no stored vector yet, the checkpoint stays just before its last ask, so the next sweep checks it again with its vector), the open knowledge questions worded like the fact (at least two shared content words and
+   recently examined first by their own key `questions_examined_at`, among current active revisions only, and
+   at most 20 of them judged; while an open question has no stored vector yet, the checkpoint stays just before its last ask, so the next sweep checks it again with its vector), the open knowledge questions worded like the fact (at least two shared content words and
    40% of the question's, at most 3), plus the 3 open questions closest in meaning (stored embedding, cosine
    0.50 or more), each get one model call (`memory_question_answered`, workload
    `corporate_memory`) with the question, the fact and its 2 nearest stored items. A yes for this fact closes the

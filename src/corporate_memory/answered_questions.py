@@ -8,12 +8,13 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from src.corporate_memory.scope import MemoryReader
-from src.repositories.improvement_proposals_pg import QUESTIONS_CHECKED_KEY
+from src.repositories.improvement_proposals_pg import QUESTIONS_CHECKED_KEY, QUESTIONS_EXAMINED_KEY
 
 logger = logging.getLogger(__name__)
 
 PURPOSE = "memory_question_answered"
 CHECKED_KEY = QUESTIONS_CHECKED_KEY
+EXAMINED_KEY = QUESTIONS_EXAMINED_KEY
 MAX_QUESTIONS_PER_FACT = 3
 MAX_OTHER_FACTS = 2
 MIN_SHARED_WORDS = 2
@@ -219,15 +220,19 @@ def _open_questions() -> list[Any]:
     return [g for g in open_groups() if getattr(g, "is_question", True)]
 
 
-def _mark(proposal_id: str | None, at: datetime) -> None:
+def _mark(proposal_id: str | None, at: datetime, examined: datetime) -> None:
     from src.repositories import improvement_proposals_repo
 
     if proposal_id:
-        improvement_proposals_repo().mark_questions_checked(proposal_id, at)
+        improvement_proposals_repo().mark_questions_checked(proposal_id, at, examined_at=examined)
 
 
-def _checked_at(proposal: dict | None) -> datetime | None:
-    value = ((proposal or {}).get("payload") or {}).get(CHECKED_KEY)
+def _examined_at(proposal: dict | None) -> datetime | None:
+    return _checked_at(proposal, EXAMINED_KEY) or _checked_at(proposal)
+
+
+def _checked_at(proposal: dict | None, key: str = CHECKED_KEY) -> datetime | None:
+    value = ((proposal or {}).get("payload") or {}).get(key)
     try:
         moment = datetime.fromisoformat(str(value)) if value else None
     except ValueError:
@@ -272,7 +277,7 @@ def after_store(item_id: str, judging: Any) -> list[Answered]:
         return []
     until = _checked_until(questions, loaded)
     found = check_fact(item, questions, extractor=judging.model(), nearest=judging.nearest)
-    _mark(item.get("proposal_id"), until)
+    _mark(item.get("proposal_id"), until, loaded)
     return found
 
 
@@ -291,7 +296,7 @@ def sweep(
     proposal_ids = [str(r["proposal_id"]) for r in rows if r.get("proposal_id")]
     proposals = {str(p["id"]): p for p in improvement_proposals_repo().by_ids(proposal_ids, reader=_reader())}
     waiting = [
-        (r, asked, _checked_at(proposals[str(r["proposal_id"])]))
+        (r, asked, _examined_at(proposals[str(r["proposal_id"])]))
         for r in rows
         if r.get("proposal_id") and str(r["proposal_id"]) in proposals
         for asked in [_asked_since(questions, _checked_at(proposals[str(r["proposal_id"])]))]
@@ -331,5 +336,5 @@ def sweep(
             found += answered
             closed = {done.question_id for done in answered}
             questions[:] = [q for q in questions if str(q.question_id) not in closed]
-        _mark(str(row["proposal_id"]), until)
+        _mark(str(row["proposal_id"]), until, loaded)
     return found
