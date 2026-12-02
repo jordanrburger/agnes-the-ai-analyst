@@ -920,7 +920,8 @@ function DataAppViewRoute() {
             onAsk={(text) => {
               if (resumeTitle !== null) askSomethingNew()
               else continueAsk()
-              if (text) ask.setValue(text)
+              // A letter typed on the bar carries on an unsent draft, never replaces it.
+              if (text) ask.setValue(ask.value + text)
             }}
             resume={
               resumeTitle !== null
