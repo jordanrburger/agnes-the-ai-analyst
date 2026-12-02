@@ -306,7 +306,7 @@ def _refused_unattended(
     frame = f"mcp__{AGNES_MCP_SERVER}__{entry.source_name}.{entry.exposed_name}"
     if read_only(frame) == entry.tool_id:
         return False
-    if approval_level.is_critical(frame, None):
+    if approval_level.enabled() and approval_level.is_critical(frame, None):
         return True
     if skips:
         return False

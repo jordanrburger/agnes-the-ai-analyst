@@ -1573,7 +1573,8 @@ finds nothing.
 A `Surface.API` session is never offered a passthrough tool it could only be
 refused: `GET /api/mcp/passthrough/tools`, called by the sandbox's stdio
 server with the session's chat JWT, leaves out every tool that would raise a
-card (not marked read-only by an admin, a Slack send, or critical) and that
+card (not marked read-only by an admin, a Slack send, or critical while
+`approval_levels` is on) and that
 no `tool:` / `source:` approval of the agent covers, unless the owner's
 approval level for the agent is `everything` (criticals and Slack sends are
 left out then too). The run never ends on a denied passthrough call; a
