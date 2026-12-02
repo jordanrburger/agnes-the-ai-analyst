@@ -658,9 +658,10 @@ export function useWorkflowPage(id: string, underAdmin: boolean): WorkflowPage {
         const allRed = (editedCopy ? [] : redChecks(controls.checks, text !== null)).filter(
           (check) => !(grantNote && check.code === JOB_NOT_GRANTED),
         )
-        const openRun: NoteAction | null = streak
-          ? { label: 'Open the run', href: workflowRunHref(id, streak.runId, workflow.instance) }
-          : null
+        const openRun: NoteAction | null =
+          streak && streak.runId !== shownRunId
+            ? { label: 'Open the run', href: workflowRunHref(id, streak.runId, workflow.instance) }
+            : null
         const failureActions = [designerFix, openRun].filter(
           (action): action is NoteAction => action !== null,
         )

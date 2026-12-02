@@ -130,6 +130,8 @@ A list splits its controls by job, one control per job, in this order:
 
 A list beside the record it opens (`SplitView`) keeps the same jobs in `ListPaneHeader`: views as a `ToggleGroup` under the title, the search under the views, Filter and Display as icon actions beside the title. Show only what the list needs; a short list may have only search. The list state (view, search, filters, ordering) lives in the URL. The legacy `IndexPage` `filter` slot and `ExclusiveFacetFilter` are frozen by `web/src/patterns/list-toolbar-guard.test.ts` and `list-toolbar-baseline.json` (it only shrinks). The full rules, with a live example, are the `Rules` story at `Patterns/ListToolbar`; the reasoning is D22 in `frontend-decisions.md`.
 
+A section that sits under a page whose search already narrows it (Admin › Service workflows' built-in jobs) passes `search` with `joint: true`, so the page has one search box and one Filter and the section draws none.
+
 `IndexPage` and `IndexSection` own list search: a page passes
 `search={{ label, value, onChange, searchText: (row) => string | string[] }}` and
 the pattern matches case- and accent-blind with every word required

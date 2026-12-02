@@ -17,7 +17,7 @@ export const BUILT_IN_JOBS_DOC =
   '/documentation/admin-internal-job-alerts#the-list-of-built-in-jobs'
 const TURNED_OFF = 'Turned off'
 
-function jobOutcome(row: BuiltInJob): string {
+export function jobOutcome(row: BuiltInJob): string {
   if (jobFailed(row)) return 'Failed'
   if (row.last_result?.state === 'off') return TURNED_OFF
   return row.last_result ? 'Succeeded' : "Hasn't run yet"

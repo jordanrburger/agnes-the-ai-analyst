@@ -367,6 +367,21 @@ export function workflowsApi(api: ApiClient) {
           }),
         )
       ).data,
+    recentRuns: async (id: string, count: number): Promise<WorkflowRun[]> => {
+      const read = async (mode?: 'live'): Promise<WorkflowRun[]> =>
+        (
+          await unwrap(
+            api.GET('/api/workflows/{artifact_id}/runs', {
+              params: {
+                path: { artifact_id: id },
+                query: { limit: count, ...(mode ? { mode } : {}) },
+              },
+            }),
+          )
+        ).data
+      const live = await read('live')
+      return live.length > 0 ? live : read()
+    },
     runsPage: async (id: string, filter?: RunQuery | null): Promise<RunsPage> => {
       const page = await unwrap(
         api.GET('/api/workflows/{artifact_id}/runs', {

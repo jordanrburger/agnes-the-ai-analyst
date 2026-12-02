@@ -656,13 +656,28 @@ export function laneRows(
   const gap = compact ? COMPACT_LANE.gap : LANE_GAP
   const laneOf = new Map(nodes.map((node) => [node.id, node.lane]))
   const rowOf = (id: string) => Math.max(0, order.indexOf(laneOf.get(id) ?? ''))
-  const layerLeft = new Map<number, number>()
-  for (const node of row.nodes) {
-    const centre = Math.round(node.x + node.width / 2)
-    layerLeft.set(centre, Math.min(layerLeft.get(centre) ?? Infinity, node.x))
+  const index = new Map(nodes.map((node, at) => [node.id, at]))
+  const layers: PlacedNode[][] = []
+  let reach = -Infinity
+  for (const node of [...row.nodes].filter((n) => !n.group).sort((a, b) => a.x - b.x)) {
+    if (node.x < reach) {
+      ;(layers[layers.length - 1] as PlacedNode[]).push(node)
+      reach = Math.max(reach, node.x + node.width)
+    } else {
+      layers.push([node])
+      reach = node.x + node.width
+    }
   }
-  const left = (node: PlacedNode): number =>
-    layerLeft.get(Math.round(node.x + node.width / 2)) ?? node.x
+  const layerOf = new Map<string, PlacedNode[]>()
+  const layerLeft = new Map<string, number>()
+  for (const layer of layers) {
+    const start = Math.min(...layer.map((n) => n.x))
+    for (const node of layer) {
+      layerOf.set(node.id, layer)
+      layerLeft.set(node.id, start)
+    }
+  }
+  const left = (node: PlacedNode): number => layerLeft.get(node.id) ?? node.x
   const cell = Math.max(0, ...row.nodes.map((node) => node.height))
   const before = new Map<string, string[]>()
   for (const edge of edges) {
@@ -672,14 +687,33 @@ export function laneRows(
   const xs = new Map<string, number>()
   const seats = new Map<string, Seat>()
   const tracks: number[][] = order.map(() => [])
-  for (const node of [...row.nodes].sort((a, b) => left(a) - left(b) || a.y - b.y)) {
-    const lane = rowOf(node.id)
+  const reading = (a: PlacedNode, b: PlacedNode) =>
+    (index.get(a.id) ?? 0) - (index.get(b.id) ?? 0) || a.y - b.y
+  const queue = [...row.nodes].sort(
+    (a, b) => left(a) - left(b) || (a.group ? -1 : 0) - (b.group ? -1 : 0) || reading(a, b),
+  )
+  const start = (node: PlacedNode): number => {
     let x = left(node) + labelWidth
-    const sources = before.get(node.id) ?? []
-    for (const from of sources) {
-      const start = xs.get(from)
-      if (start !== undefined) x = Math.max(x, start + (widths.get(from) ?? 0) + gap)
+    for (const from of before.get(node.id) ?? []) {
+      const at = xs.get(from)
+      if (at !== undefined) x = Math.max(x, at + (widths.get(from) ?? 0) + gap)
     }
+    return x
+  }
+  const common = new Map<PlacedNode[], number>()
+  for (const node of queue) {
+    const lane = rowOf(node.id)
+    const layer = layerOf.get(node.id)
+    let x = start(node)
+    if (layer) {
+      let shared = common.get(layer)
+      if (shared === undefined) {
+        shared = Math.max(...layer.map(start))
+        common.set(layer, shared)
+      }
+      x = shared
+    }
+    const sources = before.get(node.id) ?? []
     const rights = tracks[lane] as number[]
     const track = freeTrack(
       rights,

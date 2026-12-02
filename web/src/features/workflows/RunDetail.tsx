@@ -2,7 +2,7 @@ import { ArrowLeftIcon } from '@keboola/design/icons'
 import { Button, ButtonInline, Collapsible, UsageBar } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRouterState } from '@tanstack/react-router'
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { RUN_STEPS_ANCHOR, RunStatus, stopTitle, type RunPicker } from './RunStrip'
 import { useNow } from './useNow'
 import type { ApiClient } from '../../api/client'
@@ -50,6 +50,7 @@ import { isForbidden, isNothingToSettle, workflowError } from './errors'
 import { RunActivityView, RunProgressView } from './RunConsole'
 import { stepsOf } from './editor/ops'
 import { allStepNames, stepTitles, type StepTitles } from './present'
+import { unansweredSteps } from './unanswered'
 import { CheckFix } from './ReadinessFix'
 import { ALL_OF, APPROVALS_KEY, READINESS_ALL, RUNS_KEY, RUN_KEY, SHOW_KEY } from './keys'
 import { readinessHref } from './readiness'
@@ -702,20 +703,27 @@ export function RunDetail({
   const [stepsOpen, setStepsOpen] = useState(false)
   const stepsRef = useRef<HTMLDivElement>(null)
   const [youWaitSeen, setYouWaitSeen] = useState(false)
+  const toSteps = useCallback((): (() => void) => {
+    const go = () => stepsRef.current?.scrollIntoView?.({ block: 'start', behavior: 'auto' })
+    const frame = window.requestAnimationFrame(go)
+    const later = [120, 400, 900].map((wait) => window.setTimeout(go, wait))
+    return () => {
+      window.cancelAnimationFrame(frame)
+      later.forEach((timer) => window.clearTimeout(timer))
+    }
+  }, [])
+  const stopScroll = useRef<(() => void) | null>(null)
+  useEffect(() => () => stopScroll.current?.(), [])
   const readAsText = () => {
     setStepsOpen(true)
-    window.requestAnimationFrame(() =>
-      stepsRef.current?.scrollIntoView?.({ block: 'start', behavior: 'smooth' }),
-    )
+    stopScroll.current?.()
+    stopScroll.current = toSteps()
   }
   useEffect(() => {
     if (hash !== RUN_STEPS_ANCHOR) return
     setStepsOpen(true)
-    const frame = window.requestAnimationFrame(() =>
-      stepsRef.current?.scrollIntoView?.({ block: 'start', behavior: 'smooth' }),
-    )
-    return () => window.cancelAnimationFrame(frame)
-  }, [hash])
+    return toSteps()
+  }, [hash, toSteps])
   const [cancelling, setCancelling] = useState(false)
   const [problem, setProblem] = useState<string | undefined>()
   const [confirmRerun, setConfirmRerun] = useState(false)
@@ -971,6 +979,7 @@ export function RunDetail({
       : undefined
   const budgetStop = budgetStep ? budgetStopOf(budgetStep.decision) : null
   const sentBack = sentBackSteps(steps)
+  const lastName = allStepNames(detail.console?.definition as Definition | null | undefined).at(-1)
   const items: CollapsibleListItem[] = steps.map((step) => {
     const wasSentBack = sentBack.has(step.id)
     const mark = wasSentBack
@@ -1014,6 +1023,7 @@ export function RunDetail({
                 answering={waitId !== null && answers.busyTaskId === waitId}
                 problem={(waitId && answers.problems[waitId]) || undefined}
                 titles={titles}
+                final={lastName !== undefined && step.step_path === lastName}
                 onAnswer={answers.answer}
                 onDecide={decision.choose}
               />
@@ -1231,9 +1241,10 @@ export function RunDetail({
             paths={paths}
             titles={titles}
             order={allStepNames(detail.console?.definition as Definition | null | undefined)}
-            unanswered={steps
-              .filter((step) => step.waits_for != null && step.state !== 'succeeded')
-              .map((step) => step.step_path)}
+            unanswered={unansweredSteps(
+              steps,
+              detail.console?.definition as Definition | null | undefined,
+            )}
           />
         </SectionCard>
       )}

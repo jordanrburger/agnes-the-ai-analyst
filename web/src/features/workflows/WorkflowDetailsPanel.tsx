@@ -86,7 +86,7 @@ export function WorkflowDetailsPanel({
     queryKey: [...RUNS_KEY(id), 'panel'],
     enabled: row !== null && Boolean(row.last_run),
     retry: false,
-    queryFn: () => client.runs(id),
+    queryFn: () => client.recentRuns(id, RECENT_RUNS),
   })
   const appNames = useServiceAppNames(client, row?.instance === true)
   const titles = useMemo(
@@ -193,7 +193,7 @@ function PanelBody({
   const page = workflowPage(row.artifact_id, row.instance)
   const state = workflowState(row)
   const starts = startsText(row)
-  const recent = (runs.data ?? []).filter((run) => run.mode === 'live').slice(0, RECENT_RUNS)
+  const recent = (runs.data ?? []).slice(0, RECENT_RUNS)
   return (
     <div className="tw:flex tw:flex-col tw:gap-6 tw:pb-6">
       {showFailed ? (
@@ -265,7 +265,7 @@ function PanelBody({
           />
         </Section>
       ) : null}
-      {recent.length > 0 ? (
+      {row.last_run && !runs.isPending && !runs.isError ? (
         <Section title="Recent runs">
           <ul className="tw:m-0 tw:flex tw:list-none tw:flex-col tw:gap-2 tw:p-0">
             {recent.map((run) => {
@@ -281,6 +281,7 @@ function PanelBody({
                   >
                     <StatusMark tone={mark.tone} label={mark.label} />
                     {run.state === 'rejected' ? ` ${rejectedWord(run.failure_reason)}` : null}
+                    {run.mode === 'test' ? ' · test run' : null}
                   </AppLink>
                   {run.started_at ? (
                     <span className="tw:text-sm tw:text-muted-foreground">

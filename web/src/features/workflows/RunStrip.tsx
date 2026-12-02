@@ -114,8 +114,14 @@ export interface RunPicker {
   moreWaiting?: { count: number; href: string }
 }
 
-export function runMenu(picker: RunPicker, shownId: string, now: Date): OverflowMenuItem[] {
-  const sorted = [...picker.runs].sort((a, b) => (startOf(a) < startOf(b) ? 1 : -1))
+export function runMenu(
+  picker: RunPicker,
+  shownId: string,
+  now: Date,
+  shown?: RunPicker['runs'][number],
+): OverflowMenuItem[] {
+  const known = shown && !picker.runs.some((item) => item.id === shown.id) ? [shown] : []
+  const sorted = [...picker.runs, ...known].sort((a, b) => (startOf(a) < startOf(b) ? 1 : -1))
   const newest = new Set(sorted.slice(0, MENU_RUNS).map((item) => item.id))
   const others = sorted
     .filter((item) => newest.has(item.id) || item.id === shownId || picker.waiting?.has(item.id))
@@ -198,7 +204,7 @@ export function RunStatus({
         {picker ? (
           <OverflowMenu
             label="Show another run"
-            items={runMenu(picker, run.id, now).slice(0, -1)}
+            items={runMenu(picker, run.id, now, run).slice(0, -1)}
             footer={{ label: 'All runs', href: picker.allRunsHref }}
             align="start"
             trigger={

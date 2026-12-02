@@ -1,5 +1,5 @@
 import { Button, ButtonInline } from '@keboola/design'
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import type { ApiClient } from '../../api/client'
 import { FactList, SidePanelSection, StateView } from '../../patterns'
 import type { StepEdit } from './editor/DiagramEditor'
@@ -24,9 +24,14 @@ export function CardSave({
   onSave: () => void
   onCancel: () => void
 }) {
+  const footer = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (dirty) footer.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [dirty])
   if (!dirty) return null
   return (
     <div
+      ref={footer}
       data-avoid-pill
       data-card-footer
       className="tw:sticky tw:bottom-0 tw:z-10 tw:flex tw:flex-col tw:gap-2 tw:border-t tw:border-border tw:bg-card tw:pt-3"

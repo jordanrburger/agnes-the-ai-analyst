@@ -27,6 +27,7 @@ import {
 import { agentsListApi } from '../agents-list/api'
 import { Transcript } from '../agents-list/Transcript'
 import { isForbidden } from './errors'
+import { notOkAnswer } from './taskAnswer'
 import { RUN_KEY } from './keys'
 import { computePasses, openPass, withRunStart } from './passes'
 import { PassedBetweenSteps } from './PassedBetweenSteps'
@@ -35,6 +36,7 @@ import { LaneSwitch } from './LaneSwitch'
 import { runLanes, useLaneMode, viewerOf } from './runLanes'
 import { approvalOf, decidedCase, isOpen, sentBackSteps, stepState } from './runs'
 import { useServiceAppNames } from './ServiceJobPicker'
+import { REPEAT_LABEL, repeats } from './laneGraph'
 import { drawnEdges, roundOf, unrollRun } from './runUnroll'
 import type { StepEdit } from './editor/DiagramEditor'
 import { StepCard, type StepParty } from './StepCard'
@@ -90,6 +92,16 @@ export function overlayStatuses(
       statuses[node.id]?.tone === 'running'
     )
       statuses[node.id] = { tone: 'ready', label: DONE_WORD, finished: true }
+    else if (
+      newest &&
+      stepState(newest) === 'succeeded' &&
+      (meta?.gated === true || node.detail?.startsWith('Waits for ') === true) &&
+      notOkAnswer(newest.output) !== null
+    )
+      statuses[node.id] = {
+        tone: 'stopped',
+        label: notOkAnswer(newest.output) === 'Reject' ? 'Rejected' : 'Not OK',
+      }
     else if (newest && stepState(newest) !== 'succeeded') {
       const approval = approvalOf(newest)
       if (approval && approval.outcome !== 'approved')
@@ -365,10 +377,24 @@ export function RunOverlayDiagram({
           : []
     return withRunStart(drawn, model?.nodes[0]?.id, { trigger_kind: triggerKind })
   }, [model, drawing, folded, rootSteps, triggerKind])
-  const shownEdges = useMemo(
-    () => drawing?.edges ?? folded?.edges ?? model?.edges ?? [],
-    [drawing, folded, model],
-  )
+  const shownEdges = useMemo(() => {
+    if (drawing) return drawing.edges
+    if (!folded) return model?.edges ?? []
+    const times = (id: string): number => {
+      const key = model?.info.get(id)?.stepKey
+      if (!key) return 0
+      const seen = new Set<number>()
+      for (const step of rootSteps) {
+        const round = roundOf(step.branch, key)
+        if (round !== null) seen.add(round)
+      }
+      return seen.size
+    }
+    return folded.edges.map((edge) => {
+      const count = edge.reference && edge.label === REPEAT_LABEL ? times(edge.to) : 0
+      return count > 0 ? { ...edge, label: `ran ${pluralize(count, 'time')}` } : edge
+    })
+  }, [drawing, folded, model, rootSteps])
   const reached = useMemo(() => new Set(shownEdges.map((edge) => edge.to)), [shownEdges])
   const shownNodes = useMemo(
     () => nodes.filter((node) => !/~after(\W|$)/.test(node.id) || reached.has(node.id)),
@@ -457,14 +483,27 @@ export function RunOverlayDiagram({
   )
   useEffect(() => {
     if (transcript !== null) return
-    const frame = requestAnimationFrame(() => {
-      if (document.body.style.pointerEvents === 'none') document.body.style.pointerEvents = ''
+    const release = () => {
+      if (
+        document.body.style.pointerEvents === 'none' &&
+        !document.querySelector('[role="dialog"][data-state="open"]')
+      )
+        document.body.style.pointerEvents = ''
       for (const layer of document.querySelectorAll<HTMLElement>(
         '[role="dialog"][data-state="closed"], [data-state="closed"][data-slot*="overlay"]',
       ))
         layer.style.pointerEvents = 'none'
-    })
-    return () => cancelAnimationFrame(frame)
+    }
+    release()
+    const frame = requestAnimationFrame(release)
+    const watch = new MutationObserver(release)
+    watch.observe(document.body, { attributes: true, attributeFilter: ['style'], childList: true })
+    const stop = window.setTimeout(() => watch.disconnect(), 1500)
+    return () => {
+      cancelAnimationFrame(frame)
+      window.clearTimeout(stop)
+      watch.disconnect()
+    }
   }, [transcript])
   const [closing, setClosing] = useState(false)
   const unsaved = stepEdit?.dirty === true
@@ -511,10 +550,14 @@ export function RunOverlayDiagram({
   }
   const last = mine[mine.length - 1]
   const stepKey = info?.stepKey
-  const isRepeat = node?.shape === 'group' && node.glyph === 'repeat'
+  const baseNode = base ? model?.nodes.find((n) => n.id === base) : undefined
+  const isRepeat =
+    (node?.shape === 'group' && node.glyph === 'repeat') ||
+    (baseNode !== undefined && repeats(baseNode))
   const repeatStatus = (): { tone: StatusTone; label: string } | undefined => {
     if (!isRepeat || !opened) return undefined
     const inside = nodes.filter((n) => n.parent === opened).map((n) => statuses?.[n.id])
+    if (inside.length === 0) return undefined
     const pick = (tone: StatusTone) => inside.find((st) => st?.tone === tone)
     const loud = pick('needs-you') ?? pick('failed') ?? pick('running')
     if (loud) return { tone: loud.tone, label: loud.label }

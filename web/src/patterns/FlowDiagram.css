@@ -59,7 +59,17 @@
   padding: 0 8px calc(8px + var(--voice-mode-room, 0px));
   border-left: 1px solid var(--ds-border);
   background: var(--ds-surface-sunken);
+  pointer-events: none;
   z-index: 6;
+}
+
+.flow-diagram__zoom > *,
+.flow-diagram__zoom .flow-diagram__minimap {
+  pointer-events: auto;
+}
+
+.flow-diagram__canvas:has(.flow-diagram__card) .react-flow {
+  z-index: 7;
 }
 
 .flow-diagram__zoom button {
@@ -328,8 +338,11 @@ a.flow-diagram__node:focus-visible {
   overflow: hidden;
   color: var(--ds-text-muted);
   font-weight: var(--fw-500, 500);
-  text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.flow-diagram__group-detail[data-cut] {
+  visibility: hidden;
 }
 
 .flow-diagram__badge {
@@ -713,8 +726,12 @@ a.flow-diagram__node:focus-visible {
 
 .flow-diagram__card [data-card-footer] {
   bottom: -20px;
+  margin-right: -20px;
   margin-bottom: -20px;
+  margin-left: -20px;
+  padding-right: 20px;
   padding-bottom: 20px;
+  padding-left: 20px;
   background: var(--ds-surface-float, var(--ds-surface));
 }
 

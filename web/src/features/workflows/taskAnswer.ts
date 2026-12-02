@@ -363,6 +363,13 @@ export function personDecisionAnswer(output: unknown): PersonAnswer | null {
   return { verdict: choiceLabel(String(choice[1])), note: other ? noteOf(other[1]) : null }
 }
 
+const NOT_OK_WORDS = new Set(['Reject', 'Rejected', 'Not OK', 'No'])
+
+export function notOkAnswer(output: unknown): string | null {
+  const answer = personDecisionAnswer(output)
+  return answer && NOT_OK_WORDS.has(answer.verdict) ? answer.verdict : null
+}
+
 export function answerRows(output: unknown, agentText?: ReadonlySet<string>): AnswerRow[] | null {
   if (output === null || typeof output !== 'object' || Array.isArray(output)) return null
   const entries = Object.entries(output as Record<string, unknown>)

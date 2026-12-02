@@ -59,6 +59,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useLayoutEffect,
   useRef,
   useState,
   type ComponentType,
@@ -523,6 +524,18 @@ function CardNode({ data }: NodeProps<FlowCard>) {
 
 function GroupTitle({ spec }: { spec: FlowNodeSpec }) {
   const Glyph = GLYPHS[spec.glyph]
+  const detail = useRef<HTMLSpanElement>(null)
+  const [cut, setCut] = useState(false)
+  useLayoutEffect(() => {
+    const el = detail.current
+    if (!el) return
+    const measure = () => setCut(el.scrollWidth > el.clientWidth + 1)
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const watch = new ResizeObserver(measure)
+    watch.observe(el)
+    return () => watch.disconnect()
+  }, [spec.detail, spec.title])
   return (
     <>
       <Glyph size={14} aria-hidden />
@@ -530,7 +543,12 @@ function GroupTitle({ spec }: { spec: FlowNodeSpec }) {
         {spec.title}
       </span>
       {spec.detail ? (
-        <span className="flow-diagram__group-detail" title={`${spec.title} · ${spec.detail}`}>
+        <span
+          ref={detail}
+          className="flow-diagram__group-detail"
+          data-cut={cut || undefined}
+          title={`${spec.title} · ${spec.detail}`}
+        >
           {spec.detail}
         </span>
       ) : null}
@@ -1932,16 +1950,25 @@ function SelectedCardView({
       const lowest = anchor ? area.top + REVEAL_GAP - anchor.top : 0
       const dy =
         !onRoom && box.bottom > bottom ? Math.max(bottom - box.bottom, Math.min(0, lowest)) : 0
+      const calm = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true
+      const footer = el.querySelector<HTMLElement>('[data-card-footer]')
+      if (footer) {
+        settle = window.setTimeout(
+          () => footer.scrollIntoView?.({ block: 'nearest', behavior: calm ? 'auto' : 'smooth' }),
+          calm ? 0 : 240,
+        )
+      }
       if (dx === 0 && dy === 0) return
       const view = getViewport()
-      const calm = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true
       void setViewport({ ...view, x: view.x + dx, y: view.y + dy }, { duration: calm ? 0 : 200 })
     }
+    let settle: number | undefined
     const frame = requestAnimationFrame(reveal)
     const watch = new ResizeObserver(() => requestAnimationFrame(reveal))
     watch.observe(el)
     return () => {
       cancelAnimationFrame(frame)
+      window.clearTimeout(settle)
       watch.disconnect()
     }
   }, [nodeId, coveredRight, getViewport, setViewport, onRoom, still])
