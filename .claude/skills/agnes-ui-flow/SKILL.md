@@ -215,6 +215,18 @@ of finished work. They do nothing technical: no git, no setup, no code.
   change and hand over its `compare.md`
   ([`agnes-journey-walkthrough`](../agnes-journey-walkthrough/SKILL.md)).
 
+### Sharing it as a link
+
+When the person wants a link others can click through without running Agnes,
+publish the prototype as a private artifact:
+`python3 scripts/dev/prototype_artifact.py publish --profile dev` (the local
+instance must be up; it records only from this checkout's seeded demo world,
+refuses anything else and never publishes to production). Open the printed
+link with `python3 scripts/dev/prototype_artifact_verify.py <link> --out <run
+dir>/evidence/prototype/<branch>/artifact` before you give it to the person,
+and name in your message what it marks Not recorded or Simulated. Details and
+limits: [`docs/prototype-handoff.md`](../../../docs/prototype-handoff.md#share-it-as-an-artifact).
+
 ### Handing over to a frontend developer
 
 When the person says the prototype should go to a developer ("prepare the

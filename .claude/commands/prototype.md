@@ -69,3 +69,12 @@ Read the `agnes-ui-flow` skill (`.claude/skills/agnes-ui-flow/SKILL.md`)
 and follow its shared core in prototype mode: the before capture, the fit
 check, the state inventory, the after captures, the reviewer and the handoff
 note. It holds what a prototype is, what it may mock and what you hand over.
+
+## 4. Share it as a link, when the person asks
+
+When the person wants to share the prototype as a link ("share it", "publish
+it as an artifact"), run `python3 scripts/dev/prototype_artifact.py publish
+--profile dev` with the local instance up, then open the printed link in a
+browser and look at it before you give it to them. The artifact is private;
+sharing it further is the person's choice in its Share dialog. What it records,
+checks and refuses: [`docs/prototype-handoff.md`](../../docs/prototype-handoff.md#share-it-as-an-artifact).

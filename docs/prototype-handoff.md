@@ -61,6 +61,63 @@ as they did for the designer. Open the routes from the handoff and click the
 steps. `scenario.sh use <name>` gives the hard states the handoff names.
 `cleanup.sh` stops the instance.
 
+## Share it as an artifact
+
+To let someone click through a prototype without running Agnes, publish it as
+one private artifact:
+
+```bash
+python3 scripts/dev/prototype_artifact.py publish --profile dev
+```
+
+It runs from the prototype's checkout with its local demo instance up
+(`start.sh`) and does four things:
+
+1. **Record.** Drives the local instance through the main screens of the demo
+   world and every in-app link one click from them (`--path`, `--states
+   <states.md>`, `--depth`, `--limit`, `--start` widen or move it) and keeps
+   each answer the app asked for. It refuses any instance that is not this
+   checkout's verify launch on `127.0.0.1`, healthy and isolated by Doctor,
+   seeded from `demo/world.json`, answering as a demo account and holding no
+   account outside the demo world. An answer that carries a credential or is
+   larger than 512 KiB is left out.
+2. **Build.** Builds the branch's own React app with a second Vite config
+   (`web/src/prototype-artifact/vite.config.ts`) into one script and one
+   stylesheet with every font and image inlined, takes the SPA document the
+   local instance served for the start screen, inlines its stylesheets, scripts
+   and images, and adds the recording and a small replay script in front.
+3. **Check.** Refuses a document over 27 MiB (the reader's limit is 30 MiB),
+   one whose recording names another source than the local demo world, and one
+   whose recording or bootstrap carries a token, a cookie, a CSRF token or an
+   e-mail address outside the demo world.
+4. **Publish.** `agnes --profile dev artifact create` as a private artifact
+   (`instance` visibility, audience of nobody but the owner) and prints the
+   link. The production profile is refused.
+
+Inside the reader's sandbox (opaque origin, `connect-src` limited to the reader,
+no `eval`, frames or workers) the page runs the unchanged app router on an
+in-memory history. The replay answers `fetch` and `XMLHttpRequest` from the
+recording; a read it does not hold gets a 404 marked **Not recorded**, a write
+gets a 501 marked **Simulated** and is never sent, and a write the recording
+holds (one the app made on its own while recording) is answered from it,
+still marked Simulated. Live connections never connect, frames show nothing,
+images not recorded fall back to what the app shows on a failed image, and a
+full page navigation stays inside the prototype. Storage and cookies live in
+memory for the visit. A mark caused by a click shows for a few seconds; the
+**Prototype on recorded data** button lists every mark and the recorded
+screens.
+
+`python3 scripts/dev/prototype_artifact_verify.py <link> --out <dir>` opens a
+published link in Chromium at 1440, 768 and 375 wide, light and dark, reaches
+every recorded screen by clicking and reports console errors, uncaught errors
+and CSP violations inside the document, with screenshots.
+
+Known limits: a chat turn, a running agent and anything else that streams
+cannot run; an artifact's own document cannot be shown inside the prototype
+(the reader forbids frames); Sheets need WebAssembly, which the reader's
+policy does not allow; relative times ("3 h ago") are counted from when the
+link is opened, not from when it was recorded.
+
 ## Judge it against the catalogue before you build
 
 A prototype is built from the shared patterns, but it may have bent them, and

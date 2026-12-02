@@ -80,6 +80,19 @@ words, steps and states. It does not know what people need, what they do
 every day or how much a problem costs them. Check important conclusions with a
 few real people before they decide anything.
 
+## Share it as a link
+
+Say "share it as an artifact" (or "publish the prototype"). The agent records
+the screens of the local demo world, builds the prototype's real React into
+one file and publishes it as a **private** artifact on the test instance, then
+gives you the link. Whoever you share that link with can click through the
+prototype in their browser, with nothing to install. It runs on the recorded
+demo data only: what the recording does not hold is marked **Not recorded**,
+anything that would save is marked **Simulated** and saves nothing, and a
+**Prototype on recorded data** button lists the recorded screens and every
+mark. Sharing the artifact with others is your decision, in the artifact's
+Share dialog. How it works and its limits: [`prototype-handoff.md`](prototype-handoff.md#share-it-as-an-artifact).
+
 ## Hand it over
 
 When you are happy, say "prepare the handoff". The agent writes

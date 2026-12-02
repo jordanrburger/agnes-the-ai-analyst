@@ -159,13 +159,13 @@ def run(url: str, token: str | None, out: Path, widths: list[int], themes: list[
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("url")
-    parser.add_argument("--token-file", type=Path, help="a JSON file with a 'token' for a Bearer header")
+    parser.add_argument("--token-file", type=Path, help="an agnes CLI token.json whose access_token is sent as a Bearer header")
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--widths", default="1440,768,375")
     parser.add_argument("--themes", default="light,dark")
     parser.add_argument("--full", default="1440-light", help="the run that walks every recorded screen")
     args = parser.parse_args(argv)
-    token = json.loads(args.token_file.read_text())["token"] if args.token_file else None
+    token = json.loads(args.token_file.read_text())["access_token"] if args.token_file else None
     summary = run(
         args.url, token, args.out, [int(w) for w in args.widths.split(",")], args.themes.split(","), args.full
     )
