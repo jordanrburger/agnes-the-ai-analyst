@@ -188,10 +188,11 @@ export function skillSplit(
   if (!plugins.length) return { own: [], other: [...skills] }
   const own: SkillEntry[] = []
   const other: SkillEntry[] = []
-  for (const skill of skills)
-    (plugins.includes(`curated-${skill.marketplace_id}/${skill.plugin_name}`) ? own : other).push(
-      skill,
-    )
+  for (const skill of skills) {
+    const plugin = `${skill.marketplace_id}/${skill.plugin_name}`
+    if (plugins.includes(plugin) || plugins.includes(`curated-${plugin}`)) own.push(skill)
+    else other.push(skill)
+  }
   return { own, other }
 }
 

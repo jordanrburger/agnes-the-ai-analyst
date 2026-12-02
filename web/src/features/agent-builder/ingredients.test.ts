@@ -2,10 +2,12 @@ import { describe, expect, it } from 'vitest'
 import {
   dataGapText,
   groupConnections,
+  holdsPlugin,
   knowledgeCount,
   mergeMarketplace,
   parseToolsHealth,
   pluginLabel,
+  pluginToggled,
   purchasedConnections,
   surfaceSummary,
   toolsHealthLine,
@@ -121,6 +123,16 @@ describe('marketplace pool', () => {
       [item('b', 'Beta'), item('c', 'Gamma', true)],
     )
     expect(merged?.map((p) => p.id)).toEqual(['c', 'a', 'b'])
+  })
+
+  it('treats the listing id and the stored id of one item as the same plugin', () => {
+    const skill: MarketplaceItem = { ...item('flea-abc', 'Churn review'), source: 'flea' }
+    const plugin = item('curated-mkt/reports', 'Reports')
+    expect(holdsPlugin(['abc', 'mkt/reports'], skill)).toBe(true)
+    expect(holdsPlugin(['abc', 'mkt/reports'], plugin)).toBe(true)
+    expect(holdsPlugin(['other'], plugin)).toBe(false)
+    expect(pluginToggled(['abc', 'flea-abc', 'mkt/reports'], skill)).toEqual(['mkt/reports'])
+    expect(pluginToggled(['mkt/reports'], skill)).toEqual(['mkt/reports', 'flea-abc'])
   })
 
   it('humanises an unknown plugin id', () => {

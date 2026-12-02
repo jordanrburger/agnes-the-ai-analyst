@@ -383,6 +383,26 @@ export function surfaceSummary(surfaces: Record<string, boolean>): string {
 export const toggled = (ids: string[], id: string): string[] =>
   ids.includes(id) ? ids.filter((entry) => entry !== id) : [...ids, id]
 
+const LISTING_PREFIX: Record<MarketplaceItem['source'], string> = {
+  curated: 'curated-',
+  flea: 'flea-',
+}
+
+export const pluginIds = (item: MarketplaceItem): string[] => {
+  const prefix = LISTING_PREFIX[item.source]
+  return item.id.startsWith(prefix) ? [item.id, item.id.slice(prefix.length)] : [item.id]
+}
+
+export const holdsPlugin = (attached: readonly string[], item: MarketplaceItem): boolean =>
+  pluginIds(item).some((id) => attached.includes(id))
+
+export const pluginToggled = (attached: string[], item: MarketplaceItem): string[] => {
+  const ids = pluginIds(item)
+  return holdsPlugin(attached, item)
+    ? attached.filter((entry) => !ids.includes(entry))
+    : [...attached, item.id]
+}
+
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 

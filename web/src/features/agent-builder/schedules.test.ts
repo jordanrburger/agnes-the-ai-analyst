@@ -119,6 +119,7 @@ describe('skills', () => {
     const own = skill('sales')
     const other = skill('ops')
     expect(skillSplit([own, other], ['curated-m/sales'])).toEqual({ own: [own], other: [other] })
+    expect(skillSplit([own, other], ['m/sales'])).toEqual({ own: [own], other: [other] })
     expect(skillSplit([own, other], [])).toEqual({ own: [], other: [own, other] })
   })
 
