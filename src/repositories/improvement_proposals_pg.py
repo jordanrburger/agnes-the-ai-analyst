@@ -1567,15 +1567,41 @@ class ImprovementProposalsPgRepository:
         )
 
     def rewrite_payload(
-        self, proposal_id: str, *, payload: dict[str, Any], directive_findings: list[dict], conn: Connection
+        self,
+        proposal_id: str,
+        *,
+        payload: dict[str, Any],
+        directive_findings: list[dict],
+        conn: Connection,
+        subject: str | None = None,
     ) -> bool:
         proposals = self._proposals
+        values: dict[str, Any] = {"payload": payload, "directive_findings": directive_findings}
+        if subject:
+            values["subject"] = subject
         result = conn.execute(
             sa.update(proposals)
             .where(proposals.c.id == proposal_id, proposals.c.status.in_(OPEN_STATUSES))
-            .values(payload=payload, directive_findings=directive_findings, updated_at=sa.func.now())
+            .values(**values, updated_at=sa.func.now())
         )
         return (result.rowcount or 0) == 1
+
+    def move_evidence_rows(self, evidence_ids: Sequence[str], from_id: str, to_id: str, *, conn: Connection) -> int:
+        if not evidence_ids:
+            return 0
+        evidence = self._evidence
+        moved = conn.execute(
+            sa.update(evidence)
+            .where(
+                evidence.c.id.in_(list(evidence_ids)),
+                evidence.c.proposal_id == from_id,
+                evidence.c.withdrawn_at.is_(None),
+            )
+            .values(proposal_id=to_id)
+        ).rowcount
+        self._refresh_support(conn, to_id)
+        self._refresh_support(conn, from_id)
+        return int(moved or 0)
 
     def move_evidence(self, from_id: str, to_id: str, *, conn: Connection) -> int:
         evidence = self._evidence
