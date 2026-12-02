@@ -584,7 +584,7 @@ In a conversation you can only read, the **⋯** menu stays and offers **Copy**.
 
 ### Pointing at a table, artifact or person
 
-Type **@** in the message box to pick one of your agents (or an agent shared with you), a table or an artifact you can see (and, for admins, a person). The pick goes into your message as plain text with its id, so {{ brand }} knows exactly which one you mean. Asking a mentioned agent for something sends it a message; its answer arrives later in the same conversation. The agent you are talking to is not offered.
+Type **@** in the message box to pick one of your agents (or an agent shared with you), a table or an artifact you can see (and, for admins, a person). The pick goes into your message as plain text with its id, so {{ brand }} knows exactly which one you mean. Asking a mentioned agent for something sends it a message; its answer arrives later in the same conversation. The agent you are talking to is not offered, and a conversation about an artifact offers no agents. A conversation that read data as you can message only your own agents; the agent tells you when a mentioned agent cannot be reached from it.
 
 ## The chats list
 

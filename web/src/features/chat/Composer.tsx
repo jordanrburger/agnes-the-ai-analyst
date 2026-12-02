@@ -63,6 +63,7 @@ export interface ComposerProps {
   canArtifacts: boolean
   connect?: ConnectMode | null
   canMentionPeople: boolean
+  canMentionAgents?: boolean
   selfAgentId?: string | null
   dragActive: boolean
   idlePlaceholder?: string | null
@@ -129,6 +130,7 @@ export const Composer = ({
   canArtifacts,
   connect = null,
   canMentionPeople,
+  canMentionAgents = false,
   selfAgentId = null,
   dragActive,
   idlePlaceholder,
@@ -153,7 +155,14 @@ export const Composer = ({
   }, [busy, textareaRef])
   const shell = useRef<HTMLDivElement | null>(null)
   useToastClearance(shell)
-  const mentions = useMentions(api, canMentionPeople, value, textareaRef, selfAgentId)
+  const mentions = useMentions(
+    api,
+    canMentionPeople,
+    value,
+    textareaRef,
+    canMentionAgents,
+    selfAgentId,
+  )
   const queuedArtifacts = queued?.artifacts ?? 0
   const overCap = overCapLabel(attachments.artifacts.length, queuedArtifacts) !== ''
   const hasContext =

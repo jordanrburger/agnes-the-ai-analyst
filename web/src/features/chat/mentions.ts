@@ -52,11 +52,18 @@ export const personMentions = (
     .map((u) => ({ kind: 'person', id: u.email, label: u.name || u.email }))
 
 export const agentMentions = (
-  rows: readonly { id: string; name?: string | null; slug?: string | null; role?: string | null }[],
+  rows: readonly {
+    id: string
+    name?: string | null
+    slug?: string | null
+    role?: string | null
+    is_default?: boolean | null
+    mine?: boolean | null
+  }[],
   self: string | null = null,
 ): MentionItem[] =>
   rows
-    .filter((a) => a.id && a.id !== self)
+    .filter((a) => a.id && (self ? a.id !== self : !(a.is_default && a.mine)))
     .map((a) => ({
       kind: 'agent',
       id: a.slug || a.id,

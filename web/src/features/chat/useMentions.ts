@@ -20,6 +20,7 @@ export const useMentions = (
   people: boolean,
   value: string,
   textareaRef: RefObject<HTMLTextAreaElement | null>,
+  agentsWanted: boolean,
   selfAgentId: string | null = null,
 ) => {
   const [wanted, setWanted] = useState(false)
@@ -62,16 +63,16 @@ export const useMentions = (
     ...QUERY,
     queryKey: ['chat', 'mentions', 'agents'],
     queryFn: () => chatApi(api).agents(),
-    enabled: wanted,
+    enabled: wanted && agentsWanted,
   })
   const items = useMemo<MentionItem[]>(
     () => [
-      ...agentMentions(agents.data ?? [], selfAgentId),
+      ...(agentsWanted ? agentMentions(agents.data ?? [], selfAgentId) : []),
       ...(tables.data ?? []),
       ...(artifacts.data ?? []),
       ...(users.data ?? []),
     ],
-    [agents.data, selfAgentId, tables.data, artifacts.data, users.data],
+    [agentsWanted, agents.data, selfAgentId, tables.data, artifacts.data, users.data],
   )
   const commands = useMemo<PromptCommand[]>(() => mentionCommands(items, typed), [items, typed])
   return { commands, want: () => setWanted(true), loading: wanted && tables.isPending }
