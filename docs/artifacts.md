@@ -3095,7 +3095,13 @@ title and its title order is by id, so it cannot probe titles through `q`,
 Sharing is computed with the same live predicates as the Exposure tiles (an
 ended public link, grant or guest does not count): groups are live artifact
 group grants and live group-scoped `resource_grants`, named people are live
-artifact user grants. The summary is the widest level
+artifact user grants. A public link counts only while it works now: not for
+an artifact in Trash and not while `artifacts.external_access` is `deny`, the
+same rule the reader host applies, and the password flag follows it. A Brain
+page takes its reach from its Brain, through the same batched lookup the
+artifacts list uses: the company Brain is Everyone, a domain Brain is the
+groups its memory domain is granted to (Everyone when granted to everyone),
+a closed page is Private. The summary is the widest level
 (`public_link > everyone > groups > people > private`); restricted to
 artifacts that are not trashed or importing, its counts match the tiles. The
 flags overlap on purpose, so `sharing=everyone` also finds a public artifact
@@ -3112,12 +3118,13 @@ The list is read in one read-only `REPEATABLE READ` transaction per window,
 so the rows and `opens_recorded_from` come from one snapshot and every expiry
 is judged against one captured time (statement timeout 15 s, at most 100,000
 artifacts, else `503 too_many_artifacts`). It is held in the overview's
-single-flight cache for `artifacts.admin_overview.cache_seconds`, but at
-least 60 seconds so a cursor outlives the next page, and cleared with it, for
-example when an admin turns a public link off. Filters, order,
-paging and the CSV run over that one snapshot, so every page shares its
-`as_of`; the cursor names the snapshot and the filters, and a cursor of a
-snapshot that was recomputed answers `409 snapshot_changed`. Titles are masked
+single-flight cache for `artifacts.admin_overview.cache_seconds` and cleared
+with it, for example when an admin turns a public link off. Filters, order and
+the CSV run over one snapshot; the CSV is the one consistent copy. The cursor
+carries the filters and the last row's sort position (its sort value and id),
+so the next page is the rows after that position in whatever snapshot answers
+it, on any API replica, even after the list was read again; a row whose sort
+value changed between pages can move or be skipped. Titles are masked
 per caller after the cache, on copies, so callers never share masked or
 unmasked rows. A JSON page also carries `csv_row_cap`, the most rows one CSV
 download holds.

@@ -2063,15 +2063,18 @@ These are estimates from one measured instance of about 370,000 files. Watch the
   imported artifact is new here even when its source is old); the Display
   menu orders the list. Sharing names the widest way an artifact is shared
   now (Public link, Everyone, Groups, Named people, else Private); ended
-  links, grants and guests do not count. **Opens** count reads in the window,
+  links, grants and guests do not count, a public link of an artifact in
+  Trash or while external access is off does not count, and a Brain page
+  takes its reach from its Brain. **Opens** count reads in the window,
   one reader once per 15 minutes, and everyone without a sign-in on a public
   link counts as one reader; "Not recorded" means the artifact's opens are
   not being recorded (open counts are off and readership is off for it), so
   0 never proves nobody read it. Under the list you see since when reads are
   kept. **Download CSV** gets every matching artifact with the same filters,
-  at most 50,000 at a time. The list is read once per window and reused for
-  at least a minute, so every page and the download show the same moment; if it was
-  read again while you paged, load it again from the start. The same list:
+  at most 50,000 at a time, all from one moment. **Load more** continues
+  after the last row you have, so an artifact whose activity changed while
+  you paged can move. Filter by owner with a user id or an exact email. The
+  same list:
   `agnes admin artifacts inventory` and the `admin_artifacts_inventory` tool.
 - [Data approvals](/admin/artifact-data-approvals): shown where **Live data
   decided per person** is on. Everyone an admin allowed to see the live data of
