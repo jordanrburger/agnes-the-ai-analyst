@@ -1,0 +1,205 @@
+/* Handles and the floating window of the shared Agnes dock (AgnesDock.tsx). */
+.agnes-dock-seam--vertical {
+  width: 8px;
+  cursor: ew-resize;
+}
+
+.agnes-dock-seam__grip {
+  border-radius: var(--ds-radius-pill);
+  background: var(--ds-border);
+  transition: background-color 120ms ease;
+}
+
+.agnes-dock-seam--horizontal .agnes-dock-seam__grip {
+  width: 40px;
+  height: 4px;
+}
+
+.agnes-dock-seam--vertical .agnes-dock-seam__grip {
+  width: 4px;
+  height: 40px;
+}
+
+.agnes-dock-seam:hover .agnes-dock-seam__grip,
+.agnes-dock-seam:focus-visible .agnes-dock-seam__grip {
+  background: var(--ds-primary);
+}
+
+.agnes-dock-float {
+  z-index: 30;
+}
+
+.agnes-dock-corner {
+  width: 16px;
+  height: 16px;
+  cursor: nwse-resize;
+}
+
+.agnes-dock-resume {
+  max-width: 45%;
+}
+
+.agnes-dock-beside-seam {
+  left: -4px;
+}
+
+/* The folded dock: one field that looks like the composer it opens into. */
+.agnes-launcher {
+  flex-shrink: 0;
+  padding: 10px 16px 14px;
+}
+
+.agnes-launcher__column {
+  margin-inline: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.agnes-launcher__note {
+  margin: 0 12px;
+  font-size: var(--fs-13, 13px);
+  color: var(--ds-text-muted);
+}
+
+.agnes-launcher__field {
+  display: flex;
+  align-items: stretch;
+  min-width: 0;
+  min-height: 48px;
+  border-radius: 26px;
+  background: var(--ds-surface);
+  box-shadow:
+    0 0 0 1px var(--ds-border),
+    var(--ds-shadow-md);
+  transition: box-shadow 0.2s ease;
+}
+
+.agnes-launcher__field:hover {
+  box-shadow:
+    0 0 0 1px var(--ds-border-strong),
+    var(--ds-shadow-lg);
+}
+
+.agnes-launcher__ask,
+.agnes-launcher__resume {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+  border-radius: 26px;
+}
+
+.agnes-launcher__ask {
+  flex: 1 1 auto;
+  padding: 0 14px 0 16px;
+  color: var(--ds-text-muted);
+  font-size: var(--fs-15, 15px);
+  text-align: left;
+}
+
+.agnes-launcher__ask:hover {
+  color: var(--ds-text-secondary);
+}
+
+.agnes-launcher__placeholder {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.agnes-launcher__resume {
+  position: relative;
+  flex: 0 1 auto;
+  max-width: 46%;
+  padding: 0 10px 0 14px;
+  margin: 6px 6px 6px 0;
+  border-radius: 20px;
+  color: var(--ds-text-secondary);
+  font-size: var(--fs-13, 13px);
+}
+
+.agnes-launcher__resume::before {
+  content: '';
+  position: absolute;
+  left: -1px;
+  top: 8px;
+  bottom: 8px;
+  width: 1px;
+  background: var(--ds-border);
+}
+
+.agnes-launcher__resume:hover {
+  background: var(--ds-surface-dim);
+  color: var(--ds-text-primary);
+}
+
+.agnes-launcher__resume:hover::before {
+  opacity: 0;
+}
+
+.agnes-launcher__verb {
+  flex-shrink: 0;
+  font-weight: var(--fw-medium, 500);
+  color: var(--ds-text-primary);
+}
+
+.agnes-launcher__title {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.agnes-launcher__kbd {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: var(--ds-surface-dim);
+  font-family: inherit;
+  font-size: var(--fs-12, 12px);
+  color: var(--ds-text-muted);
+}
+
+.agnes-launcher__pulse {
+  flex-shrink: 0;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ds-primary);
+  animation: agnes-launcher-pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes agnes-launcher-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+.agnes-launcher__ask:focus-visible,
+.agnes-launcher__resume:focus-visible {
+  outline: var(--ds-focus-outline);
+  outline-offset: var(--ds-focus-outline-offset);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .agnes-launcher__field {
+    transition: none;
+  }
+
+  .agnes-launcher__pulse {
+    animation: none;
+  }
+}
+
+.agnes-dock-seam--overlap {
+  position: relative;
+  height: 8px;
+  margin-bottom: -8px;
+}

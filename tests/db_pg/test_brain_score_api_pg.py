@@ -99,3 +99,42 @@ def test_kill_switch_off_refuses_every_route(seeded_app_both):
     off["sections"]["features"]["brain_score"] = True
     assert c.post("/api/admin/server-config", json=off, headers=admin).status_code == 200
     assert c.get("/api/admin/brain-score/sets", headers=admin).status_code == 200
+
+
+def test_a_set_story_is_validated_stored_and_removed_and_a_runs_test_data_purged(seeded_app_both):
+    from datetime import UTC, datetime
+
+    from src.brain_testing.context import bind_test_run
+    from src.repositories import brain_test_data_repo, brain_test_held_repo
+
+    _pg_only(seeded_app_both)
+    s = _seed()
+    c = seeded_app_both["client"]
+    admin = _auth(seeded_app_both["admin_token"])
+    path = f"/api/admin/brain-score/sets/{s['id']}/story"
+    chat = {"chat": {"persona": "Analyst", "messages": [{"role": "user", "content": "Warranty is 24 months."}]}}
+    assert c.get(path, headers=admin).status_code == 404
+
+    unknown = c.put(path, json={"steps": [{"chat": {**chat["chat"], "persona": "Nobody"}}]}, headers=admin)
+    assert unknown.status_code == 422, unknown.text
+    assert unknown.json()["detail"][0]["loc"][:4] == ["body", "story", "steps[0]", "chat"]
+
+    saved = c.put(path, json={"steps": [{**chat, "checks": [{"proposal": "update"}]}]}, headers=admin)
+    assert saved.status_code == 200, saved.text
+    steps = c.get(path, headers=admin).json()["steps"]
+    assert [(st["kind"], st.get("to"), st["checks"]) for st in steps] == [
+        ("chat", None, [{"proposal": "update"}]),
+        ("brain", "store", []),
+    ]
+    assert steps[0]["persona"]["label"] == "Analyst"
+    assert c.delete(path, headers=admin).status_code == 204
+    assert c.get(path, headers=admin).status_code == 404
+
+    run = "bsr_00000000000000d4"
+    purge = f"/api/admin/brain-score/runs/{run}/test-data"
+    assert c.delete(purge, headers=admin).json()["detail"]["error"] == "test_data_not_found"
+    brain_test_data_repo().record(run, now=datetime.now(UTC))
+    with bind_test_run(run):
+        brain_test_held_repo().record(effect="job", name="brain-pages-sync")
+    assert c.delete(purge, headers=admin).status_code == 204
+    assert brain_test_held_repo().for_run(run) == []

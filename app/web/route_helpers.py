@@ -188,6 +188,10 @@ def agent_template_redirect(request: Request) -> RedirectResponse | None:
     new_id = (qp.get("new") or "").strip()
     if not new_id:
         return None
+    from app.agent_templates import BUILTIN_PREFIX
+
+    if new_id.startswith(BUILTIN_PREFIX):
+        return RedirectResponse(url="/agents", status_code=302)
     try:
         from src.repositories import store_entities_repo
 

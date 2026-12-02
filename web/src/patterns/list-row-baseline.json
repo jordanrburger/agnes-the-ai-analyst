@@ -1,6 +1,6 @@
 {
   "files": [
-    "features/agent-builder/IngredientRow.tsx",
+    "features/agent-settings/IngredientRow.tsx",
     "features/agents-list/AgentRow.tsx",
     "features/agents-list/TemplatesList.tsx",
     "features/notifications/NativePage.tsx"

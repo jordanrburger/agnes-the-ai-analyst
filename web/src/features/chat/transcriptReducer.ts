@@ -30,6 +30,7 @@ import {
   CONTINUE_WITHOUT_PLUGINS,
   RESTARTING_NOTICE_ID,
   restartedCopy,
+  STALE_PROBLEM_COPY,
   updatedCopy,
 } from './errorCopy'
 import type {
@@ -282,13 +283,15 @@ const interruptionNotice = (row: HistoryMessage, brand: string): ChatNotice | nu
   if (reason === 'turn_failed') {
     const kind = textField(marker, 'error_kind')
     const message = textField(marker, 'error_message')
+    const text = chatErrorCopy(brand, message, kind)
     return {
       id,
       tone: chatErrorTone(message, kind),
-      text: chatErrorCopy(brand, message, kind),
-      details: chatErrorDetail(message, kind) || undefined,
+      text,
+      details: chatErrorDetail(message, kind, text) || undefined,
       retry: chatErrorRetryable(kind) && !isEngineMissing(message, kind),
       ...(isEngineMissing(message, kind) ? { cause: 'engine' as const } : {}),
+      ...(kind === AWAITING_IMPORT ? { cause: 'awaiting_import' as const } : {}),
     }
   }
   const text =
@@ -317,9 +320,7 @@ const isEngineNotice = (item: TranscriptItem) =>
   item.kind === 'notice' && item.notice.cause === 'engine'
 
 const isAwaitingImportNotice = (item: TranscriptItem) =>
-  item.kind === 'notice' &&
-  (item.notice.details === AWAITING_IMPORT ||
-    (item.notice.details ?? '').startsWith(`${AWAITING_IMPORT}:`))
+  item.kind === 'notice' && item.notice.cause === 'awaiting_import'
 
 const isClearedRow = (row: HistoryMessage) =>
   row.role === 'system' && (row.parts ?? []).some((part) => part.type === 'context_cleared')
@@ -1242,8 +1243,8 @@ const onError = (state: TranscriptState, frame: ErrorFrame, now: number, brand: 
         noticeItem({
           id: `notice-${frame.id ?? frame.seq ?? now}`,
           tone: 'info',
-          text: 'A problem was reported. Your saved messages are still available; try continuing here.',
-          details: chatErrorDetail(raw, kind) || undefined,
+          text: STALE_PROBLEM_COPY,
+          details: chatErrorDetail(raw, kind, STALE_PROBLEM_COPY) || undefined,
           retry: false,
         }),
         ...state.items.slice(index),
@@ -1294,7 +1295,7 @@ const onError = (state: TranscriptState, frame: ErrorFrame, now: number, brand: 
         ? undefined
         : kind === PLUGINS_UNVERIFIABLE
           ? pluginCheckDetail(raw, withoutPlugins)
-          : chatErrorDetail(raw, kind) || undefined,
+          : chatErrorDetail(raw, kind, text) || undefined,
       resumable,
       retry,
       resendId: frame.client_msg_id && !frame.persisted ? frame.client_msg_id : undefined,
@@ -1307,6 +1308,7 @@ const onError = (state: TranscriptState, frame: ErrorFrame, now: number, brand: 
         : {}),
       askAgainId: frame.client_msg_id && frame.persisted && retry ? frame.client_msg_id : undefined,
       ...(engine ? { cause: 'engine' as const } : {}),
+      ...(kind === AWAITING_IMPORT ? { cause: 'awaiting_import' as const } : {}),
     },
   )
   return {

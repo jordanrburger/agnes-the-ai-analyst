@@ -166,6 +166,10 @@ html[data-embedded] .pd-form-row > * { max-width: 100%; }
   }, true);
   window.addEventListener("keydown", function (ev) {
     if (ev.key === "Escape" && !escapeOwned && !ev.defaultPrevented) tellParent({ type: "agnes:embedded-escape" });
+    if (ev.code === "KeyJ" && (ev.metaKey || ev.ctrlKey) && !ev.altKey && !ev.shiftKey && !ev.repeat && !ev.defaultPrevented) {
+      ev.preventDefault();
+      tellParent({ type: "agnes:embedded-dock-shortcut" });
+    }
   });
   window.addEventListener("load", function () {
     var id = "";

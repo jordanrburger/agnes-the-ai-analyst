@@ -356,8 +356,8 @@ system identities keep their usual scope (principals get 403 on the table).
 Whoever should see usage data still needs the `agnes-usage` grant, which the
 table joins on the first boot that registers it, so for "everyone sees
 everyone's sessions" grant the package to Everyone as well. A query over
-`agnes_sessions_everyone` copies every visible session row
-per request, as an admin's query already does, up to the 1,000,000-row
+`agnes_sessions_everyone` copies the visible session rows its `WHERE` keeps
+through a time range or an `=`/`IN` on a text column, up to the 1,000,000-row
 materialisation cap. `agnes_extraction_runs` and `agnes_facts_ingest_runs` are
 **admin/operator data, not per-user data**: a crawl run belongs to a
 data-source connection and an ingest batch belongs to a set of collections —
@@ -1954,6 +1954,15 @@ does.
   event `agnes.feedback` (`agnes.verdict`, `agnes.has_comment`), parented
   under the turn's own span context when it is still the turn the feedback
   is about.
+- **One `agnes.brain.step <step>` span per Brain loop decision** (kind
+  `INTERNAL`, `src/observability/brain_step.py`): `fast_path`, `analyse`,
+  `capture`, `propose`, `judge`, `store` and `page_placement`. It carries
+  `agnes.brain.decision` (the step's outcome, such as `held` or `stored`),
+  `agnes.brain.reason`, `agnes.brain.subject_ids` (the conversation,
+  proposal and item ids, at most 50), the step's counts as `agnes.brain.<name>`,
+  and `agnes.test_run_id` when a Brain Score run is bound. The model calls the
+  step makes open as its children. Labels and ids only, never text; a span
+  that cannot be opened or described never fails the step.
 
 | attribute | on | carries |
 |---|---|---|
@@ -1969,7 +1978,7 @@ does.
 | `agnes.response_truncated` | broker | the usage was recovered from the stream's head/tail edges because the full mirror overflowed — tokens, cost and stop reason are still exact; only the content SUMMARY (never exported unless the policy allows it) was cut |
 | `agnes.prompt_chars`, `agnes.completion_chars` | both | sizes of the exchange, never text |
 | `agnes.cost_usd` | both | the price `src/llm_pricing.py` computed for the call, at the same rates the matching `llm_calls` row was priced at — a collector never has to re-implement the price table |
-| `agnes.kind` | both | `completion` (the broker), `generation` (a server-side call), `turn`, `tool`, or `feedback` |
+| `agnes.kind` | both | `completion` (the broker), `generation` (a server-side call), `turn`, `tool`, `feedback`, or `brain_step` |
 | `agnes.tool_calls` | turn | how many tool calls the turn made, set when the turn span closes |
 
 **Identity minimisation.** `agnes.user_email` is not exported on any span —

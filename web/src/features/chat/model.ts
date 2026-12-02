@@ -186,7 +186,7 @@ export interface ChatNotice {
   pluginsCheck?: { withoutPlugins: boolean }
   askAgainId?: string
   action?: { label: string; run: () => void }
-  cause?: 'engine'
+  cause?: 'engine' | 'awaiting_import'
 }
 
 export type TranscriptItem =

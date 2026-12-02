@@ -3,8 +3,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import { AppLink, ConfirmAction, ListRow, OverflowMenu } from '../../patterns'
-import { autonomyApi } from '../agent-builder/autonomyApi'
-import type { Credential } from '../agent-builder/autonomyModel'
+import { autonomyApi } from '../agent-settings/autonomyApi'
+import type { Credential } from '../agent-settings/autonomyModel'
 import { personalAgentSettingsHref } from '../chat/agentPage'
 
 const repos = (credential: Credential): string => {
