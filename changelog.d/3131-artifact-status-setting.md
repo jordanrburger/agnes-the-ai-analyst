@@ -8,4 +8,4 @@
   status, a valid-until date or a reminder, a Draft or Final list filter, or a Final or Expiry webhook
   or watch answers `409 artifact_status_disabled`. Stored values are kept and come back when the
   setting is turned on again. See
-  [Artifacts](/documentation/artifacts#when-your-instance-does-not-use-draftfinal).
+  [Artifacts](/documentation/artifacts).
