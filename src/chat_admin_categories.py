@@ -115,6 +115,7 @@ ROUTE_CATEGORIES: dict[str, str] = {
     "POST /api/admin/bigquery/test-connection": "secrets_and_sign_in",
     "DELETE /api/admin/brain-score/personas/{persona_id}": "deletes_and_purges",
     "DELETE /api/admin/brain-score/questions/{question_id}": "deletes_and_purges",
+    "POST /api/admin/brain-score/runs/{run_id}/cancel": "other_admin",
     "POST /api/admin/brain-score/sets": "knowledge",
     "PATCH /api/admin/brain-score/sets/{set_id}": "knowledge",
     "POST /api/admin/brain-score/sets/{set_id}/archive": "knowledge",

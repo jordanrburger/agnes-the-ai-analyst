@@ -136,15 +136,15 @@ def _personal_agent_conversation(session_id: str, user: dict) -> _Caller | None:
 
 
 def _caller(request: Request, user: Any, *, agent_allowed: bool, login_allowed: bool = False) -> _Caller:
-    from app.auth import view_as
     from app.auth.dependencies import non_interactive_credential_kind
     from app.auth.session_binding import request_chat_session_id
     from app.auth.session_principal import PRINCIPAL_TYPES, AgentPrincipal
+    from src.source_access.principal import is_view_as
     from app.auth_context import CREDENTIAL_SESSION, CREDENTIAL_USER_PAT, classify_credential
     from src.artifacts.identity import is_agent_credential
 
     refused = _refuse("recent_artifacts_person_only", "Recently opened belongs to a person, not to this credential")
-    if view_as.active_ticket() is not None:
+    if is_view_as(user):
         raise _refuse("recent_artifacts_view_as", "Recently opened is not shown or changed while viewing as someone")
     if isinstance(user, AgentPrincipal):
         if not agent_allowed:

@@ -1787,6 +1787,78 @@ With the `brain_score` kill switch off every route answers 404
 typed 501 `requires_postgres_backend` before the body is validated.
 CLI: `agnes brain-score sets|questions|personas ...`. No MCP tool for authoring.
 
+### `/api/admin/brain-score` — Brain Score runs
+
+- /api/admin/brain-score/sets/{set_id}/runs
+- /api/admin/brain-score/runs/{run_id}
+- /api/admin/brain-score/runs/{run_id}/cancel
+- /api/admin/brain-score/attempts/{attempt_id}
+- /api/admin/brain-score/attempts/{attempt_id}/drift
+- /api/admin/brain-score/compare
+
+Admin only, with the same kill switch, errors and typed 501 as authoring. A
+run asks every question of a set as each persona, so it spends money and needs
+a person's own credential.
+
+- `POST /sets/{set_id}/runs` `{confirm?, budget_usd?, idempotency_key?,
+  persona_ids?}` without `confirm` answers 200 with the price: `{answers,
+  questions, people, estimate_usd, per_answer_usd, budget_usd,
+  blocked_personas}`. Before a set has finished answers the estimate is $0.43
+  per answer; after, the median cost of its last 200 paid answers.
+  `blocked_personas` lists each persona a run leaves out, with `code`
+  `persona_inactive`, `may_not_view` (the caller may not view as them) or
+  `agent_narrowed` (their default assistant is limited), and a readable
+  `reason`. With `confirm: true` it answers 202 `{run_id, job_id, deduped}`
+  and queues the `brain-score-run` job; the same `idempotency_key` returns the
+  same run and job. `budget_usd` defaults to `brain_score.default_budget_usd`;
+  a run stops at its budget even when the estimate is higher. 422
+  `nothing_to_run` when no persona remains, 422 `plan_too_large` above 500
+  answers, 409 `run_in_progress` (with `run_id`) while another run of the set
+  is queued or running, 409 `set_archived` for an archived set.
+- `GET /sets/{set_id}/runs?limit=&cursor=` lists the set's runs, newest first,
+  as `{data, has_more, next_cursor}`.
+- `POST /runs/{run_id}/cancel` cancels a queued or running run and answers
+  `{run_id, status, cancelled}`; a run that already ended answers
+  `cancelled: false` with its status.
+- `GET /runs/{run_id}` answers `{run, breakdown, grid}`: the run row, the
+  stored breakdown (null until the run writes one; `*_usd` as numbers;
+  `comparable_to` and `change` are null unless both runs have a score on the
+  same plan) and one grid cell per question and persona `{question_id,
+  persona_id, attempt_id, grade, path, leak, change, status}`. `grade` and
+  `path` stay null until an answer of the pair is graded; `change` is `worse`
+  or `better` against the pair's points in the previous finished run when that
+  run asked the same plan; `status` is `waiting`, `running`, `done`, `error` or
+  `skipped`. The grid holds no answer content. Only a read of a run that has
+  ended is audited.
+- `GET /attempts/{attempt_id}` answers one answer: its grades, points, cost,
+  drift state, `expectation_version` (the version it was graded against) and,
+  when the caller may view as the persona, `expected_text`, `answer`,
+  `leaked`, `transcript` (text, tool use and tool result events, at most 200
+  messages, null once chat retention removed them), `tools`, `drift` and
+  `diagnosis`. Without that right those fields are left out and
+  `content_hidden` is true.
+- `POST /attempts/{attempt_id}/drift` `{action: "confirm" | "reject",
+  expectation_version}` answers `{attempt_id, drift_state, answer_grade}`.
+  It needs a person's own credential. Reject grades the answer wrong. Confirm
+  grades it right and writes the new figure into that persona's expected
+  answer (history reason `confirmed_drift`, with the answer as evidence) in
+  one transaction with the decision. 404 `no_drift`, 409
+  `drift_already_decided`, 403 `content_hidden` without the view-as right,
+  409 `stale_expectation` when the expected answer changed since the version
+  sent, 409 `cannot_rewrite_expected` when the old figure is not in it
+  exactly once; the last two leave the drift open. The run's breakdown and
+  score are recomputed.
+- `GET /compare?run=&against=` answers `{comparable, run, against,
+  changes}`. `against` defaults to the previous finished run of the set. Two
+  runs compare only when both finished with a score on the same plan;
+  otherwise `comparable` is false and `changes` is empty. Each change is
+  `{question_id, persona_id, from, to, from_answer, to_answer}`, with the two
+  answers left out and `content_hidden: true` when the caller may not view as
+  that persona.
+
+`POST /api/jobs` refuses the `brain-score-run` kind: only a confirmed run
+queues it. No MCP tool starts or cancels a run.
+
 ### `/api/jobs` — Job queue (wave-2B worker runtime)
 
 - /api/jobs

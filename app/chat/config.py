@@ -10,6 +10,7 @@ from pathlib import Path
 
 import yaml
 
+from app.auth.scoring_identity import is_scoring_runner
 from app.auth.system_users import is_check_runner
 from app.instance_config import coerce_flag_value, get_memory_config, get_value
 
@@ -19,6 +20,7 @@ logger = logging.getLogger(__name__)
 #: applies to an unset key, and the floor :func:`concurrency_cap` falls back to
 #: when every other source says something it must not honour.
 DEFAULT_CONCURRENCY_PER_USER = 3
+SCORING_RUNNER_MIN_CONCURRENCY = 4
 
 #: ``chat.max_session_tokens`` at or below this is one model context window —
 #: the pre-0.96 example value that tripped mid-conversation (TCRD-291); the
@@ -438,6 +440,8 @@ def concurrency_cap(config: ChatConfig) -> int:
 
 def concurrency_cap_for(config: ChatConfig, user_email: str) -> int:
     cap = concurrency_cap(config)
+    if is_scoring_runner(user_email):
+        return max(cap, SCORING_RUNNER_MIN_CONCURRENCY)
     if not is_check_runner(user_email):
         return cap
     memory = get_memory_config() or {}
@@ -445,11 +449,13 @@ def concurrency_cap_for(config: ChatConfig, user_email: str) -> int:
 
 
 def daily_spend_cap_for(config: ChatConfig, user_email: str) -> float:
-    return 0.0 if is_check_runner(user_email) else float(config.daily_anthropic_spend_usd)
+    if is_check_runner(user_email) or is_scoring_runner(user_email):
+        return 0.0
+    return float(config.daily_anthropic_spend_usd)
 
 
 def daily_topup_usd(user_email: str) -> float:
-    if not user_email or is_check_runner(user_email):
+    if not user_email or is_check_runner(user_email) or is_scoring_runner(user_email):
         return 0.0
     from datetime import UTC, datetime
 

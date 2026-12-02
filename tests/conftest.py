@@ -1678,3 +1678,55 @@ def embedding_endpoint(monkeypatch):
     monkeypatch.setattr("src.repositories.use_pg", lambda: True)
     yield served, settings
     server.shutdown()
+
+
+@pytest.fixture
+def workdir_mgr(tmp_path: Path):
+    from app.chat.persistence import ChatRepository
+    from app.chat.workdir import WorkdirManager
+    from tests._system_db import migrated_system_db
+
+    bundled = tmp_path / "bundled"
+    bundled.mkdir()
+    (bundled / "CLAUDE.md").write_text("default")
+    (bundled / ".claude").mkdir()
+    (bundled / ".claude" / "settings.json").write_text("{}")
+    return WorkdirManager(
+        data_dir=tmp_path / "data",
+        repo=ChatRepository(migrated_system_db()),
+        bundled_template_dir=bundled,
+        server_url="https://agnes.example",
+        agnes_version="0.55.0",
+        get_marketplace_sha=lambda: "mkt-sha-1",
+        get_template_status=lambda: None,
+    )
+
+
+@pytest.fixture
+def bound_session(tmp_path: Path, monkeypatch):
+    from types import SimpleNamespace
+
+    from app.chat import session_identity
+
+    monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
+    personas: dict[str, str] = {}
+    monkeypatch.setattr(
+        session_identity,
+        "_scoring_principal",
+        lambda session: {"id": personas[session.id], "email": personas[session.id]},
+    )
+
+    def bind(attempt: str, *, persona: str) -> SimpleNamespace:
+        chat_id = f"{attempt}-chat"
+        personas[chat_id] = persona
+        return SimpleNamespace(
+            id=chat_id,
+            user_email="brain-score-runner@system.local",
+            agent_id=None,
+            acting_user_id=persona,
+            initiator_user_id="admin1",
+            brain_score_run_id="run1",
+            brain_score_attempt_id=attempt,
+        )
+
+    return bind

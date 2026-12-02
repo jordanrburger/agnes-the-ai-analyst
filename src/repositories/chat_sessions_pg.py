@@ -188,6 +188,10 @@ def _row_to_session(row) -> ChatSession:
         thread_closed_at=row.get("thread_closed_at"),
         thread_created_by=row.get("thread_created_by"),
         channel_thread_id=row.get("channel_thread_id"),
+        acting_user_id=row.get("acting_user_id"),
+        brain_score_run_id=row.get("brain_score_run_id"),
+        brain_score_attempt_id=row.get("brain_score_attempt_id"),
+        initiator_user_id=row.get("initiator_user_id"),
     )
 
 
@@ -266,6 +270,10 @@ class ChatSessionPgRepository:
         memory_off: bool = False,
         delegated_from: str | None = None,
         private: bool = False,
+        acting_user_id: str | None = None,
+        brain_score_run_id: str | None = None,
+        brain_score_attempt_id: str | None = None,
+        initiator_user_id: str | None = None,
     ) -> ChatSession:
         """``session_id`` lets a caller own the id — see the DuckDB sibling's
         docstring for why an external turn engine needs it. Omitted ⇒
@@ -292,12 +300,14 @@ class ChatSessionPgRepository:
                     "(id, user_email, surface, slack_channel_id, slack_thread_ts, "
                     "title, started_at, last_message_at, message_count, archived, agent_id, "
                     "profile, profile_subject_id, delegation_depth, profile_context, origin, memory_off, "
-                    "delegated_from, private_since, knowledge_repository_touched_at) "
+                    "delegated_from, private_since, knowledge_repository_touched_at, "
+                    "acting_user_id, brain_score_run_id, brain_score_attempt_id, initiator_user_id) "
                     "VALUES (:id, :user_email, :surface, :slack_channel_id, "
                     ":slack_thread_ts, :title, :started_at, NULL, 0, FALSE, :agent_id, "
                     ":profile, :profile_subject_id, :delegation_depth, CAST(:profile_context AS jsonb), :origin, :memory_off, "
                     ":delegated_from, :private_since, "
-                    "(SELECT par.knowledge_repository_touched_at FROM chat_sessions par WHERE par.id = :parent_id))"
+                    "(SELECT par.knowledge_repository_touched_at FROM chat_sessions par WHERE par.id = :parent_id), "
+                    ":acting_user_id, :brain_score_run_id, :brain_score_attempt_id, :initiator_user_id)"
                 ),
                 {
                     "id": chat_id,
@@ -317,6 +327,10 @@ class ChatSessionPgRepository:
                     "delegated_from": delegated_from,
                     "parent_id": delegated_from,
                     "private_since": now if private else None,
+                    "acting_user_id": acting_user_id,
+                    "brain_score_run_id": brain_score_run_id,
+                    "brain_score_attempt_id": brain_score_attempt_id,
+                    "initiator_user_id": initiator_user_id,
                 },
             )
         fetched = self.get_session(chat_id)
