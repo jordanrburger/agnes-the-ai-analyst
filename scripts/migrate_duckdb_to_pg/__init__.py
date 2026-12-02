@@ -384,6 +384,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     # above, these are keyed on natural pairs/triples rather than "id".
     "session_facet_embeddings": ["source", "thread_id", "embedding_model"],
     "embedding_serving": ["key"],
+    "embedding_fill": ["model"],
     "corpus_chunk_vectors": ["chunk_id", "model"],
     "corpus_chunk_reuse": ["file_id", "text_sha256", "model"],
     "knowledge_repository_chunk_vectors": ["chunk_id", "model"],

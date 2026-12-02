@@ -34,6 +34,27 @@ def test_the_decisions_page_retire_lookup_reads_its_index(pg_engine_at_head):
     assert "idx_improvement_proposals_retire_decision" in plan
 
 
+def test_the_agreement_history_check_reads_its_indexes(pg_engine_at_head):
+    from src.corporate_memory.scope import MemoryReader
+    from src.repositories.improvement_proposals_pg import ImprovementProposalsPgRepository
+
+    repo = ImprovementProposalsPgRepository(pg_engine_at_head)
+    with pg_engine_at_head.begin() as conn:
+        conn.exec_driver_sql(
+            "INSERT INTO improvement_proposals (id, target_kind, action, target_id, status, subject, payload, "
+            "directive_findings, decided_by, policy_decision) "
+            "SELECT 'p' || g, 'memory', 'update', 'mem_' || g, CASE WHEN mod(g, 2) = 0 THEN 'applied' ELSE 'rejected' END, "
+            "'s', jsonb_build_object('conflict_item_ids', jsonb_build_array('mem_x' || g)), '[]'::jsonb, 'admin1', "
+            "'review' FROM generate_series(1, 5000) AS g"
+        )
+        conn.exec_driver_sql("ANALYZE improvement_proposals")
+    plan = _plan_of(
+        repo._engine,
+        lambda: repo.reviewed_by_person("mem_1", not_decided_by="agnes-autopilot", reader=MemoryReader.organisation()),
+    )
+    assert "idx_improvement_proposals_conflict_items" in plan and "idx_improvement_proposals_target" in plan
+
+
 @pytest.mark.parametrize("lookup", ["prefix", "suffix"])
 def test_knowledge_report_lookups_read_the_open_rows_index(pg_engine_at_head, lookup):
     from src.repositories.notifications_inbox_pg import NotificationsInboxPgRepository
