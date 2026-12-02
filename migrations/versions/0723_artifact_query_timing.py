@@ -1,7 +1,7 @@
 """artifact_data_snapshots.result_duration_ms, last_attempt_duration_ms and last_attempt_status: how long the run behind a shared result took, and the latest attempt
 
-Revision ID: 0722_artifact_query_timing
-Revises: 0721_conflict_items_index
+Revision ID: 0723_artifact_query_timing
+Revises: 0722_embedding_fill
 Create Date: 2026-12-01
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0722_artifact_query_timing"
-down_revision: str | Sequence[str] | None = "0721_conflict_items_index"
+revision: str = "0723_artifact_query_timing"
+down_revision: str | Sequence[str] | None = "0722_embedding_fill"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

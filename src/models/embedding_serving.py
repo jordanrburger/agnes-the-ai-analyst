@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import REAL, BigInteger, DateTime, ForeignKey, String, text
+from sqlalchemy import REAL, BigInteger, Boolean, DateTime, ForeignKey, String, text
 from sqlalchemy.dialects.postgresql import ARRAY as PG_ARRAY
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -15,6 +15,18 @@ class EmbeddingServing(Base):
     key: Mapped[str] = mapped_column(String, primary_key=True)
     model: Mapped[str] = mapped_column(String, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"), nullable=False)
+
+
+class EmbeddingFill(Base):
+    __tablename__ = "embedding_fill"
+
+    model: Mapped[str] = mapped_column(String, primary_key=True)
+    after_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    found: Mapped[int] = mapped_column(BigInteger, server_default=text("0"), nullable=False)
+    done: Mapped[bool] = mapped_column(Boolean, server_default=text("false"), nullable=False)
+    pass_started_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=text("now()"), nullable=False
+    )
 
 
 class CorpusChunkVector(Base):

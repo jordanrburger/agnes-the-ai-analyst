@@ -1,0 +1,6 @@
+{
+  "apply": [
+    "0722_embedding_fill"
+  ],
+  "stamp": "0723_artifact_query_timing"
+}
