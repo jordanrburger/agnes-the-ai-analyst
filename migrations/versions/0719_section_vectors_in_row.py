@@ -16,7 +16,7 @@ down_revision: str | Sequence[str] | None = "0718_session_event_telemetry_row"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
-_SET_STORAGE = """
+_WHEN_VECTOR = """
 DO $$
 BEGIN
     IF (
@@ -24,15 +24,26 @@ BEGIN
         WHERE a.attrelid = to_regclass('artifact_search_sections') AND a.attname = 'embedding'
         AND NOT a.attisdropped
     ) LIKE 'vector%' THEN
-        ALTER TABLE artifact_search_sections ALTER COLUMN embedding SET STORAGE {storage};
+        {statements}
     END IF;
 END $$
 """
 
 
 def upgrade() -> None:
-    op.execute(_SET_STORAGE.format(storage="MAIN"))
+    op.execute("SET LOCAL lock_timeout = '5s'")
+    op.execute(
+        _WHEN_VECTOR.format(statements="ALTER TABLE artifact_search_sections ALTER COLUMN embedding SET STORAGE MAIN;")
+    )
 
 
 def downgrade() -> None:
-    op.execute(_SET_STORAGE.format(storage="EXTERNAL"))
+    op.execute("SET LOCAL lock_timeout = '5s'")
+    op.execute(
+        _WHEN_VECTOR.format(
+            statements=(
+                "ALTER TABLE artifact_search_sections ALTER COLUMN embedding SET STORAGE EXTERNAL;"
+                " COMMENT ON COLUMN artifact_search_sections.embedding IS NULL;"
+            )
+        )
+    )

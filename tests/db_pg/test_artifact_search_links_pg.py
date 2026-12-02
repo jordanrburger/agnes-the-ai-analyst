@@ -2363,7 +2363,7 @@ def test_section_vectors_are_only_switched_above_the_row_cap_and_wait_for_the_lo
     c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     aid = _create(c, me, "Wide vectors", "Home text.")["id"]
     engine = artifacts_repo().engine
-    before = _wide_sections(engine, [aid])
+    _wide_sections(engine, [aid])
     queued = "SELECT count(*) FROM jobs WHERE kind = 'artifacts-index' AND idempotency_key LIKE :key"
 
     with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as holder:
@@ -2379,9 +2379,59 @@ def test_section_vectors_are_only_switched_above_the_row_cap_and_wait_for_the_lo
         finally:
             holder.execute(sa.text("SELECT pg_advisory_unlock(hashtext('artifact_search_sections:inline'))"))
 
+    with engine.begin() as conn:
+        conn.execute(sa.text("UPDATE jobs SET run_after = now() - interval '1 second' WHERE kind = 'artifacts-index'"))
+    assert links.run_index_job({}) is not None
+    with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+        assert conn.execute(sa.text(_STORAGE_SQL)).scalar() == "m"
+        assert conn.execute(sa.text(_NOTE_SQL)).scalar() == "inline vectors: done"
+        assert _toast_bytes(conn) < 1000
+
+    before = _wide_sections(engine, [aid])
     monkeypatch.setattr(artifact_search_sections_pg, "_INLINE_REWRITE_MAX_ROWS", 1)
     assert sections.ensure_inline_vectors() is True
     with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
         assert conn.execute(sa.text(_STORAGE_SQL)).scalar() == "m"
         assert conn.execute(sa.text(_NOTE_SQL)).scalar() == "inline vectors: done"
         assert _toast_bytes(conn) == before
+
+
+def test_the_migration_sets_storage_main_on_a_vector_column_and_the_downgrade_restores_it(
+    state_backend, seeded_app_both, monkeypatch
+):
+    _skip_unless_pg(state_backend)
+    import importlib.util
+    from pathlib import Path
+
+    import sqlalchemy as sa
+    from alembic.operations import Operations
+    from alembic.runtime.migration import MigrationContext
+
+    from src.repositories import artifacts_repo
+
+    sections, _config = _vector_sections(monkeypatch)
+    path = Path(__file__).resolve().parents[2] / "migrations" / "versions" / "0719_section_vectors_in_row.py"
+    spec = importlib.util.spec_from_file_location("migration_0719", path)
+    migration = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(migration)
+    engine = artifacts_repo().engine
+
+    def run(step: str) -> None:
+        with engine.begin() as conn, Operations.context(MigrationContext.configure(conn)):
+            getattr(migration, step)()
+
+    def state() -> tuple:
+        with engine.connect() as conn:
+            return conn.execute(sa.text(_STORAGE_SQL)).scalar(), conn.execute(sa.text(_NOTE_SQL)).scalar()
+
+    run("downgrade")
+    assert state() == ("e", None)
+    with engine.begin() as conn:
+        conn.execute(sa.text("COMMENT ON COLUMN artifact_search_sections.embedding IS 'inline vectors: after x'"))
+    run("upgrade")
+    assert state() == ("m", "inline vectors: after x")
+    run("downgrade")
+    assert state() == ("e", None)
+    run("upgrade")
+    assert sections.ensure_inline_vectors() is True
+    assert state() == ("m", "inline vectors: done")
