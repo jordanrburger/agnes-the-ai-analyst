@@ -2048,10 +2048,10 @@ These are estimates from one measured instance of about 370,000 files. Watch the
   **Inventory** lists every artifact on the instance, trashed and importing
   ones included, with its title, owner, sharing, status, newest version,
   opens and readers in the window, and last activity, so you can find what
-  nobody uses or what is shared too widely. Admins see every title here, with
-  super admin mode on too, and never the content; an admin token narrowed to
-  stack data, or an agent, sees a title only where Artifact handover would
-  show it. Search by title, owner, email or artifact id; the Filter menu
+  nobody uses or what is shared too widely. Admins see every title here,
+  also from the CLI or an agent and with super admin mode on, and never the
+  content. The one exception is Brain pages: a Brain page you cannot read
+  shows as "Hidden artifact". Search by title, owner, email or artifact id; the Filter menu
   narrows by sharing, guests, status, kind, owner, live data, opens, how
   long nothing happened and how long the artifact has been here (an
   imported artifact is new here even when its source is old); the Display
@@ -2064,7 +2064,7 @@ These are estimates from one measured instance of about 370,000 files. Watch the
   0 never proves nobody read it. Under the list you see since when reads are
   kept. **Download CSV** gets every matching artifact with the same filters,
   at most 50,000 at a time. The list is read once per window and reused for
-  a minute, so every page and the download show the same moment; if it was
+  at least a minute, so every page and the download show the same moment; if it was
   read again while you paged, load it again from the start. The same list:
   `agnes admin artifacts inventory` and the `admin_artifacts_inventory` tool.
 - [Data approvals](/admin/artifact-data-approvals): shown where **Live data

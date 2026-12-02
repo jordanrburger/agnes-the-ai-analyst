@@ -3081,15 +3081,16 @@ the window, `opens_recorded`, last opened, last changed and last activity. It
 never returns content, summaries, tags, comments or link secrets.
 
 Titles are the one place an admin sees more than Artifact handover shows:
-every admin whose credential is not narrowed sees every title, protected
-accounts' and with super admin mode on included, and still cannot open the
-content (the content routes keep their rules). An admin token narrowed to
-stack data, a closed sandbox token or an agent gets the handover rule, and for
-them search never matches a title and the title order treats every title as
-"Hidden artifact", so a narrowed credential cannot probe titles through `q`,
-`sort` or the CSV. Brain pages keep their own rule: a Brain page the admin
-cannot read stays "Hidden artifact". The rest of the overview keeps the
-handover rule.
+every caller that passes `require_admin` as a person sees every title,
+whatever the credential (a browser session, an `agnes init` token narrowed to
+stack data, an MCP connector or a chat), protected accounts' and with super
+admin mode on included, and still cannot open the content (the content routes
+keep their rules). The one exception is Brain pages: a Brain page the admin
+cannot read stays "Hidden artifact". A caller that is not a plain person (a
+restricted or channel principal, a closed sandbox) sees every title as
+"Hidden artifact" with no per-artifact lookup, and its search never matches a
+title and its title order is by id, so it cannot probe titles through `q`,
+`sort` or the CSV. The rest of the overview keeps the handover rule.
 
 Sharing is computed with the same live predicates as the Exposure tiles (an
 ended public link, grant or guest does not count): groups are live artifact
@@ -3107,15 +3108,19 @@ imported artifact, else the newest of the current version, a page edit and
 creation); last version is the newest finalized artifact version, never a
 reservation or a page version.
 
-The list is one read-only query per window (statement timeout 15 s, at most
-100,000 artifacts, else `503 too_many_artifacts`), held in the overview's
-single-flight cache for `artifacts.admin_overview.cache_seconds` and cleared
-with it, for example when an admin turns a public link off. Filters, order,
+The list is read in one read-only `REPEATABLE READ` transaction per window,
+so the rows and `opens_recorded_from` come from one snapshot and every expiry
+is judged against one captured time (statement timeout 15 s, at most 100,000
+artifacts, else `503 too_many_artifacts`). It is held in the overview's
+single-flight cache for `artifacts.admin_overview.cache_seconds`, but at
+least 60 seconds so a cursor outlives the next page, and cleared with it, for
+example when an admin turns a public link off. Filters, order,
 paging and the CSV run over that one snapshot, so every page shares its
 `as_of`; the cursor names the snapshot and the filters, and a cursor of a
 snapshot that was recomputed answers `409 snapshot_changed`. Titles are masked
-per caller after the cache, on copies, so callers with different credentials
-never share masked or unmasked rows.
+per caller after the cache, on copies, so callers never share masked or
+unmasked rows. A JSON page also carries `csv_row_cap`, the most rows one CSV
+download holds.
 
 ### Ownership: handing over a deactivated person's artifacts
 
