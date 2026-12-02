@@ -6,18 +6,20 @@ import { focusField, useBuilderSchedules } from '../agent-settings/useBuilderSch
 
 export type ScheduleTarget = { kind: 'new' } | { kind: 'edit'; id: string; focus?: 'prompt' }
 
-const HOLD_FOCUS_MS = 3000
+const PERSON_ACTS = ['pointerdown', 'keydown', 'touchstart'] as const
 
-function holdFocus(target: () => HTMLElement | null) {
+function holdFocus(target: () => HTMLElement | null): () => void {
   const back = (event: FocusEvent) => {
     const field = target()
     if (field && event.target !== field) field.focus({ preventScroll: true })
   }
-  const stop = () => window.removeEventListener('focusin', back, true)
+  const release = () => {
+    window.removeEventListener('focusin', back, true)
+    for (const act of PERSON_ACTS) window.removeEventListener(act, release, true)
+  }
   window.addEventListener('focusin', back, true)
-  window.addEventListener('pointerdown', stop, { once: true, capture: true })
-  window.addEventListener('keydown', stop, { once: true, capture: true })
-  window.setTimeout(stop, HOLD_FOCUS_MS)
+  for (const act of PERSON_ACTS) window.addEventListener(act, release, true)
+  return release
 }
 
 export function PanelScheduleEditor({
@@ -37,6 +39,8 @@ export function PanelScheduleEditor({
   const [now] = useState(() => new Date())
   const loaded = useRef<string | null>(null)
   const wasBusy = useRef(false)
+  const releaseFocus = useRef<(() => void) | null>(null)
+  useEffect(() => () => releaseFocus.current?.(), [])
   const editId = target.kind === 'edit' ? target.id : null
   const promptFirst = target.kind === 'edit' && target.focus === 'prompt'
   const row = editId ? state.rows?.find((r) => r.id === editId) : undefined
@@ -50,7 +54,8 @@ export function PanelScheduleEditor({
       state.startEdit(row)
       if (promptFirst) {
         focusField(() => state.promptRef.current)
-        holdFocus(() => state.promptRef.current)
+        releaseFocus.current?.()
+        releaseFocus.current = holdFocus(() => state.promptRef.current)
       }
       return
     }
