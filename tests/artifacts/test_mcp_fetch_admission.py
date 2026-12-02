@@ -64,6 +64,7 @@ class _Tools:
 @pytest.fixture(autouse=True)
 def _fresh_verdicts():
     admission._verdicts.clear()
+    admission._timeouts.clear()
 
 
 def _fetches(**over):
@@ -472,10 +473,18 @@ def test_an_ineligible_input_tool_is_never_queued_for_a_schema_check(monkeypatch
     assert len(certified_query_inputs.schema_checks(query, [], {})) == 1
 
 
-def test_a_timed_out_schema_check_is_tried_again_but_a_real_mismatch_is_remembered(monkeypatch):
+def test_a_timed_out_schema_check_is_reused_for_a_minute_and_a_real_mismatch_for_a_day(monkeypatch):
+    from cachetools import TTLCache
+
     from src import schema_evaluation
     from src._subprocess_runner import SubprocessJobError
 
+    now = [0.0]
+    monkeypatch.setattr(
+        admission,
+        "_timeouts",
+        TTLCache(maxsize=admission.VERDICT_CACHE_SIZE, ttl=admission.TIMEOUT_TTL_S, timer=lambda: now[0]),
+    )
     calls = []
 
     def starved(*args, **kwargs):
@@ -483,17 +492,17 @@ def test_a_timed_out_schema_check_is_tried_again_but_a_real_mismatch_is_remember
         raise SubprocessJobError("timed out", exit_code=None, stderr="")
 
     monkeypatch.setattr(schema_evaluation, "run_subprocess_job", starved)
-    first = admission._verdict({"q": "x"}, SCHEMA)
-    assert first.kind == "unevaluable"
-    second = admission._verdict({"q": "x"}, SCHEMA)
-    assert second.kind == "unevaluable"
-    assert len(calls) == 2
+    assert admission.prefetch_verdicts([({"q": "x"}, SCHEMA, ())]) == 1
+    assert admission._verdict({"q": "x"}, SCHEMA).kind == "unevaluable"
+    assert calls == ["timeout"]
 
     def mismatch(*args, **kwargs):
         calls.append("mismatch")
         return {"verdict": "mismatch", "message": "q is not a string"}
 
     monkeypatch.setattr(schema_evaluation, "run_subprocess_job", mismatch)
+    now[0] = admission.TIMEOUT_TTL_S + 1
     assert admission._verdict({"q": "x"}, SCHEMA).kind == "mismatch"
+    now[0] += 10 * admission.TIMEOUT_TTL_S
     assert admission._verdict({"q": "x"}, SCHEMA).kind == "mismatch"
-    assert calls == ["timeout", "timeout", "mismatch"]
+    assert calls == ["timeout", "mismatch"]

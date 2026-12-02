@@ -25,8 +25,10 @@ SCHEMA_UNEVALUABLE = "fetch_tool_schema_unevaluable"
 SCHEMA_CHECK_UNAVAILABLE = "fetch_schema_check_unavailable"
 VERDICT_CACHE_SIZE = 1024
 VERDICT_TTL_S = 24 * 3600
+TIMEOUT_TTL_S = 60
 
 _verdicts: TTLCache[str, Verdict] = TTLCache(maxsize=VERDICT_CACHE_SIZE, ttl=VERDICT_TTL_S)
+_timeouts: TTLCache[str, Verdict] = TTLCache(maxsize=VERDICT_CACHE_SIZE, ttl=TIMEOUT_TTL_S)
 _verdicts_lock = threading.Lock()
 _verdicts_in_flight: dict[str, threading.Lock] = {}
 
@@ -289,10 +291,21 @@ def _verdict_key(arguments: dict[str, Any], schema: Any, ignored: list[list[Any]
     return hashlib.sha256(pair.encode("utf-8")).hexdigest()
 
 
-def _lasting(verdict: Verdict | None) -> bool:
+def _remembered(key: str) -> Verdict | None:
+    verdict = _verdicts.get(key)
+    return verdict if verdict is not None else _timeouts.get(key)
+
+
+def _remember(key: str, verdict: Verdict | None) -> None:
     from src.schema_evaluation import wall_clock_timeout
 
-    return verdict is not None and not (verdict.kind == "unevaluable" and verdict.message == wall_clock_timeout())
+    if verdict is None:
+        return
+    if verdict.kind == "unevaluable" and verdict.message == wall_clock_timeout():
+        _timeouts[key] = verdict
+        return
+    _timeouts.pop(key, None)
+    _verdicts[key] = verdict
 
 
 def _release_in_flight(key: str, lock: threading.Lock) -> None:
@@ -308,9 +321,8 @@ def _settle_prefetch(key: str, lock: threading.Lock, future: Any) -> None:
     except Exception:  # noqa: BLE001
         verdict = None
     try:
-        if _lasting(verdict):
-            with _verdicts_lock:
-                _verdicts[key] = verdict
+        with _verdicts_lock:
+            _remember(key, verdict)
     finally:
         _release_in_flight(key, lock)
 
@@ -328,7 +340,7 @@ def prefetch_verdicts(checks: Iterable[tuple[dict[str, Any], Any, Collection[tup
         if key is None:
             continue
         with _verdicts_lock:
-            if _verdicts.get(key) is not None or key in _verdicts_in_flight:
+            if _remembered(key) is not None or key in _verdicts_in_flight:
                 continue
             lock = threading.Lock()
             lock.acquire()
@@ -355,12 +367,11 @@ def _verdict(arguments: dict[str, Any], schema: Any, ignored_paths: Collection[t
     try:
         with key_lock:
             with _verdicts_lock:
-                verdict = _verdicts.get(key)
+                verdict = _remembered(key)
             if verdict is None:
                 verdict = _evaluated(arguments, schema, ignored)
-                if _lasting(verdict):
-                    with _verdicts_lock:
-                        _verdicts[key] = verdict
+                with _verdicts_lock:
+                    _remember(key, verdict)
             return verdict
     finally:
         with _verdicts_lock:
