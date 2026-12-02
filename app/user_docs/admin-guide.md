@@ -970,7 +970,7 @@ backup restores everything except the rows of the tables in
 **Tables skipped by the quick check** into a scratch database, and reads those
 rows from the dump without loading them. Tables that reference a skipped table
 through a foreign key or are partitions of one, directly or through other tables,
-are skipped too.
+are skipped too, once the VM runs the current backup script.
 **Full restore test schedule** sets when
 the backup is restored completely, by default every Sunday at 19:00 UTC. It needs
 free disk about the size of the database while it runs. If it fails or is

@@ -5,4 +5,5 @@
   `PG_STATUS` read `FAILED`. The check now also skips every table that references a skipped table
   through a foreign key or is a partition of one, directly or through other tables; this also
   covers an instance whose *Tables skipped by the quick check* names only `corpus_chunks`. The
-  weekly full restore still loads every table.
+  weekly full restore still loads every table. The new behaviour comes with the VM's backup script from the
+  `customer-instance` module; until a VM runs that version, keep listing the referencing tables there.

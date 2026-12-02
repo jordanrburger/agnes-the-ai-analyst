@@ -111,7 +111,7 @@ case "$cmd" in
                 ;;
             psql)
                 case " $* " in
-                    *" -d agnes_backup_canary_schema "*)
+                    *" -d agnes_backup_canary_quick -X "*)
                         skip=" $(sed -n "s/^.set skip '\\(.*\\)'$/\\1/p") "
                         [ "${FAKE_SKIP_LIST_FAIL:-0}" = "1" ] && exit 1
                         mark() { case "$skip" in *" $1 "*) echo +;; *) echo -;; esac; }
@@ -308,11 +308,11 @@ grep -qF 'TABLE DATA public users' "$transcript.list" || fail "B: users rows mus
 grep -qF 'TABLE DATA public corpus_chunks ' "$transcript.list" && fail "B: corpus_chunks rows must be skipped by default"
 grep -qF 'TABLE DATA public corpus_chunk_vectors' "$transcript.list" && fail "B: rows of a table that references a skipped table must be skipped"
 grep -qF 'TABLE DATA public corpus_files' "$transcript.list" || fail "B: rows of a table a skipped table references must stay"
-grep -qF "docker exec -i agnes-postgres-1 pg_restore -U agnes -d agnes_backup_canary_schema --no-owner --schema-only" "$transcript" \
+grep -qF "docker exec -i agnes-postgres-1 pg_restore -U agnes -d agnes_backup_canary_quick --no-owner --schema-only" "$transcript" \
     || fail "B: the tables to skip must come from the dump's schema restored without rows"
-schema_events=$(grep -nE 'agnes_backup_canary_(schema|quick)' "$transcript" | grep -E 'dropdb|createdb|pg_restore|psql' | sed -E 's/^[0-9]+:docker exec (-i )?agnes-postgres-1 ([a-z_]+) .*(agnes_backup_canary_[a-z]+).*/\2 \3/' | head -8 | paste -sd, -)
-[ "$schema_events" = "dropdb agnes_backup_canary_schema,createdb agnes_backup_canary_schema,pg_restore agnes_backup_canary_schema,psql agnes_backup_canary_schema,dropdb agnes_backup_canary_schema,dropdb agnes_backup_canary_quick,createdb agnes_backup_canary_quick,pg_restore agnes_backup_canary_quick" ] \
-    || fail "B: the schema scratch database must be dropped, created, restored, queried and dropped before the partial restore (got: $schema_events)"
+schema_events=$(grep -E 'agnes_backup_canary_quick' "$transcript" | grep -E 'dropdb|createdb|pg_restore|psql' | sed -E 's/^docker exec (-i )?agnes-postgres-1 ([a-z_]+) .*(--schema-only|-L).*/\2 \3/; s/^docker exec (-i )?agnes-postgres-1 ([a-z_]+) .*/\2/' | head -9 | paste -sd, -)
+[ "$schema_events" = "dropdb,createdb,pg_restore --schema-only,psql,dropdb,dropdb,createdb,pg_restore -L,psql" ] \
+    || fail "B: the scratch database must take the schema, answer the query and be dropped before the partial restore (got: $schema_events)"
 grep -qF 'INDEX public idx_corpus_chunks_text_fts' "$transcript.list" || fail "B: indexes must stay in the restore list"
 grep -qF "docker exec agnes-postgres-1 psql -U agnes -d agnes_backup_canary_quick -tAc SELECT count(*) FROM users;" "$transcript" \
     || fail "B: expected the trivial sanity query against the canary DB"

@@ -30,7 +30,6 @@ DEFAULT_QUICK_CHECK_SKIP_TABLE_DATA="corpus_chunks"
 SCHEDULE_MAX_LENGTH=64
 FULL_RESTORE_DB=agnes_backup_canary
 QUICK_CHECK_DB=agnes_backup_canary_quick
-QUICK_CHECK_SCHEMA_DB=agnes_backup_canary_schema
 POSTGRES_CONTAINER="${AGNES_DB_BACKUP_POSTGRES_CONTAINER:-agnes-postgres-1}"
 HOST=$(hostname)
 STAGE="${ENV_STAGE:-}"
@@ -190,7 +189,7 @@ agnes_quick_check_skip_tables() {
 }
 
 agnes_quick_check_skip_relations() {
-    { printf '\\set skip %s\n' "'$1'"; cat <<'SQL'; } | docker exec -i "$POSTGRES_CONTAINER" psql -U agnes -d "$QUICK_CHECK_SCHEMA_DB" -X -tA -v ON_ERROR_STOP=1 -f -
+    { printf '\\set skip %s\n' "'$1'"; cat <<'SQL'; } | docker exec -i "$POSTGRES_CONTAINER" psql -U agnes -d "$QUICK_CHECK_DB" -X -tA -v ON_ERROR_STOP=1 -f -
 WITH RECURSIVE edges(child, parent) AS (
     SELECT conrelid, confrelid FROM pg_constraint WHERE contype = 'f'
     UNION ALL
@@ -201,7 +200,7 @@ WITH RECURSIVE edges(child, parent) AS (
     UNION
     SELECT edges.child FROM edges JOIN skipped ON edges.parent = skipped.oid
 )
-SELECT CASE WHEN s.oid IS NULL THEN '-' ELSE '+' END || regexp_replace(n.nspname || ' ' || c.relname, E'[\r\n]', ' ', 'g') || E'\n' || regexp_replace(format('%I.%I', n.nspname, c.relname), E'[\r\n]', ' ', 'g')
+SELECT CASE WHEN s.oid IS NULL THEN '-' ELSE '+' END || regexp_replace(n.nspname || ' ' || c.relname, E'[\r\n]', ' ', 'g') || E'\n' || replace(replace(replace(format('%I.%I', n.nspname, c.relname), '\', '\\'), E'\r', '\r'), E'\n', '\n')
 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace LEFT JOIN skipped s ON s.oid = c.oid
 WHERE c.relkind IN ('r', 'p') AND n.nspname NOT IN ('pg_catalog', 'information_schema');
 SQL
@@ -209,13 +208,13 @@ SQL
 
 agnes_quick_check_skip_list() {
     local dump_file="$1" rc=0
-    docker exec "$POSTGRES_CONTAINER" dropdb -U agnes --force --if-exists "$QUICK_CHECK_SCHEMA_DB" >/dev/null 2>&1 || true
-    if ! docker exec "$POSTGRES_CONTAINER" createdb -U agnes "$QUICK_CHECK_SCHEMA_DB" \
-        || ! pg_restore_from_dump "$dump_file" -U agnes -d "$QUICK_CHECK_SCHEMA_DB" --no-owner --schema-only \
+    if ! docker exec "$POSTGRES_CONTAINER" dropdb -U agnes --force --if-exists "$QUICK_CHECK_DB" >&2 \
+        || ! docker exec "$POSTGRES_CONTAINER" createdb -U agnes "$QUICK_CHECK_DB" \
+        || ! pg_restore_from_dump "$dump_file" -U agnes -d "$QUICK_CHECK_DB" --no-owner --schema-only \
         || ! agnes_quick_check_skip_relations "$(agnes_quick_check_skip_tables)"; then
         rc=1
     fi
-    docker exec "$POSTGRES_CONTAINER" dropdb -U agnes --force --if-exists "$QUICK_CHECK_SCHEMA_DB" >&2 || rc=1
+    docker exec "$POSTGRES_CONTAINER" dropdb -U agnes --force --if-exists "$QUICK_CHECK_DB" >&2 || rc=1
     return "$rc"
 }
 
