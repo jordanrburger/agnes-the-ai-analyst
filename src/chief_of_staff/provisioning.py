@@ -186,7 +186,7 @@ def ensure_chief_of_staff(user_id: str) -> dict[str, Any] | None:
     with bindings.engine.begin() as conn:
         bindings.lock_user(conn, user_id)
         binding = bindings.get_in(conn, user_id)
-        previous = agents.get_by_id(str(binding["agent_id"])) if binding else None
+        previous = bindings.bound_agent_in(conn, str(binding["agent_id"])) if binding else None
         if binding is None:
             bindings.insert(conn, user_id, str(default["id"]))
             action = "chief_of_staff.bound"
