@@ -454,6 +454,12 @@ def _hidden_agent_threads() -> tuple[str, ...]:
     return ("main", "topic") if conversations_enabled() else ("topic",)
 
 
+def _home_agent_id(user: dict) -> str | None:
+    from src.personal_agent.conversation import listed_home_agent_id
+
+    return listed_home_agent_id(str(user["id"]))
+
+
 def _get_repo(request: Request) -> ChatRepository:
     return request.app.state.chat_repo
 
@@ -798,7 +804,10 @@ def _conversation_agent(agent_ref: str, user: dict) -> dict:
     _reject_restricted_principal(user, "open an agent conversation")
     row = agents_repo().get_by_id(_resolve_agent_id(agent_ref, user)) or {}
     if row.get("is_default"):
-        raise HTTPException(status_code=400, detail={"error": "default_agent_has_chats", "hint": agent_ref})
+        from src.chief_of_staff.provisioning import is_chief_of_staff
+
+        if not is_chief_of_staff(row):
+            raise HTTPException(status_code=400, detail={"error": "default_agent_has_chats", "hint": agent_ref})
     return row
 
 
@@ -1913,7 +1922,10 @@ def list_sessions(
     if not paged:
         sessions = _without_private_under_view_as(
             _without_hidden_agents(
-                user["id"], repo.list_sessions(user["email"], hide_agent_threads=_hidden_agent_threads())
+                user["id"],
+                repo.list_sessions(
+                    user["email"], hide_agent_threads=_hidden_agent_threads(), keep_main_of=_home_agent_id(user)
+                ),
             ),
             user,
         )
@@ -1960,6 +1972,7 @@ def list_sessions(
         after=after,
         limit=size + 1,
         hide_agent_threads=_hidden_agent_threads(),
+        keep_main_of=_home_agent_id(user),
     )
     more = len(rows) > size
     window = rows[:size]
