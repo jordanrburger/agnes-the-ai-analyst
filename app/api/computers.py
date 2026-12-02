@@ -536,9 +536,7 @@ def take_control(
     if row["status"] != "running" and not row.get("held_by_user_id"):
         raise HTTPException(status_code=409, detail="computer_not_running")
     updated = hand.hold(row, user, body.display if body is not None else None)
-    out = _with_held_screen(_out(updated), updated)
-    _keep_warm(updated.get("hand_request_session_id") or (out.held_screen.session_id if out.held_screen else None))
-    return out
+    return _with_held_screen(_out(updated), updated)
 
 
 @router.post(
@@ -553,27 +551,9 @@ async def hand_back(
     deny_non_human(user, request, what="Handing a computer back")
     row = await asyncio.to_thread(owned_computer, computer_id, user)
     updated, session_id = await asyncio.to_thread(hand.hand_back, row, user)
-    for warm in {row.get("hand_request_session_id"), session_id} - {None}:
-        _release_warmth(str(warm))
     if session_id and await asyncio.to_thread(_session_of, session_id, user):
         await _resume(request, session_id, hand.resume_text(body.note if body is not None else ""), user)
     return _out(updated)
-
-
-def _keep_warm(session_id: str | None) -> None:
-    from app.chat.manager import get_current_chat_manager
-
-    manager = get_current_chat_manager()
-    if session_id and manager is not None:
-        manager.keep_warm_for_hand(str(session_id))
-
-
-def _release_warmth(session_id: str) -> None:
-    from app.chat.manager import get_current_chat_manager
-
-    manager = get_current_chat_manager()
-    if manager is not None:
-        manager.release_hand_warmth(session_id)
 
 
 def _session_of(session_id: str, user: dict) -> bool:
@@ -626,9 +606,7 @@ def request_hand(
     """Ask the computer's owner to take over: the agent says why (`reason`, up to 500 characters), the owner gets the *Needs you* item `computer_hand_request` and a phone notification, and the computer shows the request until the owner hands back. Raised by an agent from its own conversation, which is taken from the caller's credential only (an agent's own credential, or a chat session); the agent then ends its turn and is resumed by the Hand back. Without a conversation the request is still shown, with no phone notification and nothing to resume. Only for a computer of the person the run answers to. Audited as `computer.hand_request`."""
     user, session_id = _agent_side(request, caller)
     row = owned_computer(computer_id, user)
-    state = hand.state(hand.request_person(row, user, body.reason, session_id))
-    _keep_warm(session_id)
-    return HoldStateOut(**state)
+    return HoldStateOut(**hand.state(hand.request_person(row, user, body.reason, session_id)))
 
 
 @router.get(

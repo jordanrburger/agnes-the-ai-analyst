@@ -79,6 +79,23 @@ describe('HandRequestStep', () => {
     expect(await screen.findByRole('button', { name: /hand back/i })).toBeInTheDocument()
   })
 
+  it('offers no Hand back on the card while another screen is held', async () => {
+    show({
+      ...OPEN,
+      held: true,
+      held_screen: { ...SCREEN, agent_id: 'a2', session_id: 's2', display: ':101' },
+    })
+    const take = await screen.findByRole('button', { name: /take control/i })
+    expect(take).toHaveAttribute('aria-disabled', 'true')
+    expect(screen.queryByRole('button', { name: /hand back/i })).toBeNull()
+  })
+
+  it('keeps an older card folded while its conversation holds the screen for a newer request', async () => {
+    show({ ...OPEN, held: true, held_screen: SCREEN }, { hand_request: { requested_at: 'r0' } })
+    expect(await screen.findByText(/handed back/i)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /hand back/i })).toBeNull()
+  })
+
   it('folds once the screen is handed back', async () => {
     show({})
     expect(await screen.findByText(/needed your hand · handed back/i)).toBeInTheDocument()

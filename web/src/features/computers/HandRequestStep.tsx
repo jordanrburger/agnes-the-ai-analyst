@@ -49,19 +49,12 @@ export function askedAt(result: unknown): string | null {
   return typeof request?.requested_at === 'string' ? request.requested_at : null
 }
 
-type Phase = 'asking' | 'held' | 'done'
+export const HAND_OTHER_SCREEN_HELD =
+  'You hold another screen on this computer. Hand it back on the computer first.'
 
-function phaseOf(computer: Computer, requestedAt: string | null, follow: ScreenFollow): Phase {
+function isOpen(computer: Computer, requestedAt: string | null): boolean {
   const request = computer.hand_request
-  const mine = Boolean(request) && (!requestedAt || request?.requested_at === requestedAt)
-  if (computer.held) {
-    const heldHere =
-      mine ||
-      (computer.held_screen?.session_id != null &&
-        computer.held_screen.session_id === follow.sessionId)
-    return heldHere ? 'held' : 'done'
-  }
-  return mine ? 'asking' : 'done'
+  return Boolean(request) && (!requestedAt || request?.requested_at === requestedAt)
 }
 
 export function HandRequestStep({
@@ -92,9 +85,8 @@ export function HandRequestStep({
       </ChatCard>
     )
   }
-  const phase = phaseOf(computer, askedAt(result), follow)
-  if (phase === 'done') return <Settled asker={asker} reason={reason} />
-  return <Live computer={computer} phase={phase} follow={follow} asker={asker} reason={reason} />
+  if (!isOpen(computer, askedAt(result))) return <Settled asker={asker} reason={reason} />
+  return <Live computer={computer} follow={follow} asker={asker} reason={reason} />
 }
 
 function Head({ asker, reason, waiting }: { asker: HandAsker; reason: string; waiting: boolean }) {
@@ -133,22 +125,23 @@ function Settled({ asker, reason }: { asker: HandAsker; reason: string }) {
 
 function Live({
   computer,
-  phase,
   follow,
   asker,
   reason,
 }: {
   computer: Computer
-  phase: Exclude<Phase, 'done'>
   follow: ScreenFollow
   asker: HandAsker
   reason: string
 }) {
   const hand = useHand()
   const pick = useScreenPick(computer, follow, true)
-  const held = phase === 'held'
+  const shown = pick.shown?.display
+  const held = Boolean(computer.held) && shown != null && computer.held_screen?.display === shown
   const blocked =
-    handControl(computer).disabledReason ?? (pick.shown ? undefined : NO_AGENT_SCREEN_TO_TAKE)
+    handControl(computer).disabledReason ??
+    (computer.held ? HAND_OTHER_SCREEN_HELD : undefined) ??
+    (shown ? undefined : NO_AGENT_SCREEN_TO_TAKE)
   return (
     <ChatCard label={`Hand request from ${asker.name}`}>
       <Head asker={asker} reason={reason} waiting={!held} />
@@ -169,7 +162,7 @@ function Live({
             size="small"
             disabled={hand.take.isPending}
             disabledReason={blocked}
-            onClick={() => hand.take.mutate({ id: computer.id, display: pick.shown?.display })}
+            onClick={() => hand.take.mutate({ id: computer.id, display: shown })}
           >
             {hand.take.isPending ? 'Taking control…' : 'Take control'}
           </Button>
