@@ -19,6 +19,7 @@ def test_untouched_new_agents_go_after_a_day_and_the_rest_stay(settings_world):
     from app.services.new_agent_cleanup import remove_untouched_new_agents
     from src.repositories import (
         agent_conversation_repo,
+        agent_prompt_bindings_repo,
         agent_schedules_repo,
         agent_voice_settings_repo,
         agents_repo,
@@ -27,7 +28,9 @@ def test_untouched_new_agents_go_after_a_day_and_the_rest_stay(settings_world):
 
     world = _asking(settings_world)
     untouched, written_to, renamed, scheduled = _plus(world), _plus(world), _plus(world), _plus(world)
-    described, calling = _plus(world), _plus(world)
+    described, calling, capped, bound = _plus(world), _plus(world), _plus(world), _plus(world)
+    world.client.put(f"/api/v1/agents/{capped['id']}", headers=_auth(world.owner), json={"token_budget_monthly": 0})
+    agent_prompt_bindings_repo().bind(bound["id"], git_path="agents/refunds.md", base_sha=None, updated_by=OWNER)
     agent_voice_settings_repo().upsert(
         calling["id"], enabled=True, voice_name=None, language_hint="auto", twilio_number=None, updated_by=OWNER
     )
@@ -60,6 +63,8 @@ def test_untouched_new_agents_go_after_a_day_and_the_rest_stay(settings_world):
         scheduled["id"],
         described["id"],
         calling["id"],
+        capped["id"],
+        bound["id"],
         typed["id"],
         world.agent_id,
     ):
