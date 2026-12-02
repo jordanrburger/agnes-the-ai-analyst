@@ -14794,9 +14794,8 @@ def register_foundation_tools(
     async def agent_ask(prompt: str, slug: str = "", timeout_s: int = 120) -> dict:
         """One-shot synchronous request/response over one of your agents.
 
-        Leave ``slug`` empty to ask your default agent, which is your Chief of
-        Staff when the instance has the ``chief_of_staff`` switch on: it
-        answers with your own context, connections and memory.
+        Leave ``slug`` empty to ask your Default agent, the agent that works
+        for you: it answers with your own context, connections and memory.
 
         Sync-only: this tool never sets ``background: true`` and does not
         poll ``GET /api/v1/jobs/{id}`` for you. If the run outlasts
