@@ -38,10 +38,10 @@ export const NoticeRow = ({
         ? { label: 'Set up chat', run: onSetupEngine }
         : null
       : notice.resumable && onContinue
-      ? { label: 'Continue', run: onContinue }
-      : (notice.retry || notice.reask) && onRetry
-        ? { label: notice.resendId ? 'Send again' : 'Ask again', run: onRetry }
-        : null
+        ? { label: 'Continue', run: onContinue }
+        : (notice.retry || notice.reask) && onRetry
+          ? { label: notice.resendId ? 'Send again' : 'Ask again', run: onRetry }
+          : null
   if (inline)
     return (
       <ChatInlineNotice
