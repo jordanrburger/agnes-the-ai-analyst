@@ -386,3 +386,91 @@ def test_table_over_the_row_cap_is_refused_and_frees_its_slot_pg(_env, monkeypat
         access.execute_internal_query(**query)
     slots.acquire()
     slots.release()
+
+
+def _seed_sessions_by_age():
+    import sqlalchemy as sa
+
+    from src.db_pg import get_engine
+
+    sessions = [
+        ("s-a-new", "a", "ua", 1),
+        ("s-a-old", "a", "ua", 30),
+        ("s-b-new", "b", "ub", 1),
+        ("s-b-new2", "b", "ub", 2),
+        ("s-b-old", "b", "ub", 30),
+        ("s-b-old2", "b", "ub", 40),
+        ("s-b-private", "b", "ub", 1),
+    ]
+    with get_engine().begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO usage_session_summary "
+                "(session_file, session_id, username, user_id, processor_version, started_at) "
+                "VALUES (:f, :s, :u, :uid, 1, now() - make_interval(days => :age))"
+            ),
+            [{"f": f"{uid}/{sid}.jsonl", "s": sid, "u": name, "uid": uid, "age": age} for sid, name, uid, age in sessions],
+        )
+        conn.execute(
+            sa.text("INSERT INTO private_client_sessions (client_session_id, user_id, marked_at) VALUES (:s, :u, now())"),
+            {"s": "s-b-private", "u": "ub"},
+        )
+
+
+def _everyone_query(sql, **extra):
+    from connectors.internal.access import execute_internal_query
+
+    return execute_internal_query(
+        system_db_path="",
+        user={"id": "ua", "email": "a@example.com"},
+        is_admin=False,
+        sql=sql,
+        limit=100,
+        shared_tables=frozenset({"agnes_sessions_everyone"}),
+        **extra,
+    )[1]
+
+
+@pytest.mark.pg_only
+def test_filter_lets_a_query_over_the_row_cap_read_only_matching_rows_pg(_env, monkeypatch):
+    from connectors.internal import access
+
+    _seed_sessions_by_age()
+    monkeypatch.setattr(access, "_PG_MATERIALIZE_ROW_CAP", 4)
+
+    week = "SELECT COUNT(*) FROM agnes_sessions_everyone WHERE started_at >= now() - INTERVAL 7 DAY"
+    assert _everyone_query(week) == [(3,)]
+    assert _everyone_query(week, plan_only=True) == []
+    person = "SELECT session_id FROM agnes_sessions_everyone WHERE username = 'b' ORDER BY 1"
+    assert _everyone_query(person) == [("s-b-new",), ("s-b-new2",), ("s-b-old",), ("s-b-old2",)]
+    assert _everyone_query("SELECT * FROM agnes_sessions_everyone WHERE session_id = 's-b-private'") == []
+    assert _everyone_query("SELECT COUNT(*) FROM agnes_sessions WHERE user_id = 'ub' OR username = 'b'") == [(0,)]
+    for unfiltered in ("SELECT COUNT(*) FROM agnes_sessions_everyone", "SELECT 1 FROM agnes_sessions_everyone"):
+        for plan_only in (False, True):
+            with pytest.raises(access.InternalAccessError, match="time range on started_at"):
+                _everyone_query(unfiltered, plan_only=plan_only)
+
+
+@pytest.mark.pg_only
+def test_pushed_filters_leave_the_answer_unchanged_pg(_env, monkeypatch):
+    from connectors.internal import access
+
+    _seed_sessions_by_age()
+    queries = [
+        "SELECT session_id FROM agnes_sessions_everyone "
+        "WHERE username = 'a' OR started_at < now() - INTERVAL 20 DAY ORDER BY 1",
+        "SELECT session_id FROM agnes_sessions_everyone WHERE lower(username) = 'b' ORDER BY 1",
+        "SELECT e.session_id, s.session_id FROM agnes_sessions_everyone e "
+        "LEFT JOIN agnes_sessions s ON s.session_id = e.session_id "
+        "WHERE e.started_at >= now() - INTERVAL 7 DAY ORDER BY 1",
+        "SELECT s.session_id, e.session_id FROM agnes_sessions s "
+        "LEFT JOIN agnes_sessions_everyone e ON e.user_id = s.user_id AND e.username = 'b' ORDER BY 1, 2",
+        "SELECT count(*) FROM agnes_sessions_everyone "
+        "WHERE username IN ('a', 'b') AND started_at BETWEEN now() - INTERVAL 35 DAY AND now()",
+        "SELECT (SELECT count(*) FROM agnes_sessions_everyone), count(*) FROM agnes_sessions_everyone "
+        "WHERE username = 'b'",
+    ]
+    pushed = [_everyone_query(sql) for sql in queries]
+    monkeypatch.setattr(access, "pushable_filters", lambda *args: {})
+    assert pushed == [_everyone_query(sql) for sql in queries]
+    assert pushed[0] == [("s-a-new",), ("s-a-old",), ("s-b-old",), ("s-b-old2",)]
