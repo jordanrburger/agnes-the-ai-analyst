@@ -695,20 +695,18 @@ repo module.
 
 1. **Define the SQLAlchemy model** under `src/models/<cluster>.py`. Import
    `Base` from `src.db_pg`, and add the import to `src/models/__init__.py`.
-2. **Generate the Alembic migration** — `alembic revision --autogenerate -m
-   "<table_name>"`. Read the generated file; verify `downgrade()` is the
-   true inverse of `upgrade()`. Nothing lands in `src/db.py` —
-   `SCHEMA_VERSION` does not move.
-   Run `python3 scripts/dev/new_migration.py <slug>` instead of
-   `alembic revision`: it names the revision `YYMMDD_<slug>`, sets
-   `down_revision` to every head of your tree and creates the empty marker file
-   `migrations/shipped/<revision_id>` — the append-only directory of every id
-   that ever shipped (issue #2086, see "A database stranded by a renumbered
-   revision" below). Write the operations in it; `test_no_model_migration_drift`
-   names what is still missing. See "Two pull requests that add a migration"
-   above. `tests/test_alembic_revision_ratchet.py` fails until the marker is
-   there. One marker file per id, never a shared list: two PRs adding different
-   markers never conflict. A marker is never deleted or renamed
+2. **Create the Alembic migration** — `python3 scripts/dev/new_migration.py
+   <slug>`, never `alembic revision`. It names the revision `YYMMDD_<slug>`,
+   sets `down_revision` to every head of your tree and creates the empty marker
+   file `migrations/shipped/<revision_id>` — the append-only directory of every
+   id that ever shipped (issue #2086, see "A database stranded by a renumbered
+   revision" below). Write the operations in it and verify `downgrade()` is the
+   true inverse of `upgrade()`; `test_no_model_migration_drift` names what is
+   still missing. Nothing lands in `src/db.py` — `SCHEMA_VERSION` does not move.
+   See "Two pull requests that add a migration" above.
+   `tests/test_alembic_revision_ratchet.py` fails until the marker is there. One
+   marker file per id, never a shared list: two PRs adding different markers
+   never conflict. A marker is never deleted or renamed
    (`scripts/verify_syncmap.py` rejects it).
 3. **Run round-trip + drift + pairwise tests**:
    ```bash

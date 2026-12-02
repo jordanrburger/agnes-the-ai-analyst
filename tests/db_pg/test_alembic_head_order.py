@@ -14,6 +14,8 @@ from tests.db_pg.snapshot import snapshot_schema
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SCHEMAS = ("public", "agnes_debug")
 DEFINITIONS = (
+    "SELECT n.nspname, con.conname, pg_get_constraintdef(con.oid) FROM pg_constraint con "
+    "JOIN pg_namespace n ON n.oid = con.connamespace WHERE n.nspname = ANY(:schemas)",
     "SELECT schemaname, indexname, indexdef FROM pg_indexes WHERE schemaname = ANY(:schemas)",
     "SELECT schemaname, viewname, definition FROM pg_views WHERE schemaname = ANY(:schemas)",
     "SELECT schemaname, matviewname, definition FROM pg_matviews WHERE schemaname = ANY(:schemas)",
@@ -39,6 +41,15 @@ def _reset(engine) -> None:
         for schema in SCHEMAS:
             conn.execute(sa.text(f"DROP SCHEMA IF EXISTS {schema} CASCADE"))
         conn.execute(sa.text("CREATE SCHEMA public"))
+
+
+def _recreate_foreign_key(action: str) -> str:
+    return (
+        "DO $$ BEGIN CREATE TABLE IF NOT EXISTS parent_t (id int PRIMARY KEY); "
+        "CREATE TABLE IF NOT EXISTS child_t (id int); "
+        "ALTER TABLE child_t DROP CONSTRAINT IF EXISTS child_fk; "
+        f"ALTER TABLE child_t ADD CONSTRAINT child_fk FOREIGN KEY (id) REFERENCES parent_t ON DELETE {action}; END $$"
+    )
 
 
 def _full_snapshot(engine) -> tuple:
@@ -81,8 +92,9 @@ def test_every_order_of_the_heads_reaches_the_same_schema(pg_engine):
     [
         ("CREATE TABLE left_t (id int)", "CREATE TABLE right_t (id int)", False),
         ("CREATE OR REPLACE VIEW v AS SELECT 1 AS x", "CREATE OR REPLACE VIEW v AS SELECT 2 AS x", True),
+        (_recreate_foreign_key("CASCADE"), _recreate_foreign_key("RESTRICT"), True),
     ],
-    ids=["commuting", "last-writer-wins"],
+    ids=["commuting", "last-writer-wins", "foreign-key-action"],
 )
 def test_the_order_check_sees_two_heads(pg_engine, tmp_path, left, right, differs):
     for revision, down, statement in (
