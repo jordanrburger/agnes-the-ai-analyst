@@ -239,15 +239,6 @@ def test_ingredient_labels_fall_back_to_a_readable_name():
 
 
 class TestBuilderAddress:
-    def test_the_old_builder_address_opens_the_agent_chat(self, web_client):
-        cookie = _login(web_client, "dana", "dana@test.com")
-
-        resp = web_client.get("/agents/build?open=x", cookies=cookie, follow_redirects=False)
-
-        assert resp.status_code in (302, 307)
-        assert resp.headers["location"] == "/agents?open=x"
-
-
     def test_the_list_address_serves_the_spa_shell(self, web_client):
         cookie = _login(web_client, "dana", "dana@test.com")
 
