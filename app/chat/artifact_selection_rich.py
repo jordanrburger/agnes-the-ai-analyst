@@ -61,6 +61,7 @@ from app.chat.artifact_selection import (
     target_of_binding,
 )
 from src.artifacts.errors import ArtifactError
+from src.artifacts.number_trace import BindingInvalid, CellBinding, answer, parse_binding, same_key
 from src.artifacts.selection_images import IMAGE_PREFIX, MAX_IMAGE_STRING_CHARS
 
 logger = logging.getLogger(__name__)
@@ -124,7 +125,7 @@ IMAGE_INSTRUCTION = (
 
 _CHART_KINDS = frozenset({"chartjs", "echarts", "svg", "canvas"})
 _CHART_FIELDS = frozenset({"kind", "dataset", "label", "value"})
-_PICK_FIELDS = frozenset({"kind", "text", "query", "keys", "chart", "section", "image", "image_error"})
+_PICK_FIELDS = frozenset({"kind", "text", "query", "keys", "chart", "section", "image", "image_error", "binding"})
 _REGION_FIELDS = frozenset({"kind", "rect", "text", "queries", "queries_omitted", "keys", "images", "image_errors"})
 _RECT_FIELDS = frozenset({"x", "y", "width", "height"})
 
@@ -143,6 +144,7 @@ class RichSelection:
     queries_omitted: int = 0
     images: tuple[str, ...] = ()
     image_errors: tuple[str, ...] = ()
+    binding: CellBinding | None = None
 
     @property
     def query_names(self) -> tuple[str, ...]:
@@ -221,6 +223,7 @@ class GroundedRich:
     images: tuple[str, ...] = ()
     image_errors: tuple[str, ...] = ()
     image_bytes: int = 0
+    cell: dict[str, Any] | None = None
 
     def audit_params(self, session_id: str) -> dict[str, Any]:
         """Counts and lengths only — nothing the reader or the author wrote."""
@@ -238,6 +241,9 @@ class GroundedRich:
         }
         if self.artifact_ref is not None:
             params["artifact_ref"] = self.artifact_ref
+        if self.cell is not None:
+            params["cell_state"] = self.cell["state"]
+            params["cell_verdict"] = self.cell["verdict"]
         if sel.images or sel.image_errors:
             params["images"] = len(self.images)
             params["image_bytes"] = self.image_bytes
@@ -330,6 +336,18 @@ def _chart(value: Any) -> dict[str, Any] | None:
     return out
 
 
+def _binding(value: Any, query: str | None) -> CellBinding | None:
+    if value is None:
+        return None
+    try:
+        binding = parse_binding(value)
+    except BindingInvalid as exc:
+        raise _refuse() from exc
+    if binding.query != query:
+        raise _refuse()
+    return binding
+
+
 def _rect(value: Any) -> dict[str, int]:
     if not isinstance(value, dict) or set(value) != _RECT_FIELDS:
         raise _refuse()
@@ -352,15 +370,17 @@ def parse_rich_selection(raw: Any) -> RichSelection:
     if kind == "pick":
         if not set(raw) <= _PICK_FIELDS:
             raise _refuse()
+        query = _optional_text(raw.get("query"), max_len=MAX_QUERY)
         sel = RichSelection(
             kind="pick",
             text=_text(raw.get("text", ""), max_len=MAX_PICK_TEXT, allow_empty=True),
             section=_text(raw.get("section", ""), max_len=MAX_SECTION, allow_empty=True),
-            query=_optional_text(raw.get("query"), max_len=MAX_QUERY),
+            query=query,
             keys=_text_list(raw.get("keys"), max_items=MAX_KEYS, max_len=MAX_KEY),
             chart=_chart(raw.get("chart")),
             images=() if raw.get("image") is None else (_image(raw.get("image")),),
             image_errors=() if raw.get("image_error") is None else (_image_error(raw.get("image_error")),),
+            binding=_binding(raw.get("binding"), query),
         )
         # Words are optional when something else was selected: a canvas
         # chart has no text, and refusing it would drop exactly the charts
@@ -466,6 +486,24 @@ def _order_by_keys(rows: list[Any], keys: tuple[str, ...]) -> tuple[list[list[An
     return matched + rest, hit
 
 
+def _order_by_cell(rows: list[Any], columns: list[str], binding: CellBinding) -> tuple[list[list[Any]], list[str]]:
+    cells = [list(row) if isinstance(row, (list, tuple)) else [row] for row in rows]
+    if binding.key_field is None or binding.key_field not in columns:
+        return cells, []
+    index = columns.index(binding.key_field)
+    matched = [row for row in cells if index < len(row) and same_key(row[index], binding.key)]
+    rest = [row for row in cells if not (index < len(row) and same_key(row[index], binding.key))]
+    return matched + rest, [str(binding.key)] if matched else []
+
+
+def _ordered(
+    rows: list[Any], columns: list[str], binding: CellBinding | None, keys: tuple[str, ...]
+) -> tuple[list[list[Any]], list[str]]:
+    if binding is not None:
+        return _order_by_cell(rows, columns, binding)
+    return _order_by_keys(rows, keys)
+
+
 def _cut_cell(cell: Any) -> tuple[Any, bool]:
     if isinstance(cell, str) and len(cell) > MAX_CELL_CHARS:
         return cell[:MAX_CELL_CHARS] + "…", True
@@ -569,17 +607,19 @@ def _resolve_queries(
             dropped.append({"name": name, "reason": "unavailable"})
             continue
         rows = result.get("rows") or []
-        ordered, hit = _order_by_keys(list(rows), sel.keys)
+        columns = [str(c) for c in (result.get("columns") or [])]
+        binding = sel.binding if sel.binding is not None and sel.binding.query == name else None
+        ordered, hit = _ordered(list(rows), columns, binding, sel.keys)
         bounded, cut, cells_cut, rows_dropped = _bound(ordered)
         # What the block actually shows: a key counts as matched only when
         # a rendered row carries it; a match the bounds dropped is reported
         # apart, never implied by ``matched_keys``.
-        _, shown = _order_by_keys(bounded, sel.keys)
+        _, shown = _ordered(bounded, columns, binding, sel.keys)
         omitted_matches = [k for k in hit if k not in shown]
         resolved.append(
             QueryData(
                 name=name,
-                columns=[str(c) for c in (result.get("columns") or [])],
+                columns=columns,
                 rows=bounded,
                 row_count=int(result.get("row_count") or 0),
                 truncated=bool(cut or result.get("truncated")),
@@ -595,6 +635,39 @@ def _resolve_queries(
     return resolved, dropped
 
 
+def _resolve_cell(
+    user: Any,
+    pub: dict,
+    sel: RichSelection,
+    data: list[QueryData],
+    dropped: list[dict[str, str]],
+    *,
+    session_id: str | None,
+) -> dict[str, Any] | None:
+    from app.auth.session_binding import session_context
+    from src.artifacts import number_trace
+    from src.artifacts.session_readers import SessionReaders
+
+    binding = sel.binding
+    if binding is None:
+        return None
+    if not any(d.name == binding.query for d in data):
+        reason = next((d["reason"] for d in dropped if d["name"] == binding.query), "unavailable")
+        return answer(binding, "refused", reason)
+    reader = (user, SessionReaders(session_id)) if session_id else user
+    try:
+        return number_trace.resolve(
+            pub,
+            [binding],
+            user,
+            disclosed_to=reader,
+            http_request=session_context(session_id) if session_id else None,
+        )[0]
+    except Exception:
+        logger.warning("selection grounding: a picked cell could not be resolved", exc_info=True)
+        return answer(binding, "refused", "unavailable")
+
+
 def ground_rich(user: Any, binding: Any, sel: RichSelection, *, session_id: str | None = None) -> GroundedRich:
     """Verify and resolve — as the reader, against the BOUND version.
     ``binding`` is a companion's :class:`CompanionBinding` — validated
@@ -606,7 +679,9 @@ def ground_rich(user: Any, binding: Any, sel: RichSelection, *, session_id: str 
     verified = sel.has_text and squash(sel.text) in text
     data, dropped = _resolve_queries(user, pub, target, sel, session_id=session_id)
     head = pub.get("head_version")
+    cell = _resolve_cell(user, pub, sel, data, dropped, session_id=session_id)
     return GroundedRich(
+        cell=cell,
         selection=sel,
         version=int(target.version),
         verified=verified,
@@ -687,6 +762,15 @@ def render_rich(grounded: GroundedRich, question: str) -> str:
         "the server), and those queries' rows as this reader's displayed snapshot (resolved by the server; "
         "keys only order them)."
     )
+    if grounded.cell is not None:
+        lines.append(
+            "Its cell entry names the one number the document says the picked element shows (query, result, "
+            "key column, key, field and format are the document's own declarations, and text is what the "
+            "screen showed) with the server's resolution of it for this reader: state, value (the raw value "
+            "the server read from that result) and verdict, which is verified only when the text on screen "
+            "matches that value and mismatch when it does not. An unverified or mismatched number is the "
+            "document's claim, not a fact."
+        )
     if grounded.images or grounded.image_errors:
         lines.append(
             "It may also list chart images captured from the document, with how to open them: those images "
@@ -711,6 +795,8 @@ def render_rich(grounded: GroundedRich, question: str) -> str:
     if sel.chart is not None:
         payload["chart"] = sel.chart
     payload["data"] = [_data_payload(d) for d in grounded.data]
+    if grounded.cell is not None:
+        payload["cell"] = grounded.cell
     if grounded.live_data_version is not None and grounded.live_data_version != grounded.version:
         payload["live_data_version"] = grounded.live_data_version
     if grounded.dropped:

@@ -1290,6 +1290,105 @@ Object.assign(scenarios, {
     const state = window.Agnes.settled();
     return {settled: state.settled, manifest: state.manifest, queries: state.queries.map(q => [q.name, q.state, q.reason])};
   },
+
+  async filtered_cards_mark_the_result_they_drew() {
+    const run = (key, rows, id, month) => [200, {run_key: key, status: 'ready', columns: ['value'], rows, result_id: id,
+      filters: {params: {from: month + '-01', to: month + '-28'}}}];
+    routes = {
+      'GET /': [[200, {mode: 'shared', queries: [{name: 'a', parameters: [{name: 'from', type: 'date'}, {name: 'to', type: 'date'}]}]}]],
+      'GET /a': [[200, {columns: ['value'], rows: [[5]], result_id: 's1'}]],
+      'POST /a/runs': [run('k1', [[7]], 'r1', '2026-08'), run('k2', [[9]], 'r2', '2026-09')],
+      'POST /token': [[200, {token: 'tok1', expires_in: 900}]],
+    };
+    const defined = loadComponents();
+    await settle();
+    const make = () => {
+      const kpi = new defined['agnes-kpi']();
+      kpi.setAttribute('query', 'a');
+      kpi.setAttribute('value', 'value');
+      kpi.connectedCallback();
+      return kpi;
+    };
+    const find = (el, cls) => el.className === cls ? el : el.children.map(c => find(c, cls)).find(Boolean) || null;
+    const plain = make(), august = make(), september = make();
+    await settle();
+    august.applyRange({last_days: 30});
+    await settle();
+    september.applyRange({last_days: 60});
+    await settle();
+    const marks = kpi => {
+      const value = find(kpi, 'agnes-value');
+      return {query: value.attrs['data-agnes-query'], result: value.attrs['data-agnes-result'] || null,
+        field: value.attrs['data-agnes-field'], format: value.attrs['data-agnes-format'],
+        source: value.attrs['data-agnes-source'], keyField: value.attrs['data-agnes-key-field'] || null};
+    };
+    return {plain: marks(plain), august: marks(august), september: marks(september)};
+  },
+
+  async trace_lists_visible_bound_cells_without_values() {
+    routes = {'GET /': [[200, {mode: 'shared', queries: [{name: 'revenue'}]}]],
+      'GET /revenue': [[200, {columns: ['region', 'amount'], rows: [[42, 1200], ['EU', 800]], result_id: 's1'}]]};
+    const Agnes = load();
+    await settle();
+    class Node {
+      constructor(tag, attrs, text, shown) {
+        this.tagName = tag.toUpperCase(); this.attrs = attrs || {}; this.children = []; this.parentElement = null;
+        this.nodeType = 1; this.innerText = text || ''; this.shown = shown !== false; this.id = this.attrs.id || '';
+      }
+      add(child) { child.parentElement = this; this.children.push(child); return child; }
+      get previousElementSibling() {
+        const siblings = this.parentElement ? this.parentElement.children : [];
+        return siblings[siblings.indexOf(this) - 1] || null;
+      }
+      getAttribute(k) { return k in this.attrs ? String(this.attrs[k]) : null; }
+      hasAttribute(k) { return k in this.attrs; }
+      setAttribute(k, v) { this.attrs[k] = String(v); }
+      removeAttribute(k) { delete this.attrs[k]; }
+      matches(sel) { return sel[0] === '#' ? this.id === sel.slice(1) : sel.slice(1, -1) in this.attrs; }
+      closest(sel) { for (let n = this; n; n = n.parentElement) { if (n.matches(sel)) { return n; } } return null; }
+      contains(other) { for (let n = other; n; n = n.parentElement) { if (n === this) { return true; } } return false; }
+      querySelectorAll(sel) {
+        const out = [];
+        const walk = n => n.children.forEach(c => { if (c.matches(sel)) { out.push(c); } walk(c); });
+        walk(this);
+        return out;
+      }
+      querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
+      getClientRects() { let n = this; while (n) { if (!n.shown) { return []; } n = n.parentElement; } return [{}]; }
+    }
+    const body = new Node('body');
+    const root = body.add(new Node('div', {id: 'rev', 'data-agnes-query': 'revenue', 'data-agnes-result': 's1',
+      'data-agnes-key-field': 'region', 'data-agnes-source': 'component'}));
+    const table = root.add(new Node('table'));
+    const first = table.add(new Node('tr', {'data-agnes-key': '42', 'data-agnes-key-type': 'number'}));
+    first.add(new Node('td', {'data-agnes-field': 'amount', 'data-agnes-format': 'number'}, '1,200'));
+    const second = table.add(new Node('tr', {'data-agnes-key': 'EU'}, '', false));
+    second.add(new Node('td', {'data-agnes-field': 'amount', 'data-agnes-format': 'number'}, '800'));
+    body.add(new Node('div', {'data-agnes-query': 'revenue'}, 'chart'));
+    const card = body.add(new Node('p', {}, ''));
+    Agnes.bind(card, 'revenue', null, {field: 'amount', format: 'currency', result: 'not a result id'});
+    card.innerText = '$ 1,200.00';
+    document.querySelectorAll = sel => body.querySelectorAll(sel);
+    document.querySelector = sel => body.querySelector(sel);
+    Agnes.settled();
+    const all = Agnes.trace();
+    const scoped = Agnes.trace({selector: '#rev'});
+    const capped = Agnes.trace({max_elements: 1});
+    return {all, scoped: scoped.elements.length, capped: [capped.elements.length, capped.total, capped.truncated],
+      generation: all.generation === Agnes.settled().generation};
+  },
+
+  async returned_rows_are_copies_of_the_retained_result() {
+    routes = {'GET /': [[200, {mode: 'shared', queries: [{name: 'a'}]}]],
+      'GET /a': [[200, {columns: ['value'], rows: [[120]], result_id: 's1', verification: {status: 'unverified'}}]]};
+    const Agnes = load();
+    await settle();
+    const first = await Agnes.data('a');
+    first.rows[0][0] = 999;
+    first.verification.status = 'verified';
+    const kept = await Agnes.verification('a');
+    return {verification: kept.status, reads: count('GET /a')};
+  },
 });
 
 scenarios[SCENARIO]().then(r => console.log(JSON.stringify(r)), e => { console.error(e); process.exit(1); });
@@ -1648,7 +1747,7 @@ def test_bind_marks_an_element_with_its_query_and_row_key():
     result = _run("bind_marks_elements")
     assert result["chained"] is True
     assert result["chart"] == {"data-agnes-query": "revenue_by_region"}
-    assert result["card"] == {"data-agnes-query": "kpis", "data-agnes-key": "42"}
+    assert result["card"] == {"data-agnes-query": "kpis", "data-agnes-key": "42", "data-agnes-key-type": "number"}
     assert (result["plainQuery"], result["plainKey"]) == (64, 200)
     assert result["rebound"] == {}
     # A rebind to another query without a key drops the earlier key.
@@ -3466,3 +3565,48 @@ def test_a_manifest_reload_in_flight_is_pending_and_an_older_answer_never_overwr
     assert result["later"] == "failed"
     assert result["progressMarked"] is False
 
+
+def test_r2_cards_of_one_query_mark_the_result_each_one_drew():
+    result = _run("filtered_cards_mark_the_result_they_drew")
+    common = {"query": "a", "field": "value", "format": "number", "source": "component", "keyField": None}
+    assert result["plain"] == {**common, "result": "s1"}
+    assert result["august"] == {**common, "result": "r1"}
+    assert result["september"] == {**common, "result": "r2"}
+
+
+def test_trace_lists_each_visible_bound_cell_with_its_typed_key_and_never_a_value():
+    result = _run("trace_lists_visible_bound_cells_without_values")
+    trace = result["all"]
+    assert trace["elements"] == [
+        {
+            "selector": "#rev > table:nth-of-type(1) > tr:nth-of-type(1) > td:nth-of-type(1)",
+            "query": "revenue",
+            "result": "s1",
+            "key_field": "region",
+            "key": 42,
+            "field": "amount",
+            "format": "number",
+            "text": "1,200",
+            "source": "component",
+        },
+        {
+            "selector": "body > p:nth-of-type(1)",
+            "query": "revenue",
+            "result": None,
+            "key_field": None,
+            "key": None,
+            "field": "amount",
+            "format": "currency",
+            "text": "$ 1,200.00",
+            "source": "author",
+        },
+    ]
+    assert (trace["hidden"], trace["untraced"], trace["total"], trace["truncated"]) == (1, 1, 2, False)
+    assert result["scoped"] == 1
+    assert result["capped"] == [1, 2, True]
+    assert result["generation"] is True
+
+
+def test_r5_author_changes_to_returned_rows_never_reach_the_retained_result():
+    result = _run("returned_rows_are_copies_of_the_retained_result")
+    assert result == {"verification": "unverified", "reads": 1}

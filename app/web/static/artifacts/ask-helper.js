@@ -304,6 +304,7 @@
       chart: chartField(parts.chart),
       section: clip(parts.section, MAX_SECTION)
     };
+    if (parts.binding && message.query && parts.binding.query === message.query) { message.binding = parts.binding; }
     var img = imageFields(parts.image);
     if (img.image) { message.image = img.image; }
     else if (img.image_error) { message.image_error = img.image_error; }
@@ -407,6 +408,67 @@
   function boundQuery(el) {
     var q = el && el.closest ? el.closest("[data-agnes-query]") : null;
     return q ? q.getAttribute("data-agnes-query") : null;
+  }
+
+  var CELL_FORMATS = { number: true, percent: true, currency: true, text: true };
+  var CELL_SOURCES = { component: true, "static": true };
+  var CELL_RESULT = /^[A-Za-z0-9_-]{1,64}$/;
+
+  function cellName(value) {
+    var text = typeof value === "string" ? value.trim() : "";
+    return text && text.length <= 200 ? text : null;
+  }
+
+  function cellSelector(el) {
+    var parts = [];
+    for (var node = el; node && node.nodeType === 1; node = node.parentElement) {
+      if (node.id) {
+        parts.unshift("#" + (window.CSS && CSS.escape ? CSS.escape(node.id) : node.id));
+        break;
+      }
+      var index = 1;
+      for (var sib = node.previousElementSibling; sib; sib = sib.previousElementSibling) {
+        if (sib.tagName === node.tagName) { index += 1; }
+      }
+      parts.unshift(node.tagName.toLowerCase() + (node.parentElement ? ":nth-of-type(" + index + ")" : ""));
+    }
+    var selector = parts.join(" > ");
+    return selector.length <= 300 ? selector : "";
+  }
+
+  function cellAttr(el, root, name) {
+    var holder = el.closest("[" + name + "]");
+    return holder && root.contains(holder) ? holder : null;
+  }
+
+  function boundCell(el) {
+    var cell = el && el.closest ? el.closest("[data-agnes-field]") : null;
+    var root = cell ? cell.closest("[data-agnes-query]") : null;
+    var field = cell ? cellName(cell.getAttribute("data-agnes-field")) : null;
+    if (!root || !field) { return null; }
+    var keyHolder = cellAttr(cell, root, "data-agnes-key");
+    var key = keyHolder ? keyHolder.getAttribute("data-agnes-key") : null;
+    var keyType = keyHolder ? keyHolder.getAttribute("data-agnes-key-type") : null;
+    if (key !== null && keyType === "number" && key.trim() !== "" && isFinite(Number(key))) { key = Number(key); }
+    else if (keyType === "boolean" && (key === "true" || key === "false")) { key = key === "true"; }
+    var keyField = cellAttr(cell, root, "data-agnes-key-field");
+    var format = cellAttr(cell, root, "data-agnes-format");
+    var source = cellAttr(cell, root, "data-agnes-source");
+    var result = cellAttr(cell, root, "data-agnes-result");
+    var sourceName = source && CELL_SOURCES[source.getAttribute("data-agnes-source")] ? source.getAttribute("data-agnes-source") : "author";
+    var resultId = result ? result.getAttribute("data-agnes-result") : "";
+    var formatName = format ? format.getAttribute("data-agnes-format") : "";
+    return {
+      selector: cellSelector(cell),
+      query: clip(root.getAttribute("data-agnes-query"), MAX_QUERY),
+      result: sourceName !== "static" && CELL_RESULT.test(resultId) ? resultId : null,
+      key_field: keyField ? cellName(keyField.getAttribute("data-agnes-key-field")) : null,
+      key: typeof key === "string" ? key.slice(0, MAX_KEY) : key,
+      field: field,
+      format: CELL_FORMATS[formatName] ? formatName : null,
+      source: sourceName,
+      text: clip(cell.innerText || cell.textContent, 200)
+    };
   }
 
   function boundKeys(el) {
@@ -641,7 +703,7 @@
       if (keys.length === 0) { keys.push(String(hit.label)); }
       text = hit.dataset + ": " + hit.label + " = " + hit.value + (text ? " | " + text : "");
     }
-    post(pickMessage({ capture_id: captureId, text: text, query: boundQuery(el), keys: keys, chart: hit, section: sectionOf(el), image: imageOf(root) }));
+    post(pickMessage({ capture_id: captureId, text: text, query: boundQuery(el), keys: keys, chart: hit, section: sectionOf(el), image: imageOf(root), binding: hit ? null : boundCell(el) }));
   }
   document.addEventListener("click", onPick, true);
 

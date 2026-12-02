@@ -687,3 +687,41 @@ def test_a_pick_without_a_conversation_still_reads_service_queries(world):
 
     assert g.dropped == []
     assert [d.name for d in g.data] == ["revenue_by_region"]
+
+
+def test_r3_a_picked_cell_is_matched_on_its_key_column_and_resolved_by_the_server(world, monkeypatch):
+    from app.chat.artifact_selection_rich import ground_rich, parse_rich_selection, render_rich
+
+    monkeypatch.setitem(ROWS["revenue_by_region"], "verification", {"status": "unverified", "reason": None})
+    monkeypatch.setattr(_Manifest, "names", frozenset(ROWS), raising=False)
+    cell = {
+        "selector": "#regions > tbody > tr:nth-of-type(4) > td:nth-of-type(2)",
+        "query": "revenue_by_region",
+        "key_field": "region",
+        "key": "DE",
+        "field": "revenue",
+        "format": "number",
+        "source": "component",
+        "text": "210",
+    }
+
+    def grounded(binding, keys):
+        sel = parse_rich_selection(_pick(text=binding["text"], chart=None, keys=keys, binding=binding))
+        return _fenced_payload(render_rich(ground_rich(USER, BINDING, sel), "q"))
+
+    head, payload, _ = grounded(cell, ["DE"])
+    assert "server's resolution" in head
+    assert (payload["cell"]["state"], payload["cell"]["value"], payload["cell"]["verdict"]) == (
+        "resolved",
+        210,
+        "verified",
+    )
+    assert payload["data"][0]["rows"][0] == ["DE", 210] and payload["data"][0]["matched_keys"] == ["DE"]
+
+    _, other, _ = grounded({**cell, "key": "95", "text": "95"}, ["95"])
+    assert (other["cell"]["state"], other["cell"]["verdict"]) == ("not_found", "unverified")
+    assert "value" not in other["cell"] and "matched_keys" not in other["data"][0]
+    assert other["data"][0]["rows"][0] == ["US", 1200]
+
+    with pytest.raises(SelectionRefused):
+        parse_rich_selection(_pick(binding={**cell, "query": "kpis"}))

@@ -25,6 +25,9 @@ const CAPS = {
   queriesOmitted: 10000,
   regionImages: 3,
   imageChars: 2_100_000,
+  cellName: 200,
+  cellSelector: 300,
+  cellText: 200,
 } as const
 
 const IMAGE_PREFIX = 'data:image/png;base64,'
@@ -118,6 +121,57 @@ const readRect = (value: unknown): Raw | null => {
   return out
 }
 
+const CELL_KEYS: readonly string[] = [
+  'selector',
+  'query',
+  'result',
+  'key_field',
+  'key',
+  'field',
+  'format',
+  'source',
+  'text',
+]
+const CELL_FORMATS: readonly string[] = ['number', 'percent', 'currency', 'text']
+const CELL_SOURCES: readonly string[] = ['component', 'author', 'static']
+
+const optionalText = (value: unknown, max: number): boolean =>
+  value === undefined || value === null || isText(value, max, false)
+
+const isCellKey = (value: unknown): boolean =>
+  value === undefined ||
+  value === null ||
+  typeof value === 'boolean' ||
+  (typeof value === 'number' && Number.isFinite(value)) ||
+  isText(value, CAPS.key, true)
+
+const readCell = (value: unknown, query: unknown): { ok: boolean; value: Raw | null } => {
+  if (value === undefined || value === null) return { ok: true, value: null }
+  if (!isRaw(value) || Object.keys(value).some((key) => !CELL_KEYS.includes(key)))
+    return { ok: false, value: null }
+  if (value.query !== query || !isText(value.field, CAPS.cellName, false))
+    return { ok: false, value: null }
+  if (!optionalText(value.key_field, CAPS.cellName) || !isCellKey(value.key))
+    return { ok: false, value: null }
+  if (value.result !== undefined && value.result !== null) {
+    if (typeof value.result !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(value.result))
+      return { ok: false, value: null }
+  }
+  if (value.format !== undefined && value.format !== null) {
+    if (typeof value.format !== 'string' || !CELL_FORMATS.includes(value.format))
+      return { ok: false, value: null }
+  }
+  if (typeof value.source !== 'string' || !CELL_SOURCES.includes(value.source))
+    return { ok: false, value: null }
+  if (value.selector !== undefined && !isText(value.selector, CAPS.cellSelector, true))
+    return { ok: false, value: null }
+  if (value.text !== undefined && !isText(value.text, CAPS.cellText, true))
+    return { ok: false, value: null }
+  const out: Raw = {}
+  for (const key of CELL_KEYS) if (value[key] !== undefined) out[key] = value[key]
+  return { ok: true, value: out }
+}
+
 const readSelect = (data: Raw): SelectionWire | null => {
   if (!isText(data.exact, CAPS.exact, false)) return null
   const prefix = typeof data.prefix === 'string' ? data.prefix : ''
@@ -144,6 +198,8 @@ const readPick = (data: Raw): SelectionWire | null => {
   if (imageError !== null && !isImageError(imageError)) return null
   if (image !== null && imageError !== null) return null
   if (!/\S/.test(text) && !query && !chart.value && !image && !imageError) return null
+  const cell = readCell(data.binding, query)
+  if (!cell.ok) return null
   return {
     kind: 'pick',
     text,
@@ -151,6 +207,7 @@ const readPick = (data: Raw): SelectionWire | null => {
     keys,
     chart: chart.value,
     section,
+    ...(cell.value ? { binding: cell.value } : {}),
     ...(image ? { image } : {}),
     ...(imageError ? { image_error: imageError } : {}),
   }

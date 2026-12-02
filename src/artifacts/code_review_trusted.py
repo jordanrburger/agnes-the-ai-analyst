@@ -20,7 +20,7 @@ class TrustedScript(NamedTuple):
 TRUSTED_SCRIPTS: dict[str, TrustedScript] = {
     "/_static/agnes-components.js": TrustedScript(
         "artifacts/agnes-components.js",
-        "9486e1ba177135564a5f84c0db3f63a18394375ee22775d7cf58a5cf890a8423",
+        "04c69a67365d513f781e5cef4251b4468f060985b423277cfc215aeab3fa2e33",
         "Agnes's report components. It defines the custom elements <agnes-kpi>, <agnes-table>, <agnes-chart>, "
         "<agnes-provenance>, <agnes-filter>, <agnes-time-filter> and <agnes-action>. Each element reads the "
         "query named in its query, target-query or options-query attribute through Agnes.data or Agnes.run "
@@ -28,7 +28,7 @@ TRUSTED_SCRIPTS: dict[str, TrustedScript] = {
         "through Agnes.dataset (embedded in the page, no request), and renders the rows inside itself: text set with "
         "textContent, "
         "table cells (with a row's key value also in the row's data-agnes-key attribute when the key attribute "
-        "is set), a select's option labels, a checkbox list's labels, or a Chart.js canvas. "
+        "is set, and data-agnes-key-type naming a number or boolean key), a select's option labels, a checkbox list's labels, or a Chart.js canvas. "
         "A bar <agnes-chart> or an <agnes-table> with a drill attribute also renders, with textContent, a line "
         "naming the picked value, a Reset button, a status line, author notes, buttons in its table cells and, on a "
         "chart, a Choose values list of buttons with a search box and a Show more button; a click on one of those "
@@ -46,6 +46,11 @@ TRUSTED_SCRIPTS: dict[str, TrustedScript] = {
         "latest request, and window.AgnesComponents.bindings() lists, per connected component, whether it drew "
         "its latest request, its query names and each query's outcome (state, reason code and row count, never "
         "values). "
+        "It marks each drawn KPI value and table with fixed binding attributes for Agnes.trace and Ask Agnes: "
+        "data-agnes-query (the query or dataset name), data-agnes-source (component or static), data-agnes-result "
+        "(the server-issued result id of the rows it drew, never for a static dataset) and data-agnes-key-field "
+        "(the key attribute), and each value and table cell with data-agnes-field (its column name) and "
+        "data-agnes-format (number, percent, currency or text). "
         "It never assigns location, opens a window, posts to "
         "an opener, opens a WebRTC connection, or builds script, HTML or CSS from data. Its only links go to the "
         "reader host's own pages: <agnes-provenance> links to /p/<share>/numbers carrying a random server-issued "
