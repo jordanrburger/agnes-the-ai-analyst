@@ -6609,6 +6609,24 @@ SWITCHES: tuple[Switch, ...] = (
             "before. Read by the jobs and on every page load."
         ),
     ),
+    Switch(
+        name="brain_score",
+        purpose="kill",
+        config_keys=("features", "brain_score"),
+        env_var="",
+        kind="bool",
+        default=True,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Brain Score sets, questions and personas: an admin writes a set of questions, each with a "
+            "plain-words expected answer per persona, through /api/admin/brain-score and "
+            "`agnes brain-score`. ON by default. Off answers 404 brain_score_disabled on every "
+            "/api/admin/brain-score route and so in the `agnes brain-score` commands; stored sets are kept. "
+            "Read per request."
+        ),
+    ),
 )
 
 _BY_NAME: dict[str, Switch] = {s.name: s for s in SWITCHES}

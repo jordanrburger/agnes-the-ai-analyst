@@ -1807,6 +1807,31 @@ def version_watch_script_tag(
 
 _DRAFT_LOAD = re.compile(r"[0-9a-f]{32}")
 
+_DATA_STARTER = (
+    "(function(){var s=document.currentScript;if(!s||typeof fetch!=='function'){return;}"
+    "var share=s.getAttribute('data-share')||'';if(!share){return;}"
+    "var token=s.getAttribute('data-token')||'';"
+    "function ask(url,runtime){var h={'Accept':'application/json'};"
+    "if(token){h.Authorization='Bearer '+token;}if(runtime){h['X-Agnes-Runtime']='1';}"
+    "var p=fetch(url,{method:'GET',headers:h,credentials:'omit',cache:'no-store'});"
+    "p.catch(function(){});return p;}"
+    "var at='/p/'+encodeURIComponent(share);"
+    "window.__agnesDataStart={share:share,token:token,data:ask(at+'/data',true),"
+    "prepared:token&&s.getAttribute('data-prepared')==='1'?ask(at+'/prepared',false):null};})();"
+)
+
+
+def live_data_starter_tag(share_id: str, token: str, *, prepared: bool = False) -> str:
+    return (
+        "<script"
+        f' data-share="{html.escape(share_id, quote=True)}"'
+        + (f' data-token="{html.escape(token, quote=True)}"' if token else "")
+        + (' data-prepared="1"' if prepared and token else "")
+        + ">"
+        + _DATA_STARTER
+        + "</script>"
+    )
+
 
 def live_data_script_tag(
     share_id: str,
@@ -1818,6 +1843,7 @@ def live_data_script_tag(
     version: int | None = None,
     screen: bool = False,
     draft_load: str = "",
+    prepared: bool = False,
 ) -> str:
     """The live-data helper tag (wave 2 §2.3), appended like the menu above.
 
@@ -1845,6 +1871,7 @@ def live_data_script_tag(
         + (' data-form-responses="1"' if form_responses else "")
         + (f' data-version="{html.escape(version_text, quote=True)}"' if form_responses and version is not None else "")
         + (' data-screen="1"' if screen else "")
+        + (' data-prepared="1"' if prepared and token else "")
         + (_html_attr("data-draft-load", draft_load) if form_responses and _DRAFT_LOAD.fullmatch(draft_load) else "")
         + "></script>"
     )
@@ -2198,7 +2225,9 @@ def _numbers_item(item: dict, request: dict | None = None) -> str:
         ]
         missing = verification.get("missing_columns")
         if missing:
-            origin.append(("Input columns missing in every row", html.escape(", ".join(missing_columns.qualified(missing)))))
+            origin.append(
+                ("Input columns missing in every row", html.escape(", ".join(missing_columns.qualified(missing))))
+            )
         if verification.get("locked"):
             behind = verification.get("behind")
             lock = "Locked to an earlier version" if behind else "Locked to this version"

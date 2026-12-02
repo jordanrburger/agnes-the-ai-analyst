@@ -3569,6 +3569,19 @@ CATALOG: dict[str, AuditEvent] = {
         "An admin let Agnes judge open memory proposals now: approved ones were stored by Agnes, rejected ones "
         "closed with a reason, and conflicts were held for people.",
     ),
+    "memory.reach_widening_run": AuditEvent(
+        "memory.reach_widening_run",
+        "mutation",
+        "An admin widened company memory kept for a group to everyone under Brain autopilot, or listed what "
+        "would widen in a dry run; items in a sensitive domain, holding a secret or from a private conversation "
+        "kept their reach.",
+    ),
+    "memory.reach_widened": AuditEvent(
+        "memory.reach_widened",
+        "mutation",
+        "One memory item got a revision that reaches everyone instead of a group, or one open memory proposal "
+        "kept for a group was proposed for everyone, by an admin's reach widening under Brain autopilot.",
+    ),
     "memory.proposal_retargeted": AuditEvent(
         "memory.proposal_retargeted",
         "mutation",
@@ -6598,6 +6611,66 @@ CATALOG: dict[str, AuditEvent] = {
         "user.daily_budget_topup.remove",
         "mutation",
         "An admin removed the extra AI budget given to one person for the current UTC day.",
+    ),
+    "brain_score_set.create": AuditEvent(
+        "brain_score_set.create",
+        "mutation",
+        "An admin created a Brain Score set.",
+    ),
+    "brain_score_set.update": AuditEvent(
+        "brain_score_set.update",
+        "mutation",
+        "An admin renamed a Brain Score set.",
+    ),
+    "brain_score_set.archive": AuditEvent(
+        "brain_score_set.archive",
+        "mutation",
+        "An admin archived a Brain Score set.",
+    ),
+    "brain_score_set.unarchive": AuditEvent(
+        "brain_score_set.unarchive",
+        "mutation",
+        "An admin brought an archived Brain Score set back.",
+    ),
+    "brain_score_set.pin": AuditEvent(
+        "brain_score_set.pin",
+        "mutation",
+        "An admin pinned a Brain Score set, so the Brain menu shows its score.",
+    ),
+    "brain_score_set.read": AuditEvent(
+        "brain_score_set.read",
+        "read",
+        "An admin read a Brain Score set with the expected answers they may see.",
+    ),
+    "brain_score_question.create": AuditEvent(
+        "brain_score_question.create",
+        "mutation",
+        "An admin added a question with its expected answers to a Brain Score set.",
+    ),
+    "brain_score_question.update": AuditEvent(
+        "brain_score_question.update",
+        "mutation",
+        "An admin changed a Brain Score question or its expected answers.",
+    ),
+    "brain_score_question.archive": AuditEvent(
+        "brain_score_question.archive",
+        "mutation",
+        "An admin removed a question from a Brain Score set.",
+    ),
+    "brain_score_question.reorder": AuditEvent(
+        "brain_score_question.reorder",
+        "mutation",
+        "An admin put the questions of a Brain Score set in a new order.",
+    ),
+    "brain_score_persona.add": AuditEvent(
+        "brain_score_persona.add",
+        "mutation",
+        "An admin added a person whose access Brain Score runs use to a set.",
+    ),
+    "brain_score_persona.remove": AuditEvent(
+        "brain_score_persona.remove",
+        "mutation",
+        "An admin removed a persona from a Brain Score set.",
     ),
 }
 

@@ -1643,6 +1643,27 @@ class TestMemoryReviewSmoke:
         again = c.post("/api/memory/autopilot/runs", json={"limit": 5, "rejected": True}, headers=h)
         assert again.status_code == 200 and again.json()["open"] == 0, again.text
 
+    def test_reach_widening_is_admin_only_and_needs_autopilot_and_everyone_reach(self, seeded_app_both, monkeypatch):
+        from app import switches
+
+        c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        analyst = c.post("/api/memory/autopilot/widenings", json={}, headers=_analyst_headers(seeded_app_both))
+        assert analyst.status_code == 403, analyst.text
+        off = c.post("/api/memory/autopilot/widenings", json={}, headers=h)
+        if seeded_app_both["backend"] == "duckdb":
+            assert off.status_code == 501, off.text
+            return
+        assert off.status_code == 404 and off.json()["detail"]["error"] == "not_found", off.text
+        real = switches.switch_value
+        monkeypatch.setattr(switches, "switch_value", lambda name: name == "brain_autopilot" or real(name))
+        monkeypatch.setattr("app.instance_config.get_memory_config", lambda: {"approval_policy": "review"})
+        groups = c.post("/api/memory/autopilot/widenings", json={}, headers=h)
+        assert groups.status_code == 409 and groups.json()["detail"]["error"] == "autopilot_reach_is_groups"
+        monkeypatch.setattr("src.corporate_memory.reach.autopilot_reach", lambda: "everyone")
+        dry = c.post("/api/memory/autopilot/widenings", json={"dry_run": True}, headers=h)
+        assert dry.status_code == 200, dry.text
+        assert dry.json()["dry_run"] is True and dry.json()["widened_items"] == 0
+
     def test_merge_answers_404_when_switched_off(self, seeded_app_both, monkeypatch):
         from app import switches
 
@@ -1897,6 +1918,36 @@ class TestMemoryReceivedSmoke:
             return
         assert responses[0].status_code == 200 and responses[0].json() == {"items": []}
         assert [r.status_code for r in responses[1:]] == [404] * 3, [r.text for r in responses]
+
+
+class TestBrainScoreSmoke:
+    def test_every_route_answers_on_both_backends(self, seeded_app_both):
+        c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        responses = [
+            c.get("/api/admin/brain-score/summary", headers=h),
+            c.get("/api/admin/brain-score/sets", headers=h),
+            c.get("/api/admin/brain-score/definitions?q=rev", headers=h),
+            c.post("/api/admin/brain-score/sets", json={"title": "Smoke"}, headers=h),
+            c.get("/api/admin/brain-score/sets/bss_missing", headers=h),
+            c.delete("/api/admin/brain-score/personas/bsp_missing", headers=h),
+        ]
+        if seeded_app_both["backend"] == "duckdb":
+            assert [r.status_code for r in responses] == [501] * 6, [r.text for r in responses]
+            assert {r.json()["error"] for r in responses} == {"requires_postgres_backend"}
+            return
+        assert [r.status_code for r in responses] == [200, 200, 200, 201, 404, 404], [r.text for r in responses]
+        assert responses[0].json() is None
+        assert responses[1].json() == {"data": [], "has_more": False, "next_cursor": None}
+
+    def test_requires_an_admin(self, seeded_app_both):
+        if seeded_app_both["backend"] == "duckdb":
+            pytest.skip("the Brain Score API answers the typed 501 on DuckDB")
+        c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
+        responses = [
+            c.get("/api/admin/brain-score/sets", headers=h),
+            c.post("/api/admin/brain-score/sets", json={"title": "A"}, headers=h),
+        ]
+        assert [r.status_code for r in responses] == [403, 403]
 
 
 @pytest.mark.usefixtures("corporate_memory_on")

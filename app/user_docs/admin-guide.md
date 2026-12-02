@@ -370,6 +370,11 @@ What to know before you run them:
   cannot be reactivated.
 - **Running conversations stop.** A rename or a merge stops the person's
   running conversations; the conversations themselves are kept.
+- **Brain Score people.** Where the duplicate is a person a Brain Score set
+  asks as, the merge takes them out of that set
+  (`brain_score_people_archived`): their expected answers were written for
+  the duplicate's access, so they do not move. Add the original to the set
+  again and write its expected answers.
 - **If moving the files fails.** The rename is saved first and the
   person's folders move right after it. When the move fails, the account
   already has the new address and the unfinished move is recorded: the
