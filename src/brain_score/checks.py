@@ -10,7 +10,17 @@ from typing import Any
 from connectors.llm.base import StructuredExtractor
 from connectors.llm.exceptions import LLMFormatError
 from connectors.llm.prompt_text import fenced
-from src.brain_score.grading.numbers import CURRENCY_CODES, Amount, counted, find_amounts
+from src.brain_score.grading.numbers import (
+    CURRENCY_CODES,
+    Amount,
+    counted,
+    find_amounts,
+    header_scale,
+    header_words,
+    markdown_tables,
+    scaled_by,
+    word_scale,
+)
 from src.brain_score.types import KINDS, Checks, DerivedChecks, ExpectedValue
 from src.corporate_memory.check_judge import JUDGE_ERRORS
 from src.observability import llm_context
@@ -213,10 +223,8 @@ def _figure(
 
 
 _PROSE_WORDS = 30
-_TABLE_ROW = re.compile(r"^\s*\|.*\|\s*$")
-_TABLE_RULE = re.compile(r"^\s*\|?(?:\s*:?-{2,}:?\s*\|)+\s*(?::?-{2,}:?\s*)?\|?\s*$")
 _PERIOD_HEADER = re.compile(
-    r"(?:^|[\s_])(?:month|week|date|day|period|year|quarter|datum|den|mesic|měsíc|rok|obdobi|období|tyden|týden|"
+    r"(?:^|[\s_])(?:month|week|date|day|period|year|quarter|fy|datum|den|mesic|měsíc|rok|obdobi|období|tyden|týden|"
     r"ctvrtleti|čtvrtletí)(?:$|[\s_])",
     re.IGNORECASE,
 )
@@ -224,39 +232,22 @@ _PERIOD_CELL = re.compile(
     r"(?:19|20)\d{2}(?:-(?:0[1-9]|1[0-2])(?:-[0-3]\d)?|-?W[0-5]?\d|-Q[1-4])?|Q[1-4][ -](?:19|20)\d{2}",
     re.IGNORECASE,
 )
+_BARE_YEAR = re.compile(r"(?:19|20)\d{2}")
 _EMPTY_CELLS = frozenset({"", "-", "—", "–", "n/a", "na", "null", "none"})
 _CELL_UNITS = frozenset({"", "$", "€", "%", "kč", "czk", "usd", "eur"})
 _HEADER_UNITS = {"usd": "USD", "czk": "CZK", "eur": "EUR", "kč": "CZK", "pct": "%", "percent": "%", "%": "%"}
 
 
-def _cells(line: str) -> list[str]:
-    inner = line.strip()
-    inner = inner[1:] if inner.startswith("|") else inner
-    inner = inner[:-1] if inner.endswith("|") else inner
-    return [_collapse(c) for c in inner.split("|")]
-
-
 def split_tables(text: str) -> tuple[list[list[list[str]]], str]:
     lines = text.splitlines()
     tables: list[list[list[str]]] = []
-    prose: list[str] = []
-    i = 0
-    while i < len(lines):
-        if _TABLE_ROW.match(lines[i]) and i + 1 < len(lines) and _TABLE_RULE.match(lines[i + 1]):
-            block = [_cells(lines[i])]
-            first = i
-            i += 2
-            while i < len(lines) and _TABLE_ROW.match(lines[i]):
-                block.append(_cells(lines[i]))
-                i += 1
-            if _numeric_columns(block, text):
-                tables.append(block)
-            else:
-                prose.extend(lines[first:i])
-        else:
-            prose.append(lines[i])
-            i += 1
-    return tables, "\n".join(prose)
+    kept = [True] * len(lines)
+    for table in markdown_tables(text):
+        block = [[_collapse(text[lo:hi]) for lo, hi in row] for row in table.rows]
+        if _readable(block, text):
+            tables.append(block)
+            kept[table.first : table.stop] = [False] * (table.stop - table.first)
+    return tables, "\n".join(line for line, keep in zip(lines, kept) if keep)
 
 
 def _cell_amount(cell: str, context: str) -> Amount | None:
@@ -273,32 +264,48 @@ def _column(rows: list[list[str]], index: int) -> list[str]:
 
 def _period_column(block: list[list[str]]) -> int | None:
     header, rows = block[0], block[1:]
-    for index, name in enumerate(header):
-        cells = _column(rows, index)
-        if cells and (_PERIOD_HEADER.search(name) or all(_PERIOD_CELL.fullmatch(c) for c in cells)):
+    columns = [(index, name, _column(rows, index)) for index, name in enumerate(header)]
+    for index, name, cells in columns:
+        if not cells or not _PERIOD_HEADER.search(name):
+            continue
+        dated = all(_PERIOD_CELL.fullmatch(c) for c in cells)
+        if dated or not all(_cell_amount(c, "") is not None for c in cells):
+            return index
+    for index, _name, cells in columns:
+        if cells and all(_PERIOD_CELL.fullmatch(c) for c in cells) and not all(_BARE_YEAR.fullmatch(c) for c in cells):
             return index
     return None
 
 
-def _numeric_columns(block: list[list[str]], context: str) -> list[int]:
+def _columns(block: list[list[str]], context: str) -> tuple[list[int], list[int]]:
     header, rows = block[0], block[1:]
     period = _period_column(block)
-    return [
-        index
-        for index in range(len(header))
-        if index != period
-        and (cells := _column(rows, index))
-        and all(_cell_amount(c, context) is not None for c in cells)
-    ]
+    numeric: list[int] = []
+    mixed: list[int] = []
+    for index in range(len(header)):
+        cells = _column(rows, index)
+        if index == period or not cells:
+            continue
+        read = [_cell_amount(c, context) is not None for c in cells]
+        if all(read):
+            numeric.append(index)
+        elif any(read):
+            mixed.append(index)
+    return numeric, mixed
+
+
+def _readable(block: list[list[str]], context: str) -> bool:
+    numeric, mixed = _columns(block, context)
+    return bool(numeric) and not mixed
 
 
 def _heading(name: str) -> tuple[str, str]:
     unit = ""
     words = []
-    for word in re.sub(r"[_()\[\]]", " ", name).split():
+    for word in header_words(name):
         if word.casefold() in _HEADER_UNITS and not unit:
             unit = _HEADER_UNITS[word.casefold()]
-        else:
+        elif word_scale(word) is None:
             words.append(word)
     return " ".join(words), unit
 
@@ -308,7 +315,7 @@ def table_values(tables: list[list[list[str]]], context: str) -> list[ExpectedVa
     for block in tables:
         header, rows = block[0], block[1:]
         period = _period_column(block)
-        numeric = _numeric_columns(block, context)
+        numeric, _mixed = _columns(block, context)
         keys = [i for i in range(len(header)) if i != period and i not in numeric]
         for row in rows:
             key = " ".join(row[i] for i in keys if i < len(row) and row[i].casefold() not in _EMPTY_CELLS)
@@ -322,6 +329,7 @@ def table_values(tables: list[list[list[str]]], context: str) -> list[ExpectedVa
                     continue
                 if amount.alt_value is not None and not amount.scaled:
                     raise AmbiguousFigure(amount)
+                amount = scaled_by(amount, header_scale(header[index]))
                 name, unit = _heading(header[index])
                 values.append(
                     ExpectedValue(

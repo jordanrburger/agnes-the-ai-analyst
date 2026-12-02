@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal, InvalidOperation
 
 _SPACES = "     "
@@ -198,6 +198,92 @@ def find_amounts(text: str, context: str | None = None) -> list[Amount]:
                 alt_value=-alt_value if negative and alt_value is not None else alt_value,
             )
         )
+    return out
+
+
+TABLE_ROW = re.compile(r"^\s*\|.*\|\s*$")
+TABLE_RULE = re.compile(r"^\s*\|?(?:\s*:?-{2,}:?\s*\|)+\s*(?::?-{2,}:?\s*)?\|?\s*$")
+
+
+@dataclass(frozen=True)
+class MarkdownTable:
+    first: int
+    stop: int
+    rows: list[list[tuple[int, int]]]
+
+
+def _row_spans(line: str, at: int) -> list[tuple[int, int]]:
+    bars = [i for i, ch in enumerate(line.rstrip("\r\n")) if ch == "|"]
+    return [(at + a + 1, at + b) for a, b in zip(bars, bars[1:])]
+
+
+def markdown_tables(text: str) -> list[MarkdownTable]:
+    lines = text.splitlines(keepends=True)
+    starts = [0]
+    for line in lines:
+        starts.append(starts[-1] + len(line))
+    tables: list[MarkdownTable] = []
+    i = 0
+    while i < len(lines):
+        if TABLE_ROW.match(lines[i]) and i + 1 < len(lines) and TABLE_RULE.match(lines[i + 1]):
+            first = i
+            rows = [_row_spans(lines[i], starts[i])]
+            i += 2
+            while i < len(lines) and TABLE_ROW.match(lines[i]):
+                rows.append(_row_spans(lines[i], starts[i]))
+                i += 1
+            tables.append(MarkdownTable(first, i, rows))
+        else:
+            i += 1
+    return tables
+
+
+def header_words(name: str) -> list[str]:
+    return re.sub(r"[_()\[\]]", " ", name).split()
+
+
+def word_scale(word: str) -> Decimal | None:
+    for pattern, scale in _SCALES:
+        if pattern.fullmatch(word):
+            return scale
+    return None
+
+
+def header_scale(name: str) -> Decimal:
+    for word in header_words(name):
+        scale = word_scale(word)
+        if scale is not None:
+            return scale
+    return Decimal(1)
+
+
+def scaled_by(amount: Amount, factor: Decimal) -> Amount:
+    if factor == 1 or amount.scaled or amount.percent:
+        return amount
+    digits = "".join(str(d) for d in abs(amount.value).as_tuple().digits)
+    return replace(
+        amount,
+        value=amount.value * factor,
+        alt_value=None if amount.alt_value is None else amount.alt_value * factor,
+        scaled=True,
+        significant=len(digits.lstrip("0")) or 1,
+    )
+
+
+def with_table_scales(text: str, amounts: list[Amount]) -> list[Amount]:
+    spans: list[tuple[int, int, Decimal]] = []
+    for table in markdown_tables(text):
+        header = table.rows[0]
+        for index, (lo, hi) in enumerate(header):
+            factor = header_scale(text[lo:hi])
+            if factor != 1:
+                spans.extend((row[index][0], row[index][1], factor) for row in table.rows[1:] if index < len(row))
+    if not spans:
+        return amounts
+    out = []
+    for a in amounts:
+        factor = next((f for lo, hi, f in spans if lo <= a.start < hi), Decimal(1))
+        out.append(scaled_by(a, factor))
     return out
 
 

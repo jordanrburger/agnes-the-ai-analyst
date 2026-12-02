@@ -481,13 +481,30 @@ def test_derive_checks_reads_every_figure_of_a_table_without_the_model(monkeypat
     derived = derive_checks("ARPA per month?", table).checks
     assert stub.seen == []
     assert len(derived.values) == 6
-    arpa = [v for v in derived.values if v.period == "2024-02" and v.label == "expansion arpa k"]
-    assert [(v.value, v.unit) for v in arpa] == [(Decimal("70.317"), "USD")]
+    arpa = [v for v in derived.values if v.period == "2024-02" and v.label == "expansion arpa"]
+    assert [(v.value, v.unit, v.tolerance) for v in arpa] == [(Decimal("70317"), "USD", Decimal("0.5"))]
+    for answer, grade in (
+        ("Expansion ARPA in 2024-02 was $70,317.", "right"),
+        ("| month | arpa_k_usd |\n|---|---|\n| 2024-02 | 70.317 |\n", "right"),
+        ("Expansion ARPA in 2024-02 was 70.32k USD.", "incomplete"),
+    ):
+        holds = _Judge(JudgeVerdict(True, [("The answer states expansion arpa as 70317 USD for 2024-02.", True)]))
+        assert grade_answer(answer, _checks(values=arpa), "", judge=holds).grade == grade
     assert ("expansion deals", Decimal("0"), "2024-01") in [(v.label, v.value, v.period) for v in derived.values]
     with_prose = derive_checks("Deals?", table + "\nIn 2024 we won 2 deals outside the table.").checks
     assert len(stub.seen) == 1 and len(with_prose.values) == 7
     with pytest.raises(AmbiguousFigure, match="'1.368' can be read either way"):
         derive_checks("ARPA?", "| month | arpa |\n|---|---|\n| 2024-01 | 1.368 |\n| 2024-02 | 12 |\n")
+    dated = derive_checks("Returns?", "| Orders | Month | Returns |\n|---|---|---|\n| 2031 | 2024-01 | 3 |\n").checks
+    assert sorted((v.label, v.value, v.period) for v in dated.values) == [
+        ("Orders", Decimal("2031"), "2024-01"),
+        ("Returns", Decimal("3"), "2024-01"),
+    ]
+    gap = "| Month | Revenue | Orders |\n|---|---|---|\n| 2024-01 | 100 | 25 |\n| 2024-02 | not reported | 30 |\n"
+    stub.replies[gap] = _reply(values=[("revenue", "100", "", "2024-01")])
+    calls = len(stub.seen)
+    assert [v.value for v in derive_checks("Revenue?", gap).checks.values] == [Decimal("100")]
+    assert len(stub.seen) == calls + 1
 
 
 def _part(tool, args, result):
