@@ -952,6 +952,15 @@ button.org-team__card:focus-visible {
   background: var(--ds-surface-sunken);
 }
 
+.org-team__team--others {
+  margin-top: 24px;
+}
+
+.org-team__team--others .org-team__strays-note {
+  margin-block: -6px 12px;
+  text-align: center;
+}
+
 .org-team__team-head {
   margin-block-end: 12px;
   color: var(--ds-text-secondary);

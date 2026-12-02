@@ -87,10 +87,14 @@ the manager's card, or a name in the line of names above the chart, to go back
 up; **Show my team** puts you in the middle and **Back to the top** returns to
 the top. The person in the middle carries their agents as small chips inside
 their card and **Details** opens their panel; the cards below count their
-reports and agents. Agents whose accountable person is not in the directory
+reports and agents; when a person has more agents than fit there, **+N more**
+opens their branch in the whole tree. People at the top of the company with no
+manager in the directory are listed under **Also at the top**. Agents whose
+accountable person is not in the directory
 have no place in the chart, so they wait in **Agents with no owner** beside it.
 A Highlight, a unit picked under Who and **Start chart here** open the whole
 tree instead, and **Whole tree** above the chart switches to it by hand.
+**Levels shown** in Display applies to the whole tree only.
 
 #### The whole tree
 

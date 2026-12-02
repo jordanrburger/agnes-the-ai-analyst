@@ -7,6 +7,8 @@ export interface TeamLines {
   reports: readonly LinesNode[]
   agents: readonly LinesNode[]
   strays: readonly LinesNode[]
+  others: readonly LinesNode[]
+  othersMore: number
 }
 
 const byName = (a: LinesNode, b: LinesNode): number => {
@@ -53,5 +55,9 @@ export function teamLinesOf(answer: LinesAnswer | undefined): TeamLines | undefi
     reports: below.filter((node) => node.kind === 'person').sort(byName),
     agents: (focus.kind === 'agent' ? [] : agentsUnder(focus)).sort(byName),
     strays: roots.filter((node) => node.kind === 'agent' && node.id !== focus.id).sort(byName),
+    others: answer.focus_id
+      ? []
+      : roots.filter((node) => node.kind === 'person' && node.id !== focus.id),
+    othersMore: answer.focus_id ? 0 : Math.max(0, answer.roots_total - answer.root_ids.length),
   }
 }

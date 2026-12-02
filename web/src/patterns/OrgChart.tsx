@@ -1510,11 +1510,18 @@ export interface OrgChartTeamPerson {
   note?: string
   you?: boolean
   agents?: readonly OrgChartTeamAgent[]
+  agentsMore?: { count: number; href: string }
 }
 
 export interface OrgChartTeamCrumb {
   id: string
   label: string
+}
+
+export interface OrgChartTeamOthers {
+  label: string
+  note?: string
+  people: readonly OrgChartTeamPerson[]
 }
 
 export interface OrgChartTeamStrays {
@@ -1527,9 +1534,11 @@ const TEAM_AGENT_CHIPS = 6
 
 function TeamAgents({
   agents,
+  more,
   onOpenAgent,
 }: {
   agents: readonly OrgChartTeamAgent[]
+  more?: { count: number; href: string }
   onOpenAgent?: (id: string) => void
 }) {
   const [all, setAll] = useState(false)
@@ -1565,6 +1574,11 @@ function TeamAgents({
             expanded={all}
             onClick={() => setAll((open) => !open)}
           />
+        </li>
+      )}
+      {more && more.count > 0 && (
+        <li>
+          <ResourceChip.More size="sm" count={more.count} href={more.href} />
         </li>
       )}
     </ul>
@@ -1648,6 +1662,7 @@ export function OrgChartTeam({
   controls,
   summary,
   strays,
+  others,
   openLabel,
   onFocus,
   onOpen,
@@ -1666,6 +1681,7 @@ export function OrgChartTeam({
   controls?: ReactNode
   summary?: ReactNode
   strays?: OrgChartTeamStrays
+  others?: OrgChartTeamOthers
   openLabel?: string
   onFocus: (id: string) => void
   onOpen?: (id: string) => void
@@ -1726,8 +1742,12 @@ export function OrgChartTeam({
                 ) : undefined
               }
               extra={
-                focus.agents && focus.agents.length > 0 ? (
-                  <TeamAgents agents={focus.agents} onOpenAgent={onOpenAgent} />
+                (focus.agents && focus.agents.length > 0) || focus.agentsMore ? (
+                  <TeamAgents
+                    agents={focus.agents ?? []}
+                    more={focus.agentsMore}
+                    onOpenAgent={onOpenAgent}
+                  />
                 ) : undefined
               }
             />
@@ -1754,6 +1774,25 @@ export function OrgChartTeam({
             </div>
           ) : (
             <p className="org-team__empty">{emptyLabel}</p>
+          )}
+          {others && others.people.length > 0 && (
+            <div className="org-team__team org-team__team--others">
+              <div className="org-team__team-head">{others.label}</div>
+              {others.note && <p className="org-team__strays-note">{others.note}</p>}
+              <ul className="org-team__grid">
+                {others.people.map((person) => (
+                  <li key={person.id} onPointerEnter={() => onPrefetch?.(person.id)}>
+                    <TeamCard
+                      person={person}
+                      tier="report"
+                      selected={selected === person.id}
+                      onActivate={() => onFocus(person.id)}
+                      actionLabel={`${person.name}${person.subtitle ? `, ${person.subtitle}` : ''}. Show their team`}
+                    />
+                  </li>
+                ))}
+              </ul>
+            </div>
           )}
         </div>
         {strays && strays.agents.length > 0 && (

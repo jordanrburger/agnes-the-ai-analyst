@@ -26,6 +26,12 @@ export const forcesAgents = (search: PeopleSearch): boolean =>
 export const includeAgents = (search: PeopleSearch): boolean =>
   agentsShown(search) || forcesAgents(search)
 
+export const teamShaped = (search: PeopleSearch, isAdmin: boolean): boolean =>
+  search.shape !== 'tree' &&
+  !search.from &&
+  search.who !== 'unit' &&
+  effectiveHighlights(search, isAdmin).length === 0
+
 export const HIGHLIGHT_LABELS: Record<PeopleHighlight, string> = {
   leads: 'Leads',
   agents: 'Agents',

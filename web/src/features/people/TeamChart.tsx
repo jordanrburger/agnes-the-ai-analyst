@@ -13,6 +13,7 @@ import {
 } from '../../patterns/OrgChart'
 import { linesKey, reportingLines, type LinesQuery } from './api'
 import { agentHref, linesName, type LinesNode } from './model'
+import { chartFromHref } from './peopleView'
 import { Mark, chartCounts, chartNote, chartSub } from './orgChartNodes'
 import { emptyAdminAction } from './PeopleIndex'
 import { teamLinesOf } from './teamLines'
@@ -58,6 +59,7 @@ function personOf(
   size: number,
   agents?: readonly LinesNode[],
 ): OrgChartTeamPerson {
+  const missing = agents ? Math.max(0, (node.agent_count ?? 0) - agents.length) : 0
   return {
     id: node.id,
     name: linesName(node),
@@ -67,6 +69,8 @@ function personOf(
     note: chartNote(node),
     you: Boolean(viewer && node.email && node.email.toLowerCase() === viewer.toLowerCase()),
     agents: agents?.map(agentOf),
+    agentsMore:
+      missing > 0 && node.email ? { count: missing, href: chartFromHref(node.email) } : undefined,
   }
 }
 
@@ -164,6 +168,18 @@ export function TeamChart({
       emptyLabel={`Nobody reports to ${focusName}.`}
       selected={selected}
       openLabel="Details"
+      others={
+        team.others.length > 0
+          ? {
+              label: `Also at the top · ${pluralize(team.others.length + team.othersMore, 'person', 'people')}`,
+              note:
+                team.othersMore > 0
+                  ? `The first ${team.others.length} are shown; Whole tree pages through the rest.`
+                  : 'They have no manager in the directory.',
+              people: team.others.map((node) => personOf(node, viewer, 36)),
+            }
+          : undefined
+      }
       strays={
         includeAgents && team.strays.length > 0
           ? {

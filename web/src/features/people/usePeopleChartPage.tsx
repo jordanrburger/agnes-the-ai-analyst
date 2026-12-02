@@ -9,7 +9,7 @@ import { PEOPLE_SUBTITLE } from './PeopleIndex'
 import { PeopleToolbar } from './PeopleToolbar'
 import { usePeopleAside } from './PersonPanel'
 import { ReportingTree } from './ReportingTree'
-import { chartScope, effectiveHighlights, includeAgents, isLit } from './peopleScope'
+import { chartScope, includeAgents, isLit, teamShaped } from './peopleScope'
 import { ChartShapeSwitch, TeamChart, type ChartShape } from './TeamChart'
 import { personId } from './useReportingLines'
 import type { GroupsLayer } from './useGroupsLayer'
@@ -51,16 +51,13 @@ export function usePeopleChartPage({
   const groups = isLit(search, isAdmin, 'groups')
   const lit = groups && hovered && layer.coloured.includes(hovered) ? hovered : undefined
   const scope = chartScope(search, { isAdmin, mine, coloured: layer.coloured })
-  const teamShape =
-    search.shape !== 'tree' &&
-    !search.from &&
-    search.who !== 'unit' &&
-    effectiveHighlights(search, isAdmin).length === 0
+  const teamShape = teamShaped(search, isAdmin)
+  const noUnitOfMine = search.who === 'mine' && !mine.path && !mine.pending
   const waiting = !teamShape && (scope.waiting === true || (groups && layer.deciding))
   const pickShape = (shape: ChartShape) =>
     go(
       shape === 'tree'
-        ? { shape: 'tree' }
+        ? { shape: 'tree', ...(noUnitOfMine && { who: undefined }) }
         : {
             shape: undefined,
             from: undefined,
@@ -100,13 +97,7 @@ export function usePeopleChartPage({
     onPickUnit: openUnit,
     onFilterUnit: (picked) =>
       go({ who: picked ? 'unit' : undefined, unit: picked, unit_panel: undefined }),
-    onStartChart: (picked) =>
-      go(
-        teamShape
-          ? { focus: picked, person: undefined }
-          : { from: picked, focus: undefined, person: undefined },
-        true,
-      ),
+    onStartChart: (picked) => go({ from: picked, focus: undefined, person: undefined }, true),
     unitHref: (path) => unitPanelHref(search, 'chart', unitParam(path)),
   })
   const selected = search.person
