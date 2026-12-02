@@ -28,6 +28,7 @@ BLOB_DIR = STATE_DIR / "blobs"
 CACHED = "c:"
 IN_GIT = "g:"
 STATE_MAX_AGE_SECONDS = 7 * 24 * 3600
+SHELL_SNAPSHOT_MAX_AGE_SECONDS = 6 * 3600
 BASE_CANDIDATES = ("origin/main", "main", "origin/HEAD", "@{upstream}")
 LISTED_PATHS = 20
 SMALL_CHANGE_LINES = 20
@@ -203,20 +204,87 @@ def is_new_pattern_component(rel: str) -> bool:
     )
 
 
+def digest_of(root: Path, rel: str) -> str | None:
+    try:
+        return hashlib.sha256((root / rel).read_bytes()).hexdigest()
+    except OSError:
+        return None
+
+
 def dirty_ui(root: Path) -> dict[str, str | None]:
     tracked = _git(str(root), "diff", "--name-only", "HEAD", "--", *UI_ROOTS) or ""
     untracked = _git(str(root), "ls-files", "--others", "--exclude-standard", "--", *UI_ROOTS) or ""
     paths = sorted({line for line in (tracked + "\n" + untracked).splitlines() if is_ui_path(line)})
-    return {rel: blob_of_file(root, rel) for rel in paths}
+    return {rel: digest_of(root, rel) for rel in paths}
 
 
-def shell_changes(session: dict, now: dict[str, str | None]) -> list[str]:
-    seen = session.get("shell_seen")
-    session["shell_seen"] = now
-    if not isinstance(seen, dict):
+def head_of(root: Path) -> str:
+    return (_git(str(root), "rev-parse", "HEAD") or "").strip()
+
+
+def shell_snapshot(root: Path) -> dict:
+    return {"root": str(root), "head": head_of(root), "files": dirty_ui(root), "at": time.time()}
+
+
+def committed_ui(root: Path, old: str, new: str) -> list[str]:
+    if (_git(str(root), "rev-parse", f"{new}^") or "").strip() != old:
         return []
-    by_tool = _list(session, "tool_edited")
-    return [rel for rel, blob in now.items() if (rel not in seen or seen[rel] != blob) and rel not in by_tool]
+    names = _git(str(root), "diff", "--name-only", old, new, "--", *UI_ROOTS) or ""
+    return [line for line in names.splitlines() if is_ui_path(line)]
+
+
+def same_as(root: Path, rev: str, rel: str) -> bool:
+    if _git(str(root), "cat-file", "-e", f"{rev}:{rel}") is None:
+        return False
+    return _git(str(root), "diff", "--quiet", rev, "--", rel) is not None
+
+
+def shell_changes(root: Path, before: dict, now: dict, by_tool: dict) -> list[str]:
+    files = before.get("files")
+    if before.get("root") != now["root"] or not isinstance(files, dict):
+        return []
+    old, new = str(before.get("head", "")), now["head"]
+    changed = [rel for rel, digest in now["files"].items() if rel not in files or files[rel] != digest]
+    if old and new and old != new:
+        changed = [rel for rel in changed if not same_as(root, old, rel)]
+        changed += [rel for rel in committed_ui(root, old, new) if rel not in changed]
+    since = before.get("at")
+    started = since if isinstance(since, (int, float)) else 0.0
+    return [rel for rel in changed if not (isinstance(by_tool.get(rel), (int, float)) and by_tool[rel] >= started)]
+
+
+def shell_key(payload: dict) -> str:
+    key = payload.get("tool_use_id")
+    return key if isinstance(key, str) and key else "last"
+
+
+def stale_shells(open_shells: dict) -> list[str]:
+    cutoff = time.time() - SHELL_SNAPSHOT_MAX_AGE_SECONDS
+    return [k for k, v in open_shells.items() if not isinstance(v, dict) or not v.get("at", 0) >= cutoff]
+
+
+def note_shell_changes(session_name: str, branch_name: str, changed: list[str]) -> None:
+    with locked_state(session_name) as session:
+        session["turn_touched"] = True
+        session["ui_edited"] = True
+    with locked_state(branch_name) as branch:
+        pending = _list(branch, "pending")
+        pending.extend(p for p in changed if p not in pending)
+
+
+def unfinished_shell_changes(root: Path, session_name: str) -> list[str]:
+    with locked_state(session_name) as session:
+        open_shells = dict(_dict(session, "shell_open"))
+        by_tool = dict(_dict(session, "tool_edited"))
+        session["shell_open"] = {}
+    if not open_shells:
+        return []
+    now = shell_snapshot(root)
+    changed: list[str] = []
+    for before in open_shells.values():
+        if isinstance(before, dict):
+            changed += [rel for rel in shell_changes(root, before, now, by_tool) if rel not in changed]
+    return changed
 
 
 def reads_in_command(command: str) -> list[str]:
@@ -486,9 +554,12 @@ def handle(event: str, payload: dict) -> dict | None:
     branch_name = f"branch-{branch_key(root)}"
 
     if event == "pre-shell":
+        before = shell_snapshot(root)
         with locked_state(session_name) as session:
-            if not isinstance(session.get("shell_seen"), dict):
-                session["shell_seen"] = dirty_ui(root)
+            open_shells = _dict(session, "shell_open")
+            for key in stale_shells(open_shells):
+                del open_shells[key]
+            open_shells[shell_key(payload)] = before
         return None
 
     if event in ("post-read", "post-shell"):
@@ -510,17 +581,19 @@ def handle(event: str, payload: dict) -> dict | None:
                     snapshots[actor] = {rel: blob_of_file(root, rel) for rel in _list(branch, "pending")}
         if event != "post-shell":
             return None
+        if not has_state(session_name):
+            return None
         with locked_state(session_name) as session:
-            changed = shell_changes(session, dirty_ui(root))
-            if not changed:
-                return None
-            session["turn_touched"] = True
-            session["ui_edited"] = True
-            steps = shell_edit_steps(root, changed, reads_of(session, actor))
-        with locked_state(branch_name) as branch:
-            pending = _list(branch, "pending")
-            pending.extend(p for p in changed if p not in pending)
-        return shell_edit_notice(changed, steps)
+            before = _dict(session, "shell_open").pop(shell_key(payload), None)
+            by_tool = dict(_dict(session, "tool_edited"))
+            reads = list(reads_of(session, actor))
+        if not isinstance(before, dict):
+            return None
+        changed = shell_changes(root, before, shell_snapshot(root), by_tool)
+        if not changed:
+            return None
+        note_shell_changes(session_name, branch_name, changed)
+        return shell_edit_notice(changed, shell_edit_steps(root, changed, reads))
 
     if event in ("pre-edit", "codex-pre-edit"):
         codex = event == "codex-pre-edit"
@@ -548,8 +621,7 @@ def handle(event: str, payload: dict) -> dict | None:
                 return decision
             session["turn_touched"] = True
             session["ui_edited"] = True
-            by_tool = _list(session, "tool_edited")
-            by_tool.extend(p for p in ui_paths if p not in by_tool)
+            _dict(session, "tool_edited").update({p: time.time() for p in ui_paths})
         with locked_state(branch_name) as branch:
             pending = _list(branch, "pending")
             pending.extend(p for p in ui_paths if p not in pending)
@@ -564,6 +636,10 @@ def handle(event: str, payload: dict) -> dict | None:
         return None
 
     if event == "stop":
+        if has_state(session_name):
+            unfinished = unfinished_shell_changes(root, session_name)
+            if unfinished:
+                note_shell_changes(session_name, branch_name, unfinished)
         edited_ui = has_state(session_name) and session_edited_ui(session_name)
         held = ui_stop(root, session_name, branch_name, bool(payload.get("stop_hook_active")))
         return held if held is not None else flow_stop(root, branch_name, edited_ui)
@@ -582,6 +658,8 @@ def failure(event: str, payload: dict, error: BaseException) -> dict | None:
     )
     if event in ("pre-edit", "codex-pre-edit"):
         return deny(message)
+    if event == "pre-shell":
+        return None
     if event == "stop":
         if payload.get("stop_hook_active"):
             return {"systemMessage": message}

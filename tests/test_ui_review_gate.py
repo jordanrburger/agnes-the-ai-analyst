@@ -134,32 +134,59 @@ def test_a_ui_change_made_from_the_shell_is_held_to_the_same_steps_as_an_edit(tm
     other.write_text("export const b = 1\n")
     monkeypatch.setattr(gate, "STATE_DIR", tmp_path / "state")
     monkeypatch.setattr(gate, "BLOB_DIR", tmp_path / "state" / "blobs")
+    git = ("-c", "user.name=t", "-c", "user.email=t@example.com")
     gate._git(str(repo), "init", "-q", "-b", "main")
     gate._git(str(repo), "add", "-A")
-    gate._git(str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "base")
-    other.write_text("export const b = 2\n")
+    gate._git(str(repo), *git, "commit", "-qm", "base")
     monkeypatch.setattr(gate, "flow_stop", lambda *args: None)
     entry = "start local Agnes first"
     monkeypatch.setattr(gate, "ui_flow", lambda: types.SimpleNamespace(pre_edit_reason=lambda root, paths: entry))
+    calls = iter(range(100))
 
     def event(name: str, session: str = "s1", **extra: object) -> dict | None:
         return gate.handle(name, {"session_id": session, "cwd": str(repo), **extra})
 
-    def shell(text: str, session: str = "s1") -> dict | None:
-        event("pre-shell", session, tool_input={"command": "python3 edit.py"})
-        route.write_text(text)
-        return event("post-shell", session, tool_input={"command": "python3 edit.py"})
+    def shell(act, session: str = "s1") -> dict | None:
+        call = {"tool_use_id": f"t{next(calls)}", "tool_input": {"command": "python3 edit.py"}}
+        event("pre-shell", session, **call)
+        act()
+        return event("post-shell", session, **call)
 
-    noticed = shell("export const a = 2\n" + "// line\n" * 25)
-    told = noticed["hookSpecificOutput"]["additionalContext"]
-    assert ROUTE in told and "other.tsx" not in told
-    assert gate.CATALOGUE in told and gate.PLAYBOOK in told and entry in told
+    def told(noticed: dict | None) -> str:
+        assert noticed is not None
+        return noticed["hookSpecificOutput"]["additionalContext"]
+
+    assert shell(lambda: None) is None
+    other.write_text("export const b = 2\n")
+    assert shell(lambda: None) is None
+    assert event("stop") is None
+
+    first = told(shell(lambda: route.write_text("export const a = 2\n" + "// line\n" * 25)))
+    assert ROUTE in first and "other.tsx" not in first
+    assert gate.CATALOGUE in first and gate.PLAYBOOK in first and entry in first
     assert gate.session_edited_ui("session-s1")
     assert event("stop")["decision"] == "block"
-    assert event("post-shell", tool_input={"command": "git status"}) is None
+
+    def edit_and_commit() -> None:
+        other.write_text("export const b = 3\n")
+        gate._git(str(repo), *git, "commit", "-qam", "both")
+
+    assert "other.tsx" in told(shell(edit_and_commit))
+    assert shell(lambda: gate._git(str(repo), "reset", "-q", "--soft", "HEAD~1")) is None
 
     monkeypatch.setattr(gate, "ui_flow", lambda: types.SimpleNamespace(pre_edit_reason=lambda root, paths: None))
     for doc in (gate.CATALOGUE, gate.PLAYBOOK):
         event("post-read", "s2", tool_input={"file_path": str(repo / doc)})
-    assert event("pre-edit", "s2", tool_input={"file_path": str(route)}) is None
-    assert shell("export const a = 3\n", "s2") is None
+
+    def edit_with_the_tool() -> None:
+        assert event("pre-edit", "s2", tool_input={"file_path": str(route)}) is None
+        route.write_text("export const a = 3\n")
+
+    assert shell(edit_with_the_tool, "s2") is None
+    assert told(shell(lambda: route.write_text("export const a = 4\n"), "s2")).count("Read `") == 0
+
+    event("pre-shell", "s3", tool_use_id="failed", tool_input={"command": "sed -i"})
+    route.write_text("export const a = 5\n" + "// more\n" * 30)
+    assert not gate.session_edited_ui("session-s3")
+    event("stop", "s3")
+    assert gate.session_edited_ui("session-s3")

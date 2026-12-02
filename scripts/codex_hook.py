@@ -171,6 +171,23 @@ def pr_next_step_output(payload: dict, root: str) -> str:
     return json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": message}}) + "\n"
 
 
+def context_of(output: str) -> str | None:
+    try:
+        found = json.loads(output)["hookSpecificOutput"]["additionalContext"]
+    except (ValueError, KeyError, TypeError):
+        return None
+    return found if isinstance(found, str) else None
+
+
+def joined_contexts(notice: str, other: str) -> str:
+    noticed = context_of(notice)
+    if noticed is None:
+        return other
+    rest = context_of(other)
+    text = noticed if rest is None else f"{noticed}\n\n{rest}"
+    return json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": text}}) + "\n"
+
+
 def parse_rule(text: str) -> tuple[list[str], str]:
     if not text.startswith("---\n"):
         return [], text
@@ -346,7 +363,7 @@ def main(argv: list[str]) -> int:
         return 0
     if argv[1] == "post-tool-use" and payload.get("tool_name") == "Bash":
         noticed = ui_gate(root, "post-shell", payload)
-        sys.stdout.write(noticed if '"additionalContext"' in noticed else pr_next_step_output(payload, root))
+        sys.stdout.write(joined_contexts(noticed, pr_next_step_output(payload, root)))
         return 0
     if argv[1] == "post-tool-use":
         code, message = post_tool_use(payload, root)
