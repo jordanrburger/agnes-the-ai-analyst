@@ -199,7 +199,9 @@ of finished work. They do nothing technical: no git, no setup, no code.
   stops working around the pattern; never a special case added for this one
   page), and every other page that uses the pattern looks and behaves as
   before. Find those pages (`grep -rl "<Pattern>" web/src`), add one state
-  per page to the inventory and compare its before and after captures. Name
+  per page to the inventory and compare its before and after captures; a
+  page behind a switch that is off is turned on for the captures in the local
+  admin server-config editor, not left unchecked. Name
   each edited pattern under `Proposals:` with the pages that use it (the gate
   refuses a note that leaves one out). Only the source of an existing
   pattern is open (`web/src/patterns/<Name>.tsx`, `.ts`, `.css`): its
