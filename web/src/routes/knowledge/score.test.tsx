@@ -150,6 +150,7 @@ function seed() {
       },
     } as Record<string, unknown>,
     hold: null as Promise<void> | null,
+    sent: null as unknown,
   }
 }
 
@@ -164,6 +165,10 @@ beforeEach(() => {
     if (url.pathname === '/api/admin/brain-score/summary') return json(null)
     if (url.pathname === '/api/admin/brain-score/sets/s1') return json(world.set)
     if (url.pathname === '/api/admin/brain-score/runs/r1') return json(world.run)
+    if (url.pathname === '/api/admin/brain-score/questions/q1' && asked.method === 'PATCH') {
+      world.sent = await asked.json()
+      return json(world.set.questions[0])
+    }
     if (url.pathname === '/api/admin/brain-score/sets/s1/questions' && asked.method === 'POST')
       return json(
         {
@@ -264,6 +269,20 @@ describe('Brain Score set page', () => {
     await userEvent.type(within(panel).getByRole('textbox', { name: 'Expected answer' }), ' total')
     await each()
     expect(within(panel).getByRole('textbox', { name: 'Petr' })).toHaveValue('1,200 CZK total')
+  })
+
+  it('removes only the person unticked in this edit', async () => {
+    world.set.questions[0]!.expectations = [
+      { persona_id: 'p-eva', version: 1, expected_text: '1,200 CZK' },
+      { persona_id: 'p-petr', version: 1, expected_text: '1,200 CZK' },
+    ] as never
+    mount('/knowledge/score/s1?question=q1')
+    const panel = await screen.findByRole('dialog')
+    await userEvent.click(within(panel).getByRole('button', { name: 'Ask as Petr' }))
+    await userEvent.click(within(panel).getByRole('button', { name: 'Save' }))
+    await waitFor(() =>
+      expect(world.sent).toMatchObject({ persona_ids: ['p-eva'], remove_persona_ids: ['p-petr'] }),
+    )
   })
 
   it('shows the hidden line instead of an answer the viewer may not see', async () => {

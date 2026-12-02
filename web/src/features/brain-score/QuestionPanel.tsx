@@ -594,9 +594,11 @@ function QuestionForm({
           }),
         )
       }
+      const unticked = loaded.draft.asked.filter((id) => !draft.asked.includes(id))
       const body: EditBody = {
         question: draft.question,
         persona_ids: draft.asked,
+        ...(unticked.length > 0 ? { remove_persona_ids: unticked } : {}),
         versions: loaded.versions,
         ...answers,
         ...(pathKey(draft.path) !== pathKey(loaded.draft.path) ? { trusted_path: sentPath } : {}),
