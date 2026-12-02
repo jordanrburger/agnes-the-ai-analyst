@@ -337,6 +337,18 @@ def humanise_step(name: str) -> str:
     return name.replace("_", " ").replace("-", " ")
 
 
+def given_answer(row: Mapping[str, Any]) -> dict[str, Any] | None:
+    if row.get("state") != "answered":
+        return None
+    given = row.get("answer")
+    if isinstance(given, str):
+        try:
+            given = json.loads(given)
+        except ValueError:
+            return None
+    return given if isinstance(given, dict) else None
+
+
 def view_task(task_id: str, user_id: str, user: Any = None) -> dict[str, Any]:
     from src.repositories import artifacts_repo, workflow_human_tasks_repo
 
@@ -353,6 +365,7 @@ def view_task(task_id: str, user_id: str, user: Any = None) -> dict[str, Any]:
         final_steps([row]).get(str(row["id"]), False),
     )
     view["run_url"] = run_url(user, user_id, row) if user is not None else None
+    view["answer"] = given_answer(row)
     return view
 
 

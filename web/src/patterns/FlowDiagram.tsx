@@ -89,6 +89,7 @@ import {
   insertPoint,
   isDot,
   laneZoom,
+  FIT_FLOOR,
   LANE_MIN_ZOOM,
   readableFit,
   scrollToShow,
@@ -1387,7 +1388,7 @@ function Canvas({
   const baseWidth = frameWidth - CONTROLS_GUTTER
   const showMap =
     controlled &&
-    layout.height > MAP_MIN_HEIGHT &&
+    (layout.height > MAP_MIN_HEIGHT || layout.lanes !== undefined) &&
     (layout.width * laneZoom(layout, baseWidth) > baseWidth || layout.height > MAX_FRAME)
   const gutter = !controlled ? 0 : showMap ? MAP_GUTTER : CONTROLS_GUTTER
   const [zoomHost, setZoomHost] = useState<HTMLDivElement | null>(null)
@@ -1465,6 +1466,8 @@ function Canvas({
     ],
   )
   const { fitView, setViewport, getViewport, zoomIn, zoomOut } = useReactFlow()
+  const zoomFloor = layout.lanes && compact ? FIT_FLOOR : MIN_ZOOM
+  const atFloor = useStore((state) => state.transform[2] <= zoomFloor + 0.001)
   const wider = layout.width * laneZoom(layout, width) > width
   const fitRef = useRef<(wide?: boolean) => Promise<unknown>>(() => Promise.resolve())
   const fitLanes = (wide = false) => {
@@ -1589,7 +1592,7 @@ function Canvas({
           edgeTypes={EDGE_TYPES}
           fitView={!layout.lanes && !narrow && !focusCurrent && !pinned}
           fitViewOptions={{ padding: FIT_PADDING, maxZoom: 1 }}
-          minZoom={layout.lanes && compact ? LANE_MIN_ZOOM : MIN_ZOOM}
+          minZoom={layout.lanes && compact ? FIT_FLOOR : MIN_ZOOM}
           maxZoom={1.6}
           className={gutter > 0 ? 'flow-diagram__pane' : undefined}
           style={gutter > 0 ? ({ '--flow-gutter': `${gutter}px` } as CSSProperties) : undefined}
@@ -1690,7 +1693,8 @@ function Canvas({
             </IconButton>
             <IconButton
               variant="invisible"
-              label="Zoom out"
+              label={atFloor ? 'Zoom out: already at the smallest readable size' : 'Zoom out'}
+              disabled={atFloor}
               onClick={() => void zoomOut({ duration: 150 })}
             >
               <span aria-hidden>−</span>

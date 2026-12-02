@@ -307,6 +307,17 @@ const VERDICT_WORDS: Record<string, string> = {
   no: 'No',
 }
 
+export function verdictWord(text: string): string | null {
+  return (
+    VERDICT_WORDS[
+      text
+        .trim()
+        .toLowerCase()
+        .replace(/[\s-]+/g, '_')
+    ] ?? null
+  )
+}
+
 const VERDICT_HEAD = /^(OK|Not OK|Approve|Reject|Yes|No)(?::\s*([\s\S]*))?$/i
 
 export function personAnswer(output: unknown): PersonAnswer | null {

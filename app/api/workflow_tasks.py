@@ -46,6 +46,11 @@ class WorkflowTaskItem(BaseModel):
         "`Label: $ref` lines; null for a task without them or one opened before this was recorded.",
     )
     answer_schema: dict[str, Any] = Field(description="The JSON Schema the answer must satisfy; always an object.")
+    answer: dict[str, Any] | None = Field(
+        default=None,
+        description="The answer that was given, once the task is answered; null otherwise. "
+        "Only the single-task read fills it.",
+    )
     test_run: bool
     expires_at: datetime
     created_at: datetime

@@ -55568,6 +55568,9 @@ export interface components {
             state: string;
         };
         WorkflowTaskItem: {
+            answer?: {
+                [key: string]: unknown;
+            } | null;
             answer_schema: {
                 [key: string]: unknown;
             };

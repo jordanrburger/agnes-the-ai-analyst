@@ -184278,6 +184278,19 @@
       },
       "WorkflowTaskItem": {
         "properties": {
+          "answer": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The answer that was given, once the task is answered; null otherwise. Only the single-task read fills it.",
+            "title": "Answer"
+          },
           "answer_schema": {
             "additionalProperties": true,
             "description": "The JSON Schema the answer must satisfy; always an object.",

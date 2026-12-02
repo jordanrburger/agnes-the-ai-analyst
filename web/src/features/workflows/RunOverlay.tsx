@@ -366,6 +366,22 @@ export function RunOverlayDiagram({
       ? overlayStatuses(drawing.model, drawing.steps, finished, invocations, sentBack)
       : overlayStatuses(model, rootSteps, finished, invocations, sentBack)
   }, [model, drawing, rootSteps, finished, invocations, sentBack])
+  const loopTimes = useMemo(() => {
+    const counts = new Map<string, number>()
+    if (!folded || !model) return counts
+    for (const edge of folded.edges) {
+      if (!edge.reference || edge.label !== REPEAT_LABEL) continue
+      const key = model.info.get(edge.to)?.stepKey
+      if (!key) continue
+      const seen = new Set<number>()
+      for (const step of rootSteps) {
+        const round = roundOf(step.branch, key)
+        if (round !== null) seen.add(round)
+      }
+      if (seen.size > 0) counts.set(edge.to, seen.size)
+    }
+    return counts
+  }, [folded, model, rootSteps])
   const triggerKind = detail.data?.run.trigger_kind
   const nodes = useMemo(() => {
     const drawn = drawing
@@ -375,26 +391,26 @@ export function RunOverlayDiagram({
         : model
           ? annotatedNodes(model, rootSteps)
           : []
-    return withRunStart(drawn, model?.nodes[0]?.id, { trigger_kind: triggerKind })
-  }, [model, drawing, folded, rootSteps, triggerKind])
+    const counted =
+      drawing || loopTimes.size === 0
+        ? drawn
+        : drawn.map((node) => {
+            const count = loopTimes.get(node.id)
+            return count
+              ? { ...node, title: `${node.title} · ran ${pluralize(count, 'time')}` }
+              : node
+          })
+    return withRunStart(counted, model?.nodes[0]?.id, { trigger_kind: triggerKind })
+  }, [model, drawing, folded, rootSteps, triggerKind, loopTimes])
   const shownEdges = useMemo(() => {
     if (drawing) return drawing.edges
     if (!folded) return model?.edges ?? []
-    const times = (id: string): number => {
-      const key = model?.info.get(id)?.stepKey
-      if (!key) return 0
-      const seen = new Set<number>()
-      for (const step of rootSteps) {
-        const round = roundOf(step.branch, key)
-        if (round !== null) seen.add(round)
-      }
-      return seen.size
-    }
     return folded.edges.map((edge) => {
-      const count = edge.reference && edge.label === REPEAT_LABEL ? times(edge.to) : 0
+      const count =
+        edge.reference && edge.label === REPEAT_LABEL ? (loopTimes.get(edge.to) ?? 0) : 0
       return count > 0 ? { ...edge, label: `ran ${pluralize(count, 'time')}` } : edge
     })
-  }, [drawing, folded, model, rootSteps])
+  }, [drawing, folded, model, loopTimes])
   const reached = useMemo(() => new Set(shownEdges.map((edge) => edge.to)), [shownEdges])
   const shownNodes = useMemo(
     () => nodes.filter((node) => !/~after(\W|$)/.test(node.id) || reached.has(node.id)),

@@ -36,7 +36,7 @@ describe('a run answered Not OK', () => {
         output: { decision: 'Reject: too risky' },
       },
     ]
-    expect(answeredNotOk(steps)).toBe('Rejected at Ask')
+    expect(answeredNotOk(steps)).toBe('Rejected at Ask: too risky')
     expect(answeredNotOk([{ ...steps[0], output: { decision: 'OK' } }])).toBeNull()
   })
 })

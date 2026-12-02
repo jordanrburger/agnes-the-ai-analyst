@@ -125,8 +125,10 @@ def test_a_person_step_asks_the_named_person_and_the_run_goes_on_after_the_answe
     assert [t["id"] for t in shown] == [task["id"]] and shown[0]["step"] == "ask"
     assert human_tasks.list_pending(OWNER) == []
 
+    assert human_tasks.view_task(task["id"], OTHER)["answer"] is None
     answered = human_tasks.answer_task(task_id=task["id"], user_id=OTHER, answer={"verdict": "agree"})
     assert answered["state"] == "answered"
+    assert human_tasks.view_task(task["id"], OTHER)["answer"] == {"verdict": "agree"}
     result = _tick(root)
     assert result.state == "succeeded" and _state(root) == "succeeded"
     assert _steps(root)["ask"]["output"] == {"verdict": "agree"}

@@ -3,7 +3,7 @@ import { pluralize } from '../../patterns/pluralize'
 import { STATUS_WORDS, type StatusTone } from '../../patterns/statusWords'
 import type { DiagramModel } from './diagram'
 import { clip, humanize, isObj, items, list, resolve, stepKind, str, type Obj } from './present'
-import { personDecisionAnswer } from './taskAnswer'
+import { personDecisionAnswer, verdictWord } from './taskAnswer'
 import { approvalOf, stepMark, stepState, triggerLabel } from './runs'
 import type { AgentRunRef, Definition, RunStep } from './types'
 
@@ -303,11 +303,14 @@ export function resultLine(step: RunStep | null): string {
       (value): value is string =>
         typeof value === 'string' && value.trim() !== '' && !MACHINE_REF.test(value),
     )
-    if (text) return clip(plain(text), LINE_MAX)
+    if (text) {
+      const word = verdictWord(text)
+      return clip(word ?? plain(text), LINE_MAX)
+    }
     if (output.simulated === true) {
       const rest = Object.fromEntries(Object.entries(output).filter(([key]) => key !== 'simulated'))
       const verdict = personDecisionAnswer(rest)?.verdict
-      return verdict ? `Simulated: ${verdict}` : 'Simulated'
+      return verdict ? `Simulated: ${verdict}` : 'Simulated: nothing was changed'
     }
     const scalar = Object.entries(output).find(
       ([key, value]) =>

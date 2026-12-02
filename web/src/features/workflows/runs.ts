@@ -235,6 +235,12 @@ export function rejectedWord(reason: string | null | undefined): string {
   return text ? `Rejected: ${text.replace(/[.!?]+$/, '')}` : 'Rejected'
 }
 
+export function rejectedAt(where: string | null, reason: string | null | undefined): string {
+  if (!where) return rejectedWord(reason)
+  const text = reason ? plainReason(reason).replace(/[.!?]+$/, '') : ''
+  return text ? `Rejected at ${where}: ${text}` : `Rejected at ${where}`
+}
+
 export function runRowNote(
   run: Pick<WorkflowRun, 'state'> & { failure_reason?: string | null },
 ): string | null {

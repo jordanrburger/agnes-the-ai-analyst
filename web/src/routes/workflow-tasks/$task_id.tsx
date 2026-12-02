@@ -5,6 +5,7 @@ import { workflowsApi } from '../../features/workflows/api'
 import { workflowPage } from '../../features/workflows/paths'
 import { TASK_KEY } from '../../features/workflows/keys'
 import { OpenRunButton, TaskAnswerForm } from '../../features/workflows/TaskAnswerForm'
+import { answerRows, personDecisionAnswer } from '../../features/workflows/taskAnswer'
 import { useAnswerTask } from '../../features/workflows/useAnswerTask'
 import type { WorkflowTask } from '../../features/workflows/types'
 import { AppLink, DetailPage, LoadFailed, Note, StateView } from '../../patterns'
@@ -12,6 +13,14 @@ import { AppLink, DetailPage, LoadFailed, Note, StateView } from '../../patterns
 export const Route = createFileRoute('/workflow-tasks/$task_id')({
   component: WorkflowTaskRoute,
 })
+
+function givenAnswer(answer: WorkflowTask['answer']): string | null {
+  if (!answer) return null
+  const decision = personDecisionAnswer(answer)
+  if (decision) return decision.note ? `${decision.verdict}: ${decision.note}` : decision.verdict
+  const rows = answerRows(answer)
+  return rows ? rows.map((row) => `${row.label}: ${row.value}`).join(' · ') : null
+}
 
 function WorkflowTaskRoute() {
   const { task_id: id } = Route.useParams()
@@ -63,11 +72,16 @@ function WorkflowTaskRoute() {
                 onAnswer={(body) => answer(task, body)}
               />
             ) : task.state === 'answered' ? (
-              <Note tone="neutral" heading="Answered">
-                {task.final_step
-                  ? 'Your answer was sent and it ended the run.'
-                  : 'Your answer was sent and the run goes on.'}
-              </Note>
+              <div className="tw:flex tw:flex-col tw:gap-3">
+                {givenAnswer(task.answer) ? (
+                  <p className="tw:m-0 tw:text-sm tw:font-medium">{givenAnswer(task.answer)}</p>
+                ) : null}
+                <Note tone="neutral" heading="Answered">
+                  {task.final_step
+                    ? 'Your answer was sent and it ended the run.'
+                    : 'Your answer was sent and the run goes on.'}
+                </Note>
+              </div>
             ) : task.state === 'expired' ? (
               <Note tone="warn" heading="This question expired">
                 Nobody answered in time, so the step failed. Ask the workflow's owner to run it

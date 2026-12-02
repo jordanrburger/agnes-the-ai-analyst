@@ -1,10 +1,10 @@
 import { Button, ButtonInline } from '@keboola/design'
 import { ChevronDownIcon } from '@keboola/design/icons'
-import { AppLink, OverflowMenu, StatusMark, useNarrow } from '../../patterns'
+import { AppLink, OverflowMenu, StatusMark } from '../../patterns'
 import { dateTime, momentText } from '../../patterns/moment'
 import { pluralize } from '../../patterns/pluralize'
 import type { OverflowMenuItem } from '../../patterns/OverflowMenu'
-import { isOpen, modeLabel, rejectedWord, runElapsed, runMark, runNote, stepName } from './runs'
+import { isOpen, modeLabel, rejectedAt, runElapsed, runMark, runNote, stepName } from './runs'
 import type { StepTitles } from './present'
 import { personDecisionAnswer } from './taskAnswer'
 import type { RunStep, WorkflowRun } from './types'
@@ -55,16 +55,27 @@ type OutcomeStep = Partial<
   approval?: { outcome: string; reason: string | null } | null
 }
 
+function whereOf(step: OutcomeStep, titles?: StepTitles): string | null {
+  return step.step_path !== undefined
+    ? stepName(
+        { step_path: step.step_path, branch: step.branch ?? '', iteration: step.iteration ?? 0 },
+        titles,
+      )
+    : null
+}
+
 export function runOutcome(
   run: WorkflowRun,
   steps: readonly OutcomeStep[] | undefined,
+  titles?: StepTitles,
 ): string | null {
   if (run.state !== 'rejected') return null
   for (const step of [...(steps ?? [])].reverse()) {
     const approval = step.approval
-    if (approval && approval.outcome !== 'approved') return rejectedWord(approval.reason)
+    if (approval && approval.outcome !== 'approved')
+      return rejectedAt(whereOf(step, titles), approval.reason)
   }
-  return 'Rejected'
+  return rejectedAt(null, run.failure_reason)
 }
 
 const NOT_OK = new Set(['Reject', 'Rejected', 'Not OK', 'No'])
@@ -78,19 +89,10 @@ export function answeredNotOk(
     const answer = personDecisionAnswer(step.output)
     if (!answer) continue
     if (!NOT_OK.has(answer.verdict)) return null
-    const where =
-      step.step_path !== undefined
-        ? stepName(
-            {
-              step_path: step.step_path,
-              branch: step.branch ?? '',
-              iteration: step.iteration ?? 0,
-            },
-            titles,
-          )
-        : null
     const said = answer.verdict === 'Reject' ? 'Rejected' : answer.verdict
-    return `${said}${where ? ` at ${where}` : ''}`
+    const where = whereOf(step, titles)
+    const text = said === 'Rejected' ? rejectedAt(where, answer.note) : null
+    return text ?? `${said}${where ? ` at ${where}` : ''}`
   }
   return null
 }
@@ -159,12 +161,12 @@ export function RunStatus({
   picker?: RunPicker
 }) {
   const now = useNow()
-  const tight = useNarrow('(max-width: 1023px)')
   const sentence = runSentence(run, steps)
   const waiting = sentence?.startsWith('Waiting for') === true
   const mark = runMark(run)
   const outcome =
-    runOutcome(run, steps) ?? (run.state === 'succeeded' ? answeredNotOk(steps, titles) : null)
+    runOutcome(run, steps, titles) ??
+    (run.state === 'succeeded' ? answeredNotOk(steps, titles) : null)
   const ranOn = run.definition_version ?? null
   const name = runName(run, now, picker?.runs)
   const facts = [
@@ -177,7 +179,7 @@ export function RunStatus({
   return (
     <div className="tw:flex tw:flex-col tw:gap-1">
       <div
-        className={`tw:flex tw:min-h-8 tw:items-center tw:gap-x-3 tw:gap-y-1 tw:text-sm ${tight ? 'tw:flex-wrap' : 'tw:flex-nowrap'}`}
+        className={`tw:flex tw:min-h-8 tw:flex-wrap tw:items-center tw:gap-x-3 tw:gap-y-1 tw:text-sm`}
       >
         <StatusMark
           size="md"
@@ -189,9 +191,8 @@ export function RunStatus({
         {!waiting && sentence && <span>{sentence}</span>}
         {outcome && (
           <span
-            className="tw:min-w-0 tw:shrink tw:truncate tw:font-medium"
-            style={{ maxWidth: '48ch' }}
-            title={outcome}
+            className="tw:min-w-0 tw:font-medium"
+            style={{ maxWidth: '64ch', overflowWrap: 'anywhere' }}
           >
             {outcome}
           </span>
@@ -223,9 +224,7 @@ export function RunStatus({
         ) : (
           <span>{name}</span>
         )}
-        <span className="tw:min-w-0 tw:truncate tw:text-muted-foreground" title={facts}>
-          {facts}
-        </span>
+        <span className="tw:min-w-0 tw:text-muted-foreground">{facts}</span>
         <span className="tw:ml-auto tw:flex tw:shrink-0 tw:items-center tw:gap-4 tw:whitespace-nowrap">
           {picker && <AppLink href={picker.allRunsHref}>All runs</AppLink>}
           <ButtonInline onClick={onReadAsText}>Read the run as text</ButtonInline>

@@ -295,6 +295,7 @@ export function elkOptions(vertical: boolean, narrow: boolean, compact = false):
     'elk.layered.nodePlacement.bk.fixedAlignment': 'BALANCED',
     'elk.hierarchyHandling': 'INCLUDE_CHILDREN',
     'elk.layered.considerModelOrder.strategy': 'NODES_AND_EDGES',
+    'elk.layered.cycleBreaking.strategy': 'MODEL_ORDER',
     'elk.edgeLabels.placement': 'CENTER',
   }
 }
