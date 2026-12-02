@@ -107910,6 +107910,61 @@
         "title": "MemoryProposalTopicOut",
         "type": "object"
       },
+      "MemoryReachKeptOut": {
+        "properties": {
+          "from_scope": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "From Scope"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "item",
+              "proposal"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "reason": {
+            "enum": [
+              "sensitive_domain",
+              "secret",
+              "private_source",
+              "deleted_domain"
+            ],
+            "title": "Reason",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "reason"
+        ],
+        "title": "MemoryReachKeptOut",
+        "type": "object"
+      },
       "MemoryReachPreviewOut": {
         "properties": {
           "reaches_almost_no_one": {
@@ -107926,6 +107981,116 @@
           "reaches_almost_no_one"
         ],
         "title": "MemoryReachPreviewOut",
+        "type": "object"
+      },
+      "MemoryReachWidenedOut": {
+        "properties": {
+          "from_scope": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "From Scope"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "MemoryReachWidenedOut",
+        "type": "object"
+      },
+      "MemoryReachWideningIn": {
+        "additionalProperties": false,
+        "properties": {
+          "dry_run": {
+            "default": false,
+            "title": "Dry Run",
+            "type": "boolean"
+          }
+        },
+        "title": "MemoryReachWideningIn",
+        "type": "object"
+      },
+      "MemoryReachWideningOut": {
+        "properties": {
+          "dry_run": {
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/MemoryReachWidenedOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "kept": {
+            "items": {
+              "$ref": "#/components/schemas/MemoryReachKeptOut"
+            },
+            "title": "Kept",
+            "type": "array"
+          },
+          "kept_narrow": {
+            "title": "Kept Narrow",
+            "type": "integer"
+          },
+          "proposals": {
+            "items": {
+              "$ref": "#/components/schemas/MemoryReachWidenedOut"
+            },
+            "title": "Proposals",
+            "type": "array"
+          },
+          "widened_items": {
+            "title": "Widened Items",
+            "type": "integer"
+          },
+          "widened_proposals": {
+            "title": "Widened Proposals",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "dry_run",
+          "widened_items",
+          "widened_proposals",
+          "kept_narrow",
+          "items",
+          "proposals",
+          "kept"
+        ],
+        "title": "MemoryReachWideningOut",
         "type": "object"
       },
       "MemoryResources": {
@@ -193636,7 +193801,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "2026.46.0"
+    "version": "2026.49.8"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -296298,6 +296463,72 @@
           }
         },
         "summary": "Run Memory Autopilot",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
+    "/api/memory/autopilot/widenings": {
+      "post": {
+        "description": "Widen group-kept company memory to everyone. Admins only; `404` while `brain_autopilot` is off.\n\nRuns only when `corporate_memory_v2.autopilot_reach` is `everyone` (`409` `autopilot_reach_is_groups`\notherwise). Every active memory item kept for a group gets a new revision that reaches everyone, and every\nopen memory proposal kept for a group is proposed for everyone, so applying it does not narrow the item\nagain. An item or proposal stays as it is when it is in a domain listed under\n`corporate_memory_v2.sensitive_domains`, when its title or statement holds a secret, or when it came from a\nprivate conversation, or when it is linked to a deleted domain; `kept` lists each with its reason. Each widened item or proposal is audited as\n`memory.reach_widened`. Safe to re-run: what already reaches everyone is left alone. With `dry_run: true`\nnothing changes and the response lists what would.",
+        "operationId": "widen_memory_reach_api_memory_autopilot_widenings_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemoryReachWideningIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryReachWideningOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Widen Memory Reach",
         "tags": [
           "memory"
         ]
