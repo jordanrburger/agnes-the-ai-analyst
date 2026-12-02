@@ -218,10 +218,13 @@ def _audit(settled: Settled, proposal: dict[str, Any]) -> None:
     audit_decision(settled.proposal_id, approve=settled.outcome == APPROVED, proposal=proposal, item_id=settled.item_id)
 
 
+_LABELLED_OUTCOMES = frozenset({"held", "skipped", "error"})
+
+
 def _judge_step(result: Settled, *args: Any, **kwargs: Any) -> Step:
     return Step(
         decision=result.outcome,
-        reason=result.reason or None,
+        reason=(result.reason or None) if result.outcome in _LABELLED_OUTCOMES else None,
         subject_ids=[result.proposal_id, result.item_id or ""],
         counts={"trimmed": int(result.trimmed)},
     )

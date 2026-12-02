@@ -1633,12 +1633,17 @@ def test_a_brain_step_span_records_its_decision_and_parents_the_model_calls_insi
     def broken(proposal_id: str) -> Settled:
         raise RuntimeError("boom")
 
+    @brain_step("judge", _judge_step)
+    def approve(proposal_id: str) -> Settled:
+        return Settled(proposal_id=proposal_id, outcome="approved", reason="Jana said the warranty is 24 months")
+
     with bind_test_run("bsr_00000000000000aa"):
         settle("prop_1")
     with pytest.raises(RuntimeError):
         broken("prop_2")
+    approve("prop_3")
 
-    model, step, failed = otel_exporter.get_finished_spans()
+    model, step, failed, approved = otel_exporter.get_finished_spans()
     attrs = dict(step.attributes)
     assert step.name == "agnes.brain.step judge"
     assert model.parent.span_id == step.context.span_id
@@ -1648,3 +1653,5 @@ def test_a_brain_step_span_records_its_decision_and_parents_the_model_calls_insi
     assert attrs["agnes.test_run_id"] == "bsr_00000000000000aa"
     assert failed.status.status_code.name == "ERROR"
     assert "agnes.brain.decision" not in dict(failed.attributes)
+    assert dict(approved.attributes)["agnes.brain.decision"] == "approved"
+    assert "agnes.brain.reason" not in dict(approved.attributes)
