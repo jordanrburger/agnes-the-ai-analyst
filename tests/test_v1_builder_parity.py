@@ -237,7 +237,7 @@ def test_v1_create_without_builder_fields_keeps_existing_defaults(env):
     assert created["instructions"] == ""
 
 
-def test_v1_create_knowledge_and_plugins_produce_the_expected_scope_rows(env):
+def test_v1_create_knowledge_and_plugins_produce_the_expected_scope_rows(env, chat_setup_off):
     """v1's `knowledge`/`plugins` create fields go through the SAME
     `_sync_builder_scope` mapping the (now-deleted, Task C1.2) `/agents`
     builder router used — a declaration lands in `agent_scope`, and every
@@ -664,7 +664,7 @@ def test_v1_get_shared_agent_reports_id_as_slug_for_a_grantee(env):
 # ---------------------------------------------------------------------------
 
 
-def test_v1_create_with_builder_fields_denied_for_pat(env):
+def test_v1_create_with_builder_fields_denied_for_pat(env, chat_setup_off):
     pat = _mint_user_pat(env["owner"])
     r = env["client"].post("/api/v1/agents", json={"name": "X", "role": "R"}, headers=_auth(pat))
     assert r.status_code == 403
@@ -682,7 +682,7 @@ def test_v1_update_with_builder_fields_allowed_for_full_surface_pat(env):
     assert r.json()["tone"] == "warm"
 
 
-def test_v1_update_with_builder_fields_denied_for_stack_surface_pat(env):
+def test_v1_update_with_builder_fields_denied_for_stack_surface_pat(env, chat_setup_off):
     created = (
         env["client"]
         .post("/api/v1/agents", json={"name": "Z", "slug": "pat-update-denied"}, headers=_auth(env["owner"]["token"]))
