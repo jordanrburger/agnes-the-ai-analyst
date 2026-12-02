@@ -72,6 +72,11 @@ then documents.
 - **Spend with sense.** Rerun scoring when the change needs it, without asking.
   Ask the Brain owner only before a paid run estimated at more than $100.
 - **Switches.** A change may ship without a switch.
+- **The Brain stays reachable.** The main menu's Brain entry always opens the
+  Brain with its side menu, and every Brain part, the knowledge graph Map
+  included, stays reachable from that side menu. A change that moves one keeps
+  a path to it. `web/src/chrome/AppRail.test.tsx` and
+  `web/src/routes/knowledge/knowledge.test.tsx` hold this.
 - **One word per thing.** A Brain screen calls each thing by its `GLOSSARY.md`
   term, the same on every screen and in the docs: Domain, Company memory,
   Semantic layer, Certified query, Domain Owner. To rename something, change
