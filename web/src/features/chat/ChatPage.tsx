@@ -280,7 +280,6 @@ export interface ChatPageProps {
   sendWhileAnswering?: boolean
   voice: Bootstrap['voice']
   agentPanel: boolean
-  agentFirstPrompts?: boolean
   agentChatSetup?: boolean
   agentTopics?: boolean
   agentOpensReady?: boolean
@@ -418,7 +417,6 @@ export const ChatPage = ({
   sendWhileAnswering = false,
   voice,
   agentPanel,
-  agentFirstPrompts = false,
   agentChatSetup = false,
   agentOpensReady = false,
   quickChoices = false,
@@ -1345,7 +1343,7 @@ export const ChatPage = ({
   const mode = landingMode({ workflow, embeddedAgent, started: started || handingOff })
   const showLanding = mode !== 'none'
   const firstPromptsAgent =
-    agentFirstPrompts && embeddedAgent !== null && !started && !handingOff && !showLanding
+    embeddedAgent !== null && !started && !handingOff && !showLanding
       ? embeddedProfile
       : null
 

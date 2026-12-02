@@ -4,7 +4,6 @@ summary: Why the semantic auto-draft sweep skips some tables, and how to let it 
 section: For admins
 order: 40
 audience: admin
-requires: semantic_drafter_access
 ---
 
 The semantic auto-draft sweep drafts a semantic model for each table no model

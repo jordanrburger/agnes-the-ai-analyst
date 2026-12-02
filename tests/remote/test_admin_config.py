@@ -293,7 +293,6 @@ SWEEP: dict[str, SweptFlag] = {
     "mcp_display_names": SweptFlag(("features", "mcp_display_names")),
     "sharepoint_parent_scope_proposal": SweptFlag(("features", "sharepoint_parent_scope_proposal")),
     "synced_row_rules": SweptFlag(("features", "synced_row_rules")),
-    "quick_search": SweptFlag(("features", "quick_search")),
     "person_initials_avatars": SweptFlag(("features", "person_initials_avatars")),
     "diagram_full_screen": SweptFlag(("features", "diagram_full_screen")),
     "package_quality_report": SweptFlag(("features", "package_quality_report")),
@@ -533,10 +532,6 @@ SWEEP: dict[str, SweptFlag] = {
         (StatusProbe("admin", "/api/me/preferences/approval-level", (404,), (200,)),),
     ),
     "agent_surface_parity": SweptFlag(("features", "agent_surface_parity")),
-    "semantic_drafter_access": SweptFlag(
-        ("features", "semantic_drafter_access"),
-        (StatusProbe("admin", "/api/admin/semantic-coverage/drafter-access", (404,), (200,)),),
-    ),
     "issue_triage": SweptFlag(
         ("features", "issue_triage"),
         (StatusProbe("admin", "/api/admin/issue-triage/rubric", (404,), (200, 501)),),
@@ -624,7 +619,6 @@ SWEEP: dict[str, SweptFlag] = {
     "quick_choices": SweptFlag(("features", "quick_choices")),
     "answer_card": SweptFlag(("features", "answer_card")),
     "chat_views": SweptFlag(("features", "chat_views")),
-    "agent_first_prompts": SweptFlag(("features", "agent_first_prompts")),
     "simple_agents_list": SweptFlag(("features", "simple_agents_list")),
     "quiet_telemetry": SweptFlag(
         ("features", "quiet_telemetry"),

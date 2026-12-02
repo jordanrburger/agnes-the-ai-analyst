@@ -12798,14 +12798,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "every page. OFF keeps the generated face."
             ),
         },
-        "quick_search": {
-            "kind": "bool",
-            "default": _flag_default("features", "quick_search", False),
-            "hint": (
-                "Ctrl/Cmd K and the rail's search open one palette that finds agents, your conversations with them "
-                "and words from your earlier plain chats with Agnes. OFF keeps the classic search."
-            ),
-        },
         "open_counts": {
             "kind": "bool",
             "default": _flag_default("features", "open_counts", True),
@@ -12960,11 +12952,11 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
         "chat_merge_follow_ups_enabled": {
             "kind": "bool",
-            "default": _flag_default("features", "chat_merge_follow_ups_enabled", False),
+            "default": _flag_default("features", "chat_merge_follow_ups_enabled", True),
             "hint": (
                 "Answer follow-up messages together: a web chat message sent while the agent is answering, "
                 "agents' conversations included, shows as Waiting until the agent takes it at the next safe "
-                "point, and the agent answers the earlier and the new messages in one reply. OFF: every "
+                "point, and the agent answers the earlier and the new messages in one reply. ON by default. OFF: every "
                 "message gets its own answer, one after another."
             ),
         },
@@ -13400,15 +13392,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "rename and delete in a row menu. ON by default. Takes effect on the next page load."
             ),
         },
-        "agent_first_prompts": {
-            "kind": "bool",
-            "default": _flag_default("features", "agent_first_prompts", False),
-            "hint": (
-                "First prompts for a new agent chat: an agent with no conversation yet shows its greeting (or one "
-                "line on what it does) and suggested prompts instead of an empty page. OFF by default. Takes effect "
-                "on the next page load."
-            ),
-        },
         "chat_views": {
             "kind": "bool",
             "default": _flag_default("features", "chat_views", False),
@@ -13419,10 +13402,10 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
         "answer_card": {
             "kind": "bool",
-            "default": _flag_default("features", "answer_card", False),
+            "default": _flag_default("features", "answer_card", True),
             "hint": (
                 "Answer card: a chat answer with one headline number declares it, with its period, comparison and "
-                "filters, so the chat can show it as a card. OFF by default. Takes effect on the next chat session."
+                "filters, so the chat can show it as a card. ON by default. Takes effect on the next chat session."
             ),
         },
         "agent_chat_setup": {
@@ -13435,18 +13418,18 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
         "chat_artifact_sharing": {
             "kind": "bool",
-            "default": _flag_default("features", "chat_artifact_sharing", False),
+            "default": _flag_default("features", "chat_artifact_sharing", True),
             "hint": (
                 "Share artifacts from chat: in a person's own live chat, sharing with people and groups happens at "
-                "once, with an Undo. OFF by default. Takes effect on the next approval card."
+                "once, with an Undo. ON by default. Takes effect on the next approval card."
             ),
         },
         "agent_opens_ready": {
             "kind": "bool",
-            "default": _flag_default("features", "agent_opens_ready", False),
+            "default": _flag_default("features", "agent_opens_ready", True),
             "hint": (
                 "A new agent opens with its greeting, ready to use, without asking what to do and what to check "
-                "before acting. OFF by default. Takes effect on the next request."
+                "before acting. ON by default. Takes effect on the next request."
             ),
         },
         "approval_levels": {
@@ -13468,26 +13451,18 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
         "agent_surface_parity": {
             "kind": "bool",
-            "default": _flag_default("features", "agent_surface_parity", False),
+            "default": _flag_default("features", "agent_surface_parity", True),
             "hint": (
                 "Manage agents from the CLI and Claude too: approval level, settings changes and "
-                "connection access requests. OFF by default. Takes effect on the next request."
+                "connection access requests. ON by default. Takes effect on the next request."
             ),
         },
         "quick_choices": {
             "kind": "bool",
-            "default": _flag_default("features", "quick_choices", False),
+            "default": _flag_default("features", "quick_choices", True),
             "hint": (
                 "Quick choices: chat question and approval cards take the keyboard while open (number keys choose, "
-                "Enter continues, Esc skips or denies). OFF by default. Takes effect on the next page load."
-            ),
-        },
-        "semantic_drafter_access": {
-            "kind": "bool",
-            "default": _flag_default("features", "semantic_drafter_access", False),
-            "hint": (
-                "Semantic layer Health lists the uncovered tables the auto-draft sweep cannot read and lets an "
-                "admin grant the drafter their Data Package. OFF by default. Takes effect on the next page load."
+                "Enter continues, Esc skips or denies). ON by default. Takes effect on the next page load."
             ),
         },
         "connect_page": {
@@ -13637,7 +13612,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
         "home_numbers_guided_add": {
             "kind": "bool",
-            "default": _flag_default("features", "home_numbers_guided_add", False),
+            "default": _flag_default("features", "home_numbers_guided_add", True),
             "hint": (
                 "A guided way to add a number on Home: Your numbers stays visible with nothing "
                 "pinned, the Add numbers dialog speaks plainly when there is nothing to pick, and "
@@ -13646,7 +13621,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
         "home_usage_numbers": {
             "kind": "bool",
-            "default": _flag_default("features", "home_usage_numbers", False),
+            "default": _flag_default("features", "home_usage_numbers", True),
             "hint": (
                 "Usage numbers on Home: the Add numbers dialog offers counted usage figures "
                 "(questions asked, agent runs finished, active people) that need no artifact. "
@@ -16456,6 +16431,18 @@ async def get_server_config_history(
 
 
 _RETIRED_CONFIG_KEYS: dict[tuple[str, ...], str] = {
+    ("features", "quick_search"): (
+        "it is ignored; Ctrl/Cmd K and the rail's search open the quick search palette on every instance. "
+        "Send null to remove a leftover value."
+    ),
+    ("features", "agent_first_prompts"): (
+        "it is ignored; an agent you have not talked to yet opens with its greeting and suggested first prompts. "
+        "Send null to remove a leftover value."
+    ),
+    ("features", "semantic_drafter_access"): (
+        "it is ignored; semantic layer Health always lists the tables the auto-draft sweep cannot read, and an "
+        "admin can grant the drafter their Data Package. Send null to remove a leftover value."
+    ),
     ("features", "settings_card_outcomes"): (
         "it is ignored; agents always learn what happened to the settings cards they proposed and can withdraw "
         "a card proposed by mistake. Send null to remove a leftover value."

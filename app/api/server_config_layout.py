@@ -5517,15 +5517,6 @@ FIELDS: dict[str, _Field] = {
         "with a mark only when one needs you. Rename and delete are in each row's menu. On by default.",
         "control": "toggle",
     },
-    "features.quick_search": {
-        "label": "Quick search",
-        "area": "chat",
-        "group": "Chat",
-        "tier": "advanced",
-        "help": "Ctrl/Cmd K and the rail's search open one palette that finds agents, your conversations with them "
-        "and words from your earlier plain chats with Agnes, and opens the one you pick. Off, they open the classic search.",
-        "control": "toggle",
-    },
     "features.diagram_full_screen": {
         "label": "Open diagrams full screen",
         "area": "chat",
@@ -5542,15 +5533,6 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "A person without a profile photo shows their initials on a soft colour of their own, the same on every "
         "page. Off, they show the generated face.",
-        "control": "toggle",
-    },
-    "features.agent_first_prompts": {
-        "label": "First prompts for a new agent chat",
-        "area": "chat",
-        "group": "Chat",
-        "tier": "advanced",
-        "help": "An agent with no conversation yet shows its greeting and suggested first prompts instead of an "
-        "empty page. Off by default.",
         "control": "toggle",
     },
     "features.chat_views": {
@@ -5570,7 +5552,7 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "A chat answer with one headline number declares the number, its period, what it is compared with "
         "and the filters used, so the chat can show it as a card. An instance with its own saved workspace prompt "
-        "keeps it. Off by default.",
+        "keeps it. On by default.",
         "control": "toggle",
     },
     "features.monitored_indicators": {
@@ -5599,7 +5581,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Agents",
         "tier": "advanced",
         "help": "A person asks the chat to share an artifact with people or groups, and in their own live chat it "
-        "is shared at once with an Undo. Sharing with everyone still asks. Off by default.",
+        "is shared at once with an Undo. Sharing with everyone still asks. On by default.",
         "control": "toggle",
     },
     "features.agent_opens_ready": {
@@ -5608,7 +5590,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Agents",
         "tier": "advanced",
         "help": "A new agent opens its conversation with its greeting instead of asking what to do and what to "
-        "check before acting. A check-before rule is set while creating it or later. Off by default.",
+        "check before acting. A check-before rule is set while creating it or later. On by default.",
         "control": "toggle",
     },
     "features.approval_levels": {
@@ -5644,7 +5626,7 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "A person lists, refuses and stops agent handoffs and sets their approval level from the CLI and "
         "their Claude connector, not only in the web chat. Allowing a handoff stays in the web chat or with a full-surface personal token. "
-        "Agent runs still cannot do any of it for themselves. Off by default.",
+        "Agent runs still cannot do any of it for themselves. On by default.",
         "control": "toggle",
     },
     "features.quick_choices": {
@@ -5655,16 +5637,7 @@ FIELDS: dict[str, _Field] = {
         "help": "A question or approval card in chat takes the keyboard while it is open: number keys choose, Enter "
         "continues and Esc skips the question or denies the action. The agent also asks only when the answer "
         "changes the result, offers at most three described options, and keeps plans to five steps with a time "
-        "estimate. A saved workspace prompt is unaffected. Off by default.",
-        "control": "toggle",
-    },
-    "features.semantic_drafter_access": {
-        "label": "Show tables the auto-draft sweep cannot read",
-        "area": "knowledge",
-        "group": "Company memory",
-        "tier": "advanced",
-        "help": "Semantic layer Health and the admin overview list the uncovered tables the semantic auto-draft "
-        "sweep cannot read, with a button that grants the drafter their Data Package. Off by default.",
+        "estimate. A saved workspace prompt is unaffected. On by default.",
         "control": "toggle",
     },
     "semantic_layer.annotations_enabled": {
@@ -7793,7 +7766,7 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "A message sent while the agent is still answering shows as Waiting until the agent takes it "
         "at the next safe point, and the agent answers all waiting messages in one reply, unrelated tasks in "
-        "separate parts. Web chat only, agents' conversations included. Off by default: each message gets its "
+        "separate parts. Web chat only, agents' conversations included. On by default; off: each message gets its "
         "own answer.",
         "control": "toggle",
     },

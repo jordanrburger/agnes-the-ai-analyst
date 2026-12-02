@@ -1027,9 +1027,6 @@ def coverage_grant_drafter(
     ):
         raise typer.Exit(1)
     resp = api_post(_DRAFTER_ACCESS_PATH, json={"table_ids": table_ids})
-    if resp.status_code == 404:
-        typer.echo("Drafter access is off on this instance (switch semantic_drafter_access).", err=True)
-        raise typer.Exit(1)
     if resp.status_code != 200:
         _fail(resp)
 

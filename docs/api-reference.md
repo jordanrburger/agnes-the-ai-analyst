@@ -6420,8 +6420,7 @@ CLI: `agnes admin semantic coverage tables [--limit N] [--json]`. MCP:
 `admin_semantic_coverage`.
 
 Internal usage tables (`agnes_sessions` and the other `agnes_*` tables) are
-never listed. With the `semantic_drafter_access` switch on, each row also
-carries `drafter_access`: `null` when the `semantic-drafter` identity the
+never listed. Each row also carries `drafter_access`: `null` when the `semantic-drafter` identity the
 auto-draft sweep runs as can read the table, else `{"reason", "package"}` —
 `reason` is `package_not_granted` (with the smallest Data Package holding the
 table) or `not_in_a_data_package`. The sweep skips such tables.
@@ -6430,12 +6429,11 @@ table) or `not_in_a_data_package`. The sweep skips such tables.
 
 - /api/admin/semantic-coverage/drafter-access
 
-`GET /api/admin/semantic-coverage/drafter-access` (admin; same switch) lists only
+`GET /api/admin/semantic-coverage/drafter-access` (admin) lists only
 those tables: `{"tables": [{"table_id", "name", "reason", "package"}]}`. It backs
 the semantic layer page's Health tab and the `/admin` "Needs fixing" row.
 
-`POST /api/admin/semantic-coverage/drafter-access` (admin; `semantic_drafter_access`
-switch, 404 when off) takes `{"table_ids": [...]}` and grants the
+`POST /api/admin/semantic-coverage/drafter-access` (admin) takes `{"table_ids": [...]}` and grants the
 `Semantic drafter` system group, whose only member is the drafter identity,
 the smallest Data Package holding each table. Returns `{"granted":
 [{"package_id", "package_name", "table_ids"}], "not_in_a_data_package": [...]}`.

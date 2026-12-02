@@ -744,19 +744,14 @@ def get_semantic_coverage(user: dict = Depends(require_admin)):
     datasets at all. See ``src.semantic_coverage.tables_without_semantic_
     coverage`` for the resolution rules.
 
-    Returns ``{"tables": [...]}`` — full ``table_registry`` rows. With the
-    ``semantic_drafter_access`` switch on, each row also carries
-    ``drafter_access``: ``null`` when the semantic-drafter identity can read
+    Returns ``{"tables": [...]}`` — full ``table_registry`` rows. Each row
+    also carries ``drafter_access``: ``null`` when the semantic-drafter identity can read
     the table, else its ``reason`` and the ``package`` a grant would add.
     """
-    from app.switches import switch_value
     from src.semantic_coverage import tables_without_semantic_coverage
+    from src.semantic_drafter_access import drafter_access
 
     tables = tables_without_semantic_coverage()
-    if not switch_value("semantic_drafter_access"):
-        return {"tables": tables}
-
-    from src.semantic_drafter_access import drafter_access
 
     access = drafter_access(table["id"] for table in tables)
     return {"tables": [{**table, "drafter_access": access.get(table["id"])} for table in tables]}
@@ -801,11 +796,8 @@ def list_semantic_drafter_unreadable_tables(user: dict = Depends(require_admin))
     The auto-draft sweep skips these. ``package`` is the smallest Data
     Package holding the table, which ``POST`` on this path would grant.
     """
-    from app.switches import switch_value
     from src.semantic_drafter_access import unreadable_uncovered_tables
 
-    if not switch_value("semantic_drafter_access"):
-        raise HTTPException(status_code=404, detail="Not Found")
     return {"tables": unreadable_uncovered_tables()}
 
 
@@ -818,19 +810,18 @@ def grant_semantic_drafter_access(body: DrafterAccessRequest, user: dict = Depen
     Data Package cannot be fixed here and is returned under
     ``not_in_a_data_package``.
     """
-    from app.switches import switch_value
     from src.audit_helpers import log_safe
     from src.semantic_drafter_access import DrafterGroupNotExclusive, grant_drafter_access
 
-    if not switch_value("semantic_drafter_access"):
-        raise HTTPException(status_code=404, detail="Not Found")
     table_ids = sorted({table_id for table_id in body.table_ids if table_id})
     if not table_ids:
         raise HTTPException(status_code=422, detail="table_ids is empty")
     try:
         result = grant_drafter_access(table_ids, assigned_by=user.get("email"))
     except DrafterGroupNotExclusive as exc:
-        raise HTTPException(status_code=409, detail={"code": "drafter_group_not_exclusive", "message": str(exc)}) from exc
+        raise HTTPException(
+            status_code=409, detail={"code": "drafter_group_not_exclusive", "message": str(exc)}
+        ) from exc
     log_safe(
         user_id=user.get("id"),
         action="semantic_drafter.access_grant",

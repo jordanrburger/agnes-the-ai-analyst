@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react'
 import { QUICK_SEARCH_INPUT_ID, QuickSearchDialog } from './QuickSearchDialog'
-import { quickSearchOn } from './switch'
 
 const TRIGGERS = '#rail-search-trigger, [data-search-trigger]'
 
@@ -11,12 +10,10 @@ const isOpenKey = (event: KeyboardEvent) =>
   (event.key === 'k' || event.key === 'K')
 
 export const QuickSearch = () => {
-  const [on] = useState(quickSearchOn)
   const [open, setOpen] = useState(false)
   const [round, setRound] = useState(0)
 
   useEffect(() => {
-    if (!on) return
     const show = () => {
       setRound((n) => n + 1)
       setOpen(true)
@@ -40,8 +37,7 @@ export const QuickSearch = () => {
       document.removeEventListener('keydown', onKey, true)
       document.removeEventListener('click', onClick, true)
     }
-  }, [on])
+  }, [])
 
-  if (!on) return null
   return <QuickSearchDialog key={round} open={open} onClose={() => setOpen(false)} />
 }
