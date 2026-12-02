@@ -111,24 +111,29 @@ export function useSet(api: ApiClient, setId: string) {
         api.GET('/api/admin/brain-score/sets/{set_id}', { params: { path: { set_id: setId } } }),
       ),
   })
+  const shown = query.data?.runs.length ?? 0
   const active = Boolean(query.data?.runs.some((r) => isActiveRun(r.status)))
   const runs = useQuery({
-    queryKey: [...brainScoreKeys.set(setId), 'active-runs'],
+    queryKey: [...brainScoreKeys.set(setId), 'runs', shown],
     queryFn: () =>
       unwrap(
         api.GET('/api/admin/brain-score/sets/{set_id}/runs', {
-          params: { path: { set_id: setId }, query: { limit: 5 } },
+          params: { path: { set_id: setId }, query: { limit: Math.max(shown, 1) } },
         }),
-      ).then((body) => runStates(body.data)),
+      ).then((body) => body.data),
     enabled: active,
     refetchInterval: active ? 3000 : false,
   })
-  const known = query.data ? runStates(query.data.runs.slice(0, 5)) : undefined
   useEffect(() => {
-    if (runs.data !== undefined && known !== undefined && runs.data !== known) {
+    const polled = runs.data
+    const cached = queryClient.getQueryData<SetDetail>(brainScoreKeys.set(setId))
+    if (!polled || !cached) return
+    if (runStates(polled) !== runStates(cached.runs)) {
       void queryClient.invalidateQueries({ queryKey: brainScoreKeys.set(setId), exact: true })
+      return
     }
-  }, [runs.data, known, setId, queryClient])
+    queryClient.setQueryData<SetDetail>(brainScoreKeys.set(setId), { ...cached, runs: polled })
+  }, [runs.data, setId, queryClient])
   return query
 }
 
