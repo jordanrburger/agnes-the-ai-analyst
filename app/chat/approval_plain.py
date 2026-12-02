@@ -389,7 +389,6 @@ AGNES_WORDINGS: dict[str, Describer] = {
     "create_agent_from_conversation": _create_agent,
     "agent_create": _create_agent,
     "agent_creation_undo": _delete("agent"),
-    "agent_builder_propose": _agent_change,
     "agent_settings_update": _agent_change,
     "agent_schedule_propose": _schedule,
     "agent_ask": _ask_agent,

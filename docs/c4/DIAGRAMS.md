@@ -1760,7 +1760,6 @@ flowchart LR
   e_apiStandingInstructions -->|"standing_instructions and their revisions [SQL]"| e_appState
   e_apiStandingInstructions -->|"Capture context of the executing turn [in-process or Redis]"| e_coordination
   e_apiStandingInstructions -->|"One record per extraction call [in-process]"| e_apiLlmObservability
-  e_apiBuilders -->|"Applies an agent patch through the agent validators [in-process]"| e_apiAgentsApi
   e_apiBuilders -->|"Clamps proposed example questions to the package API's limits [in-process]"| e_apiStackApi
   e_apiBuilders -->|"Reads a candidate table's RBAC-checked columns for the semantic-model builder…"| e_apiCatalog
   e_apiBuilders -->|"Records product events [in-process]"| e_apiProductEvents

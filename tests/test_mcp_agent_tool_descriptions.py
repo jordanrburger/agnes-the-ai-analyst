@@ -29,12 +29,3 @@ def test_agent_list_states_what_works_and_what_is_refused():
     assert "refused for an agent-scoped PAT" in doc
 
 
-def test_agent_builder_propose_states_its_real_refusals():
-    doc = _docstring("agent_builder_propose")
-    assert "agent-run principal" in doc
-    assert "viewing as another user" in doc
-
-
-def test_agent_builder_propose_does_not_repeat_the_stale_agent_list_claim():
-    doc = _docstring("agent_builder_propose")
-    assert "like agent_list" not in doc
