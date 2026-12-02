@@ -99,6 +99,18 @@ def test_search_widens_candidates_and_reports_terms(e2e_env, monkeypatch):
     assert mapped["ontology_terms"] == ["payments app"]
     assert [r["text"] for r in mapped["results"]] == ["restart procedure for the payments app"]
 
+    digest = "outage digest: each outage, disruption and degradation"
+    specific = "one incident concerned the frankfurt region"
+    incidents = _seed("rs-ontology-groups", [{"ordinal": 0, "text": digest}, {"ordinal": 1, "text": specific}])
+    terms = [Term("incident", "", ("outage", "disruption", "degradation"))]
+    monkeypatch.setattr(
+        retrieval,
+        "active_expansions",
+        lambda query, scope: (expansions(query, terms), ontology_map.synonym_groups(query, terms)),
+    )
+    ranked = retrieval.search_with_meta(collection_scope([incidents]), "outage frankfurt")
+    assert [r["text"] for r in ranked["results"]] == [specific, digest]
+
 
 @pytest.mark.parametrize(
     ("may_read", "expected"),
@@ -118,17 +130,3 @@ def test_terms_come_only_from_models_the_caller_can_read(monkeypatch, may_read, 
     scope = SimpleNamespace(principal={"id": "u"}, conn=None)
     assert ontology_map.active_expansions("which service is down", scope) == expected
     assert ontology_map.active_expansions("weather report", scope) == ([], [])
-
-
-def test_names_of_one_term_count_once_so_the_specific_word_decides():
-    from src.ingest.retrieval import rank_chunks
-
-    chunks = [
-        {"id": "digest", "file_id": "a", "text": "outage digest: each outage, disruption and degradation"},
-        {"id": "specific", "file_id": "b", "text": "one incident concerned the frankfurt region"},
-    ]
-    query = "outage frankfurt incident disruption degradation"
-    terms = [Term("incident", "", ("outage", "disruption", "degradation"))]
-    groups = ontology_map.synonym_groups("outage frankfurt", terms)
-    top, _ = rank_chunks(chunks, query, q_vec=None, groups=groups)
-    assert [chunk["id"] for _, chunk in top] == ["specific", "digest"]

@@ -172,7 +172,7 @@ def visible_terms(principal: Any, conn: Any) -> list[Term]:
 def active_expansions(query: str, scope: Any) -> tuple[list[str], list[frozenset[str]]]:
     def compute() -> tuple[list[str], list[frozenset[str]]]:
         rows, all_terms = _ontology_state()
-        if not expansions(query, all_terms):
+        if not synonym_groups(query, all_terms):
             return [], []
         readable = readable_terms(rows, scope.principal, scope.conn)
         return expansions(query, readable), synonym_groups(query, readable)
