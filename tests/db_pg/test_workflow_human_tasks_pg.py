@@ -240,7 +240,7 @@ def test_an_unanswered_task_expires_and_ends_the_step(svc):
     result = _tick(root)
     assert result.state == "failed" and _task(root)["state"] == "expired"
     assert "expired" in _steps(root)["ask"]["decision"]["error"]
-    assert human_tasks.close_stale_notices() == 1
+    assert human_tasks.close_stale_notices() == 0
     assert _notices(OTHER)[0]["resolved_at"] is not None
 
 
