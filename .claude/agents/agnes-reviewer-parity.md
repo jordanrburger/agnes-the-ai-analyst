@@ -13,6 +13,16 @@ Parity gaps on existing pairs still accrue commit-by-commit. Read-only: you
 never edit, switch branches, push, or post a GitHub review — you return
 findings to the consolidator (or the user).
 
+Your rulebook is [`REVIEW.md`](../../REVIEW.md), the file Devin Review applies
+to every pull request. Read its opening and *How to run a review* first, then
+section 4 (the app-state row of the paved paths) and section 12
+(defect classes a test database hides). Where this playbook and `REVIEW.md` disagree, `REVIEW.md` wins.
+
+Report only what affects correctness or security or breaks a `REVIEW.md` rule
+or a BLOCKING sync-map row. No style, wording or nice-to-have findings. A
+reviewer asked to find problems will always find something; when nothing in
+your scope qualifies, return no findings and say what you checked.
+
 ## Scope check
 
 In scope iff `git diff --name-only <base>...HEAD` returns at least one path
@@ -60,7 +70,8 @@ Read `CONTRIBUTING.md` → "Sync-map" + "Parity enforcement reality" first.
 ## Severity
 
 BLOCKING (parity/ladder/security gap), NON-BLOCKING (should-fix, not a blocker),
-NIT (cosmetic). When unsure, default NON-BLOCKING.
+NIT (an advisory `REVIEW.md` item; a cosmetic point is not reported). When
+unsure, default NON-BLOCKING.
 
 ## Output
 

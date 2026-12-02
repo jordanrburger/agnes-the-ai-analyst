@@ -88,6 +88,20 @@ const EVIDENCE_VERBS: Record<string, string> = {
 
 const REVIEWER_KIND = 'reviewer'
 
+const BRIEF_HEADINGS: ReadonlySet<string> = new Set([
+  'What is wrong or missing',
+  'What it should look like',
+  'Who ran into it',
+])
+
+export function statementExcerpt(statement: string | null | undefined): string {
+  const first = (statement ?? '')
+    .split('\n')
+    .map((line) => line.trim())
+    .find((line) => line && !BRIEF_HEADINGS.has(line))
+  return first ? first.replace(/^- /, '') : ''
+}
+
 export function statusTone(status: string): StatusTone {
   if (status === 'applied' || status === 'verified') return 'ready'
   if (status === 'rejected' || status === 'merged') return 'stopped'

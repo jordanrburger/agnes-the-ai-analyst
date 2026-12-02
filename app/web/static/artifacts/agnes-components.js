@@ -327,8 +327,30 @@
     return {
       ok: false, columns: [], rows: [], truncated: false, verification: null, refreshedAt: null,
       reason: reason, filtered: !!filtered, notApplicable: !!NOT_APPLICABLE[code], echo: null, resultId: null,
-      rowCap: code === ROW_CAP
+      rowCap: code === ROW_CAP, code: code, status: (error && error.status) || null
     };
+  }
+
+  var BINDING_MARK = "agnes-binding";
+  var REFUSED_CODES = {
+    audience_exceeded: true, code_review_pending: true, principal_not_supported: true, disconnected: true,
+    sign_in_required: true, password_required: true, invalid_data_token: true, version_not_current: true,
+    filter_not_allowed: true
+  };
+
+  function bindingOutcome(name, result) {
+    if (result && result.ok) { return { name: name, state: "ready", reason: null, rows: result.rows.length }; }
+    var code = (result && result.code) || null;
+    var status = result && result.status;
+    var state = code === "run_timeout" ? "timed_out" : (REFUSED_CODES[code] || status === 401 || status === 403) ? "refused" : "failed";
+    return { name: name, state: state, reason: code ? String(code).slice(0, 64) : "data_unavailable", rows: null };
+  }
+
+  function unavailable(error) {
+    var result = normalise(null);
+    result.code = (error && error.code) || null;
+    result.status = (error && error.status) || null;
+    return result;
   }
 
   var ROW_CAP = "row_cap_exceeded";
@@ -372,7 +394,7 @@
       return {
         ok: false, columns: [], rows: [], truncated: false,
         verification: body.verification || null, refreshedAt: body.refreshed_at || null,
-        reason: withheld.charAt(0).toUpperCase() + withheld.slice(1)
+        reason: withheld.charAt(0).toUpperCase() + withheld.slice(1), code: body.last_error
       };
     }
     return {
@@ -483,7 +505,7 @@
     return "";
   }
 
-  function fetchQuery(name, selection) {
+  function fetchQuery(name, selection, unbound) {
     if (!name) { return Promise.resolve(normalise(null)); }
     selection = effective(name, selection);
     var canon = canonical(selection);
@@ -500,13 +522,14 @@
             resolve(failure(null, true));
             return;
           }
-          var request = canon ? window.Agnes.run(name, runOptions(name, selection)) : window.Agnes.data(name);
+          var mark = unbound ? undefined : BINDING_MARK;
+          var request = canon ? window.Agnes.run(name, runOptions(name, selection), mark) : window.Agnes.data(name, mark);
           request.then(
             function (body) { resolve(normalise(body)); },
-            function (error) { resolve(canon || capped(error) ? failure(error, !!canon, null, selection) : normalise(null)); }
+            function (error) { resolve(canon || capped(error) ? failure(error, !!canon, null, selection) : unavailable(error)); }
           );
         } catch (err) {
-          resolve(canon ? failure(err, true, null, selection) : normalise(null));
+          resolve(canon ? failure(err, true, null, selection) : unavailable(err));
         }
       });
       var release = function () {
@@ -836,6 +859,8 @@
           this._shownSelection = null;
           this.removeAttribute("aria-busy");
           draw(this, staticResults);
+          this._outcomes = [];
+          this._paintedTicket = ticket;
           return;
         }
         var staged = this.stage();
@@ -876,6 +901,8 @@
           self._shownSelection = requested;
           self.removeAttribute("aria-busy");
           draw(self, results);
+          self._outcomes = shown.map(function (name, i) { return name ? bindingOutcome(name, results[i]) : null; }).filter(Boolean);
+          self._paintedTicket = ticket;
         });
       }
 
@@ -1535,7 +1562,7 @@
   function paramSource(el, shape) {
     var optionsQuery = attr(el, "options-query");
     if (optionsQuery) {
-      return fetchQuery(optionsQuery, null).then(function (result) {
+      return fetchQuery(optionsQuery, null, true).then(function (result) {
         var index = result.columns.indexOf(attr(el, "options-column"));
         if (!result.ok || index < 0) { return { note: "Options unavailable" }; }
         if (result.truncated || result.rows.length > PARAM_OPTIONS_LIMIT) { return { note: "Too many options" }; }
@@ -2747,7 +2774,7 @@
       }
       this.build([], "Loading options");
       whenReady().then(function (available) {
-        return available ? fetchQuery(optionsQuery, null) : normalise(null);
+        return available ? fetchQuery(optionsQuery, null, true) : normalise(null);
       }).then(function (result) {
         if (!self.isConnected) { return; }
         var found = optionValues(result, attr(self, "options-column"));
@@ -2965,7 +2992,21 @@
     }
   });
 
-  window.AgnesComponents = { version: CONTRACT_VERSION };
+  window.AgnesComponents = {
+    version: CONTRACT_VERSION,
+    unpainted: function () {
+      return registry.filter(function (el) { return el._ticket !== el._paintedTicket; }).length;
+    },
+    bindings: function () {
+      return registry.map(function (el) {
+        return {
+          painted: el._ticket === el._paintedTicket,
+          queries: el.queries(),
+          outcomes: (el._outcomes || []).map(function (outcome) { return Object.assign({}, outcome); })
+        };
+      });
+    }
+  };
 
   define("agnes-kpi", function (el) { return [attr(el, "query"), attr(el, "target-query")]; }, renderKpi);
   define("agnes-table", queryOf, renderTable);

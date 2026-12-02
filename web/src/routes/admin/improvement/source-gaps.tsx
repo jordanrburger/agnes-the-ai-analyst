@@ -276,6 +276,7 @@ function SourceGapsRoute() {
             empty={<StateView state="empty" message={GAP_EMPTY[view]} />}
             body={{
               columns: ROUTED_GAP_COLUMNS,
+              tableExtraClassName: 'data-table--top',
               rowKey: (row) => row.gap_id,
               onRowActivate: (row) => open(row.gap_id),
               selection:
@@ -366,6 +367,7 @@ function SourceGapsRoute() {
             empty={<StateView state="empty" message="No gap found in conversations is waiting." />}
             body={{
               columns: CONVERSATION_GAP_COLUMNS,
+              tableExtraClassName: 'data-table--top',
               rowKey: (row) => row.id,
               onRowActivate: (row) => open(row.id),
               rowActions: (row) =>

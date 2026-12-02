@@ -596,7 +596,8 @@ SWEEP: dict[str, SweptFlag] = {
     "memory_decision_offers": SweptFlag(
         ("corporate_memory_v2", "decision_offers"),
         (StatusProbe("analyst_a", "/api/decision-offers", (404,), (200, 501), off_code="decision_offers_disabled"),),
-        inert_while_off=("corporate_memory_v2", "company_decisions"),
+        surface_needs_on=("corporate_memory_v2", "company_decisions"),
+        surface_needs_off=("brain_autopilot",),
     ),
     "memory_decision_offers_claude_code": SweptFlag(
         ("corporate_memory_v2", "decision_offers_claude_code"),
@@ -654,6 +655,9 @@ SWEEP: dict[str, SweptFlag] = {
     ),
     "knowledge_repository_search_index": SweptFlag(
         ("features", "knowledge_repository_search_index"), inert_while_off=("knowledge_repository",)
+    ),
+    "collections_search_index": SweptFlag(
+        ("features", "collections_search_index"), inert_while_off=("search_index_mirror",)
     ),
     "knowledge_repository_capture": SweptFlag(
         ("features", "knowledge_repository_capture"), inert_while_off=("knowledge_repository",)

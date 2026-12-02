@@ -104,6 +104,7 @@ from app.artifacts.reader_auth import (
     encode_return_cookie,
     mint_csrf,
     mint_data_token,
+    render_bound,
     passage_fragment,
     renew_data_token,
     resolve_reader_context,
@@ -3889,8 +3890,9 @@ def version_embed(
         if isinstance(granted, str):
             return _embed_gate_response(request, share_id, granted)
         ctx = granted
-        if (ctx.asset_binding or {}).get("sb") == "preview":
-            mode = "preview"
+        granted_kind = str((ctx.asset_binding or {}).get("sb") or "")
+        if granted_kind in ("preview", "render"):
+            mode = granted_kind
     elif c:
         redeemed = _embed_code_context(request, share_id, number, c, ask=ask == "1", view=view == "1")
         if isinstance(redeemed, str):
@@ -3940,9 +3942,13 @@ def version_embed(
             tail += _measured_tail(ctx, request, number) + presence_tag
             _record_read(ctx, number, source="page")
         body = _chain(body, tail)
-    preview_tail = _preview_data_tail(ctx, number) if mode == "preview" else None
-    if preview_tail:
-        body = _chain(body, preview_tail)
+    grant_tail = None
+    if mode == "preview":
+        grant_tail = _preview_data_tail(ctx, number)
+    elif mode == "render":
+        grant_tail = _render_data_tail(ctx, number, version)
+    if grant_tail:
+        body = _chain(body, grant_tail)
     response = StreamingResponse(_bounded(body), media_type="text/html; charset=utf-8")
     apply_content_headers(
         response,
@@ -3955,7 +3961,7 @@ def version_embed(
         csp=embed_csp(
             asset_origin_for(request),
             parent,
-            ask=mode in ("ask", "view") or bool(preview_tail),
+            ask=mode in ("ask", "view") or bool(grant_tail),
             assets=assets_source_for(request),
             google_frames=plan.google_frames,
             presence=bool(presence_tag),
@@ -4492,6 +4498,36 @@ def _preview_data_tail(ctx: ReaderContext, number: int) -> bytes | None:
         ttl_s=ttl,
         read_only=True,
         binding=dict(binding),
+    )
+    tag = pages.live_data_script_tag(str(pub["share_id"]), token, ttl_s=ttl, version=int(number))
+    return ("\n" + tag).encode("utf-8")
+
+
+def _render_data_tail(ctx: ReaderContext, number: int, version: dict | None) -> bytes | None:
+    from app.render.settings import GRANT_SLACK_S, settings
+
+    pub = ctx.artifact
+    binding = ctx.asset_binding or {}
+    job_id = str(binding.get("job") or "")
+    if binding.get("sb") != "render" or not job_id or (pub.get("data_mode") or "none") == "none":
+        return None
+    if ctx.actor is None or not ctx.actor.get("id"):
+        return None
+    from app.render.grants import binding_authority
+
+    if binding_authority(job_id, str(ctx.actor["id"]), pub) is None:
+        return None
+    data_number = reader_version(pub)
+    head = version if (version or {}).get("number") == data_number else _version_for_token(ctx, data_number)
+    ttl = settings().timeout_seconds + GRANT_SLACK_S
+    token = mint_data_token(
+        pub,
+        user_id=str(ctx.actor["id"]),
+        version_number=int(number),
+        queries_hash=(head or {}).get("queries_hash"),
+        ttl_s=ttl,
+        read_only=True,
+        binding={"sb": "render", "job": job_id},
     )
     tag = pages.live_data_script_tag(str(pub["share_id"]), token, ttl_s=ttl, version=int(number))
     return ("\n" + tag).encode("utf-8")
@@ -6675,7 +6711,7 @@ async def data_filtered_run(request: Request, name: str, ctx: DataContext = _DAT
     from starlette.concurrency import run_in_threadpool
 
     body = await _json_body(request)
-    if view_as_refresh_refused(ctx.artifact, ctx.claims):
+    if view_as_refresh_refused(ctx.artifact, ctx.claims) and not render_bound(ctx.claims):
         raise ArtifactError("view_as_read_only", 403, "a view-as session on a shared report cannot run filters")
     hold = _viewer_hold(ctx)
     if hold:
