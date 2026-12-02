@@ -35,7 +35,7 @@ def _target(drafts: list[dict[str, Any]]) -> dict[str, Any] | None:
     filled = [draft for draft in drafts if _has_types(draft)]
     if filled:
         return max(filled, key=lambda draft: draft["updated_at"])
-    return drafts[0] if drafts else None
+    return next((draft for draft in drafts if draft.get("created_by") is None), None)
 
 
 def _documents_everyone_reads(seen_until: str | None) -> list[dict[str, Any]]:

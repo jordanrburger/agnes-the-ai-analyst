@@ -104,11 +104,8 @@ export function pickDraft(drafts: Draft[], stored: string | null): Draft | null 
   if (mine && (hasTypes(mine) || mine.document_sample?.length || mine.questions?.length))
     return mine
   const waiting = drafts.find((draft) => draft.suggestions?.length)
-  if (waiting) return waiting
-  const filled = drafts
-    .filter(hasTypes)
-    .sort((a, b) => (b.updated_at ?? '').localeCompare(a.updated_at ?? ''))
-  return filled[0] ?? mine ?? drafts[0] ?? null
+  const automatic = drafts.find((draft) => !draft.created_by && hasTypes(draft))
+  return waiting ?? automatic ?? mine ?? null
 }
 
 export function ontologyApi(api: ApiClient) {

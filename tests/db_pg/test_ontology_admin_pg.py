@@ -555,11 +555,17 @@ def test_auto_proposal_fills_a_draft_then_only_suggests(tmp_path, monkeypatch, p
     base = f"/api/admin/ontology/drafts/{draft['id']}/suggestions"
     early = client.post(f"{base}/{ids['owned_by']}/accept", headers=headers)
     assert early.status_code == 409 and "team" in early.json()["detail"]["message"]
+    renamed = client.put(
+        f"/api/admin/ontology/drafts/{draft['id']}",
+        json={"node_types": {"app": {"description": "Edited by hand."}}, "node_type_renames": {"app": "service"}},
+        headers=headers,
+    ).json()
+    assert {s["spec"].get("src") for s in renamed["suggestions"] if s["name"] == "owned_by"} == {"app"}
     assert client.post(f"{base}/{ids['team']}/accept", headers=headers).status_code == 200
     assert client.post(f"{base}/{ids['owned_by']}/accept", headers=headers).status_code == 200
     after = client.post(f"{base}/{ids['vendor']}/dismiss", headers=headers).json()
-    assert after["node_types"]["service"] == {"description": "Edited by hand."}
-    assert set(after["node_types"]) == {"service", "team"} and set(after["edge_types"]) == {"owned_by"}
+    assert after["node_types"]["app"] == {"description": "Edited by hand."}
+    assert set(after["node_types"]) == {"app", "team"} and set(after["edge_types"]) == {"owned_by"}
     assert after["suggestions"] == []
 
     _add_document(corpus_id, "invoice.md", "An invoice.")

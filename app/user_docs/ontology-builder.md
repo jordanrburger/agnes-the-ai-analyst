@@ -29,8 +29,10 @@ Use **Continue** and **Back** to move between steps in any order.
 An instance with `features.ontology_auto_proposal` on checks once an hour for
 newly imported documents and calls the model at most once a day.
 
-- With an empty draft it fills it with a proposal. Review, test and publish it
-  as usual; nothing is published for you.
+- With no draft that has types it fills a draft of its own, never one you
+  started. Review, test and publish it as usual; nothing is published for you.
+- It reads a sample of up to 12 of the documents that are new since its last
+  check, not every one of them.
 - With a draft that has types it only **suggests** missing ones. They wait in
   **Suggested types** on the Review step. **Add** puts a type into
   the draft, where you can rename or edit it. **Dismiss** removes it, and its

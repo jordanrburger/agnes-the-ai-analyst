@@ -278,6 +278,19 @@ class OntologyDraftsPgRepository:
                     {"auto": json.dumps(change(dict(row))), "id": draft_id},
                 )
 
+    def rename_suggested_ends(self, draft_id: str, renames: dict[str, str]) -> None:
+        new_names = {old: new for new, old in renames.items()}
+
+        def rename(row: dict) -> dict:
+            pending = row["auto"].get("suggestions") or []
+            for item in pending:
+                for end in ("src", "dst"):
+                    if item["spec"].get(end) in new_names:
+                        item["spec"][end] = new_names[item["spec"][end]]
+            return row["auto"]
+
+        self.edit_auto(draft_id, rename)
+
     def resolve_suggestion(self, draft_id: str, suggestion_id: str, accept: bool) -> dict | None:
         with self._engine.begin() as conn:
             row = (

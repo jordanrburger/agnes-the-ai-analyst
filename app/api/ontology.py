@@ -263,7 +263,12 @@ def _file_readable(entry: Any, scope: ReadScope, reserved: frozenset[str]) -> bo
         return False
     if str(collection_id) in scope.text_withheld_collections:
         return False
-    return scope.can_read_corpus(str(collection_id)) and scope.sp_allows_file(str(file_id))
+    if not (scope.can_read_corpus(str(collection_id)) and scope.sp_allows_file(str(file_id))):
+        return False
+    from src.repositories import corpus_files_repo
+
+    current = corpus_files_repo().get(str(file_id))
+    return current is None or current.get("corpus_id") == collection_id
 
 
 def _without_hidden_example(spec: Any, scope: ReadScope, reserved: frozenset[str]) -> Any:
@@ -466,6 +471,9 @@ def update_draft(
         if body.expected_updated_at is not None:
             raise HTTPException(status_code=409, detail="The draft changed. Review the latest draft and try again.")
         raise HTTPException(status_code=404, detail="draft_not_found")
+    if body.node_type_renames:
+        ontology_drafts_repo().rename_suggested_ends(draft_id, body.node_type_renames)
+        row = ontology_drafts_repo().get(draft_id) or row
     return _visible_draft(row, scope)
 
 
@@ -475,9 +483,7 @@ def _resolve_suggestion(draft_id: str, suggestion_id: str, accept: bool, scope: 
     try:
         row = ontology_drafts_repo().resolve_suggestion(draft_id, suggestion_id, accept)
     except DraftTypeConflict as exc:
-        raise HTTPException(
-            status_code=409, detail={"error": "suggestion_conflict", "message": exc.args[0]}
-        ) from exc
+        raise HTTPException(status_code=409, detail={"error": "suggestion_conflict", "message": exc.args[0]}) from exc
     if row is None:
         raise HTTPException(status_code=404, detail="draft_not_found")
     return _visible_draft(row, scope)
