@@ -1130,3 +1130,32 @@ def test_query_repeats_a_param_into_a_list_and_list_colon_sends_an_empty_one(run
     prefixed = runner.invoke(app, ["artifact", "query", "p1", "q1", "--param", "tag=list:active"])
     assert prefixed.exit_code == 0, prefixed.output
     assert api.calls[-1][2]["json"] == {"params": {"tag": "list:active"}}
+
+
+def test_data_status_prints_the_servers_withheld_and_failed_lists(runner, api):
+    api.route(
+        "GET",
+        "/api/artifacts/p1/live-data-status",
+        httpx.Response(
+            200,
+            json={
+                "mode": "shared",
+                "version": 2,
+                "scope": "shared",
+                "reason": None,
+                "queries": [{"name": "rev", "state": "withheld"}, {"name": "tickets", "state": "ready"}],
+                "withheld": ["rev"],
+                "failed_updates": ["tickets"],
+                "not_computed": [],
+                "last_error": {"query": "tickets", "code": "refresh_failed", "message": "The last refresh failed."},
+                "refresh": {"state": "running"},
+            },
+        ),
+    )
+    result = runner.invoke(app, ["artifact", "data-status", "p1"])
+    assert result.exit_code == 0, result.output
+    assert "withheld: rev" in result.output
+    assert "failed updates: tickets" in result.output
+    assert "last error: tickets: The last refresh failed." in result.output
+    assert "refresh: running" in result.output
+    assert result.output.rstrip().endswith("source: server")

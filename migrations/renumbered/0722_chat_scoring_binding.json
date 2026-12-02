@@ -1,7 +1,8 @@
 {
   "apply": [
     "0721_conflict_items_index",
-    "0722_embedding_fill"
+    "0722_embedding_fill",
+    "0723_artifact_query_timing"
   ],
-  "stamp": "0724_chat_scoring_binding"
+  "stamp": "0725_chat_scoring_binding"
 }

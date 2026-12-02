@@ -9,6 +9,7 @@ import os
 import re
 import resource
 import sys
+import time
 import uuid
 from typing import Any
 
@@ -282,7 +283,9 @@ def main(argv: list[str]) -> int:
             name = query.get("name") if isinstance(query, dict) else None
             if not isinstance(name, str) or name in results:
                 raise ChildFailure("fetch_sql_invalid_input", "a query name is missing or repeated")
-            results[name] = run_query(con, query, budget, per_query)
+            started = time.monotonic()
+            result = run_query(con, query, budget, per_query)
+            results[name] = {**result, "duration_ms": max(0, int(round((time.monotonic() - started) * 1000)))}
         con.close()
     except ChildFailure as exc:
         _emit({"fatal": {"error": exc.code, "message": exc.message[:MAX_MESSAGE_CHARS]}})

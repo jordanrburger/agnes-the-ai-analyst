@@ -1317,6 +1317,8 @@ POSTURE: dict[str, str] = {
     "POST /api/admin/issue-connectors/{connector_id}/resync": "issue_connector.resync",
     "POST /api/issue-connector/v1/reports": "issue.connector_report_filed",
     "POST /api/issue-connector/v1/comments": "issue.connector_comment_added",
+    "POST /api/issue-connector/v1/comments/{comment_id}/uploads": "issue.comment_upload",
+    "PUT /api/issue-connector/v1/reports/{report_id}/screenshot": "issue.screenshot",
     "POST /api/issue-connector/v1/resolve": "issue.connector_resolved",
     "POST /api/issue-connector/v1/answer": "issue.connector_answered",
     "POST /api/issue-connector/v1/followups": "issue.connector_followup_added",
@@ -3056,6 +3058,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/artifacts/{artifact_id}/space-members": "artifact.read",
     "GET /api/artifacts/{artifact_id}/spaces": "artifact.read",
     "GET /api/artifacts/{artifact_id}/data-status": "exempt:ui_support",
+    "GET /api/artifacts/{artifact_id}/live-data-status": "artifact.read",
     "GET /api/artifacts/{artifact_id}/data-progress": "exempt:noise",
     "GET /api/artifacts/{artifact_id}/presence": "artifact.presence.read",
     "GET /api/artifacts/{artifact_id}/pages": "artifact.read",
@@ -4198,6 +4201,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "admin_data_apps_gc": "data_app.gc_run",
     # wave 2: live data, readership, webhooks, audience
     "artifact_data": "artifact.read",
+    "artifact_data_status": "artifact.read",
     # Ask Agnes in Artifacts, phase 1 (spec 2026-09-27) -- same posture as
     # the underlying REST routes each self-calls.
     "artifact_read": "artifact.read",

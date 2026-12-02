@@ -2785,8 +2785,21 @@ class TestIssueConnectorsSmoke:
         assert filed.status_code == 201, filed.text
         via = client.get(f"/api/issues/{filed.json()['report']['id']}", headers=admin).json()["via"]
         assert via["thread_url"] == "https://chat.example.com/t/1", via
-        comment = {"thread_ref": "T1", "message_id": "M2", "poster": poster, "body": "Still broken"}
-        assert client.post("/api/issue-connector/v1/comments", json=comment, headers=token).status_code == 201
+        comment = {"thread_ref": "T1", "message_id": "M2", "poster": poster, "body": "", "attachment_count": 1}
+        commented = client.post("/api/issue-connector/v1/comments", json=comment, headers=token)
+        assert commented.status_code == 201, commented.text
+        octets = {**token, "Content-Type": "application/octet-stream"}
+        uploaded = client.post(
+            f"/api/issue-connector/v1/comments/{commented.json()['comment_id']}/uploads",
+            params={"filename": "log.txt"},
+            content=b"trace",
+            headers=octets,
+        )
+        assert uploaded.status_code == 201 and uploaded.json()["size_bytes"] == 5, uploaded.text
+        shot = client.put(
+            f"/api/issue-connector/v1/reports/{filed.json()['report']['id']}/screenshot", content=b"x", headers=octets
+        )
+        assert shot.status_code == 409 and shot.json()["detail"]["error"] == "screenshot_not_expected", shot.text
         resolve = {"thread_ref": "T1", "actor": poster}
         refused = client.post("/api/issue-connector/v1/resolve", json=resolve, headers=token)
         assert refused.status_code == 403 and refused.json()["detail"]["error"] == "actor_cannot_resolve", refused.text
