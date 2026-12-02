@@ -253,6 +253,9 @@ def test_derive_checks_reads_figures_with_the_parser(monkeypatch):
             "2024 orders shipped.": _reply(values=[("orders", "2024", "orders")]),
             "Churn is 12.345%.": _reply(values=[("churn", "12.345%", "")]),
             "ROI was 1,200 %.": _reply(values=[("roi", "1,200 %", "")]),
+            "ROI was -1,200 %.": _reply(values=[("roi", "-1,200 %", "")]),
+            "Churn is 12345%.": _reply(values=[("churn", "12345%", "")]),
+            "Churn is 12.3450%.": _reply(values=[("churn", "12.3450%", "")]),
             "Churn is 12.3456%.": _reply(values=[("churn", "12.3456%", "")]),
             "In 2024, we shipped 2024 orders.": _reply(values=[("orders", "2024", "orders")]),
             "We shipped 2100 orders, not 2024 orders.": _reply(
@@ -281,10 +284,15 @@ def test_derive_checks_reads_figures_with_the_parser(monkeypatch):
     with pytest.raises(LLMFormatError):
         derive_checks("Top seller?", "Alice sold 40 units.")
     assert len(stub.seen) == 7
-    with pytest.raises(AmbiguousFigure, match="Write 12345% or 12.345%"):
+    with pytest.raises(AmbiguousFigure, match="Write 12345% or 12.3450%"):
         derive_checks("Churn?", "Churn is 12.345%.")
     with pytest.raises(AmbiguousFigure, match="Write 1200% or 1.2%"):
         derive_checks("ROI?", "ROI was 1,200 %.")
+    with pytest.raises(AmbiguousFigure, match="Write -1200% or -1.2%"):
+        derive_checks("ROI?", "ROI was -1,200 %.")
+    for spelled, meant, tolerance in (("12345%", "12345", "0.5"), ("12.3450%", "12.345", "0.0005")):
+        churned = derive_checks("Churn?", f"Churn is {spelled}.").checks.values
+        assert [(v.value, v.tolerance) for v in churned] == [(Decimal(meant), Decimal(tolerance))]
     churn = derive_checks("Churn?", "Churn is 12.3456%.").checks.values
     assert [(v.value, v.unit, v.tolerance) for v in churn] == [(Decimal("12.3456"), "%", Decimal("0.00005"))]
     roi = _checks(values=[ExpectedValue("roi", Decimal("1200"), "%", None, Decimal("0.5"))])
