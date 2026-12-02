@@ -88,6 +88,7 @@ def upgrade() -> None:
         sa.Column("version", sa.Integer(), nullable=False, server_default=sa.text("1")),
         sa.Column("updated_by", sa.String(), nullable=False),
         _ts("updated_at"),
+        _ts("removed_at", nullable=True),
         sa.UniqueConstraint("question_id", "persona_id", name="uq_brain_score_expectations_pair"),
     )
     op.create_index("ix_brain_score_expectations_persona", "brain_score_expectations", ["persona_id"])

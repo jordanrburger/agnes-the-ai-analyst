@@ -9,6 +9,7 @@ import typer
 from cli.api_paths import encode_segment
 from cli.client import api_delete, api_get, api_patch, api_post, error_detail, error_detail_object
 from cli.commands.admin_artifacts import resolve_user_id
+from cli.lib.terminal_text import terminal_plain
 from cli.lib.user_input import read_user_text_or_stdin
 
 brain_score_app = typer.Typer(
@@ -27,13 +28,14 @@ brain_score_app.add_typer(questions_app, name="questions")
 brain_score_app.add_typer(personas_app, name="personas")
 
 _BASE = "/api/admin/brain-score"
-_CONTROL = re.compile("[\\x00-\\x1f\\x7f-\\x9f\\u200b-\\u200f\\u2028-\\u202e\\u2066-\\u2069]")
+_INVISIBLE = re.compile("[\\u200b-\\u200f\\u2028-\\u202e\\u2066-\\u2069]")
 _CANDIDATES_SHOWN = 10
 _DISABLED = "brain_score_disabled"
+_SAVE_TIMEOUT_S = 240.0
 
 
 def _plain(value: object) -> str:
-    return " ".join(_CONTROL.sub(" ", str(value if value is not None else "")).split())
+    return " ".join(terminal_plain(_INVISIBLE.sub(" ", str(value if value is not None else ""))).split())
 
 
 def _block(value: object) -> str:
@@ -46,7 +48,7 @@ def _stop(message: str) -> typer.Exit:
 
 
 def _fail(resp) -> typer.Exit:
-    typer.echo(f"Failed: {error_detail(resp)}", err=True)
+    typer.echo(f"Failed: {_block(error_detail(resp))}", err=True)
     detail = error_detail_object(resp)
     if resp.status_code == 404 and isinstance(detail, dict) and detail.get("error") == _DISABLED:
         typer.echo("Brain Score is switched off on this server.", err=True)
@@ -138,14 +140,14 @@ def _per_person(entries: list[str], personas: list[dict]) -> dict[str, str]:
 
 
 def _should_use(name: str) -> dict:
-    found = _ok(api_get(f"{_BASE}/definitions", params={"q": name}))["data"]
+    found = _ok(api_get(f"{_BASE}/definitions", params={"q": name.strip(), "exact": "true"}))["data"]
     exact = [d for d in found if d["name"].casefold() == name.strip().casefold()]
     if len(exact) == 1:
         return {"kind": exact[0]["kind"], "id": exact[0]["id"]}
-    lines = "\n".join(f"  {_plain(d['name'])} ({_plain(d['kind'])})" for d in found) or "  none"
     if exact:
+        lines = "\n".join(f"  {_plain(d['name'])} ({_plain(d['kind'])}, {_plain(d['id'])})" for d in exact)
         raise _stop(f"More than one definition is named {_plain(name)!r}:\n{lines}")
-    raise _stop(f"No certified query or metric is named {_plain(name)!r}. Matches:\n{lines}")
+    raise _stop(f"No certified query or metric you can read is named {_plain(name)!r}.")
 
 
 def _hidden_notice(names: list[str]) -> None:
@@ -343,7 +345,7 @@ def add_question(
         body["expected_text"] = _answer_text(expected)
     if should_use is not None:
         body["trusted_path"] = _should_use(should_use)
-    saved = _ok(api_post(f"{_BASE}/sets/{encode_segment(set_id)}/questions", json=body), 201)
+    saved = _ok(api_post(f"{_BASE}/sets/{encode_segment(set_id)}/questions", json=body, timeout=_SAVE_TIMEOUT_S), 201)
     _saved_question(saved, personas, as_json, "Added")
 
 
@@ -396,7 +398,7 @@ def edit_question(
         body["repeats"] = repeats
     if should_use is not None:
         body["trusted_path"] = _should_use(should_use)
-    saved = _ok(api_patch(f"{_BASE}/questions/{encode_segment(question_id)}", json=body))
+    saved = _ok(api_patch(f"{_BASE}/questions/{encode_segment(question_id)}", json=body, timeout=_SAVE_TIMEOUT_S))
     _saved_question(saved, personas, as_json, "Saved")
 
 

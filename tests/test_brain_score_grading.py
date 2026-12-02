@@ -42,6 +42,11 @@ def test_amounts_in_czech_and_english_formats():
     assert amount("31 496 540 Kč").value == Decimal("31496540")
     assert amount("the rate is 27 percent").percent and amount("27 procent").percent
     assert [a.raw for a in find_amounts("in 2026 and 202609") if a.money_like] == []
+    assert [a.value for a in find_amounts("12.3456 % or 12,3456 and 1,234,567")] == [
+        Decimal("12.3456"),
+        Decimal("12.3456"),
+        Decimal("1234567"),
+    ]
 
 
 def _checks(**overrides):
@@ -238,6 +243,7 @@ def test_derive_checks_reads_figures_with_the_parser(monkeypatch):
             "Margin 12,5 % then.": _reply(kind="claim", values=[("margin", "12,5 %", "", "2025")]),
             "Margin 12,5 % in Q3.": _reply(kind="claim", values=[("margin", "12,5 %", "", "Q3 2026")]),
             "Alice sold 40 units.": _reply(kind="list", values=[("units", "40", "units")], statements=["Alice"]),
+            "2024 orders shipped.": _reply(values=[("orders", "2024", "orders")]),
         }
     )
     monkeypatch.setattr("src.brain_score.checks._extractor", lambda: stub)
@@ -261,6 +267,9 @@ def test_derive_checks_reads_figures_with_the_parser(monkeypatch):
     with pytest.raises(LLMFormatError):
         derive_checks("Top seller?", "Alice sold 40 units.")
     assert len(stub.seen) == 7
+    counted = derive_checks("How many orders shipped?", "2024 orders shipped.").checks.values
+    assert [(v.value, v.unit) for v in counted] == [(Decimal("2024"), "orders")]
+    assert grade_answer("We shipped 2024 orders.", _checks(values=counted), "", judge=_Judge()).grade == "right"
 
 
 def test_derive_checks_refuses_text_without_a_checkable_claim(monkeypatch):

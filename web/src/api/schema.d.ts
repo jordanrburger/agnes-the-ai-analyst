@@ -61335,6 +61335,7 @@ export interface operations {
         parameters: {
             query?: {
                 q?: string;
+                exact?: boolean;
             };
             header?: {
                 authorization?: string | null;

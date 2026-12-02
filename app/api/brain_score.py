@@ -383,7 +383,8 @@ def edit_question(question_id: str, body: BrainScoreQuestionEditIn, admin: dict 
     """Edit a question and its expected answers.
 
     Send `versions` for each expected answer you change; a newer save answers 409 `expectation_changed`.
-    A missing `trusted_path` keeps it, null clears it. Expected answers of personas you may not view as stay untouched.
+    A missing `trusted_path` keeps it, null clears it. Expected answers of personas you may not view as stay untouched,
+    so rewording the question while one of them has an expected answer answers 403 `hidden_expectations`.
     """
     trusted_path = _path_sent(body) if "trusted_path" in body.model_fields_set else UNSET
     return _served(
@@ -445,10 +446,14 @@ def find_people(q: str = Query("", max_length=service.QUERY_MAX), admin: dict = 
 def find_definitions(
     request: Request,
     q: str = Query("", max_length=service.QUERY_MAX),
+    exact: bool = Query(False),
     admin: dict = Depends(require_admin),
     conn: Any = Depends(_get_db),
 ):
-    """Readable approved metrics and certified queries matching `q` (the Should use picker), at most 20."""
+    """Readable approved metrics and certified queries matching `q` (the Should use picker), at most 20.
+
+    With `exact=true` only definitions named exactly `q` (ignoring case) are listed, filtered before the cut.
+    """
     governed = get_metric_governance_enabled()
     catalog = build_catalog(
         request,
@@ -473,5 +478,7 @@ def find_definitions(
             {"kind": "certified_query", "id": query["id"], "name": query["title"]}
             for query, _ in readable_certified_queries(admin, conn, q=q or None, state="certified")
         ]
+    if exact:
+        found = [d for d in found if d["name"].casefold() == q.strip().casefold()]
     found.sort(key=lambda d: (d["name"].casefold(), d["kind"], d["id"]))
     return {"data": found[:DEFINITIONS_SHOWN], "has_more": len(found) > DEFINITIONS_SHOWN, "next_cursor": None}

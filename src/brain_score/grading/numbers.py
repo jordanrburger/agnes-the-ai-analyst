@@ -20,7 +20,7 @@ _CURRENCY_BEFORE = re.compile(r"(?:€|\$|czk|eur|usd)[" + _SPACES + r"]?$", re.
 _NUMBER = re.compile(
     r"(?P<neg>[" + _MINUS + r"][" + _SPACES + r"]?)?"
     r"(?P<paren>\()?"
-    r"(?P<body>\d{1,3}(?P<sep>[" + _SPACES + r".,'])\d{3}(?:(?P=sep)\d{3})*(?:[.,]\d+)?|\d+(?:[.,]\d+)?)"
+    r"(?P<body>\d{1,3}(?P<sep>[" + _SPACES + r".,'])\d{3}(?:(?P=sep)\d{3})*(?!\d)(?:[.,]\d+)?|\d+(?:[.,]\d+)?)"
     r"(?P<close>(?(paren)\)|))"
 )
 _YEAR = re.compile(r"(?:19|20)\d{2}")
@@ -213,6 +213,13 @@ def first_mention(text: str, needle: str) -> int | None:
         return None
     pos = normalise(text).find(pin)
     return pos if pos >= 0 else None
+
+
+def counted(text: str, end: int, unit: str) -> bool:
+    pin = normalise(unit)
+    if not pin or pin == "%":
+        return False
+    return re.match(re.escape(pin) + r"(?!\w)", normalise(text[end : end + len(unit) + 8])) is not None
 
 
 def mentions_word(text: str, needle: str) -> bool:
