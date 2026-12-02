@@ -335,6 +335,12 @@ class PersonalAgentsPgRepository:
         counts["retired"] = int(soft_delete_on(conn, from_agent_id))
         return {key: value for key, value in counts.items() if value}
 
+    def set_merged_alias_on(self, conn: Connection, user_id: str, agent_id: str) -> None:
+        conn.execute(
+            sa.text("UPDATE personal_agents SET merged_agent_id = :aid WHERE user_id = :uid"),
+            {"uid": user_id, "aid": agent_id},
+        )
+
     def drop_on(self, conn: Connection, user_id: str) -> dict[str, Any] | None:
         row = (
             conn.execute(sa.text("DELETE FROM personal_agents WHERE user_id = :uid RETURNING *"), {"uid": user_id})

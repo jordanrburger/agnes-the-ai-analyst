@@ -1380,6 +1380,13 @@ def _assistant(env, user_id: str, email: str, about: str) -> tuple[str, str]:
     return default, plain.id
 
 
+def _chief_of_staff_on(monkeypatch) -> None:
+    from app import switches
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: True if name == "chief_of_staff" else real(name))
+
+
 def test_merge_folds_the_duplicates_assistant_into_the_survivors_and_a_dry_run_only_counts(env, monkeypatch):
     import app.api.users as users_api
     from src.repositories import agent_schedules_repo, agents_repo, personal_agents_repo, standing_instructions_repo
@@ -1389,6 +1396,7 @@ def test_merge_folds_the_duplicates_assistant_into_the_survivors_and_a_dry_run_o
 
     monkeypatch.setattr(users_api, "stop_user_sessions", stopped)
     _switch_on(env)
+    _chief_of_staff_on(monkeypatch)
     kept, _ = _assistant(env, "analyst1", ORIGINAL, "I run analytics.")
     gone, chat = _assistant(env, "dup1", DUPLICATE, "I like short answers.")
     agent_schedules_repo().create(id="s-dup", agent_id=gone, name="Brief", schedule="daily 08:00", prompt="Brief me.")
@@ -1406,6 +1414,7 @@ def test_merge_folds_the_duplicates_assistant_into_the_survivors_and_a_dry_run_o
     assert preview.status_code == 200, preview.text
     counted = preview.json()["assistant_merged"]
     assert (counted.get("conversations"), counted.get("agent_schedules"), counted.get("binding_dropped")) == (2, 1, 1)
+    assert (preview.json()["assistant_kept"], preview.json()["assistants_retired"]) == (kept, [gone])
     assert personal_agents_repo().get("dup1")["agent_id"] == gone
     assert agents_repo().get_by_id(gone)["deleted_at"] is None
     assert _scalar(env, "SELECT agent_id FROM agent_schedules WHERE id = 's-dup'") == gone
@@ -1449,5 +1458,68 @@ def test_merge_moves_the_duplicates_assistant_whole_when_the_survivor_has_none(e
     binding = personal_agents_repo().get("analyst1")
     assert (binding["agent_id"], binding["about"]) == (gone, "I like short answers.")
     assert agents_repo().get_by_id(gone)["owner_user_id"] == "analyst1"
+    assert agents_repo().get_by_id(gone)["deleted_at"] is None
+    assert _scalar(env, "SELECT agent_id FROM chat_sessions WHERE id = :id", id=chat) == gone
+
+
+def _legacy_assistant(env, user_id: str, slug: str) -> str:
+    from src.repositories import agents_repo, personal_agents_repo
+
+    agent_id = f"cos-{user_id}"
+    agents_repo().create(
+        id=agent_id, owner_user_id=user_id, name="Chief of Staff", slug=slug, system_prompt="", status="ready"
+    )
+    with env.engine.begin() as conn:
+        personal_agents_repo().rebind(conn, user_id, agent_id)
+    return agent_id
+
+
+def test_merge_folds_a_separate_chief_of_staff_of_either_account_and_its_links_keep_resolving(env, monkeypatch):
+    from src.repositories import agent_schedules_repo, agents_repo, personal_agents_repo
+
+    _chief_of_staff_on(monkeypatch)
+    kept, _ = _assistant(env, "analyst1", ORIGINAL, "I run analytics.")
+    gone, _ = _assistant(env, "dup1", DUPLICATE, "I like short answers.")
+    survivor_legacy = _legacy_assistant(env, "analyst1", "chief-of-staff")
+    merged_legacy = _legacy_assistant(env, "dup1", "chief-of-staff-dup")
+    agent_schedules_repo().create(
+        id="s-old", agent_id=survivor_legacy, name="Brief", schedule="daily 08:00", prompt="Brief me."
+    )
+    agent_schedules_repo().create(
+        id="s-dup", agent_id=merged_legacy, name="Brief", schedule="daily 09:00", prompt="Brief me too."
+    )
+
+    preview = _merge(keep_email="survivor", dry_run=True)
+
+    assert (preview.assistant_kept, preview.assistants_retired) == (kept, [survivor_legacy, merged_legacy, gone])
+    assert personal_agents_repo().get("analyst1")["agent_id"] == survivor_legacy
+
+    report = _merge(keep_email="survivor")
+
+    assert (report.assistant_kept, report.assistants_retired) == (kept, [survivor_legacy, merged_legacy, gone])
+    assert report.assistant_merged["retired"] == 3
+    binding = personal_agents_repo().get("analyst1")
+    assert (binding["agent_id"], binding["merged_agent_id"]) == (kept, survivor_legacy)
+    assert personal_agents_repo().get("dup1") is None
+    for retired in (survivor_legacy, merged_legacy, gone):
+        assert agents_repo().get_by_id(retired)["deleted_at"] is not None
+    moved = "SELECT string_agg(agent_id, ',' ORDER BY id) FROM agent_schedules WHERE id IN ('s-old', 's-dup')"
+    assert _scalar(env, moved) == f"{kept},{kept}"
+    for ref in (survivor_legacy, "chief-of-staff", gone):
+        assert agents_repo().get_runnable_by_slug("analyst1", ref)["id"] == kept
+
+
+def test_merge_with_the_chief_of_staff_switch_off_leaves_both_assistants_as_before(env):
+    from src.repositories import agents_repo, personal_agents_repo
+
+    kept, _ = _assistant(env, "analyst1", ORIGINAL, "I run analytics.")
+    gone, chat = _assistant(env, "dup1", DUPLICATE, "I like short answers.")
+
+    report = _merge(keep_email="survivor")
+
+    assert (report.assistant_merged, report.assistant_kept, report.assistants_retired) == ({}, None, [])
+    survivor = personal_agents_repo().get("analyst1")
+    assert (survivor["agent_id"], survivor["merged_agent_id"], survivor["about"]) == (kept, None, "I run analytics.")
+    assert personal_agents_repo().get("dup1")["agent_id"] == gone
     assert agents_repo().get_by_id(gone)["deleted_at"] is None
     assert _scalar(env, "SELECT agent_id FROM chat_sessions WHERE id = :id", id=chat) == gone

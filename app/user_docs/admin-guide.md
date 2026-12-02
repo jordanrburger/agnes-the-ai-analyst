@@ -400,15 +400,21 @@ What to know before you run them:
   grant is revoked, which only the client does when you disconnect it there:
   revoking the original's sessions stops it on the REST API but not on the
   streamable MCP transport, and its refresh token can get a new access token.
-- **Two personal assistants become one.** Each account's default agent is
-  its personal assistant. When only the duplicate has one, it moves to the
-  original whole. When both have one, the duplicate's is merged into the
-  original's: its conversations, notes, schedules and runs, standing
-  instructions, priorities, artifact follows and saved credentials move over,
-  its agent keys are revoked, its webhooks are turned off and it is retired.
-  The original keeps its About section; the duplicate's is kept as a standing
-  instruction. The report counts what moved (`assistant_merged`), and the dry
-  run counts it without changing anything.
+- **Two personal assistants become one** while the `chief_of_staff` switch
+  is on; with it off a merge leaves both assistants as they were. Each
+  account's default agent is its personal assistant. When only the duplicate
+  has one, it moves to the original whole. When both have one, the
+  duplicate's is merged into the original's, and so is an older separate
+  Chief of Staff or artifact assistant still bound to either account: their
+  conversations, notes, schedules and runs, standing instructions, priorities,
+  artifact follows and saved credentials move over, their agent keys are
+  revoked, their webhooks are turned off, their open tasks that clash are
+  cancelled and they are retired. The ids and slugs of the original's retired
+  assistants keep reaching its assistant. The original keeps its About
+  section; the duplicate's is kept as a standing instruction. The report names
+  the assistant kept (`assistant_kept`) and the ones retired
+  (`assistants_retired`) and counts what moved (`assistant_merged`); the dry
+  run shows all of it without changing anything.
 - **A duplicate that was already deactivated.** A merge never brings back
   what deactivating it ended:
   - It revokes all of the duplicate's tokens (personal access and agent

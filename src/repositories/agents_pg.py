@@ -265,10 +265,12 @@ class AgentsPgRepository:
                 conn.execute(
                     sa.text(
                         "SELECT live.* FROM agents AS gone "
-                        "JOIN personal_agents AS p ON p.merged_agent_id = gone.id AND p.user_id = gone.owner_user_id "
+                        "JOIN personal_agents AS p ON p.user_id = gone.owner_user_id "
                         "JOIN agents AS live ON live.id = p.agent_id AND live.deleted_at IS NULL "
                         "WHERE gone.owner_user_id = :owner AND gone.deleted_at IS NOT NULL "
-                        "AND (gone.id = :ref OR gone.slug = :ref)"
+                        "AND (gone.id = :ref OR gone.slug = :ref) "
+                        "AND (p.merged_agent_id = gone.id OR gone.is_default) "
+                        "ORDER BY gone.id = :ref DESC, gone.deleted_at DESC LIMIT 1"
                     ),
                     {"owner": user_id, "ref": ref},
                 )

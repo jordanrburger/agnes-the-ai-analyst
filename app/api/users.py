@@ -1332,11 +1332,24 @@ class AccountMergeResponse(BaseModel):
     )
     assistant_merged: dict[str, int] = Field(
         default_factory=dict,
-        description="What the merge moved from the merged account's personal assistant (its default agent) into "
-        "the survivor's, counted per kind and never with content: conversations, notes, schedules and runs, "
-        "standing instructions, credentials, follows; `binding_dropped` when the survivor kept its own assistant "
-        "binding, `about_moved` or `about_kept_as_instruction` for the merged account's About section, `retired` "
-        "when the merged account's default agent was retired. Empty when only one account had a default agent.",
+        description="What the merge moved into the survivor's personal assistant (its default agent) from every "
+        "assistant it retired, counted per kind and never with content: conversations, notes, schedules and runs, "
+        "standing instructions, credentials, follows, `agent_webhooks_disabled`, `agent_keys_revoked`, "
+        "`agent_tasks_cancelled`; `binding_dropped` when the survivor kept its own assistant binding, `about_moved` "
+        "or `about_kept_as_instruction` for the merged account's About section, `retired` for the agents retired. "
+        "A dry run reports what the merge would do. Empty while the `chief_of_staff` switch is off, when the "
+        "merge leaves the assistants as they were.",
+    )
+    assistant_kept: str | None = Field(
+        default=None,
+        description="The agent that stays the survivor's personal assistant when the merge retired another one; "
+        "null when no assistant was retired.",
+    )
+    assistants_retired: list[str] = Field(
+        default_factory=list,
+        description="Agents the merge folded into `assistant_kept` and retired, in order: an older separate Chief "
+        "of Staff or artifact assistant of either account first, then the merged account's default agent. Their "
+        "ids and slugs keep resolving to `assistant_kept`.",
     )
     workflows_paused: int = Field(
         description="Workflows of a merged account that was already deactivated before the merge, paused as they "
@@ -1439,6 +1452,7 @@ async def merge_user_accounts(
                     "default_agent_disabled": sum(recorded.default_agent_disabled.values()),
                     "workflows_paused": recorded.workflows_paused,
                     "assistant_merged": dict(recorded.assistant_merged),
+                    "assistants_retired": list(recorded.assistants_retired),
                 },
             )
 

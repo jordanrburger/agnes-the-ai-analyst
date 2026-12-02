@@ -2159,6 +2159,14 @@ def _echo_merge_report(body: dict) -> None:
             f"  {table} of the duplicate's default agent: {'would switch off' if preview else 'switched off'}{origin} "
             f"{count}"
         )
+    retired = body.get("assistants_retired") or []
+    if retired:
+        typer.echo(
+            f"  personal assistant: {'would fold' if preview else 'folded'}{origin} {', '.join(retired)} into "
+            f"{body.get('assistant_kept')} and {'retire' if preview else 'retired'} them; their links follow"
+        )
+    for kind, count in sorted((body.get("assistant_merged") or {}).items()):
+        typer.echo(f"  personal assistant {kind}{origin}: {count}")
     for kind in ("agents", "workflows"):
         if body.get(f"{kind}_paused"):
             typer.echo(
