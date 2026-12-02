@@ -202,7 +202,7 @@ WITH RECURSIVE edges(child, parent) AS (
 )
 SELECT CASE WHEN s.oid IS NULL THEN '-' ELSE '+' END || regexp_replace(n.nspname || ' ' || c.relname, E'[\r\n]', ' ', 'g') || E'\n' || replace(replace(replace(format('%I.%I', n.nspname, c.relname), E'\\', E'\\\\'), E'\r', E'\\r'), E'\n', E'\\n')
 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace LEFT JOIN skipped s ON s.oid = c.oid
-WHERE c.relkind IN ('r', 'p') AND n.nspname NOT IN ('pg_catalog', 'information_schema');
+WHERE c.relkind = 'r' AND n.nspname NOT IN ('pg_catalog', 'information_schema');
 SQL
 }
 
