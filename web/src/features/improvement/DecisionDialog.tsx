@@ -101,12 +101,13 @@ export function decisionBody(
   if (proposal.target_kind === 'semantic_model') {
     return { decision: 'approve', new_text: draft.newText, note }
   }
+  const atPerson = personItem(proposal)?.value === draft.scope
   return {
     decision: 'approve',
     title: draft.title,
     statement: draft.statement,
     scope: draft.scope,
-    domain_ids: draft.domainIds,
+    domain_ids: atPerson ? [] : draft.domainIds,
     note,
     expected_statement: seen.statement,
     expected_title: seen.title,
