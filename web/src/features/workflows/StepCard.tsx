@@ -21,7 +21,7 @@ import { StepActivity } from './StepActivity'
 import { StepCardHead } from './StepCardHead'
 import { StepSettingsTab } from './StepSettingsTab'
 import { StepWaitPanel } from './StepWaitPanel'
-import { answerRows } from './taskAnswer'
+import { answerRows, personAnswer } from './taskAnswer'
 import type { AgentRunRef, FieldOrigin, RunStep } from './types'
 import { useNow } from './useNow'
 
@@ -147,12 +147,22 @@ function Parties({ label, parties }: { label: string; parties: readonly StepPart
   )
 }
 
-function Outcome({ step, title, sentBack }: { step: RunStep; title: string; sentBack: boolean }) {
+function Outcome({
+  step,
+  title,
+  sentBack,
+  done,
+}: {
+  step: RunStep
+  title: string
+  sentBack: boolean
+  done: boolean
+}) {
   const approval = approvalOf(step)
   const refusal = approval && approval.outcome !== 'approved' ? approval : null
   const raw = typeof step.decision?.error === 'string' ? step.decision.error : null
   const error = refusal ? approvalCause(refusal, title) : raw
-  const stopped = stepState(step) === 'cancelled'
+  const stopped = stepState(step) === 'cancelled' && !done
   if (sentBack)
     return (
       <Note tone="neutral" heading="This round was sent back for rework">
@@ -188,12 +198,17 @@ function InThisRun({
   to,
   taken,
   waits,
+  person,
+  done,
 }: Pick<StepCardProps, 'steps' | 'title' | 'sentBack' | 'finished' | 'from' | 'to' | 'taken'> & {
   waits?: ReactNode
+  person: boolean
+  done: boolean
 }) {
   const now = useNow()
   const last = steps[steps.length - 1]
   const goesOn = last !== undefined && stepState(last) === 'succeeded'
+  const answered = person && goesOn ? personAnswer(last.output) : null
   return (
     <div className="tw:flex tw:flex-col tw:gap-3">
       {last === undefined ? (
@@ -202,13 +217,22 @@ function InThisRun({
         </span>
       ) : (
         <>
-          <Outcome step={last} title={title} sentBack={sentBack} />
+          <Outcome step={last} title={title} sentBack={sentBack} done={done} />
           {waits}
           {taken && <p className="tw:m-0 tw:text-sm">{taken}</p>}
-          {stepState(last) === 'succeeded' && outputSummary(last.output) !== null && (
-            <p className="tw:m-0 tw:text-sm">{outputSummary(last.output)}</p>
+          {answered ? (
+            <div className="tw:flex tw:flex-col tw:gap-1 tw:text-sm">
+              <p className="tw:m-0 tw:font-medium">{`Answered: ${answered.verdict}`}</p>
+              {answered.note && <p className="tw:m-0 tw:whitespace-pre-wrap">{answered.note}</p>}
+            </div>
+          ) : (
+            <>
+              {stepState(last) === 'succeeded' && outputSummary(last.output) !== null && (
+                <p className="tw:m-0 tw:text-sm">{outputSummary(last.output)}</p>
+              )}
+              <Output step={last} title={title} />
+            </>
           )}
-          <Output step={last} title={title} />
         </>
       )}
       {(from.length > 0 || (goesOn && to.length > 0)) && (
@@ -313,6 +337,8 @@ export function StepCard({
       >
         <TabsContent value="run">
           <InThisRun
+            person={who?.id.startsWith('person:') === true}
+            done={status.tone === 'ready'}
             steps={steps}
             title={title}
             sentBack={sentBack}

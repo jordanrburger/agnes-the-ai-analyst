@@ -147,6 +147,14 @@ export function overlayStatuses(
     if (later(node.id) || (fed && (finished || last)))
       statuses[node.id] = { tone: 'ready', label: DONE_WORD, finished: true }
   }
+  for (const node of model.nodes) {
+    const tone = statuses[node.id]?.tone
+    if (!model.info.get(node.id)?.outcomeWords || (tone !== 'stopped' && tone !== 'running'))
+      continue
+    const newest = last.get(model.info.get(node.id)?.stepKey ?? '')
+    if (newest && stepState(newest) !== 'failed' && later(node.id))
+      statuses[node.id] = { tone: 'ready', label: DONE_WORD, finished: true }
+  }
   return statuses
 }
 

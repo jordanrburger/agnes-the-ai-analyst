@@ -1,10 +1,10 @@
 import { Button, ButtonInline } from '@keboola/design'
 import { ChevronDownIcon } from '@keboola/design/icons'
-import { AppLink, OverflowMenu, StatusMark } from '../../patterns'
+import { AppLink, OverflowMenu, StatusMark, useNarrow } from '../../patterns'
 import { momentText } from '../../patterns/moment'
 import { pluralize } from '../../patterns/pluralize'
 import type { OverflowMenuItem } from '../../patterns/OverflowMenu'
-import { isOpen, modeLabel, runElapsed, runMark, runNote } from './runs'
+import { isOpen, modeLabel, rejectedWord, runElapsed, runMark, runNote } from './runs'
 import type { RunStep, WorkflowRun } from './types'
 import { useNow } from './useNow'
 
@@ -48,8 +48,7 @@ export function runOutcome(
   if (run.state !== 'rejected') return null
   for (const step of [...(steps ?? [])].reverse()) {
     const approval = step.approval
-    if (approval && approval.outcome !== 'approved')
-      return approval.reason ? `Rejected: ${approval.reason}` : 'Rejected'
+    if (approval && approval.outcome !== 'approved') return rejectedWord(approval.reason)
   }
   return 'Rejected'
 }
@@ -110,15 +109,25 @@ export function RunStatus({
   picker?: RunPicker
 }) {
   const now = useNow()
+  const tight = useNarrow('(max-width: 1023px)')
   const sentence = runSentence(run, steps)
   const waiting = sentence?.startsWith('Waiting for') === true
   const mark = runMark(run)
   const outcome = runOutcome(run, steps)
   const ranOn = run.definition_version ?? null
   const name = runName(run, now, picker?.runs)
+  const facts = [
+    ranOn != null ? `version ${ranOn}` : null,
+    runElapsed(run, now, waiting || mark.tone === 'needs-you'),
+    cost ?? null,
+  ]
+    .filter(Boolean)
+    .join(' · ')
   return (
     <div className="tw:flex tw:flex-col tw:gap-1">
-      <div className="tw:flex tw:min-h-8 tw:flex-wrap tw:items-center tw:gap-x-3 tw:gap-y-1 tw:text-sm">
+      <div
+        className={`tw:flex tw:min-h-8 tw:items-center tw:gap-x-3 tw:gap-y-1 tw:text-sm ${tight ? 'tw:flex-wrap' : 'tw:flex-nowrap'}`}
+      >
         <StatusMark
           size="md"
           tone={waiting ? 'needs-you' : mark.tone}
@@ -127,7 +136,11 @@ export function RunStatus({
         />
         {!waiting && sentence && <span>{sentence}</span>}
         {outcome && (
-          <span className="tw:truncate tw:font-medium" style={{ maxWidth: '32ch' }} title={outcome}>
+          <span
+            className="tw:min-w-0 tw:shrink tw:truncate tw:font-medium"
+            style={{ maxWidth: '32ch' }}
+            title={outcome}
+          >
             {outcome}
           </span>
         )}
@@ -139,7 +152,8 @@ export function RunStatus({
         {picker ? (
           <OverflowMenu
             label="Show another run"
-            items={runMenu(picker, run.id, now)}
+            items={runMenu(picker, run.id, now).slice(0, -1)}
+            footer={{ label: 'All runs', href: picker.allRunsHref }}
             align="start"
             trigger={
               <Button
@@ -157,14 +171,8 @@ export function RunStatus({
         ) : (
           <span>{name}</span>
         )}
-        <span className="tw:text-muted-foreground">
-          {[
-            ranOn != null ? `version ${ranOn}` : null,
-            runElapsed(run, now, waiting || mark.tone === 'needs-you'),
-            cost ?? null,
-          ]
-            .filter(Boolean)
-            .join(' · ')}
+        <span className="tw:min-w-0 tw:truncate tw:text-muted-foreground" title={facts}>
+          {facts}
         </span>
         <span className="tw:ml-auto tw:flex tw:shrink-0 tw:items-center tw:gap-4 tw:whitespace-nowrap">
           {picker && <AppLink href={picker.allRunsHref}>All runs</AppLink>}

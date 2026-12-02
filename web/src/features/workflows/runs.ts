@@ -209,15 +209,27 @@ export function versionOf(run: Pick<WorkflowRun, 'definition_version'>): string 
   return run.definition_version != null ? `Version ${run.definition_version}` : null
 }
 
+const EXCEPTION_NAME = /:?\s*\b[A-Z][A-Za-z]*(?:Error|Exception)\b/g
+
+export function plainReason(reason: string): string {
+  const stripped = reason
+    .replace(EXCEPTION_NAME, '')
+    .replace(/^\s*the approver could not answer\b/i, 'The approving agent could not answer')
+    .trim()
+    .replace(/[:;,]+$/, '')
+  return stripped || reason.trim()
+}
+
 export function rejectedWord(reason: string | null | undefined): string {
-  const text = reason?.trim()
+  const text = reason ? plainReason(reason) : ''
   return text ? `Rejected: ${text.replace(/[.!?]+$/, '')}` : 'Rejected'
 }
 
 export function runRowNote(
   run: Pick<WorkflowRun, 'state'> & { failure_reason?: string | null },
 ): string | null {
-  if (run.state === 'failed') return run.failure_reason || 'Open the run to see why.'
+  if (run.state === 'failed')
+    return run.failure_reason ? plainReason(run.failure_reason) : 'Open the run to see why.'
   if (run.state === 'rejected') return rejectedWord(run.failure_reason)
   return runNote(run)
 }
@@ -349,7 +361,8 @@ function turnFailure(error: string): string | null {
   return null
 }
 
-export function plainRunError(error: string, titles?: StepTitles): string {
+export function plainRunError(rawError: string, titles?: StepTitles): string {
+  const error = rawError.replace(EXCEPTION_NAME, '')
   const turn = turnFailure(error)
   if (turn) return turn
   const known = PLAIN_ERRORS.find(([pattern]) => pattern.test(error))

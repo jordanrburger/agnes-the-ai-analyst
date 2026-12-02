@@ -313,6 +313,7 @@ export function WorkflowDesigner({
     [roomRef, columnRef],
   )
   const [layout, setLayout] = useDesignerDock(room)
+  const onDesign = search.tab === undefined || search.tab === 'diagram'
   const docked = designable && !narrow && dock !== null
   const sideOpen = docked && layout.placement === 'right' && designer.view === 'open'
   const shared = useMemo(
@@ -340,7 +341,7 @@ export function WorkflowDesigner({
       >
         <div className="tw:flex tw:min-w-0 tw:flex-1 tw:flex-col">
           {children}
-          {docked && !sideOpen ? (
+          {docked && !sideOpen && (designer.view === 'open' || onDesign) ? (
             <div ref={reserveDockRoom} aria-hidden className="tw:shrink-0" />
           ) : null}
         </div>
@@ -348,6 +349,7 @@ export function WorkflowDesigner({
           <DesignerBubble
             artifactId={id}
             view={designer.view}
+            pill={onDesign}
             ask={designer.ask}
             firstAsk={designer.firstAsk}
             onFirstAskDropped={dropFirstAsk}

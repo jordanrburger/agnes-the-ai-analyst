@@ -45,6 +45,42 @@
   border-radius: var(--ds-radius-lg);
 }
 
+.flow-diagram__zoom {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  box-sizing: border-box;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 4px;
+  padding: 0 4px 8px;
+  background: var(--ds-surface-sunken);
+  z-index: 6;
+}
+
+.flow-diagram__fade {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 36px;
+  background: linear-gradient(to right, transparent, var(--ds-surface-sunken));
+  pointer-events: none;
+  z-index: 5;
+}
+
+.flow-diagram__canvas .flow-diagram__minimap {
+  margin: 0 0 8px 8px;
+  overflow: hidden;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-md);
+  background: var(--ds-surface);
+  box-shadow: var(--ds-shadow-sm);
+  --xy-minimap-mask-background-color: color-mix(in oklab, var(--ds-text-muted) 12%, transparent);
+}
+
 .flow-diagram__canvas .react-flow__attribution {
   display: none;
 }

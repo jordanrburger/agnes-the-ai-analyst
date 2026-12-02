@@ -376,6 +376,24 @@ export function readElkResult(
   wrapped = false,
 ): FlowLayout {
   const placed: PlacedNode[] = []
+  const linked = new Set(
+    edges.flatMap((edge) => [`${edge.from}>${edge.to}`, `${edge.to}>${edge.from}`]),
+  )
+  const columnOf = (item: ElkNode): ElkNode[] => {
+    const kids = item.children ?? []
+    const parallel =
+      !vertical &&
+      kids.length > 1 &&
+      kids.every(
+        (kid) =>
+          !kid.children &&
+          kids.every((other) => other === kid || !linked.has(`${kid.id}>${other.id}`)),
+      )
+    if (!parallel) return kids
+    const widest = Math.max(...kids.map((kid) => kid.width ?? 0))
+    const left = Math.max(0, ((item.width ?? 0) - widest) / 2)
+    return kids.map((kid) => ({ ...kid, x: left }))
+  }
   const walk = (list: readonly ElkNode[], parent: string | undefined) => {
     for (const item of list) {
       const spec = nodes.find((node) => node.id === item.id)
@@ -389,7 +407,7 @@ export function readElkResult(
         group: spec?.shape === 'group',
         unit: spec?.unit,
       })
-      if (item.children) walk(item.children, item.id)
+      if (item.children) walk(columnOf(item), item.id)
     }
   }
   walk(result.children ?? [], undefined)

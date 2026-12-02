@@ -2,11 +2,12 @@ import { useQuery } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useMemo } from 'react'
 import { workflowsApi } from '../../features/workflows/api'
+import { workflowPage } from '../../features/workflows/paths'
 import { TASK_KEY } from '../../features/workflows/keys'
 import { OpenRunButton, TaskAnswerForm } from '../../features/workflows/TaskAnswerForm'
 import { useAnswerTask } from '../../features/workflows/useAnswerTask'
 import type { WorkflowTask } from '../../features/workflows/types'
-import { DetailPage, LoadFailed, Note, StateView } from '../../patterns'
+import { AppLink, DetailPage, LoadFailed, Note, StateView } from '../../patterns'
 
 export const Route = createFileRoute('/workflow-tasks/$task_id')({
   component: WorkflowTaskRoute,
@@ -31,9 +32,18 @@ function WorkflowTaskRoute() {
         const step = task.step_title?.trim() || null
         return {
           eyebrow: 'Workflow question',
-          title: step ?? workflow ?? 'Workflow question',
+          title: `${step ?? workflow ?? 'Workflow question'}${task.test_run ? ' (test run)' : ''}`,
           facts: [
-            ...(step && workflow ? [{ label: 'Workflow', value: workflow }] : []),
+            {
+              label: 'Workflow',
+              value: task.artifact_id ? (
+                <AppLink href={workflowPage(task.artifact_id)}>
+                  {workflow ?? 'Untitled workflow'}
+                </AppLink>
+              ) : (
+                (workflow ?? 'Untitled workflow')
+              ),
+            },
             ...(step ? [] : [{ label: 'Step', value: task.step }]),
           ],
           secondaryAction: task.run_url ? <OpenRunButton href={task.run_url} /> : undefined,

@@ -87,6 +87,7 @@ function defaultHeight(viewport: number): number {
 export function DesignerBubble({
   artifactId,
   view,
+  pill = true,
   ask,
   firstAsk = null,
   onFirstAskDropped,
@@ -102,6 +103,7 @@ export function DesignerBubble({
 }: {
   artifactId: string
   view: DesignerView
+  pill?: boolean
   ask: DesignerQuestion | null
   firstAsk?: string | null
   onFirstAskDropped?: () => void
@@ -273,7 +275,7 @@ export function DesignerBubble({
     }
   }, [surfaceHeight, side, mounted, width])
   const pillBox = useRef<HTMLDivElement>(null)
-  const pillDocked = docked && !open
+  const pillDocked = docked && !open && pill
   useEffect(() => {
     const pill = pillBox.current
     const holder = pill?.parentElement
@@ -554,7 +556,7 @@ export function DesignerBubble({
           </div>
         </section>
       )}
-      {!open && (
+      {!open && pill && (
         <div
           ref={pillBox}
           className="tw:pointer-events-auto tw:p-1 tw:rounded-popover tw:border tw:border-solid tw:border-border tw:bg-popover tw:shadow-lg tw:transition-transform tw:duration-150 tw:motion-reduce:transition-none"

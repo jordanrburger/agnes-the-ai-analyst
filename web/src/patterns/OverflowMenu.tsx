@@ -43,6 +43,7 @@ export interface OverflowMenuProps {
   open?: boolean
   onOpenChange?: (open: boolean) => void
   header?: ReactNode
+  footer?: OverflowMenuItem
 }
 
 function described(items: readonly OverflowMenuItem[], base?: string): string | undefined {
@@ -132,6 +133,7 @@ function leftSpace(trigger: HTMLElement | null): number | undefined {
 }
 
 const EDGE = 16
+const PAGE_HEAD = 72
 
 interface Overlap {
   sideOffset: number
@@ -375,6 +377,7 @@ export function OverflowMenu({
   open: openProp,
   onOpenChange,
   header,
+  footer,
 }: OverflowMenuProps) {
   const keepFocus = useRef(false)
   const chosen = useRef(false)
@@ -399,11 +402,20 @@ export function OverflowMenu({
       <DropdownMenu.Content
         align={align}
         className={described(safe)}
-        collisionPadding={EDGE}
-        style={{
-          maxHeight: 'var(--radix-dropdown-menu-content-available-height)',
-          overflowY: 'auto',
-        }}
+        collisionPadding={footer ? { top: PAGE_HEAD, left: EDGE, right: EDGE, bottom: EDGE } : EDGE}
+        style={
+          footer
+            ? {
+                maxHeight: 'min(var(--radix-dropdown-menu-content-available-height), 24rem)',
+                display: 'flex',
+                flexDirection: 'column',
+                overflow: 'hidden',
+              }
+            : {
+                maxHeight: 'var(--radix-dropdown-menu-content-available-height)',
+                overflowY: 'auto',
+              }
+        }
         data-row-activate-ignore
         onCloseAutoFocus={(event) => {
           if (keepFocus.current || chosen.current || openDialogShown()) event.preventDefault()
@@ -413,16 +425,36 @@ export function OverflowMenu({
       >
         {header}
         {header && items.length > 0 && <DropdownMenu.Separator />}
-        <Entries
-          items={safe}
-          onKeepFocus={() => {
-            keepFocus.current = true
-          }}
-          onDone={() => {
-            chosen.current = true
-            setOpen(false)
-          }}
-        />
+        <div
+          style={footer ? { minHeight: 0, overflowY: 'auto' } : undefined}
+          data-menu-list={footer ? '' : undefined}
+        >
+          <Entries
+            items={safe}
+            onKeepFocus={() => {
+              keepFocus.current = true
+            }}
+            onDone={() => {
+              chosen.current = true
+              setOpen(false)
+            }}
+          />
+        </div>
+        {footer && (
+          <>
+            <DropdownMenu.Separator />
+            <Item
+              item={footer}
+              onKeepFocus={() => {
+                keepFocus.current = true
+              }}
+              onDone={() => {
+                chosen.current = true
+                setOpen(false)
+              }}
+            />
+          </>
+        )}
         {safe.length > 0 && danger.length > 0 && <DropdownMenu.Separator />}
         {danger.map((item, i) => (
           <Item

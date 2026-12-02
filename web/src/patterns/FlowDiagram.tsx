@@ -1,9 +1,9 @@
 import {
   BaseEdge,
-  Controls,
   EdgeLabelRenderer,
   Handle,
   MarkerType,
+  MiniMap,
   NodeToolbar,
   Position,
   ReactFlow,
@@ -1328,7 +1328,7 @@ function Canvas({
   narrow,
   layout,
   height,
-  width,
+  width: frameWidth,
 }: Pick<
   FlowDiagramProps,
   | 'label'
@@ -1361,6 +1361,9 @@ function Canvas({
   layout: FlowLayout
   onCardRoom?: (room: number) => void
 }) {
+  const gutter =
+    compact && !preview && !narrow && !fitsPinned(layout, frameWidth) ? CONTROLS_GUTTER : 0
+  const width = frameWidth - gutter
   const specs = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes])
   const titles = useMemo(() => edgeTitles(edges), [edges])
   const references = useMemo(
@@ -1433,30 +1436,24 @@ function Canvas({
       movable,
     ],
   )
-  const { fitView, setViewport, getViewport } = useReactFlow()
+  const { fitView, setViewport, getViewport, zoomIn, zoomOut } = useReactFlow()
+  const wider = layout.width * laneZoom(layout, width) > width
   const fitRef = useRef<() => Promise<unknown>>(() => Promise.resolve())
   const fitLanes = () => {
     const inset = layout.lanes ? (layout.labelWidth ?? 0) : 0
     const roots = layout.nodes.filter((node) => !node.parent)
-    if (roots.length === 0 || (!layout.lanes && !compact))
+    if (roots.length === 0 || !layout.lanes)
       return fitView({ padding: FIT_PADDING, maxZoom: 1, duration: 0 })
     const left = Math.min(...roots.map((node) => node.x))
     const right = Math.max(...roots.map((node) => node.x + node.width))
     const bounds = {
       x: left - inset,
       y: 0,
-      width: right - left + inset + CONTROLS_ROOM,
+      width: right - left + inset,
       height: layout.height,
     }
-    const view = getViewportForBounds(
-      bounds,
-      width,
-      height,
-      compact ? LANE_MIN_ZOOM : MIN_ZOOM,
-      1,
-      FIT_PADDING,
-    )
-    const overflows = compact && bounds.width * view.zoom > width
+    const view = getViewportForBounds(bounds, width, height, LANE_MIN_ZOOM, 1, FIT_PADDING)
+    const overflows = bounds.width * view.zoom > width
     return setViewport(overflows ? { ...view, x: -bounds.x * view.zoom } : view, { duration: 0 })
   }
   fitRef.current = fitLanes
@@ -1476,6 +1473,15 @@ function Canvas({
     if (layout.lanes && origin && origin.x * view.zoom + view.x + shift < start) {
       const keep = start - (origin.x * view.zoom + view.x)
       if (left + keep <= edge - 80) shift = keep
+    }
+    if (layout.lanes) {
+      for (const node of layout.nodes.filter((placed) => !placed.parent)) {
+        const nodeLeft = node.x * view.zoom + view.x + shift
+        const nodeRight = nodeLeft + node.width * view.zoom
+        if (nodeLeft >= start || nodeRight <= start) continue
+        if (right + shift + (start - nodeLeft) <= edge) shift += start - nodeLeft
+        else if (left + shift - (nodeRight - start) >= start) shift -= nodeRight - start
+      }
     }
     if (shift === 0) return
     beforeReveal.current ??= view
@@ -1515,7 +1521,7 @@ function Canvas({
     if (pinned) {
       const base = pinnedViewport(layout, width)
       const target = !floating && startAt ? absoluteBox(layout, startAt) : undefined
-      const edge = width - CONTROLS_ROOM - REVEAL_GAP
+      const edge = width - REVEAL_GAP
       const right = target ? (target.x + target.width) * base.zoom + base.x : 0
       const view = target && right > edge ? { ...base, x: base.x + edge - right } : base
       void setViewport(view, { duration: 0 }).then(() => revealRef.current())
@@ -1558,13 +1564,14 @@ function Canvas({
           edgeTypes={EDGE_TYPES}
           fitView={!layout.lanes && !narrow && !focusCurrent && !pinned}
           fitViewOptions={{ padding: FIT_PADDING, maxZoom: 1 }}
-          minZoom={MIN_ZOOM}
+          minZoom={layout.lanes && compact ? LANE_MIN_ZOOM : MIN_ZOOM}
           maxZoom={1.6}
+          style={gutter > 0 ? { width } : undefined}
           translateExtent={
             layout.lanes
               ? [
                   [-BAND_OVERHANG, -BAND_OVERHANG],
-                  [layout.width + BAND_OVERHANG + CONTROLS_ROOM * 2, layout.height + BAND_OVERHANG],
+                  [layout.width + BAND_OVERHANG, layout.height + BAND_OVERHANG],
                 ]
               : undefined
           }
@@ -1608,14 +1615,17 @@ function Canvas({
           }
           aria-label={label}
         >
-          {preview || floating ? null : (
-            <Controls
-              showInteractive={false}
-              onFitView={() => void fitLanes()}
-              position="bottom-right"
-              style={coveredRight > 0 ? { right: coveredRight } : undefined}
+          {gutter > 0 && wider ? (
+            <MiniMap
+              className="flow-diagram__minimap"
+              position="bottom-left"
+              pannable
+              zoomable
+              ariaLabel="Overview of the whole diagram"
+              nodeBorderRadius={3}
+              style={{ width: 120, height: 64 }}
             />
-          )}
+          ) : null}
           {selectedCard && selectedId && specs.has(selectedId) ? (
             <SelectedCardView
               nodeId={selectedId}
@@ -1629,6 +1639,30 @@ function Canvas({
             />
           ) : null}
         </ReactFlow>
+        {gutter > 0 ? (
+          <div className="flow-diagram__zoom" data-flow-control style={{ width: gutter }}>
+            <IconButton
+              variant="invisible"
+              label="Zoom in"
+              onClick={() => void zoomIn({ duration: 150 })}
+            >
+              <PlusIcon size={16} />
+            </IconButton>
+            <IconButton
+              variant="invisible"
+              label="Zoom out"
+              onClick={() => void zoomOut({ duration: 150 })}
+            >
+              <span aria-hidden>−</span>
+            </IconButton>
+            <IconButton variant="invisible" label="Fit the diagram" onClick={() => void fitLanes()}>
+              <span aria-hidden>Fit</span>
+            </IconButton>
+          </div>
+        ) : null}
+        {gutter > 0 && wider ? (
+          <div className="flow-diagram__fade" aria-hidden style={{ right: gutter }} />
+        ) : null}
         {mover.drag && ghost ? (
           <DragGhost
             drag={mover.drag}
@@ -1674,6 +1708,7 @@ function editable(target: EventTarget | null): boolean {
 
 const REVEAL_GAP = 24
 const CONTROLS_ROOM = 40
+const CONTROLS_GUTTER = 48
 const CARD_OFFSET = 10
 const CARD_WIDTH = 440
 const CARD_MIN = 240

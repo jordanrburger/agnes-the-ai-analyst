@@ -270,6 +270,41 @@ export function unrollRun(input: {
     wires = wires.filter((wire) => !dropped.has(wire.edge.from) && !dropped.has(wire.edge.to))
   }
 
+  const start = nodes[0]
+  if (start) {
+    const reachable = new Set<string>([start.id])
+    const queue = [start.id]
+    while (queue.length > 0) {
+      const at = queue.pop() as string
+      const next = [
+        ...wires
+          .filter((wire) => wire.edge.from === at && !wire.edge.reference)
+          .map((wire) => wire.edge.to),
+        ...nodes.filter((node) => node.parent === at).map((node) => node.id),
+      ]
+      for (const id of next)
+        if (!reachable.has(id)) {
+          reachable.add(id)
+          queue.push(id)
+        }
+    }
+    const orphans = new Set(
+      nodes
+        .filter(
+          (node) =>
+            !reachable.has(node.id) &&
+            node.shape !== 'slot' &&
+            node.shape !== 'end' &&
+            (stepsOf.get(node.id)?.length ?? 0) === 0,
+        )
+        .map((node) => node.id),
+    )
+    if (orphans.size > 0) {
+      nodes = nodes.filter((node) => !orphans.has(node.id))
+      wires = wires.filter((wire) => !orphans.has(wire.edge.from) && !orphans.has(wire.edge.to))
+    }
+  }
+
   const present = new Set(nodes.map((node) => node.id))
   nodes = nodes.map((node) => {
     if (node.parent === undefined || (present.has(node.parent) && node.parent !== node.id))

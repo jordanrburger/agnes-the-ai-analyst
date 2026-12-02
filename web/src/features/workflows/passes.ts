@@ -182,7 +182,19 @@ function whoOf(
   return 'Agnes'
 }
 
+function chosenCase(step: RunStep): boolean {
+  const chosen = step.decision?.case
+  return typeof chosen === 'number' || typeof chosen === 'string'
+}
+
+const DECIDED_STATES = new Set(['running', 'cancelled'])
+
+function settledDecision(step: RunStep): boolean {
+  return DECIDED_STATES.has(stepState(step)) && chosenCase(step)
+}
+
 function stateOf(step: RunStep): { tone: StatusTone; label: string } {
+  if (settledDecision(step)) return { tone: 'stopped', label: HANDED_OVER }
   const approval = approvalOf(step)
   if (approval && approval.outcome !== 'approved')
     return {
@@ -244,8 +256,8 @@ export function computePasses(input: {
             (candidate) =>
               candidate.branch === receiver.branch &&
               candidate.iteration === receiver.iteration &&
-              FINISHED.has(candidate.state) &&
-              stepState(candidate) !== 'cancelled',
+              ((FINISHED.has(candidate.state) && stepState(candidate) !== 'cancelled') ||
+                settledDecision(candidate)),
           ) ?? null
         if (!sender) continue
       }

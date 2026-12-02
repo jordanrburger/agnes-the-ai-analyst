@@ -713,6 +713,11 @@ a[role='menuitem'].page-action-menu__item:focus-visible {
   color: var(--ds-text-muted);
 }
 
+.pattern-menu__reason {
+  min-width: 12rem;
+  contain: inline-size;
+}
+
 .pattern-menu--described {
   width: min(22rem, calc(100vw - 2rem));
 }

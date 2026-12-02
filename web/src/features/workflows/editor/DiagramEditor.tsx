@@ -167,6 +167,7 @@ export function useDiagramEditor({
   designing = false,
   onDesignerProposed,
   onDesignerSaved,
+  backdrop,
 }: {
   api: ApiClient
   show: WorkflowShow
@@ -183,6 +184,7 @@ export function useDiagramEditor({
   clearedStep?: string | null
   designing?: boolean
   onDesignerProposed?: () => void
+  backdrop?: ReactNode
   onDesignerSaved?: (version: number | null) => void
 }): DiagramEditorView {
   const beside = useDesignerBeside()
@@ -871,7 +873,7 @@ export function useDiagramEditor({
       ) : null
     body = stacked ? (
       <div className="tw:flex tw:flex-col tw:gap-4">
-        <div className="tw:min-w-0">{diagram}</div>
+        <div className="tw:min-w-0">{backdrop ?? diagram}</div>
         {panel ? (
           <div ref={panelBox} className="tw:min-w-0">
             {panel}
@@ -886,7 +888,7 @@ export function useDiagramEditor({
             overlaid ? 'tw:relative tw:min-w-0 tw:overflow-clip' : 'tw:relative tw:min-w-0'
           }
         >
-          {diagram}
+          {backdrop ?? diagram}
           {paneHost ? panel : null}
         </div>
       </PaneHostContext.Provider>

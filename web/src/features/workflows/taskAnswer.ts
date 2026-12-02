@@ -289,6 +289,46 @@ function scalarText(value: string | number | boolean | null): string {
 
 const MACHINE_REF = /^[\w-]{12,}:\d+$/
 
+export interface PersonAnswer {
+  verdict: string
+  note: string | null
+}
+
+const VERDICT_WORDS: Record<string, string> = {
+  ok: 'OK',
+  okay: 'OK',
+  not_ok: 'Not OK',
+  approve: 'Approve',
+  approved: 'Approved',
+  reject: 'Reject',
+  rejected: 'Rejected',
+  yes: 'Yes',
+  no: 'No',
+}
+
+const VERDICT_HEAD = /^(OK|Not OK|Approve|Reject|Yes|No)(?::\s*([\s\S]*))?$/i
+
+export function personAnswer(output: unknown): PersonAnswer | null {
+  if (output === null || typeof output !== 'object' || Array.isArray(output)) return null
+  const entries = Object.entries(output as Record<string, unknown>)
+  const [name, raw] = entries[0] ?? []
+  if (entries.length !== 1 || (name !== 'answer' && name !== 'decision')) return null
+  if (typeof raw !== 'string' || raw.trim() === '') return null
+  const text = raw.trim()
+  const known = VERDICT_WORDS[text.toLowerCase().replace(/[\s-]+/g, '_')]
+  if (known) return { verdict: known, note: null }
+  const head = VERDICT_HEAD.exec(text)
+  if (head) {
+    const word = head[1] as string
+    const note = head[2]?.trim()
+    return {
+      verdict: VERDICT_WORDS[word.toLowerCase().replace(/\s+/g, '_')] ?? word,
+      note: note || null,
+    }
+  }
+  return { verdict: text, note: null }
+}
+
 export function answerRows(output: unknown, agentText?: ReadonlySet<string>): AnswerRow[] | null {
   if (output === null || typeof output !== 'object' || Array.isArray(output)) return null
   const entries = Object.entries(output as Record<string, unknown>)

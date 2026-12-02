@@ -537,20 +537,33 @@ export function useWorkflowPage(id: string, underAdmin: boolean): WorkflowPage {
     )
   }
 
-  const designContent = show ? (
-    <>
-      {waitingLine}
-      <DiagramTab
-        show={show}
-        api={api}
-        viewerId={bootstrap.user.id ?? undefined}
-        canEdit={show.can_manage && (show.instance !== true || viewer.isAdmin)}
-        designable={designable}
-        onActivate={mayOperate(show, role, 'activate') ? controls.activate : undefined}
-        blockedReason={controls.versionBlockedReason}
-        canStartRuns={mayOperate(show, role, 'test_run')}
-      />
-    </>
+  const designTab = (backdrop?: ReactNode) =>
+    show ? (
+      <>
+        {waitingLine}
+        <DiagramTab
+          show={show}
+          api={api}
+          viewerId={bootstrap.user.id ?? undefined}
+          canEdit={show.can_manage && (show.instance !== true || viewer.isAdmin)}
+          designable={designable}
+          onActivate={mayOperate(show, role, 'activate') ? controls.activate : undefined}
+          blockedReason={controls.versionBlockedReason}
+          canStartRuns={mayOperate(show, role, 'test_run')}
+          backdrop={backdrop}
+        />
+      </>
+    ) : null
+  const designContent = designTab()
+
+  const settingsContent = show ? (
+    <SettingsTab
+      api={api}
+      show={show}
+      role={role}
+      viewer={viewer}
+      canEdit={show.can_manage && (show.instance !== true || viewer.isAdmin)}
+    />
   ) : null
 
   return {
@@ -931,19 +944,11 @@ export function useWorkflowPage(id: string, underAdmin: boolean): WorkflowPage {
                             id: 'settings',
                             title: 'Settings',
                             content: editingSettings ? (
-                              designContent
+                              designTab(settingsContent)
                             ) : (
                               <>
                                 {waitingLine}
-                                <SettingsTab
-                                  api={api}
-                                  show={show}
-                                  role={role}
-                                  viewer={viewer}
-                                  canEdit={
-                                    show.can_manage && (show.instance !== true || viewer.isAdmin)
-                                  }
-                                />
+                                {settingsContent}
                               </>
                             ),
                           },

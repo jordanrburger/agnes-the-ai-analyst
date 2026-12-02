@@ -57,6 +57,7 @@ export function DiagramTab({
   canStartRuns = false,
   runId,
   runPicker,
+  backdrop,
 }: {
   show: WorkflowShow
   api: ApiClient
@@ -68,6 +69,7 @@ export function DiagramTab({
   canStartRuns?: boolean
   runId?: string | null
   runPicker?: RunPicker
+  backdrop?: ReactNode
 }) {
   const client = useMemo(() => workflowsApi(api), [api])
   const queryClient = useQueryClient()
@@ -212,6 +214,7 @@ export function DiagramTab({
     designing: designing && head !== null,
     onDesignerProposed: showDraft,
     onDesignerSaved: designerSaved,
+    backdrop,
   })
   const dirty = surface.dirty
   useEffect(() => setHeld(dirty), [dirty])
@@ -433,6 +436,8 @@ export function DiagramTab({
         }
       />
     )
+  } else if (backdrop !== undefined && surface.live) {
+    content = editFrame(surface.body)
   } else if (!surface.live && !cardEdit && !loaded && fetched.isPending) {
     content = <StateView state="loading" message="Loading the definition…" />
   } else if (!surface.live && !cardEdit && !loaded && fetched.isError) {
@@ -494,7 +499,7 @@ export function DiagramTab({
         {designing && designerSave !== null && designerSave === listed && (
           <UndoControl api={api} show={show} onRestored={restored} />
         )}
-        {!runView && picker}
+        {!runView && backdrop === undefined && picker}
         {content}
         {surface.dialogs}
         {previewing !== null ? (

@@ -40,7 +40,6 @@ export function StepWaitPanel({
         answering={waitId !== null && answers.busyTaskId === waitId}
         problem={(waitId && answers.problems[waitId]) || undefined}
         titles={titles}
-        buttonsFirst
         onAnswer={answers.answer}
         onDecide={decision.choose}
       />
