@@ -5510,7 +5510,7 @@ SWITCHES: tuple[Switch, ...] = (
             "index and vectors. Who may find which passage does not change. Only a copy that matches the passage "
             "now is found, so a passage whose copy into the index has not finished is missed until it is "
             "copied; the copy runs on every write and in the sweeps. A vector the index does not have is taken "
-            "from the chunk table. Needs `search_index_mirror`; while that is off, the chunk table answers. "
+            "from the chunk table, and so is every vector while an embeddings endpoint serves the search. Needs `search_index_mirror`; while that is off, the chunk table answers. "
             "Postgres only. Off: the chunk table answers, as before. Read on every search."
         ),
     ),

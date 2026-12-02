@@ -42,21 +42,12 @@ def reading_index() -> bool:
 
 
 def serving_fingerprint() -> str | None:
-    from src.ingest.embeddings import builtin_model_key, is_endpoint_key, key_dimension, search_vector_key
+    from src.ingest.embeddings import builtin_model_key, is_endpoint_key, search_vector_key
 
-    if not reading_index():
-        return None
     key = search_vector_key() or builtin_model_key()
-    endpoint = is_endpoint_key(key)
-    dimensions = key_dimension(key)
-    return next(
-        (
-            fingerprint
-            for model_key, fingerprint, size in fingerprints()
-            if size == dimensions and (model_key is None) == endpoint and (endpoint or model_key == key)
-        ),
-        None,
-    )
+    if not reading_index() or is_endpoint_key(key):
+        return None
+    return next((fingerprint for model_key, fingerprint, _ in fingerprints() if model_key == key), None)
 
 
 def word_rows(readable: str, fts_config: str) -> tuple[str, str]:
