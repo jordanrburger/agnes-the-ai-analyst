@@ -9334,7 +9334,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "their schema and indexes are still created. The weekly full restore loads everything. "
                 "Read on every run. Tables that reference a skipped table through a foreign key or are "
                 "partitions of one, directly or through other tables, are skipped too, so their "
-                "constraints still restore. "
+                "constraints still restore; until the VM runs the current backup script, keep listing them "
+                "here, such as corpus_chunk_vectors. "
                 "To load every table daily, name a table that does not exist, such as 'none'."
             ),
         },
