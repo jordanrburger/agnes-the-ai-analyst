@@ -61,16 +61,32 @@ before anything else happens:
   person typed (origin `human`, or no origin and no leading tag) becomes a
   `user` message and counts as a turn, including a repeat of an earlier
   message: no id ties a queued message to a user line, so the two are never
-  treated as one. A queued message from another agent session
-  (origin `peer`, or a `<cross-session-message>`) becomes an `other_session`
-  message with its wrapper tags removed: it is shown to the model but is not
-  the person's words, so it is never a turn and never user evidence for a
-  memory signal. Anything else is dropped: task notifications and other
-  non-human origins, leading `<system-reminder>` blocks, and anything that
-  starts with one of the injected-prompt prefixes in
-  `services/session_pipeline/lib.py` (`INJECTED_PROMPT_PREFIXES`, the list
-  usage counting uses), even when marked human. A person's own text that
-  starts with other markup is kept.
+  treated as one. A queued message with no origin that starts with other
+  markup is dropped; a person's own text that starts with markup and is
+  marked human is kept.
+
+  Claude Code also delivers text nobody typed as user prompts: task
+  notifications, messages from other agent sessions, CI-monitor and
+  side-session events, compaction summaries and skill bodies. Telemetry has
+  no flag that tells them apart, so every `user` line and queued message goes
+  through one classifier, `prompt_author` in
+  `services/session_pipeline/lib.py`, which usage counting uses too. It first
+  removes `<system-reminder>` and `<local-command-*>` blocks anywhere in the
+  text outside fenced code and keeps what the person wrote around them. A message from another
+  agent session (origin `peer`, or text that starts with one of
+  `PEER_PROMPT_PREFIXES`: `<cross-session-message>`, `<agent-message>`,
+  `<teammate-message>`, a side session's opening brief) becomes an
+  `other_session` message with its wrapper tags removed: it is shown to the
+  model but is not the person's words, so it is never a turn, never a
+  fast-path window and never user evidence for a memory signal. Anything
+  else nobody typed is dropped: `isMeta` lines, origins other than `human`,
+  and text that starts with one of `INJECTED_PROMPT_PREFIXES`. A brief another
+  agent wrote and the person pasted as their own prompt carries none of these
+  marks and stays a `user` message. The record counts the prompts the
+  classifier dropped or relabelled (`reattributed_prompts`); an analysis of
+  such a conversation made before the first one under this classifier
+  (watermark `session_facets:prompt_author`) shows as stale in the admin
+  view instead of faithful.
   Sessions the telemetry store owns are rebuilt from store events, and
   importing a transcript into the store does not keep attachments yet, so for
   those sessions queued messages are still missing. Every other line Claude Code writes

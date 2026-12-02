@@ -94,3 +94,17 @@ def test_run_idempotency_reservation_and_slot_claims(repo):
     repo.create_slots(run["id"], [(q["id"], p["id"], 0)])
     assert [repo.claim_next_slot(run["id"], p["id"])["repeat_index"] for _ in range(2)] == [0, 1]
     assert repo.claim_next_slot(run["id"], p["id"]) is None
+
+
+def test_an_account_merge_archives_the_merged_accounts_people(repo):
+    from src import db_pg
+    from src.accounts.merge import _archive_brain_score_people
+
+    s = repo.create_set("Merge", "admin1")
+    kept = repo.add_persona(s["id"], "u_dup", "Dup", None)
+    other = repo.add_persona(s["id"], "u_main", "Main", None)
+    with db_pg.get_engine().begin() as conn:
+        assert _archive_brain_score_people(conn, "u_dup") == 1
+    merged = repo.get_persona(kept["id"])
+    assert (merged["user_id"], merged["archived_at"] is not None) == ("u_dup", True)
+    assert repo.get_persona(other["id"])["archived_at"] is None

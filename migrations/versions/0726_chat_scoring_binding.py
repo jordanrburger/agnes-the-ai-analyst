@@ -1,7 +1,7 @@
 """chat_sessions.acting_user_id, brain_score_run_id, brain_score_attempt_id and initiator_user_id: the Brain Score attempt a session answers as a persona, all set or all unset
 
-Revision ID: 0725_chat_scoring_binding
-Revises: 0724_brain_score
+Revision ID: 0726_chat_scoring_binding
+Revises: 0725_brain_score
 Create Date: 2026-12-01
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0725_chat_scoring_binding"
-down_revision: str | Sequence[str] | None = "0724_brain_score"
+revision: str = "0726_chat_scoring_binding"
+down_revision: str | Sequence[str] | None = "0725_brain_score"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
