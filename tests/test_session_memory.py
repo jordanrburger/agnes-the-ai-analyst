@@ -70,6 +70,7 @@ def _personal_file(session, owner=OWNER) -> str | None:
 
 def test_a_default_agents_own_solo_session_is_in_scope(world):
     assert sm.personal_notes_agent(_session(), OWNER) == world.agent
+    assert sm.personal_notes_agent(_session(profile="agent-builder"), OWNER) == world.agent
 
 
 def test_an_agent_the_person_owns_gets_their_notes_read_only(world):
@@ -85,7 +86,7 @@ def test_an_agent_the_person_owns_gets_their_notes_read_only(world):
         (None, OWNER),
         (_session(surface="slack_thread"), OWNER),
         (_session(agent_id=None), OWNER),
-        (_session(profile="agent-builder"), OWNER),
+        (_session(profile="workflow-designer"), OWNER),
         (_session(agent_id="gone"), OWNER),
         (_session(memory_off=True), OWNER),
         (_session(channel_thread_id="t1"), OWNER),

@@ -1,5 +1,5 @@
 ### Changed
-- Conversations you had with the agent builder now show in your chat list, because no page reopens them any more. They open as ordinary chats.
+- Conversations you had with the agent builder now show in your chat list, because no page reopens them any more. They open as ordinary chats: your notes, your standing instructions and steering apply to them, and deleting the agent a conversation was about leaves it in your list with its pin.
 
 ### Removed
 

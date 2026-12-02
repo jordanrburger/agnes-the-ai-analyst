@@ -11,6 +11,7 @@ persisted, so adding one needs no schema migration.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Any
 
 
 @dataclass(frozen=True)
@@ -1232,6 +1233,14 @@ _PROFILES: dict[str, ChatProfile] = {
     _DATA_APP_ASK.slug: _DATA_APP_ASK,
     _WORKFLOW_DESIGNER.slug: _WORKFLOW_DESIGNER,
 }
+
+
+RETIRED_PROFILES: frozenset[str] = frozenset({"agent-builder"})
+
+
+def live_profile(session: Any) -> str | None:
+    slug = getattr(session, "profile", None)
+    return None if slug in RETIRED_PROFILES else slug
 
 
 def get_profile(slug: str) -> ChatProfile | None:
