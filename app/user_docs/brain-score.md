@@ -51,11 +51,11 @@ A run leaves a person out, and says why, when:
 
 A run stops at its budget. Its cost counts every answer together with the grading and diagnosis of that answer, and an answer still running when the budget is reached can take the run slightly over it. When the budget would be crossed, the remaining questions are marked **Skipped** and the run has no score. {{ brand }} asks one question at a time per person, and a few people at once.
 
-Choose **Stop run** to cancel. Answers already graded stay, and the run is marked incomplete with no score.
+Choose **Stop run** to cancel. Answers already graded stay, answers still running are marked **Skipped**, not failed, and the run has no score.
 
 ## Read the grid
 
-The set page shows the score of the last run, its change since the run before, the cost, and a grid of questions by people. Open a cell to see the answer, how {{ brand }} got there, and why it missed.
+The set page shows the score of the last run, its change since the run before, the cost, and a grid of questions by people. Open a cell to see the answer, how {{ brand }} got there, and, for an answer that is not right, why it missed.
 
 | Mark | Meaning |
 |---|---|
@@ -65,7 +65,7 @@ The set page shows the score of the last run, its change since the run before, t
 | Incomplete, Failed | Failed. The answer gave only part of what was expected or ran out of time, or the question could not be asked. |
 | Answer changed | Needs you: a new figure that probably means the data moved. |
 | Needs a look | Needs you: the grading could not settle the answer, so read it yourself. |
-| Asked back, Skipped | Grey. {{ brand }} asked a clarifying question instead of answering, or the budget ran out before the answer. |
+| Asked back, Skipped | Grey. {{ brand }} asked a clarifying question instead of answering, or the run stopped (budget, Stop run, lost access) before the answer. |
 | Waiting, Running | The run has not asked the question yet, or is asking it now. |
 | An arrow beside a mark | The grade changed since the last comparable run, up or down. |
 | `·` | The question was not asked as that person. |
@@ -87,11 +87,11 @@ A leak is shown on its own red line and is never averaged into the score. The **
 
 ## Send to review
 
-For a miss with a diagnosis, choose **Send to review**. {{ brand }} turns the suggested fix into a proposal in [Brain](/documentation/brain) that waits for an admin. The proposal has every figure and any forbidden value taken out, so it carries the fix and not the answer. An answer is sent once; the second time the same proposal opens.
+For a miss with a diagnosis, choose **Send to review**. {{ brand }} turns the suggested fix into a proposal in [Brain](/documentation/brain) that waits for an admin under **Needs review**; the admin who approves it chooses who gets it. The proposal has every figure and any forbidden value taken out, so it carries the fix and not the answer. An answer is sent once; the second time the same proposal opens. When the diagnosis says the set itself needs the fix, because the expected answer looks wrong or out of date or the question is ambiguous, there is nothing to send: correct the expected answer or the question instead.
 
 ## Archive and unarchive a set
 
-**Show in Brain menu**, in a set's menu, puts that set's score on the Brain menu; one set is shown there at a time. Archiving a set takes it out of Brain Score and the Brain menu. Its runs stay on record. Open the Archived list and choose **Unarchive** to bring it back. A set that is archived cannot be run.
+**Show in Brain menu**, in a set's menu, puts that set's score on the Brain menu; one set is shown there at a time. Until you choose one, the Brain menu shows the set with the most recently finished run. Archiving a set takes it out of Brain Score and the Brain menu. Its runs stay on record. Open the Archived list and choose **Unarchive** to bring it back. A set that is archived cannot be run.
 
 ## What only the command line does
 
