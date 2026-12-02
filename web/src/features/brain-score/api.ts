@@ -69,6 +69,16 @@ const isOpenAttempt = (status: string | undefined): boolean =>
 
 export const isActiveRun = (status: string): boolean => status === 'queued' || status === 'running'
 
+const SETTLE_MS = 120_000
+
+const settling = (data: RunDetail | undefined): boolean => {
+  if (!data?.run.finished_at) return false
+  if (Date.now() - Date.parse(data.run.finished_at) > SETTLE_MS) return false
+  return data.grid.some(
+    (cell) => cell.status === 'running' || (cell.status === 'waiting' && cell.attempt_id !== null),
+  )
+}
+
 export function useBrainScoreSummary(
   api: ApiClient,
   bootstrap: Pick<Bootstrap, 'switches' | 'user'>,
@@ -112,7 +122,8 @@ export function useRun(api: ApiClient, runId?: string) {
         api.GET('/api/admin/brain-score/runs/{run_id}', { params: { path: { run_id: runId! } } }),
       ),
     enabled: Boolean(runId),
-    refetchInterval: (q) => (isActiveRun(q.state.data?.run.status ?? '') ? 3000 : false),
+    refetchInterval: (q) =>
+      isActiveRun(q.state.data?.run.status ?? '') || settling(q.state.data) ? 3000 : false,
   })
   const status = query.data?.run.status
   const setId = query.data?.run.set_id

@@ -293,6 +293,10 @@ function RunLegend() {
         asked back
       </span>
       <span className={item}>
+        <ResultIcon result="skipped" bare />
+        skipped
+      </span>
+      <span className={item}>
         <span aria-hidden className="tw:inline-flex tw:gap-0.5">
           <DeltaChip iconOnly movement="down" tone="bad" text="worse than last run" />
           <DeltaChip iconOnly movement="up" tone="good" text="better than last run" />
