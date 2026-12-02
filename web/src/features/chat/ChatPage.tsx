@@ -127,6 +127,7 @@ import { ConnectionPickerDialog } from '../chat-connections/ConnectionPickerDial
 import { usePickedConnections } from '../chat-connections/useConnectionEntry'
 import { returnedSignIn, signInMessage, takeSignIn } from '../chat-connections/signInReturn'
 import { addDecision, type CardDecision, decisionMessage } from '../settings-changes/cardDecisions'
+import { CONTINUE_MESSAGE } from './automaticMessage'
 import {
   dataAppTitle,
   httpHref,
@@ -2575,7 +2576,7 @@ export const ChatPage = ({
                   session.resend(clientMsgId)
                 }}
                 onDiscard={session.discard}
-                onContinue={readOnly ? null : () => session.send('continue')}
+                onContinue={readOnly ? null : () => session.send(CONTINUE_MESSAGE)}
                 onFeedback={feedback}
                 onAskAgain={askAgain}
                 onAskAgainMessage={readOnly ? null : session.askAgain}

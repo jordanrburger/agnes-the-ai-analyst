@@ -17,6 +17,11 @@ export const timedOutCopy = (title: string) =>
 export const askAgainMessage = (title: string) =>
   `Please try again now: ${lowerFirst(title)}. The earlier request expired before I could answer, so show me a new approval card.`
 
+const ASK_AGAIN =
+  /^Please try again now: [\s\S]+\. The earlier request expired before I could answer, so show me a new approval card\.$/
+
+export const isAskAgainMessage = (text: string): boolean => ASK_AGAIN.test(text)
+
 export const timedOutTitle = (card: ApprovalCard, brand: string) =>
   approvalView(card, brand).question.replace(/\?$/, '')
 

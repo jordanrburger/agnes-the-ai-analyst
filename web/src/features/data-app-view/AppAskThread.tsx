@@ -6,6 +6,7 @@ import { errorStatus, type ChatApi } from '../chat/api'
 import type { SendFeedback } from '../chat/AnswerFooter'
 import type { Suggest } from '../chat/AssistantMessage'
 import { DecisionView, type DecisionHandlers } from '../chat/DecisionView'
+import { CONTINUE_MESSAGE } from '../chat/automaticMessage'
 import { Transcript } from '../chat/Transcript'
 import type { ChatSession } from '../chat/useChatSession'
 
@@ -116,7 +117,7 @@ export function AppAskThread({
           session.resend(clientMsgId)
         }}
         onDiscard={session.discard}
-        onContinue={() => session.send('continue')}
+        onContinue={() => session.send(CONTINUE_MESSAGE)}
         onFeedback={feedback}
         onAskAgain={unavailable === null ? onAskAgain : null}
         onAskAgainMessage={unavailable === null ? session.askAgain : null}
