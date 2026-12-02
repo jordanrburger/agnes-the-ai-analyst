@@ -21,7 +21,8 @@ SORT_VERSION_KEY = "sort_version"
 _DELIMITER = re.compile(r"\b(?:BEGIN|END)\s+DATA\b", re.IGNORECASE)
 _QUOTES = " `'\""
 _DOC_SUFFIX = re.compile(r"\.(?:md|mdx|txt|rst|ya?ml|json)$")
-_KEY_SPACING = re.compile(r"[\s_\-./]+")
+_KEY_SPACING = re.compile(r"[\s_\-.]+")
+_KEY_SLASH = re.compile(r"\s*/\s*")
 TABLE_KINDS = frozenset({"existing_table", "new_table"})
 
 SORT_SYSTEM = """You sort one remark from a conversation about an organisation's data into exactly one place.
@@ -110,7 +111,7 @@ def subject_family(kind: Any) -> str:
 
 def subject_key(kind: Any, subject: Any) -> tuple[str, str]:
     name = _DOC_SUFFIX.sub("", normalise_name(subject))
-    return subject_family(kind), _KEY_SPACING.sub(" ", name).strip()
+    return subject_family(kind), _KEY_SLASH.sub("/", _KEY_SPACING.sub(" ", name)).strip(" /")
 
 
 def table_subject(kind: str, subject: str, tables: Collection[str]) -> str:

@@ -196,6 +196,8 @@ def test_a_brief_sorted_before_the_current_sort_is_split_so_each_gap_holds_one_s
     brief["payload"].update({"brief_subject": "orders", "brief_kind": "existing_table"})
     world = FakeWorld(monkeypatch, gaps=[brief], sort_results=["brief", "document", "brief"])
     world.proposals.evidence["g1"] = [evidence("g1", s) for s in ("s1", "s2", "s3")]
+    world.proposals.evidence["g1"][1]["signal_kind"] = "knowledge_missing"
+    regroup_backlog(world.run, budget_s=world.budget_for(calls=2))
     regroup_backlog(world.run, budget_s=999)
     held = {
         row["payload"]["brief_subject"]: sorted(e["id"] for e in world.proposals.evidence[gap_id])

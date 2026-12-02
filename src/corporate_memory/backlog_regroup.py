@@ -39,12 +39,14 @@ BRIEF_PENDING = "brief_pending"
 SORTED_AS = "sorted_as"
 SORT_ATTEMPTS = "sort_attempts"
 RESORT_ATTEMPTS = "resort_attempts"
+RESORT_STAGED = "resort_staged"
 MAX_TITLE_REMARK_CHARS = 120
 CLOSING_PLACES = frozenset({"definition", "drop", "data_request"})
 CONVERSATION_EVIDENCE = "signal"
 COUNTS = (
     "gaps_sorted",
     "gaps_resorted",
+    "remarks_resorted",
     "gaps_split",
     "briefs_written",
     "gaps_merged",
@@ -103,10 +105,12 @@ def _conversational(rows: Sequence[Mapping[str, Any]]) -> bool:
     )
 
 
-def _sortable(rows: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+def _sortable(
+    rows: Sequence[Mapping[str, Any]], kinds: frozenset[str] = frozenset({SOURCE_GAP})
+) -> list[dict[str, Any]]:
     found: dict[str, dict[str, Any]] = {}
     for row in rows:
-        if row.get("id") and row.get("origin") == ORIGIN_SESSION_ANALYSIS and row.get("signal_kind") == SOURCE_GAP:
+        if row.get("id") and row.get("origin") == ORIGIN_SESSION_ANALYSIS and row.get("signal_kind") in kinds:
             found.setdefault(str(row["id"]), _signal(row))
     return list(found.values())
 
@@ -145,10 +149,23 @@ def _stale_brief(proposal: Mapping[str, Any]) -> bool:
     return bool((proposal.get("payload") or {}).get(BRIEF_SUBJECT)) and _stale_version(proposal)
 
 
-def _group_key(placement: Placement) -> tuple[str, ...]:
+def _group_key(placement: Placement, signal_id: str = "") -> tuple[str, ...]:
     if placement.place == "brief":
         return ("brief", *subject_key(placement.subject_kind, placement.subject))
+    if placement.place == "data_request":
+        return ("data_request", signal_id)
     return (placement.place,)
+
+
+def _staged(proposal: Mapping[str, Any]) -> dict[str, Placement]:
+    staged = (proposal.get("payload") or {}).get(RESORT_STAGED)
+    if not isinstance(staged, Mapping) or staged.get("version") != SORT_VERSION:
+        return {}
+    found: dict[str, Placement] = {}
+    for signal_id, value in (staged.get("placements") or {}).items():
+        if isinstance(value, list) and len(value) == 5:
+            found[str(signal_id)] = Placement(str(value[0]), value[1], value[2], bool(value[3]), str(value[4]))
+    return found
 
 
 def _gap_title(signal: Mapping[str, Any]) -> str:
@@ -277,7 +294,7 @@ class _Pass:
         evidence = self.placements.gap_evidence([str(p["id"]) for p in stale])
         for gap in stale:
             rows = evidence.get(str(gap["id"])) or []
-            signals = _sortable(rows) if _conversational(rows) else []
+            signals = _sortable(rows, self.agent.SORTED_KINDS) if _conversational(rows) else []
             if signals:
                 self._guarded(f"brief {gap['id']}", self._split, gap, rows, signals)
             else:
@@ -288,6 +305,20 @@ class _Pass:
             proposal = self.proposals.lock(gap_id, conn=conn)
             if proposal is not None and _open(proposal):
                 self.proposals.set_payload_value(gap_id, SORT_VERSION_KEY, SORT_VERSION, conn=conn)
+
+    def _stage(self, gap_id: str, staged: Mapping[str, Placement]) -> None:
+        value = {
+            "version": SORT_VERSION,
+            "placements": {
+                signal_id: [p.place, p.subject_kind, p.subject, p.states_rule, p.reason]
+                for signal_id, p in staged.items()
+            },
+        }
+        with memory_items_repo().transaction() as conn:
+            proposal = self.proposals.lock(gap_id, conn=conn)
+            if proposal is not None and _open(proposal):
+                self.proposals.set_payload_value(gap_id, RESORT_STAGED, value, conn=conn)
+        self.counts["remarks_resorted"] += 1
 
     def _split_failed(self, gap: Mapping[str, Any]) -> None:
         gap_id = str(gap["id"])
@@ -309,6 +340,7 @@ class _Pass:
         fresh = {str(s["id"]) for s in signals if str(s["id"]) not in stored}
         reuse = not _sorted(gap) and not _stale_version(gap)
         last_try = _attempts(gap, RESORT_ATTEMPTS if _sorted(gap) else SORT_ATTEMPTS) + 1 >= MAX_SORT_ATTEMPTS
+        staged = _staged(gap)
         sorted_signals: list[tuple[dict[str, Any], Placement]] = []
         for signal in signals:
             kept = stored.get(str(signal["id"]))
@@ -316,7 +348,16 @@ class _Pass:
                 kept, None
             ):
                 continue
-            placement = _stored(kept) if reuse and kept is not None else self.run._sort(signal)
+            signal_id = str(signal["id"])
+            if signal_id in staged:
+                placement: Placement | None = staged[signal_id]
+            elif reuse and kept is not None:
+                placement = _stored(kept)
+            else:
+                placement = self.run._sort(signal)
+                if placement is not None:
+                    staged[signal_id] = placement
+                    self._stage(gap_id, staged)
             if placement is None and not last_try:
                 self._split_failed(gap)
                 return
@@ -328,7 +369,7 @@ class _Pass:
             return
         groups: dict[tuple[str, ...], list[tuple[dict[str, Any], Placement]]] = {}
         for signal, placement in sorted_signals:
-            groups.setdefault(_group_key(placement), []).append((signal, placement))
+            groups.setdefault(_group_key(placement, str(signal["id"])), []).append((signal, placement))
         ordered = sorted(groups.values(), key=lambda g: (g[0][1].place != "brief", -len(g)))
         keep, *others = ordered
         evidence_of: dict[str, list[str]] = {}
@@ -351,7 +392,9 @@ class _Pass:
             if _group_key(placement) != ("brief", *subject_key(payload.get(BRIEF_KIND), payload.get(BRIEF_SUBJECT))):
                 payload.pop("metric_id", None)
             payload = {
-                k: v for k, v in payload.items() if k not in (BRIEF_SUBJECT, BRIEF_KIND, BRIEF_PENDING, CONSOLIDATED)
+                k: v
+                for k, v in payload.items()
+                if k not in (BRIEF_SUBJECT, BRIEF_KIND, BRIEF_PENDING, CONSOLIDATED, RESORT_STAGED)
             }
             payload[SORT_VERSION_KEY] = SORT_VERSION
             if placement.place == "brief":
