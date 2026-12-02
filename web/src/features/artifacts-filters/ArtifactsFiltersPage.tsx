@@ -1686,7 +1686,8 @@ export function ArtifactsFiltersPage({
         />
       )
     if (ready === 'ready' && total === 0) {
-      const viewEmpty = activeView && shownActive && !search.q && sameSearch(search, shownActive.search)
+      const viewEmpty =
+        activeView && shownActive && !search.q && sameSearch(search, shownActive.search)
       if (search.space && !search.q && appliedCount(selection) <= 1)
         return (
           <div className="index-state">
