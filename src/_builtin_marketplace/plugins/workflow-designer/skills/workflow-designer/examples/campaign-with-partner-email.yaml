@@ -9,7 +9,7 @@ bindings:
   compliance: {agent: your-compliance-agent}
   writer: {agent: your-writer-agent}
   reviewer: {agent: your-reviewer-agent, owner: $bindings.sender_person}
-  cos: {agent: your-chief-of-staff, owner: $bindings.sender_person}
+  sender_agent: {agent: your-own-agent, owner: $bindings.sender_person}
   brief: {artifact: "your-brief-artifact-id"}
   campaigns: {collection: "your-campaign-collection"}
   channel: {slack_channel: "#your-channel"}
@@ -84,7 +84,7 @@ do:
             - mail:
                 call: email.send
                 input: {to: [$bindings.partner], subject: $draft.output.subject, body: $draft.output.body}
-                approval: [agent($bindings.cos), person($bindings.sender_person)]
+                approval: [agent($bindings.sender_agent), person($bindings.sender_person)]
                 dedupe_by: $run.input.campaign_id
             - reply_check:
                 switch:
