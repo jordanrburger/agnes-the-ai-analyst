@@ -143,7 +143,3 @@ test_content_knowledge.py::test_knowledge_artifact_is_refused_to_ungranted:
   issue: TEAG-3169
   note: the setup grants an unshared collection to a group and the instance refuses it with super_admin_required
   match: "setup: grant collection to group; POST /api/admin/grants status=403 detail='super_admin_required'"
-test_admin_config.py::test_flag_sweep[memory_decision_offers]:
-  issue: TEAG-3181
-  note: /api/decision-offers answers 404 while memory_decision_offers is on
-  match: 'memory_decision_offers: surface did not appear while the flag is on: .*GET /api/decision-offers \(on\): status 404'
