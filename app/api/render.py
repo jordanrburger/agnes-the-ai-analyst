@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
 from app.auth.dependencies import get_current_user
@@ -33,6 +33,21 @@ class RenderFailedRequestOut(BaseModel):
     status: int | None = None
 
 
+class RenderLiveQueryOut(BaseModel):
+    name: str
+    state: Literal["ready", "failed", "refused", "timed_out", "pending", "not_requested"]
+    reason: str | None = None
+    rows: int | None = None
+    generation: int | None = None
+
+
+class RenderLiveDataOut(BaseModel):
+    state: Literal["ready", "partial", "unstable", "refused", "failed", "timed_out", "unobservable", "not_applicable"]
+    reason: str | None = None
+    summary: str | None = None
+    queries: list[RenderLiveQueryOut] = Field(default_factory=list)
+
+
 class RenderViewportOut(BaseModel):
     label: str = ""
     width: int = 0
@@ -47,6 +62,7 @@ class RenderViewportOut(BaseModel):
     failed_requests: list[RenderFailedRequestOut] = Field(default_factory=list)
     horizontal_overflow: bool = False
     text_chars: int = 0
+    live_data: RenderLiveDataOut | None = None
     screenshot: RenderScreenshotOut | None = None
 
 
@@ -79,6 +95,7 @@ class RenderJobOut(BaseModel):
     target: RenderTargetOut
     config: RenderConfigOut
     viewports: list[RenderViewportOut] = Field(default_factory=list)
+    live_data: RenderLiveDataOut | None = None
     created_at: str | None = None
     started_at: str | None = None
     finished_at: str | None = None
@@ -94,7 +111,7 @@ def _refused(exc: RenderRefused) -> HTTPException:
 
 
 @router.post("", status_code=202, response_model=RenderJobOut)
-def create_render_job(body: RenderJobCreate, user: Any = Depends(get_current_user)) -> dict:
+def create_render_job(body: RenderJobCreate, request: Request, user: Any = Depends(get_current_user)) -> dict:
     """Queue one render of a URL or an artifact version.
 
     Give exactly one of ``url`` or ``artifact_id`` (``version`` defaults to the
@@ -102,10 +119,12 @@ def create_render_job(body: RenderJobCreate, user: Any = Depends(get_current_use
     or ``WIDTHxHEIGHT``, at most three. Poll ``GET /api/render-jobs/{id}``.
     """
     from app.render import service
+    from app.render.grants import request_credential
 
     try:
         job = service.submit(
             user,
+            origin=request_credential(request),
             url=body.url,
             artifact_id=body.artifact_id,
             version=body.version,
@@ -121,7 +140,11 @@ def create_render_job(body: RenderJobCreate, user: Any = Depends(get_current_use
 
 @router.get("/{job_id}", response_model=RenderJobOut)
 def get_render_job(job_id: str, user: Any = Depends(get_current_user)) -> dict:
-    """One render job of the caller: status, findings per viewport, screenshot links."""
+    """One render job of the caller: status, findings per viewport, screenshot links.
+
+    ``live_data`` other than ready or not_applicable makes the outcome errors_found, except unobservable with
+    reason runner_without_live_data (a render runner older than the server), which is reported but not counted.
+    """
     from app.render import service
 
     try:

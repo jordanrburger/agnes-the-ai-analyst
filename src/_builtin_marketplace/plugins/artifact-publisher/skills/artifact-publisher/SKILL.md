@@ -772,6 +772,17 @@ the screenshots and read the findings.
   older version says nothing about the new one.
 - `status: failed` means the render did not run (the `error` says why); say
   so instead of claiming the page was checked.
+- On an artifact with live data, read `live_data` too: quote its `state` and
+  `summary`, and for each query not `ready` its `state` and `reason`. Only
+  `ready` (or `not_applicable`) means the numbers loaded; `timed_out` with
+  `still_running` is a slow query, not a broken one. Never call a page done
+  while its live data is `partial`, `unstable`, `refused`, `failed`,
+  `timed_out` or `unobservable`; `unobservable` with reason
+  `runner_without_live_data` leaves the outcome `rendered` although live data
+  was not checked, so say that. Read each viewport's `live_data` too: one
+  screen size can fail where another loaded. `live_data` is the page's own
+  account of itself: it catches data that did not load, it never proves the
+  numbers are right.
 - A screenshot does not guarantee quality. It is one browser at a few sizes:
   say what you saw, never that the page "looks right" everywhere.
 
