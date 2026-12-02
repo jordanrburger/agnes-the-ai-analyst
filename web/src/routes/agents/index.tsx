@@ -719,6 +719,7 @@ function AgentsRoute() {
       search: (s) => ({
         ...s,
         open: id,
+        ask: undefined,
         session: undefined,
         run: undefined,
         schedule: undefined,
