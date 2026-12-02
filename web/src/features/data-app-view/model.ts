@@ -108,14 +108,15 @@ export function withPass(path: string, pass: Record<string, string> | undefined)
   const hashAt = path.indexOf('#')
   const hash = hashAt >= 0 ? path.slice(hashAt) : ''
   const bare = hashAt >= 0 ? path.slice(0, hashAt) : path
+  // The tab's own query keeps its spelling (re-encoding it would turn `2026/10` into `2026%2F10`,
+  // which the frame refuses); only the new parameters are encoded and appended.
   const queryAt = bare.indexOf('?')
-  const base = queryAt >= 0 ? bare.slice(0, queryAt) : bare
-  const params = new URLSearchParams(queryAt >= 0 ? bare.slice(queryAt + 1) : '')
-  Object.entries(pass).forEach(([key, value]) => {
-    if (!params.has(key)) params.set(key, value)
-  })
-  const text = params.toString()
-  return `${text ? `${base}?${text}` : base}${hash}`
+  const existing = new URLSearchParams(queryAt >= 0 ? bare.slice(queryAt + 1) : '')
+  const extra = new URLSearchParams(Object.entries(pass).filter(([key]) => !existing.has(key)))
+  const text = extra.toString()
+  if (!text) return path
+  const separator = queryAt < 0 ? '?' : /[?&]$/.test(bare) ? '' : '&'
+  return `${bare}${separator}${text}${hash}`
 }
 
 function locationText(value: unknown): string | null {

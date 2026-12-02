@@ -219,6 +219,8 @@ function DataAppViewRoute() {
   const startTab = search.tab ? null : (declared.find((tab) => tab.id !== ROOT_TAB) ?? null)
   const activeTab = declared.find((tab) => tab.id === search.tab && tab.id !== ROOT_TAB) ?? startTab
   const waitingForTabs = running && agentAccessOn && access.isPending
+  const rootOnly = useRef(false)
+  rootOnly.current = declared.length === 0 && !waitingForTabs
   const navigate = Route.useNavigate()
   const startTabId = startTab?.id ?? null
   useEffect(() => {
@@ -234,7 +236,8 @@ function DataAppViewRoute() {
   // The parameters the frame was opened with. The address follows the app as it moves, but the frame
   // keeps the address it loaded, so mirroring a step into the address never reloads the app.
   const [framePass, setFramePass] = useState(urlPass)
-  const seenPass = useRef({ tab: search.tab, key: urlPassKey })
+  // Keyed by the page actually shown (not the raw `tab` key, which a link can leave out).
+  const seenPass = useRef({ tab: activeTabId, key: urlPassKey })
   const mirrored = useRef(new Set<string>())
   const frameTabRef = useRef(activeTabId)
   const frameShows = useRef<string | null>(activeTabId)
@@ -294,12 +297,13 @@ function DataAppViewRoute() {
   // app there. Tab changes are the effect above's; the app's own moves were mirrored, not linked.
   useEffect(() => {
     const before = seenPass.current
-    seenPass.current = { tab: search.tab, key: urlPassKey }
+    seenPass.current = { tab: activeTabId, key: urlPassKey }
     // An address this page wrote itself from the app's reports (they can arrive faster than the
     // router commits them) is where the app already is.
-    const own = mirrored.current.delete(`${search.tab ?? ''}|${urlPassKey}`)
-    if (own || before.tab !== search.tab || before.key === urlPassKey || activeTabId === null)
-      return
+    const own = mirrored.current.delete(`${activeTabId ?? ''}|${urlPassKey}`)
+    if (own || before.tab !== activeTabId || before.key === urlPassKey) return
+    // No page yet while the app's pages are still loading; an app without pages shows its root.
+    if (activeTabId === null && !rootOnly.current) return
     mirrored.current.clear()
     const tab = activeTabId
     const pass = urlPassRef.current
@@ -315,11 +319,12 @@ function DataAppViewRoute() {
       setFramePass(pass)
       setFrameVisit((visit) => visit + 1)
     }
-    const declaredPath = tabPaths.current.get(tab)
+    const declaredPath = tab === null ? undefined : tabPaths.current.get(tab)
     const frame = canvasWindow()
     const origin = frameTargetOrigin.current
     if (
       navigatesInPlace.current &&
+      tab !== null &&
       declaredPath !== undefined &&
       frameShows.current === tab &&
       frame !== null &&
@@ -333,8 +338,7 @@ function DataAppViewRoute() {
       return
     }
     reopen()
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs when the address's parameters change
-  }, [search.tab, urlPassKey])
+  }, [activeTabId, urlPassKey])
   const opsOpen = search.ops !== undefined
   useEffect(() => {
     if (!opsOpen) return
@@ -589,8 +593,10 @@ function DataAppViewRoute() {
     }
     setLocation(next)
     frameShows.current = tab
-    if (tab === null || !knownTabs.current.has(tab)) return
-    const sameTab = tab === currentTab.current
+    // An app without declared pages is one page: its root keeps its place too.
+    const root = rootOnly.current
+    if (!root && (tab === null || !knownTabs.current.has(tab))) return
+    const sameTab = root || tab === currentTab.current
     // The app's parameters for where it is now. An app that doesn't report them keeps the address's
     // own on the same page; parameters never carry over to another page.
     const have = urlPassRef.current
@@ -598,10 +604,14 @@ function DataAppViewRoute() {
     const want = Object.keys(reported).length > 0 ? reported : undefined
     if (sameTab && passKey(want) === passKey(have)) return
     if (!sameTab) reportedTab.current = tab
-    seenPass.current = { tab, key: passKey(want) }
+    const page = root ? null : tab
+    seenPass.current = { tab: page, key: passKey(want) }
     if (mirrored.current.size > 20) mirrored.current.clear()
-    mirrored.current.add(`${tab}|${passKey(want)}`)
-    void navigate({ search: (prev) => ({ ...agnesSearch(prev), tab, ...want }), replace: true })
+    mirrored.current.add(`${page ?? ''}|${passKey(want)}`)
+    void navigate({
+      search: (prev) => ({ ...agnesSearch(prev), ...(page ? { tab: page } : {}), ...want }),
+      replace: true,
+    })
   }
   menuShownRef.current = menuShown
   const menuTold = useRef(false)
@@ -1040,7 +1050,7 @@ function DataAppViewRoute() {
           ) : null
         const canvas = frameTab
           ? open(withPass(frameTab.path, framePass), `${entity.name} — ${frameTab.label}`)
-          : open('', entity.name)
+          : open(withPass('', framePass), entity.name)
         return withAsk(
           <>
             {skipToAsk}

@@ -259,6 +259,22 @@ describe('address round-trip', () => {
       '/app/financials?lens=income&entity=ACME#top',
     )
     expect(withPass('/app/closing', undefined)).toBe('/app/closing')
+    // The tab's own query keeps its spelling, so a slash in it isn't encoded into a refused path.
+    expect(withPass('/report?period=2026/10', { lens: 'checks' })).toBe(
+      '/report?period=2026/10&lens=checks',
+    )
+    expect(frameTarget(pathApp, withPass('/report?period=2026/10', { lens: 'checks' }))).toEqual({
+      mode: 'preview',
+      src: '/apps/my-app/report?period=2026/10&lens=checks',
+    })
+    expect(withPass('/report?period=2026/10', { period: '2026-11' })).toBe('/report?period=2026/10')
+    expect(withPass('/report?', { lens: 'checks' })).toBe('/report?lens=checks')
+    // An app without declared pages opens its root with the step.
+    expect(withPass('', { lens: 'checks' })).toBe('?lens=checks')
+    expect(frameTarget(pathApp, withPass('', { lens: 'checks' }))).toEqual({
+      mode: 'preview',
+      src: '/apps/my-app/?lens=checks',
+    })
   })
 
   it("mirrors the app's step into Agnes's address and hands it back on reload", () => {
