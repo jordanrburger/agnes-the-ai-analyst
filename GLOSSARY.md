@@ -1149,6 +1149,10 @@ _Avoid_: eval score, accuracy, benchmark
 Questions an admin keeps in Brain, each with an Expected answer per Persona, and the Personas who ask them. Every run is stored, so runs compare.
 _Avoid_: eval set, test set, dataset, question file
 
+**Story**:
+An optional part of a Brain Score set: chats the set's Personas say and Brain steps between them, played through the real Brain before the questions are asked, so a run checks what Agnes answers after it was taught or corrected. What it writes is Hidden test data. Version 1 stores the story; runs play it from a later release.
+_Avoid_: scenario, fixture, test case
+
 **Persona** (scoring):
 A real person's account a Brain Score set answers as, with their groups, data packages and row rules and with admin powers off, the rule of View as them. Only an admin who may view as that person adds, runs or reads it; a run never shows in that person's history, memory or budget.
 _Avoid_: test user, impersonation

@@ -84,6 +84,9 @@ export const readOnlyCopy = (kind: string | null | undefined): string =>
 export const RECONNECT_FAILED_COPY =
   'Could not get back to this conversation. Your saved messages are still available — reload the page to reconnect.'
 
+export const STALE_PROBLEM_COPY =
+  'A problem was reported. Your saved messages are still available; try continuing here.'
+
 export const START_FAILED_COPY =
   'This conversation could not start right now. Nothing is wrong on your side — try again in a moment or reload the page.'
 
@@ -144,8 +147,12 @@ export const updatedCopy = (brand: string) => say(brand).updated
 export const chatErrorRetryable = (kind: string) =>
   kind.trim() !== 'server_restarting' && !NOT_RETRYABLE.test(kind.trim())
 
-export const chatErrorDetail = (raw: string, kind: string) =>
-  kind && raw ? `${kind}: ${raw}` : kind || raw
+const repeatsShownCopy = (raw: string, shown: string) => !!raw.trim() && raw.trim() === shown.trim()
+
+export const chatErrorDetail = (raw: string, kind: string, shown: string) => {
+  if (repeatsShownCopy(raw, shown)) return ''
+  return kind && raw ? `${kind}: ${raw}` : kind || raw
+}
 
 const rateLimitedCopy = (
   retryAfterSeconds: number | null | undefined,
