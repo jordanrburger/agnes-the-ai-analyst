@@ -29174,6 +29174,11 @@ export interface components {
         AccountMergeResponse: {
             access_kept: string[];
             agents_paused: number;
+            assistant_kept?: string | null;
+            assistant_merged?: {
+                [key: string]: number;
+            };
+            assistants_retired?: string[];
             deactivated_credentials_revoked: {
                 [key: string]: number;
             };
@@ -34787,6 +34792,7 @@ export interface components {
             agent_kind: "default" | "named" | "gone" | "none";
             agent_label: string;
             archived: boolean;
+            home: boolean;
             href: string;
             id: string;
             last_message_preview: string;

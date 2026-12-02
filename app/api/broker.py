@@ -639,6 +639,12 @@ _ACTION_MODE_PATH = re.compile(
 )
 
 
+def _unattended_default(session: Any, agent: dict) -> bool:
+    from src.source_access.session_origin import UNATTENDED_ORIGINS
+
+    return bool(agent.get("is_default")) and getattr(session, "origin", None) in UNATTENDED_ORIGINS
+
+
 def _mint_identity_jwt(session_id: str, *, admin_gate_closed: bool = True) -> str:
     """Mint the JWT the replayed request runs under, for the ticket's session.
 
@@ -682,7 +688,7 @@ def _mint_identity_jwt(session_id: str, *, admin_gate_closed: bool = True) -> st
             # deleted/missing agent must not silently regain the owner's
             # full authority via the plain-identity fall-through below.
             raise HTTPException(status_code=401, detail="ticket_agent_not_found")
-        if is_action_mode_session(session) or not agent_is_passthrough(agent):
+        if is_action_mode_session(session) or not agent_is_passthrough(agent) or _unattended_default(session, agent):
             # Anything that is not an explicit all-'all' agent — including a
             # misconfigured/unknown mode value — takes the enforced
             # agent-session path; the resolver rebuilds the intersection
