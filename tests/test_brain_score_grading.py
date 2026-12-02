@@ -6,7 +6,7 @@ from decimal import Decimal
 import pytest
 
 from connectors.llm.exceptions import LLMFormatError
-from src.brain_score.checks import AmbiguousFigure, DeriveTooSlow, NoCheckableClaim, derive_checks
+from src.brain_score.checks import AmbiguousFigure, DeriveTooSlow, NoCheckableClaim, derive_checks, summarize
 from src.brain_score.drift import detect_drift
 from src.brain_score.grading.answer import grade_answer
 from src.brain_score.grading.judge import JudgeUnavailable, JudgeVerdict
@@ -387,6 +387,14 @@ def test_derive_checks_reads_figures_with_the_parser(monkeypatch):
         == "We'll check that the answer says 12 times 12 is 150 and not 144."
     )
     assert derive_checks("Orders?", "Exactly 1 397 orders").summary == "We'll check that the answer says 1,397 orders."
+    table = [
+        ExpectedValue(f"{month} {measure}", Decimal(n), unit, month, Decimal("0.5"))
+        for n, month in enumerate(["2024-11", "2024-12", "2025-01"], start=1)
+        for measure, unit in (("new deals", "deals"), ("won ARR", "USD"))
+    ]
+    assert summarize(_checks(values=table)) == (
+        "We'll check that the answer gives 6 figures (new deals and won ARR) for 3 periods, from 2024-11 to 2025-01."
+    )
     assert (
         derive_checks("Orders?", "1 397 orders in total").summary
         == "We'll check that the answer says number of orders is 1,397."
