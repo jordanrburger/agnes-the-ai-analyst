@@ -138,6 +138,12 @@ def test_a_ui_change_made_from_the_shell_is_held_to_the_same_steps_as_an_edit(tm
     gate._git(str(repo), "init", "-q", "-b", "main")
     gate._git(str(repo), "add", "-A")
     gate._git(str(repo), *git, "commit", "-qm", "base")
+    gate._git(str(repo), "checkout", "-qb", "proto/greeting")
+    route.write_text("export const a = 3\n")
+    assert gate.flow_stop(repo, "branch-proto", False) is None
+    assert gate.flow_stop(repo, "branch-proto", True)["decision"] == "block"
+    route.write_text("export const a = 1\n")
+    gate._git(str(repo), "checkout", "-q", "main")
     monkeypatch.setattr(gate, "flow_stop", lambda *args: None)
     entry = "start local Agnes first"
     monkeypatch.setattr(gate, "ui_flow", lambda: types.SimpleNamespace(pre_edit_reason=lambda root, paths: entry))

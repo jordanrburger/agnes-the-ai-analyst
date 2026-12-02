@@ -560,7 +560,7 @@ def ui_flow():
 
 def flow_stop(root: Path, branch_name: str, session_edited_ui: bool) -> dict | None:
     flow = ui_flow()
-    if not flow.is_prototype_branch(root) and not session_edited_ui:
+    if not session_edited_ui:
         return None
     stamp = flow.change_stamp(root)
     if stamp is None:
