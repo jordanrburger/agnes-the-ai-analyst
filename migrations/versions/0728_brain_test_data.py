@@ -101,9 +101,15 @@ def _index_name(table: str) -> str:
     return f"ix_{table}_test_run"
 
 
+def _small_only_index_sql(table: str) -> str:
+    return (
+        f"DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM {table} OFFSET {_LARGE_TABLE_ROW_THRESHOLD}) THEN "
+        f"CREATE INDEX IF NOT EXISTS {_index_name(table)} ON {table} (test_run_id) WHERE test_run_id IS NOT NULL; "
+        "END IF; END $$"
+    )
+
+
 def _large(table: str) -> bool:
-    if op.get_context().as_sql:
-        return False
     return bool(
         op.get_bind()
         .execute(sa.text(f"SELECT EXISTS (SELECT 1 FROM {table} OFFSET :n)"), {"n": _LARGE_TABLE_ROW_THRESHOLD})
@@ -160,10 +166,14 @@ def upgrade() -> None:
     )
     op.execute("SET LOCAL lock_timeout = '5s'")
     parents_first = tuple(reversed(TAGGED))
-    large = {table for table in parents_first if _large(table)}
+    offline = op.get_context().as_sql
+    large = set() if offline else {table for table in parents_first if _large(table)}
     for table in parents_first:
         op.add_column(table, sa.Column("test_run_id", sa.String(), nullable=True))
     for table in parents_first:
+        if offline:
+            op.execute(_small_only_index_sql(table))
+            continue
         name = _index_name(table)
         if table not in large:
             op.create_index(
