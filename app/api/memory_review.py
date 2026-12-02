@@ -1019,7 +1019,7 @@ class MemoryReachKeptOut(BaseModel):
     kind: Literal["item", "proposal"]
     title: str | None = None
     from_scope: str | None = None
-    reason: Literal["sensitive_domain", "secret", "private_source"]
+    reason: Literal["sensitive_domain", "secret", "private_source", "deleted_domain"]
 
 
 class MemoryReachWideningOut(BaseModel):
@@ -2898,7 +2898,7 @@ def widen_memory_reach(body: MemoryReachWideningIn, _admin: dict = Depends(requi
     open memory proposal kept for a group is proposed for everyone, so applying it does not narrow the item
     again. An item or proposal stays as it is when it is in a domain listed under
     `corporate_memory_v2.sensitive_domains`, when its title or statement holds a secret, or when it came from a
-    private conversation; `kept` lists each with its reason. Each widened item or proposal is audited as
+    private conversation, or when it is linked to a deleted domain; `kept` lists each with its reason. Each widened item or proposal is audited as
     `memory.reach_widened`. Safe to re-run: what already reaches everyone is left alone. With `dry_run: true`
     nothing changes and the response lists what would.
     """

@@ -2269,9 +2269,13 @@ storing. Off, every step below behaves as described in the rest of this document
    **Widening what is already kept for a group.** `POST /api/memory/autopilot/widenings` (admin, `{"dry_run"}`)
    and `agnes admin memory autopilot widen [--dry-run]` give every active item kept for a group a new revision
    for `all` (`created_by` `agnes-autopilot`, no proposal) and set `scope` to `all` on every open memory
-   proposal kept for a group, so applying it does not narrow the item again. Items and proposals in a private
-   domain, holding a secret or from a private conversation (`private_source_at`) are listed under `kept` with
-   the reason. Each change is audited as `memory.reach_widened`, the call as `memory.reach_widening_run`.
+   proposal kept for a group, so applying it does not narrow the item again. Items and proposals in a sensitive
+   domain, holding a secret or what reads as a credential (`may_hold_credential`: a password, key or token
+   followed by a value, a URL with a password), from a private conversation (`private_source_at`) or linked to a
+   deleted domain are listed under `kept` with the reason. The new revision keeps the current revision's
+   `proposal_id` (so evidence withdrawal still judges its wording) and its SharePoint source files; each item is
+   locked and re-read first, so a revision written meanwhile is never overwritten (the item waits for the next
+   run). Each change is audited as `memory.reach_widened`, the call as `memory.reach_widening_run`.
    It answers `404` while `brain_autopilot` is off and `409` `autopilot_reach_is_groups` while the setting is
    `groups`. Re-running it changes nothing that already reaches everyone. The next `brain-pages-sync` puts
    the widened items on the company Brain's pages.

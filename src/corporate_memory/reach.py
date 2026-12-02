@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
@@ -15,6 +16,7 @@ AUTOPILOT_REACHES = (REACH_GROUPS, REACH_EVERYONE)
 NARROW_SENSITIVE_DOMAIN = "sensitive_domain"
 NARROW_SECRET = "secret"
 NARROW_PRIVATE_SOURCE = "private_source"
+NARROW_DELETED_DOMAIN = "deleted_domain"
 WIDENED_BY = "agnes-autopilot"
 SECRET_REASON = "It holds a secret, such as a key, a token or a password, so Agnes does not keep it for everyone."
 
@@ -55,10 +57,23 @@ def sensitive_domain_ids() -> frozenset[str]:
     return frozenset(found)
 
 
+_CREDENTIAL_RE = re.compile(
+    r"(?i)\b(?:pass(?:word|wd|phrase)?|pwd|heslo|secret|api[ _-]?key|access[ _-]?key|token|credentials?)\b"
+    r"[^\n]{0,20}?(?:=|:|\bis\b|\bje\b)\s*[\"'`]?[^\s\"'`]{4,}"
+)
+_URL_CREDENTIAL_RE = re.compile(r"\b[a-z][a-z0-9+.-]*://[^\s:/@]+:[^\s@]+@", re.IGNORECASE)
+
+
 def holds_secret(*texts: Any) -> bool:
     from src.store_guardrails.static_scan import secret_findings
 
     return any(secret_findings(str(text)) for text in texts if text)
+
+
+def may_hold_credential(*texts: Any) -> bool:
+    if holds_secret(*texts):
+        return True
+    return any(_CREDENTIAL_RE.search(str(t)) or _URL_CREDENTIAL_RE.search(str(t)) for t in texts if t)
 
 
 def narrow_reason(
@@ -66,7 +81,7 @@ def narrow_reason(
 ) -> str | None:
     if {str(d) for d in domain_ids or []} & set(private):
         return NARROW_SENSITIVE_DOMAIN
-    if holds_secret(*texts):
+    if may_hold_credential(*texts):
         return NARROW_SECRET
     if private_source:
         return NARROW_PRIVATE_SOURCE
@@ -135,6 +150,44 @@ def _audit(actor_id: str | None, resource: str, params: dict[str, Any]) -> None:
     log_safe(user_id=actor_id, action="memory.reach_widened", resource=resource, params=params, result="success")
 
 
+def _live_domain_ids() -> frozenset[str]:
+    from src.repositories import memory_domains_repo
+
+    return frozenset(str(d["id"]) for d in memory_domains_repo().list(limit=1000))
+
+
+def _revise_to_everyone(row: Mapping[str, Any]) -> dict[str, Any] | None:
+    from src.repositories import memory_items_repo
+    from src.repositories.memory_items_pg import ITEM_ACTIVE
+    from src.sharepoint_access.dependencies import SubjectKind, file_sets, record
+    from src.sharepoint_access.manifest import memory_revision_subject_id
+
+    repo = memory_items_repo()
+    item_id = str(row["id"])
+    previous = memory_revision_subject_id(row)
+    files = file_sets(SubjectKind.MEMORY_REVISION, [previous])[previous]
+    with repo.transaction() as conn:
+        if repo.lock_items([item_id], conn=conn).get(item_id) != ITEM_ACTIVE:
+            return None
+        current = repo.get(item_id, conn=conn, reader=MemoryReader.organisation())
+        if current is None or current["revision"] != row["revision"] or current["scope"] != row["scope"]:
+            return None
+        revised = repo.add_revision(
+            item_id,
+            title=current["title"],
+            statement=current["statement"],
+            entities=current.get("entities"),
+            scope=ALL,
+            domain_ids=list(current.get("domain_ids") or []),
+            proposal_id=current.get("proposal_id"),
+            created_by=WIDENED_BY,
+            conn=conn,
+        )
+        if not files.unknown:
+            record(SubjectKind.MEMORY_REVISION, memory_revision_subject_id(revised), files.files, conn=conn)
+        return revised
+
+
 def _widen_items(widening: Widening, private: frozenset[str], actor_id: str | None) -> set[str]:
     from src.repositories import memory_items_repo
 
@@ -142,34 +195,29 @@ def _widen_items(widening: Widening, private: frozenset[str], actor_id: str | No
     repo = memory_items_repo()
     grouped = [row for row in repo.list_active_for_delivery(reader=reader) if is_group_scope(row.get("scope"))]
     private_sources = repo.private_source_ids([str(row["id"]) for row in grouped], reader=reader)
+    live_domains = _live_domain_ids() if grouped else frozenset()
     widened: set[str] = set()
     for row in grouped:
         item_id = str(row["id"])
+        domains = {str(d) for d in row.get("domain_ids") or []}
         reason = narrow_reason(
-            row.get("domain_ids"),
+            domains,
             (row.get("title"), row.get("statement")),
             private,
             private_source=item_id in private_sources,
         )
+        if reason is None and not domains <= live_domains:
+            reason = NARROW_DELETED_DOMAIN
         entry = {"id": item_id, "title": row.get("title"), "from_scope": row.get("scope")}
         if reason is not None:
             widening.kept.append({**entry, "kind": "item", "reason": reason})
             continue
         if not widening.dry_run:
-            try:
-                revised = repo.add_revision(
-                    item_id,
-                    title=row["title"],
-                    statement=row["statement"],
-                    entities=row.get("entities"),
-                    scope=ALL,
-                    domain_ids=list(row.get("domain_ids") or []),
-                    proposal_id=None,
-                    created_by=WIDENED_BY,
-                )
-            except LookupError:
+            revised = _revise_to_everyone(row)
+            if revised is None:
+                logger.info("brain reach: item %s changed during widening; the next run widens it", item_id)
                 continue
-            entry["revision"] = revised.get("revision") if revised else None
+            entry["revision"] = revised.get("revision")
             _audit(
                 actor_id,
                 f"memory_item:{item_id}",

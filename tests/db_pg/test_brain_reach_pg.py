@@ -30,6 +30,7 @@ def store(pg_engine_with_schema, monkeypatch, tmp_path):
         ("mem_eng", "Releases go out on Tuesdays.", []),
         ("mem_hr", "Salary bands are reviewed in March.", [hr]),
         ("mem_secret", TOKEN, []),
+        ("mem_password", "The warehouse password is Hunter2024!", []),
         ("mem_all", "The warehouse is Snowflake.", []),
     ):
         items.create_item(
@@ -40,7 +41,7 @@ def store(pg_engine_with_schema, monkeypatch, tmp_path):
             scope="all" if item_id == "mem_all" else GROUP,
             domain_ids=domains,
             provenance="proposal",
-            proposal_id=None,
+            proposal_id="prop_" + item_id,
             created_by="u",
         )
     proposals = improvement_proposals_repo()
@@ -67,13 +68,21 @@ def test_widening_reaches_everyone_except_sensitive_domains_and_secrets_and_is_s
 
     done = widen_to_everyone(actor_id="u_admin")
     assert {r["id"] for r in done.items} == {"mem_eng"} and [r["id"] for r in done.proposals] == [update_id]
-    assert {(r["id"], r["reason"]) for r in done.kept} == {("mem_hr", "sensitive_domain"), ("mem_secret", "secret")}
-    assert _scopes(items) == {"mem_eng": "all", "mem_hr": GROUP, "mem_secret": GROUP, "mem_all": "all"}
-    assert items.get("mem_eng", reader=MemoryReader.organisation())["revision"] == 2
+    kept = {(r["id"], r["reason"]) for r in done.kept}
+    assert kept == {("mem_hr", "sensitive_domain"), ("mem_secret", "secret"), ("mem_password", "secret")}
+    assert _scopes(items) == {
+        "mem_eng": "all",
+        "mem_hr": GROUP,
+        "mem_secret": GROUP,
+        "mem_password": GROUP,
+        "mem_all": "all",
+    }
+    widened = items.get("mem_eng", reader=MemoryReader.organisation())
+    assert (widened["revision"], widened["proposal_id"]) == (2, "prop_mem_eng")
     assert proposals.get(update_id, reader=MemoryReader.organisation())["payload"]["scope"] == "all"
 
     again = widen_to_everyone(actor_id="u_admin")
-    assert again.items == [] and again.proposals == [] and len(again.kept) == 2
+    assert again.items == [] and again.proposals == [] and len(again.kept) == 3
 
     widen_hr = {"action": "update", "target_id": "mem_hr", "payload": {"title": "t", "statement": "s", "scope": "all"}}
     assert held_for_people(widen_hr, target_scope=GROUP) == "widens_item"

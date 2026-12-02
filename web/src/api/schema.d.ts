@@ -44442,7 +44442,7 @@ export interface components {
             from_scope?: string | null;
             id: string;
             kind: "item" | "proposal";
-            reason: "sensitive_domain" | "secret" | "private_source";
+            reason: "sensitive_domain" | "secret" | "private_source" | "deleted_domain";
             title?: string | null;
         };
         MemoryReachPreviewOut: {

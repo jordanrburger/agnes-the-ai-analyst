@@ -13635,9 +13635,13 @@ otherwise) and `corporate_memory_v2.autopilot_reach` is `everyone`
 `false`). Every active memory item kept for a group gets a new revision that
 reaches everyone, and every open memory proposal kept for a group is proposed
 for everyone. An item or proposal in a domain listed under
-`corporate_memory_v2.sensitive_domains`, holding a secret, or from a private
-conversation keeps its reach and is listed under `kept` with its `reason`
-(`sensitive_domain`, `secret`, `private_source`). The answer gives `dry_run`,
+`corporate_memory_v2.sensitive_domains`, holding a secret or what reads as a
+credential (a password, key or token with its value, a URL with a password),
+from a private conversation, or linked to a deleted domain keeps its reach and
+is listed under `kept` with its `reason` (`sensitive_domain`, `secret`,
+`private_source`, `deleted_domain`). A widened item keeps its wording, domains,
+proposal link and SharePoint source files; an item changed while the call runs
+is left for the next run. The answer gives `dry_run`,
 the counts `widened_items`, `widened_proposals` and `kept_narrow`, and the rows
 `items` and `proposals` (`id`, `title`, `from_scope`, and `revision` for a
 widened item) and `kept` (`id`, `kind`, `title`, `from_scope`, `reason`). With

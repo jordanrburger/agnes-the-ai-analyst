@@ -1386,6 +1386,7 @@ _KEPT_NARROW_REASONS = {
     "sensitive_domain": "in a sensitive domain",
     "secret": "holds a secret",
     "private_source": "from a private conversation",
+    "deleted_domain": "linked to a deleted domain",
 }
 
 

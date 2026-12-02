@@ -107161,7 +107161,8 @@
             "enum": [
               "sensitive_domain",
               "secret",
-              "private_source"
+              "private_source",
+              "deleted_domain"
             ],
             "title": "Reason",
             "type": "string"
@@ -295292,7 +295293,7 @@
     },
     "/api/memory/autopilot/widenings": {
       "post": {
-        "description": "Widen group-kept company memory to everyone. Admins only; `404` while `brain_autopilot` is off.\n\nRuns only when `corporate_memory_v2.autopilot_reach` is `everyone` (`409` `autopilot_reach_is_groups`\notherwise). Every active memory item kept for a group gets a new revision that reaches everyone, and every\nopen memory proposal kept for a group is proposed for everyone, so applying it does not narrow the item\nagain. An item or proposal stays as it is when it is in a domain listed under\n`corporate_memory_v2.sensitive_domains`, when its title or statement holds a secret, or when it came from a\nprivate conversation; `kept` lists each with its reason. Each widened item or proposal is audited as\n`memory.reach_widened`. Safe to re-run: what already reaches everyone is left alone. With `dry_run: true`\nnothing changes and the response lists what would.",
+        "description": "Widen group-kept company memory to everyone. Admins only; `404` while `brain_autopilot` is off.\n\nRuns only when `corporate_memory_v2.autopilot_reach` is `everyone` (`409` `autopilot_reach_is_groups`\notherwise). Every active memory item kept for a group gets a new revision that reaches everyone, and every\nopen memory proposal kept for a group is proposed for everyone, so applying it does not narrow the item\nagain. An item or proposal stays as it is when it is in a domain listed under\n`corporate_memory_v2.sensitive_domains`, when its title or statement holds a secret, or when it came from a\nprivate conversation, or when it is linked to a deleted domain; `kept` lists each with its reason. Each widened item or proposal is audited as\n`memory.reach_widened`. Safe to re-run: what already reaches everyone is left alone. With `dry_run: true`\nnothing changes and the response lists what would.",
         "operationId": "widen_memory_reach_api_memory_autopilot_widenings_post",
         "parameters": [
           {
