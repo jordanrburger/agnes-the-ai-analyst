@@ -81,11 +81,17 @@ class NoCheckableClaim(ValueError):
         self.message = message
 
 
+def _unambiguous(value: Decimal) -> str:
+    text = format(value.normalize(), "f")
+    integer, _, frac = text.partition(".")
+    return f"{integer}.{frac}0" if len(frac) == 3 else text
+
+
 class AmbiguousFigure(ValueError):
     def __init__(self, amount: Amount) -> None:
         alt = amount.alt_value if amount.alt_value is not None else amount.value
         message = (
-            f"Write {format(alt.normalize(), 'f')}% or {format(amount.value.normalize(), 'f')}% — "
+            f"Write {_unambiguous(alt)}% or {_unambiguous(amount.value)}% — "
             f"'{amount.raw.strip()}' can be read either way."
         )
         super().__init__(message)
@@ -117,6 +123,8 @@ def value_tolerance(amount: Amount, approximate: bool) -> Decimal:
         exponent = normal if isinstance(normal, int) else 0
     else:
         exponent = min(exponent, 0)
+        if amount.percent and exponent == -4 and stated.normalize().as_tuple().exponent == -3:
+            exponent = -3
     return Decimal(10) ** exponent / 2
 
 

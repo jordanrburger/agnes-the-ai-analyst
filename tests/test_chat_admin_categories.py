@@ -157,6 +157,9 @@ def test_body_classifiers(shared_app, monkeypatch):
     conf = classify(shared_app, "POST", "/api/admin/configure")
     assert classify_body(conf, {"allowed_domain": "x.example"}).reason == "self_escalation"
     assert classify_body(conf, {"data_source": "keboola"}).category == "instance_config"
+    question = classify(shared_app, "PATCH", "/api/admin/brain-score/questions/bsq_1")
+    assert classify_body(question, {"remove_persona_ids": ["bsp_1"]}, "PATCH").category == "deletes_and_purges"
+    assert classify_body(question, {"question": "Revenue?"}, "PATCH").category == "knowledge"
 
 
 @pytest.mark.parametrize("method,template", [("POST", "/api/admin/register-table"), ("POST", "/api/data-apps")])

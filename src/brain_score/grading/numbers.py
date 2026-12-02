@@ -174,7 +174,7 @@ def find_amounts(text: str) -> list[Amount]:
                 significant=significant,
                 paren=paren,
                 currency_code=currency_code,
-                alt_value=alt_value,
+                alt_value=-alt_value if negative and alt_value is not None else alt_value,
             )
         )
     return out
