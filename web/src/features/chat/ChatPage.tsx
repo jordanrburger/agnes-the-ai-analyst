@@ -1994,6 +1994,8 @@ export const ChatPage = ({
       history={history}
       api={api}
       canMentionPeople={admin}
+      canMentionAgents={discuss.subject === null && !isArtifactBound(row)}
+      selfAgentId={agentId ?? landingAgent?.id ?? embeddedIdentity?.id ?? null}
       brand={brand}
       chatId={chatId}
       sessions={sessions.data ?? []}
