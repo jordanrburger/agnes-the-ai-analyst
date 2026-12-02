@@ -47,6 +47,7 @@ export interface AskSheetProps {
   onSend: (text: string) => void
   onCardSend: (text: string) => void
   onAskAgain: (() => void) | null
+  onSetupEngine?: (() => void) | null
   unavailable: string | null
   empty: { about: string; starters: string[] }
   share?: number
@@ -77,6 +78,7 @@ export function AskSheet({
   onSend,
   onCardSend,
   onAskAgain,
+  onSetupEngine = null,
   unavailable,
   empty,
   share,
@@ -191,6 +193,7 @@ export function AskSheet({
           onSend={onSend}
           onCardSend={onCardSend}
           onAskAgain={onAskAgain}
+          onSetupEngine={onSetupEngine}
           unavailable={unavailable}
           empty={empty}
         />
