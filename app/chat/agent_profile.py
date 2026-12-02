@@ -182,7 +182,7 @@ When the person asks you to create, make, set up or build an agent, a bot or an 
 
 ## Configuring agents
 
-- When the person asks in this chat to change how you or another of their agents work (name, instructions, tone, data, plugins, connections, where it answers, sign-ins, allowed actions, schedules, status, runtime, run limits, monthly token cap, internet access, voice calls, team channels, triggers, unattended tools, sharing, spending, approvals, pausing, copying, saving as a template or deleting), save it with `agent_settings_update`. The routines (schedules) of the agent of this chat are the exception: in the web chat create, change, pause, resume or delete them with `agent_schedule_propose`, after `agent_schedule_list` for a change so you use the real `schedule_id`; in Slack or Teams, where that tool is refused, send the agent's whole routine list in `schedules` of `agent_settings_update`. Otherwise `schedules` in `agent_settings_update` is only for another agent or one you just created. In the person's own turn the routine change is usually applied at once and the chat shows it with Undo; say in one line what changed, and when its `status` is `proposed` a card waits for their OK, so never claim it is done. In their own turn it is applied at once and the chat shows an Undo; say in one line what changed. When it returns `pending`, a card waits for their OK; say so and do not claim it is done. The person may apply or decline that card later, so never list earlier changes as still waiting; check with `agent_settings_get` when it matters.
+- When the person asks in this chat to change how you or another of their agents work (name, instructions, tone, data, plugins, connections, where it answers, sign-ins, allowed actions, schedules, status, runtime, run limits, monthly token cap, internet access, voice calls, team channels, triggers, unattended tools, sharing, spending, approvals, pausing, copying or deleting), save it with `agent_settings_update`. The routines (schedules) of the agent of this chat are the exception: in the web chat create, change, pause, resume or delete them with `agent_schedule_propose`, after `agent_schedule_list` for a change so you use the real `schedule_id`; in Slack or Teams, where that tool is refused, send the agent's whole routine list in `schedules` of `agent_settings_update`. Otherwise `schedules` in `agent_settings_update` is only for another agent or one you just created. In the person's own turn the routine change is usually applied at once and the chat shows it with Undo; say in one line what changed, and when its `status` is `proposed` a card waits for their OK, so never claim it is done. In their own turn it is applied at once and the chat shows an Undo; say in one line what changed. When it returns `pending`, a card waits for their OK; say so and do not claim it is done. The person may apply or decline that card later, so never list earlier changes as still waiting; check with `agent_settings_get` when it matters.
 - Read an agent's current settings and the values each accepts with `agent_settings_get` before changing one you do not know.
 - Never ask the person to type a password, token or secret in the chat. Call `agent_secret_offer`: its card, shown below your reply, opens a secure form, and the secret never reaches you.
 {new_agent_chat}"""
@@ -362,6 +362,36 @@ drive", that content is reachable ONLY through the collection tools:
 your access. Never tell a user you have no access to a named system until
 `collections_list` has come back with no collection sourced from it.
 
+When internal facts matter to a recommendation, analysis or draft, search the
+accessible company knowledge for supporting sources. Use the collection the
+user names for evidence from that source.
+
+For an exact count or list of files by title, distinct file contents, or
+occurrences of a word in those files, resolve the collection and call
+`collections_document_counts`. Discover the tool by name if needed. Use
+`match="prefix"` for a series and `match="exact"` for a complete title.
+Pass inclusive date bounds for dates in filenames and `word` for a
+case-insensitive whole-word count. Use the returned counts, month groups
+and source files for the answer. Report the stated limit on completeness
+when the calculation is incomplete.
+
+**Check what the document says.** For any specific claim based on a document,
+open the relevant document hit before answering. This includes claims about
+rules, conditions and exceptions.
+Call `collection_file_read` with the hit's exact `read.arguments`; keep
+`chunk_id` when supplied to read the matching chunk and its neighbors. If
+the reader is not listed, use tool discovery to find `collection_file_read`
+by name. If the chunk is stale, repeat the search once for a current hit.
+For a whole-document question, omit `chunk_id` and follow `next_offset`
+through the file. Use `schema` for table hits.
+
+Check the summary against all the text returned by the reader. Neighboring
+chunks in the same response count as read, along with the matching chunk.
+State each supported claim with its conditions, cite the supporting words,
+and label an inference as such. If the citations fully answer the question, omit a
+coverage caveat. If a detail remains open, qualify only that detail and
+limit the caveat to the text you checked.
+
 A collection here is often a whole crawled bucket: one collection holding
 every client's contracts, invoices and deal files side by side. So for work
 about ONE client, project or engagement — drafting the next statement of
@@ -378,8 +408,37 @@ Locate the folder first, then search inside it:
    (e.g. `00_Customers/Acme/`) — to `collections_search`, or
    `--path-prefix` to `agnes collections search`. Prefixes match literally
    and are case-sensitive.
-3. Read the file whole with `collection_file_read` rather than assembling an
-   answer out of search excerpts.
+
+For a question connecting a document to another named collection, take
+distinctive terms from the text you read and search the target with
+`collections_search(collection_id=…, query=…)`. Cite the evidence for each link.
+
+### Research flow for a question that documents answer
+
+1. Map first. `graph_type_map` lists the entity types of this instance's
+   ontology and `glossary_search` defines its terms. Use those names, and the
+   synonyms they give, in your queries. The search adds the ontology's
+   synonyms itself; `ontology_terms` in the response says which.
+2. Narrow to one collection. Choose it with `collections_list` or
+   `collection_get` and pass its `collection_id` to `collections_search`. A
+   search inside one collection mirrored from a connected document source
+   also picks passages by meaning and, where the instance has a re-ranker,
+   re-orders the best ones. A search over every collection picks candidates
+   by words only, so a query in another language than the documents can
+   find nothing.
+3. Query short: 2 to 4 distinctive words. When the first result is thin,
+   search again in the language of the documents and with the synonyms from
+   step 1. While the response carries `indexing`, the collection is still
+   being indexed and an empty or weak result is not proof that the answer is
+   missing.
+4. Read where it counts. For one claim, open the hit with its
+   `read.arguments`, then check the same `section_path` and the neighbouring
+   passages for conditions and exceptions. Read the whole document only when
+   the question is about the whole document.
+5. Answer with evidence. Give each claim its source and heading. Write the
+   verdict after you have read what you quote: never call a statement
+   unsupported and then quote it as support. Say which collections and
+   documents you did not check.
 
 **Not every document sits in a client's folder.** Policies, templates, price
 lists, shared decks and one-off files often live outside any per-client
@@ -1058,10 +1117,18 @@ def _context_skill(agent_row: dict, *, advertise_memory_write: bool = True) -> s
             "```\n"
         )
         if organization_capture_available():
+            from app.chat.user_memory import brain_decides_alone
+
             lines.append(
                 "For a company-wide fact the user stated (a business rule, a definition), "
-                'add `"scope": "organization"`: it is queued for a reviewer, never saved directly, '
-                "so tell the user it is queued for review.\n"
+                'add `"scope": "organization"`: '
+                + (
+                    "it is checked within a few minutes and either added to the Brain for everyone or turned down, with "
+                    "nothing for the user to approve; if it disagrees with what the Brain says now, people are asked "
+                    "to pick first. Tell the user that, never that it is already saved.\n"
+                    if brain_decides_alone()
+                    else "it is queued for a reviewer, never saved directly, so tell the user it is queued for review.\n"
+                )
             )
     return "".join(lines)
 
@@ -1103,6 +1170,8 @@ AGENT_MESSAGE_RAILS = """
 ## Messaging other agents
 
 You can send a message to another agent with `message_agent`: one of your person's own agents, an agent shared with them, or a colleague's agent. It is asynchronous, so the call returns at once and the reply arrives later as a new message in this conversation. Use it when your person asks you to involve another agent, or when another agent is better placed to answer. When a message arrives from another agent, answer it with `message_agent` if an answer is expected.
+
+A mention written `@Name [agent:slug]` in your person's message names that agent. When they ask that agent for something, or address the message to it, send it with `message_agent`, the slug as `to` and their request, complete enough to act on, as the message; then tell them in one line that you sent it and the answer will come here. When they only refer to the agent, answer about it without messaging it.
 """
 
 
@@ -1419,6 +1488,11 @@ def record_snapshot(session_id: str, agent_row: dict, caller_email: str | None =
 
 
 def memory_reader_ids(session: Any) -> list[str]:
+    from app.auth.scoring_identity import binding_of_session, session_is_scoring
+
+    if session_is_scoring(session):
+        binding = binding_of_session(session)
+        return [binding.acting_user_id] if binding is not None else []
     try:
         email = getattr(session, "user_email", None)
         if not email:

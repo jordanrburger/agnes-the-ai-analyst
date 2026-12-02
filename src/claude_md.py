@@ -31,6 +31,7 @@ See also: surfaced as the "Agent Workspace Prompt" admin editor at
 from __future__ import annotations
 
 import logging
+import unicodedata
 import posixpath
 from datetime import UTC, datetime
 from pathlib import Path
@@ -257,6 +258,16 @@ def _user_memory_enabled() -> bool:
         return False
 
 
+def _brain_autopilot_on() -> bool:
+    try:
+        from src.corporate_memory.autopilot import autopilot_on
+
+        return autopilot_on()
+    except Exception:
+        logger.exception("CLAUDE.md render: brain autopilot could not be resolved; treating it as off")
+        return False
+
+
 def _company_decisions_enabled() -> bool:
     try:
         from src.company_decisions.delivery import delivery_active
@@ -283,6 +294,12 @@ def _answer_card_enabled() -> bool:
     from app.switches import switch_value
 
     return bool(switch_value("answer_card"))
+
+
+def _artifacts_enabled() -> bool:
+    from app.artifacts.access import artifacts_enabled
+
+    return artifacts_enabled()
 
 
 def _data_app_agent_access_enabled() -> bool:
@@ -319,6 +336,36 @@ def _chief_of_staff_enabled() -> bool:
     from src.chief_of_staff.provisioning import enabled
 
     return enabled()
+
+
+def _tool_search_enabled() -> bool:
+    try:
+        from app.chat.tool_search import tool_search_enabled
+
+        return tool_search_enabled()
+    except Exception:
+        logger.exception("CLAUDE.md render: chat tool search could not be resolved; leaving it out")
+        return False
+
+
+_ONTOLOGY_TERMS = 12
+_ONTOLOGY_SYNONYMS = 4
+_ONTOLOGY_NAME_CHARS = 60
+
+
+def _ontology_name(name: str) -> str:
+    visible = "".join(ch for ch in str(name) if unicodedata.category(ch) not in ("Cc", "Cf") or ch.isspace())
+    return " ".join(visible.replace(";", ",").split())[:_ONTOLOGY_NAME_CHARS]
+
+
+def _ontology_terms(reader: Any, conn: duckdb.DuckDBPyConnection | None) -> list[str]:
+    from src.search.ontology_map import visible_terms
+
+    out: list[str] = []
+    for term in visible_terms(reader, conn)[:_ONTOLOGY_TERMS]:
+        names = [_ontology_name(n) for n in term.synonyms[:_ONTOLOGY_SYNONYMS]]
+        out.append(f"{_ontology_name(term.name)} (also: {', '.join(names)})" if names else _ontology_name(term.name))
+    return out
 
 
 def _graph_enabled() -> bool:
@@ -545,6 +592,7 @@ def build_claude_md_context(
             "cache_ttl_hours": DEFAULT_TTL_SECONDS // 3600,
         },
         "graph": {"enabled": graph_enabled and _graph_enabled()},
+        "ontology": {"terms": _ontology_terms(reader, conn)},
         "cant_answer_reports": {"enabled": _cant_answer_reports_available()},
         "metric_governance": {"enabled": _metric_governance_enabled()},
         "how_to_talk": HOW_TO_TALK,
@@ -552,6 +600,7 @@ def build_claude_md_context(
         "texting_style": {"enabled": False},
         "data_app_agent_access": {"enabled": _data_app_agent_access_enabled()},
         "answer_card": {"enabled": _answer_card_enabled()},
+        "artifacts": {"enabled": _artifacts_enabled()},
         "quick_choices": {"enabled": _quick_choices_enabled()},
         "agent_chat_setup": {
             "enabled": _agent_chat_setup_enabled(),
@@ -573,7 +622,7 @@ def build_claude_md_context(
         "is_sandbox": is_sandbox,
         "has_cli": has_cli,
         "data_overview": {"shipped": bool(data_overview)},
-        "user_memory": {"enabled": _user_memory_enabled()},
+        "user_memory": {"enabled": _user_memory_enabled(), "autopilot": _brain_autopilot_on()},
         "company_decisions": {"enabled": _company_decisions_enabled()},
         "tool_search": {"enabled": is_sandbox and has_cli},
         # The inline icon vocabulary the chat UI renders (#1503) — the

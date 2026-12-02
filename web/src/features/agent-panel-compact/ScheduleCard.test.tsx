@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
+import type { ApiClient } from '../../api/client'
 import type { AgentSchedulesApi } from '../agent-schedules/api'
 import type { ScheduleRow } from '../agent-schedules/types'
 import { ScheduleCard } from './ScheduleCard'
@@ -39,6 +40,45 @@ function renderCard(
 }
 
 describe('ScheduleCard', () => {
+  it('adds a schedule in the panel when it may edit there, even before the first one', async () => {
+    const api = { GET: () => new Promise(() => {}) } as unknown as ApiClient
+    const view = render(
+      <QueryClientProvider client={new QueryClient()}>
+        <ScheduleCard
+          slug="scout"
+          schedules={[]}
+          client={{} as AgentSchedulesApi}
+          onChanged={vi.fn()}
+          manage
+          runsAvailable
+          editHref="/agents/settings?open=a1&section=schedules"
+          editor={{ api, agentId: 'a1' }}
+        />
+      </QueryClientProvider>,
+    )
+    expect(screen.queryByText('Manage schedules')).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Add schedule' }))
+    expect(await screen.findByText('Loading schedules…')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Add schedule' })).toBeNull()
+    view.unmount()
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <ScheduleCard
+          slug="scout"
+          schedules={[ROUTINE]}
+          client={{} as AgentSchedulesApi}
+          onChanged={vi.fn()}
+          manage
+          runsAvailable
+          editor={{ api, agentId: 'a1' }}
+          edit={{ id: 's1', prompt: true }}
+        />
+      </QueryClientProvider>,
+    )
+    expect(await screen.findByText('Loading schedules…')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Add schedule' })).toBeNull()
+  })
+
   it('lets the owner of an agent without a builder run, pause and delete a routine', async () => {
     const runNow = vi.fn().mockResolvedValue({ run_id: 'r1', job_id: 'j1' })
     const remove = vi.fn().mockResolvedValue(undefined)

@@ -9,6 +9,7 @@ from fastapi import Request
 
 from app.artifacts.access import at_least, human_id, real_person
 from app.artifacts.reach_summary import NAMES_PEOPLE_LEVELS
+from src.artifacts.lifecycle import content_frozen
 
 logger = logging.getLogger(__name__)
 
@@ -69,12 +70,10 @@ def _ask_url(pub: dict, may_start_chat: Callable[[], bool]) -> str | None:
 def _fold_url(pub: dict, level: str, may_start_chat: Callable[[], bool]) -> str | None:
     from urllib.parse import quote
 
-    from app.switches import switch_value
-
     if (
         at_least(level, "manage")
         and pub.get("status") != "trashed"
-        and (pub.get("status") != "final" or switch_value("artifact_settings_redesign"))
+        and not content_frozen(pub)
         and pub.get("share_id")
         and may_start_chat()
     ):
@@ -296,7 +295,7 @@ def page_context(request: Request, user: Any, pub: dict, level: str, svc: Any, p
         "shared_people_count": len(people),
         **_head_systems(user, head_version),
         **_manager_context(
-            svc, user, pub, level, artifact_chat_enabled(), get_instance_brand_short() or "Agnes", head_version
+            svc, user, pub, level, artifact_chat_enabled(), get_instance_brand_short(), head_version
         ),
     }
 

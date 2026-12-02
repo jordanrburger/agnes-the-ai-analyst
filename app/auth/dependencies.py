@@ -61,6 +61,12 @@ def auth_detail_for_reason(reason: str | None) -> str:
     return _AUTH_DETAIL_BY_REASON.get(reason or "", "Invalid or expired token")
 
 
+class CredentialRefusal(HTTPException):
+    def __init__(self, reason: str) -> None:
+        super().__init__(status_code=status.HTTP_401_UNAUTHORIZED, detail=auth_detail_for_reason(reason))
+        self.reason = reason
+
+
 # X-StorageApi-Token header rejections → 401 detail. Reasons come from
 # app.auth.keboola_header.resolve_header_user.
 _KEBOOLA_HEADER_DETAIL = {
@@ -466,10 +472,7 @@ def get_current_user(
         # in app/api/query.py can charge the per-session budget bucket.
         _stash_chat_session_id_from_token(request, token)
         return _stash_user(request, user)
-    raise HTTPException(
-        status_code=status.HTTP_401_UNAUTHORIZED,
-        detail=auth_detail_for_reason(reason),
-    )
+    raise CredentialRefusal(reason if reason in _AUTH_DETAIL_BY_REASON else "invalid_token")
 
 
 def _maybe_view_as(user: dict, conn: duckdb.DuckDBPyConnection) -> dict | None:
@@ -520,6 +523,10 @@ def _maybe_view_as(user: dict, conn: duckdb.DuckDBPyConnection) -> dict | None:
 
     target = users_repo().get_by_id(ticket.target_user_id)
     if not target or not bool(target.get("active", True)):
+        return None
+    from app.auth.scoring_identity import is_scoring_runner
+
+    if is_scoring_runner(target.get("email")):
         return None
     from src.source_access.principal import with_read_actor
 

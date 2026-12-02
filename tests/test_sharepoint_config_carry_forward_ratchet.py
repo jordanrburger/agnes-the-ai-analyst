@@ -1,5 +1,5 @@
-"""Ratchet: every key ``app/api/admin_sharepoint.py`` writes into a SharePoint
-connection's ``config`` must be listed in ``SHAREPOINT_SERVER_WRITTEN_CONFIG_KEYS``,
+"""Ratchet: SharePoint connection writers must declare each key they write
+into ``config`` in ``SHAREPOINT_SERVER_WRITTEN_CONFIG_KEYS``,
 so ``app/api/admin_source_connections.py::update_connection`` (the generic,
 wholesale-``config``-replacing editor) carries it forward instead of silently
 erasing it.
@@ -18,8 +18,8 @@ nothing failed until an operator's edit silently reset the second key too. A
 hand-maintained list is a trap with a longer fuse, not a fix.
 
 This test closes that gap MECHANICALLY rather than by review discipline: it
-statically scans ``app/api/admin_sharepoint.py`` for the actual write sites —
-every literal-string key a function in that file assigns into the LOCAL
+statically scans the SharePoint writer modules for the actual write sites —
+every literal-string key a function there assigns into the LOCAL
 variable it later passes as ``config=`` to a ``....update(...)`` call — and
 fails when that set disagrees with ``SHAREPOINT_SERVER_WRITTEN_CONFIG_KEYS``,
 in EITHER direction (a real writer key missing from the list is the erasure
@@ -64,7 +64,7 @@ scoping: ``config_patch``'s own contract is "patch the top-level ``config``
 of the row named by the id argument", so any literal-keyed dict passed to it
 IS a config write by construction, whichever call site.
 
-Deliberately scoped to ONE file, not a repo-wide scan: ``source_connections
+Deliberately scoped to SharePoint writer modules, not a repo-wide scan: ``source_connections
 .config`` also carries genuinely different, Keboola-only server-written keys
 written by OTHER modules (``project_id``/``project_name`` in
 ``app/api/admin_source_connections.py::_record_project_identity``,
@@ -73,9 +73,7 @@ with their OWN, separate carry-forward branch keyed on
 ``source_type == "keboola"``. A repo-wide version of this same scan would
 need to group writers by ``source_type`` before comparing against ANY one
 allowlist, which is a materially harder, more failure-prone problem this
-pass does not attempt — scoping to the one file where SharePoint's keys are
-actually defined (and where the coordinator's fix landed both times) is
-precise where a broader scan would only be approximately right.
+pass does not attempt.
 
 Known limitation, stated honestly rather than hidden: the per-function scope
 this detector tracks does not distinguish a NESTED function from its
@@ -95,6 +93,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[1]
 ADMIN_SHAREPOINT_PATH = REPO_ROOT / "app" / "api" / "admin_sharepoint.py"
 SITE_REGISTRATION_PATH = REPO_ROOT / "app" / "api" / "sharepoint_sites.py"
+CONNECTION_FOLD_PATH = REPO_ROOT / "src" / "sharepoint_access" / "connection_fold.py"
 
 
 def config_writer_keys(tree: ast.Module) -> set[str]:
@@ -190,14 +189,14 @@ def config_writer_keys(tree: ast.Module) -> set[str]:
 def test_admin_sharepoint_config_writes_match_the_declared_ratchet():
     from app.api.admin_sharepoint import SHAREPOINT_SERVER_WRITTEN_CONFIG_KEYS
 
-    tree = ast.parse(ADMIN_SHAREPOINT_PATH.read_text())
-    found = config_writer_keys(tree) | config_writer_keys(ast.parse(SITE_REGISTRATION_PATH.read_text()))
+    writer_paths = (ADMIN_SHAREPOINT_PATH, SITE_REGISTRATION_PATH, CONNECTION_FOLD_PATH)
+    found = set().union(*(config_writer_keys(ast.parse(path.read_text())) for path in writer_paths))
     declared = set(SHAREPOINT_SERVER_WRITTEN_CONFIG_KEYS)
 
     missing = sorted(found - declared)
     assert not missing, (
-        f"app/api/admin_sharepoint.py writes {missing} into a SharePoint connection's "
-        "config, but SHAREPOINT_SERVER_WRITTEN_CONFIG_KEYS (same file) does not list "
+        f"SharePoint writers assign {missing} into a connection's config, but "
+        "SHAREPOINT_SERVER_WRITTEN_CONFIG_KEYS in app/api/admin_sharepoint.py does not list "
         f"{'it' if len(missing) == 1 else 'them'}. Add "
         f"{'it' if len(missing) == 1 else 'each'} to that tuple in the SAME change, "
         "or app/api/admin_source_connections.py::update_connection's generic editor "
@@ -207,11 +206,11 @@ def test_admin_sharepoint_config_writes_match_the_declared_ratchet():
 
     stale = sorted(declared - found)
     assert not stale, (
-        f"SHAREPOINT_SERVER_WRITTEN_CONFIG_KEYS lists {stale}, but no writer in "
-        "app/api/admin_sharepoint.py assigns it into config anymore (per this test's "
+        f"SHAREPOINT_SERVER_WRITTEN_CONFIG_KEYS lists {stale}, but no SharePoint writer "
+        "assigns those keys into config anymore (per this test's "
         "detector — see its module docstring for what it recognizes before deleting "
         "the entry). Remove the stale entry, or fix the writer if it is still there "
-        "but no longer matches one of the two recognized shapes."
+        "but no longer matches one of the recognized shapes."
     )
 
 

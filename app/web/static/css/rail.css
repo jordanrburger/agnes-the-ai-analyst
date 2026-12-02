@@ -4650,23 +4650,6 @@ html[data-ui-layout="rail"] .rail-topic-row.is-active .rail-topic-icon {
     color: inherit;
 }
 
-html[data-ui-layout="rail"] .rail-topic-new-form {
-    padding: 2px var(--rail-row-pad-x) 2px 0;
-}
-
-html[data-ui-layout="rail"] .rail-topic-new-input {
-    width: 100%;
-    box-sizing: border-box;
-    padding: 4px 8px;
-    font: inherit;
-    font-size: var(--fs-13, 13px);
-    line-height: var(--lhr-13);
-    color: var(--ds-text-primary);
-    background: var(--ds-surface);
-    border: 1px solid var(--ds-border);
-    border-radius: var(--ds-radius-btn);
-}
-
 html[data-ui-layout="rail"] .rail-topic-new-error {
     margin: 2px var(--rail-row-pad-x) 4px 0;
     font-size: var(--fs-12, 12px);
@@ -4886,6 +4869,50 @@ html[data-ui-layout="rail"] .rail-agent-topic-count {
 }
 
 html[data-ui-layout="rail"] .rail .rail-nav-pinned {
+    margin-top: 12px;
+}
+html[data-ui-layout="rail"] .rail-app-shortcuts {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    flex: 0 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+@media (min-width: 1025px) {
+    html[data-ui-layout="rail"] .rail:not(.rail-icon-mode) .rail-app-shortcuts {
+        scroll-padding-top: 32px;
+        scroll-padding-bottom: 16px;
+    }
+    html[data-ui-layout="rail"] .rail-app-shortcuts .rail-pinned-hd {
+        position: sticky;
+        top: 0;
+        z-index: 1;
+        padding-top: 4px;
+        background: var(--shell-canvas, var(--ds-surface));
+    }
+    html[data-ui-layout="rail"] .rail-app-shortcuts.is-scrolled .rail-pinned-hd {
+        box-shadow: 0 1px 0 var(--ds-border);
+    }
+    html[data-ui-layout="rail"] .rail-app-shortcuts.has-more {
+        box-shadow: inset 0 -1px 0 var(--ds-border);
+    }
+}
+@media (max-width: 1024px) {
+    html[data-ui-layout="rail"] .rail-app-shortcuts {
+        flex: 0 0 auto;
+        overflow: visible;
+    }
+}
+html[data-ui-layout="rail"] .rail-app-menu-indent {
+    width: var(--rail-icon);
+    flex-shrink: 0;
+}
+html[data-ui-layout="rail"] .rail-chatsec.rail-app-menu.is-collapsed .rail-chatsec-body {
+    display: block;
+}
+html[data-ui-layout="rail"] .rail .rail-app-menu-button {
     margin-top: 12px;
 }
 html[data-ui-layout="rail"] .rail .rail-pinned-hd {

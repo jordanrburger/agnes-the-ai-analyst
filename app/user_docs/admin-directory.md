@@ -253,7 +253,7 @@ agnes admin directory import rows.json --source hr --accept mass_removal
 ```
 
 Three **notices** never block: `agent_owner_removed` (a removed person owns
-agents someone built; the default agent, personal agents and builder previews
+agents someone built; the default agent and personal agents
 do not count, the same as in Agents without an active owner), `manager_unknown` (a manager
 named in the file is neither in the directory nor an account) and, with unit
 groups on, `unit_group_access` (how many people join and leave each unit group
@@ -552,7 +552,7 @@ gets `403 token_scope_required` on that route and imports with
 ### Reading every absence in one query
 
 The absences are also a read-only table, `agnes_absences`, in the seeded data
-package **Agnes People** (`agnes-people`). Each query reads the directory as it
+package `agnes-people`. Each query reads the directory as it
 is at that moment, so nothing is copied and nothing needs a refresh. A row is
 one absence: `email`, `name`, `start_date`, `end_date`, `start_half_day` and
 `end_half_day`, the same fields the People page shows. It has the people People
@@ -562,7 +562,7 @@ section is switched off. People joins one person's overlapping or adjacent
 absences into one stretch; the table keeps each absence as its source sent it.
 Chat, Slack channel and agent sessions cannot read the table; they find who is
 away with the directory search. A hosted app that queries as its viewer cannot
-read it either. A workflow step reads it as the workflow's owner. Agnes grants the package to Everyone when it creates
+read it either. A workflow step reads it as the workflow's owner. {{ brand }} grants the package to Everyone when it creates
 it, because everyone who signs in already sees these absences on People; narrow
 it on the Access page if you need to. A grant to Everyone never reaches a
 service account, so a service workflow reads the table only once you grant the

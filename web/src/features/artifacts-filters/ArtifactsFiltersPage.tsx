@@ -138,7 +138,7 @@ import { NewSheetDialog } from '../artifact-sheet/NewSheetDialog'
 import { NewSpaceDialog } from './NewSpaceDialog'
 import { WatchChannelDialog } from './WatchChannelDialog'
 import { ShareDialog } from '../share-dialog/ShareDialog'
-import { CollaboratorsEditor } from '../data-app-detail/collaborators'
+import { DataAppShareDialog } from '../data-app-detail/DataAppShareDialog'
 import { SHARING_QUERY_KEYS } from '../data-app-detail/keys'
 import { ArtifactQuickLook } from './ArtifactQuickLook'
 import { watchChannelApi } from './watchChannelApi'
@@ -147,13 +147,16 @@ import {
   ArtifactViewTabs,
   ClassicViewBar,
   hasViewChanges,
+  keepingHiddenStatus,
   sameDisplay,
   sameSearch,
+  shownView,
   viewSearch,
   useSavedViews,
   type SavedView,
 } from './Views'
 import { APP_ONLY_FACETS, PAGE_ONLY_FACETS, rowFacets } from './rowFacets'
+import { artifactStatusOn } from '../artifact-detail/settings'
 import {
   AskSearchField,
   AskSearchHint,
@@ -234,7 +237,8 @@ export function bulkEligible(action: BulkAction, row: ArtifactRowData): boolean 
   if (action === 'watch') return !row.i_watch && !trashed
   if (action === 'tag') return !trashed
   if (action === 'restore') return canEdit && trashed
-  if (action === 'final' || action === 'draft') return canEdit && !trashed && row.status !== action
+  if (action === 'final' || action === 'draft')
+    return canEdit && (row.status === 'draft' || row.status === 'final') && row.status !== action
   return canEdit && !trashed
 }
 
@@ -343,6 +347,7 @@ export interface ArtifactSettings {
   sheets?: boolean
   static_previews?: boolean
   public_links: boolean
+  status_enabled?: boolean
   default_visibility: 'instance' | 'public'
   host: string | null
   origin?: string | null
@@ -371,6 +376,7 @@ export function ArtifactsFiltersPage({
   onSearch,
 }: ArtifactsFiltersPageProps) {
   const reportsOn = instanceSettings?.metric_governance === true
+  const statusOn = artifactStatusOn(instanceSettings)
   const staleReport = !reportsOn && splitValues(routedSearch.kind).includes(REPORT)
   const search = useMemo<FiltersSearch>(() => {
     if (!staleReport) return routedSearch
@@ -399,6 +405,7 @@ export function ArtifactsFiltersPage({
     (next) => patch({ q: next || undefined }, { replace: true }),
     me,
     narrow,
+    statusOn,
   )
   const selectedTags = tagsOf(search)
   const [baseDisplay, setBaseDisplay] = useDisplay(place)
@@ -410,7 +417,13 @@ export function ArtifactsFiltersPage({
   const [drafts, setDrafts] = useState<
     Record<string, { search?: FiltersSearch; display?: DisplayPrefs }>
   >({})
-  const display = activeView ? (drafts[activeView.id]?.display ?? activeView.display) : baseDisplay
+  const chosenDisplay = activeView
+    ? (drafts[activeView.id]?.display ?? activeView.display)
+    : baseDisplay
+  const display: DisplayPrefs =
+    statusOn || chosenDisplay.group !== 'status'
+      ? chosenDisplay
+      : { ...chosenDisplay, group: 'none' }
   const setDisplay = (next: DisplayPrefs) =>
     activeView
       ? setDrafts((d) => ({ ...d, [activeView.id]: { ...d[activeView.id], display: next } }))
@@ -423,8 +436,9 @@ export function ArtifactsFiltersPage({
       delete next[id]
       return next
     })
-  const viewChanged = activeView
-    ? !sameSearch(search, activeView.search) || !sameDisplay(display, activeView.display)
+  const shownActive = activeView ? shownView(activeView, statusOn) : undefined
+  const viewChanged = shownActive
+    ? !sameSearch(search, shownActive.search) || !sameDisplay(display, shownActive.display)
     : hasViewChanges(search) || !isDefaultDisplay(display)
   const changedIds = new Set([
     ...Object.keys(drafts).filter((id) => id !== activeView?.id),
@@ -751,6 +765,7 @@ export function ArtifactsFiltersPage({
     ? () => failedFilterQueries.forEach((result) => void result.refetch())
     : undefined
   const appsOff = !appsMerged || apps.data?.enabled === false
+  const statusColumn = statusOn || !appsOff
   const itemNoun = 'artifact'
   const kinds = lookNext || appsMerged
   const kindOptions = [
@@ -772,11 +787,13 @@ export function ArtifactsFiltersPage({
     },
     undefined,
     lookNext,
+    statusOn,
   )
     .filter(
       (f) =>
         !(appsOff && !reportsOn && !spacesOn && f.key === 'kind') &&
-        !(APP_ONLY_FACETS.has(f.key) && (appsOff || (appRows.length === 0 && !search[f.key]))),
+        !(APP_ONLY_FACETS.has(f.key) && (appsOff || (appRows.length === 0 && !search[f.key]))) &&
+        !(f.key === 'state' && !statusOn && appsOff),
     )
     .filter((f) => originOn || f.key !== 'origin')
     .map((f) => (f.key === 'kind' ? { ...f, order: kindOptions, options: kindOptions } : f))
@@ -1351,6 +1368,7 @@ export function ArtifactsFiltersPage({
   const bulkReason = (action: BulkAction) =>
     canBulk(action) ? undefined : `None of the selected items can be ${BULK_DONE[action]}.`
   const anyEditable = checkedRows.some((row) => row.capabilities?.edit === true)
+  const statusEditable = statusOn && anyEditable
   const runBulk = (action: BulkAction, tag?: string) => {
     if (!bulk.isPending && checkedRows.length > 0)
       bulk.mutate({ action, targets: checkedRows, tag })
@@ -1463,7 +1481,7 @@ export function ArtifactsFiltersPage({
     action?: ReactNode
     icon?: ReactNode
   } => {
-    if (activeView && !search.q && sameSearch(search, activeView.search))
+    if (activeView && shownActive && !search.q && sameSearch(search, shownActive.search))
       return {
         title: `Nothing in “${activeView.name}” right now`,
         message: 'Its filters match no artifacts you can open.',
@@ -1668,7 +1686,8 @@ export function ArtifactsFiltersPage({
         />
       )
     if (ready === 'ready' && total === 0) {
-      const viewEmpty = activeView && !search.q && sameSearch(search, activeView.search)
+      const viewEmpty =
+        activeView && shownActive && !search.q && sameSearch(search, shownActive.search)
       if (search.space && !search.q && appliedCount(selection) <= 1)
         return (
           <div className="index-state">
@@ -1738,7 +1757,11 @@ export function ArtifactsFiltersPage({
             ? true
             : 'indeterminate',
       onChange: (on) => setChecked(on ? new Set(visibleIds) : new Set()),
-    }).filter((col) => !(docked && (col.id === 'made_by' || col.id === 'status')))
+    }).filter(
+      (col) =>
+        !(docked && (col.id === 'made_by' || col.id === 'status')) &&
+        !(!statusColumn && col.id === 'status'),
+    )
     return (
       <IndexBody<ArtifactRowData>
         columns={tableColumns}
@@ -1852,7 +1875,7 @@ export function ArtifactsFiltersPage({
   }
   const saveActiveView = () => {
     if (!activeView) return
-    savedViews.update(activeView.id, { search, display })
+    savedViews.update(activeView.id, keepingHiddenStatus({ search, display }, activeView, statusOn))
     clearDraft(activeView.id)
     onSearch({ ...search, v: activeView.id })
     toast.success(`Updated the view “${activeView.name}”`)
@@ -1924,6 +1947,8 @@ export function ArtifactsFiltersPage({
       kinds={appsMerged}
       cards={lookNext}
       cardTags={instanceSettings?.web_editor === true}
+      statuses={statusOn}
+      statusField={statusColumn}
       onChange={setDisplay}
       onPatch={patch}
     />
@@ -2063,7 +2088,7 @@ export function ArtifactsFiltersPage({
           <span className="bulk-bar__actions tw:items-center">
             {place !== 'trash' && (
               <>
-                {anyEditable && (
+                {statusEditable && (
                   <Button
                     type="button"
                     variant="secondary"
@@ -2075,7 +2100,7 @@ export function ArtifactsFiltersPage({
                     Mark as final
                   </Button>
                 )}
-                {anyEditable && (
+                {statusEditable && (
                   <Button
                     type="button"
                     variant="secondary"
@@ -2193,7 +2218,7 @@ export function ArtifactsFiltersPage({
         <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-1">
           {place !== 'trash' && (
             <>
-              {anyEditable && (
+              {statusEditable && (
                 <Button
                   type="button"
                   variant="secondary"
@@ -2205,7 +2230,7 @@ export function ArtifactsFiltersPage({
                   Mark as final
                 </Button>
               )}
-              {anyEditable && (
+              {statusEditable && (
                 <Button
                   type="button"
                   variant="secondary"
@@ -2654,8 +2679,7 @@ export function ArtifactsFiltersPage({
                     savedViews.update(editor.view.id, {
                       name: draft.name,
                       description: draft.description,
-                      search,
-                      display,
+                      ...keepingHiddenStatus({ search, display }, editor.view, statusOn),
                     })
                     setEditor(null)
                     clearDraft(editor.view.id)
@@ -2789,6 +2813,7 @@ export function ArtifactsFiltersPage({
             quick={viewer}
             agentProfiles={agentProfiles}
             canManage={watchTarget.canManage}
+            statusEvents={statusOn}
             onWatched={(channelId, isDefault, events) => {
               setNeedsChannel(false)
               const rest = pendingWatches
@@ -2853,24 +2878,15 @@ export function ArtifactsFiltersPage({
           />
         )}
         {shareTarget?.app && (
-          <ShareDialog
+          <DataAppShareDialog
             api={client}
-            request={{
-              resourceType: 'data_app',
-              resourceId: shareTarget.app.slug,
-              title: shareTarget.app.name,
-              linkUrl:
-                viewer && canOpenApp(shareTarget.app)
-                  ? new URL(shareTarget.app.url, window.location.origin).toString()
-                  : null,
-            }}
-            onClose={() => setShareTarget(null)}
-            onDeclinesSeen={() => undefined}
-            extra={
-              shareTarget.app.is_draft ? undefined : (
-                <CollaboratorsEditor api={client} slug={shareTarget.app.slug} />
-              )
+            app={shareTarget.app}
+            linkUrl={
+              viewer && canOpenApp(shareTarget.app)
+                ? new URL(shareTarget.app.url, window.location.origin).toString()
+                : null
             }
+            onClose={() => setShareTarget(null)}
             onSaved={() => {
               const slug = shareTarget.app?.slug ?? ''
               setShareTarget(null)

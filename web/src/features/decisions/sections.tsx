@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { AppLink, FactList, Note, Timestamp, formatAbsolute, type Fact } from '../../patterns'
-import { decisionPath, type Decision } from './types'
+import { deciderLabel, decisionPath, type Decision } from './types'
 
 const NOT_BINDING: Record<string, string> = {
   pending: 'waiting for its decider to confirm it',
@@ -54,7 +54,7 @@ function provenanceFacts(row: Decision, viewerId: string | null): Fact[] {
       label: 'Decided by',
       value: (
         <>
-          {viewerId !== null && row.decided_by_user_id === viewerId ? 'You' : row.decided_by_name},{' '}
+          {deciderLabel(row, viewerId)},{' '}
           <Timestamp value={row.decided_at} mode="absolute" dateOnly />
         </>
       ),

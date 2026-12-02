@@ -18,6 +18,7 @@ function boot(extra: Partial<Bootstrap> = {}, isAdmin = false): Bootstrap {
       { path: '/metric-catalog/$', spa: true, entity: 'metric' },
       { path: '/admin/server-config/{area}', spa: true, entity: 'server_config_area' },
       { path: '/agents', spa: true, redirect: 'agents_builder' },
+      { path: '/agents/build', spa: true, redirect: 'agent_builder' },
       { path: '/library', spa: true, redirect: 'library_named' },
     ],
     flags: {
@@ -160,10 +161,17 @@ describe('clientGate', () => {
     expect(await gate(boot({ routes }, true), '/apps/detail/sync')).toEqual(OPEN)
   })
 
-  it('sends an agents link that opens the builder to the builder', async () => {
-    expect(await gate(boot(), '/agents', '?new=1')).toEqual({
+  it('sends the old builder links to the agent page and keeps the agent, schedule and request', async () => {
+    expect(await gate(boot(), '/agents', '?new=1')).toEqual({ state: 'leave', href: '/agents' })
+    expect(
+      await gate(boot(), '/agents', '?open=a1&section=approvals&tool=send&ask=Allow%20send'),
+    ).toEqual({
       state: 'leave',
-      href: '/agents/build?new=1',
+      href: '/agents?open=a1&ask=Allow+send',
+    })
+    expect(await gate(boot(), '/agents/build', '?open=a1&schedule=s1&ask=Hi')).toEqual({
+      state: 'leave',
+      href: '/agents?open=a1&edit=s1&ask=Hi',
     })
     expect(await gate(boot(), '/agents', '?view=mine')).toEqual({ state: 'open' })
   })

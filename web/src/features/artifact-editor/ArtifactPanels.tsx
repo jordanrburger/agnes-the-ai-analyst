@@ -15,6 +15,7 @@ export function ArtifactPanels({
   artifactId,
   title,
   me,
+  ownerName,
   canManage,
   onRename,
   open,
@@ -24,6 +25,7 @@ export function ArtifactPanels({
   artifactId: string
   title: string
   me: string
+  ownerName: string
   canManage: boolean
   onRename: () => void
   open: ArtifactPanel
@@ -71,6 +73,12 @@ export function ArtifactPanels({
           title: title || artifact.title || 'Untitled artifact',
           editPeople: true,
           linkUrl: artifact.share_url ?? artifact.url ?? null,
+          linkPassword: Boolean(artifact.has_password),
+          publicLinks: bootstrap.artifacts?.public_links !== false,
+          linkOwner: {
+            name: ownerName,
+            you: !!bootstrap.user.id && artifact.owner_user_id === bootstrap.user.id,
+          },
           linkTitle: title || artifact.title || 'Untitled artifact',
         }}
         extraDirty={extraDirty}

@@ -32,7 +32,6 @@ class HomePage(BaseModel):
     agents: list[HomeAgent]
     example_prompts: list[str]
     setup_script: str
-    mcp_connector_ui: bool
     cli_profile_name: str
     macos_app_download: bool
     macos_app_connect_url: str | None
@@ -58,9 +57,8 @@ def get_home(
     the agents the setup prompt can target, example prompts built from the
     data they can query, the setup script for Claude Code, and the operator's
     overview and news intro as sanitized HTML, and what the connect and CLI
-    setup needs: whether the MCP connector is offered, the CLI profile name
-    for a second instance, and whether the macOS app is offered with its
-    sign-in link."""
+    setup needs: the CLI profile name for a second instance, and whether the
+    macOS app is offered with its sign-in link."""
     from app.api.desktop_artifacts import download_enabled
     from app.auth.access import is_user_admin
     from app.instance_config import (
@@ -68,7 +66,6 @@ def get_home(
         get_home_status_frame_visibility,
         get_instance_brand_short,
         get_instance_overview,
-        get_mcp_connector_ui_enabled,
         get_workspace_dir_name,
         get_workspace_launcher_word,
     )
@@ -104,7 +101,6 @@ def get_home(
         ],
         example_prompts=build_example_prompts(conn, user, get_instance_brand_short()),
         setup_script=render_agent_prompt_banner(conn, user=user, server_url=server_url),
-        mcp_connector_ui=get_mcp_connector_ui_enabled(),
         cli_profile_name=profile_name_from_server(server_url) or "<name>",
         macos_app_download=download_enabled(),
         macos_app_connect_url=macos_app_connect_url(request),

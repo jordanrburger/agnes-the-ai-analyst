@@ -29,23 +29,6 @@ _LATEST = (
 )
 
 
-_SECTION_COLUMNS = (
-    "artifact_id",
-    "page_id",
-    "ordinal",
-    "heading_path",
-    "text",
-    "version_number",
-    "page_version",
-    "origin",
-    "section_id",
-    "section_sha256",
-    "parser_version",
-    "template",
-    "generation",
-    "model_fingerprint",
-)
-
 _SAME_SECTION = (
     "d.owner_ref = s.artifact_id AND s.page_id = d.metadata ->> 'page_id' "
     "AND s.ordinal = CAST(d.metadata ->> 'ordinal' AS integer) "
@@ -53,19 +36,10 @@ _SAME_SECTION = (
 )
 
 
-def section_source() -> str:
-    columns = ", ".join(f"s.{column}" for column in _SECTION_COLUMNS)
+def nearest_section_keys_sql(model: str, dimensions: int) -> str:
     return (
-        f"(SELECT {columns}, i.embedding FROM artifact_search_sections s CROSS JOIN LATERAL "
-        "(SELECT COALESCE(CAST(v.embedding AS vector), s.embedding) AS embedding FROM search_documents d "
-        "LEFT JOIN search_vectors v ON v.doc_id = d.id AND v.model = s.model_fingerprint "
-        f"WHERE d.kind = '{KIND}' AND {_SAME_SECTION} OFFSET 0) i) s"
-    )
-
-
-def nearest_artifacts_sql(model: str, dimensions: int) -> str:
-    return (
-        "SELECT d.owner_ref AS artifact_id FROM search_vectors v "
+        "SELECT d.owner_ref AS artifact_id, d.metadata ->> 'page_id' AS page_id, "
+        "CAST(d.metadata ->> 'ordinal' AS integer) AS ordinal FROM search_vectors v "
         f"JOIN search_documents d ON d.id = v.doc_id AND d.kind = '{KIND}' WHERE v.model = '{model}' "
         f"ORDER BY v.embedding::halfvec({dimensions}) <=> CAST(:qv AS halfvec({dimensions})) LIMIT :ann"
     )

@@ -47,6 +47,7 @@ SYSTEM_IDENTITY_EMAILS = (
     "memory-check-runner@system.local",
     "agnes@system.local",
     "brain@system.local",
+    "brain-score-runner@system.local",
 )
 
 

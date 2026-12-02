@@ -1,8 +1,10 @@
 import { Button, Popover } from '@keboola/design'
 import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { FilePen } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import type { ApiClient } from '../../api/client'
-import { ListRow, ListSearch, StatusMark } from '../../patterns'
+import { ListSearch } from '../../patterns'
+import { ToolbarButton } from '../../patterns/ToolbarButton'
 import { formatNumber } from '../../patterns/numberFormat'
 import { relativeAgo } from '../../patterns/moment'
 import { ConfirmAction } from '../../patterns/ConfirmAction'
@@ -158,19 +160,22 @@ export function WorkingCopiesSection({
           No working copy matches. Clear the search to see them all.
         </p>
       )}
-      <div className="tw:grid tw:gap-1">
-        {shown.map((row) => (
-          <ListRow
-            key={row.id}
-            interactive={false}
-            title={
-              row.access_lost
-                ? 'Working copy of an artifact you can no longer open'
-                : row.title || 'Untitled document'
-            }
-            sub={row.access_lost ? 'Only deleting is possible' : copyDetail(row)}
-            action={
-              <span className="tw:flex tw:gap-2">
+      <div className="copies-list" data-divided={compact || undefined}>
+        {shown.map((row) => {
+          const rowTitle = row.access_lost
+            ? 'Working copy of an artifact you can no longer open'
+            : row.title || 'Untitled document'
+          return (
+            <div className="copies-row" key={row.id}>
+              <div className="copies-row__text">
+                <span className="copies-row__title" title={rowTitle}>
+                  {rowTitle}
+                </span>
+                <span className="copies-row__sub">
+                  {row.access_lost ? 'Only deleting is possible' : copyDetail(row)}
+                </span>
+              </div>
+              <div className="copies-row__actions">
                 {!row.access_lost && (
                   <Button
                     type="button"
@@ -189,10 +194,10 @@ export function WorkingCopiesSection({
                 >
                   Discard
                 </Button>
-              </span>
-            }
-          />
-        ))}
+              </div>
+            </div>
+          )
+        })}
       </div>
       {list.hasNextPage && (
         <Button
@@ -239,18 +244,25 @@ export function WorkingCopiesSection({
       <>
         <Popover>
           <Popover.Trigger asChild>
-            <Button type="button" variant="secondary" size="small">
-              <StatusMark
-                tone="unpublished"
-                label={`${formatNumber(all.length)}${list.hasNextPage ? '+' : ''} unpublished`}
-              />
-            </Button>
+            <ToolbarButton icon={<FilePen aria-hidden size={16} />}>
+              {`${formatNumber(all.length)}${list.hasNextPage ? '+' : ''} unpublished`}
+            </ToolbarButton>
           </Popover.Trigger>
-          <Popover.Content align="end" collisionPadding={16} className="tw:w-96">
+          <Popover.Content
+            align="end"
+            collisionPadding={16}
+            className="copies-popover tw:p-4"
+            tabIndex={-1}
+            aria-labelledby="working-copies-heading"
+            onOpenAutoFocus={(event) => {
+              event.preventDefault()
+              ;(event.currentTarget as HTMLElement | null)?.focus()
+            }}
+          >
             <h2 id="working-copies-heading" style={{ margin: 0, fontSize: 14, fontWeight: 600 }}>
               Unpublished changes
             </h2>
-            <p style={{ margin: '2px 0 8px', fontSize: 13, color: 'var(--ds-text-muted)' }}>
+            <p style={{ margin: '2px 0 4px', fontSize: 13, color: 'var(--ds-text-muted)' }}>
               {ONLY_YOU}
             </p>
             {listBody}

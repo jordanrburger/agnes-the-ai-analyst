@@ -9,9 +9,10 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.db_pg import Base
+from src.models.brain_testing import TestRunTagged
 
 
-class ChatCardFact(Base):
+class ChatCardFact(TestRunTagged, Base):
     __tablename__ = "chat_card_facts"
 
     session_id: Mapped[str] = mapped_column(String, primary_key=True)

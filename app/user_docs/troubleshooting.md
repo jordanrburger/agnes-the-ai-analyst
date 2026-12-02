@@ -80,9 +80,8 @@ enable it. Graph tools are not offered to connected AI tools while it is off.
 ## The CLI says my token expired, was revoked, or I'm not logged in
 
 CLI login tokens last 90 days. When one expires, or the CLI says your token
-was revoked, your session was revoked, your credential is invalid or expired,
-the server does not recognize your token, or the server refused your
-credential:
+was revoked, your session was revoked, your credential is invalid, or the server does not recognize your token, sign
+in again:
 
 ```bash
 agnes auth login        # sign in again in your browser
@@ -92,6 +91,14 @@ agnes auth status       # check who you are and when the token expires
 You can also repeat step 1 of **Set up your tools** on [Home](/home#cli). In a
 Claude Code workspace, {{ brand }} warns you at the start of a session when
 your token is about to expire.
+
+If the CLI says your account is deactivated, contact an administrator. If it
+refuses the credential type, use a personal access token for the CLI. For an
+inactive MCP connection, reconnect from your MCP client.
+
+If your personal access token expires during `agnes init`, the CLI points you
+to `/setup` on your instance. The setup guide directs you to **Set up your tools**
+on [Home](/home#cli) to get a fresh token.
 
 Your tokens are listed under **Personal access tokens** on your
 [Settings](/settings/api), where you can create new ones and revoke old

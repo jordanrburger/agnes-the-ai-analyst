@@ -44,6 +44,7 @@ from app.auth.super_admin import admin_reaches_private_content, reads_transcript
 from app.job_correlation import stamp_request_id
 from src.repositories import audit_repo, jobs_repo
 from src.repositories.agent_job_protocol_pg import DURABLE_AGENT_JOB_KIND
+from src.brain_score.plan import JOB_KIND as BRAIN_SCORE_JOB_KIND
 from src.corporate_memory.use_judge import JOB_KIND as MEMORY_USE_JUDGE_JOB_KIND
 from src.route_compare import JOB_KIND as ROUTE_COMPARE_JOB_KIND
 
@@ -188,6 +189,14 @@ async def enqueue_job(
             detail=(
                 f"{ROUTE_COMPARE_JOB_KIND!r} jobs spend money and are queued only by a super admin's confirmed "
                 "POST /api/admin/telemetry/route-compare"
+            ),
+        )
+    if payload.kind == BRAIN_SCORE_JOB_KIND:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"{BRAIN_SCORE_JOB_KIND!r} jobs spend money and are queued only by an admin's confirmed "
+                "POST /api/admin/brain-score/sets/{id}/runs"
             ),
         )
     if payload.kind == MEMORY_USE_JUDGE_JOB_KIND:

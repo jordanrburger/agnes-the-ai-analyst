@@ -34,7 +34,7 @@ import { ApiError } from '../api/errors'
 import type { CodeTool } from './CodeField'
 import { ConfirmAction } from './ConfirmAction'
 import { QUICK_FILTER_THRESHOLD, matchesAllTerms } from './quickFilter'
-import { LeaveGuard } from './leaveGuard'
+import { LeaveGuard, onlyParamsChanged } from './leaveGuard'
 import type { QueryLike } from './IndexPage'
 import { pageLoadFailed } from './LoadFailed'
 import { PageHeader, type PageHeaderProps } from './PageHeader'
@@ -149,6 +149,7 @@ export interface CustomFieldProps {
   help?: ReactNode
   value: string
   onChange: (value: string) => void
+  errors: string[]
 }
 
 export interface FieldAction {
@@ -216,6 +217,7 @@ export interface FormSection {
   title: string
   description?: ReactNode
   badges?: ReactNode
+  collapsible?: 'open' | 'closed'
   intro?: ReactNode
   fields: FormField[]
   values: FormValues
@@ -236,6 +238,7 @@ export interface FormBodySection {
   title: string
   description?: ReactNode
   badges?: ReactNode
+  collapsible?: 'open' | 'closed'
   intro?: ReactNode
   body: (onDirtyChange: (dirty: boolean) => void) => ReactNode
 }
@@ -246,6 +249,7 @@ export interface SubmitConfirm {
   title: string
   body?: ReactNode
   label: string
+  tone?: 'primary' | 'danger'
 }
 
 export interface DangerAction {
@@ -277,6 +281,7 @@ export interface FormPageProps<T> {
   loading: ReactNode
   failed?: ReactNode
   width?: 'narrow'
+  viewParams?: readonly string[]
   children?: ReactNode
 }
 
@@ -952,6 +957,7 @@ function FieldControl({
               help,
               value: String(field.state.value ?? ''),
               onChange: (value) => field.handleChange(value),
+              errors: field.state.meta.errors.filter(Boolean).map(String),
             })
           case 'toggle':
             return <field.SwitchField description={help}>{spec.label}</field.SwitchField>
@@ -1250,7 +1256,7 @@ function ConfirmedSubmit({
         body={confirm.body}
         confirmLabel={confirm.label}
         busy={busy}
-        tone="primary"
+        tone={confirm.tone ?? 'primary'}
         onCancel={() => setOpen(false)}
         onConfirm={() => void run()}
       />
@@ -1345,9 +1351,19 @@ function SectionForm({
                         submit={() => form.handleSubmit()}
                       />
                     ) : (
-                      <form.Subscribe selector={(state) => state.isSubmitting}>
-                        {(submitting) => (
-                          <Button type="submit" form={formId} disabled={submitting}>
+                      <form.Subscribe
+                        selector={(state) => ({
+                          pristine: state.isDefaultValue,
+                          submitting: state.isSubmitting,
+                        })}
+                      >
+                        {({ pristine, submitting }) => (
+                          <Button
+                            type="submit"
+                            form={formId}
+                            variant={greyUntilDirty && pristine ? 'secondary' : 'primary'}
+                            disabled={(greyUntilDirty && pristine) || submitting}
+                          >
                             {section.submitLabel ?? 'Save'}
                           </Button>
                         )}
@@ -1427,6 +1443,7 @@ function Section({
       title={section.title}
       badges={section.badges}
       meta={section.description}
+      collapsible={section.collapsible}
     >
       <SectionContent section={section} onDirtyChange={onDirtyChange} />
     </SectionCard>
@@ -1538,6 +1555,7 @@ export function FormPage<T>({
   loading,
   failed,
   width,
+  viewParams,
   children,
 }: FormPageProps<T>) {
   const { dirty, onDirtyChange } = useDirtySections()
@@ -1583,7 +1601,13 @@ export function FormPage<T>({
           form
         )}
       </div>
-      <LeaveGuard dirty={dirty} tabParam={tabs ? 'tab' : undefined} />
+      <LeaveGuard
+        dirty={dirty}
+        tabParam={tabs ? 'tab' : undefined}
+        allows={
+          viewParams ? (current, next) => onlyParamsChanged(current, next, viewParams) : undefined
+        }
+      />
       {children}
     </>
   )

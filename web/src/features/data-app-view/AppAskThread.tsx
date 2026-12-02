@@ -21,7 +21,9 @@ export function AppAskThread({
   viewer,
   onPick,
   onSend,
+  onCardSend,
   onAskAgain,
+  onSetupEngine = null,
   unavailable,
   empty,
 }: {
@@ -34,7 +36,9 @@ export function AppAskThread({
   viewer: { name: string | undefined; email: string | undefined }
   onPick: (text: string) => void
   onSend: (text: string) => void
+  onCardSend: (text: string) => void
   onAskAgain: (() => void) | null
+  onSetupEngine?: (() => void) | null
   unavailable: string | null
   empty: { about: string; starters: string[] }
 }) {
@@ -56,6 +60,7 @@ export function AppAskThread({
     disabledReason: unavailable ?? undefined,
     onPick: (text) => onPick(text),
     onSend,
+    onCardSend,
     onResend: onSend,
     onSendAction: (text) => onSend(text),
   }
@@ -116,9 +121,10 @@ export function AppAskThread({
           session.resend(clientMsgId)
         }}
         onDiscard={session.discard}
-        onContinue={() => session.send('continue')}
+        onContinue={() => session.sendFromCard('continue')}
         onFeedback={feedback}
         onAskAgain={unavailable === null ? onAskAgain : null}
+        onSetupEngine={onSetupEngine}
         onAskAgainMessage={unavailable === null ? session.askAgain : null}
         decisionHandlers={decisionHandlers}
         notes={{ client, chatId, agentId }}

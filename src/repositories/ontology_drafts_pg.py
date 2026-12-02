@@ -21,7 +21,9 @@ from __future__ import annotations
 
 import json
 import secrets
-from typing import Any, Dict, List, Optional
+import time
+from datetime import datetime
+from typing import Any, Dict, List, Optional, Tuple
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
@@ -30,7 +32,8 @@ from sqlalchemy.engine import Engine
 def _decode_row(row: Dict[str, Any]) -> Dict[str, Any]:
     """JSONB columns already decode to Python objects via psycopg — this
     only guards the (rare) case a driver returns them as text."""
-    for key in ("node_types", "edge_types", "document_sample", "dry_run_results"):
+    row.pop("type_undo", None)
+    for key in ("node_types", "edge_types", "document_sample", "dry_run_results", "questions"):
         v = row.get(key)
         if isinstance(v, str):
             try:
@@ -40,17 +43,72 @@ def _decode_row(row: Dict[str, Any]) -> Dict[str, Any]:
     return row
 
 
+_UNDO_TTL_SECONDS = 600
+_MAX_UNDO_RECORDS = 64
+
+
+class DraftTypeConflict(ValueError):
+    pass
+
+
+def _drop_type(nodes: dict, edges: dict, kind: str, name: str) -> dict:
+    target = nodes if kind == "entity" else edges
+    if name not in target:
+        raise DraftTypeConflict("This type has already been removed.")
+    if kind == "entity":
+        related = [
+            key for key, spec in edges.items() if isinstance(spec, dict) and name in (spec.get("src"), spec.get("dst"))
+        ]
+    else:
+        related = [name]
+    removed_edges = {key: edges.pop(key) for key in related}
+    endpoints = {
+        end
+        for spec in removed_edges.values()
+        if isinstance(spec, dict)
+        for end in (spec.get("src"), spec.get("dst"))
+        if isinstance(end, str) and end in nodes
+    }
+    return {
+        "nodes": {name: nodes.pop(name)} if kind == "entity" else {},
+        "edges": removed_edges,
+        "endpoints": sorted(endpoints),
+    }
+
+
+def _restore_type(nodes: dict, edges: dict, removed: dict) -> dict[str, list[str]]:
+    for name in removed["nodes"]:
+        if name in nodes:
+            raise DraftTypeConflict("This name is in use again. The existing type was kept.")
+    nodes.update(removed["nodes"])
+    missing = set(removed["endpoints"]) - nodes.keys()
+    skipped = {}
+    for name, spec in removed["edges"].items():
+        endpoints = (spec.get("src"), spec.get("dst")) if isinstance(spec, dict) else ()
+        absent = sorted({end for end in endpoints if isinstance(end, str) and end in missing})
+        if name in edges or absent:
+            skipped[name] = absent
+        else:
+            edges[name] = spec
+    return skipped
+
+
 class OntologyDraftsPgRepository:
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
 
-    def create(self, *, name: str, created_by: Optional[str] = None) -> Dict[str, Any]:
+    def create(
+        self, *, name: str, created_by: Optional[str] = None, questions: Optional[List[str]] = None
+    ) -> Dict[str, Any]:
         """Insert a new, empty draft. Returns the created row."""
         draft_id = "ontd_" + secrets.token_hex(8)
         with self._engine.begin() as conn:
             conn.execute(
-                sa.text("INSERT INTO ontology_drafts (id, name, created_by) VALUES (:id, :name, :created_by)"),
-                {"id": draft_id, "name": name, "created_by": created_by},
+                sa.text(
+                    "INSERT INTO ontology_drafts (id, name, created_by, questions) "
+                    "VALUES (:id, :name, :created_by, :questions)"
+                ),
+                {"id": draft_id, "name": name, "created_by": created_by, "questions": json.dumps(questions or [])},
             )
         return self.get(draft_id)  # type: ignore[return-value]
 
@@ -75,9 +133,13 @@ class OntologyDraftsPgRepository:
         name: Optional[str] = None,
         node_types: Optional[dict] = None,
         edge_types: Optional[dict] = None,
-        document_sample: Optional[list] = None,
+        document_sample: Optional[List[Any]] = None,
         leftover_report: Optional[str] = None,
         dry_run_results: Optional[dict] = None,
+        questions: Optional[List[str]] = None,
+        expected_types: Optional[Tuple[dict, dict]] = None,
+        expected_updated_at: datetime | None = None,
+        keep_saved_slug: bool = False,
     ) -> Optional[Dict[str, Any]]:
         """Patch the provided (non-``None``) fields. A pure draft mutation —
         never touches ``semantic_models``. Returns the updated row, or
@@ -102,19 +164,93 @@ class OntologyDraftsPgRepository:
         if dry_run_results is not None:
             sets.append("dry_run_results = :dry_run_results")
             params["dry_run_results"] = json.dumps(dry_run_results)
+        if questions is not None:
+            sets.append("questions = :questions")
+            params["questions"] = json.dumps(questions)
         if not sets:
             return self.get(draft_id)
-        if name is not None or node_types is not None or edge_types is not None:
+        if not keep_saved_slug and (name is not None or node_types is not None or edge_types is not None):
             sets.append("saved_model_slug = NULL")
         sets.append("updated_at = now()")
+        where = "id = :id"
+        if expected_updated_at is not None:
+            where += " AND updated_at = :expected_updated_at"
+            params["expected_updated_at"] = expected_updated_at
+        if expected_types is not None:
+            where += " AND node_types = CAST(:expected_nodes AS jsonb) AND edge_types = CAST(:expected_edges AS jsonb)"
+            params["expected_nodes"], params["expected_edges"] = (json.dumps(types) for types in expected_types)
         with self._engine.begin() as conn:
             result = conn.execute(
-                sa.text(f"UPDATE ontology_drafts SET {', '.join(sets)} WHERE id = :id"),
+                sa.text(f"UPDATE ontology_drafts SET {', '.join(sets)} WHERE {where}"),
                 params,
             )
             if result.rowcount == 0:
                 return None
         return self.get(draft_id)
+
+    def edit_dropped_type(
+        self, draft_id: str, user_id: str, operation_id: str, kind: str | None = None, name: str | None = None
+    ) -> dict | None:
+        with self._engine.begin() as conn:
+            row = (
+                conn.execute(sa.text("SELECT * FROM ontology_drafts WHERE id = :id FOR UPDATE"), {"id": draft_id})
+                .mappings()
+                .first()
+            )
+            if row is None:
+                return None
+            now = time.time()
+            nodes, edges = row["node_types"], row["edge_types"]
+            history = {key: value for key, value in row["type_undo"].items() if value["expires_at"] > now}
+            previous = history.get(operation_id)
+            if previous is not None and previous["user_id"] != user_id:
+                raise DraftTypeConflict("This undo action is unavailable.")
+            if kind is not None and name is not None:
+                if previous is not None:
+                    if (previous["kind"], previous["name"]) != (kind, name) or "removed" not in previous:
+                        raise DraftTypeConflict("This drop action has already been used.")
+                    return {**_decode_row(dict(row)), "dropped_relationships": len(previous["removed"]["edges"])}
+                if len(history) >= _MAX_UNDO_RECORDS:
+                    raise DraftTypeConflict("Too many recent drops in this draft. Try again in a few minutes.")
+                removed = _drop_type(nodes, edges, kind, name)
+                for record in history.values():
+                    if (record["kind"], record["name"]) == (kind, name):
+                        record.pop("removed", None)
+                        record.pop("skipped", None)
+                history[operation_id] = {
+                    "kind": kind,
+                    "name": name,
+                    "user_id": user_id,
+                    "expires_at": now + _UNDO_TTL_SECONDS,
+                    "removed": removed,
+                }
+                result: dict[str, Any] = {"dropped_relationships": len(removed["edges"])}
+            else:
+                if previous is None or ("removed" not in previous and "skipped" not in previous):
+                    raise DraftTypeConflict("This undo action is unavailable.")
+                if "removed" not in previous:
+                    return {**_decode_row(dict(row)), "skipped_relationships": previous["skipped"]}
+                skipped = _restore_type(nodes, edges, previous.pop("removed"))
+                previous["skipped"] = skipped
+                result = {"skipped_relationships": skipped}
+            updated = (
+                conn.execute(
+                    sa.text(
+                        "UPDATE ontology_drafts SET node_types = CAST(:nodes AS jsonb), edge_types = CAST(:edges AS jsonb), "
+                        "type_undo = CAST(:history AS jsonb), dry_run_results = '{}'::jsonb, saved_model_slug = NULL, "
+                        "updated_at = now() WHERE id = :id RETURNING *"
+                    ),
+                    {
+                        "id": draft_id,
+                        "nodes": json.dumps(nodes),
+                        "edges": json.dumps(edges),
+                        "history": json.dumps(history),
+                    },
+                )
+                .mappings()
+                .one()
+            )
+            return {**_decode_row(dict(updated)), **result}
 
     def mark_saved(self, draft_id: str, *, saved_model_slug: str) -> None:
         """Record the semantic-model slug Save just created — a bookkeeping

@@ -5,6 +5,7 @@ import {
   ChatCardActions,
   ChatCardHead,
   ChatCardStage,
+  ChatFold,
   CopyValue,
   StateView,
   StatusMark,
@@ -46,7 +47,7 @@ export function SettingsChangeCard({
   const undoable = row.status === 'applied' && row.undoable !== false
   const agent = row.agent_name ?? 'Your agent'
   const count = row.changes.length
-  return (
+  const card = (
     <ChatCard label={changeHeading(row)} settled={row.status === 'withdrawn'}>
       <ChatCardHead
         mark={<AgentAvatar seed={row.agent_id} size={28} />}
@@ -111,5 +112,20 @@ export function SettingsChangeCard({
         </ChatCardActions>
       )}
     </ChatCard>
+  )
+  const open =
+    pending || row.status === 'applying' || row.status === 'failed' || revealed.length > 0
+  if (open) return card
+  return (
+    <ChatFold
+      summary={
+        <>
+          <AgentAvatar seed={row.agent_id} size={18} />
+          <span>{`${changeHeading(row)} · ${pluralize(count, 'setting')}`}</span>
+        </>
+      }
+    >
+      {card}
+    </ChatFold>
   )
 }

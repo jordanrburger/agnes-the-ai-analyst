@@ -28,7 +28,6 @@ ROLLOUT_WITHOUT_ISSUE_GRANDFATHERED = frozenset(
         "chat_channels",
         "chat_data_overview",
         "chat_durable_turns",
-        "chat_user_memory",
         "company_decisions",
         "corporate_memory_v2",
         "desktop_app_download",
@@ -329,6 +328,17 @@ class TestSharePointSwitch:
         assert run({"connection_id": "conn-1"}) == {"ok": True}
         assert len(calls) == 1
 
+    def test_the_facts_job_for_a_collection_key_needs_no_sharepoint(self, monkeypatch):
+        from app.worker import kinds
+        from connectors.sharepoint.facts_extraction import FactsExtractionDisabled
+
+        monkeypatch.setenv("AGNES_SHAREPOINT_ENABLED", "0")
+        monkeypatch.setenv("AGNES_EXTRACTION_FACTS_ENABLED", "0")
+        with pytest.raises(RuntimeError, match="sharepoint.enabled is false"):
+            kinds._run_sharepoint_facts_extraction({"connection_id": "conn-1"})
+        with pytest.raises(FactsExtractionDisabled):
+            kinds._run_sharepoint_facts_extraction({"connection_id": "collection-x"})
+
     def test_resolves_through_the_registry(self, monkeypatch):
         import app.switches as sw
 
@@ -612,15 +622,6 @@ class TestChatDataOverviewSwitch:
         from app.switches import get_switch
 
         assert get_switch("chat_data_overview").env_var == ""
-
-
-class TestChatUserMemorySwitch:
-    def test_is_registered_on_by_default_live_and_without_an_env_override(self):
-        from app.switches import get_switch
-
-        sw = get_switch("chat_user_memory")
-        assert sw.config_keys == ("features", "chat_user_memory")
-        assert (sw.default, sw.kind, sw.effect, sw.editable, sw.env_var) == (True, "bool", "live", True, "")
 
 
 class TestRemoteFlagSweepCoverage:

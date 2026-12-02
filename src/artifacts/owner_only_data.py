@@ -59,11 +59,21 @@ def owner_only_chat_live_data(artifact: dict, version: dict | None, *, data_mode
         return False
     if artifact.get("visibility") != "instance" or artifact.get("instance_audience") != "shared":
         return False
-    if artifact.get("status") != "draft":
+    if _stored_status(artifact) != "draft":
         return False
     if version is None or not _version_is_placeholder(version, str(owner), str(context.get("query_key") or "")):
         return False
     return not _has_any_share(str(artifact["id"]))
+
+
+def _stored_status(artifact: dict) -> Any:
+    status = artifact.get("status")
+    if status is not None or not artifact.get("id"):
+        return status
+    from src.repositories import artifacts_repo
+
+    stored = artifacts_repo().get(str(artifact["id"]))
+    return None if stored is None else stored.get("status")
 
 
 def query_key_of(sql: str) -> str:

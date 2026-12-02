@@ -1090,6 +1090,26 @@ class TestTreeSearch:
 
 
 class TestScopeConfirmationIdempotency:
+    def test_preparation_profile_is_scoped_preserved_and_validated(self, seeded_app):
+        from src.repositories import source_connections_repo
+
+        client = seeded_app["client"]
+        token = seeded_app["admin_token"]
+        connection = _create_connection(client, token, name="scope-profile")
+        path = f"{BASE}/{connection}/scopes"
+        scope = {"source_scope_id": "drive:abc123", "display_path": "Library"}
+        assert client.post(path, json=scope, headers=_auth(token)).json()["preparation_profile"] == "default"
+        revisions = []
+        for profile in ("docling-cuda", "docling-cpu", "default"):
+            response = client.post(path, json={**scope, "preparation_profile": profile}, headers=_auth(token))
+            assert response.status_code == 201 and response.json()["preparation_profile"] == profile
+            response = client.post(path, json={**scope, "display_path": "Renamed"}, headers=_auth(token))
+            assert response.json()["preparation_profile"] == profile
+            revisions.append(source_connections_repo().get(connection)["config"]["scopes"][0]["preparation_revision"])
+        assert revisions[0] == revisions[1] and revisions[1] != revisions[2]
+        invalid = client.post(path, json={**scope, "preparation_profile": "unknown"}, headers=_auth(token))
+        assert invalid.status_code == 422
+
     def test_confirming_same_scope_twice_reuses_the_collection(self, seeded_app):
         c = seeded_app["client"]
         token = seeded_app["admin_token"]

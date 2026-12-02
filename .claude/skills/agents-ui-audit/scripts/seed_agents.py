@@ -511,7 +511,7 @@ def main() -> None:
         reset(dev_id)
 
     print("== personal artifact agent")
-    call("PATCH", "/api/me/personal-agent/settings", json={"paused": False})
+    call("PATCH", "/api/me/artifact-updates/settings", json={"paused": False})
 
     print("== dev's agents")
     default_id = next(a["id"] for a in index_agents() if a["is_default"])
@@ -912,17 +912,15 @@ I would pause the two LinkedIn campaigns with a cost per lead above $250; togeth
             "expense-policy-checker",
             "Checks submitted expense reports against the travel and expense policy and explains every flag.",
             [finance["id"]],
-            True,
         ),
         (
             "Vendor contract summarizer",
             "vendor-contract-summarizer",
             "Turns a vendor contract into a one-page summary: term, renewal, notice period, price changes and liability caps.",
             ["everyone"],
-            False,
         ),
     ]
-    for name, slug, desc, audience, listed in dana_agents:
+    for name, slug, desc, audience in dana_agents:
         existing = agents_repo().get_by_slug(dana_id, slug, include_deleted=False)
         if existing is None:
             aid = str(uuid.uuid4())
@@ -940,8 +938,6 @@ I would pause the two LinkedIn campaigns with a cost per lead above $250; togeth
         else:
             aid = existing["id"]
         call("PUT", f"/api/sharing/agent/{aid}", json={"group_ids": audience})
-        if listed:
-            call("PUT", f"/api/v1/agents/{aid}/listing", json={"listed": True})
     print("done")
 
 

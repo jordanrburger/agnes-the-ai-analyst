@@ -130,6 +130,7 @@ def walk_watermark_name(version: int) -> str:
 ENDING_KEPT_WATERMARK = "session_facets:ending_kept"
 DELIVERED_RESULT_WATERMARK = "session_facets:delivered_result"
 CORRECT_REFUSAL_SINCE_WATERMARK = "session_facets:correct_refusal_since"
+PROMPT_AUTHOR_WATERMARK = "session_facets:prompt_author"
 
 
 def note_ending_kept_rendering() -> None:
@@ -138,6 +139,10 @@ def note_ending_kept_rendering() -> None:
 
 def note_delivered_result_rendering() -> None:
     export_watermarks_repo().set_if_absent(DELIVERED_RESULT_WATERMARK, datetime.now(UTC), "")
+
+
+def note_prompt_author_rendering() -> None:
+    export_watermarks_repo().set_if_absent(PROMPT_AUTHOR_WATERMARK, datetime.now(UTC), "")
 
 
 def note_correct_refusal_cutover() -> None:
@@ -1029,7 +1034,7 @@ def _chat_records(thread_ids: list[str]) -> list[dict]:
     from src.conversation_export import ConversationExportRepoBundle, records_for_session_ids
 
     bundle = ConversationExportRepoBundle(content_mode="full", **_repo_bundle())
-    return records_for_session_ids(bundle, thread_ids)
+    return records_for_session_ids(bundle, thread_ids, typed_only=True)
 
 
 def chat_capture_records(thread_ids: list[str]) -> dict[str, ConversationRecord]:
@@ -1430,6 +1435,7 @@ def _iter_chat_conversations(
         until=datetime.now(UTC) - quiet,
         limit=limit,
         cursor=cursor,
+        typed_only=True,
     )
     return list(zip(records, keys))
 

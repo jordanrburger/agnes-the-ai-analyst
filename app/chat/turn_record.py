@@ -56,9 +56,11 @@ def _note_subjects(session: Any) -> list[str]:
 
 
 def _push_not_tracked(session: Any) -> bool:
+    from app.auth.scoring_identity import is_scoring_runner
     from src.corporate_memory.check_sessions import is_check_runner
 
-    return is_check_runner(getattr(session, "user_email", None))
+    user_email = getattr(session, "user_email", None)
+    return is_check_runner(user_email) or is_scoring_runner(user_email)
 
 
 def pushed_content(session: Any) -> PushedContent:
@@ -247,11 +249,9 @@ def _fold(parent_turn_id: str, child_session_id: str) -> None:
 
 
 async def fold_child(parent_turn_id: str | None, child_session_id: str) -> None:
-    from src.sharepoint_access.scope import sp_enforced_now
-
     if not _postgres():
         return
-    enforced = await asyncio.to_thread(sp_enforced_now)
+    enforced = await asyncio.to_thread(dependencies.protected_documents_enabled)
     try:
         if not parent_turn_id:
             raise turn_marks.TurnMarksUnavailable(child_session_id)

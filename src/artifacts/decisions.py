@@ -7,6 +7,7 @@ from typing import Any
 from sqlalchemy.engine import Connection
 
 from src.artifacts.errors import ArtifactError, InvalidContent, InvalidState, NotFound, QuotaExceeded
+from src.artifacts.lifecycle import visible_status
 from src.repositories.artifact_decisions_pg import SupersedeConflict
 
 DECISION_OUTCOMES = ("accepted", "rejected", "deferred")
@@ -79,7 +80,7 @@ class Decisions:
             "may_manage": artifact.get("status") != "trashed"
             and bool(self.svc._user_id(actor, required=False))
             and ArtifactContentAccess(self.svc).may_edit(actor, artifact),
-            "artifact_status": artifact.get("status"),
+            "artifact_status": visible_status(artifact.get("status")),
         }
 
     def get_decision(self, *, actor: Any, artifact_id: str, decision_id: str) -> dict:

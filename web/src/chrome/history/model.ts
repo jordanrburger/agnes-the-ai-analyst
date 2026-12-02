@@ -24,7 +24,10 @@ export function railSessions(sessions: SessionRow[], agentsOn: boolean): RailSes
     (s) =>
       s.message_count !== 0 &&
       s.agent_is_default !== false &&
-      !(agentsOn && (s.agent_thread === 'main' || s.agent_thread === 'topic')),
+      !(
+        agentsOn &&
+        ((s.agent_thread === 'main' && !s.agent_is_default) || s.agent_thread === 'topic')
+      ),
   )
   return {
     pinned: shown.filter((s) => s.pinned),
@@ -152,7 +155,7 @@ export function channelLabel(channel: Channel, agentName: string): string {
 }
 
 export function topicTitle(topic: { title?: string | null }): string {
-  return topic.title || 'Untitled topic'
+  return topic.title || 'New topic'
 }
 
 export function limitMessage(limit: unknown): string {

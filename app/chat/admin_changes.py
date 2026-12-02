@@ -131,9 +131,9 @@ def _outside() -> Any:
 
 
 def request_digest(held: HeldRequest) -> str:
-    from src.workflows.actions.common import digest_of
-
     import hashlib
+
+    from src.workflows.actions.common import digest_of
 
     return digest_of(
         {
@@ -417,14 +417,17 @@ def evaluate(*, session_id: str, user_id: str, category: str, route_template: st
     if body_unparsed(held):
         reason["body_unparsed"] = True
     try:
-        reason["taint"] = _taint_sources(session_id)
-        from app.chat.outside_observer import has_pending_call
+        from app.chat.outside_observer import outside_content_checks_on
 
-        if has_pending_call(session_id):
-            reason["taint"].append(
-                {"source_kind": "pending_call", "source_label": "pending_call", "first_seen_at": None}
-            )
-        reason["outside_values"] = _outside_value_hits(session_id, held)
+        if outside_content_checks_on():
+            reason["taint"] = _taint_sources(session_id)
+            from app.chat.outside_observer import has_pending_call
+
+            if has_pending_call(session_id):
+                reason["taint"].append(
+                    {"source_kind": "pending_call", "source_label": "pending_call", "first_seen_at": None}
+                )
+            reason["outside_values"] = _outside_value_hits(session_id, held)
         reason["own_reach"] = widens_own_reach(route_template, held, user_id)
     except Exception:
         logger.warning("chat admin change checks failed for session %s; asking", session_id, exc_info=True)
@@ -822,7 +825,7 @@ async def wait_for_change(change_id: str, deadline: float) -> None:
                 return
             try:
                 await asyncio.wait_for(wake.wait(), timeout=min(1.0, remaining))
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 pass
     finally:
         if unsubscribe is not None:

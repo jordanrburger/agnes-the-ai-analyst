@@ -145,12 +145,14 @@ from app.worker.registry import (
     INTERACTIVE_LANE,
     JOB_KINDS,
     LIGHT_LANE,
+    PERSON_LANE,
     WORKFLOW_LANE,
     Deferred,
     HandedOff,
     JobKind,
 )
 from src.db_transient import is_transient_db_error
+from src.ingest.embeddings import BACKGROUND
 from src.wallet.access_network import install_log_containment
 
 #: Live finding (64-vCPU extraction-worker host, 2026-09): numpy's OpenBLAS
@@ -230,9 +232,13 @@ _LANE_CONCURRENCY: dict[str, int] = {
 }
 
 _INTERACTIVE_CONCURRENCY = 2
+_PERSON_CONCURRENCY = 2
 _DEFAULT_WORKFLOW_SLOTS = 2
 _MAX_WORKFLOW_SLOTS = 16
-_IMPLICIT_LANES: dict[str, str] = {EXTRACTION_LANE: INTERACTIVE_LANE, LIGHT_LANE: WORKFLOW_LANE}
+_IMPLICIT_LANES: dict[str, tuple[str, ...]] = {
+    EXTRACTION_LANE: (INTERACTIVE_LANE,),
+    LIGHT_LANE: (WORKFLOW_LANE, PERSON_LANE),
+}
 
 
 def workflow_slots() -> int:
@@ -256,7 +262,7 @@ def _slot_open(lane: str, index: int) -> bool:
 
 
 def spawned_lanes(lanes: tuple[str, ...]) -> tuple[str, ...]:
-    return lanes + tuple(_IMPLICIT_LANES[lane] for lane in lanes if lane in _IMPLICIT_LANES)
+    return lanes + tuple(implicit for lane in lanes for implicit in _IMPLICIT_LANES.get(lane, ()))
 
 
 #: Floor on the heartbeat cadence so a misconfigured/very short
@@ -882,9 +888,13 @@ async def _run_one(
         # writes its `job.run` audit row — every kind funnels through it
         # instead of this module calling `kind.handler(...)` directly, so
         # audit coverage lives in exactly one place regardless of kind.
-        handler_future = asyncio.get_running_loop().run_in_executor(
-            executor, functools.partial(contextvars.copy_context().run, dispatch_job, job)
-        )
+        background_token = BACKGROUND.set(True)
+        try:
+            handler_future = asyncio.get_running_loop().run_in_executor(
+                executor, functools.partial(contextvars.copy_context().run, dispatch_job, job)
+            )
+        finally:
+            BACKGROUND.reset(background_token)
         handed_off = False
         obs_metrics.begin_job_running(job["kind"], kind.lane)
         started_at = time.monotonic()
@@ -1479,6 +1489,7 @@ async def worker_loop(*, worker_id: str, poll_interval_s: float = 5.0) -> None:
         EXTRACTION_LANE: _extraction_concurrency(),
         INTERACTIVE_LANE: _INTERACTIVE_CONCURRENCY,
         WORKFLOW_LANE: _MAX_WORKFLOW_SLOTS,
+        PERSON_LANE: _PERSON_CONCURRENCY,
     }
     in_flight: dict[str, _InFlightJob] = {}
     worker_executor = ThreadPoolExecutor(

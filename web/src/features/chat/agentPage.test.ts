@@ -49,23 +49,18 @@ const labels = (agent: AgentIndexRow) => agentPageMenu(agent, actions()).map((i)
 
 describe('agentPageMenu', () => {
   it.each([
-    ['the owner', OWNED, ['Share…', 'Edit agent', 'Save as template…', 'Duplicate', 'Delete…']],
+    ['the owner', OWNED, ['Share…', 'Duplicate', 'Delete…']],
     ['someone it is shared with', RECEIVED, ['Duplicate']],
     ['the default agent', DEFAULT, []],
-    [
-      'the owner of their personal agent',
-      PERSONAL,
-      ['Agent settings', 'Edit agent', 'Save as template…', 'Duplicate', 'Delete…'],
-    ],
+    ['the owner of their personal agent', PERSONAL, ['Duplicate', 'Delete…']],
   ])('offers %s the actions they may take', (_who, agent, expected) => {
     expect(labels(agent)).toEqual(expected)
   })
 
-  it('asks the agents page to share and links the builder by the agent', () => {
+  it('asks the agents page to share', () => {
     const asked = actions()
     const menu = agentPageMenu(OWNED, asked)
     menu[0]!.onSelect!()
     expect(asked.share).toHaveBeenCalled()
-    expect(menu.find((i) => i.label === 'Edit agent')?.href).toContain('a1')
   })
 })

@@ -20,13 +20,9 @@ for tool in initdb pg_ctl createdb psql lsof curl; do
 done
 if command -v corepack >/dev/null; then PNPM=(env COREPACK_ENABLE_DOWNLOAD_PROMPT=0 corepack pnpm); else PNPM=(pnpm); fi
 command -v "${PNPM[0]}" >/dev/null || { echo "launch: neither corepack nor pnpm on PATH" >&2; exit 1; }
-[[ -x .venv/bin/uvicorn ]] || "$ROOT/scripts/dev/worktree-link-shared.sh" "$ROOT" >&2 || true
+"$ROOT/scripts/dev/worktree-link-shared.sh" "$ROOT" >&2 || true
 if [[ ! -x .venv/bin/uvicorn ]]; then
-  if [[ -e .venv && ! -L .venv ]]; then
-    echo "launch: .venv in this checkout has no uvicorn and is not a link, so the shared one was not linked; remove it and launch again, or run here: uv sync --frozen --extra dev --extra server --extra extraction --extra session-analysis" >&2
-  else
-    echo "launch: .venv/bin/uvicorn missing after scripts/dev/worktree-link-shared.sh; in the main checkout run: uv sync --frozen --extra dev --extra server --extra extraction --extra session-analysis" >&2
-  fi
+  echo "launch: .venv/bin/uvicorn missing; run here: uv sync --frozen --extra dev --extra server --extra extraction --extra session-analysis" >&2
   exit 1
 fi
 if lsof -nP -iTCP:"$PORT" -sTCP:LISTEN -t >/dev/null 2>&1; then

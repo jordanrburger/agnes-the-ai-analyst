@@ -9,6 +9,7 @@ import {
   ChatCard,
   ChatCardActions,
   ChatCardHead,
+  ChatFold,
   LogoOrMonogram,
   Note,
   PairNode,
@@ -28,10 +29,11 @@ const FAILED = 'That didn’t work. Try again.'
 
 const SIGN_IN_FAILED = 'Sign-in didn’t finish. Try again.'
 
+const returnedConnected = (sourceId: string | null | undefined): boolean =>
+  Boolean(sourceId) && returnParams().get('connected') === sourceId
+
 const justConnected = (sourceId: string | null | undefined): boolean =>
-  Boolean(sourceId) &&
-  returnParams().get('connected') === sourceId &&
-  returnParams().get('attached') === '1'
+  returnedConnected(sourceId) && returnParams().get('attached') === '1'
 
 const signInFailed = (sourceId: string | null | undefined): boolean =>
   Boolean(sourceId) &&
@@ -154,6 +156,17 @@ export const ConnectionOfferCard = ({
   }
   const retry = useRef<() => void>(startSignIn)
   const liveSource = current.source_id
+  const refetch = live.refetch
+  const agentId = card.agent_id ?? null
+  const reread = useRef('')
+  const settled = live.dataUpdatedAt > 0 && !live.isFetching
+  useEffect(() => {
+    if (!settled || !liveSource || reread.current === liveSource) return
+    if (!returnedConnected(liveSource)) return
+    reread.current = liveSource
+    void refetch()
+    host?.onConnectionsChanged(agentId)
+  }, [settled, liveSource, refetch, host, agentId])
   useEffect(() => {
     if (!liveSource || liveSource === card.source_id) return
     if (justConnected(liveSource)) setUndoable(true)
@@ -259,7 +272,7 @@ export const ConnectionOfferCard = ({
         <SkeletonBlock label={`Checking ${current.name}`} lines={3} />
       </ChatCard>
     )
-  return (
+  const cardView = (
     <ChatCard label={`Connection: ${current.name}`}>
       {current.agent_id ? (
         <>
@@ -303,5 +316,27 @@ export const ConnectionOfferCard = ({
         </Note>
       )}
     </ChatCard>
+  )
+  if (!known || current.kind !== 'ready') return cardView
+  return (
+    <ChatFold
+      summary={
+        <>
+          <LogoOrMonogram
+            name={current.name}
+            src={current.logo}
+            seed={current.source_id ?? current.name}
+            size={18}
+          />
+          <span>
+            {current.agent_id
+              ? `${current.agent_name ?? 'This agent'}: ${cardTitle(current)}`
+              : cardTitle(current)}
+          </span>
+        </>
+      }
+    >
+      {cardView}
+    </ChatFold>
   )
 }

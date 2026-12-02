@@ -38,6 +38,7 @@ class ChatRow(BaseModel):
     updated_iso: str
     pinned: bool
     archived: bool
+    home: bool = False
     status: str
     search: str
     last_message_preview: str = ""
@@ -136,11 +137,14 @@ def build_chat_rows(app: Any, user: dict, curate: bool = False) -> list[dict]:
     )
     if hidden:
         own = [s for s in own if s.agent_id not in hidden]
-    from app.chat.agent_conversations import conversations_enabled, is_main_conversation, is_topic
+    from app.chat.agent_conversations import conversations_enabled, is_main_conversation, is_topic, shown_title
 
     own = [s for s in own if not is_topic(s)]
     if conversations_enabled():
-        own = [s for s in own if not is_main_conversation(s)]
+        from src.personal_agent.conversation import listed_home_agent_id
+
+        home = listed_home_agent_id(str(user.get("id") or ""))
+        own = [s for s in own if not is_main_conversation(s) or (home is not None and s.agent_id == home)]
     own = [s for s in own if not session_audience.hidden_under_view_as(s, user)]
     if curate:
         own = curate_history(own, read_heads(repo, own), plain_agents=default_agent_ids(user.get("id")))
@@ -167,7 +171,7 @@ def build_chat_rows(app: Any, user: dict, curate: bool = False) -> list[dict]:
         if agent_kind != "default":
             continue
         updated = s.last_message_at or s.started_at
-        title = (s.title or "").strip() or "Untitled chat"
+        title = (shown_title(s) or "").strip() or "Untitled chat"
         surface_label = SURFACE_LABELS.get(s.surface.value, "Web")
         preview = plain_preview(heads.get(s.id, ""))
         rows.append(
@@ -186,6 +190,7 @@ def build_chat_rows(app: Any, user: dict, curate: bool = False) -> list[dict]:
                 "updated_iso": updated.isoformat() if updated else "",
                 "pinned": pinned,
                 "archived": archived,
+                "home": is_main_conversation(s),
                 "status": "|".join(status),
                 "search": " ".join(
                     [title, agent_label, SURFACE_LABELS.get(s.surface.value, "")] + ([preview] if curate else [])

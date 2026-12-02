@@ -776,6 +776,31 @@ def _check_deadline(state: _RunState) -> None:
         raise _Failure(DEADLINE, "deadline", "the run reached its time limit")
 
 
+class _WhileProceeding:
+    def __init__(self, admit: AdmitFn, proceed: Callable[[], bool]) -> None:
+        self.admit = admit
+        self.proceed = proceed
+
+    def __call__(self, fetch: dict[str, Any]) -> None:
+        if not self.proceed():
+            raise _refresh_stopped()
+        self.admit(fetch)
+
+
+def _refresh_stopped() -> AdmissionRefused:
+    return AdmissionRefused(UNAVAILABLE, "refresh_stopped", "this refresh stopped, so no further call was made")
+
+
+def call_gate(watch: Any) -> Callable[[], bool] | None:
+    if watch is None:
+        return None
+    return getattr(watch, "admits_call", None) or watch.proceed
+
+
+def while_proceeding(admit: AdmitFn, proceed: Callable[[], bool] | None) -> AdmitFn:
+    return admit if proceed is None else _WhileProceeding(admit, proceed)
+
+
 def _admission_failure(exc: BaseException) -> _Failure:
     if isinstance(exc, AdmissionRefused):
         return _Failure(exc.kind, exc.reason, exc.message)
@@ -834,6 +859,8 @@ async def _page(
             )
             page_ctx = replace(ctx, max_response_bytes=page_cap, executor=state.pool, sessions=state.sessions)
             await run_dispatch.admit_page(tool_id, arguments, page_ctx)
+            if isinstance(admit, _WhileProceeding) and not await _sync(state, admit.proceed):
+                raise _admission_failure(_refresh_stopped())
             mcp_call_timings.carry("page_slot_ms", slot_waited)
             with run_dispatch.unshared() if "cursor_arg" in (spec.paging or {}) else contextlib.nullcontext():
                 outcome = await call(tool_id, arguments, page_ctx, before_dispatch=reserve)

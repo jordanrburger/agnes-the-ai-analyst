@@ -47,6 +47,27 @@ export const WithBadgeAndDescription: Story = {
   },
 }
 
+export const MarkAfterTheTitle: Story = {
+  args: {
+    title: 'Orders table: amounts carry no currency and recent rows are missing for one region',
+    after: (
+      <Badge variant="pill" color="blue-inverse">
+        2 similar
+      </Badge>
+    ),
+    description:
+      'Amounts in orders carry no currency column, so mixed currencies are summed as one.',
+  },
+}
+
 export const EmptyDescription: Story = {
   args: { description: '   ' },
+}
+
+export const WithoutLink: Story = {
+  args: {
+    href: undefined,
+    title: 'Hidden artifact',
+    description: 'Document · art_7f3c2a',
+  },
 }

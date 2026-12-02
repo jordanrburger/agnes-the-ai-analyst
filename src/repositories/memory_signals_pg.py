@@ -13,7 +13,8 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Connection, Engine
 
-from src.models.memory_signals import MemorySignal, MemorySignalCapture
+from src.brain_testing.visibility import visible, visible_sql, with_run
+from src.models.memory_signals import MemorySignal, MemorySignalCapture, MemorySignalPlacement
 from src.corporate_memory.scope import MemoryReader
 
 CAPTURE_COMPLETE = "complete"
@@ -62,6 +63,15 @@ def signal_key(kind: Any, subject: Any) -> tuple[str, str]:
     return str(kind or ""), " ".join(str(subject or "").split()).lower()
 
 
+CONSUMPTION_FIELDS = ("consumed_at", "consumed_by_proposal_id")
+
+
+def _remark_key(kind: Any, subject: Any, statement: Any) -> tuple[str, str, str]:
+    from src.repositories.improvement_proposals_pg import normalise_statement
+
+    return (*signal_key(kind, subject), normalise_statement(statement))
+
+
 def external_thread_id(source_ref: str, external_id: str) -> str:
     return f"{source_ref}/{external_id}"
 
@@ -94,6 +104,7 @@ class MemorySignalsPgRepository:
         self._engine = engine
         self._table = MemorySignal.__table__
         self._captures = MemorySignalCapture.__table__
+        self._placements = MemorySignalPlacement.__table__
 
     def _lock(self, conn: Connection, source: str, thread_id: str) -> None:
         conn.execute(
@@ -108,6 +119,7 @@ class MemorySignalsPgRepository:
                 captures.c.source == source,
                 captures.c.thread_id == thread_id,
                 captures.c.prompt_version == prompt_version,
+                visible(captures),
             )
         ).first()
 
@@ -184,6 +196,7 @@ class MemorySignalsPgRepository:
                         captures.c.source == table.c.source,
                         captures.c.thread_id == table.c.thread_id,
                         captures.c.prompt_version == table.c.prompt_version,
+                        visible(captures),
                     ),
                 )
             )
@@ -193,6 +206,7 @@ class MemorySignalsPgRepository:
                 table.c.origin == ORIGIN_SESSION_ANALYSIS,
                 table.c.prompt_version < below,
                 sa.or_(superseded, same_state),
+                visible(table),
             )
             .order_by(table.c.prompt_version.desc(), table.c.signal_ordinal)
         )
@@ -214,6 +228,7 @@ class MemorySignalsPgRepository:
                 captures.c.conversation_end.is_not_distinct_from(conversation_end),
                 captures.c.consumed_end.is_not(None),
                 sa.or_(captures.c.conversation_end.is_(None), captures.c.consumed_end >= captures.c.conversation_end),
+                visible(captures),
             )
         ).first()
         return carried, previous_consumed is not None
@@ -243,10 +258,36 @@ class MemorySignalsPgRepository:
                 table.c.thread_id == thread_id,
                 table.c.origin == ORIGIN_SESSION_ANALYSIS,
                 replaced,
+                visible(table),
             )
             .order_by(table.c.prompt_version.desc(), table.c.signal_ordinal)
         )
         return [_decode(dict(r._mapping)) for r in conn.execute(stmt)]
+
+    def _placed(
+        self, conn: Connection, replaced: Any
+    ) -> tuple[dict[tuple[str, str, str], dict[str, Any]], set[tuple[str, str]]]:
+        table, placements = self._table, self._placements
+        stmt = (
+            sa.select(
+                table.c.signal_kind.label("of_kind"),
+                table.c.subject.label("of_subject"),
+                table.c.statement.label("of_statement"),
+                placements,
+            )
+            .select_from(placements.join(table, table.c.id == placements.c.signal_id))
+            .where(replaced, visible(table), visible(placements))
+            .order_by(
+                table.c.prompt_version.desc(), table.c.conversation_end.desc().nulls_last(), table.c.signal_ordinal
+            )
+        )
+        kept: dict[tuple[str, str, str], dict[str, Any]] = {}
+        subjects: set[tuple[str, str]] = set()
+        for row in conn.execute(stmt).mappings():
+            values = {name: row[name] for name in placements.c.keys() if name != "signal_id"}
+            kept.setdefault(_remark_key(row["of_kind"], row["of_subject"], row["of_statement"]), values)
+            subjects.add(signal_key(row["of_kind"], row["of_subject"]))
+        return kept, subjects
 
     def replace_for_conversation(
         self,
@@ -297,11 +338,16 @@ class MemorySignalsPgRepository:
                 conversation_end=conversation_end,
                 same_version=same_end_recapture,
             )
+            placed, placed_subjects = self._placed(conn, same_conversation)
             conn.execute(sa.delete(table).where(same_conversation))
             unconsumed = 0
             inserted: list[dict[str, Any]] = []
             for row in rows:
-                match = carried.get(signal_key(row.get("signal_kind"), row.get("subject")), {})
+                subject = signal_key(row.get("signal_kind"), row.get("subject"))
+                match = carried.get(subject, {})
+                kept = placed.get(_remark_key(row.get("signal_kind"), row.get("subject"), row.get("statement")))
+                if kept is None and subject in placed_subjects:
+                    match = {name: value for name, value in match.items() if name not in CONSUMPTION_FIELDS}
                 if match.get("consumed_at") is None:
                     unconsumed += 1
                 values = {
@@ -315,6 +361,8 @@ class MemorySignalsPgRepository:
                 }
                 conn.execute(sa.insert(table).values(**values))
                 inserted.append(values)
+                if kept is not None:
+                    conn.execute(sa.insert(MemorySignalPlacement).values(signal_id=values["id"], **kept))
             if on_superseded is not None and (superseded or reconcile_without_superseded):
                 on_superseded(conn, superseded, inserted)
             self._insert_agent_rows(
@@ -419,7 +467,7 @@ class MemorySignalsPgRepository:
         table = self._table
         conn.execute(sa.text("SELECT pg_advisory_xact_lock(hashtext(:key))"), {"key": f"direct-cap:{origin}:{user_id}"})
         counted = sa.select(sa.func.count()).where(
-            table.c.origin == origin, table.c.user_id == user_id, table.c.created_at >= since
+            table.c.origin == origin, table.c.user_id == user_id, table.c.created_at >= since, visible(table)
         )
         if source is not None:
             counted = counted.where(table.c.source == source)
@@ -437,6 +485,7 @@ class MemorySignalsPgRepository:
         subject: str,
         statement: str,
         pii_findings: list[str],
+        evidence_quote: str = "",
     ) -> dict[str, Any] | None:
         from src.repositories.memory_notes_pg import mark_suggested, pending_note_for_suggestion
 
@@ -458,6 +507,7 @@ class MemorySignalsPgRepository:
                     turn_id=note.source_turn_id,
                     capture_id=note.id,
                     agent_id=note.agent_id,
+                    evidence_quote=evidence_quote,
                 ),
             )
             if signal is None:
@@ -500,7 +550,8 @@ class MemorySignalsPgRepository:
 
     def lock_signal(self, signal_id: str, *, conn: Connection) -> bool:
         table = self._table
-        return conn.execute(sa.select(table.c.id).where(table.c.id == signal_id).with_for_update()).first() is not None
+        stmt = sa.select(table.c.id).where(table.c.id == signal_id, visible(table)).with_for_update()
+        return conn.execute(stmt).first() is not None
 
     def withdraw_signal(self, signal_id: str, *, conn: Connection) -> bool:
         table = self._table
@@ -529,7 +580,7 @@ class MemorySignalsPgRepository:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.select(table.c.source, table.c.thread_id).where(
-                    table.c.source == PROMOTION_SOURCE, table.c.user_id == user_id
+                    table.c.source == PROMOTION_SOURCE, table.c.user_id == user_id, visible(table)
                 )
             ).all()
         return [(row.source, row.thread_id) for row in rows]
@@ -547,6 +598,7 @@ class MemorySignalsPgRepository:
                 table.c.withdrawn_at.is_(None),
                 table.c.attempts < max_attempts,
                 sa.or_(table.c.claimed_until.is_(None), table.c.claimed_until <= now),
+                visible(table),
             )
             .order_by(table.c.created_at, table.c.id)
             .limit(limit)
@@ -586,6 +638,7 @@ class MemorySignalsPgRepository:
                     table.c.origin == ORIGIN_OPEN_QUESTION,
                     table.c.owner_user_id.is_(None),
                     table.c.agent_id.is_(None),
+                    visible(table),
                 )
             ).scalar()
 
@@ -625,6 +678,7 @@ class MemorySignalsPgRepository:
                     table.c.source == source,
                     table.c.source_ref == source_ref,
                     table.c.external_id == external_id,
+                    visible(table),
                 )
                 .with_for_update()
             ).first()
@@ -684,6 +738,7 @@ class MemorySignalsPgRepository:
             table.c.source == source,
             table.c.source_ref == source_ref,
             table.c.external_id == external_id,
+            visible(table),
         )
         with self._engine.connect() as conn:
             row = conn.execute(stmt).first()
@@ -697,6 +752,7 @@ class MemorySignalsPgRepository:
             table.c.source == source,
             table.c.source_ref == source_ref,
             table.c.withdrawn_at.is_(None),
+            visible(table),
         )
         with self._engine.connect() as conn:
             return {row[0] for row in conn.execute(stmt)}
@@ -711,6 +767,7 @@ class MemorySignalsPgRepository:
                 table.c.source == source,
                 table.c.source_ref == source_ref,
                 table.c.withdrawn_at.is_not(None),
+                visible(table),
             )
             .order_by(table.c.external_id)
         )
@@ -750,6 +807,7 @@ class MemorySignalsPgRepository:
             table.c.user_id == user_id,
             table.c.created_at >= since,
             table.c.source != ARTIFACT_COMMENT_SOURCE,
+            visible(table),
         )
         with self._engine.connect() as conn:
             return int(conn.execute(stmt).scalar() or 0)
@@ -807,6 +865,7 @@ class MemorySignalsPgRepository:
                     captures.c.prompt_version == prompt_version,
                     captures.c.status == CAPTURE_PENDING,
                     captures.c.thread_id.in_(chunk),
+                    visible(captures),
                 )
                 for row in conn.execute(stmt):
                     found[row.thread_id] = (row.conversation_end, _json_list(row.knowledge_signals))
@@ -829,6 +888,7 @@ class MemorySignalsPgRepository:
                 captures.c.source == source,
                 captures.c.prompt_version == prompt_version,
                 captures.c.status == CAPTURE_PENDING,
+                visible(captures),
             )
             .order_by(captures.c.updated_at, captures.c.thread_id)
             .limit(limit)
@@ -882,8 +942,8 @@ class MemorySignalsPgRepository:
         stmt = sa.text(
             "SELECT f.thread_id, f.conversation_end, f.knowledge_signals FROM session_facets f "
             "LEFT JOIN memory_signal_captures c ON c.source = f.source AND c.thread_id = f.thread_id "
-            "AND c.prompt_version = :version "
-            f"WHERE {' AND '.join(clauses)} ORDER BY f.extracted_at, f.thread_id LIMIT :limit"
+            f"AND c.prompt_version = :version AND {visible_sql('c')} "
+            f"WHERE {visible_sql('f')} AND {' AND '.join(clauses)} ORDER BY f.extracted_at, f.thread_id LIMIT :limit"
         )
         with self._engine.connect() as conn:
             return [
@@ -892,7 +952,7 @@ class MemorySignalsPgRepository:
                     "conversation_end": row.conversation_end,
                     "knowledge_signals": _json_list(row.knowledge_signals),
                 }
-                for row in conn.execute(stmt, params)
+                for row in conn.execute(stmt, with_run(params))
             ]
 
     def capture_health(self, *, since: datetime, reader: MemoryReader) -> dict[str, Any]:
@@ -902,8 +962,11 @@ class MemorySignalsPgRepository:
         with self._engine.connect() as conn:
             by_status = dict(
                 conn.execute(
-                    sa.text(f"SELECT status, count(*) FROM memory_signal_captures WHERE {in_window} GROUP BY status"),
-                    params,
+                    sa.text(
+                        "SELECT status, count(*) FROM memory_signal_captures "
+                        f"WHERE {visible_sql('memory_signal_captures')} AND {in_window} GROUP BY status"
+                    ),
+                    with_run(params),
                 ).all()
             )
             refs_by_outcome = conn.execute(
@@ -911,9 +974,9 @@ class MemorySignalsPgRepository:
                     "SELECT status, ref ->> 'outcome', ref ->> 'kind', count(*) FROM memory_signal_captures, "
                     "json_array_elements(CASE WHEN json_typeof(knowledge_signals) = 'array' "
                     "THEN knowledge_signals ELSE '[]'::json END) AS ref "
-                    f"WHERE {in_window} GROUP BY 1, 2, 3"
+                    f"WHERE {visible_sql('memory_signal_captures')} AND {in_window} GROUP BY 1, 2, 3"
                 ),
-                params,
+                with_run(params),
             ).all()
         refs = 0
         buckets = {"stored": 0, "questions": 0, "pending": 0, "abandoned": 0, "untracked": 0}
@@ -952,6 +1015,7 @@ class MemorySignalsPgRepository:
                     captures.c.consumed_end.is_(None),
                     captures.c.consumed_end < captures.c.conversation_end,
                 ),
+                visible(captures),
             )
             .order_by(captures.c.updated_at, captures.c.source, captures.c.thread_id)
             .limit(limit)
@@ -985,6 +1049,7 @@ class MemorySignalsPgRepository:
             captures.c.prompt_version == prompt_version,
             captures.c.status == CAPTURE_COMPLETE,
             sa.or_(captures.c.consumed_end.is_(None), captures.c.consumed_end < captures.c.conversation_end),
+            visible(captures),
         )
         with self._engine.connect() as conn:
             row = conn.execute(stmt).first()
@@ -1156,15 +1221,15 @@ class MemorySignalsPgRepository:
         stmt = sa.text(
             "SELECT p.topic_id, ms.user_id, count(*) AS n, max(ms.created_at) AS latest FROM memory_signals ms "
             "JOIN session_conversation_paths p ON p.source = ms.source AND p.thread_id = ms.thread_id "
-            "WHERE ms.signal_kind IN ('user_taught', 'user_corrected') AND ms.withdrawn_at IS NULL "
-            "AND ms.owner_user_id IS NULL AND ms.user_id IS NOT NULL AND p.topic_id IS NOT NULL "
+            f"WHERE {visible_sql('ms')} AND ms.signal_kind IN ('user_taught', 'user_corrected') "
+            "AND ms.withdrawn_at IS NULL AND ms.owner_user_id IS NULL AND ms.user_id IS NOT NULL AND p.topic_id IS NOT NULL "
             "AND ms.origin NOT IN ('personal_capture', 'personal_decline', 'agent_capture', 'agent_decline') "
             f"AND {not_private_sql('ms')} "
             "GROUP BY p.topic_id, ms.user_id ORDER BY p.topic_id, n DESC, latest DESC, ms.user_id"
         )
         found: dict[str, list[str]] = {}
         with self._engine.connect() as conn:
-            for row in conn.execute(stmt).mappings():
+            for row in conn.execute(stmt, with_run()).mappings():
                 found.setdefault(str(row["topic_id"]), []).append(str(row["user_id"]))
         return found
 
@@ -1172,9 +1237,9 @@ class MemorySignalsPgRepository:
         reader.require_organisation()
         table = self._table
         withdrawn = table.c.withdrawn_at.is_not(None)
-        stmt = sa.select(
-            sa.func.count().filter(sa.not_(withdrawn)), sa.func.count().filter(withdrawn)
-        ).where(table.c.source == source)
+        stmt = sa.select(sa.func.count().filter(sa.not_(withdrawn)), sa.func.count().filter(withdrawn)).where(
+            table.c.source == source, visible(table)
+        )
         with self._engine.connect() as conn:
             active, gone = conn.execute(stmt).one()
         return {"active": int(active or 0), "withdrawn": int(gone or 0)}
@@ -1286,6 +1351,7 @@ class MemorySignalsPgRepository:
             table.c.origin == ORIGIN_PERSONAL_DECLINE,
             table.c.owner_user_id == owner_user_id,
             table.c.content_hash == content_hash,
+            visible(table),
         )
         with self._engine.connect() as conn:
             return conn.execute(stmt).first() is not None
@@ -1303,6 +1369,7 @@ class MemorySignalsPgRepository:
                 table.c.owner_user_id == owner_user_id,
                 table.c.consumed_at.is_(None),
                 table.c.created_at >= since,
+                visible(table),
             )
             .order_by(table.c.created_at, table.c.id)
             .limit(limit)
@@ -1320,6 +1387,7 @@ class MemorySignalsPgRepository:
                 table.c.owner_user_id.is_not(None),
                 table.c.consumed_at.is_(None),
                 table.c.created_at >= since,
+                visible(table),
             )
             .order_by(table.c.owner_user_id)
         )
@@ -1403,6 +1471,7 @@ class MemorySignalsPgRepository:
                 table.c.origin == ORIGIN_AGENT_CAPTURE,
                 table.c.consumed_at.is_(None),
                 table.c.created_at >= since,
+                visible(table),
             )
             .distinct()
             .order_by(table.c.agent_id)
@@ -1420,6 +1489,7 @@ class MemorySignalsPgRepository:
                 table.c.agent_id == agent_id,
                 table.c.consumed_at.is_(None),
                 table.c.created_at >= since,
+                visible(table),
             )
             .order_by(table.c.created_at, table.c.id)
             .limit(limit)
@@ -1458,7 +1528,7 @@ class MemorySignalsPgRepository:
         table = self._table
         stmt = (
             sa.select(table.c.agent_id)
-            .where(table.c.origin == ORIGIN_AGENT_CAPTURE, table.c.user_id == user_id)
+            .where(table.c.origin == ORIGIN_AGENT_CAPTURE, table.c.user_id == user_id, visible(table))
             .distinct()
             .order_by(table.c.agent_id)
         )
@@ -1499,6 +1569,7 @@ class MemorySignalsPgRepository:
             table.c.user_id == user_id,
             table.c.agent_id == agent_id,
             table.c.capture_id.is_not(None),
+            visible(table),
         )
         with self._engine.connect() as conn:
             return [str(note_id) for note_id in conn.execute(stmt).scalars()]
@@ -1556,6 +1627,7 @@ class MemorySignalsPgRepository:
             table.c.origin == ORIGIN_AGENT_DECLINE,
             table.c.agent_id == agent_id,
             table.c.content_hash == content_hash,
+            visible(table),
         )
         with self._engine.connect() as conn:
             return conn.execute(stmt).first() is not None

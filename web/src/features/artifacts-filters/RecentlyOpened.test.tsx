@@ -87,13 +87,13 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-function Harness() {
+function Harness({ statusOn = true }: { statusOn?: boolean }) {
   const api = useMemo(
     () => recentArtifactsApi(createApiClient('csrf-test', 'http://localhost')),
     [],
   )
   const [query, setQuery] = useState('')
-  const recent = useRecentlyOpened(api, true, query, setQuery)
+  const recent = useRecentlyOpened(api, true, query, setQuery, null, false, statusOn)
   return (
     <>
       <output aria-label="History count">{recent.count ?? 'none'}</output>
@@ -105,13 +105,13 @@ function Harness() {
   )
 }
 
-function mount() {
+function mount(statusOn = true) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   })
   render(
     <QueryClientProvider client={queryClient}>
-      <Harness />
+      <Harness statusOn={statusOn} />
     </QueryClientProvider>,
   )
 }
@@ -166,6 +166,23 @@ describe('retentionChoices', () => {
 })
 
 describe('Recently opened', () => {
+  it('marks a Final artifact only while the instance uses Draft/Final', async () => {
+    items = [
+      { ...FINANCE, status: 'final' },
+      { ...ONBOARDING, status: null },
+    ]
+    mount()
+    const list = await screen.findByRole('list', { name: 'Recently opened artifacts' })
+    expect(within(list).getAllByText('Final')).toHaveLength(1)
+    expect(within(list).queryByText('Draft')).toBeNull()
+    cleanup()
+
+    mount(false)
+    const hidden = await screen.findByRole('list', { name: 'Recently opened artifacts' })
+    expect(within(hidden).getAllByRole('listitem')).toHaveLength(2)
+    expect(within(hidden).queryByText('Final')).toBeNull()
+  })
+
   it('counts the history, keeps locked rows as placeholders and filters by text', async () => {
     const user = userEvent.setup()
     mount()

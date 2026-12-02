@@ -310,8 +310,16 @@ function statusGroup(a: AgentIndexRow): (typeof STATUS_GROUPS)[number][0] {
   return 'rest'
 }
 
-export function builderHref(a: Pick<AgentIndexRow, 'id'>): string {
-  return `/agents/build?open=${encodeURIComponent(a.id)}`
+export function settingsHref(
+  a: Pick<AgentIndexRow, 'id'>,
+  section?: string,
+  extra: Record<string, string> = {},
+): string {
+  const kept = new URLSearchParams({
+    open: a.id,
+    ...(extra.schedule ? { edit: extra.schedule } : {}),
+  })
+  return `/agents?${kept.toString()}`
 }
 
 export function chatHref(a: AgentIndexRow): string | null {
@@ -365,5 +373,6 @@ export function copyMadeWords(copy: DuplicatedAgent): { text: string; leftOut: b
     parts.length > 0
       ? `Left out: ${naturalList(parts)}.`
       : `Left out: ${howMany(copy.dropped_items)} attached ${pluralWord(copy.dropped_items, 'item')} you can’t access.`
-  return { text: `${made} ${left} Attach your own data in Edit agent.`, leftOut: true }
+  const fix = 'Add your own data with Add in its Works with.'
+  return { text: `${made} ${left} ${fix}`, leftOut: true }
 }

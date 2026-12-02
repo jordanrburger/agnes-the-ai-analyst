@@ -119,10 +119,14 @@ export function Marks({
 }) {
   if (artifact.status === 'trashed') return <StatusMark tone="unavailable" />
   const live = (artifact.data_mode ?? 'none') !== 'none'
+  const control =
+    status && !reader && (artifact.status === 'draft' || artifact.status === 'final')
+      ? status
+      : undefined
   return (
     <>
-      {space ? null : status && !reader ? (
-        <StatusControl artifact={artifact} actions={status} />
+      {space ? null : control ? (
+        <StatusControl artifact={artifact} actions={control} />
       ) : (
         <>
           {artifact.status === 'draft' && <StatusMark tone="draft" />}
@@ -454,6 +458,7 @@ export function Lead({ space = false }: { space?: boolean }) {
 
 export interface MenuHandlers {
   edit?: OverflowMenuItem
+  learnedHref?: string
   editInMenu?: boolean
   shownUrl?: string | null
   newTabHref?: string
@@ -522,6 +527,8 @@ export function viewerMenu(
   if (live && on.newTabHref && on.narrow)
     view.push({ label: 'Open full page', href: on.newTabHref, external: true })
   if (live && on.present) view.push({ label: 'Present', onSelect: on.present })
+  if (on.learnedHref && !trashed)
+    view.push({ label: 'What the Brain learned', href: on.learnedHref })
   if (on.versions && !hides.has('versions'))
     view.push({ label: 'All versions…', onSelect: on.versions })
   if (live && on.cursor) view.push(on.cursor)

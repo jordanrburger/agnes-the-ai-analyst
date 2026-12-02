@@ -59,6 +59,7 @@ export interface components {
             value: string;
         };
         AnswerSources: {
+            brain?: components["schemas"]["BrainSource"][] | null;
             cant_help?: components["schemas"]["CantHelp"] | null;
             card?: components["schemas"]["AnswerCard"] | null;
             claims: components["schemas"]["SourceClaim"][];
@@ -145,6 +146,13 @@ export interface components {
             message_id: string;
             run_id: string;
             type: "background_result_ready";
+        };
+        BrainSource: {
+            changed_at?: string | null;
+            page_id: string;
+            taught_by?: string | null;
+            title: string;
+            url?: string | null;
         };
         CancelFrame: {
             type: "cancel";
@@ -274,6 +282,7 @@ export interface components {
             sender_agent?: components["schemas"]["FrameSenderAgent"] | null;
             sender_email?: string | null;
             seq?: number | null;
+            turn_id?: string | null;
             type: "user_msg";
         };
         JsonValue: unknown;
@@ -580,6 +589,7 @@ export type ArtifactAttachment = components['schemas']['ArtifactAttachment'];
 export type AssistantMessageFrame = components['schemas']['AssistantMessageFrame'];
 export type AttachmentProgressFrame = components['schemas']['AttachmentProgressFrame'];
 export type BackgroundResultReadyFrame = components['schemas']['BackgroundResultReadyFrame'];
+export type BrainSource = components['schemas']['BrainSource'];
 export type CancelFrame = components['schemas']['CancelFrame'];
 export type CancelResultFrame = components['schemas']['CancelResultFrame'];
 export type CancelledFrame = components['schemas']['CancelledFrame'];

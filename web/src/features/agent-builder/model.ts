@@ -220,7 +220,9 @@ export function isSharedOrWaiting(row: Pick<IndexRow, 'sharing'> | undefined): b
 }
 
 export const savedToastText = (row: Pick<IndexRow, 'sharing'> | undefined): string =>
-  isShared(row) ? "Saved. Everyone it's shared with sees the change right away." : 'Saved.'
+  isShared(row)
+    ? "Agent saved. Everyone it's shared with sees the change right away."
+    : 'Agent saved.'
 
 const groupWords = (groups: string[]): string =>
   groups.length === 1 ? (groups[0] ?? '') : `${groups.length} groups`
@@ -270,10 +272,8 @@ export const sharingChip = (row: Pick<IndexRow, 'sharing'> | undefined): string 
     .map((chip) => chip.label)
     .join(', ')
 
-export function addressHint(status: AgentStatusWord): string {
-  return status === 'ready'
-    ? 'Set when you marked it ready.'
-    : 'Follows the name until you mark it ready.'
+export function addressHint(_status: AgentStatusWord): string {
+  return 'Taken from its first name. Renaming keeps it, so scripts keep working.'
 }
 
 export const displayName = (agent: Pick<WorkingCopy, 'name'>, fallback: string): string =>

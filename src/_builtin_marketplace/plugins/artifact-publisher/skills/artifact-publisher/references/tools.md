@@ -16,7 +16,7 @@ have not made before.
 | `artifact_create` | `agnes artifact create --html F [--markdown-source F] \| --markdown F [--mode M --remote]` | `POST /api/artifacts` | any signed-in user |
 | `artifact_update` | `agnes artifact update ID --base-version N --html F ...` | `POST /api/artifacts/{id}/versions` | Editors, or permitted agent content grant plus current read |
 | `artifact_get` | `agnes artifact show ID` | `GET /api/artifacts/{id}` | readers |
-| `artifact_edit` | `agnes artifact edit ID --base-version N [--from-version M] --old TEXT --new TEXT [--span ID --span-new TEXT] [--ops-file F] [--idempotency-key KEY]` | `POST /api/artifacts/{id}/edits`, body `{base_version, from_version?, ops: [{op: "replace_text", old or span, new}], idempotency_key, note?}`; answers a server `receipt` whose `summary` is quoted as it is, then render the published version | Editors, or permitted agent content grant plus current read; HTML versions only (a Markdown artifact takes only `to: "working_copy"` with `replace_text` and `old`, on one line outside code, links and math), only while artifact edits are turned on; `to: "working_copy"` (CLI `--to working-copy`) edits the caller's private working copy and publishes nothing; read its text with `artifact_outline working_copy=true` (CLI `outline --working-copy`) |
+| `artifact_edit` | `agnes artifact edit ID --base-version N [--from-version M] --old TEXT --new TEXT [--span ID --span-new TEXT] [--ops-file F] [--title T] [--summary S] [--keywords K] [--idempotency-key KEY]` | `POST /api/artifacts/{id}/edits`, body `{base_version, from_version?, ops: [{op: "replace_text", old or span, new} or {op: "set_meta", title?, summary?, keywords?}], idempotency_key, note?}`; answers a server `receipt` whose `summary` is quoted as it is, then render the published version | Editors, or permitted agent content grant plus current read; HTML versions only (a Markdown artifact takes only `to: "working_copy"` with `replace_text` and `old`, on one line outside code, links and math), only while artifact edits are turned on; `to: "working_copy"` (CLI `--to working-copy`) edits the caller's private working copy and publishes nothing; read its text with `artifact_outline working_copy=true` (CLI `outline --working-copy`) |
 | `artifact_outline(artifact_id=ID, version=N?, cursor=C?, limit=200)` (the head version when left out) | `agnes artifact outline ID [--version N] [--cursor C] [--limit N] [--json]` (the head version when left out) | `GET /api/artifacts/{id}/versions/{n}/outline?limit=200&cursor=C`; spans in `data` with `path`, `heading`, `duplicates`, `occurrence`, `section_id` (null unless you may read the source and the headings line up with the section map) and, for repeated text, `before`/`after`; continue with `next_cursor` while `has_more` | readers; HTML versions only |
 | `artifact_part_read` | `agnes artifact part ID --version N --part design\|behaviour\|content\|data\|manifest [--name DATASET] [--working-copy]` | `GET /api/artifacts/{id}/versions/{n}/parts/{part}?name=&working_copy=` | readers; composed versions only (see `composed.md`); `working_copy` reads your own working copy |
 | `artifact_lock` | `agnes artifact lock ID [--unlock]` | `PUT /api/artifacts/{id}/look-lock`, body `{locked}` | the owner; composed artifacts only |
@@ -213,6 +213,10 @@ change the role. `level`: `reader`/`read` (default), `commenter`/`contribute`,
 | `expiry_reminder_days` | `--remind-days` | 0-365, `off`, `default` | Reminder lead time; refused (409) while an admin enforces one for all. |
 | `expiry_remind_editors` | `--remind-editors` / `--no-remind-editors` | bool | Remind Editors too, not only the owner. |
 | `expiry_reminder_agent_id` | `--remind-agent` | agent slug or id, or `none` | An agent that receives the reminder digest; owner or admin only (it runs as the owner). |
+
+`status`, `expires_at` and the three `expiry_*` fields exist only when the
+instance uses Draft/Final. Otherwise they read `null` and setting any of
+them, even to `null`, answers `409 artifact_status_disabled`.
 | `chat_enabled` | `--chat` / `--no-chat` | bool, default off | "Ask Agnes" on this artifact: the reader menu's Ask Agnes item and the companion page. Needs the instance switch `artifacts.chat.enabled` (`409 artifact_chat_disabled` otherwise). |
 | `chat_agent` | `--chat-agent` | agent slug or id, or `none` | An agent YOU own whose instructions the companion adopts (`chat_agent_id` in the row); it lends only its instructions, the reader's own access applies. `403 chat_agent_not_owned` for someone else's, `422 invalid_chat_agent` for none of yours. |
 | `chat_suggested_questions` | `--chat-question` (repeatable) / `--no-chat-questions` | list of up to 5 strings, `[]` clears | Questions readers are offered as chips on the Ask Agnes page and in a Discuss conversation until the conversation starts; a click puts the question in the composer for the reader to send. One line each, at most 200 characters, duplicates dropped (`422 invalid_chat_questions`). Write 2-4 short, concrete questions a reader would actually ask about THIS document ("Which region drove the Q3 drop?"), not generic ones. |
@@ -292,6 +296,7 @@ title 200 characters, note 500 characters.
 | MCP tool | CLI | REST | Who |
 |---|---|---|---|
 | `artifact_data` | `agnes artifact data ID` | `GET /api/artifacts/{id}/data` | readers (SQL shown to Editors) |
+| `artifact_data_status` | `agnes artifact data-status ID` | `GET /api/artifacts/{id}/live-data-status` | readers |
 | `artifact_refresh` | `agnes artifact data ID --refresh` | `POST /api/artifacts/{id}/data/refresh` | Editors, `shared` mode |
 | `artifact_data_settings` | `agnes artifact data-settings ID [--mode] [--identity] [--cadence] [--remote] [--public-snapshot] [--lock NAME] [--unlock NAME]` | `GET` / `PUT /api/artifacts/{id}/data-settings` | Editors |
 | `artifact_code_review` | `agnes artifact code-review ID [--version N] [--rerun]` | `GET /api/artifacts/{id}/code-review`, `POST .../code-review/rerun` | Editors, admins |
@@ -328,12 +333,12 @@ How to use them: the `artifact-live-data` skill.
 | `artifact_recent_remove` | `agnes artifact recent remove ID` | `POST /api/me/recent-artifacts/remove` |
 | `artifact_recent_clear` | `agnes artifact recent clear` | `DELETE /api/me/recent-artifacts` |
 | `artifact_recent_settings` | `agnes artifact recent retention [--days N \| --reset]` | `GET`/`PUT /api/me/recent-artifacts/settings` |
-| `personal_agent_settings` | `agnes artifact follow settings` | `GET /api/me/personal-agent/settings` |
-| `personal_agent_settings_update` | `agnes artifact follow settings [--auto-follow on\|off] [--digest-time HH:MM\|default] [--timezone TZ\|default] [--pause\|--resume]` | `PATCH /api/me/personal-agent/settings` |
-| `personal_agent_status` | `agnes personal-agent runs` | `GET /api/me/personal-agent` |
-| `personal_agent_rules` | `agnes personal-agent rules` | `GET /api/me/personal-agent/rules` |
-| `personal_agent_rule_set` | — (proposes only, in the person's own chat turn, after approval; the person applies it with `agnes personal-agent rules confirm ID`) | `POST /api/me/personal-agent/rules` |
-| `personal_agent_rule_remove` | — (proposes only, in the person's own chat turn, after approval; the person applies it with `agnes personal-agent rules confirm ID`) | `DELETE /api/me/personal-agent/rules/{id}` |
+| `personal_agent_settings` | `agnes artifact follow settings` | `GET /api/me/artifact-updates/settings` |
+| `personal_agent_settings_update` | `agnes artifact follow settings [--auto-follow on\|off] [--digest-time HH:MM\|default] [--timezone TZ\|default] [--pause\|--resume]` | `PATCH /api/me/artifact-updates/settings` |
+| `personal_agent_status` | `agnes artifact updates runs` | `GET /api/me/artifact-updates` |
+| `personal_agent_rules` | `agnes artifact updates rules` | `GET /api/me/artifact-updates/rules` |
+| `personal_agent_rule_set` | — (proposes only, in the person's own chat turn, after approval; the person applies it with `agnes artifact updates rules confirm ID`) | `POST /api/me/artifact-updates/rules` |
+| `personal_agent_rule_remove` | — (proposes only, in the person's own chat turn, after approval; the person applies it with `agnes artifact updates rules confirm ID`) | `DELETE /api/me/artifact-updates/rules/{id}` |
 
 Reads and webhooks are for the owner and Editors; watches and channels
 belong to the person who creates them. Details: `notifications.md`.
@@ -359,6 +364,7 @@ The bundle, starter and CSS are reader-host routes: `design-systems.md`.
 |---|---|---|
 | `admin_artifacts_usage` | `agnes admin artifacts usage` | `GET /api/admin/artifacts/usage` |
 | `admin_artifacts_overview` | `agnes admin artifacts overview [--section S] [--window N]` | `GET /api/admin/artifacts/overview` |
+| `admin_artifacts_inventory` | `agnes admin artifacts inventory [TERM] [--sharing S] [--status S] [--max-opens N] [--inactive-days N] [--sort F] [--all \| --csv]` | `GET /api/admin/artifacts/inventory` |
 | `admin_artifacts_public_link_off` | `agnes admin artifacts public-link-off ARTIFACT_ID --reason TEXT` | `POST /api/admin/artifacts/{id}/public-link/off` |
 | `admin_artifacts_previews_retry` | `agnes admin artifacts previews-retry --reason TEXT` | `POST /api/admin/artifacts/previews/retry-failed` |
 | `admin_artifacts_transfer` | `agnes admin artifacts transfer ARTIFACT_ID --to USER_ID` | `POST /api/admin/artifacts/{id}/transfer-ownership` |

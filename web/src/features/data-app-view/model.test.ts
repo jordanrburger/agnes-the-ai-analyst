@@ -10,8 +10,16 @@ import {
   frameOrigin,
   frameTarget,
   isReadyFromFrame,
+  frameNavigates,
+  navigateMessage,
+  locationFromFrame,
+  locationLabel,
+  agnesSearch,
+  passKey,
+  passParams,
   pinnableTabs,
   tabsOf,
+  withPass,
 } from './model'
 
 const pathApp = { url: '/apps/my-app/', slug: 'my-app', myRole: 'owner' }
@@ -106,12 +114,28 @@ describe('frame theme', () => {
     expect(currentScheme(root, true)).toBe('light')
     root.dataset.theme = 'dark'
     expect(currentScheme(root, false)).toBe('dark')
+    root.dataset.theme = 'paper'
+    expect(currentScheme(root, true)).toBe('light')
+    root.dataset.theme = 'blue'
+    expect(currentScheme(root, true)).toBe('light')
   })
 
   it('recognises the ready message', () => {
     expect(isReadyFromFrame({ type: 'agnes:ready' })).toBe(true)
     expect(isReadyFromFrame({ type: 'agnes:ask' })).toBe(false)
     expect(isReadyFromFrame(null)).toBe(false)
+  })
+
+  it('switches pages in place only for an app that says it can', () => {
+    expect(frameNavigates({ type: 'agnes:ready', navigate: true })).toBe(true)
+    expect(frameNavigates({ type: 'agnes:ready' })).toBe(false)
+    expect(frameNavigates({ type: 'agnes:ready', navigate: 'yes' })).toBe(false)
+    expect(frameNavigates({ type: 'agnes:location', navigate: true })).toBe(false)
+    expect(navigateMessage('cash-flow', '/app/cash-flow')).toEqual({
+      type: 'agnes:navigate',
+      tab: 'cash-flow',
+      path: '/app/cash-flow',
+    })
   })
 })
 
@@ -165,5 +189,130 @@ describe('ui commands', () => {
     expect(commandResultFromFrame(answer, 'c2')).toBeNull()
     expect(commandResultFromFrame({ ...answer, ok: 'yes' }, 'c1')).toBeNull()
     expect(commandResultFromFrame({ ...answer, type: 'agnes:ask' }, 'c1')).toBeNull()
+  })
+})
+
+describe('locationFromFrame', () => {
+  it('reads the page the app moved to and ignores other messages', () => {
+    expect(
+      locationFromFrame({
+        type: 'agnes:location',
+        tab: 'balance-sheet',
+        title: ' Balance  sheet ',
+        period: 'Oct 2026',
+        company: 7,
+      }),
+    ).toEqual({
+      tab: 'balance-sheet',
+      title: 'Balance sheet',
+      period: 'Oct 2026',
+      company: null,
+      params: null,
+    })
+    expect(locationFromFrame({ type: 'agnes:ready' })).toBeNull()
+    expect(locationFromFrame('agnes:location')).toBeNull()
+    expect(locationFromFrame({ type: 'agnes:location', tab: 'x'.repeat(129) })?.tab).toBeNull()
+  })
+})
+
+describe('location params', () => {
+  it("keeps the app's plain parameters and drops Agnes's own keys and anything unsafe", () => {
+    expect(
+      locationFromFrame({
+        type: 'agnes:location',
+        tab: 'closing',
+        params: {
+          lens: 'checks',
+          entity: 'ACME',
+          tab: 'other',
+          flag: 'f1',
+          ask: 'hi',
+          chat: 'c1',
+          next: 'https://example.com/?x=1',
+          Upper: 'x',
+          count: 3,
+        },
+      })?.params,
+    ).toEqual({ lens: 'checks', entity: 'ACME' })
+  })
+
+  it('tells "the app said nothing" (null) from "the app has no parameters here" ({})', () => {
+    expect(locationFromFrame({ type: 'agnes:location', tab: 'closing' })?.params).toBeNull()
+    expect(
+      locationFromFrame({ type: 'agnes:location', tab: 'closing', params: ['x'] })?.params,
+    ).toBeNull()
+    expect(
+      locationFromFrame({ type: 'agnes:location', tab: 'closing', params: {} })?.params,
+    ).toEqual({})
+  })
+
+  it('keeps at most five parameters', () => {
+    const many = Object.fromEntries(Array.from({ length: 8 }, (_, i) => [`p${i}`, 'v']))
+    expect(Object.keys(passParams(many) ?? {})).toHaveLength(5)
+  })
+})
+
+describe('address round-trip', () => {
+  it('opens the tab at the step the address carries, the tab path winning on a clash', () => {
+    expect(withPass('/app/closing', { lens: 'checks' })).toBe('/app/closing?lens=checks')
+    expect(withPass('/app/financials?lens=income#top', { lens: 'checks', entity: 'ACME' })).toBe(
+      '/app/financials?lens=income&entity=ACME#top',
+    )
+    expect(withPass('/app/closing', undefined)).toBe('/app/closing')
+    expect(withPass('/report?period=2026/10', { lens: 'checks' })).toBe(
+      '/report?period=2026/10&lens=checks',
+    )
+    expect(frameTarget(pathApp, withPass('/report?period=2026/10', { lens: 'checks' }))).toEqual({
+      mode: 'preview',
+      src: '/apps/my-app/report?period=2026/10&lens=checks',
+    })
+    expect(withPass('/report?period=2026/10', { period: '2026-11' })).toBe('/report?period=2026/10')
+    expect(withPass('/report?', { lens: 'checks' })).toBe('/report?lens=checks')
+    expect(withPass('', { lens: 'checks' })).toBe('?lens=checks')
+    expect(frameTarget(pathApp, withPass('', { lens: 'checks' }))).toEqual({
+      mode: 'preview',
+      src: '/apps/my-app/?lens=checks',
+    })
+  })
+
+  it("mirrors the app's step into Agnes's address and hands it back on reload", () => {
+    const reported = locationFromFrame({
+      type: 'agnes:location',
+      tab: 'closing',
+      params: { lens: 'reconcile', entity: 'ACME' },
+    })!
+    const before = { tab: 'closing', chat: 'c1', flag: 'f1', lens: 'checks', focus: 'ACME' }
+    const address = { ...agnesSearch(before), tab: 'closing', ...reported.params }
+    expect(address).toEqual({
+      tab: 'closing',
+      chat: 'c1',
+      flag: 'f1',
+      lens: 'reconcile',
+      entity: 'ACME',
+    })
+    const query = new URLSearchParams(address as Record<string, string>).toString()
+    const reopened = passParams(Object.fromEntries(new URLSearchParams(query)))
+    expect(withPass('/app/closing', reopened)).toBe('/app/closing?lens=reconcile&entity=ACME')
+  })
+
+  it('compares parameter sets regardless of order', () => {
+    expect(passKey({ b: '2', a: '1' })).toBe(passKey({ a: '1', b: '2' }))
+    expect(passKey(undefined)).toBe('')
+    expect(passKey({ a: '1' })).not.toBe(passKey({ a: '2' }))
+  })
+})
+
+describe('locationLabel', () => {
+  it('names the page with its period and company when the app says them', () => {
+    expect(locationLabel('Cash flow', null)).toBe('Cash flow')
+    expect(
+      locationLabel('Cash flow', {
+        tab: 'cash-flow',
+        title: 'Cash management',
+        period: 'Oct 2026',
+        company: 'Group',
+        params: null,
+      }),
+    ).toBe('Cash management · Oct 2026 · Group')
   })
 })

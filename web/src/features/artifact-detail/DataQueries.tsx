@@ -9,8 +9,7 @@ export interface DataQueriesProps {
   saveLock?: SaveVersionLock
 }
 
-const rowsText = (query: DataQuery) =>
-  query.row_count == null ? null : `${query.row_count}${query.truncated ? ' (capped)' : ''} rows`
+const rowsText = (query: DataQuery) => (query.row_count == null ? null : `${query.row_count} rows`)
 
 const pagingText = (item: DataFetch) => {
   const paging = item.paging ?? null

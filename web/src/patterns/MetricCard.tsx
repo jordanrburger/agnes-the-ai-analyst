@@ -1,11 +1,18 @@
 import type { MouseEvent, ReactNode } from 'react'
 import { AppLink } from './AppLink'
 import { DeltaChip, type DeltaChipProps } from './DeltaChip'
+import { InfoTip } from './IconButton'
 import { Sparkline, type SparklineTone } from './Sparkline'
 import './MetricCard.css'
 
+export interface MetricTrack {
+  item: string
+  kind?: string
+}
+
 export interface MetricCardProps {
   label: string
+  info?: string
   showSource?: boolean
   value?: ReactNode
   delta?: DeltaChipProps
@@ -29,6 +36,7 @@ export interface MetricCardProps {
   state?: string
   stale?: boolean
   children?: ReactNode
+  track?: MetricTrack
 }
 
 const INNER_CONTROL =
@@ -47,6 +55,7 @@ function openFromCard(event: MouseEvent<HTMLElement>) {
 
 export function MetricCard({
   label,
+  info,
   showSource,
   value,
   delta,
@@ -70,6 +79,7 @@ export function MetricCard({
   state,
   stale,
   children,
+  track,
 }: MetricCardProps) {
   return (
     <article
@@ -84,9 +94,11 @@ export function MetricCard({
       data-disabled={disabled ? '' : undefined}
       data-whole={whole ? '' : undefined}
       data-show-source={showSource ? '' : undefined}
+      data-track-item={track?.item}
+      data-track-kind={track?.kind}
       onClick={whole ? openFromCard : undefined}
     >
-      <h3 className="metric-tile__label" title={label}>
+      <h3 className="metric-tile__label" title={info ? undefined : label}>
         {onPress ? (
           <button
             type="button"
@@ -117,9 +129,16 @@ export function MetricCard({
           >
             {label}
           </AppLink>
+        ) : info ? (
+          <span title={label}>{label}</span>
         ) : (
           label
         )}
+        {info ? (
+          <span className="metric-tile__info">
+            <InfoTip label={`What ${label} means`}>{info}</InfoTip>
+          </span>
+        ) : null}
       </h3>
       {mark && <span className="metric-tile__mark">{mark}</span>}
       {value !== undefined && (

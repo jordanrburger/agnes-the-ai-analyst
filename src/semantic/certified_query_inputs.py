@@ -199,18 +199,9 @@ def _admit(fetch: Fetch, specs: list[ParamSpec], user: Any) -> None:
         _admit_once(fetch, specs, user)
 
 
-def _admit_once(fetch: Fetch, specs: list[ParamSpec], user: Any) -> None:
-    from app.api.mcp_policy import caller_authority
-    from app.services.passthrough_call import (
-        FORBIDDEN,
-        NEEDS_CONNECTION,
-        OK,
-        PassthroughContext,
-        check_passthrough,
-    )
-    from src.artifacts.mcp_fetch import passthrough_tool
-    from src.artifacts.mcp_fetch_admission import _schema_refusal, first_page_arguments
+def _eligible_tool(fetch: Fetch) -> tuple[dict[str, Any], dict[str, Any]]:
     from src import refresh_auth_cache
+    from src.artifacts.mcp_fetch import passthrough_tool
     from src.repositories import mcp_sources_repo
 
     ref = fetch.tool_ref
@@ -226,6 +217,22 @@ def _admit_once(fetch: Fetch, specs: list[ParamSpec], user: Any) -> None:
         )
     if tool.get("mutating") is not False:
         raise _refused("input_tool_not_read_only", fetch, f"{ref} can change data, and an input may only read")
+    return source, tool
+
+
+def _admit_once(fetch: Fetch, specs: list[ParamSpec], user: Any) -> None:
+    from app.api.mcp_policy import caller_authority
+    from app.services.passthrough_call import (
+        FORBIDDEN,
+        NEEDS_CONNECTION,
+        OK,
+        PassthroughContext,
+        check_passthrough,
+    )
+    from src.artifacts.mcp_fetch_admission import _schema_refusal, first_page_arguments
+
+    ref = fetch.tool_ref
+    source, tool = _eligible_tool(fetch)
     arguments, unbound = admission_arguments(fetch.arguments, specs)
     checked = replace(fetch, arguments=arguments)
     code, message = _schema_refusal(checked, tool.get("input_schema"), ignored_paths=unbound)
@@ -354,6 +361,24 @@ class InputSkippingCatalog:
         return getattr(self._catalog, name)
 
 
+def schema_checks(query: dict[str, Any], specs: list[ParamSpec], values: dict[str, Any]) -> list[tuple[Any, Any, Any]]:
+    from src.artifacts.mcp_fetch_admission import first_page_arguments
+
+    checks = []
+    for spec in normalize_inputs(query.get("inputs")):
+        try:
+            fetch = replace(spec, arguments=bound_arguments(spec.arguments, values))
+            _source, tool = _eligible_tool(fetch)
+            schema = tool.get("input_schema")
+            if not isinstance(schema, (dict, bool)):
+                continue
+            arguments, unbound = admission_arguments(fetch.arguments, specs)
+            checks.append((first_page_arguments(replace(fetch, arguments=arguments)), schema, unbound))
+        except Exception:  # noqa: BLE001
+            continue
+    return checks
+
+
 def admit_run(query: dict[str, Any], specs: list[ParamSpec], values: dict[str, Any], caller: Any) -> None:
     for spec in normalize_inputs(query.get("inputs")):
         _admit(replace(spec, arguments=bound_arguments(spec.arguments, values)), specs, caller)
@@ -434,12 +459,17 @@ def walk_keys(query: dict[str, Any], values: dict[str, Any]) -> tuple[frozenset[
 
 
 def fetch(
-    query: dict[str, Any], specs: list[ParamSpec], values: dict[str, Any], owner: Any, run_kind: str
+    query: dict[str, Any],
+    specs: list[ParamSpec],
+    values: dict[str, Any],
+    owner: Any,
+    run_kind: str,
+    proceed: Callable[[], bool] | None = None,
 ) -> FetchedInputs:
     from app.instance_config import artifacts_limits
     from app.services.passthrough_call import RunAttribution, reader_context
     from src.artifacts import run_dispatch
-    from src.artifacts.mcp_fetch import run_fetches
+    from src.artifacts.mcp_fetch import run_fetches, while_proceeding
     from src.request_memo import without_request_memo
     from src.run_async import run_async
 
@@ -455,7 +485,7 @@ def fetch(
                 run_date=datetime.now(UTC).date(),
                 deadline=time.monotonic() + max(1, int(limits["query_timeout_s"])),
                 attribution=attribution,
-                admit=_run_admission({spec.name: spec for spec in declared}, specs, owner),
+                admit=while_proceeding(_run_admission({spec.name: spec for spec in declared}, specs, owner), proceed),
                 limits=limits,
                 context_factory=reader_context,
                 honour_retry_after=True,

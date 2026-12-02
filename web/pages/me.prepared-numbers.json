@@ -1,0 +1,14 @@
+{
+  "path": "/me/prepared-numbers",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Reports kept ready",
+    "chrome": "app",
+    "guard": "artifact_prepared_numbers",
+    "admin": false
+  },
+  "gate": {}
+}

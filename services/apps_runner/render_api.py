@@ -167,6 +167,13 @@ def _validate(payload: dict) -> dict[str, Any]:
     raw_limits = payload.get("limits")
     limits: dict[str, Any] = raw_limits if isinstance(raw_limits, dict) else {}
     wait_ms = max(0, min(30_000, int(payload.get("wait_ms") or 0)))
+    reserve_s = _bounded(payload, "capture_reserve_s", 3, 30, 10)
+    deadline_at = payload.get("deadline_at")
+    if deadline_at is not None:
+        if isinstance(deadline_at, bool) or not isinstance(deadline_at, (int, float)):
+            raise HTTPException(status_code=400, detail="bad_render_deadline")
+        if not time.time() - 5 <= float(deadline_at) <= time.time() + timeout_s + 60:
+            raise HTTPException(status_code=400, detail="bad_render_deadline")
     scheme = str(payload.get("color_scheme") or "light")
     return {
         "job": job,
@@ -186,6 +193,9 @@ def _validate(payload: dict) -> dict[str, Any]:
             "color_scheme": scheme if scheme in ("light", "dark") else "light",
             "full_page": bool(payload.get("full_page")),
             "deadline_s": max(1, timeout_s - 5),
+            "capture_reserve_s": reserve_s,
+            "live_data": payload.get("live_data") is True,
+            **({"deadline_at": float(deadline_at)} if deadline_at is not None else {}),
         },
     }
 

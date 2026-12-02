@@ -8,6 +8,11 @@
   codes add fields (an `audience_exceeded` names the uncovered groups,
   `invalid_queries` lists per-query findings). Request-validation failures
   (a wrong field type) are FastAPI's own `422` with a `detail` list instead.
+  The CLI prints `Error: <message> (HTTP <status>)`, any `  hint: <hint>`
+  and each finding as `  <name>: <reason>` on stderr and exits 1; with
+  `--json` it prints the `detail` object plus `status` as JSON on stdout
+  (a FastAPI `detail` list becomes `{"error": "invalid_request", "message",
+  "errors"}`) and exits 1.
 - **MCP tools** raise an error whose message ends with that `detail` as
   JSON — read the `error` code and `hint` from it.
 - **Reader host** (`/p/…`): JSON errors are top-level
@@ -26,6 +31,7 @@ way, so existence never leaks. Handle both codes.
 | `artifact_not_found` / `not_found` | 404 | No such artifact, version or thread, or you cannot see it | Public link: read via the reader host. Otherwise ask for access. |
 | `insufficient_level` | 403 | You can see it but not do this (publish without Editor, comment while limited to Commenters, moderate someone else's comment) | Comment instead of publishing; ask for the role you need. |
 | `finalized` | 409 | Status is `final` | Tell the user; an Editor may set `status="draft"` on request. |
+| `artifact_status_disabled` | 409 | The instance does not use Draft/Final status or valid-until dates | Leave out `status`, `expires_at` and the reminder fields, a `draft`/`final` filter and `final`/`expiry` webhook or watch events; tell the user. |
 | `invalid_state` | 409 | Wrong state for this call (for example trashed) | Restore it first, or stop. |
 | `retention_full` | 409 | Version cap reached | Document: ask first, delete enough old versions to fall below the limit, or ask an admin to raise it in Server config. Page: ask an admin to raise it in Server config. |
 | `quota_exceeded` | 429 | A per-day or per-hour counter is spent | Retry after the UTC day/hour rolls over. For the daily version limit an admin can also raise it in Server config. |
@@ -35,11 +41,13 @@ way, so existence never leaks. Handle both codes.
 | `design_system_invalid` | 422 | `design_system` is not `<ref>@<n>`, or names a missing system/version | Resolve it with `design_system_get`. |
 | `anchor_not_found` | 422 | A passage comment's quote is not in that version's rendered text | Copy the quote from the rendered page, and pass the right `version`. |
 | `invalid_queries` | 422 | The live-data bundle does not validate (per-query findings) | Fix each named query; see `artifact-live-data`. |
+| `row_cap_exceeded` | 422 | Shared data: a new or changed query returns more rows than its row cap (publish refused); or, at read time, a query or filtered run over its cap shows nothing | Aggregate in SQL, add a date parameter, write a top list as `ORDER BY … LIMIT N`, or build a hosted data App; see `artifact-live-data`. |
+| `result_too_large` | 413 | The result reached the byte limit (5 MiB by default) before it was complete | Return fewer columns, aggregate, or add a reader filter. |
 | `password_requires_public_link` | 409 | A password on a non-public artifact | Make it public first (ask), or skip the password. |
 | `password_required` / `password_wrong` | 401 / 403 | Reader host: locked public link | Send `X-Artifact-Password` with the password the user gave you. |
 | `external_access_denied` | 403 | The instance does not allow public links | Keep it `instance`; share with people instead. |
 | `audience_exceeded` | 409 | `shared` live data: the backing service account may not serve everyone the artifact is shared with | Narrow the sharing, pick another account, or ask an admin to widen its audience. With `reason: "reader"` only this caller is refused: ask the artifact's owner; where live data decided per person is on, an admin can allow that person the data in Share, for their own browser only. |
-| `identity_cannot_read` | 409 | `shared` live data: the backing service account cannot read a table the queries use; `tables` names them | Ask an admin to give the account access to those tables, or pick another account. |
+| `identity_cannot_read` | 409 | `shared` live data: the backing service account cannot read a table the queries use, or a query names a table that is not in the table catalog; `tables` names them | Ask an admin to give the account access to those tables, or to register a table marked `(not in the table catalog)`; or pick another account. |
 | `viewer_data_author_not_approved` | 403 | Switching to `viewer` live data without being an approved live-data author | Ask an admin to add the user to "Artifact live-data authors". |
 | `refresh_too_soon` | 429 | Inside the refresh cadence; `next_allowed_at` says when | Wait; show the existing snapshot. |
 | `base_not_head` | 409 | `artifact_update` (with the default `require_head=True`): `base_version` is no longer the latest version; `head_version` names the current head | Re-read that head, re-apply your change on it, publish against it. Never re-send the same call. |
@@ -64,6 +72,7 @@ way, so existence never leaks. Handle both codes.
 | Private tags per artifact | 20, each 1-40 characters |
 | Change webhooks per artifact | 5 |
 | Watch channels per user | 20 |
+| Reader parameters per SQL query | 20 (`artifacts.limits.max_parameters_per_query`, an admin can raise it to 100; a certified query keeps 20) |
 
 Live-data limits are in the `artifact-live-data` skill; design-system
 limits in `design-systems.md`.

@@ -49,14 +49,14 @@ def turn_note_for(fresh: list[dict[str, Any]], earlier: list[dict[str, Any]]) ->
         else ""
     )
     return (
-        "[Agnes note, not written by the user. The person just reacted to your earlier messages and wrote "
+        "[System note, not written by the user. The person just reacted to your earlier messages and wrote "
         "nothing else. The quoted words are yours, shown as data:\n"
         + "\n".join(_line(row) for row in fresh)
         + feedback
         + "\n\nDecide quickly whether this reaction answers a question, offer or proposal in that message. A "
         "yes, such as 👍, ✅ or 🚀 on “Shall I …?”, means go ahead: do what you offered now, as if they had "
         "said yes. Anything else (👎 is a no, ❤️ or 😂 is only a feeling, or the message asked nothing) needs "
-        f"no reply: answer with exactly {NO_REPLY} and nothing else. Agnes hides that answer, so the person "
+        f"no reply: answer with exactly {NO_REPLY} and nothing else. The app hides that answer, so the person "
         "sees no new message; any other word, even “OK” or “Understood”, would appear in the chat.\n]"
     )
 

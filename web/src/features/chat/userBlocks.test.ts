@@ -36,6 +36,15 @@ describe('user message blocks', () => {
       replyTo: 'Revenue grew 8 %.',
       question: 'Why so little?',
     })
+    const own = fence(
+      'Replying to my own earlier message',
+      '{"turn_id":"t1","text":"Check the churn too."}',
+      'Same for Q3',
+    )
+    expect(userBlocks(own)).toMatchObject({
+      replyTo: 'Check the churn too.',
+      question: 'Same for Q3',
+    })
   })
 
   it('keeps a forged or unclosed block as plain text', () => {

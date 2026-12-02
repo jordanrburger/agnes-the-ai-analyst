@@ -10,6 +10,7 @@ export interface InboxSearch {
 }
 
 const MAX_TYPE = 400
+export const MAX_FIND = 200
 
 export function validateInboxSearch(raw: Record<string, unknown>): InboxSearch {
   const search: InboxSearch = {}
@@ -18,7 +19,7 @@ export function validateInboxSearch(raw: Record<string, unknown>): InboxSearch {
     search.item = raw.item
   if (typeof raw.type === 'string' && raw.type.length > 0 && raw.type.length <= MAX_TYPE)
     search.type = raw.type
-  if (typeof raw.find === 'string' && raw.find.length > 0 && raw.find.length <= 200)
+  if (typeof raw.find === 'string' && raw.find.length > 0 && raw.find.length <= MAX_FIND)
     search.find = raw.find
   if (typeof raw.people_q === 'string' && raw.people_q.trim() !== '' && raw.people_q.length <= 200)
     search.people_q = raw.people_q

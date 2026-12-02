@@ -40,11 +40,17 @@ def _seed(files: list[tuple[str, int]]) -> str:
     return cid
 
 
+def _is_model_probe(statement: str) -> bool:
+    text = statement.lstrip()
+    bounded = "ORDER BY id LIMIT" in text and "ORDER BY id DESC LIMIT" in text
+    return text.startswith("SELECT EXISTS") or (text.startswith("SELECT DISTINCT cardinality(") and bounded)
+
+
 def _chunk_statements(engine) -> list[str]:
     seen: list[str] = []
 
     def record(conn, cursor, statement, parameters, context, executemany):
-        if "corpus_chunks" in statement and not statement.lstrip().startswith("SELECT EXISTS"):
+        if "corpus_chunks" in statement and not _is_model_probe(statement):
             seen.append(statement)
 
     sa.event.listen(engine, "before_cursor_execute", record)

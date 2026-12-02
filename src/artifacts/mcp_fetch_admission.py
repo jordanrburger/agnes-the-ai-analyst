@@ -23,10 +23,12 @@ MAX_SCHEMA_MESSAGE_CHARS = 300
 SCHEMA_UNAVAILABLE = "fetch_tool_schema_unavailable"
 SCHEMA_UNEVALUABLE = "fetch_tool_schema_unevaluable"
 SCHEMA_CHECK_UNAVAILABLE = "fetch_schema_check_unavailable"
-VERDICT_CACHE_SIZE = 256
-VERDICT_TTL_S = 600
+VERDICT_CACHE_SIZE = 1024
+VERDICT_TTL_S = 24 * 3600
+TIMEOUT_TTL_S = 60
 
 _verdicts: TTLCache[str, Verdict] = TTLCache(maxsize=VERDICT_CACHE_SIZE, ttl=VERDICT_TTL_S)
+_timeouts: TTLCache[str, Verdict] = TTLCache(maxsize=VERDICT_CACHE_SIZE, ttl=TIMEOUT_TTL_S)
 _verdicts_lock = threading.Lock()
 _verdicts_in_flight: dict[str, threading.Lock] = {}
 
@@ -281,23 +283,95 @@ def _evaluated(arguments: dict[str, Any], schema: Any, ignored: list[list[Any]])
     return submit(evaluate, arguments, schema).result()
 
 
-def _verdict(arguments: dict[str, Any], schema: Any, ignored_paths: Collection[tuple[Any, ...]] = ()) -> Verdict:
-    ignored = sorted(list(path) for path in ignored_paths)
+def _verdict_key(arguments: dict[str, Any], schema: Any, ignored: list[list[Any]]) -> str | None:
     try:
         pair = json.dumps([schema, arguments, ignored], sort_keys=True, separators=(",", ":"))
     except (TypeError, ValueError, RecursionError):
+        return None
+    return hashlib.sha256(pair.encode("utf-8")).hexdigest()
+
+
+def _remembered(key: str) -> Verdict | None:
+    verdict = _verdicts.get(key)
+    return verdict if verdict is not None else _timeouts.get(key)
+
+
+def _remember(key: str, verdict: Verdict | None) -> None:
+    from src.schema_evaluation import wall_clock_timeout
+
+    if verdict is None:
+        return
+    if verdict.kind == "unevaluable" and verdict.message == wall_clock_timeout():
+        _timeouts[key] = verdict
+        return
+    _timeouts.pop(key, None)
+    _verdicts[key] = verdict
+
+
+def _release_in_flight(key: str, lock: threading.Lock) -> None:
+    lock.release()
+    with _verdicts_lock:
+        if _verdicts_in_flight.get(key) is lock:
+            del _verdicts_in_flight[key]
+
+
+def _settle_prefetch(key: str, lock: threading.Lock, future: Any) -> None:
+    try:
+        verdict = future.result()
+    except Exception:  # noqa: BLE001
+        verdict = None
+    try:
+        with _verdicts_lock:
+            _remember(key, verdict)
+    finally:
+        _release_in_flight(key, lock)
+
+
+def prefetch_verdicts(checks: Iterable[tuple[dict[str, Any], Any, Collection[tuple[Any, ...]]]]) -> int:
+    from src.schema_evaluation import _EVALUATION_WORKERS, EvaluatorUnavailable, evaluate, submit
+
+    pending: list[tuple[str, threading.Lock, Any]] = []
+    submitted = 0
+    for arguments, schema, ignored_paths in checks:
+        while len(pending) >= _EVALUATION_WORKERS:
+            _settle_prefetch(*pending.pop(0))
+        ignored = sorted(list(path) for path in ignored_paths)
+        key = _verdict_key(arguments, schema, ignored)
+        if key is None:
+            continue
+        with _verdicts_lock:
+            if _remembered(key) is not None or key in _verdicts_in_flight:
+                continue
+            lock = threading.Lock()
+            lock.acquire()
+            _verdicts_in_flight[key] = lock
+        try:
+            future = submit(evaluate, arguments, schema, ignored) if ignored else submit(evaluate, arguments, schema)
+        except EvaluatorUnavailable:
+            _release_in_flight(key, lock)
+            break
+        pending.append((key, lock, future))
+        submitted += 1
+    for entry in pending:
+        _settle_prefetch(*entry)
+    return submitted
+
+
+def _verdict(arguments: dict[str, Any], schema: Any, ignored_paths: Collection[tuple[Any, ...]] = ()) -> Verdict:
+    ignored = sorted(list(path) for path in ignored_paths)
+    key = _verdict_key(arguments, schema, ignored)
+    if key is None:
         return _evaluated(arguments, schema, ignored)
-    key = hashlib.sha256(pair.encode("utf-8")).hexdigest()
     with _verdicts_lock:
         key_lock = _verdicts_in_flight.setdefault(key, threading.Lock())
     try:
         with key_lock:
             with _verdicts_lock:
-                verdict = _verdicts.get(key)
+                verdict = _remembered(key)
             if verdict is None:
                 verdict = _evaluated(arguments, schema, ignored)
                 with _verdicts_lock:
-                    _verdicts[key] = verdict
+                    _remember(key, verdict)
             return verdict
     finally:
         with _verdicts_lock:

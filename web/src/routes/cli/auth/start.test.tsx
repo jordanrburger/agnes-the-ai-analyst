@@ -104,6 +104,7 @@ describe('/cli/auth/start', () => {
   })
 
   it.each([
+    ['an array-valued port', `?port=%5B54321%5D&state=${STATE}&${PKCE}`],
     ['a privileged port', `?port=80&state=${STATE}&${PKCE}`],
     ['a short state', `?port=54321&state=short&${PKCE}`],
     [

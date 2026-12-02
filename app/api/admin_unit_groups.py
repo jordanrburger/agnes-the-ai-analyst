@@ -13,6 +13,7 @@ from app.auth.group_names import GROUP_NAME_MAX_LENGTH
 from app.auth.super_admin import guard_membership_change, refuse_unit_group_holding_protected_right
 from src.audit_helpers import log_safe
 from src.directory import unit_groups
+from src.plain_text import has_visible_character
 from src.repositories import unit_groups_repo, user_group_members_repo, user_groups_repo
 
 router = APIRouter(prefix="/api/admin/unit-groups", tags=["access"])
@@ -182,7 +183,7 @@ def preview_unit_group(body: UnitGroupPreviewRequest, user: dict = Depends(requi
 def create_unit_group(body: CreateUnitGroupRequest, user: dict = Depends(require_admin)) -> dict[str, Any]:
     """Create an access group from a unit of the directory. Its members are the accounts of the people whose own directory record gives a unit path in that part of the tree (the unit and every unit below it, or with `include_below` `false` that unit only); a record that names only the unit, without the path above it, does not join. They are kept in step with the directory on every import, sync, edit, departure and account pairing; a person who has left is not a member from the moment they leave, and a person without an account joins when their account pairs. Grant the group access like any other group. Its members cannot be added or removed by hand (`409 unit_group_members_managed`). `409` when the name is taken or reserved, `422 unit_group_unit_unknown` when nobody sits in that unit. Audited as `unit_group.created`."""
     name = body.name.strip()
-    if not name:
+    if not has_visible_character(name):
         raise HTTPException(status_code=400, detail="Group name is required")
     _reject_reserved_name(name)
     _reject_taken_name(name)

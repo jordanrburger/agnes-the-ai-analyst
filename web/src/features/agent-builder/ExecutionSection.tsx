@@ -87,11 +87,13 @@ export function ExecutionSection({
   autonomy,
   toolsRuntime,
   modelRouting,
+  technical = true,
 }: {
   chrome: SectionChrome
   autonomy: Autonomy
   toolsRuntime: boolean
   modelRouting: boolean
+  technical?: boolean
 }) {
   const execution = autonomy.execution
   const ids = { runtime: useId(), review: useId(), template: useId() }
@@ -133,13 +135,17 @@ export function ExecutionSection({
       }
     >
       <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
-        {toolsRuntime
-          ? modelRouting
-            ? 'Runtime, answer review, sandbox'
-            : 'Runtime, sandbox'
-          : 'Sandbox'}{' '}
-        image, extra network egress for workflow steps and per-run limits — always inside the bounds
-        your admin sets.
+        {!technical ? 'Per-run limits, always inside the bounds your admin sets.' : null}
+        {!technical
+          ? null
+          : toolsRuntime
+            ? modelRouting
+              ? 'Runtime, answer review, sandbox'
+              : 'Runtime, sandbox'
+            : 'Sandbox'}{' '}
+        {technical
+          ? ' image, extra network egress for workflow steps and per-run limits — always inside the bounds your admin sets.'
+          : null}
       </p>
       {failure ? (
         <SectionLoadFailure kind={failure} what="Execution settings" />
@@ -147,7 +153,7 @@ export function ExecutionSection({
         <StateView state="loading" message="Loading execution settings…" />
       ) : (
         <>
-          {toolsRuntime ? (
+          {!technical ? null : toolsRuntime ? (
             <FormGroup>
               <Label id={ids.runtime}>Runtime — unattended runs</Label>
               <Select
@@ -171,7 +177,7 @@ export function ExecutionSection({
               />
             )
           )}
-          {toolsRuntime && modelRouting && form.runtime === 'tools' ? (
+          {!technical ? null : toolsRuntime && modelRouting && form.runtime === 'tools' ? (
             <FormGroup>
               <Label id={ids.review}>Review answers before delivery</Label>
               <Select
@@ -195,7 +201,7 @@ export function ExecutionSection({
               />
             )
           )}
-          {policy.allowed_templates.length ? (
+          {!technical ? null : policy.allowed_templates.length ? (
             <FormGroup>
               <Label id={ids.template}>Sandbox template</Label>
               <Select
@@ -218,7 +224,7 @@ export function ExecutionSection({
               hint="Your admin has not allowed any other template."
             />
           )}
-          {policy.allowed_egress_hosts.length ? (
+          {!technical ? null : policy.allowed_egress_hosts.length ? (
             <ChipField
               label="Extra egress hosts — workflow steps only"
               values={form.hosts}

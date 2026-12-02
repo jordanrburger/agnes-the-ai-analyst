@@ -40,7 +40,7 @@ When the agent asks, its task waits and the agent stops working: nothing runs wh
 
 ## Answering an agent's question
 
-If an agent asked you something, you find the question in your conversation with that agent and in your inbox. Press **Answer**, write your reply and send it. Your reply is shared with the person who owns the agent. If the question reached you because the person it was first asked did not answer, the card and the inbox item say why. The handed-over card appears in your conversation with the agent when you may run it, otherwise in your Chief of Staff conversation when you have one. From the command line you can use `agnes agent question answer <question-id> "<your answer>"`, with your own sign-in or personal access token.
+If an agent asked you something, you find the question in your conversation with that agent and in your inbox. Press **Answer**, write your reply and send it. Your reply is shared with the person who owns the agent. If the question reached you because the person it was first asked did not answer, the card and the inbox item say why. The handed-over card appears in your conversation with the agent when you may run it, otherwise in your home conversation with {{ brand }} when you have one. From the command line you can use `agnes agent question answer <question-id> "<your answer>"`, with your own sign-in or personal access token.
 
 ## Pausing, cancelling and closing
 

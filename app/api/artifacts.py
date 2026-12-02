@@ -101,7 +101,7 @@ from app.auth.super_admin import super_admin_refusal
 from app.cursor import MAX_INT4, MAX_OFFSET, decode_cursor, encode_cursor, raise_invalid_cursor
 from app.observability.metrics import record_artifact_search
 from app import instance_config
-from src.artifacts import covers, page_tree, previews, semantic_search
+from src.artifacts import covers, lifecycle, page_tree, previews, semantic_search
 from src.artifacts.access_ends import UNSET
 from src.artifacts.data_reads import read_once_per_request
 from src.artifacts.embeds import publish_notices
@@ -156,6 +156,13 @@ def _service() -> Any:
 
 def _translate(exc: ArtifactError) -> HTTPException:
     return HTTPException(status_code=exc.status, detail=exc.as_dict())
+
+
+def _refuse_status_filter(status: str | None) -> None:
+    try:
+        lifecycle.refuse_status_filter(status)
+    except ArtifactError as exc:
+        raise _translate(exc) from exc
 
 
 def _actor(user: Any, *, level: str | None = None) -> dict:
@@ -799,6 +806,7 @@ def list_artifacts(
     """
     route_wall = time.perf_counter()
     route_cpu = time.thread_time()
+    _refuse_status_filter(status)
     uid = human_id(user)
     scope = pub_access.restricted_principal_scope(user)
     searching = bool(q and q.strip())
@@ -1061,6 +1069,7 @@ def list_facets(
     ``space``: rows per space the caller can read, as ``{space, title, count}``,
     absent while Spaces are off.
     """
+    _refuse_status_filter(status)
     uid = human_id(user)
     filters = _list_filters(
         user, view=view, tag=tag, keyword=keyword, watching=watching, made_by_agents=made_by_agents, origin=origin
@@ -1083,6 +1092,8 @@ def list_facets(
     )
     if not page_tree.enabled():
         facets.pop("origins", None)
+    if not lifecycle.status_enabled():
+        facets["status"] = {**facets["status"], "draft": None, "final": None}
     space_counts = facets.pop("spaces", [])
     if _spaces_on():
         facets["spaces"] = _readable_space_counts(user, svc, _with_chosen_space(space_counts, space))
@@ -1430,13 +1441,14 @@ def create_artifact(
         current={},
     )
     actor = _actor(user)
+    data_reader = _data_reader(request, user)
     data_settings = body.data_settings.fields() if body.data_settings is not None else {}
     content = None
     design_system = RefChange.from_request(body.model_fields_set, "design_system", body.design_system)
     content_system = body.content_system
     try:
         if body.parts is not None:
-            return _create_composed(body, actor, user, cfg, data_settings, svc)
+            return _create_composed(body, actor, user, cfg, data_settings, svc, data_reader)
         if body.starter:
             from src.artifacts.report_starter import resolve_artifact_starter
 
@@ -1470,6 +1482,7 @@ def create_artifact(
             properties=body.properties,
             cover=body.cover,
             data_settings=data_settings,
+            data_reader=data_reader,
         )
     except ArtifactError as exc:
         raise _translate(exc) from exc
@@ -1484,7 +1497,7 @@ def create_artifact(
             **_lock_params(body.queries),
         },
     )
-    return {**pub, "notices": publish_notices(pub, pub)}
+    return {**pub, "notices": publish_notices(pub, pub), "warnings": pub.get("warnings") or []}
 
 
 def _lock_params(queries: Any) -> dict[str, Any]:
@@ -1511,7 +1524,15 @@ def _refuse_mixed_parts(body: Any) -> None:
         )
 
 
-def _create_composed(body: ArtifactCreate, actor: dict, user: Any, cfg: dict, data_settings: dict, svc: Any) -> dict:
+def _data_reader(request: Request, user: Any) -> Any:
+    from app.artifacts.reader_auth import browser_reader
+
+    return browser_reader(request, user)
+
+
+def _create_composed(
+    body: ArtifactCreate, actor: dict, user: Any, cfg: dict, data_settings: dict, svc: Any, data_reader: Any
+) -> dict:
     from src.artifacts.composed_publish import ComposedArtifacts, require_enabled
 
     require_enabled()
@@ -1536,6 +1557,7 @@ def _create_composed(body: ArtifactCreate, actor: dict, user: Any, cfg: dict, da
         properties=body.properties,
         cover=body.cover,
         data_settings=data_settings,
+        data_reader=data_reader,
     )
     log_safe(
         user_id=human_id(user),
@@ -1550,7 +1572,7 @@ def _create_composed(body: ArtifactCreate, actor: dict, user: Any, cfg: dict, da
             **_lock_params(body.queries),
         },
     )
-    return {**pub, "notices": publish_notices(pub, pub)}
+    return {**pub, "notices": publish_notices(pub, pub), "warnings": pub.get("warnings") or []}
 
 
 # ---------------------------------------------------------------------------
@@ -1742,6 +1764,7 @@ def _viewer_status_bars() -> dict:
     return {
         "draft_mode": config.get("status_bars_draft_mode", "badge"),
         "expiry_warning_days": config.get("status_bars_expiry_warning_days", 14),
+        "status_enabled": lifecycle.status_enabled(),
     }
 
 
@@ -2013,13 +2036,15 @@ def purge_artifact(ctx: Any = Depends(_require_owner), svc: Any = Depends(_servi
     response_model=ArtifactVersionPublished,
     response_model_exclude_unset=True,
 )
-def submit_version(body: VersionSubmit, ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -> dict:
+def submit_version(
+    body: VersionSubmit, request: Request, ctx: Any = Depends(_require_read), svc: Any = Depends(_service)
+) -> dict:
     """Publish a new live version — Editors only; the service refuses
     anyone else with a hint to send a document comment instead."""
     user, pub, level = ctx
     try:
         if body.parts is not None:
-            return _submit_composed(body, user, pub, level, svc)
+            return _submit_composed(body, user, pub, level, svc, _data_reader(request, user))
         v = svc.submit_version(
             actor=_actor(user, level=level),
             artifact_id=pub["id"],
@@ -2036,6 +2061,7 @@ def submit_version(body: VersionSubmit, ctx: Any = Depends(_require_read), svc: 
             keywords=body.keywords,
             properties=body.properties,
             require_head=body.require_head,
+            data_reader=_data_reader(request, user),
         )
     except ArtifactError as exc:
         raise _translate(exc) from exc
@@ -2052,10 +2078,11 @@ def submit_version(body: VersionSubmit, ctx: Any = Depends(_require_read), svc: 
         "head_version": fresh.get("head_version"),
         "head_pinned": fresh.get("head_mode") == "pinned",
         "notices": publish_notices(v, fresh),
+        "warnings": v.get("warnings") or [],
     }
 
 
-def _submit_composed(body: VersionSubmit, user: Any, pub: dict, level: str, svc: Any) -> dict:
+def _submit_composed(body: VersionSubmit, user: Any, pub: dict, level: str, svc: Any, data_reader: Any) -> dict:
     from src.artifacts.composed_publish import ComposedArtifacts, require_enabled
 
     require_enabled()
@@ -2075,6 +2102,7 @@ def _submit_composed(body: VersionSubmit, user: Any, pub: dict, level: str, svc:
         keywords=body.keywords,
         properties=body.properties,
         require_head=body.require_head,
+        data_reader=data_reader,
     )
     log_safe(
         user_id=human_id(user),
@@ -2089,6 +2117,7 @@ def _submit_composed(body: VersionSubmit, user: Any, pub: dict, level: str, svc:
         "head_version": fresh.get("head_version"),
         "head_pinned": fresh.get("head_mode") == "pinned",
         "notices": publish_notices(v, fresh),
+        "warnings": v.get("warnings") or [],
     }
 
 

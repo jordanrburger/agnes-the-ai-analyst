@@ -69,6 +69,7 @@ function idleLimit(seconds: number): string | null {
 }
 
 const MESSAGES: Record<string, Message> = {
+  item_changed: 'This fact changed since the page loaded. Reload the page to see what it says now.',
   full_data_access_required:
     'This needs Full data access, which only a super admin grants. Ask one of them if your work needs it.',
   access_request_delivery_failed: 'The request could not be delivered. Try again in a few minutes.',
@@ -111,6 +112,11 @@ const MESSAGES: Record<string, Message> = {
   too_many_logins: 'This computer holds as many saved logins as allowed. Remove one first.',
   invalid_site: 'Enter a site such as example.com or https://app.example.com.',
   computer_not_running: 'The computer is asleep. Start it first.',
+  hand_request_replaced: 'That request was answered or replaced by a newer one.',
+  computer_held: 'Hand the screen back on the computer first, then ask the agent again.',
+  hand_request_without_conversation: 'No conversation is waiting on that request any more.',
+  reopen_not_delivered:
+    'The agent could not be asked right now, maybe because of a usage limit. The request stays open; try again later.',
   agent_not_owned: 'You can only give a computer to agents you own.',
   bad_container_name: 'That service name is not valid.',
   slug_exists: 'An app with this slug already exists. Pick another slug.',
@@ -243,6 +249,28 @@ const MESSAGES: Record<string, Message> = {
   data_app_files_unavailable: (info) => filesUnavailableMessage(info.reason),
   object_store_error: 'The file storage did not accept the request. Try again in a moment.',
   file_not_found: 'That file no longer exists. Reload the page to see the current files.',
+  draft_not_found: 'That draft no longer exists. Reload the page and try again.',
+  draft_changed:
+    'The types changed while the proposal ran, so your changes were kept and the proposal was not applied. Propose again if you still want it.',
+  draft_not_empty:
+    'The draft already has types. Reload the page, then confirm that you want them replaced.',
+  collection_not_found:
+    'That collection no longer exists, or you cannot open it. Reload the page to see what is current.',
+  invalid_yaml:
+    'That is not a readable ontology file. Check that it is valid YAML with names at the top level, then try again.',
+  translation_failed:
+    'The ontology could not be read. Check that every type has the expected fields, then try again.',
+  empty_draft: 'Add at least one entity type or relationship type first.',
+  invalid_document:
+    'That does not make a valid semantic model. Check the names and descriptions, then try again.',
+  no_readable_documents:
+    'None of these documents has readable text yet. Pick other documents, or wait until they are indexed.',
+  llm_not_configured:
+    'No language model is set up on this instance. Ask an admin to configure one in Server config, AI.',
+  llm_extraction_failed: 'The language model did not answer. Try again in a moment.',
+  empty_proposal:
+    'The model proposed no types from these documents. Pick other documents and try again.',
+  document_has_no_text: 'That document has no readable text yet. Pick another one.',
   file_locked: 'That file is being changed by someone else. Try again in a moment.',
   empty_file: 'That file is empty. Choose a file with content.',
   file_too_large: (info) => {
@@ -329,6 +357,54 @@ const MESSAGES: Record<string, Message> = {
     'This capability has changed meanwhile. Reload the page to see what is current.',
   capability_evidence_not_found: 'This question is no longer open.',
   capability_evidence_decided: 'You already answered this. Reload the Inbox to see it.',
+  run_in_progress: (info) =>
+    sentence(info.message) ||
+    'This set already has a run in progress. Wait for it to end or stop it.',
+  nothing_to_run: (info) =>
+    sentence(info.message) || 'Nobody in this set can be asked right now. Check the people in it.',
+  plan_too_large: (info) =>
+    sentence(info.message) ||
+    'This run is too large. Remove some questions or people and try again.',
+  set_archived: (info) => sentence(info.message) || 'This set is archived. Unarchive it first.',
+  checks_unavailable: (info) =>
+    sentence(info.message) ||
+    'The assistant could not read the expected answer right now. Nothing was saved; try again.',
+  expectation_changed: (info) =>
+    sentence(info.message) ||
+    'Someone changed this expected answer while you edited it. Reload to see their version.',
+  persona_not_permitted: (info) =>
+    sentence(info.message) || "You may not view as this person, so you can't use them here.",
+  persona_exists: (info) => sentence(info.message) || 'This person is already in the set.',
+  persona_not_found: (info) =>
+    sentence(info.message) || 'This person is no longer in the set. Reload the page.',
+  too_many_sets: (info) =>
+    sentence(info.message) || 'This instance has as many sets as it allows. Reuse one first.',
+  too_many_questions: (info) =>
+    sentence(info.message) || 'This set holds as many questions as it allows. Remove one first.',
+  too_many_personas: (info) =>
+    sentence(info.message) || 'This set holds as many people as it allows. Remove one first.',
+  enqueue_failed: (info) =>
+    sentence(info.message) || 'The run was not queued. Try again in a moment.',
+  attempt_not_found: (info) =>
+    sentence(info.message) || 'This answer no longer exists. Reload the page.',
+  cannot_rewrite_expected: (info) => sentence(info.message) || 'Edit the expected answer by hand.',
+  stale_expectation: (info) =>
+    sentence(info.message) ||
+    'The expected answer changed since this run. Open the answer again and decide on the newer version.',
+  drift_already_decided: (info) =>
+    sentence(info.message) || 'Someone already decided on this changed answer.',
+  no_drift: (info) => sentence(info.message) || 'This answer has no changed figure to decide on.',
+  content_hidden: (info) =>
+    sentence(info.message) || 'You may not view as this person, so you cannot act on their answer.',
+  no_diagnosis: (info) =>
+    sentence(info.message) || 'This answer has no diagnosis to send to review.',
+  diagnosis_targets_set: (info) =>
+    sentence(info.message) ||
+    'This miss is in the set, not in the Brain. Edit the expected answer instead.',
+  review_in_progress: (info) =>
+    sentence(info.message) || 'This answer is already being sent to review.',
+  brain_score_disabled: (info) =>
+    sentence(info.message) || 'Brain Score is switched off on this instance.',
   invalid_content: (info) => sentence(info.message) || 'Check what you entered and try again.',
   vault_key_invalid:
     'Secrets cannot be stored because the encryption key on this instance is not valid. Ask an admin to fix it.',

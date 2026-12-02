@@ -10,6 +10,7 @@ import { METRICS_PATH } from '../../features/metrics/url'
 import { Note } from '../../patterns'
 import { FormPage, type FormSection, type FormValues } from '../../patterns/FormPage'
 import { toast } from '../../patterns/toast'
+import { useValidatedSearch } from '../../useValidatedSearch'
 
 interface RequestSearch {
   artifact?: string
@@ -48,7 +49,7 @@ const NO_ARTIFACT: CertificationPrefill = {
 
 function ReportRequestRoute() {
   const { api } = Route.useRouteContext()
-  const search = Route.useSearch()
+  const search = useValidatedSearch(Route)
   const client = useMemo(() => certificationApi(api), [api])
   const [baseline, setBaseline] = useState<FormValues | null>(null)
   const page = useQuery({

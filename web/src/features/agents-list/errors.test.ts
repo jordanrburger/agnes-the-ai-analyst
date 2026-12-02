@@ -14,17 +14,17 @@ describe('plainError', () => {
 
   it('reads the HTTP status class', () => {
     expect(plainError('engine turn failed: 503: upstream_down')).toMatchObject({
-      text: "The AI service didn't answer. Trying again usually helps.",
+      text: "The AI service didn't answer.",
       cause: 'unavailable',
     })
     expect(plainError('tool call failed: 503: Service Unavailable')?.cause).toBe('unavailable')
     expect(plainError('engine turn failed: 401: bad_token')?.cause).toBe('auth')
     expect(plainError('keboola call failed: 403: forbidden')).toMatchObject({
-      text: 'A service it uses refused its access. A connection or key may need to be set up again.',
+      text: 'A service it uses refused access. Sign in to it again.',
       cause: 'auth',
     })
     expect(plainError('engine turn failed: 400: invalid_request')).toMatchObject({
-      text: 'The AI service turned down its request.',
+      text: 'The AI service rejected its request.',
       cause: 'rejected',
     })
   })
@@ -35,14 +35,14 @@ describe('plainError', () => {
       cause: 'connection',
     })
     expect(plainError('engine_error')).toMatchObject({
-      text: 'Something went wrong while it ran. Trying again usually helps.',
+      text: 'Something went wrong while it ran.',
       cause: 'other',
       raw: 'engine_error',
     })
     expect(plainError('ECONNREFUSED: connect failed')?.cause).toBe('connection')
     expect(plainError('Checked 500 rows and stopped.')?.cause).toBe('other')
     expect(plainError('ValueError: invalid literal for int()')).toMatchObject({
-      text: 'Something went wrong while it ran. Trying again usually helps.',
+      text: 'Something went wrong while it ran.',
       cause: 'other',
       raw: 'ValueError: invalid literal for int()',
     })

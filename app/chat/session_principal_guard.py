@@ -32,9 +32,9 @@ def deny_principal(user) -> None:
     if isinstance(user, PRINCIPAL_TYPES):
         raise HTTPException(status_code=403, detail="not available to this credential")
 
-    from app.auth.view_as import active_ticket
+    from src.source_access.principal import is_view_as
 
-    if active_ticket() is not None:
+    if is_view_as(user):
         raise HTTPException(status_code=403, detail="not available in view-as")
 
 

@@ -774,7 +774,9 @@ def test_ws_stream_acks_a_persisted_submit_with_its_client_msg_id(
         frame = _receive_delivery_frame(ws)
         rows = repo.list_messages(chat_id)
         assert [(row.role, row.content, row.sender_email) for row in rows] == [("user", "hello", sender)]
-        assert frame == {"type": "user_message_ack", "client_msg_id": expected_id, "message_id": rows[0].id}
+        persisted = repo.get_message_by_client_msg_id(chat_id, expected_id)
+        turn = {"turn_id": persisted.turn_id} if persisted is not None and persisted.turn_id else {}
+        assert frame == {"type": "user_message_ack", "client_msg_id": expected_id, "message_id": rows[0].id, **turn}
         ws.send_json({"type": "user_msg", "text": "hello", "client_msg_id": expected_id})
         for _ in range(8):
             duplicate = _receive_delivery_frame(ws)
@@ -2902,6 +2904,63 @@ def test_create_session_refuses_two_uploads_with_the_same_name(api_client, carri
 
     assert r.status_code == 409
     assert _session_count(api_client) == before
+
+
+def test_a_cancel_that_lands_while_the_socket_stops_attaching_stays_the_callers_own():
+    import asyncio
+
+    import anyio
+
+    from app.api.chat import _read_during_attach
+
+    async def run():
+        events: list[str] = []
+        with anyio.CancelScope() as scope:
+
+            async def reader():
+                return None
+
+            async def attach():
+                try:
+                    await asyncio.Event().wait()
+                except asyncio.CancelledError:
+                    scope.cancel()
+                    await asyncio.sleep(0)
+                    events.append("attach stopped")
+                    raise
+
+            await _read_during_attach(attach, reader)
+            events.append("returned")
+            await asyncio.sleep(0)
+        return scope.cancelled_caught, events
+
+    async def run_with_a_task_cancel():
+        events: list[str] = []
+
+        async def reader():
+            return None
+
+        async def attach():
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                caller.cancel()
+                await asyncio.sleep(0)
+                events.append("attach stopped")
+                raise
+
+        async def call():
+            try:
+                await _read_during_attach(attach, reader)
+            finally:
+                events.append("returned")
+
+        caller = asyncio.create_task(call())
+        await asyncio.wait({caller})
+        return caller.cancelled(), events
+
+    assert asyncio.run(run()) == (True, ["attach stopped", "returned"])
+    assert asyncio.run(run_with_a_task_cancel()) == (True, ["attach stopped", "returned"])
 
 
 def test_early_admission_ack_precedes_attach_and_preserves_the_private_receipt(api_client, monkeypatch):

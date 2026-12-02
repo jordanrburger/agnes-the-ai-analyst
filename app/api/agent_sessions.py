@@ -469,6 +469,10 @@ def require_session_principal(
     session = chat_session_repo().get_session(session_id)
     if session is None or getattr(session, "channel_thread_id", None):
         raise HTTPException(status_code=404, detail={"code": "session_not_found"})
+    from app.auth.scoring_identity import session_is_scoring
+
+    if session_is_scoring(session):
+        raise HTTPException(status_code=404, detail={"code": "session_not_found"})
 
     pat_agent_id = agent_id_from_request(request)
 
@@ -1285,7 +1289,7 @@ async def cancel_session(
     manager = get_current_chat_manager()
     if manager is None:
         raise HTTPException(status_code=503, detail={"code": "chat_disabled"})
-    await manager.cancel(session_id)
+    await manager.cancel(session_id, running_only=True)
     log_safe(
         user_id=principal.user["id"],
         action="agent.session.cancel",

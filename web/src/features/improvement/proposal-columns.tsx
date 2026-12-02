@@ -4,7 +4,7 @@ import { AudienceHintNote } from './AudienceHintNote'
 import { autopilotOn } from './autopilot'
 import { DomainCell } from './DomainCell'
 import { proposalChange, whyText } from './format'
-import { ReachCell } from './ReachCell'
+import { personReach, ProposalReachCell, ReachCell } from './ReachCell'
 import { STATUS_GROUP_LABELS, statusGroup } from './review-status'
 import { semanticTitle } from './semantic-title'
 import { StatusCell } from './StatusCell'
@@ -93,7 +93,7 @@ export function waitingColumns(
           'Not applied yet'
         ) : (
           <span className="tw:inline-flex tw:flex-col tw:gap-1">
-            <ReachCell shared={row.shared_with} domains={domains} showReason={false} />
+            <ProposalReachCell proposal={row} domains={domains} showReason={false} />
             {!autopilotOn() && row.domain_ids.length > 0 && (
               <span className="tw:inline-flex tw:flex-wrap tw:items-center tw:gap-1">
                 <span className="tw:text-xs tw:text-muted-foreground">Domain</span>
@@ -104,7 +104,7 @@ export function waitingColumns(
                 />
               </span>
             )}
-            {showHint && <AudienceHintNote proposal={row} />}
+            {showHint && !personReach(row) && <AudienceHintNote proposal={row} />}
           </span>
         ),
     },

@@ -81,6 +81,14 @@ def _user_from_session_cookie(scope) -> "str | None":
     return payload.get("sub")
 
 
+def _carries_screenshot_grant(scope) -> bool:
+    from starlette.requests import HTTPConnection
+
+    from app.render.app_screenshot_grants import COOKIE_NAME, is_app_shot_token
+
+    return is_app_shot_token(HTTPConnection(scope).cookies.get(COOKIE_NAME))
+
+
 class DataAppSubdomainMiddleware:
     """Rewrite ``<slug>.<base>`` host requests to ``/apps/<slug>/...`` paths."""
 
@@ -117,7 +125,7 @@ class DataAppSubdomainMiddleware:
                         scope["agnes_data_app_original_path"] = scope["path"]
                         scope["path"] = f"/apps/{slug}" + scope["path"]
 
-                        user_id = _user_from_session_cookie(scope)
+                        user_id = None if _carries_screenshot_grant(scope) else _user_from_session_cookie(scope)
                         if user_id and _should_audit_access(user_id, slug):
                             from src.audit_helpers import log_safe
 

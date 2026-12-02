@@ -58,7 +58,7 @@ receiver can tell instances apart.
 
 - An agent run ends: which agent, how it ended, how long it took, the tokens it
   used and what they cost.
-- A proposal is approved or rejected, either an agent-builder change or a note
+- A proposal is approved or rejected, either a change to an agent or a note
   in an agent's memory.
 
 **Tools**
@@ -69,6 +69,22 @@ receiver can tell instances apart.
   makes the call for a person, the person is recorded as a hashed id. A call
   made while {{ brand }} chat is answering carries the id of that answer, so a
   tool call can be matched to the answer it was part of.
+
+**Home**
+
+- You open Home, and which layout it shows. Opening it again within the same
+  quarter of an hour (for example 10:00 to 10:15) counts once.
+- You open a number or a Waiting on you item from Home, and its kind from a
+  fixed list (for example a metric, a check, an approval or a finding). Its
+  title and value are never recorded.
+- You pin a number to Home or unpin it, and which metric or artifact it is.
+
+Administrators see these counted on the [Adoption](/admin/adoption) page under
+**Home**: how many people opened Home, how many of them opened something from
+it, what they opened and how many numbers were pinned or unpinned, and for each
+person the days they opened Home and how many items they opened from it. The
+page names people the same way its other tables do. Opening an item counts;
+approving or answering it right on Home is not counted separately.
 
 **Data access**
 

@@ -1,10 +1,9 @@
 import { AppLink } from '../../patterns'
 import { Button, ButtonInline, Textarea, Label } from '@keboola/design'
-import { useEffect, useId, useState, type FormEvent } from 'react'
+import { useId, useState, type FormEvent } from 'react'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
 import { LeaveGuard } from '../../patterns/leaveGuard'
 import type { AgentTemplate } from './api'
-import { writeBuilderBrief } from './builderBrief'
 
 const TEAM = ['analyst', 'watcher', 'digest', 'brief']
 
@@ -19,7 +18,7 @@ const TRAITS = [
 
 export const STARTERS_SHOWN = 3
 export const PAGE_STARTERS_SHOWN = 6
-export const BLANK_AGENT_HREF = '/agents/build?new=1'
+export const blankAgentHref = () => '/agents'
 
 export interface WelcomeTemplateGroup {
   key: string
@@ -34,6 +33,13 @@ export interface AgentsWelcomeProps {
   variant?: 'page' | 'pane'
   templateHref: (template: AgentTemplate) => string
   onAllTemplates: () => void
+  start: WelcomeStart
+}
+
+export interface WelcomeStart {
+  describe?: (brief: string) => void
+  blank: () => void
+  busy: boolean
 }
 
 export function AgentsWelcome({
@@ -43,6 +49,7 @@ export function AgentsWelcome({
   variant = 'page',
   templateHref,
   onAllTemplates,
+  start,
 }: AgentsWelcomeProps) {
   const [brief, setBrief] = useState('')
   const titleId = useId()
@@ -60,15 +67,12 @@ export function AgentsWelcome({
   const Title = variant === 'page' ? 'h1' : 'h2'
 
   const [handedOff, setHandedOff] = useState(false)
-  useEffect(() => {
-    if (handedOff) window.location.assign(BLANK_AGENT_HREF)
-  }, [handedOff])
 
   const draft = (e: FormEvent) => {
     e.preventDefault()
-    if (!brief.trim()) return
-    writeBuilderBrief(brief)
+    if (!brief.trim() || !start.describe) return
     setHandedOff(true)
+    start.describe(brief.trim())
   }
 
   return (
@@ -99,41 +103,49 @@ export function AgentsWelcome({
         ))}
       </ul>
 
-      <form className="agents-welcome__ask" onSubmit={draft}>
-        <LeaveGuard dirty={brief.trim() !== '' && !handedOff} />
-        <Label htmlFor={briefId} className="agents-welcome__label">
-          Describe a job
-        </Label>
-        <Textarea
-          id={briefId}
-          aria-describedby={hintId}
-          minRows={2}
-          maxRows={6}
-          value={brief}
-          maxLength={2000}
-          placeholder="What should it do?"
-          onValueChange={setBrief}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-              e.preventDefault()
-              e.currentTarget.form?.requestSubmit()
-            }
-          }}
-        />
-        <div className="agents-welcome__ask-foot">
-          <p id={hintId} className="agents-welcome__hint">
-            For example, “Every Monday, summarise last week’s pipeline changes for the sales leads.”{' '}
-            {brand} drafts the instructions and settings for you to review.
-          </p>
-          <Button
-            type="submit"
-            variant="primary"
-            disabledReason={brief.trim() ? undefined : 'Describe the job first.'}
-          >
-            Build it
-          </Button>
-        </div>
-      </form>
+      {start.describe ? (
+        <form className="agents-welcome__ask" onSubmit={draft}>
+          <LeaveGuard dirty={brief.trim() !== '' && !handedOff} />
+          <Label htmlFor={briefId} className="agents-welcome__label">
+            Describe a job
+          </Label>
+          <Textarea
+            id={briefId}
+            aria-describedby={hintId}
+            minRows={2}
+            maxRows={6}
+            value={brief}
+            maxLength={2000}
+            placeholder="What should it do?"
+            onValueChange={setBrief}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                e.preventDefault()
+                e.currentTarget.form?.requestSubmit()
+              }
+            }}
+          />
+          <div className="agents-welcome__ask-foot">
+            <p id={hintId} className="agents-welcome__hint">
+              For example, “Every Monday, summarise last week’s pipeline changes for the sales
+              leads.” Your new agent asks what else it needs and names itself after the job.
+            </p>
+            <Button
+              type="submit"
+              variant="primary"
+              disabledReason={
+                start.busy
+                  ? 'Creating the agent…'
+                  : brief.trim()
+                    ? undefined
+                    : 'Describe the job first.'
+              }
+            >
+              Create agent
+            </Button>
+          </div>
+        </form>
+      ) : null}
 
       <div className="agents-welcome__starters">
         {starters.length > 0 ? (
@@ -169,13 +181,22 @@ export function AgentsWelcome({
           </>
         ) : null}
         <div className="agents-welcome__foot">
-          <Button variant="secondary" size="small" asChild>
-            <AppLink href={BLANK_AGENT_HREF}>Start blank</AppLink>
+          <Button
+            variant="secondary"
+            size="small"
+            onClick={start.blank}
+            disabledReason={start.busy ? 'Creating the agent…' : undefined}
+          >
+            Start blank
           </Button>
           <span>
-            {page
-              ? 'Set it up yourself. Agents your team shares with you appear here too.'
-              : 'Set it up yourself.'}
+            {start.describe
+              ? page
+                ? 'It asks what its job is. Agents your team shares with you appear here too.'
+                : 'It asks what its job is.'
+              : page
+                ? 'Set it up yourself. Agents your team shares with you appear here too.'
+                : 'Set it up yourself.'}
           </span>
         </div>
       </div>

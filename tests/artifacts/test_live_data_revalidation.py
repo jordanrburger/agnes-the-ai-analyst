@@ -314,14 +314,19 @@ ARTIFACT = {
 def world(registry):
     cache, runner, access, policies = FakeCache(), FakeRunner(), Access(), Policies()
 
-    def build(*, sql: str = PAYROLL_SQL, resolver=None, data_repo=None) -> LiveDataService:
+    def build(
+        *, sql: str = PAYROLL_SQL, resolver=None, data_repo=None, retention_s: int | None = None
+    ) -> LiveDataService:
+        limits = {"min_refresh_interval_s": 60, "max_refreshes_per_day": 0, "max_result_bytes": 0}
+        if retention_s is not None:
+            limits["viewer_result_retention_s"] = retention_s
         return LiveDataService(
             repo=FakeRepo(),
             data_repo=data_repo or FakeDataRepo(),
             store=FakeStore([{"name": "payroll", "sql": sql}]),
             runner=runner,
             cache=cache,
-            limits={"min_refresh_interval_s": 60, "max_refreshes_per_day": 0, "max_result_bytes": 0},
+            limits=limits,
             catalog_repo=registry,
             table_access=access.can_read,
             dependency_resolver=resolver,
@@ -349,6 +354,25 @@ def _age(cache: FakeCache, seconds: int) -> None:
                 if name in result:
                     result[name] = back(result[name])
         cache.values[key] = json.dumps(payload)
+
+
+def _elapse(cache: FakeCache, seconds: int) -> None:
+    _age(cache, seconds)
+    for key, ttl in list(cache.ttls.items()):
+        if ttl is not None and ttl <= seconds:
+            cache.values.pop(key, None)
+            cache.ttls.pop(key, None)
+        elif ttl is not None:
+            cache.ttls[key] = ttl - seconds
+
+
+def _catalog_ttl(cache: FakeCache) -> int | None:
+    return next(ttl for key, ttl in cache.ttls.items() if key.startswith("artdata:"))
+
+
+def _expires_in(cache: FakeCache) -> float:
+    expires = datetime.fromisoformat(cache.payload()["results"]["payroll"]["expires_at"])
+    return (expires - datetime.now(UTC)).total_seconds()
 
 
 def _policy_error() -> HTTPException:
@@ -482,21 +506,105 @@ def test_a_transient_failure_keeps_rows_only_until_their_original_expiry(world):
     original = world["cache"].payload()["results"]["payroll"]["expires_at"]
 
     world["runner"].outcome = RuntimeError("warehouse is down")
-    _age(world["cache"], 3700)
-    live.refresh_viewer(ARTIFACT, viewer=VIEWER)
-    carried = world["cache"].payload()["results"]["payroll"]
-    assert carried["rows"] == [[100000]] and carried["error"]
-    # Not renewed: the failed refresh kept the expiry the rows were born with
-    # (moved back by the same 3700 s the test aged the entry).
-    expected = (datetime.fromisoformat(original) - timedelta(seconds=3700)).isoformat()
-    assert carried["expires_at"] == expected
-    assert _rows(live) == [[100000]]
+    for failures in (1, 2):
+        _age(world["cache"], 3700)
+        live.refresh_viewer(ARTIFACT, viewer=VIEWER)
+        carried = world["cache"].payload()["results"]["payroll"]
+        assert carried["rows"] == [[100000]] and carried["error"]
+        expected = datetime.fromisoformat(original) - timedelta(seconds=3700 * failures)
+        assert carried["expires_at"] == expected.isoformat()
+        assert _catalog_ttl(world["cache"]) <= int((expected - datetime.now(UTC)).total_seconds()) + 1
+        assert _rows(live) == [[100000]]
 
-    # Past that expiry: not served, and a further failed refresh carries nothing.
-    _age(world["cache"], 3600)
-    assert _rows(live) == []
+    _age(world["cache"], 259200)
+    assert _rows(live) is None
     live.refresh_viewer(ARTIFACT, viewer=VIEWER)
     assert world["cache"].payload()["results"]["payroll"]["rows"] == []
+
+
+def test_a_plain_result_is_kept_past_two_cadences_and_is_still_due(world):
+    live = world["build"]()
+    live.refresh_viewer(ARTIFACT, viewer=VIEWER)
+    assert _catalog_ttl(world["cache"]) == 259200 and _expires_in(world["cache"]) > 259000
+
+    _elapse(world["cache"], 3 * 3600)
+    assert _rows(live) == [[100000]]
+    query = live.manifest_for(ARTIFACT, viewer=VIEWER)["queries"][0]
+    assert query["refreshed_at"] and query["run_date"] == datetime.now(UTC).date().isoformat()
+    assert live.next_allowed_at(ARTIFACT, VIEWER) is None
+
+
+def test_with_retention_off_a_plain_result_lives_two_cadences_as_before(world):
+    live = world["build"](retention_s=0)
+    live.refresh_viewer(ARTIFACT, viewer=VIEWER)
+    assert _catalog_ttl(world["cache"]) == 7200 and _expires_in(world["cache"]) <= 7200
+
+    _elapse(world["cache"], 3700)
+    world["runner"].outcome = RuntimeError("warehouse is down")
+    live.refresh_viewer(ARTIFACT, viewer=VIEWER)
+    carried = live.snapshot(ARTIFACT, "payroll", viewer=VIEWER)
+    assert carried["rows"] == [[100000]] and carried["last_error"]
+
+    _elapse(world["cache"], 3600)
+    assert live.snapshot(ARTIFACT, "payroll", viewer=VIEWER) is None
+
+
+def test_lowering_retention_applies_to_kept_results_at_once(world):
+    live = world["build"]()
+    live.refresh_viewer(ARTIFACT, viewer=VIEWER)
+    live.limits["viewer_result_retention_s"] = 0
+
+    _elapse(world["cache"], 3700)
+    assert _rows(live) == [[100000]]
+    _elapse(world["cache"], 3600)
+    assert live.snapshot(ARTIFACT, "payroll", viewer=VIEWER) is None
+    assert live.next_allowed_at(ARTIFACT, VIEWER) is None
+
+
+def test_a_result_over_a_table_with_a_row_policy_keeps_two_cadences(world):
+    world["policies"].revision["warehouse_report"] = "rev-1"
+    live = world["build"]()
+    live.refresh_viewer(ARTIFACT, viewer=VIEWER)
+    assert _catalog_ttl(world["cache"]) == 7200 and _expires_in(world["cache"]) <= 7200
+
+    _elapse(world["cache"], 7300)
+    assert live.snapshot(ARTIFACT, "payroll", viewer=VIEWER) is None
+
+
+def test_a_revoked_grant_withholds_a_kept_result_within_retention(world):
+    live = world["build"]()
+    live.refresh_viewer(ARTIFACT, viewer=VIEWER)
+    _elapse(world["cache"], 3 * 3600)
+    assert _rows(live) == [[100000]]
+
+    world["access"].denied.add("warehouse_report")
+    snapshot = live.snapshot(ARTIFACT, "payroll", viewer=VIEWER)
+    assert snapshot["rows"] == [] and snapshot["last_error"]
+
+
+def _run_on_an_earlier_day(cache: FakeCache, day: str) -> None:
+    for key, raw in list(cache.values.items()):
+        if key.startswith("artdata:"):
+            payload = json.loads(raw)
+            payload["results"]["payroll"]["run_date"] = day
+            cache.values[key] = json.dumps(payload)
+
+
+@pytest.mark.parametrize("retention_s", [None, 0])
+def test_a_result_from_an_earlier_day_is_labelled_with_its_day_and_due(world, retention_s):
+    live = world["build"](retention_s=retention_s)
+    live.refresh_viewer(ARTIFACT, viewer=VIEWER)
+    yesterday = (datetime.now(UTC).date() - timedelta(days=1)).isoformat()
+    _run_on_an_earlier_day(world["cache"], yesterday)
+
+    snapshot = live.snapshot(ARTIFACT, "payroll", viewer=VIEWER)
+    query = live.manifest_for(ARTIFACT, viewer=VIEWER)["queries"][0]
+    assert live.next_allowed_at(ARTIFACT, VIEWER) is None
+    if retention_s is None:
+        assert snapshot["rows"] == [[100000]] and snapshot["run_date"] == yesterday
+        assert query["run_date"] == yesterday and query["refreshed_at"]
+    else:
+        assert snapshot is None and query["refreshed_at"] is None
 
 
 def test_a_changed_policy_revision_withholds_rows_produced_under_the_old_one(world):
@@ -545,6 +653,30 @@ def test_rows_computed_before_a_time_bound_of_the_rule_are_withheld_after_it(wor
     _age(world["cache"], 3600)
     snapshot = live.snapshot(ARTIFACT, "payroll", viewer=VIEWER)
     assert snapshot["rows"] == [] and "time limit" in snapshot["last_error"]
+
+
+def test_a_personal_result_past_a_time_bound_reads_as_withheld_not_failed(world, registry):
+    from src.artifacts.reader_data_status import query_states, summarise
+
+    bound = (datetime.now(UTC) - timedelta(minutes=10)).isoformat()
+    rule = f"SELECT * FROM friendly_report WHERE CURRENT_TIMESTAMP < TIMESTAMPTZ '{bound}'"
+    registry.rows = [{**r, "access_policy_sql": rule} if r["id"] == "warehouse_report" else r for r in registry.rows]
+    live = world["build"]()
+    live.refresh_viewer(ARTIFACT, viewer=VIEWER)
+    _age(world["cache"], 3600)
+
+    manifest = live.manifest_for(ARTIFACT, viewer=VIEWER)
+    entry = {q["name"]: q for q in manifest["queries"]}["payroll"]
+    assert entry["withheld"] is True and entry["row_count"] == 0
+    assert (entry["result_duration_ms"], entry["last_attempt_duration_ms"], entry["last_attempt_status"]) == (
+        None,
+        None,
+        None,
+    )
+    status = {q["name"]: q for q in query_states(manifest)}["payroll"]
+    assert (status["state"], status["row_count"]) == ("withheld", None)
+    lists = summarise(manifest)
+    assert "payroll" in lists["withheld"] and "payroll" not in lists["failed_updates"]
 
 
 def test_a_prepared_action_input_is_denied_once_a_time_bound_of_the_rule_passed(world, registry):

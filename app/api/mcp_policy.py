@@ -187,9 +187,13 @@ class CallerAuthority:
     action_mode: bool = False
     session_id: Optional[str] = None
     channel_answer: bool = False
+    read_via: Optional[str] = None
+    rate_limit_as: Optional[str] = None
 
     @property
     def rate_limit_user_id(self) -> Optional[str]:
+        if self.rate_limit_as:
+            return self.rate_limit_as
         if self.driven_by_non_owner and self.driver_user_id:
             return self.driver_user_id
         return self.user_id
@@ -206,7 +210,9 @@ def caller_authority(caller: Any) -> CallerAuthority:
     """Normalize a caller (user id / user dict / ``Principal`` / ``None``)
     into a :class:`CallerAuthority`. See that class for the semantics."""
     from app.auth.access import is_user_admin
+    from app.auth.scoring_identity import SCORING_VIA, runner_user_id
     from app.auth.session_principal import AgentPrincipal, PRINCIPAL_TYPES
+    from src.source_access.principal import read_actor
 
     if caller is None:
         return CallerAuthority(user_id=None)
@@ -227,7 +233,14 @@ def caller_authority(caller: Any) -> CallerAuthority:
         return CallerAuthority(user_id=None, restricted=True)
     user_id = caller.get("id") if isinstance(caller, dict) else caller
     user_id = str(user_id) if user_id else None
-    return CallerAuthority(user_id=user_id, is_admin=bool(user_id) and is_user_admin(user_id))
+    actor = read_actor(caller)
+    read_via = actor.via if actor is not None else None
+    if read_via == SCORING_VIA:
+        runner = runner_user_id()
+        if runner is None:
+            return CallerAuthority(user_id=None, restricted=True, read_via=read_via)
+        return CallerAuthority(user_id=user_id, is_admin=False, read_via=read_via, rate_limit_as=runner)
+    return CallerAuthority(user_id=user_id, is_admin=bool(user_id) and is_user_admin(user_id), read_via=read_via)
 
 
 def agent_principal_authority(
@@ -309,7 +322,14 @@ def agent_call_authority(caller: Any, agent_id: Optional[str]) -> CallerAuthorit
             return base
     except Exception:
         logger.warning("agent_call_authority: agent %s lookup failed; gating as restricted", agent_id, exc_info=True)
-    return CallerAuthority(user_id=base.user_id, is_admin=False, agent_id=str(agent_id), restricted=True)
+    return CallerAuthority(
+        user_id=base.user_id,
+        is_admin=False,
+        agent_id=str(agent_id),
+        restricted=True,
+        read_via=base.read_via,
+        rate_limit_as=base.rate_limit_as,
+    )
 
 
 class AgentIdentityUnavailable(Exception):
@@ -580,6 +600,8 @@ def _run_access_gates(tool: Dict[str, Any], authority: CallerAuthority, *, inclu
 
         if is_purchased_source(tool.get("source_id")):
             raise SourceNotGranted(f"source {tool.get('source_id')!r} is a Purchased Access")
+    if _is_scoring(authority) and not _attested_read_only(tool):
+        raise MutatingNotAllowed(f"tool {tool_id!r} is not marked read-only, so a Brain Score attempt cannot call it")
     if include_mutating:
         check_mutating(tool, is_admin=authority.is_admin, group_ids=group_ids)
     allowed_sources = connection_scope_ids(authority)
@@ -601,6 +623,13 @@ class ActionArgumentRefused(GrantDenied):
 class ActionPolicyUnavailable(GrantDenied):
     def __init__(self) -> None:
         super().__init__("Could not check this agent's action policy right now. Try again in a moment.")
+
+
+class ScoringPersonalSignInRefused(GrantDenied):
+    def __init__(self) -> None:
+        from src.source_access.session_origin import BRAIN_SCORE_HINT
+
+        super().__init__(BRAIN_SCORE_HINT)
 
 
 class ReaderSignInRequired(GrantDenied):
@@ -828,6 +857,18 @@ class OwnerLoginNotLent(PerUserCredentialMissing):
         )
 
 
+def _is_scoring(authority: CallerAuthority) -> bool:
+    from app.auth.scoring_identity import SCORING_VIA
+
+    return authority.read_via == SCORING_VIA
+
+
+def _attested_read_only(tool: Dict[str, Any]) -> bool:
+    from app.auth.scoring_identity import passthrough_attested_read_only
+
+    return passthrough_attested_read_only(tool)
+
+
 def uses_personal_login(source: Dict[str, Any]) -> bool:
     return (source.get("scope") or "shared").lower() == "per_user" or (
         source.get("auth_method") or ""
@@ -856,7 +897,7 @@ def sign_in_plan(
 ) -> Tuple[Optional[str], bool]:
     from src.repositories.agent_connection_sign_ins_pg import OWNER, OWNER_ONLY
 
-    if authority.channel_answer and uses_personal_login(source):
+    if (authority.channel_answer or _is_scoring(authority)) and uses_personal_login(source):
         return None, False
     if authority.action_mode:
         if not uses_personal_login(source):
@@ -940,6 +981,8 @@ def _plan_personal_sign_in(tool: Dict[str, Any], source: Dict[str, Any], authori
     from app.chat.slack_post_approval import has_personal_post_credential, is_slack_post
     from src.agent_credentials import AgentCredentialUnavailable
 
+    if _is_scoring(authority) and uses_personal_login(source):
+        raise ScoringPersonalSignInRefused()
     slack_post = is_slack_post(source, tool)
     if slack_post and not has_personal_post_credential(source):
         raise SlackPostPersonalSignInRequired()

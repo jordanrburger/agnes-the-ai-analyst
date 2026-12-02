@@ -9,16 +9,21 @@ import {
   type SectionId,
   type WindowDays,
 } from '../../features/admin-artifacts/api'
+import { INVENTORY_TAB, inventoryOrder } from '../../features/admin-artifacts/inventory'
 import { TryAgain, overviewSections } from '../../features/admin-artifacts/sections'
-import { DetailPage, StateView } from '../../patterns'
+import { DetailPage, StateView, type FacetSelection } from '../../patterns'
+import { listSearch } from '../../patterns/listState'
+import { useValidatedSearch } from '../../useValidatedSearch'
 
 type TableSearch = { [key: `${string}_q`]: string | undefined }
 
 type ArtifactsSearch = {
-  section?: SectionId
+  section?: SectionId | typeof INVENTORY_TAB
   window?: WindowDays
   page?: number
   q?: string
+  inv_f?: Record<string, string[]>
+  inv_order?: string
 } & TableSearch
 
 function tableSearch(raw: Record<string, unknown>): TableSearch {
@@ -33,16 +38,22 @@ function tableSearch(raw: Record<string, unknown>): TableSearch {
 export const Route = createFileRoute('/admin/artifacts')({
   validateSearch: (raw: Record<string, unknown>): ArtifactsSearch => ({
     ...tableSearch(raw),
-    section: SECTIONS.find((value) => value === raw.section),
+    section:
+      raw.section === INVENTORY_TAB
+        ? INVENTORY_TAB
+        : SECTIONS.find((value) => value === raw.section),
     window: WINDOWS.find((value) => value === Number(raw.window)),
     page: Number.isInteger(Number(raw.page)) && Number(raw.page) > 1 ? Number(raw.page) : undefined,
     q: typeof raw.q === 'string' && raw.q.trim() ? raw.q.slice(0, 200) : undefined,
+    inv_f: listSearch({ f: raw.inv_f }).f,
+    inv_order: inventoryOrder(raw.inv_order),
   }),
   component: AdminArtifactsRoute,
 })
 
 function AdminArtifactsRoute() {
-  const { window = 30, page = 1, q = '' } = Route.useSearch()
+  const search = useValidatedSearch(Route)
+  const { window = 30, page = 1, q = '' } = search
   const navigate = Route.useNavigate()
   const { api, bootstrap } = Route.useRouteContext()
   const query = useQuery({
@@ -61,7 +72,7 @@ function AdminArtifactsRoute() {
         eyebrow: 'Activity center',
         title: 'Artifacts',
         subtitle:
-          'How artifacts are used, exposed and rendered on this instance: owners, sizes, states and counts, never content. Titles are shown only for artifacts an admin may already see.',
+          'How artifacts are used, exposed and rendered on this instance: owners, sizes, states and counts, never content. Inventory lists every artifact with its title; elsewhere a title shows only where an admin may already see the artifact.',
       })}
       sections={() =>
         overviewSections({
@@ -81,6 +92,39 @@ function AdminArtifactsRoute() {
               replace: true,
               resetScroll: false,
             }),
+          inventory: {
+            api,
+            window,
+            q: search.inv_q ?? '',
+            filters: search.inv_f ?? {},
+            order: search.inv_order ?? '',
+            onQueryChange: (next) =>
+              void navigate({
+                search: (prev) => ({ ...prev, inv_q: next || undefined }),
+                replace: true,
+                resetScroll: false,
+              }),
+            onFiltersChange: (next: FacetSelection) => {
+              const kept = Object.entries(next).filter(([, values]) => values.length > 0)
+              void navigate({
+                search: (prev) => ({
+                  ...prev,
+                  inv_f:
+                    kept.length > 0
+                      ? Object.fromEntries(kept.map(([k, v]) => [k, [...v]]))
+                      : undefined,
+                }),
+                replace: true,
+                resetScroll: false,
+              })
+            },
+            onOrderChange: (next) =>
+              void navigate({
+                search: (prev) => ({ ...prev, inv_order: inventoryOrder(next) }),
+                replace: true,
+                resetScroll: false,
+              }),
+          },
           onWindowChange: (value) =>
             void navigate({
               search: (prev) => ({ ...prev, window: value, page: undefined }),

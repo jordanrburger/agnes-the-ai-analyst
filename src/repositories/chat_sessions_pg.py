@@ -23,6 +23,8 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
 from app.chat.types import ChatSession, Surface, validate_chat_session_id
+from src.brain_testing.context import stamp_value
+from src.brain_testing.visibility import visible_sql, with_run
 
 
 class RunnerOwnerClaim:
@@ -188,6 +190,11 @@ def _row_to_session(row) -> ChatSession:
         thread_closed_at=row.get("thread_closed_at"),
         thread_created_by=row.get("thread_created_by"),
         channel_thread_id=row.get("channel_thread_id"),
+        acting_user_id=row.get("acting_user_id"),
+        brain_score_run_id=row.get("brain_score_run_id"),
+        brain_score_attempt_id=row.get("brain_score_attempt_id"),
+        initiator_user_id=row.get("initiator_user_id"),
+        test_run_id=row.get("test_run_id"),
     )
 
 
@@ -233,6 +240,17 @@ _AGENT_USED_SQL = (
 )
 
 
+def scrub_deleted_session_on(conn: sa.engine.Connection, chat_id: str) -> None:
+    from src.repositories.copilot_background_runs_pg import scrub_bindings_on
+
+    scrub_bindings_on(conn, session_ids=[chat_id])
+    conn.execute(sa.text("DELETE FROM chat_message_feedback WHERE session_id = :id"), {"id": chat_id})
+    conn.execute(
+        sa.text("UPDATE llm_calls SET session_id = NULL, turn_id = NULL, user_id = NULL WHERE session_id = :id"),
+        {"id": chat_id},
+    )
+
+
 class ChatSessionPgRepository:
     def __init__(self, engine: Engine):
         self._engine = engine
@@ -255,6 +273,10 @@ class ChatSessionPgRepository:
         memory_off: bool = False,
         delegated_from: str | None = None,
         private: bool = False,
+        acting_user_id: str | None = None,
+        brain_score_run_id: str | None = None,
+        brain_score_attempt_id: str | None = None,
+        initiator_user_id: str | None = None,
     ) -> ChatSession:
         """``session_id`` lets a caller own the id — see the DuckDB sibling's
         docstring for why an external turn engine needs it. Omitted ⇒
@@ -281,12 +303,14 @@ class ChatSessionPgRepository:
                     "(id, user_email, surface, slack_channel_id, slack_thread_ts, "
                     "title, started_at, last_message_at, message_count, archived, agent_id, "
                     "profile, profile_subject_id, delegation_depth, profile_context, origin, memory_off, "
-                    "delegated_from, private_since, knowledge_repository_touched_at) "
+                    "delegated_from, private_since, knowledge_repository_touched_at, "
+                    "acting_user_id, brain_score_run_id, brain_score_attempt_id, initiator_user_id, test_run_id) "
                     "VALUES (:id, :user_email, :surface, :slack_channel_id, "
                     ":slack_thread_ts, :title, :started_at, NULL, 0, FALSE, :agent_id, "
                     ":profile, :profile_subject_id, :delegation_depth, CAST(:profile_context AS jsonb), :origin, :memory_off, "
                     ":delegated_from, :private_since, "
-                    "(SELECT par.knowledge_repository_touched_at FROM chat_sessions par WHERE par.id = :parent_id))"
+                    "(SELECT par.knowledge_repository_touched_at FROM chat_sessions par WHERE par.id = :parent_id), "
+                    ":acting_user_id, :brain_score_run_id, :brain_score_attempt_id, :initiator_user_id, :test_run_id)"
                 ),
                 {
                     "id": chat_id,
@@ -306,6 +330,11 @@ class ChatSessionPgRepository:
                     "delegated_from": delegated_from,
                     "parent_id": delegated_from,
                     "private_since": now if private else None,
+                    "acting_user_id": acting_user_id,
+                    "brain_score_run_id": brain_score_run_id,
+                    "brain_score_attempt_id": brain_score_attempt_id,
+                    "initiator_user_id": initiator_user_id,
+                    "test_run_id": stamp_value(),
                 },
             )
         fetched = self.get_session(chat_id)
@@ -355,6 +384,7 @@ class ChatSessionPgRepository:
         limit: int | None = None,
         include_profiled: bool = False,
         hide_agent_threads: tuple[str, ...] = (),
+        keep_main_of: str | None = None,
     ) -> list[ChatSession]:
         """See ``app.chat.persistence.ChatRepository.list_sessions`` — same
         contract, same ordering, same keyset semantics (one page of work per
@@ -376,7 +406,11 @@ class ChatSessionPgRepository:
             sql += " AND (profile IS NULL OR profile_subject_id IS NULL OR profile <> ALL(:resumable))"
             params["resumable"] = list(RESUMABLE_PROFILES)
         if hide_agent_threads:
-            sql += " AND (agent_thread IS NULL OR agent_thread <> ALL(:hidden_threads))"
+            sql += " AND (agent_thread IS NULL OR agent_thread <> ALL(:hidden_threads)"
+            if keep_main_of:
+                sql += " OR (agent_thread = 'main' AND agent_id = :keep_main_of)"
+                params["keep_main_of"] = keep_main_of
+            sql += ")"
             params["hidden_threads"] = list(hide_agent_threads)
         if archived_only:
             sql += " AND archived = TRUE"
@@ -747,24 +781,14 @@ class ChatSessionPgRepository:
         sql = "DELETE FROM chat_sessions WHERE id = :id AND agent_thread IS NULL"
         if require_archived:
             sql += " AND archived = TRUE"
-        from src.repositories.copilot_background_runs_pg import lock_privacy_on, scrub_bindings_on
+        from src.repositories.copilot_background_runs_pg import lock_privacy_on
 
         with self._engine.begin() as conn:
             lock_privacy_on(conn, exclusive=True)
             result = conn.execute(sa.text(sql), {"id": chat_id})
             if not result.rowcount:
                 return False
-            scrub_bindings_on(conn, session_ids=[chat_id])
-            conn.execute(
-                sa.text("DELETE FROM chat_message_feedback WHERE session_id = :id"),
-                {"id": chat_id},
-            )
-            conn.execute(
-                sa.text(
-                    "UPDATE llm_calls SET session_id = NULL, turn_id = NULL, user_id = NULL WHERE session_id = :id"
-                ),
-                {"id": chat_id},
-            )
+            scrub_deleted_session_on(conn, chat_id)
         return True
 
     def escalate_origin(
@@ -1569,14 +1593,17 @@ class ChatSessionPgRepository:
             "private_since IS NULL",
             "lower(user_email) <> ALL(:system_emails)",
             "NOT EXISTS (SELECT 1 FROM users u WHERE u.email = chat_sessions.user_email AND u.kind = :system_kind)",
+            visible_sql("chat_sessions"),
         ]
-        params: dict = {
-            "since": since,
-            "until": until,
-            "limit": limit,
-            "system_emails": list(SYSTEM_IDENTITY_EMAILS),
-            "system_kind": SYSTEM_IDENTITY_KIND,
-        }
+        params: dict = with_run(
+            {
+                "since": since,
+                "until": until,
+                "limit": limit,
+                "system_emails": list(SYSTEM_IDENTITY_EMAILS),
+                "system_kind": SYSTEM_IDENTITY_KIND,
+            }
+        )
         if surfaces:
             clauses.append("surface = ANY(:surfaces)")
             params["surfaces"] = list(surfaces)

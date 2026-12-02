@@ -28,7 +28,8 @@ import { ChannelsSection } from './ChannelsSection'
 import { AutonomySections, sectionId } from './AutonomySections'
 import { AUTONOMY_KEYS, partialSaveToast } from './autonomyModel'
 import { BoundariesSection } from './BoundariesSection'
-import { ConfigPane } from './ConfigPane'
+import { AddressField, ConfigPane } from './ConfigPane'
+import { SettingsGroup } from './SettingsGroup'
 import { plannedSurfaces } from './ingredients'
 import { InstructionHistorySection } from './InstructionHistorySection'
 import { LeadTabs, type LeadTab } from './LeadTabs'
@@ -65,6 +66,7 @@ import { useIngredientSections } from './useIngredientSections'
 import { useScheduleTemplate } from './useScheduleTemplate'
 
 const BACK = { href: '/agents', label: 'All agents' }
+const AUTOSAVE_MS = 1200
 
 function leaveCopy(isNew: boolean, name: string): LeaveCopy {
   return isNew
@@ -131,7 +133,9 @@ export function useAgentBuilderShell(
   api: ApiClient,
   search: BuilderSearch,
   isAdmin: boolean,
+  mode: 'builder' | 'settings' = 'builder',
 ): AgentBuilderView {
+  const settingsMode = mode === 'settings'
   const afterCreate = useRef<(created: BuilderAgent) => Promise<unknown>>(async () => undefined)
   const moreOpenNow = useRef(false)
   const dropFiles = useRef<((files: File[]) => void) | null>(null)
@@ -280,13 +284,14 @@ export function useAgentBuilderShell(
       open: change(was.id === agentId ? was.open : initialOpen),
     }))
   const moreOpen =
-    moreChoice?.id === agentId
+    settingsMode ||
+    (moreChoice?.id === agentId
       ? moreChoice.open
       : (isAdmin && !builder.isNew) ||
         (!!ready && plannedSurfaces(ready.agent.surfaces) > 0) ||
         autonomy.customized ||
         !!search.tool ||
-        (!!linked && !isCoreSection(linked))
+        (!!linked && !isCoreSection(linked)))
   const setMoreOpen = (open: boolean) => setMoreChoice({ id: agentId, open })
   const [seenLink, setSeenLink] = useState(linked)
   if (seenLink !== linked) {
@@ -318,6 +323,28 @@ export function useAgentBuilderShell(
     instructionsHidden,
   )
   const sectionWork = [...autonomy.pending, ...more.pending]
+  const autosaveAgent = builder.load.kind === 'ready' ? builder.load.agent : null
+  const autosaveWork = builder.dirty || sectionWork.length > 0
+  const saveAllRef = useRef<() => Promise<unknown>>(async () => undefined)
+  const failedSave = useRef<unknown>(null)
+  useEffect(() => {
+    if (!settingsMode || builder.isNew || !autosaveWork || builder.saving || committing) return
+    if (failedSave.current === autosaveAgent) return
+    const timer = window.setTimeout(() => {
+      void saveAllRef.current().then((saved) => {
+        failedSave.current = saved === null ? autosaveAgent : null
+      })
+    }, AUTOSAVE_MS)
+    return () => window.clearTimeout(timer)
+  }, [
+    settingsMode,
+    builder.isNew,
+    autosaveWork,
+    builder.saving,
+    committing,
+    autosaveAgent,
+    sectionWork.length,
+  ])
   const saveAll = async () => {
     if (builder.isNew) return builder.save()
     const agentChanged = builder.dirty
@@ -345,6 +372,7 @@ export function useAgentBuilderShell(
       setCommitting(false)
     }
   }
+  saveAllRef.current = saveAll
   const saveTemplate = useMutation({
     mutationFn: async (draft: { name: string; description: string }) => {
       if (builder.load.kind !== 'ready') throw new Error('not loaded')
@@ -443,7 +471,7 @@ export function useAgentBuilderShell(
         ...(agent.status === 'ready' && !isSharedOrWaiting(row ?? undefined)
           ? [{ label: 'Revert to draft', onSelect: builder.toggleStatus }]
           : []),
-        ...(!agent.is_default
+        ...(!agent.is_default && !row?.personal_agent
           ? [{ label: 'Delete', danger: true, onSelect: () => setDeleting(true) }]
           : []),
       ]
@@ -562,6 +590,123 @@ export function useAgentBuilderShell(
       (channelsShown ? 1 : 0) +
       (context.switches.instruction_history && !historyGone ? 1 : 0)
     : voiceStart
+  const inGroup = (...keys: string[]) => !!linked && keys.includes(linked)
+  const historyShown = owner && !isNew && !!context.switches.instruction_history
+  const instructionsGroup = instructionsShown || historyShown || standingShown
+  const technical = !!context.viewer.is_admin
+  const settingsConfig = (
+    <SectionLinkContext.Provider value={linked}>
+      {voiceBar}
+      {instructionsGroup && (
+        <SettingsGroup
+          title="Instructions"
+          note="where they come from and how they changed"
+          defaultOpen={inGroup('instructions', 'history', 'standing')}
+        >
+          {instructionsShown && (
+            <InstructionsArtifactSection
+              key={`instructions-${agent.id}`}
+              chrome={chrome('instructions', 1)}
+              client={more.client}
+              agentId={agent.id}
+            />
+          )}
+          {historyShown && (
+            <InstructionHistorySection
+              api={api}
+              agentId={agent.id}
+              slug={agent.slug}
+              instructions={agent.instructions}
+              dirty={builder.dirty}
+              number={2}
+              onRestored={builder.adoptInstructions}
+            />
+          )}
+          {standingShown && (
+            <StandingSection api={api} agentId={agent.id} owner={owner} number={3} />
+          )}
+        </SettingsGroup>
+      )}
+      <SettingsGroup
+        title="What it may do on its own"
+        note="in runs nobody watches"
+        defaultOpen={!linked || inGroup('approvals', 'actionpolicy', 'spending')}
+      >
+        {target && (
+          <AutonomySections
+            key={`own-${target.id}`}
+            autonomy={autonomy}
+            first={1}
+            keys={['approvals']}
+            open={{
+              isOpen: (key) => !!openSections[key],
+              setOpen: (key, open) => setOpenSections((was) => ({ ...was, [key]: open })),
+            }}
+            inboundEnabled={context.switches.inbound_triggers}
+            toolsRuntime={context.switches.tools_runtime}
+            modelRouting={!!context.switches.model_routing}
+          />
+        )}
+        {mineOwner && (
+          <ActionPolicySection
+            chrome={chrome('actionpolicy', 3)}
+            work={more}
+            reportActions={context.switches.report_actions}
+          />
+        )}
+        {(ownerSpending || recipientSpending) && context.wallet && (
+          <SpendingSection
+            key={`spending-${agent.id}`}
+            chrome={chrome('spending', 4)}
+            client={more.client}
+            agent={spendingAgent}
+            wallet={context.wallet}
+          />
+        )}
+        {recipientApprovals && (
+          <SharedApprovalsSection
+            key={`approvals-${agent.id}`}
+            chrome={chrome('approvals', 5)}
+            agentId={agent.id}
+            client={autonomy.client}
+          />
+        )}
+      </SettingsGroup>
+      <SettingsGroup
+        title="Limits"
+        note="how long and how much a run may take"
+        defaultOpen={inGroup('execution', 'boundaries')}
+      >
+        {target && (
+          <AutonomySections
+            key={`limits-${target.id}`}
+            autonomy={autonomy}
+            first={1}
+            keys={['execution']}
+            technical={technical}
+            open={{
+              isOpen: (key) => !!openSections[key],
+              setOpen: (key, open) => setOpenSections((was) => ({ ...was, [key]: open })),
+            }}
+            inboundEnabled={context.switches.inbound_triggers}
+            toolsRuntime={context.switches.tools_runtime}
+            modelRouting={!!context.switches.model_routing}
+          />
+        )}
+        <BoundariesSection number={2} facts={autonomy.facts.data} limits={context.daily_limit} />
+      </SettingsGroup>
+      {agent.slug ? (
+        <SettingsGroup
+          title="For scripts and the CLI"
+          note="its address"
+          defaultOpen={inGroup('address')}
+        >
+          <AddressField agent={agent} />
+        </SettingsGroup>
+      ) : null}
+      {dialogs}
+    </SectionLinkContext.Provider>
+  )
   const shell: BuilderShellProps = {
     header,
     configLabel: 'Configuration',
@@ -741,5 +886,39 @@ export function useAgentBuilderShell(
       />
     ),
   }
-  return { shell, about }
+  if (!settingsMode) return { shell, about }
+  const settingsHeader: BuilderShellProps['header'] = {
+    title: name,
+    subtitle: editable
+      ? 'Technical settings · changes save as you make them'
+      : 'Technical settings',
+    back: {
+      href: `/agents?open=${encodeURIComponent(agent.id)}`,
+      label: `Back to ${name}’s chat`,
+    },
+    mark: <AgentAvatar seed={agent.id} size={32} kind="named" />,
+    status: headerStatus(row, agent),
+    ...(editable && !sharedEditor
+      ? {
+          secondaryAction: canShare ? (
+            <ShareButton row={row} onClick={() => setSharing(true)} />
+          ) : undefined,
+          primaryAction: agent.status === 'draft' ? markReady : undefined,
+          menu,
+          menuLabel: `More actions for ${name}`,
+        }
+      : {}),
+  }
+  return {
+    shell: {
+      header: settingsHeader,
+      config: settingsConfig,
+      configLabel: 'Technical settings',
+      dirty: shell.dirty,
+      leave: shell.leave,
+      tabParam: shell.tabParam,
+      settingsOnly: true,
+    },
+    about,
+  }
 }

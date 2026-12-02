@@ -33,6 +33,7 @@ from src.artifacts.errors import (
     WorkingCopyLimit,
     WorkingCopyNotFound,
 )
+from src.artifacts.lifecycle import content_frozen
 from src.artifacts.service import ArtifactsService
 
 log = logging.getLogger(__name__)
@@ -446,12 +447,11 @@ class WorkingCopies:
     @staticmethod
     def _check_editable(user: Any, artifact: dict | None) -> tuple[dict, str]:
         from app.artifacts.access import at_least, effective_level
-        from app.switches import switch_value
 
         level = effective_level(user, artifact) if artifact else None
         if artifact is None or level is None:
             raise NotFound("no such artifact")
-        if artifact["status"] == "final" and not switch_value("artifact_settings_redesign"):
+        if content_frozen(artifact):
             raise Finalized(
                 "this artifact is final: versions and content are frozen",
                 hint="reopen it as a draft to edit it",
@@ -1393,6 +1393,7 @@ class WorkingCopies:
                 require_head=True,
                 publish_token=token,
                 snapshot_cover=snapshot,
+                check_row_cap=False,
             )
         except BaseNotHead:
             if self._reserved_ahead(artifact["id"]):

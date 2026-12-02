@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any
 
+from src.artifacts.lifecycle import visible_status
 from src.workflows import contracts as contract_registry
 from src.workflows import edits
 from src.workflows.canonical import DefinitionParseError, canonical_json, parse_definition_text, to_yaml
@@ -562,7 +563,7 @@ def show_workflow(
     return {
         "artifact_id": artifact["id"],
         "title": artifact.get("title"),
-        "artifact_status": artifact.get("status"),
+        "artifact_status": visible_status(artifact.get("status")),
         "owner_user_id": workflow["owner_user_id"],
         "authority_epoch": workflow["authority_epoch"],
         "paused": (

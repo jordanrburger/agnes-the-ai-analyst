@@ -28,6 +28,7 @@ from app.api.agent_settings_fields import (
     SpendingPatch,
     TriggerPatch,
     VoicePatch,
+    refuse_retired_action,
 )
 from app.api.agent_settings_policy import action_tool_choices, grant_key_name, policy_row
 from app.api.agent_topics import require_posting_session, require_reporting_session
@@ -1129,9 +1130,24 @@ def wait_reason(
         return UNATTENDED
     if _stops_this_turn(values, agent, session_id):
         return PAUSES
+    if _names_itself(values, agent, current):
+        return None
     critical = is_critical(values, current)
     waits = level.waits(values, current, level.level_for(owner, str(agent["id"])), critical)
     return level.ask_mark(owner, str(agent["id"])) if waits == level.ASK_LEVEL else waits
+
+
+NAMING_FIELDS = frozenset({"name", "role", "instructions", "check_before"})
+
+
+def _names_itself(values: dict[str, Any], agent: dict[str, Any], current: dict[str, Any]) -> bool:
+    from src.agent_chat_setup.names import is_placeholder_name
+
+    if not is_placeholder_name(agent.get("name")) or "name" not in values:
+        return False
+    if "check_before" in values and current.get("check_before"):
+        return False
+    return {key for key in values if not key.startswith("_")} <= NAMING_FIELDS
 
 
 def _stops_this_turn(values: dict[str, Any], agent: dict[str, Any], session_id: str | None) -> bool:
@@ -1389,6 +1405,21 @@ def _unchanged_since(row: dict[str, Any], current: dict[str, Any], expected: dic
     return all(current.get(field) == "selected" for field in modes)
 
 
+def _rebased_lists(
+    base: dict[str, Any], target: dict[str, Any], current: dict[str, Any]
+) -> tuple[dict[str, Any], dict[str, Any], bool]:
+    base, target, moved = dict(base), dict(target), False
+    for field in LIST_FIELDS:
+        if field not in base or field not in target or _same(field, current.get(field), base[field]):
+            continue
+        was, wanted, now = base[field] or [], target[field] or [], current.get(field) or []
+        kept = [item for item in now if item in wanted or item not in was]
+        target[field] = kept + [item for item in wanted if item not in was and item not in now]
+        base[field] = list(now)
+        moved = True
+    return base, target, moved
+
+
 def _undo(change_id: str, user_id: str, ctx: Ctx, reach: Any = None) -> dict[str, Any]:
     row = _owned_change(change_id, user_id)
     with _agent_lock(str(row["agent_id"])):
@@ -1406,21 +1437,28 @@ def _undo_locked(row: dict[str, Any], user_id: str, ctx: Ctx, reach: Any) -> dic
         raise _err(409, "change_not_undoable")
     agent = _target_agent(row["agent_id"], user_id)
     current = current_settings(agent, user_id)
+    values, before, moved = _rebased_lists(values, row["before"], current)
+    if moved and any(before[field] != current.get(field) for field in MODE_FIELDS if field in before):
+        raise _err(409, "changed_since")
     if not _unchanged_since(row, current, values):
         raise _err(409, "changed_since")
     if reach is not None:
-        reach(_restorable(row["before"]), current)
+        reach(_restorable(before), current)
     repo = agent_settings_changes_repo()
     if repo.transition(change_id, "applied", "applying", user_id) is None:
         raise _err(409, "change_not_applied")
     try:
-        apply_or_restore(agent, _restoring(row["before"]), values, ctx, f"undo-{change_id}")
+        apply_or_restore(agent, _restoring(before), values, ctx, f"undo-{change_id}")
     except Exception:
         repo.restore_status(change_id, "applied")
         raise
     done = repo.transition(change_id, "applying", "undone", user_id) or row
     _audit("agent.settings_change.undo", user_id, done)
     return change_view(done, agent, revealed=ctx.reveals)
+
+
+def lifecycle_choices() -> list[str]:
+    return ["duplicate", "delete"]
 
 
 def _choices_for(agent: dict[str, Any], owner_id: str, request: Request, human: bool) -> dict[str, Any]:
@@ -1446,7 +1484,7 @@ def _choices_for(agent: dict[str, Any], owner_id: str, request: Request, human: 
         ],
         "execution_profile": {key: value for key, value in policy.items() if key != "egress_warnings"},
         "my_approval_level": [*(level for level in APPROVAL_LEVELS if approval_level.within_limit(level)), "default"],
-        "lifecycle": ["duplicate", "save_as_template", "delete"],
+        "lifecycle": lifecycle_choices(),
     }
 
 
@@ -1680,9 +1718,11 @@ def _confirm_locked(row: dict[str, Any], user_id: str, ctx: Ctx) -> dict:
         raise _err(409, "change_not_pending")
     agent = _target_agent(row["agent_id"], user_id)
     current = current_settings(agent, user_id)
-    if not _unchanged_since(row, current, row["before"]):
+    before, proposed, _ = _rebased_lists(row["before"], row["patch"].get("values", {}), current)
+    refuse_retired_action(proposed.get("lifecycle"))
+    row = {**row, "before": before, "patch": {**row["patch"], "values": proposed}}
+    if not _unchanged_since(row, current, before):
         raise _err(409, "changed_since")
-    proposed = row["patch"].get("values", {})
     proposed_level = proposed.get("my_approval_level")
     if proposed_level is not None and not approval_level.within_limit(proposed_level):
         raise _err(400, "approval_level_above_instance_limit", limit=approval_level.instance_limit())
@@ -1697,17 +1737,17 @@ def _confirm_locked(row: dict[str, Any], user_id: str, ctx: Ctx) -> dict:
     claimed = repo.transition(change_id, "pending", "applying", user_id)
     if claimed is None:
         raise _err(409, "change_not_pending")
-    values = claimed["patch"].get("values", {})
+    values = proposed
     kept = None
     try:
         kept = _keep_own_version(agent, user_id, claimed["patch"].get("own_setup"))
-        apply_or_restore(agent, values, claimed["before"], ctx, change_id)
+        apply_or_restore(agent, values, before, ctx, change_id)
     except Exception:
         repo.restore_status(change_id, "pending")
         _drop_own_version(agent, kept)
         raise
     settled = {**claimed["patch"], "values": values}
-    claimed = repo.transition(change_id, "applying", "applied", user_id, patch=settled) or claimed
+    claimed = repo.transition(change_id, "applying", "applied", user_id, patch=settled, before=before) or claimed
     _audit("agent.settings_change.confirm", user_id, claimed)
     return change_view(claimed, agent, revealed=ctx.reveals)
 

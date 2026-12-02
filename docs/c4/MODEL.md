@@ -25,7 +25,10 @@ Source-available, self-hosted AI harness: governed data access, agent profiles w
   - → `databricks` Databricks — Warehouse materialization and per-query remote execution
   - → `snowflake` Snowflake — Remote rows and materialized SQL
   - → `claudeAnalytics` Claude Enterprise Analytics API — Per-user token usage and engagement
+  - → `googleDrive` Google Drive — Syncs shared folders and verifies enrolled readers’ document access
   - → `jira` Atlassian Jira — Fetches issues, SLA fields and organizations
+  - → `confluenceCloud` Confluence Cloud — Reads pages and attachments under delegated source identities
+  - → `domino` HCL Domino — Reads Notes documents and attachments under delegated Domino reader identities
   - → `sharepoint` Microsoft SharePoint — Delta crawl, permissions and change subscriptions
   - → `entra` Microsoft Entra ID — Signs users in; group sync; app-only Graph tokens
   - → `googleWorkspace` Google Workspace — Signs users in; group sync; passthrough OAuth
@@ -287,6 +290,7 @@ REST routers, server-rendered pages and the MCP servers. Every router is mounted
   - → `analytics` Analytics plane — Answers read-only queries; some requests rebuild one source [DuckDB]
   - → `extracts` Extracts tree — Serves the parquet downloads Caddy does not; writes Jira, collection, MCP-materialized and data-app table extracts [File]
   - → `coordination` Coordination backend — Rate limits, caches, leases, notifications [in-process or Redis]
+  - → `httpErrorWorker` HTTP error JSON worker — Sends large error JSON and its request ID and receives the annotated bytes [stdio]
   - → `stateDisk` Instance data disk — Config overlay, uploads, clones, collection files and queued backend-switch jobs [File]
   - → `worker` role: worker — Queues jobs [job queue]
   - → `gateway` role: gateway — MCP tools' chat, agent and session-file calls on an instance split into processes [HTTP]
@@ -296,7 +300,7 @@ REST routers, server-rendered pages and the MCP servers. Every router is mounted
   - ← `scheduler` Scheduler — Calls run-\* and other endpoints on offset cadences [HTTP + bearer]
   - ← `stateApplier` DB backend state applier — Stops and recreates the app container around a backend switch [Docker socket]
   - ← `renderEgressProxy` Render egress proxy — Artifact version pages and assets on the reader host, opened with a render grant [HTTPS]
-  - ← `previewEgressProxy` Preview egress proxy — Artifact version pages, assets and shared data snapshots on the reader host, opened with an identity-less preview grant [HTTPS]
+  - ← `previewEgressProxy` Preview egress proxy — Artifact version pages, assets and shared data snapshots on the reader host, opened with an identity-less preview grant; a hosted app's own subdomain, opened with a job-bound screenshot grant cookie [HTTPS]
   - ← `stepEgressProxy` Workflow step egress proxy — The step sandbox's Agnes API and MCP calls, to the Agnes server's own host and port only [HTTP]
   - ← `appsRunner` apps-runner — Reports data-app container lifecycle events for the audit log [HTTP]
   - ← `sandbox` Chat sandbox — Docker provider: Agnes API and MCP calls over the internal network; model calls through the broker [HTTP]
@@ -367,6 +371,7 @@ instance.yaml (the static file plus the admin-writable overlay, re-read when its
   - ← `apiSharepointAccess` SharePoint read scope — Reads sharepoint.read_model on every call [in-process]
   - ← `apiDirectory` Directory API — The directory switch [in-process]
   - ← `apiPeople` People API — The people switch, people.hidden_groups, people.unlisted_groups, capabilities.help_counts, capabilities.propose_after and capabilities.stale_after_days [in-process]
+  - ← `apiArtifactsPreparedNumbers` Prepared numbers — The switch, the morning window and the vault key that wraps each data key [in-process]
   - ← `wkProductEventsJobs` Product-event jobs — The switch, the settings and the receiver's vault secrets [in-process]
   - ← `wkOpsExport` Ops export job — The switch, the settings and the Storage token in the vault [in-process]
   - ← `wkMirror` Object store and distribution mirror — Distribution bucket and signed-URL mode [in-process]
@@ -375,7 +380,7 @@ instance.yaml (the static file plus the admin-writable overlay, re-read when its
 
 *Component · Python, Starlette*
 
-The middleware wrapping every route on every role: request id, audit timing and fallback, security headers, the Origin and Sec-Fetch-Site CSRF gate, view-as read-only refusal, admin-gate-closed tokens, the artifacts body cap, gzip, and the data-app subdomain rewrite to /apps/\<slug>. Streaming paths stay outside response buffering.
+The middleware wrapping every route on every role: request id, audit timing and fallback, security headers, the Origin and Sec-Fetch-Site CSRF gate, view-as read-only refusal, admin-gate-closed tokens, the artifacts body cap, gzip, and the data-app subdomain rewrite to /apps/\<slug>. The middleware adds the current request ID to Agnes-generated HTTP 5xx bodies and response headers. HEAD carries the ID in its header. SCIM and upstream errors keep their bodies and carry the Agnes ID in the header. Streaming success responses stay outside response buffering.
 
 - Uses:
   - → `apiAccess` Access gates — Refuses every non-read under view-as [in-process]
@@ -384,6 +389,7 @@ The middleware wrapping every route on every role: request id, audit timing and 
   - → `apiSourceAccess` BigQuery enforcement modes — Opens a per-request enforcement snapshot [in-process]
   - → `appState` App state — Writes the route's declared audit action when the handler wrote none [SQL]
   - → `apiAudit` Audit log — Request audit context, declared route posture and fallback writes [in-process]
+  - → `httpErrorWorker` HTTP error JSON worker — Sends error JSON above 1 MiB with the request ID for annotation [stdio]
 - Used by:
   - ← `apiAppFactory` App factory and process roles — Registers the middleware stack [in-process]
 
@@ -997,13 +1003,14 @@ Corporate memory: memory domains, memory signals, the proposal review queue and 
 
 *Component · FastAPI*
 
-Collections (upload, ingest, folder reindex), the SharePoint connect wizard and extraction observability, the Graph change-notification receiver, and the fact graph and ontology builder. On a process without the worker role derived-table purge and rebuild are queued, so the api plane does not write analytics.
+Collections (upload, ingest, folder reindex), the SharePoint connect wizard and extraction observability, the Graph change-notification receiver, and the fact graph and ontology builder. Explicit pilot Collections apply revision-bound reader permissions before search and direct file delivery. Cited exhaustive list, sum and join requests recheck the whole visible snapshot before release. On a process without the worker role derived-table purge and rebuild are queued, so the api plane does not write analytics.
 
 - Uses:
   - → `apiCollectionsIngest` Collections ingestion — Ingests uploads when the process holds the worker role [in-process]
   - → `gwFileIntake` File intake and previews — Upload type allowlists [in-process]
   - → `wkRuntime` Job runtime — Queues collections-purge, corpus-extraction, facts and, for a walked drive, sp-delta and sp-content-delta jobs; a directory change notification records a directory read request and queues sp-directory-delta; an admin membership refresh marks Membership Snapshots due now and queues the users part [job queue]
   - → `wkLlmClient` LLM extraction client — Ontology drafting [in-process]
+  - → `wkFacts` Fact extraction — Ontology builder impact: documents already read and their cost estimate [in-process]
   - → `sharepoint` Microsoft SharePoint — Site and drive listing; change subscriptions; live sensitivity-label probe of one file [Microsoft Graph]
   - → `analytics` Analytics plane — Purges and rebuilds derived tables when the process holds the worker role [DuckDB]
   - → `stateDisk` Instance data disk — Uploaded collection files [File]
@@ -1017,6 +1024,7 @@ Collections (upload, ingest, folder reindex), the SharePoint connect wizard and 
   - ← `sharepoint` Microsoft SharePoint — Change notifications [HTTPS]
   - ← `entra` Microsoft Entra ID — Change notifications on /groups and /users (Membership Change Tracking) [HTTPS]
   - ← `wkRuntime` Job runtime — collections-purge runs the derived-table purge [in-process]
+  - ← `wkDriveSync` Scheduled document sync — Purges documents removed from their source scope [in-process]
   - ← `wkCrawler` SharePoint crawler — Upserts and purges corpus file rows and sweeps fact orphans [in-process]
   - ← `wkFacts` Fact extraction — Ships facts through the facts ingest core [in-process]
   - ← `cliKnowledge` Knowledge, semantics and sources commands — Collections and the fact graph [HTTPS]
@@ -1033,6 +1041,7 @@ ingest_file routes one file: tabular files become parquet published atomically u
 
 - Uses:
   - → `wkConvert` Document conversion — Text extraction [in-process]
+  - → `xlsxParser` Excel ingest parser — Reads large Excel sheets and returns typed parquet before replacing a table [subprocess, stdio, files]
   - → `wkOrchestrator` SyncOrchestrator — Rebuilds the collection's source after a tabular ingest [in-process]
   - → `extracts` Extracts tree — collection parquet and extract.duckdb [File]
   - → `stateDisk` Instance data disk — Content-addressed corpus files [File]
@@ -1041,8 +1050,10 @@ ingest_file routes one file: tabular files become parquet published atomically u
 - Used by:
   - ← `apiCollectionsApi` Collections and fact graph API — Ingests uploads when the process holds the worker role [in-process]
   - ← `gwChatApi` Chat API — Saves a session file or chat upload to the Library [in-process]
+  - ← `wkDocumentSources` Document source synchronization — Indexes prepared document projections [in-process]
   - ← `wkRuntime` Job runtime — collections-purge re-ingests the file [in-process]
   - ← `wkRuntime` Job runtime — collections-rebuild rebuilds a collection once for the table files waiting on it [in-process]
+  - ← `wkDriveSync` Scheduled document sync — Ingests prepared documents with original source links [in-process]
   - ← `wkCrawler` SharePoint crawler — Ingests the converted document [in-process]
 
 ##### Knowledge search — `apiKnowledgeSearch`
@@ -1109,6 +1120,18 @@ git smart HTTP at /knowledge-repository.git over git http-backend, with the pers
   - → `stateDisk` Instance data disk — Reads shared notes and live labels at the owner's latest commit [git]
 - Used by:
   - ← `apiMcp` MCP server — shared_with_me, shared_knowledge_search and \_read, listed only for a caller with shared notes [HTTP]
+
+##### Brain Score API — `apiBrainScore`
+
+*Component · FastAPI*
+
+/api/admin/brain-score: admin authoring of Brain Score sets, their questions with the Expected answer per Persona, and the Personas they run as; pricing, starting, cancelling and reading runs, comparing two runs, deciding an Answer changed and sending a diagnosis to Brain review; and the three read-only MCP tools that mirror the read routes. Behind the brain_score switch. Every route is admin-only and Postgres-only; an Expected answer, an answer and a diagnosis are shown only to admins who may view as that Persona. Starting a run queues the brain-score-run job.
+
+- Uses:
+  - → `appState` App state — Brain Score sets, questions, Expected answers, Personas, runs, attempts and their grades [SQL]
+  - → `wkRuntime` Job runtime — Queues brain-score-run after the admin confirms the price [job queue]
+- Used by:
+  - ← `apiMcp` MCP server — brain_score_sets_list, brain_score_run_show and brain_score_compare over loopback with the caller's bearer, for admins [HTTP]
 
 ##### Personal Knowledge Repository API — `apiKnowledgeRepository`
 
@@ -1286,6 +1309,7 @@ Agnes's MCP servers, SSE with a PAT at /api/mcp and Streamable HTTP with OAuth 2
   - → `apiSharedKnowledge` Shared With Me API — shared_with_me, shared_knowledge_search and \_read, listed only for a caller with shared notes [HTTP]
   - → `apiDirectory` Directory API — directory_person and directory_unit, listed only while the directory switch is on [HTTP]
   - → `apiPeople` People API — directory_search, directory_units, directory_groups, directory_group, directory_reporting_lines, directory_job_description, \_set and directory_correction_report while the people switch is on; record_help, help_records_list, help_record_decide, find_capability, capabilities_list, capability_declare and capability_confirm while the capabilities switch is on [HTTP]
+  - → `apiBrainScore` Brain Score API — brain_score_sets_list, brain_score_run_show and brain_score_compare over loopback with the caller's bearer, for admins [HTTP]
 - Used by:
   - ← `mcpClients` MCP client — MCP tools [Streamable HTTP + OAuth 2.1]
   - ← `edgeIdentityProxy` Identity-aware edge proxy — MCP calls with a signed identity assertion [Streamable HTTP + RS256 JWT]
@@ -1304,6 +1328,7 @@ Registration, introspection and grants of upstream MCP servers, member access, p
   - → `apiMcp` MCP server — Registers passthrough tools [in-process]
   - → `apiConfig` Runtime configuration, switches and secrets — Per-user source secrets and OAuth tokens [in-process]
   - → `appState` App state — mcp_sources, tool_registry, tool grants and source status [SQL]
+  - → `apiArtifactsPreparedNumbers` Prepared numbers — Switches prepared numbers off when the person disconnects a source [in-process]
 - Used by:
   - ← `apiCatalog` Catalog and table metadata API — Certify and the daily certified query check fetch a query's MCP inputs as its owner through the reader-only passthrough service and the fetch engine [in-process]
   - ← `apiAgentAuthority` Agent authority and runs — MCP passthrough and tool policy for agent sessions [in-process]
@@ -1358,17 +1383,20 @@ Versioned HTML or Markdown Pages inherit their parent artifact's permissions; di
 
 *Component · FastAPI, Python*
 
-/api/render-jobs and the artifact_render MCP tool, behind artifact_content_and_design_separation: queues a render of a URL or one artifact version at up to three viewports in Postgres (render_jobs, render_evidence), claims queued jobs under an advisory lock up to render.max_concurrent and runs each on a thread through the apps-runner (a busy runner puts the job back in the queue), then stores per-viewport findings and PNG screenshots bound to the target, version hash, viewport and config. A URL follows the instance's sandbox egress policy and carries no credentials; an artifact version opens through single-use render grants that the reader host checks again against the caller's current access, for an agent or shared session its re-resolved authority intersected with its queued-time scope. Results are readable by the same caller only and deleted after render.retention_minutes. Also the preview service, behind artifact_static_previews and render.previews.enabled: a Postgres queue (artifact_previews) of head versions without an author or version picture, filled after each live publish and by render-sweep, worked one row at a time under an expiring lease by one thread per process, which skips viewer data, MCP fetches, passwords and trashed artifacts, opens the version with an identity-less single-use preview grant, keeps only a loaded, non-blank screenshot, stores it as a 1200x630 JPEG and records it as cover source rendered after re-checking every condition in one transaction. Postgres-only.
+/api/render-jobs and the artifact_render MCP tool, behind artifact_content_and_design_separation: queues a render of a URL or one artifact version at up to three viewports in Postgres (render_jobs, render_evidence), claims queued jobs under an advisory lock up to render.max_concurrent and runs each on a thread through the apps-runner (a busy runner puts the job back in the queue), then stores per-viewport findings and PNG screenshots bound to the target, version hash, viewport and config. A URL follows the instance's sandbox egress policy and carries no credentials; an artifact version opens through single-use render grants that the reader host checks again against the caller's current access, for an agent or shared session its re-resolved authority intersected with its queued-time scope. The opened page gets a read-only live-data token bound to the running job and the caller's authority (an agent never reads viewer-mode rows); the browser waits within the job deadline for the page's Agnes.settled() signal and the job reports live_data per viewport, counting data that did not load as a finding. Results are readable by the same caller only and deleted after render.retention_minutes. Also the preview service, behind artifact_static_previews and render.previews.enabled: a Postgres queue (artifact_previews) of head versions without an author or version picture, filled after each live publish and by render-sweep, worked one row at a time under an expiring lease by one thread per process, which skips viewer data, MCP fetches, passwords and trashed artifacts, opens the version with an identity-less single-use preview grant, keeps only a loaded, non-blank screenshot, stores it as a 1200x630 JPEG and records it as cover source rendered after re-checking every condition in one transaction. Also app screenshots, behind data_app_screenshots: a Postgres queue (data_app_screenshots) filled after a succeeded prod deployment and by render-sweep, worked by its own thread under the same one-browser-job rule, which opens the app's own subdomain with a job-bound grant cookie as a neutral viewer and stores the picture in the artifacts object store under data-app-screenshots/ after re-checking eligibility and data authority in one transaction. Postgres-only.
 
 - Uses:
   - → `appsRunner` apps-runner — Builds the render image and runs one render job [HTTP]
   - → `appState` App state — Render jobs, findings and screenshots [SQL]
   - → `coordination` Coordination backend — Stores single-use render grants [in-process or Redis]
   - → `appsRunner` apps-runner — Takes one artifact preview screenshot at a time and asks for a recycle after a problem [HTTP]
+  - → `appsRunner` apps-runner — Takes one app screenshot at a time with a job-bound grant cookie and a ready marker [HTTP]
+  - → `objectStore` Object store — Stores and deletes app screenshots under data-app-screenshots/ in the artifacts object store [S3]
 - Used by:
   - ← `apiArtifactsReader` Artifacts reader host — Redeems a render grant and holds a render-bound asset token only while the job runs [in-process]
   - ← `apiArtifactsReader` Artifacts reader host — Redeems an identity-less preview grant; preview-bound data and asset tokens hold only while the preview lease does [in-process]
   - ← `apiArtifactsService` Artifacts service — Queues a preview after a live publish or head pin, and cancels previews and deletes Agnes screenshots when a password, viewer data or purge is saved [in-process]
+  - ← `apiDataApps` Hosted data apps — Queues an app screenshot after a succeeded deployment, checks the job-bound screenshot grant on the app's subdomain, and reads the stored picture for cover_url [in-process]
 
 ##### Artifacts API — `apiArtifacts`
 
@@ -1386,11 +1414,12 @@ Main-origin /api/artifacts: publish and versions, sharing, comments, decisions, 
   - → `apiSheetEngine` Sheet engine — Creates, imports, edits, reads and renders Sheet workbooks in a limited child process per operation [subprocess]
   - → `appState` App state — Artifacts tables, and the editor assistant's per-day spend reservations [SQL]
   - → `apiArtifactsBlobStore` Artifacts blob store — Uploads design-system bundle versions; probes the store [in-process]
-  - → `apiArtifactsLiveData` Artifacts live data — Reads data manifests and snapshots; queues a shared refresh; summarises a version's freshness for the viewer [in-process]
+  - → `apiArtifactsLiveData` Artifacts live data — Reads data manifests and snapshots; queues a shared refresh; summarises a version's freshness for the viewer, and per query with timing for agents [in-process]
   - → `apiArtifactsReader` Artifacts reader host — Lists who is reading an artifact page from the live-cursor rooms and applies a reader's Show/Hide choice to their open sockets [in-process]
   - → `wkArtifactsJobs` Artifacts maintenance jobs — Suggests a summary on request, sends the telemetry test batch, reads and resets review state [in-process]
   - → `coordination` Coordination backend — One-time reader embed and editor preview codes and per-user rate windows [in-process or Redis]
   - → `apiAccess` Access gates — Owner and admin checks under the Reader, Commenter and Editor role model [in-process]
+  - → `apiArtifactsPreparedNumbers` Prepared numbers — The person's consent from the artifact viewer and their list of reports kept ready [in-process]
 - Used by:
   - ← `apiArtifactsReader` Artifacts reader host — Similar sections: Nearby at section level under the reader's list filters [in-process]
   - ← `apiWeb` Web pages — Artifact attention conditions for the admin dashboard Needs fixing signals [in-process]
@@ -1453,6 +1482,7 @@ The artifacts.host side, reached only through ArtifactsHostMiddleware: renders /
   - → `appState` App state — Artifacts, comments, shares, reader sessions, the asset references of each revision, a public-link reader's visit reports, a reader's live-cursor choice, guest invitations and sign-in challenges, a reader's unsent form answers and the receipts of the answers they sent, and the guest sign-in key in the vault [SQL]
   - → `smtpRelay` SMTP relay — Guest sign-in codes and links [SMTP]
   - → `apiProductEvents` Product events — Records product events [in-process]
+  - → `apiArtifactsPreparedNumbers` Prepared numbers — Hands the reader their prepared numbers, switches them off, renders the trusted consent page and keeps the result of a completed refresh [in-process]
 - Used by:
   - ← `apiArtifacts` Artifacts API — Lists who is reading an artifact page from the live-cursor rooms and applies a reader's Show/Hide choice to their open sockets [in-process]
   - ← `appleAssociatedDomains` Apple associated domains CDN — Fetches the app association file, no sign-in [HTTPS]
@@ -1470,7 +1500,7 @@ ArtifactsService, the single place artifact state changes (publish and build, ve
   - → `apiRender` Render service — Queues a preview after a live publish or head pin, and cancels previews and deletes Agnes screenshots when a password, viewer data or purge is saved [in-process]
   - → `apiArtifactsBlobStore` Artifacts blob store — Writes and streams version blobs; presigns raw downloads [in-process]
   - → `apiContentSystems` Content systems — Resolves and pins a version's content system [in-process]
-  - → `apiArtifactsLiveData` Artifacts live data — Validates a version's queries.json at publish [in-process]
+  - → `apiArtifactsLiveData` Artifacts live data — Validates a version's queries.json at publish; runs new or changed shared-mode queries once against the row cap before writing [in-process]
   - → `apiArtifactsSharing` Artifacts sharing — Watches, grants and mention fan-out [in-process]
   - → `wkArtifactsJobs` Artifacts maintenance jobs — Queues summarize and the security review for each head version [job queue]
   - → `wkDeliveries` Outbound deliveries — Owner change webhooks [job queue]
@@ -1516,7 +1546,7 @@ Direct-grant diffs, the audience rule that keeps a service-account-backed artifa
 
 *Component · Python, DuckDB*
 
-Runs an artifact version's queries.json through the same catalog query path as POST /api/query: shared mode as the artifact's service account into one fenced stored snapshot, viewer mode as the reader into a per-reader cache re-checked on every serve. Viewer-mode queries over MCP tool fetches run the fetches as the reader and their SQL in an isolated child, cached per reader, day and connection. A certified query entry runs the newest certification, or the definition its author locked. An authorization failure drops the previous rows.
+Runs an artifact version's queries.json through the same catalog query path as POST /api/query: shared mode as the artifact's service account into one fenced stored snapshot, viewer mode as the reader into a per-reader cache re-checked on every serve. Viewer-mode queries over MCP tool fetches run the fetches as the reader and their SQL in an isolated child, cached per reader, day and connection. A certified query entry runs the newest certification, or the definition its author locked. An authorization failure drops the previous rows, and so does a result over the row cap, which is an error rather than partial rows. Each query records how long the run behind its result and its latest attempt took.
 
 - Uses:
   - → `apiQuery` Query API — run_catalog_query with RBAC, policies and engine caps [in-process]
@@ -1531,13 +1561,31 @@ Runs an artifact version's queries.json through the same catalog query path as P
   - → `apiGrants` Grant resolution — Re-checks the viewer's table access on every serve [in-process]
   - → `apiPolicies` Table access policies — Policy revision a cached viewer result is bound to [in-process]
   - → `apiProductEvents` Product events — Records product events [in-process]
+  - → `apiNotify` Notifications and operator mirrors — Tells the owner when a committed shared refresh turns a query over its row cap [in-process]
 - Used by:
-  - ← `apiArtifacts` Artifacts API — Reads data manifests and snapshots; queues a shared refresh; summarises a version's freshness for the viewer [in-process]
+  - ← `apiArtifacts` Artifacts API — Reads data manifests and snapshots; queues a shared refresh; summarises a version's freshness for the viewer, and per query with timing for agents [in-process]
   - ← `apiArtifactsReader` Artifacts reader host — Serves live data and queues a refresh [in-process]
-  - ← `apiArtifactsService` Artifacts service — Validates a version's queries.json at publish [in-process]
+  - ← `apiArtifactsService` Artifacts service — Validates a version's queries.json at publish; runs new or changed shared-mode queries once against the row cap before writing [in-process]
+  - ← `apiArtifactsPreparedNumbers` Prepared numbers — Runs a reader's refresh for a preparation through a private result cache; re-checks kept results with the serve-time checks [in-process]
   - ← `gwArtifactChat` Ask Agnes in artifacts — Reads the selected queries' results to ground a selection [in-process]
   - ← `wkRuntime` Job runtime — artifacts-refresh under a per-artifact lease [in-process]
   - ← `wkMonitoring` Indicator evaluation — Refreshes and reads authorized numeric snapshots [in-process]
+
+##### Prepared numbers — `apiArtifactsPreparedNumbers`
+
+*Component · Python*
+
+Keep my numbers ready for per-reader reports (switch artifact_prepared_numbers): a reader's consent, given only in their own browser session and bound to the report's computation, data mode and the reader's sign-in; the reader's last results sealed with AES-256-GCM under a vault-wrapped key per reader, report and consent generation and kept at most 72 hours; one read route that answers only the reader's own browser session after every serve-time check; and the morning preparation, which runs the reader's refresh with the same checks through a private result cache and writes only to this store.
+
+- Uses:
+  - → `apiArtifactsLiveData` Artifacts live data — Runs a reader's refresh for a preparation through a private result cache; re-checks kept results with the serve-time checks [in-process]
+  - → `appState` App state — artifact_prepared_consents and artifact_prepared_results (sealed results, wrapped keys) [SQL]
+  - → `apiConfig` Runtime configuration, switches and secrets — The switch, the morning window and the vault key that wraps each data key [in-process]
+- Used by:
+  - ← `apiArtifactsReader` Artifacts reader host — Hands the reader their prepared numbers, switches them off, renders the trusted consent page and keeps the result of a completed refresh [in-process]
+  - ← `apiArtifacts` Artifacts API — The person's consent from the artifact viewer and their list of reports kept ready [in-process]
+  - ← `apiMcpSources` MCP sources — Switches prepared numbers off when the person disconnects a source [in-process]
+  - ← `wkRuntime` Job runtime — artifacts-prepare (window, capacity, sweep) and artifacts-prepare-pair, one preparation at a time [in-process]
 
 ##### Artifacts blob store — `apiArtifactsBlobStore`
 
@@ -1737,6 +1785,7 @@ The hosted data apps control plane (deploy, readiness, app-owned tables, idle re
 
 - Uses:
   - → `appsRunner` apps-runner — Up, stop, resume, status and logs; starts an App job run by hand [HTTP]
+  - → `apiRender` Render service — Queues an app screenshot after a succeeded deployment, checks the job-bound screenshot grant on the app's subdomain, and reads the stored picture for cover_url [in-process]
   - → `dataApp` Hosted data app — Proxies /apps/\<slug> and bridges WebSockets [HTTP / WebSocket]
   - → `apiConfig` Runtime configuration, switches and secrets — App secrets [in-process]
   - → `coordination` Coordination backend — Wake lease and last-request touch [in-process or Redis]
@@ -2062,6 +2111,7 @@ publish_notification stores an inbox row and publishes on notify:{user}, which t
   - ← `apiWorkflows` Workflows API — Tells owners, deputies and new owners about consents, deputy actions and handovers [in-process]
   - ← `apiArtifactsService` Artifacts service — Mention and decision notifications [in-process]
   - ← `apiArtifactsSharing` Artifacts sharing — Grantee, access-request and mention notifications [in-process]
+  - ← `apiArtifactsLiveData` Artifacts live data — Tells the owner when a committed shared refresh turns a query over its row cap [in-process]
   - ← `apiMarketplaceApi` Marketplace and Store API — Review verdict and verification notices to submitters and authors [in-process]
   - ← `apiOnboarding` Onboarding and self-service API — Notification inbox [in-process]
   - ← `apiIssues` Issue reports and support mirror — Mirrors reports and comments to the tracker [in-process]
@@ -2216,6 +2266,7 @@ Live chat and agent sessions: per-conversation executors, the turn pump, streame
   - → `computersRunner` computers-runner — Starts the computer; runs the session; stdin and frame stream [HTTP]
   - → `appState` App state — Chat sessions, messages, agent runs and usage [SQL]
   - → `coordination` Coordination backend — Routing leases, replay streams, notification pub/sub [in-process or Redis]
+  - → `httpErrorWorker` HTTP error JSON worker — Sends large error JSON and its request ID and receives the annotated bytes [stdio]
   - → `stateDisk` Instance data disk — Per-user and per-session workspaces [File]
   - → `api` role: api — In-process calls into shared api code: broker policy, artifacts, repositories [in-process]
   - → `worker` role: worker — Queues agent_response and agent_run jobs [job queue]
@@ -2239,6 +2290,7 @@ The /api/chat REST and WebSocket routes (sessions, streaming, uploads, session f
   - → `objectStore` Object store — Reads harvested session deliverables after the sandbox is gone [S3]
   - → `apiArtifacts` Artifacts API — Saves a session file as an artifact [in-process]
   - → `stateDisk` Instance data disk — Stores chat uploads; serves session files from the user's workspace [File]
+  - → `xlsxParser` Excel ingest parser — Reads large Excel uploads registered as chat workspace tables [subprocess, stdio, files]
   - → `gwReplay` Replay and inbound streams — Replays the gap since last_seq; forwards a kill to the owning replica [in-process]
   - → `gwRouting` Routing lease — Reads which replica owns a session [in-process]
   - → `gwFileIntake` File intake and previews — Upload type checks, office and deck previews, thumbnails [in-process]
@@ -2321,6 +2373,7 @@ Owns every live chat and agent session on its replica: create, spawn through a s
   - ← `wkRuntime` Job runtime — agent_response and agent-message-deliver run a turn on the live ChatManager [in-process]
   - ← `wkProductJobs` Agent, support, voice and wallet jobs — Runs the agent turn on the live ChatManager [in-process]
   - ← `wkMemoryChecks` Corporate memory checks — Runs each check attempt as a headless one-shot turn on the live ChatManager [in-process]
+  - ← `wkBrainScore` Brain Score runs — Runs each answer as a headless chat session bound to the Persona on the live ChatManager, and archives it when the attempt ends [in-process]
 
 ##### Chat Channels — `gwChatChannels`
 
@@ -2600,6 +2653,7 @@ Durable jobs with lease and heartbeat: the data path (connectors, orchestrator, 
   - → `extracts` Extracts tree — Connectors write the extract.duckdb contract [File]
   - → `analytics` Analytics plane — Rebuilds master views under the rebuild mutex [DuckDB]
   - → `coordination` Coordination backend — Singleton leases for some job kinds; publishes notify:{user} [in-process or Redis]
+  - → `httpErrorWorker` HTTP error JSON worker — Sends large error JSON and its request ID and receives the annotated bytes [stdio]
   - → `stateDisk` Instance data disk — Marketplace clones, packaged knowledge, collected sessions [File]
   - → `appsRunner` apps-runner — Starts, polls, stops and removes App job containers; checks the preview service and takes queued artifact preview screenshots [HTTP]
 - Used by:
@@ -2620,6 +2674,7 @@ Durable jobs: lane slots claim with claim_next (FOR UPDATE SKIP LOCKED, a fresh 
   - → `apiManifest` Distribution and sync API — data-refresh runs the \_run_sync body [in-process]
   - → `wkOrchestrator` SyncOrchestrator — analytics-rebuild, analytics-migrate, jira-refresh, ducklake-maintenance [in-process]
   - → `wkMirror` Object store and distribution mirror — distribution-mirror after every successful data-refresh [in-process]
+  - → `wkDocumentSources` Document source synchronization — Runs delegated reader refresh jobs [in-process]
   - → `wkCrawler` SharePoint crawler — corpus-extraction, folder reindex, ACL sync [in-process]
   - → `wkFacts` Fact extraction — sharepoint-facts-extraction [in-process]
   - → `wkMarketplaceSync` Marketplace sync — marketplaces-sync [in-process]
@@ -2629,6 +2684,8 @@ Durable jobs: lane slots claim with claim_next (FOR UPDATE SKIP LOCKED, a fresh 
   - → `wkKnowledgePackaging` Knowledge packaging and digests — knowledge-packaging [in-process]
   - → `wkGraphRecords` Record Route sweep — graph-record-reconcile [in-process]
   - → `wkBrainPages` Brain pages — brain-pages-sync, brain-pages-settle and brain-pages-audit [in-process]
+  - → `wkBrainTesting` Brain test cleanup — brain-test-cleanup [in-process]
+  - → `wkBrainScore` Brain Score runs — brain-score-run, claimed only by a process that runs chat [in-process]
   - → `wkArtifactsJobs` Artifacts maintenance jobs — artifacts blob delete, reconcile, summarize, code-review, usage, visit-closing and thumbnail-fill jobs [in-process]
   - → `wkKnowledgeRepositoryIndex` Personal Knowledge Repository index — knowledge-repository-index [in-process]
   - → `apiArtifactsLiveData` Artifacts live data — artifacts-refresh under a per-artifact lease [in-process]
@@ -2656,6 +2713,7 @@ Durable jobs: lane slots claim with claim_next (FOR UPDATE SKIP LOCKED, a fresh 
   - → `appsRunner` apps-runner — render-sweep checks the preview service's status and takes queued artifact preview screenshots, one at a time [HTTP]
   - → `wkSpPermissions` SharePoint permission store — sp-acl-walk, sp-membership-refresh [in-process]
   - → `wkSpFreshness` SharePoint freshness — sp-delta, sp-content-delta, sp-acl-refresh, sp-reconcile, sp-freshness-dispatch, sp-directory-delta [in-process]
+  - → `apiArtifactsPreparedNumbers` Prepared numbers — artifacts-prepare (window, capacity, sweep) and artifacts-prepare-pair, one preparation at a time [in-process]
 - Used by:
   - ← `apiAppFactory` App factory and process roles — Starts the worker loop when the worker role is enabled [in-process]
   - ← `apiAuthProviders` Sign-in providers — An Entra sign-in with a missing or stale Membership Snapshot marks it due now and queues the users part [job queue]
@@ -2668,6 +2726,7 @@ Durable jobs: lane slots claim with claim_next (FOR UPDATE SKIP LOCKED, a fresh 
   - ← `apiOnboarding` Onboarding and self-service API — Refresh my access marks the caller's Membership Snapshot due now and queues the users part [job queue]
   - ← `apiOpsExport` Ops export admin and provisioning — Queues the first run and manual runs as ops-export jobs [job queue]
   - ← `apiPeople` People API — A Correction Report and its decision queue admin-queue-notifications [job queue]
+  - ← `apiBrainScore` Brain Score API — Queues brain-score-run after the admin confirms the price [job queue]
   - ← `gwAgentSessions` Agent sessions API — Queues an asynchronous response as an agent_response job, and an agent message as an agent-message-deliver job [job queue]
   - ← `wkOrchestrator` SyncOrchestrator — Queues analytics-rebuild when the BigQuery attach URL drifts [job queue]
 
@@ -2903,6 +2962,19 @@ Pulls daily per-user token usage and engagement from the Claude Enterprise Analy
   - → `appState` App state — Connection secrets and table_registry [SQL]
   - → `wkExtractContract` Extract contract and remote-attach gate — Atomic publish and connection resolution [in-process]
 
+##### Scheduled document sync — `wkDriveSync`
+
+*Component · Python, LangChain, httpx*
+
+The document-source-sync job checks due Google Drive and Confluence Cloud service-account connections. Each source verifies its configured scope, lists documents with pagination, and prepares page or document text for Collections ingestion. A failed inventory preserves existing documents. A mass removal requires confirmation. Credentials come from the connection vault on every run.
+
+- Uses:
+  - → `googleDrive` Google Drive — Lists a folder and exports its Google Docs as text [HTTPS REST]
+  - → `confluenceCloud` Confluence Cloud — Reads the configured space and its pages through the Atlassian API gateway [HTTPS REST]
+  - → `apiCollectionsIngest` Collections ingestion — Ingests prepared documents with original source links [in-process]
+  - → `apiCollectionsApi` Collections and fact graph API — Purges documents removed from their source scope [in-process]
+  - → `appState` App state — Connection state, service credentials and document mappings [SQL]
+
 ##### SyncOrchestrator — `wkOrchestrator`
 
 *Component · Python, DuckDB*
@@ -3045,13 +3117,32 @@ Keeps a drive whose permissions have been read current. A change notification or
 - Used by:
   - ← `wkRuntime` Job runtime — sp-delta, sp-content-delta, sp-acl-refresh, sp-reconcile, sp-freshness-dispatch, sp-directory-delta [in-process]
 
+##### Document source synchronization — `wkDocumentSources`
+
+*Component · Python, HTTPS, PostgreSQL*
+
+Worker jobs reconcile an approved source scope in the identity of one bound reader. A publication points to indexed file revisions, expires after a bounded interval and is withdrawn on credential or connection changes. Delegated SharePoint reads also bind the current Entra identity and original scope policy. Supported workbooks retain typed cell evidence. Native text can retain literal spans from an operator-approved Reviewed Evidence Manifest on the data volume. Both forms of evidence are bound to the readable revision.
+
+- Uses:
+  - → `sharepoint` Microsoft SharePoint — Reads the bound reader’s approved folder, file revisions and content [Microsoft Graph]
+  - → `entra` Microsoft Entra ID — Exchanges a delegated refresh token and verifies its reader and tenant [OAuth 2.0, Microsoft Graph]
+  - → `googleDrive` Google Drive — Reads a delegated reader’s Google Drive inventory, file versions and exports [HTTPS]
+  - → `confluenceCloud` Confluence Cloud — Reads a delegated reader’s pages and attachment revisions [HTTPS]
+  - → `domino` HCL Domino — Reads a delegated reader’s authorized view, notes and attachments [HTTPS]
+  - → `wkConvert` Document conversion — Prepares authorized documents and attachments [in-process]
+  - → `apiCollectionsIngest` Collections ingestion — Indexes prepared document projections [in-process]
+  - → `appState` App state — Reads scoped vault secrets and publishes revision-bound reader access [SQL]
+- Used by:
+  - ← `wkRuntime` Job runtime — Runs delegated reader refresh jobs [in-process]
+
 ##### Document conversion — `wkConvert`
 
 *Component · Python*
 
-The one document-to-markdown converter behind every ingest path: Docling or markitdown for Office, LibreOffice resave for legacy formats, pypdfium2 with heading and table reconstruction for PDF, LLM OCR for scans without a text layer, vision transcription for images. It reports a deterministic error class rather than emitting wrong structure.
+The one document-to-markdown converter behind every ingest path: Docling or markitdown for Office, LibreOffice resave for legacy formats, pypdfium2 with heading and table reconstruction for PDF, page-selective offline Docling OCR for selected scopes and vision OCR for legacy scan paths, vision transcription for images. It reports a deterministic error class rather than emitting wrong structure.
 
 - Uses:
+  - → `documentOcrRunner` Optional document OCR runner — Sends authorized PDF bytes and selected page numbers for optional instance-local CPU OCR [Unix socket]
   - → `anthropic` Anthropic API — Scan OCR and image transcription [HTTPS]
   - → `vertex` Google Vertex AI — Scan OCR and image transcription on Vertex [HTTPS]
   - → `wkAnonymize` Anonymization — Builds its LLM client through the anonymization client factory [in-process]
@@ -3060,6 +3151,8 @@ The one document-to-markdown converter behind every ingest path: Docling or mark
 - Used by:
   - ← `apiCollectionsIngest` Collections ingestion — Text extraction [in-process]
   - ← `gwFileIntake` File intake and previews — Converts a deck to PDF with LibreOffice [in-process]
+  - ← `wkDocumentSources` Document source synchronization — Prepares authorized documents and attachments [in-process]
+  - ← `documentOcrRunner` Optional document OCR runner — Produces digest-bound staged OCR results for offline batches [File]
   - ← `wkCrawler` SharePoint crawler — Converts each file to markdown [in-process]
 
 ##### Anonymization — `wkAnonymize`
@@ -3097,6 +3190,7 @@ The LLM stage after a crawl: each document is read once with one system prompt p
   - → `appState` App state — Graph facts, the LLM response cache and per-connection facts state [SQL]
   - → `wkAnonymize` Anonymization — Builds its LLM client and retry classification through the anonymization client factory [in-process]
 - Used by:
+  - ← `apiCollectionsApi` Collections and fact graph API — Ontology builder impact: documents already read and their cost estimate [in-process]
   - ← `wkRuntime` Job runtime — sharepoint-facts-extraction [in-process]
   - ← `wkCrawler` SharePoint crawler — Starts the facts pass after a crawl [in-process]
   - ← `wkConvert` Document conversion — Classifies and records provider rate-limit conditions [in-process]
@@ -3135,6 +3229,7 @@ A provider-agnostic structured-extraction client built from the instance ai bloc
   - ← `wkKnowledgePackaging` Knowledge packaging and digests — Digest regeneration [in-process]
   - ← `wkBrainPages` Brain pages — Subject assignment, page writing and sentence checking, comment classification and the on-demand audit [in-process]
   - ← `wkArtifactsJobs` Artifacts maintenance jobs — Summary and code-review prompts [in-process]
+  - ← `wkBrainScore` Brain Score runs — Reads an Expected answer into checks, judges an answer and diagnoses a miss, labelled brain_score in the ledger [in-process]
   - ← `cliAdminData` Admin commands for data, access and the instance — agnes admin autodoc generates table descriptions [in-process]
 
 #### Content and analytics
@@ -3322,6 +3417,19 @@ Artifacts background work: draining the two-phase blob-deletion outbox, expiring
   - ← `apiArtifactsService` Artifacts service — Queues summarize and the security review for each head version [job queue]
   - ← `wkRuntime` Job runtime — artifacts blob delete, reconcile, summarize, code-review, usage, visit-closing and thumbnail-fill jobs [in-process]
 
+##### Brain Score runs — `wkBrainScore`
+
+*Component · Python*
+
+Behind the brain_score switch: the brain-score-run job, claimed only by a process that runs chat. It plans every question as every Persona, then asks each answer as a headless chat session bound to the Persona (the Persona's data access, admin powers off, read-only, a fresh workspace purged at the end), at most a few at once and one at a time per Persona, rechecking before each attempt that the admin may still view as the Persona. It grades each answer and its path, marks an Answer changed, writes a diagnosis for each miss, and stores the score. A run reserves its cost against its budget before each attempt and stops at the budget, on cancel, when the switch goes off or when authority is lost; a reclaimed job releases the attempts left running. Postgres-only.
+
+- Uses:
+  - → `gwChatManager` ChatManager — Runs each answer as a headless chat session bound to the Persona on the live ChatManager, and archives it when the attempt ends [in-process]
+  - → `wkLlmClient` LLM extraction client — Reads an Expected answer into checks, judges an answer and diagnoses a miss, labelled brain_score in the ledger [in-process]
+  - → `appState` App state — Runs, attempts, grades, reserved cost and diagnoses; reads sets, questions and Expected answers [SQL]
+- Used by:
+  - ← `wkRuntime` Job runtime — brain-score-run, claimed only by a process that runs chat [in-process]
+
 ##### Brain pages — `wkBrainPages`
 
 *Component*
@@ -3335,6 +3443,28 @@ Behind the brain_pages switch: the brain-pages-sync job (every five minutes; pay
   - → `appState` App state — Subjects, item assignments, restructure history, per-sentence sources, comment links and audit findings; reads memory items and proposals [SQL]
 - Used by:
   - ← `wkRuntime` Job runtime — brain-pages-sync, brain-pages-settle and brain-pages-audit [in-process]
+
+##### Brain test cleanup — `wkBrainTesting`
+
+*Component*
+
+The brain-test-cleanup job (daily) deletes the hidden test data of every Brain Score run past its 7-day retention: each row tagged with the run, in every table the Brain loop writes, children first; the run's brain_test_data row stays, marked deleted. Every reader of the Brain skips such rows unless that run is bound (src/brain_testing), so a test on a real instance is seen only by admins. Postgres-only.
+
+- Uses:
+  - → `appState` App state — Deletes the rows a Brain Score run tagged and marks its test data deleted [SQL]
+- Used by:
+  - ← `wkRuntime` Job runtime — brain-test-cleanup [in-process]
+
+### Optional document OCR runner — `documentOcrRunner`
+
+*Container · Python, Docling.rs, ONNX Runtime*
+
+Isolated Docling CPU service for instance-local OCR requests. The same offline runner can process an operator-staged PDF batch with CUDA when provisioned on a GPU host. It receives PDF bytes and requested pages, and has no source credentials or publication authority.
+
+- Uses:
+  - → `wkConvert` Document conversion — Produces digest-bound staged OCR results for offline batches [File]
+- Used by:
+  - ← `wkConvert` Document conversion — Sends authorized PDF bytes and selected page numbers for optional instance-local CPU OCR [Unix socket]
 
 ### Scheduler — `scheduler`
 
@@ -3430,7 +3560,7 @@ The only container with the Docker socket mounted (host-side tooling such as the
   - → `renderBrowser` Render browser — Creates the job network, runs one browser container per render from its own image, removes it, and reconciles leftovers every minute [Docker socket]
   - → `renderEgressProxy` Render egress proxy — Creates the job's egress proxy with its allowlist and removes it with the job [Docker socket]
   - → `previewBrowser` Preview browser — Creates the preview network and the long-lived preview browser, runs one screenshot per docker exec, recycles it and reconciles leftovers every minute [Docker socket]
-  - → `previewEgressProxy` Preview egress proxy — Creates the preview egress proxy with the reader host allowlist and removes it with the preview browser [Docker socket]
+  - → `previewEgressProxy` Preview egress proxy — Creates the preview egress proxy with the reader host or app host allowlist and removes it with the preview browser [Docker socket]
   - → `stepEgressProxy` Workflow step egress proxy — Creates the step's internal network and its egress proxy with the step's hosts, the Agnes address and the lease before the sandbox starts; removes both with the sandbox and sweeps leftovers whose sandbox is gone [Docker socket]
   - → `sandboxMetadataGuard` Sandbox metadata guard — Creates it in the sandbox's network namespace for every sandbox start, waits for its verdict and removes it [Docker socket]
   - → `api` role: api — Reports data-app container lifecycle events for the audit log [HTTP]
@@ -3444,6 +3574,7 @@ The only container with the Docker socket mounted (host-side tooling such as the
   - ← `apiRender` Render service — Builds the render image and runs one render job [HTTP]
   - ← `apiRender` Render service — Takes one artifact preview screenshot at a time and asks for a recycle after a problem [HTTP]
   - ← `apiDataApps` Hosted data apps — Up, stop, resume, status and logs; starts an App job run by hand [HTTP]
+  - ← `apiRender` Render service — Takes one app screenshot at a time with a job-bound grant cookie and a ready marker [HTTP]
   - ← `apiInstanceAdmin` Instance admin and operations — Support bundle probes the sidecar [HTTP]
   - ← `gwProvider` Sandbox providers — up, pause, resume, rm and stdin; NDJSON frame stream; file read and write [HTTP + bearer]
   - ← `wkRuntime` Job runtime — data-app-jobs-due starts, polls, stops and removes App job containers [HTTP]
@@ -3508,9 +3639,9 @@ One long-lived container per apps-runner from the Agnes image that photographs a
 A long-lived instance of the egress-proxy code (the apps-runner's own image) for the preview browser, on its internal network and Docker's default bridge, allowing only the reader host and the reader origin's port. Created and thrown away together with the preview browser.
 
 - Uses:
-  - → `api` role: api — Artifact version pages, assets and shared data snapshots on the reader host, opened with an identity-less preview grant [HTTPS]
+  - → `api` role: api — Artifact version pages, assets and shared data snapshots on the reader host, opened with an identity-less preview grant; a hosted app's own subdomain, opened with a job-bound screenshot grant cookie [HTTPS]
 - Used by:
-  - ← `appsRunner` apps-runner — Creates the preview egress proxy with the reader host allowlist and removes it with the preview browser [Docker socket]
+  - ← `appsRunner` apps-runner — Creates the preview egress proxy with the reader host or app host allowlist and removes it with the preview browser [Docker socket]
   - ← `previewBrowser` Preview browser — Every navigation, redirect and subresource [HTTP proxy, CONNECT]
 
 ### Workflow step egress proxy — `stepEgressProxy`
@@ -3624,6 +3755,28 @@ Short-lived Python child process, one per Sheet operation (create, import, apply
 
 - Used by:
   - ← `apiSheetEngine` Sheet engine — Starts one per operation; request and workbook in as files in a private working directory, result read back from it [subprocess, files]
+
+### Excel ingest parser — `xlsxParser`
+
+*Container · Python, openpyxl, DuckDB*
+
+Short-lived Python child process for each large worksheet read. Inspects the worksheet cells, keeps compatible column types, and hands typed parquet and the names of mixed columns back to the caller. Excel archive expansion and DuckDB memory are bounded, the parser uses a disposable working directory, each caller process runs at most two of these children at once, and the process group is killed at the deadline.
+
+- Used by:
+  - ← `apiCollectionsIngest` Collections ingestion — Reads large Excel sheets and returns typed parquet before replacing a table [subprocess, stdio, files]
+  - ← `gwChatApi` Chat API — Reads large Excel uploads registered as chat workspace tables [subprocess, stdio, files]
+
+### HTTP error JSON worker — `httpErrorWorker`
+
+*Container · Python, AnyIO*
+
+Reusable Python child processes that annotate Agnes-generated JSON server errors above 1 MiB. The web process passes response bytes and the resolved request ID over pipes. AnyIO starts workers on demand and terminates an active worker when its call is cancelled.
+
+- Used by:
+  - ← `api` role: api — Sends large error JSON and its request ID and receives the annotated bytes [stdio]
+  - ← `gateway` role: gateway — Sends large error JSON and its request ID and receives the annotated bytes [stdio]
+  - ← `worker` role: worker — Sends large error JSON and its request ID and receives the annotated bytes [stdio]
+  - ← `apiMiddleware` HTTP middleware — Sends error JSON above 1 MiB with the request ID for annotation [stdio]
 
 ### Hosted data app — `dataApp`
 
@@ -3794,6 +3947,8 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `apiDirectory` Directory API — org_sources, directory_source_rows, directory_imports, directory_admin_edits and directory_people, and the user_org_attributes read model derived from them; reads users [SQL]
   - ← `apiPeople` People API — job_descriptions, help_records, directory_corrections, agent_units, capabilities and capability_evidence; agents.parent_agent_id, agents.unit_path and agent_contacts.is_backup; reads users, agents, group members and grants [SQL]
   - ← `apiInstanceAdmin` Instance admin and operations — The admin queue counts open directory_corrections and agents whose owner was deactivated [SQL]
+  - ← `apiArtifactsPreparedNumbers` Prepared numbers — artifact_prepared_consents and artifact_prepared_results (sealed results, wrapped keys) [SQL]
+  - ← `apiBrainScore` Brain Score API — Brain Score sets, questions, Expected answers, Personas, runs, attempts and their grades [SQL]
   - ← `gwChatApi` Chat API — chat_sessions, chat_messages and durable pending-turn receipts [SQL]
   - ← `gwAgentSessions` Agent sessions API — agent_runs, jobs, session artifacts, main conversations, topics and post receipts [SQL]
   - ← `gwChatChannels` Chat Channels — chat_channels, members, scope items, threads, messages, turns and the seat session rows [SQL]
@@ -3808,6 +3963,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `gwContributedChannels` Contributed channels and Collaborative Sessions — chat_channel_contributions, guard rails, invitations, member requests, tool calls and artifact grants [SQL]
   - ← `gwSharingRules` Sharing Rules and colleagues — agent_exchange_policies [SQL]
   - ← `wkRuntime` Job runtime — claim_next, heartbeat, complete and fail on jobs; LISTEN agnes_jobs wakeup [SQL]
+  - ← `wkDocumentSources` Document source synchronization — Reads scoped vault secrets and publishes revision-bound reader access [SQL]
   - ← `wkKnowledgeRepositoryIndex` Personal Knowledge Repository index — knowledge_repository_files, \_chunks and \_links rows and indexed_sha [SQL]
   - ← `wkPush` Push delivery — Devices, delivery ledger, pending Inbox notifications, artifacts, workflows and agents for access checks, PATs, sessions and the signing keys in the vault [SQL]
   - ← `wkProductJobs` Agent, support, voice and wallet jobs — agent_job_protocol, agent_runs, historical scheduled-result messages and receipts, the agent notify outbox, agent tasks and questions, issue_triage and issue_responder_moves, the Issue Connector feed events it numbers and purges, wallet and voice call rows [SQL]
@@ -3821,6 +3977,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `wkDatabricks` Databricks connector — table_registry and source_connections [SQL]
   - ← `wkSnowflake` Snowflake connector — Connection secrets and table_registry [SQL]
   - ← `wkClaudeEnterprise` Claude Enterprise connector — Connection secrets and table_registry [SQL]
+  - ← `wkDriveSync` Scheduled document sync — Connection state, service credentials and document mappings [SQL]
   - ← `wkOrchestrator` SyncOrchestrator — sync_state, view ownership and the rebuild advisory lease [SQL]
   - ← `wkExtractContract` Extract contract and remote-attach gate — source_connections, connection secrets and remote table_registry rows [SQL]
   - ← `wkProfiler` Data profiler — Reads the metric-to-table map [SQL]
@@ -3838,7 +3995,9 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `wkKnowledgePackaging` Knowledge packaging and digests — Corpus chunks and files, file corpora and knowledge_digests [SQL]
   - ← `wkMarketplaceSync` Marketplace sync — marketplace_registry rows and sync state [SQL]
   - ← `wkBrainPages` Brain pages — Subjects, item assignments, restructure history, per-sentence sources, comment links and audit findings; reads memory items and proposals [SQL]
+  - ← `wkBrainTesting` Brain test cleanup — Deletes the rows a Brain Score run tagged and marks its test data deleted [SQL]
   - ← `wkArtifactsJobs` Artifacts maintenance jobs — Blob-deletion outbox, reserved versions, counters, usage records, the search index and its heading sections, closing silent visits and their pending engagement webhooks, card thumbnail copies [SQL]
+  - ← `wkBrainScore` Brain Score runs — Runs, attempts, grades, reserved cost and diagnoses; reads sets, questions and Expected answers [SQL]
   - ← `cliAdminData` Admin commands for data, access and the instance — Break-glass grants, metric import and database repair on the server host [SQL]
 
 ### Extracts tree — `extracts`
@@ -4311,9 +4470,10 @@ The cloud computer a Grok Bot works on. It reads skills only from its own skill 
 - **Databricks** — `databricks`: SQL warehouse through the Statement Execution API; Unity Catalog metric views. Linked to: `agnes`, `apiDuckdbSessions`, `apiQuery`, `apiSemanticEngine`, `apiSourceConnections`, `wkDatabricks`, `wkOrchestrator`.
 - **Snowflake** — `snowflake`: Attached through DuckDB's snowflake extension for remote rows and materialized SQL; semantic views. Linked to: `agnes`, `apiDuckdbSessions`, `apiQuery`, `apiSemanticEngine`, `apiSourceConnections`, `wkOrchestrator`, `wkSnowflake`.
 - **Claude Enterprise Analytics API** — `claudeAnalytics`: Anthropic REST API read with an Analytics API key: per-user token usage and engagement of a Claude Enterprise organization; no prompt content. Linked to: `agnes`, `wkClaudeEnterprise`.
+- **Google Drive** — `googleDrive`: Drive v3 REST API for syncing a shared folder under a service account or verifying the file inventory and revisions of an enrolled reader. Linked to: `agnes`, `wkDocumentSources`, `wkDriveSync`.
 - **Atlassian Jira** — `jira`: HMAC-signed webhooks plus REST fetches, SLA polls and consistency checks. Linked to: `agnes`, `apiJiraConnector`, `apiSourceConnections`, `apiWorkflows`.
-- **Microsoft SharePoint** — `sharepoint`: Per-drive Graph delta crawl with change notifications; item permissions mirrored into grants. Linked to: `agnes`, `apiCollectionsApi`, `wkCrawler`, `wkSpFreshness`, `wkSpPermissions`.
-- **Microsoft Entra ID** — `entra`: Single-tenant OIDC sign-in, Graph group sync at sign-in and from the Entra group source, and app-only tokens for SharePoint. Linked to: `agnes`, `apiAuthProviders`, `apiCollectionsApi`, `apiDirectorySync`, `apiGroupSync`, `apiIdentityApi`, `wkCrawler`, `wkSpFreshness`, `wkSpPermissions`.
+- **Microsoft SharePoint** — `sharepoint`: Per-drive Graph delta crawl with change notifications; item permissions mirrored into grants. Linked to: `agnes`, `apiCollectionsApi`, `wkCrawler`, `wkDocumentSources`, `wkSpFreshness`, `wkSpPermissions`.
+- **Microsoft Entra ID** — `entra`: Single-tenant OIDC sign-in, Graph group sync at sign-in and from the Entra group source, and app-only tokens for SharePoint. Linked to: `agnes`, `apiAuthProviders`, `apiCollectionsApi`, `apiDirectorySync`, `apiGroupSync`, `apiIdentityApi`, `wkCrawler`, `wkDocumentSources`, `wkSpFreshness`, `wkSpPermissions`.
 - **Google Workspace** — `googleWorkspace`: OIDC sign-in, Admin SDK group sync at sign-in and on a 15-minute staleness check, per-user OAuth for BigQuery passthrough. Linked to: `agnes`, `apiAuthProviders`, `apiDirectorySync`, `apiGroupSync`, `apiSourceAccess`, `apiSourceConnections`.
 - **OIDC identity provider** — `oidcIdp`: Okta or another OIDC provider configured at runtime for sign-in; the Okta Management API for group sync. Linked to: `agnes`, `apiAuthProviders`, `apiDirectorySync`, `apiGroupSync`, `apiIdentityApi`.
 - **Anthropic API** — `anthropic`: Claude models, reached through the broker or by server-side components. Linked to: `agnes`, `apiBroker`, `gwChatManager`, `gwToolRuntime`, `gwTurnHandoff`, `wkAnonymize`, `wkConvert`, `wkFacts`, `wkLlmClient`, `wkPersonalAgent`, `wkWorkflowWatcher`.
@@ -4326,7 +4486,7 @@ The cloud computer a Grok Bot works on. It reads skills only from its own skill 
 - **LLM dispatcher** — `llmDispatcher`: Deprecated optional proxy the broker forwards /v1/messages to instead of Anthropic (LLM_DISPATCHER_URL); the LLM gateway replaces it. Linked to: `agnes`, `apiBroker`.
 - **LLM gateway** — `llmGateway`: An Anthropic-compatible endpoint the instance's owner runs, such as a LiteLLM proxy, that chat sends its model calls to when chat.llm.provider is gateway. Linked to: `agnes`, `apiBroker`, `gwChatManager`, `wkPersonalAgent`.
 - **Gemini Live API** — `geminiLive`: Realtime voice model for phone and browser calls. Linked to: `agnes`, `apiVoice`.
-- **Object store** — `objectStore`: S3-compatible buckets: the parquet distribution mirror behind 15-minute signed URLs, artifact blobs and harvested chat files. Linked to: `agnes`, `apiArtifactsBlobStore`, `apiArtifactsReader`, `apiManifest`, `cli`, `cliPull`, `gwAgentSessions`, `gwArtifacts`, `gwChatApi`, `wkMirror`, `workstation`.
+- **Object store** — `objectStore`: S3-compatible buckets: the parquet distribution mirror behind 15-minute signed URLs, artifact blobs and harvested chat files. Linked to: `agnes`, `apiArtifactsBlobStore`, `apiArtifactsReader`, `apiManifest`, `apiRender`, `cli`, `cliPull`, `gwAgentSessions`, `gwArtifacts`, `gwChatApi`, `wkMirror`, `workstation`.
 - **Marketplace git repositories** — `marketplaceRepos`: Admin-registered Claude Code marketplaces cloned nightly, and the asset hosts their metadata points to. Linked to: `agnes`, `wkMarketplaceSync`.
 - **Git hosts** — `gitHosts`: Customer git repositories: semantic-model sources, the initial workspace template and agents' git remotes. Linked to: `agnes`, `apiBroker`, `apiSemanticEngine`, `apiWorkspaceTemplates`.
 - **DuckDB extension repository** — `duckdbExtensions`: Community and core extensions installed at startup and named by \_remote_attach. Linked to: `agnes`, `apiDuckdbSessions`, `wkOrchestrator`.
@@ -4359,3 +4519,5 @@ The cloud computer a Grok Bot works on. It reads skills only from its own skill 
 - **iPhone app** — `iphoneApp`: The native Agnes app for an iPhone: signs in through the browser approval with PKCE, holds its own PAT, chats with the user's agents and registers its APNs device token to receive push notifications. A network-free notification service extension applies each alert's badge count to a SQLite badge store in the App Group container it shares with the app (counts per push binding, no tokens), so the icon badge stays current while the app is closed. Saves artifacts with their Pages on the phone, per server and person, and shows them without a connection in a reader that can send nothing out. Linked to: `analyst`, `apns`, `appleAssociatedDomains`, `caddy`.
 - **Identity-aware edge proxy** — `edgeIdentityProxy`: A proxy such as Cloudflare Access in front of Agnes's MCP endpoint: signs a person in with the company identity provider, forwards each MCP call with a signed identity assertion, and publishes the public keys that verify it. Linked to: `apiMcp`, `mcpClients`.
 - **MCP client** — `mcpClients`: An MCP-capable tool such as Claude Desktop or Cursor connected to Agnes's MCP server with OAuth 2.1 or a PAT. Linked to: `agnes`, `apiMcp`, `caddy`, `edgeIdentityProxy`.
+- **Confluence Cloud** — `confluenceCloud`: Pages and attachments in configured workspaces. Linked to: `agnes`, `wkDocumentSources`, `wkDriveSync`.
+- **HCL Domino** — `domino`: Authorized Notes views, document fields and attachments exposed through Domino REST API. Linked to: `agnes`, `wkDocumentSources`.

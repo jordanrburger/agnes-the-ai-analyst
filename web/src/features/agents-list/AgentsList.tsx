@@ -14,7 +14,6 @@ import { ListPaneHeader } from '../../patterns/ListPaneHeader'
 import { StatusMark } from '../../patterns/StatusMark'
 import { appliedCount, type Facet } from '../../patterns/facets'
 import { PHONE_QUERY, useNarrow } from '../../patterns/useNarrow'
-import { useMotionEnv } from '../../patterns/motion/motionEnv'
 import { AgentRow, onListKeys } from './AgentRow'
 import {
   AGENT_FACETS,
@@ -140,7 +139,6 @@ export function AgentsList({
   canChat?: boolean
 }) {
   const phone = useNarrow(PHONE_QUERY)
-  const nextLook = useMotionEnv().look
   const menu = useFacetMenu()
   const templateMenu = useFacetMenu()
   const scheduledView = view === 'scheduled'
@@ -150,7 +148,7 @@ export function AgentsList({
     ? [...scheduledAgents.active.map((i) => i.agent), ...scheduledAgents.paused]
     : arranged
   const focusId = shown.some((a) => a.id === openId) ? openId : shown[0]?.id
-  const pills = agentTabs(!nextLook).map((v) => ({
+  const pills = agentTabs(false).map((v) => ({
     value: v.value,
     label: v.label,
     count: v.value === 'needs_you' && needsYou > 0 ? needsYou : undefined,

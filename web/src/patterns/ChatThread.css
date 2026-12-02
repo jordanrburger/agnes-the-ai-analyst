@@ -116,6 +116,14 @@
   margin-top: 12px;
 }
 
+.chat-time-mark {
+  color: var(--ds-text-muted);
+  font-size: var(--fs-12, 12px);
+  line-height: var(--lhr-12);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
 .chat-answer-actions {
   display: flex;
   flex-wrap: wrap;
@@ -143,14 +151,6 @@
 .chat-answer-actions button svg {
   width: 15px;
   height: 15px;
-}
-
-.chat-answer-actions__time {
-  order: 1;
-  color: var(--ds-text-muted);
-  font-size: var(--fs-12, 12px);
-  line-height: var(--lhr-12);
-  font-variant-numeric: tabular-nums;
 }
 
 .chat-process [class~='tw:pt-4'][class~='tw:gap-4'] {

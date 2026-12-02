@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import secrets
 from collections.abc import Callable, Iterable, Sequence
+from datetime import datetime
 from typing import Any
 
 import sqlalchemy as sa
@@ -10,6 +11,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import IntegrityError
 
+from src.brain_testing.visibility import visible
 from src.models.company_decisions import CompanyDecision, DecisionRequest, DecisionRequestVote
 from src.repositories.memory_open_questions_pg import question_key_sql
 
@@ -56,7 +58,7 @@ class DecisionRequestsPgRepository:
         self._decisions = CompanyDecision.__table__
 
     def _one(self, conn: Connection, request_id: str, *, lock: bool = False) -> dict[str, Any] | None:
-        stmt = sa.select(self._t).where(self._t.c.id == request_id)
+        stmt = sa.select(self._t).where(self._t.c.id == request_id, visible(self._t))
         if lock:
             stmt = stmt.with_for_update()
         row = conn.execute(stmt).mappings().first()
@@ -90,7 +92,9 @@ class DecisionRequestsPgRepository:
 
     def _open_for_key(self, conn: Connection, question_key: str) -> dict[str, Any] | None:
         stmt = (
-            sa.select(self._t).where(self._t.c.question_key == question_key, self._t.c.status == OPEN).with_for_update()
+            sa.select(self._t)
+            .where(self._t.c.question_key == question_key, self._t.c.status == OPEN, visible(self._t))
+            .with_for_update()
         )
         row = conn.execute(stmt).mappings().first()
         return dict(row) if row else None
@@ -105,8 +109,31 @@ class DecisionRequestsPgRepository:
         with self._engine.connect() as conn:
             return self._one(conn, request_id)
 
+    def memory_conflicts(
+        self,
+        *,
+        statuses: Sequence[str],
+        since: datetime | None,
+        limit: int,
+        until: datetime | None = None,
+        by_settled: bool = False,
+    ) -> list[dict[str, Any]]:
+        t = self._t
+        settled = sa.func.coalesce(t.c.decided_at, t.c.closed_at, t.c.updated_at)
+        moment = settled if by_settled else t.c.requested_at
+        stmt = sa.select(t).where(t.c.origin == ORIGIN_MEMORY_CONFLICT, t.c.status.in_(list(statuses)), visible(t))
+        if since is not None:
+            stmt = stmt.where(settled >= since)
+        if until is not None:
+            stmt = stmt.where(moment <= until)
+        stmt = stmt.order_by(moment.desc(), t.c.id).limit(limit)
+        with self._engine.connect() as conn:
+            return [dict(r) for r in conn.execute(stmt).mappings()]
+
     def find_open_for_key(self, question_key: str) -> dict[str, Any] | None:
-        stmt = sa.select(self._t).where(self._t.c.question_key == question_key, self._t.c.status == OPEN)
+        stmt = sa.select(self._t).where(
+            self._t.c.question_key == question_key, self._t.c.status == OPEN, visible(self._t)
+        )
         with self._engine.connect() as conn:
             row = conn.execute(stmt).mappings().first()
             return dict(row) if row else None
@@ -114,7 +141,7 @@ class DecisionRequestsPgRepository:
     def voters(self, request_id: str) -> list[str]:
         stmt = (
             sa.select(self._votes.c.user_id)
-            .where(self._votes.c.request_id == request_id)
+            .where(self._votes.c.request_id == request_id, visible(self._votes))
             .order_by(self._votes.c.created_at, self._votes.c.user_id)
         )
         with self._engine.connect() as conn:
@@ -126,7 +153,7 @@ class DecisionRequestsPgRepository:
             return {}
         stmt = (
             sa.select(self._votes.c.request_id, sa.func.count())
-            .where(self._votes.c.request_id.in_(ids))
+            .where(self._votes.c.request_id.in_(ids), visible(self._votes))
             .group_by(self._votes.c.request_id)
         )
         with self._engine.connect() as conn:
@@ -137,7 +164,7 @@ class DecisionRequestsPgRepository:
         if not ids or not user_id:
             return set()
         stmt = sa.select(self._votes.c.request_id).where(
-            self._votes.c.request_id.in_(ids), self._votes.c.user_id == user_id
+            self._votes.c.request_id.in_(ids), self._votes.c.user_id == user_id, visible(self._votes)
         )
         with self._engine.connect() as conn:
             return {r[0] for r in conn.execute(stmt)}
@@ -222,7 +249,7 @@ class DecisionRequestsPgRepository:
         passed_first: bool = False,
     ) -> list[dict[str, Any]]:
         t = self._t
-        stmt = sa.select(t).where(t.c.status.in_(list(statuses)))
+        stmt = sa.select(t).where(t.c.status.in_(list(statuses)), visible(t))
         if domain_id is not None:
             stmt = stmt.where(t.c.domain_id == domain_id)
         for term in (q or "").split():
@@ -231,7 +258,7 @@ class DecisionRequestsPgRepository:
         if scope == "mine":
             if not user_id:
                 return []
-            voted = sa.select(self._votes.c.request_id).where(self._votes.c.user_id == user_id)
+            voted = sa.select(self._votes.c.request_id).where(self._votes.c.user_id == user_id, visible(self._votes))
             reach = self._reach(reach_domain_ids, reach_domainless)
             own = t.c.requested_by == user_id
             stmt = stmt.where(
@@ -289,7 +316,7 @@ class DecisionRequestsPgRepository:
     def passed_question_keys(self) -> set[str]:
         t = self._t
         stmt = sa.select(t.c.question_key).where(
-            t.c.status == OPEN, t.c.origin == ORIGIN_OPEN_QUESTION, t.c.passed_at.is_not(None)
+            t.c.status == OPEN, t.c.origin == ORIGIN_OPEN_QUESTION, t.c.passed_at.is_not(None), visible(t)
         )
         with self._engine.connect() as conn:
             return {str(k) for k in conn.execute(stmt).scalars()}
@@ -326,7 +353,9 @@ class DecisionRequestsPgRepository:
             else:
                 found = (
                     conn.execute(
-                        sa.select(self._decisions).where(self._decisions.c.id == link_decision_id).with_for_update()
+                        sa.select(self._decisions)
+                        .where(self._decisions.c.id == link_decision_id, visible(self._decisions))
+                        .with_for_update()
                     )
                     .mappings()
                     .first()
@@ -360,7 +389,7 @@ class DecisionRequestsPgRepository:
     ) -> dict[str, Any] | None:
         stmt = (
             sa.select(self._t)
-            .where(self._t.c.pending_decision_id == decision["id"], self._t.c.status == OPEN)
+            .where(self._t.c.pending_decision_id == decision["id"], self._t.c.status == OPEN, visible(self._t))
             .with_for_update()
         )
         found = conn.execute(stmt).mappings().first()
@@ -398,6 +427,7 @@ class DecisionRequestsPgRepository:
                 self._t.c.origin == ORIGIN_MEMORY_CONFLICT,
                 self._t.c.origin_ref == proposal_id,
                 self._t.c.status == OPEN,
+                visible(self._t),
             )
             .with_for_update()
         )
@@ -405,7 +435,7 @@ class DecisionRequestsPgRepository:
     def memory_conflict_for(self, proposal_id: str) -> dict[str, Any] | None:
         stmt = (
             sa.select(self._t)
-            .where(self._t.c.origin == ORIGIN_MEMORY_CONFLICT, self._t.c.origin_ref == proposal_id)
+            .where(self._t.c.origin == ORIGIN_MEMORY_CONFLICT, self._t.c.origin_ref == proposal_id, visible(self._t))
             .order_by(sa.case((self._t.c.status == OPEN, 0), else_=1), self._t.c.created_at.desc())
             .limit(1)
         )

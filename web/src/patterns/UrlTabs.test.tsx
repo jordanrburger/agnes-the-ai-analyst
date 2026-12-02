@@ -9,7 +9,7 @@ import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { afterEach, describe, expect, it } from 'vitest'
-import { LeaveGuard } from './leaveGuard'
+import { LeaveGuard, onlyParamsChanged } from './leaveGuard'
 import { UrlTabs, type UrlTabsSource } from './UrlTabs'
 
 const TABS = [
@@ -219,4 +219,11 @@ describe('UrlTabs — changing tabs', () => {
     await user.keyboard('{Enter}')
     await waitFor(() => expect(router.state.location.search).toEqual({ tool: 'cursor' }))
   })
+})
+
+it('counts a change of view params alone as staying on the page', () => {
+  const at = (search: object, pathname = '/p') => ({ pathname, search })
+  expect(onlyParamsChanged(at({ step: 'a' }), at({ step: 'a', q: 'x' }), ['q'])).toBe(true)
+  expect(onlyParamsChanged(at({ step: 'a' }), at({ step: 'b', q: 'x' }), ['q'])).toBe(false)
+  expect(onlyParamsChanged(at({}), at({ q: 'x' }, '/other'), ['q'])).toBe(false)
 })

@@ -4,6 +4,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../../api/client'
 import { SideNav, SidePanel, StateView } from '../../../patterns'
 import { KEYS, artifactDetailApi } from '../../artifact-detail/api'
+import { artifactStatusOn } from '../../artifact-detail/settings'
 import { PagesSection } from '../../artifact-detail/PagesSection'
 import { SpaceSettings } from './SpaceSettings'
 import {
@@ -168,6 +169,7 @@ export function SettingsSheet({
   const { bootstrap } = useRouteContext({ from: '__root__' })
   const agentProfiles = bootstrap.flags?.guards.agent_profiles !== false
   const brand = bootstrap.instance.name
+  const statusOn = artifactStatusOn(bootstrap.artifacts)
   const artifact = useQuery({
     queryKey: ['artifact-viewer', id, 'settings'],
     queryFn: async () => {
@@ -248,11 +250,11 @@ export function SettingsSheet({
     const linkRows = manage && ownership && owner && !trashed && Boolean(a.url)
     const rename = ownership?.rename ?? onRename
     const nameRow = manage && rename && !trashed
-    if (nameRow || (editable && ctx))
+    if (nameRow || (editable && ctx && statusOn))
       items.push({
         id: 'general',
         label: 'General',
-        hint: a.status === 'final' ? 'Final' : undefined,
+        hint: statusOn && a.status === 'final' ? 'Final' : undefined,
         body: (
           <>
             {nameRow && rename && (
@@ -260,7 +262,7 @@ export function SettingsSheet({
                 <NameRows title={a.title ?? ''} onRename={rename} />
               </div>
             )}
-            {editable && ctx && (
+            {editable && ctx && statusOn && (
               <div id="sheet-pd-settings">
                 <LifecycleSection
                   api={api}
@@ -422,7 +424,7 @@ export function SettingsSheet({
               <ReadersSection api={api} id={id} a={a} ctx={ctx} />
             </div>
             <div id="sheet-pd-chat">
-              <ChatSection api={api} id={id} a={a} ctx={ctx} />
+              <ChatSection api={api} id={id} a={a} ctx={ctx} brand={brand} />
             </div>
           </>
         ),
@@ -477,9 +479,10 @@ export function SettingsSheet({
                 trashed={trashed}
                 agentProfiles={agentProfiles}
                 finalEvents={pageContext.data?.settings_redesign_enabled === true}
+                statusEvents={statusOn}
               />
             ) : (
-              <NotificationsSection api={api} id={id} trashed={trashed} />
+              <NotificationsSection api={api} id={id} trashed={trashed} statusEvents={statusOn} />
             )}
           </div>
         ),

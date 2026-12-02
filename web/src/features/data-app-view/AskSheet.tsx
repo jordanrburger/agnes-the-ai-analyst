@@ -45,7 +45,9 @@ export interface AskSheetProps {
   onToggleMode?: (() => void) | null
   onPick: (text: string) => void
   onSend: (text: string) => void
+  onCardSend: (text: string) => void
   onAskAgain: (() => void) | null
+  onSetupEngine?: (() => void) | null
   unavailable: string | null
   empty: { about: string; starters: string[] }
   share?: number
@@ -74,7 +76,9 @@ export function AskSheet({
   onToggleMode = null,
   onPick,
   onSend,
+  onCardSend,
   onAskAgain,
+  onSetupEngine = null,
   unavailable,
   empty,
   share,
@@ -187,7 +191,9 @@ export function AskSheet({
           viewer={viewer}
           onPick={onPick}
           onSend={onSend}
+          onCardSend={onCardSend}
           onAskAgain={onAskAgain}
+          onSetupEngine={onSetupEngine}
           unavailable={unavailable}
           empty={empty}
         />

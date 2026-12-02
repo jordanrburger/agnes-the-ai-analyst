@@ -1,6 +1,7 @@
 import type { ApiClient } from '../../api/client'
 import { ApiError, unwrap } from '../../api/errors'
 import type { components } from '../../api/schema'
+import { STATUS_EVENTS } from '../artifact-detail/settings'
 
 export type WatchChannel = components['schemas']['WatchChannel']
 export type WatchChannelsResponse = components['schemas']['WatchChannelsResponse']
@@ -118,8 +119,11 @@ export const WATCH_EVENTS: { value: WatchEvent; title: string; description: stri
 
 const MANAGER_EVENTS: readonly WatchEvent[] = ['read', 'expiry']
 
-export function watchEventsFor(canManage: boolean): typeof WATCH_EVENTS {
-  return canManage ? WATCH_EVENTS : WATCH_EVENTS.filter((e) => !MANAGER_EVENTS.includes(e.value))
+export function watchEventsFor(canManage: boolean, statusOn = true): typeof WATCH_EVENTS {
+  return WATCH_EVENTS.filter(
+    (e) =>
+      (canManage || !MANAGER_EVENTS.includes(e.value)) && (statusOn || !STATUS_EVENTS.has(e.value)),
+  )
 }
 
 export function digestLabel(minutes: number | null | undefined): string {

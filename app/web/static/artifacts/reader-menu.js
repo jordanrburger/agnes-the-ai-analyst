@@ -653,12 +653,12 @@ html.agnes-presenting .pubmenu-notice { display: none; }
     status.appendChild(el("p", null, text));
   }
 
-  var statusWord = pubStatus === "final" ? "Final" : "Draft";
+  var statusWord = pubStatus === "final" ? "Final" : pubStatus === "draft" ? "Draft" : "";
   if (pageId) {
     statusLine(version ? "Page version " + version : "Page");
-    statusLine(statusWord ? "Artifact · " + statusWord : "");
-  } else {
-    statusLine(version ? "Version " + version + " · " + statusWord : statusWord);
+    if (statusWord) { statusLine("Artifact · " + statusWord); }
+  } else if (version || statusWord) {
+    statusLine(version ? "Version " + version + (statusWord ? " · " + statusWord : "") : statusWord);
   }
 
   if (pubStatus === "final" && expiresAt) {
@@ -717,6 +717,23 @@ html.agnes-presenting .pubmenu-notice { display: none; }
   status.appendChild(freshNote);
   status.appendChild(refreshBtn);
   status.appendChild(refreshHint);
+  var preparedLink = el("a", "pubmenu-copy", "");
+  preparedLink.target = "_blank";
+  preparedLink.rel = "noopener";
+  preparedLink.hidden = true;
+  status.appendChild(preparedLink);
+
+  function renderPreparedLink(info) {
+    var flag = info && info.mode === "viewer" && !info.held && !info.disconnected ? info.prepared : null;
+    if (!flag || !flag.available || !info.consent_url) {
+      preparedLink.hidden = true;
+      return;
+    }
+    var on = flag.consent && flag.state !== "needs_reconsent";
+    preparedLink.textContent = on ? "Stop keeping my numbers ready" : "Keep my numbers ready";
+    preparedLink.href = info.consent_url;
+    preparedLink.hidden = false;
+  }
 
   function state() {
     return (window.Agnes && typeof window.Agnes.freshness === "function") ? window.Agnes.freshness() : null;
@@ -774,6 +791,7 @@ html.agnes-presenting .pubmenu-notice { display: none; }
 
   function renderFreshness() {
     var info = state();
+    renderPreparedLink(info);
     setRefreshBusy(!!(info && info.refreshing));
     if (info && info.disconnected) {
       /* The data token could not be renewed: nothing more will load. The
@@ -837,7 +855,6 @@ html.agnes-presenting .pubmenu-notice { display: none; }
     } else if (info.last_error && !refusals.length) {
       notes.push("Last refresh reported: " + info.last_error);
     }
-    if (info.truncated) { notes.push("A result hit its row limit and is truncated."); }
     freshNote.hidden = notes.length === 0;
     freshNote.textContent = notes.join(" ");
     var waitUntil = !info.can_refresh ? info.next_allowed_at : null;

@@ -6,6 +6,7 @@ import { pluralize } from '../../patterns/pluralize'
 import { matchesAllTerms, QUICK_FILTER_THRESHOLD } from '../../patterns/quickFilter'
 import { SHARING_LABEL } from '../../patterns/sharing'
 import { copyText } from '../../patterns/useCopy'
+import { copiedLinkMessage } from '../share-dialog/copiedLink'
 import type { ApiClient } from '../../api/client'
 import type { AccessRequestItem, ArtifactDetail, ArtifactDetailApi, PageContext } from './api'
 import type { Reach } from './access'
@@ -335,7 +336,11 @@ export function ArtifactShareDialog({
               variant="secondary"
               disabled={!link}
               disabledReason={link ? undefined : 'This artifact has no published version yet.'}
-              onClick={() => void copyText(link, { copied: 'Link copied' })}
+              onClick={() =>
+                void copyText(link, {
+                  copied: copiedLinkMessage(sharing.savedSummary, sharing.dirty || guestDraft),
+                })
+              }
             >
               Copy link
             </Button>

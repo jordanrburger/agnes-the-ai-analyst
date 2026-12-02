@@ -1,9 +1,10 @@
 from __future__ import annotations
 
+from src.corporate_memory.agreement import AGREEMENT_KEY
 from src.corporate_memory.scope import MemoryReader
 
 import logging
-from collections.abc import Collection, Iterator, Sequence
+from collections.abc import Collection, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -11,6 +12,7 @@ from typing import Any
 from sqlalchemy.engine import Connection
 
 from app.instance_config import get_memory_config
+from src.brain_score.access import may_use_persona
 from src.corporate_memory.check_adoption import adopt_checks
 from src.anonymization import redact_contact_details
 from src.corporate_memory.check_actor import CHECK_RUNNER_ACTOR
@@ -31,11 +33,17 @@ from src.corporate_memory.policy import (
     widened_scope,
 )
 from src.corporate_memory.policy import policy_decision as decide_policy
-from src.corporate_memory.scope import KIND_GROUP, Scope
+from src.corporate_memory.scope import KIND_GROUP, KIND_USER, SUGGESTED_SCOPE_KEY, Scope, suggested_persona
 from src.corporate_memory.proposal_dependencies import manifest_blocks_auto, proposal_files
 from src.corporate_memory.source_gaps import GAP_FIX
 from src.knowledge_directive_scan import scan_for_agent_directives
-from src.repositories import improvement_proposals_repo, memory_checks_repo, memory_items_repo, user_groups_repo
+from src.repositories import (
+    improvement_proposals_repo,
+    memory_checks_repo,
+    memory_items_repo,
+    user_groups_repo,
+    users_repo,
+)
 from src.repositories.improvement_proposals_pg import (
     MERGED_FROM_KEY,
     PASSED_TO_OWNERS_KEY,
@@ -86,14 +94,65 @@ ALREADY_KNOWN_EARLY_NOTE = (
 )
 
 
+CONTENT_HIDDEN = "content_hidden"
+CONTENT_HIDDEN_MESSAGE = (
+    "Brain Score found this answering as a person you may not view as, so only an admin who may view as them "
+    "can read or decide it."
+)
+
+
 class ReviewError(Exception):
-    def __init__(self, code: str, status: int) -> None:
+    def __init__(self, code: str, status: int, message: str | None = None) -> None:
         super().__init__(code)
         self.code = code
         self.status = status
+        self.message = message
 
 
-def _validate(action: str, payload: dict[str, Any]) -> None:
+def persona_hidden(proposal: Mapping[str, Any], actor_id: str | None) -> bool:
+    persona = suggested_persona(proposal)
+    return persona is not None and (not actor_id or not may_use_persona(actor_id, persona))
+
+
+def hidden_among(proposals: Sequence[Mapping[str, Any]], actor_id: str | None) -> set[str]:
+    verdicts: dict[str, bool] = {}
+    for proposal in proposals:
+        persona = suggested_persona(proposal)
+        if persona is not None and persona not in verdicts:
+            verdicts[persona] = persona_hidden(proposal, actor_id)
+    return {str(p["id"]) for p in proposals if verdicts.get(suggested_persona(p) or "", False)}
+
+
+def hidden_proposal_ids(proposal_ids: Sequence[str | None], actor_id: str | None) -> set[str]:
+    wanted = [str(pid) for pid in dict.fromkeys(proposal_ids) if pid]
+    if not wanted:
+        return set()
+    return hidden_among(improvement_proposals_repo().by_ids(wanted, reader=MemoryReader.organisation()), actor_id)
+
+
+def _require_persona_visible(proposal: Mapping[str, Any], actor_id: str | None) -> None:
+    if actor_id is not None and persona_hidden(proposal, actor_id):
+        raise ReviewError(CONTENT_HIDDEN, 403, CONTENT_HIDDEN_MESSAGE)
+
+
+def _suggested_person(action: str, payload: dict[str, Any], scope: Scope) -> bool:
+    return (
+        action == "create"
+        and scope.kind == KIND_USER
+        and str(scope) == payload.get(SUGGESTED_SCOPE_KEY)
+        and not payload["domain_ids"]
+        and users_repo().get_by_id(str(scope.user_id)) is not None
+    )
+
+
+def _narrowest(original: dict[str, Any], edits: dict[str, Any] | None) -> dict[str, Any] | None:
+    suggested = original.get(SUGGESTED_SCOPE_KEY)
+    if not suggested or (edits or {}).get("scope") or (edits or {}).get("audience"):
+        return edits
+    return {**(edits or {}), "scope": suggested}
+
+
+def _validate(action: str, payload: dict[str, Any], actor_id: str | None = None) -> None:
     if action == "retire":
         return
     if not payload["statement"]:
@@ -103,7 +162,10 @@ def _validate(action: str, payload: dict[str, Any]) -> None:
     except ValueError:
         raise ReviewError("invalid_scope", 422) from None
     if not scope.organisational:
-        raise ReviewError("invalid_scope", 422)
+        if not _suggested_person(action, payload, scope):
+            raise ReviewError("invalid_scope", 422)
+        if not actor_id or not may_use_persona(actor_id, str(scope.user_id)):
+            raise ReviewError("persona_not_viewable", 403)
     if scope.kind == KIND_GROUP and user_groups_repo().get(scope.group_id) is None:
         raise ReviewError("invalid_scope", 422)
 
@@ -266,14 +328,20 @@ def _withdrawn_long_enough(conn: Connection, proposal_id: str) -> bool:
     return withdrawn is not None and withdrawn <= datetime.now(UTC) - EVIDENCE_WITHDRAWN_GRACE
 
 
-def _autopilot_allows(conn: Connection, proposal: dict[str, Any]) -> bool:
-    from src.corporate_memory.autopilot import autopilot_on, held_for_people
+def _autopilot_allows(conn: Connection, proposal: dict[str, Any], decision: str) -> bool:
+    from src.corporate_memory.autopilot import HELD_CONFLICT, autopilot_on, held_for_people
+    from src.corporate_memory.conflict_reports import SCREENED_KEY
 
     if not autopilot_on() or _withdrawn_at(conn, proposal["id"]) is not None:
         return False
     held = held_for_people(
         proposal, target_scope=_target_scope(proposal, conn), manifest_unknown=manifest_blocks_auto(proposal)
     )
+    if held == HELD_CONFLICT and decision == "reject":
+        payload = proposal.get("payload") or {}
+        agreement = payload.get(AGREEMENT_KEY)
+        lost = isinstance(agreement, dict) and bool(agreement.get("lost_to"))
+        return lost or not payload.get(SCREENED_KEY)
     return held is None
 
 
@@ -281,7 +349,7 @@ def _policy_allows(conn: Connection, proposal: dict[str, Any], actor_id: str | N
     from src.corporate_memory.autopilot import AUTOPILOT_ACTOR
 
     if actor_id == AUTOPILOT_ACTOR:
-        return _autopilot_allows(conn, proposal)
+        return _autopilot_allows(conn, proposal, decision)
     if decision == "reject":
         latest = memory_checks_repo().latest_evaluation(proposal["id"], reader=MemoryReader.organisation())
         return actor_id is None and (
@@ -319,6 +387,8 @@ def decide(
     as_new_item: bool = False,
     skill_applied: dict[str, Any] | None = None,
 ) -> dict:
+    from src.corporate_memory.autopilot import AUTOPILOT_ACTOR
+
     if decision not in ("approve", "reject"):
         raise ReviewError("invalid_decision", 422)
     if policy_decision not in POLICY_DECISIONS:
@@ -338,6 +408,8 @@ def decide(
         proposal = proposals.lock(proposal_id, conn=conn)
         if proposal is None:
             raise ReviewError("proposal_not_found", 404)
+        if policy_decision != "auto":
+            _require_persona_visible(proposal, actor_id)
         original = proposal["payload"] or {}
         as_owner = curated is not None and owner_may_see(owned_metric_ids, proposal, readable_domains=owner_domain_ids)
         if as_owner:
@@ -376,8 +448,9 @@ def decide(
         else:
             if decision == "approve" and edits and "new_text" in edits:
                 raise ReviewError("fields_not_editable", 422)
-            if decision == "approve":
+            if decision == "approve" or actor_id == AUTOPILOT_ACTOR:
                 _require_unchanged(proposal, expected_statement, expected_title)
+                edits = _narrowest(original, edits)
             payload = merged_payload(original, edits) if decision == "approve" else original
             if decision == "approve":
                 payload["edited_fields"] = edited_fields(original, payload) if edits else []
@@ -395,7 +468,7 @@ def decide(
             if policy_decision == "auto" and not _policy_allows(conn, rechecked, actor_id, decision):
                 raise ReviewError("policy_declined", 409)
             if decision == "approve":
-                _validate(proposal["action"], payload)
+                _validate(proposal["action"], payload, actor_id)
                 if proposal.get("target_id"):
                     items.lock_items(_locked_items(proposal, payload), conn=conn)
                 widened_from = widened_scope({**proposal, "payload": payload}, _target_scope(proposal, conn))
@@ -424,7 +497,9 @@ def decide(
                 conn=conn,
             )
             if is_conflict(proposal):
-                closed_request = _close_conflict_request(conn, proposal_id, decision, actor_id, policy_decision)
+                closed_request = _close_conflict_request(
+                    conn, proposal_id, decision, actor_id, policy_decision, payload.get(AGREEMENT_KEY)
+                )
     if closed_request is not None:
         _announce_closed(closed_request, actor_id)
     if (
@@ -507,6 +582,7 @@ def edit_statement(
     expected_title: str | None = None,
     discard_original: bool = False,
     curated: set[str] | None = None,
+    actor_id: str | None = None,
 ) -> dict:
     if discard_original and curated is not None:
         raise ReviewError("admin_only_option", 403)
@@ -516,6 +592,7 @@ def edit_statement(
         proposal = proposals.lock(proposal_id, conn=conn)
         if proposal is None:
             raise ReviewError("proposal_not_found", 404)
+        _require_persona_visible(proposal, actor_id)
         original = proposal["payload"] or {}
         if curated is not None and original.get("admin_only") is True:
             raise ReviewError("not_a_curator", 403)
@@ -643,6 +720,7 @@ def merge_proposals(
         if keep is None or other is None:
             raise ReviewError("proposal_not_found", 404)
         for proposal in (keep, other):
+            _require_persona_visible(proposal, actor_id)
             payload = proposal["payload"] or {}
             if curated is not None and payload.get("admin_only") is True:
                 raise ReviewError("not_a_curator", 403)
@@ -725,12 +803,27 @@ def _lock_conflict_request(conn: Connection, proposal_id: str) -> None:
     decision_requests_repo().lock_memory_conflict(conn, proposal_id)
 
 
+def lock_for_decision(conn: Connection, proposal_id: str) -> dict[str, Any] | None:
+    _lock_conflict_request(conn, proposal_id)
+    proposal = improvement_proposals_repo().lock(proposal_id, conn=conn)
+    if proposal is not None and proposal.get("target_id"):
+        memory_items_repo().lock_items(_locked_items(proposal, proposal.get("payload") or {}), conn=conn)
+    return proposal
+
+
 def _close_conflict_request(
-    conn: Connection, proposal_id: str, decision: str, actor_id: str | None, policy_decision: str
+    conn: Connection,
+    proposal_id: str,
+    decision: str,
+    actor_id: str | None,
+    policy_decision: str,
+    agreement: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
     from src.repositories import decision_requests_repo
 
-    if policy_decision == "auto":
+    if agreement and agreement.get("note"):
+        note = f"Settled by agreement: {agreement['note']}"
+    elif policy_decision == "auto":
         note = "Applied automatically: the newer statement came from the knowledge's owner."
     elif decision == "approve":
         note = "Resolved in memory review: the newer statement was applied."
@@ -1009,7 +1102,12 @@ def _audit_policy_apply(proposal_id: str, result: dict, owner: str | None) -> No
 
 
 def retire_item(
-    item_id: str, *, curated: set[str] | None = None, actor_id: str | None = None, note: str | None = None
+    item_id: str,
+    *,
+    curated: set[str] | None = None,
+    actor_id: str | None = None,
+    note: str | None = None,
+    expected_revision: int | None = None,
 ) -> dict:
     items = memory_items_repo()
     with items.transaction() as conn:
@@ -1019,6 +1117,10 @@ def retire_item(
         _require_curated(
             curated, items.domain_ids_for([item_id], conn=conn, reader=MemoryReader.organisation()).get(item_id, [])
         )
+        if expected_revision is not None:
+            current = items.get(item_id, conn=conn, reader=MemoryReader.organisation()) or {}
+            if int(current.get("revision") or 0) != expected_revision:
+                raise ReviewError("item_changed", 409)
         if not items.retire(item_id, by=actor_id, note=note, conn=conn):
             raise ReviewError("target_not_active", 409)
         retired = items.get(item_id, conn=conn, reader=MemoryReader.organisation())

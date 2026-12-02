@@ -22,6 +22,7 @@ import {
 } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import { copyText } from '../../patterns/useCopy'
+import { copiedLinkMessage } from '../share-dialog/copiedLink'
 import { byUrgency, type NoteItem } from '../../patterns/Note'
 import { LeaveGuard } from '../../patterns/leaveGuard'
 import { abilities, confirmCopy, type ConfirmKind } from './actions'
@@ -71,7 +72,7 @@ import { ArtifactShareDialog } from './ArtifactShareDialog'
 import { SharingSummary } from './SharingSummary'
 import { useArtifactSharing } from './useArtifactSharing'
 import { ShareLinks } from './ShareLinks'
-import { validUntilDate } from './settings'
+import { artifactStatusFact, validUntilDate } from './settings'
 import { useFocusOnHash } from './useFocusOnHash'
 import { useSettingsSections } from './useSettingsSections'
 import { SummarySection } from './SummarySection'
@@ -147,10 +148,11 @@ const dataModeOf = (panel: { settings?: { data_mode: string } | null }) => {
   return isDataMode(mode) ? mode : 'none'
 }
 
-const subscriptionsMeta = (hooks: readonly unknown[] = [], watching: readonly unknown[] = []) =>
-  hooks.length + watching.length > 0
-    ? pluralize(hooks.length + watching.length, 'webhook')
-    : undefined
+const subscriptionsMeta = (hooks?: readonly unknown[], watching?: readonly unknown[]) =>
+  hooks && watching ? pluralize(hooks.length + watching.length, 'webhook') : undefined
+
+const watchMeta = (watching?: readonly unknown[]) =>
+  watching ? (watching.length > 0 ? 'Watching' : 'Not watching') : undefined
 
 const DECISIONS_ANCHOR = 'pd-decisions'
 const CONNECTION_SECTIONS = new Set([
@@ -227,6 +229,7 @@ export function useArtifactDetailPage(
   agentProfiles: boolean,
   sheetsEnabled: boolean,
   enabled = true,
+  statusOn = true,
 ): DetailPageProps<ArtifactPage> {
   const client = useMemo(() => artifactDetailApi(api), [api])
   const queryClient = useQueryClient()
@@ -343,6 +346,7 @@ export function useArtifactDetailPage(
     redesigned,
     Boolean(page.data?.context.is_owner),
     agentProfiles,
+    statusOn,
   )
   const [confirm, setConfirm] = useState<ConfirmKind | null>(null)
   const [prompt, setPrompt] = useState<Prompt>(null)
@@ -438,7 +442,7 @@ export function useArtifactDetailPage(
   const copyArtifactLink = async (url: string) => {
     if (!inlineSharing) return copy(url)
     await copyText(url, {
-      copied: `Link copied. Current access: ${sharing.savedSummary}.${sharing.dirty ? ' Your sharing changes are not saved.' : ''}`,
+      copied: copiedLinkMessage(sharing.savedSummary, sharing.dirty),
       failed: 'Could not copy — select and copy manually',
     })
   }
@@ -588,7 +592,10 @@ export function useArtifactDetailPage(
       const remaining = expires - Date.now()
       const reminder = (artifact.effective_expiry_reminder_days ?? 0) * 86400000
       const needsReview =
-        context.settings_redesign_enabled && Number.isFinite(expires) && remaining <= reminder
+        statusOn &&
+        context.settings_redesign_enabled &&
+        Number.isFinite(expires) &&
+        remaining <= reminder
       const items: NoteItem[] = (context.settings_redesign_enabled ? context.reach.checks : [])
         .filter((check) => check.tone !== 'ok')
         .map((check, index) => ({
@@ -712,6 +719,7 @@ export function useArtifactDetailPage(
       const editAction =
         isSheetArtifact(artifact) || entry?.route === 'sheet' ? sheetEditAction : documentEditAction
       const headerShare = !editAction && context.quick_share_enabled && can.owner && !can.trashed
+      const statusFact = artifactStatusFact(artifact.status, artifact.expires_at, statusOn)
       const menu: OverflowMenuItem[] = [
         ...links.map((link) => ({
           label: `Copy ${link.label} link`,
@@ -728,7 +736,12 @@ export function useArtifactDetailPage(
             ]
           : []),
         ...(context.settings_redesign_enabled && can.manage && !can.trashed
-          ? [{ label: 'Settings…', onSelect: () => openSection('lifecycle') }]
+          ? [
+              {
+                label: 'Settings…',
+                onSelect: () => openSection(statusOn ? 'lifecycle' : 'pd-readers'),
+              },
+            ]
           : []),
         ...(can.rename ? [{ label: 'Rename…', onSelect: () => setPrompt('rename') }] : []),
         ...(can.rotate ? [{ label: 'Rotate link', onSelect: () => openConfirm('rotate') }] : []),
@@ -805,17 +818,7 @@ export function useArtifactDetailPage(
                   ? `Version ${artifact.head_version}`
                   : 'No published version',
               },
-              {
-                label: 'Status',
-                value:
-                  artifact.status === 'final'
-                    ? artifact.expires_at && Date.parse(artifact.expires_at) <= Date.now()
-                      ? 'Final · Check validity'
-                      : 'Final · Ready for use'
-                    : artifact.status === 'trashed'
-                      ? 'In trash'
-                      : 'Draft',
-              },
+              ...(statusFact ? [{ label: 'Status', value: statusFact }] : []),
               ...(versions.data?.data
                 .filter(
                   (version) => version.number === artifact.head_version && version.finalized_at,
@@ -936,18 +939,22 @@ export function useArtifactDetailPage(
                   { label: 'Your access', value: roleName(context.level) },
                   { label: 'Live data', value: context.reach.data.text },
                   ...systems,
-                  {
-                    label: 'Content valid until',
-                    value: artifact.expires_at ? (
-                      <Timestamp
-                        value={validUntilDate(artifact.expires_at)}
-                        mode="absolute"
-                        dateOnly
-                      />
-                    ) : (
-                      'No end date'
-                    ),
-                  },
+                  ...(statusOn
+                    ? [
+                        {
+                          label: 'Content valid until',
+                          value: artifact.expires_at ? (
+                            <Timestamp
+                              value={validUntilDate(artifact.expires_at)}
+                              mode="absolute"
+                              dateOnly
+                            />
+                          ) : (
+                            'No end date'
+                          ),
+                        },
+                      ]
+                    : []),
                   {
                     label: 'Created',
                     value: (
@@ -1050,6 +1057,7 @@ export function useArtifactDetailPage(
                             apiClient={api}
                             artifact={{ id: artifactId, title: artifact.title ?? '' }}
                             agentProfiles={agentProfiles}
+                            statusEvents={statusOn}
                           />
                         </div>
                       </div>
@@ -1187,6 +1195,7 @@ export function useArtifactDetailPage(
                   people={context.shared_people ?? []}
                   peopleCount={context.shared_people_count}
                   ownerLabel={context.owner_label}
+                  isOwner={context.is_owner}
                   brand={instanceName}
                   publicLinks={context.public_links}
                   canShare={can.owner && !can.trashed}
@@ -1465,6 +1474,7 @@ export function useArtifactDetailPage(
                     client={client}
                     apiClient={api}
                     finalEventsEnabled={Boolean(context.settings_redesign_enabled)}
+                    statusEventsEnabled={statusOn}
                     artifact={{ id: artifactId, title: artifact.title ?? '' }}
                     agentProfiles={agentProfiles}
                     trashed={can.trashed}
@@ -1478,7 +1488,7 @@ export function useArtifactDetailPage(
                 {
                   id: 'pd-notifications',
                   title: 'Watch this artifact',
-                  meta: (watches.data ?? []).length > 0 ? 'Watching' : undefined,
+                  meta: watchMeta(watches.data),
                   collapsible: 'closed' as const,
                   body: (
                     <WatchSection
@@ -1487,6 +1497,7 @@ export function useArtifactDetailPage(
                       artifact={{ id: artifactId, title: artifact.title ?? '' }}
                       agentProfiles={agentProfiles}
                       canManage={can.manage}
+                      statusEvents={statusOn}
                     />
                   ),
                 },

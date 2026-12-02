@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import pytest
 import sqlalchemy as sa
+from fastapi import HTTPException
 
+from app.api.ontology import _draft_impact, _resolve_document_text, _suggested_sample, _visible_draft
 from src.sharepoint_access import read_model
 from src.sharepoint_access.scope import (
     ReadScope,
@@ -162,7 +164,68 @@ def test_document_mode_hides_sharepoint_origin_from_a_collection_reader(world, m
     assert scope.sp_allows_file("f_up")
     assert not scope.sp_allows_file("f_sp")
     assert not scope.sp_allows_file("missing")
-    assert scope.widened_by_file_grant(COL_A).file_visible("f").text == "f.sp_origin <> 'sharepoint'"
+    assert scope.widened_by_file_grant(COL_A).file_visible("f").text == (
+        "f.sp_origin <> 'sharepoint' AND "
+        "NOT EXISTS (SELECT 1 FROM document_source_collections dsc WHERE dsc.collection_id = f.corpus_id)"
+    )
+
+
+def test_ontology_draft_evidence_and_counts_follow_the_callers_text_restriction(world, monkeypatch):
+    from src.repositories import users_repo
+
+    monkeypatch.setattr(read_model, "current", lambda: "document")
+    low_gid = _make_group("rs-low")
+    _grant_collection(group_id=low_gid, collection_id=COL_A)
+    users_repo().create(id="low", email="low@test.com", name="Low")
+    _add_member("low", low_gid)
+    user = _dict_user("low")
+    scope = read_scope_for_request(user)
+    assert scope.can_read_corpus(COL_A) and scope.sp_allows_file("f_up")
+
+    quote = {"quote": "q", "collection_id": COL_A, "file_id": "f_up"}
+    draft = _visible_draft({"node_types": {"t": {"builder_example": quote}}, "dry_run_results": quote}, scope)
+    assert draft["node_types"] == {"t": {}} and draft["dry_run_results"] is None
+    with pytest.raises(HTTPException) as refused:
+        _resolve_document_text(COL_A, "f_up", user, scope)
+    assert refused.value.status_code == 404
+    with pytest.raises(HTTPException) as empty:
+        _suggested_sample(COL_A, 4, scope)
+    assert empty.value.status_code == 422
+
+    with world["engine"].begin() as conn:
+        conn.execute(sa.text("UPDATE corpus_files SET processing_status = 'indexed'"))
+    sample = {"document_sample": [{"collection_id": COL_B, "file_id": "f_b"}]}
+    assert _draft_impact(sample, scope)["in_scope"]["documents"] == 0
+    assert _draft_impact(sample, read_scope_for_request(_dict_user("reader")))["in_scope"]["documents"] == 1
+
+
+def test_individual_file_search_respects_sharepoint_and_tiered_text_gates(world):
+    from dataclasses import replace
+
+    from app.api.collections import _document_search_scope
+    from src.repositories import corpus_chunks_repo, resource_grants_repo, users_repo
+
+    user = _dict_user("file-reader")
+    users_repo().create(id=user["id"], email=user["email"], name="File Reader")
+    readers = _make_group("individual-file-readers")
+    _add_member(user["id"], readers)
+    _seed_corpus_file(corpus_id=COL_B, file_id="f_acl_denied", sha256="acl-denied")
+    for file_id in ("f_acl_denied", "f_up", "f_b"):
+        resource_grants_repo().create(readers, "corpus_file", file_id, "test-fixture", "required")
+    chunks = corpus_chunks_repo()
+    chunks.add_many([{"corpus_id": COL_B, "file_id": "f_acl_denied", "ordinal": 0, "text": "garnet invoice"}])
+    with world["engine"].begin() as conn:
+        conn.execute(sa.text("UPDATE corpus_files SET sp_origin = 'sharepoint' WHERE id = 'f_acl_denied'"))
+        conn.execute(sa.text("UPDATE corpus_chunks SET text = 'garnet invoice'"))
+
+    reader = replace(read_scope_for_request(user), sp_enforced=True)
+    scope, collections = _document_search_scope(user, reader)
+    assert collections == []
+    assert [row["file_id"] for row in chunks.search_candidates(scope, "garnet", limit=10)] == ["f_b"]
+    assert [row["file_id"] for row in chunks.search_by_filename(scope, ["md"], limit=10)] == ["f_b"]
+    assert chunks.search_candidates(scope.narrowed([COL_A]), "garnet", limit=10) == []
+    narrowed = chunks.search_candidates(scope.narrowed([COL_B]), "garnet", limit=10)
+    assert [row["file_id"] for row in narrowed] == ["f_b"]
 
 
 def test_document_mode_bypass_only_for_authenticated_admin_request(world, monkeypatch):
@@ -184,6 +247,12 @@ def test_document_mode_bypass_only_for_authenticated_admin_request(world, monkey
     assert got["claims"] == {"up", "b"}
     assert got["aliases"] == {"b"}
     assert not internal_scope.unrestricted
+    quotes = {
+        name: {"builder_example": {"quote": "q", "collection_id": COL_A, "file_id": name}} for name in ("f_sp", "f_up")
+    }
+    draft = _visible_draft({"node_types": quotes, "dry_run_results": quotes["f_sp"]["builder_example"]}, internal_scope)
+    assert draft["node_types"] == {"f_sp": {}, "f_up": quotes["f_up"]}
+    assert draft["dry_run_results"] is None
 
     stack_scope = read_scope_for_request({**admin, "credential_surface": "stack"})
     assert not stack_scope.bypass

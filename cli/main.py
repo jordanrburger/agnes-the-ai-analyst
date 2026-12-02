@@ -114,6 +114,7 @@ from cli.commands import workflow_runs as _workflow_runs  # noqa: F401
 from cli.commands import workflow_authority as _workflow_authority  # noqa: F401
 from cli.commands.attachment import attachment_app
 from cli.commands.auth import auth_app
+from cli.commands.brain_score import brain_score_app
 from cli.commands.catalog import catalog_app
 from cli.commands.certification_request import certification_request_app
 from cli.commands.report import report_app
@@ -121,7 +122,6 @@ from cli.commands.certified_query import certified_query_app
 from cli.commands.changelog import changelog_app
 from cli.commands.version import version_app
 from cli.commands.chat import chat_app
-from cli.commands.chief_of_staff import cos_app
 from cli.commands.channel import channel_app
 from cli.commands.collab import collab_app
 from cli.commands.collections import collections_app
@@ -161,11 +161,11 @@ from cli.commands.session_ratings import sessions_app
 from cli.commands.mark_private import mark_private_app
 from cli.commands.marketplace import marketplace_app
 from cli.commands.mcp import mcp_app
+from cli.commands.my_agent import my_agent_app
 from cli.commands.my_stack import my_stack_app
 from cli.commands.onboard import onboard_app
 from cli.commands.open_items import open_items_app
 from cli.commands.onboarded import onboarded_app
-from cli.commands.personal_agent import personal_agent_app
 from cli.commands.profile import profile_app
 from cli.commands.pull import pull_app
 from cli.commands.push import push_app
@@ -647,6 +647,7 @@ app.add_typer(directory_app, name="directory", rich_help_panel=_PANEL_SEMANTICS_
 app.add_typer(help_records_app, name="help-records", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
 app.add_typer(capabilities_app, name="capabilities", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
 app.add_typer(memory_app, name="memory", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
+app.add_typer(brain_score_app, name="brain-score", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
 app.add_typer(knowledge_repo_app, name="knowledge-repo", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
 app.add_typer(groups_app, name="groups", rich_help_panel=_PANEL_LIBRARY_STACK)
 app.add_typer(decision_app, name="decision", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
@@ -659,7 +660,7 @@ app.add_typer(skills_app, name="skills", rich_help_panel=_PANEL_SEMANTICS_KNOWLE
 # --- Agents & Tools ---
 app.command("ask", rich_help_panel=_PANEL_AGENTS_TOOLS)(ask_command)
 app.add_typer(chat_app, name="chat", rich_help_panel=_PANEL_AGENTS_TOOLS)
-app.add_typer(cos_app, name="cos", rich_help_panel=_PANEL_AGENTS_TOOLS)
+app.add_typer(my_agent_app, name="my-agent", rich_help_panel=_PANEL_AGENTS_TOOLS)
 app.add_typer(channel_app, name="channel", rich_help_panel=_PANEL_AGENTS_TOOLS)
 app.add_typer(collab_app, name="collab", rich_help_panel=_PANEL_AGENTS_TOOLS)
 app.add_typer(agent_app, name="agent", rich_help_panel=_PANEL_AGENTS_TOOLS)
@@ -695,7 +696,6 @@ app.add_typer(telemetry_app, name="telemetry", rich_help_panel=_PANEL_LIBRARY_ST
 app.add_typer(artifact_app, name="artifact", rich_help_panel=_PANEL_PUBLISHING_APPS)
 app.command("render", rich_help_panel=_PANEL_PUBLISHING_APPS)(render_command)
 app.add_typer(workflow_app, name="workflow", rich_help_panel=_PANEL_AGENTS_TOOLS)
-app.add_typer(personal_agent_app, name="personal-agent", rich_help_panel=_PANEL_PUBLISHING_APPS)
 app.add_typer(design_system_app, name="design-system", rich_help_panel=_PANEL_PUBLISHING_APPS)
 app.add_typer(content_system_app, name="content-system", rich_help_panel=_PANEL_PUBLISHING_APPS)
 app.add_typer(data_apps_app, name="app", rich_help_panel=_PANEL_PUBLISHING_APPS)
@@ -819,17 +819,20 @@ def main() -> None:
         raise
     except (KeyboardInterrupt, SystemExit):
         raise
-    except UnicodeDecodeError as exc:
-        from cli.lib.user_input import bad_byte
-
-        log = _log_traceback(exc, context="text that is not UTF-8")
-        typer.echo(
-            f"Error: text that is not UTF-8 ({bad_byte(exc)}); if you passed a file or "
-            f"piped input, save it as UTF-8 and try again. Details logged to {log}.",
-            err=True,
-        )
-        sys.exit(1)
     except Exception as exc:  # last-resort net — escaped exceptions are bugs
+        if isinstance(exc, (UnicodeDecodeError, UnicodeEncodeError)):
+            from cli.lib.user_input import bad_argument_byte, bad_byte
+
+            byte = bad_byte(exc) if isinstance(exc, UnicodeDecodeError) else bad_argument_byte(exc)
+            if byte is not None:
+                log = _log_traceback(exc, context="text that is not UTF-8")
+                hint = (
+                    "if you passed a file or piped input, save it as UTF-8 and try again"
+                    if isinstance(exc, UnicodeDecodeError)
+                    else "provide the input as UTF-8 and try again"
+                )
+                typer.echo(f"Error: text that is not UTF-8 ({byte}); {hint}. Details logged to {log}.", err=True)
+                sys.exit(1)
         if isinstance(exc, ModuleNotFoundError):
             from typer.main import get_command
 

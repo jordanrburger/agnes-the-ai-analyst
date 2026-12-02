@@ -108,7 +108,7 @@ def _person(user: Any = Depends(get_current_user)) -> dict:
             status_code=409,
             detail={
                 "error": "personal_artifact_agent_disabled",
-                "message": "the personal artifact agent is switched off on this instance",
+                "message": "Artifact updates is switched off on this instance",
             },
         )
     from src.personal_agent.audience import audience_decision
@@ -127,7 +127,7 @@ def _not_available(reason: str | None) -> HTTPException:
         detail={
             "error": refusal_code(reason),
             "reason": reason,
-            "message": "the personal artifact agent is not available to you on this instance",
+            "message": "Artifact updates is not available to you on this instance",
         },
     )
 
@@ -215,15 +215,15 @@ def list_events(
     return feed.authorized_feed(user, after=after, limit=limit)
 
 
-@router.get("/api/me/personal-agent/settings", response_model=PersonalAgentSettings)
+@router.get("/api/me/artifact-updates/settings", response_model=PersonalAgentSettings)
 def get_settings(user: dict = Depends(_person)) -> dict:
-    """Your personal artifact agent settings."""
+    """Artifact updates settings."""
     from src.repositories import personal_agent_settings_repo
 
     return _settings_out(personal_agent_settings_repo().get(human_id(user)))
 
 
-@router.patch("/api/me/personal-agent/settings", response_model=PersonalAgentSettings)
+@router.patch("/api/me/artifact-updates/settings", response_model=PersonalAgentSettings)
 def update_settings(body: PersonalAgentSettingsUpdate, user: dict = Depends(_person)) -> dict:
     """Change automatic following, the digest time or the time zone; null for either goes back to the instance default."""
     from src.repositories import personal_agent_settings_repo
@@ -408,9 +408,9 @@ def _refuse(exc: Any) -> HTTPException:
 BATCHES_SHOWN = 10
 
 
-@router.get("/api/me/personal-agent", response_model=PersonalAgentStatus)
+@router.get("/api/me/artifact-updates", response_model=PersonalAgentStatus)
 def get_personal_agent(user: dict = Depends(_person)) -> dict:
-    """Your personal artifact agent: whether it wakes, this month's spend, your standing rules and its latest wakes."""
+    """Artifact updates: whether it wakes, this month's spend, your standing rules and its latest wakes."""
     from src.personal_agent import spend
     from src.repositories import (
         personal_agent_batches_repo,
@@ -435,7 +435,7 @@ def get_personal_agent(user: dict = Depends(_person)) -> dict:
     }
 
 
-@router.get("/api/me/personal-agent/digests", response_model=list[DigestOut])
+@router.get("/api/me/artifact-updates/digests", response_model=list[DigestOut])
 def list_digests(
     limit: int = Query(7, ge=1, le=30, description="How many of the latest digests to return."),
     user: dict = Depends(_person),
@@ -446,7 +446,7 @@ def list_digests(
     return digest.render_recent({**user, "id": human_id(user)}, limit)
 
 
-@router.get("/api/me/personal-agent/digests/{digest_id}", response_model=DigestOut)
+@router.get("/api/me/artifact-updates/digests/{digest_id}", response_model=DigestOut)
 def get_digest(digest_id: str, user: dict = Depends(_person)) -> dict:
     """One daily digest of your personal agent, with access rechecked now."""
     from src.personal_agent import digest
@@ -457,7 +457,7 @@ def get_digest(digest_id: str, user: dict = Depends(_person)) -> dict:
     return view
 
 
-@router.post("/api/me/personal-agent/missed", status_code=201, response_model=MissedOut)
+@router.post("/api/me/artifact-updates/missed", status_code=201, response_model=MissedOut)
 def report_missed(body: MissedCreate, user: dict = Depends(_person)) -> dict:
     """Tell your personal agent it should have told you about a change it judged unimportant. Only for changes it judged for you."""
     from src.personal_agent import digest
@@ -511,13 +511,13 @@ def _confirming_person(user: dict = Depends(require_human_credential)) -> dict:
     return _person(user)
 
 
-@router.get("/api/me/personal-agent/rules", response_model=list[RuleItem])
+@router.get("/api/me/artifact-updates/rules", response_model=list[RuleItem])
 def list_rules(user: dict = Depends(_person)) -> list[dict]:
     """Your standing rules for what your personal agent should tell you about, and the changes proposed to them that wait for you to confirm."""
     return _listed_rules(human_id(user))
 
 
-@router.post("/api/me/personal-agent/rules", status_code=202, response_model=RuleItem)
+@router.post("/api/me/artifact-updates/rules", status_code=202, response_model=RuleItem)
 def set_rule(body: RuleCreate, request: Request, user: dict = Depends(_person)) -> dict:
     """Propose a standing rule, or a replacement for one. Only from your own turn in a chat with your personal agent. The rule takes effect only when you confirm it outside the chat."""
     from src.personal_agent import rules
@@ -535,7 +535,7 @@ def set_rule(body: RuleCreate, request: Request, user: dict = Depends(_person)) 
     return _rule_out(row)
 
 
-@router.delete("/api/me/personal-agent/rules/{rule_id}", status_code=204)
+@router.delete("/api/me/artifact-updates/rules/{rule_id}", status_code=204)
 def remove_rule(rule_id: str, request: Request, user: dict = Depends(_person)) -> None:
     """Propose removing a standing rule. Only from your own turn in a chat with your personal agent. The rule stays in force until you confirm the removal outside the chat."""
     from src.personal_agent import rules
@@ -549,7 +549,7 @@ def remove_rule(rule_id: str, request: Request, user: dict = Depends(_person)) -
     )
 
 
-@router.post("/api/me/personal-agent/rules/{rule_id}/confirmation", response_model=RuleItem)
+@router.post("/api/me/artifact-updates/rules/{rule_id}/confirmation", response_model=RuleItem)
 def confirm_rule(rule_id: str, user: dict = Depends(_confirming_person)) -> dict:
     """Confirm a proposed rule or removal so it takes effect. Refused to an agent session, an agent token and any credential that carries a chat session."""
     from src.personal_agent import rules
@@ -567,7 +567,7 @@ def confirm_rule(rule_id: str, user: dict = Depends(_confirming_person)) -> dict
     return _rule_out(row)
 
 
-@router.post("/api/me/personal-agent/rules/{rule_id}/rejection", status_code=204)
+@router.post("/api/me/artifact-updates/rules/{rule_id}/rejection", status_code=204)
 def reject_rule(rule_id: str, user: dict = Depends(_confirming_person)) -> None:
     """Reject a proposed rule or removal. Refused to an agent session, an agent token and any credential that carries a chat session."""
     from src.personal_agent import rules

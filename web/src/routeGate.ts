@@ -91,6 +91,10 @@ export const ENTITY_CHECKS: Record<string, EntityCheck> = {
   decision_item: {
     get: (api) => api.GET('/api/decision-offers'),
   },
+  brain_score_set: {
+    get: (api, p) =>
+      api.GET('/api/admin/brain-score/sets/{set_id}', path({ set_id: p.set_id ?? '' })),
+  },
   directory_person: {
     get: (api, p) => api.GET('/api/directory/person', { params: { query: { email: p.id ?? '' } } }),
   },
@@ -372,7 +376,6 @@ export const ENTITY_CHECKS: Record<string, EntityCheck> = {
 }
 
 const WALLET_ACCESS = new Set(['wallet', 'wallet_settings'])
-const AGENTS_BUILDER_KEYS = ['new', 'template']
 const LIBRARY_BANDS = new Set([
   'apps',
   'skills',
@@ -420,6 +423,19 @@ export function offFor(
   return named ? { ...off, ...named[1] } : off
 }
 
+export function retiredBuilderTarget(search: URLSearchParams): string {
+  if (search.get('open')) {
+    const kept = new URLSearchParams({ open: search.get('open') ?? '' })
+    const schedule = search.get('schedule')
+    if (schedule) kept.set('edit', schedule)
+    if (schedule && search.get('focus') === 'prompt') kept.set('focus', 'prompt')
+    const ask = search.get('ask')
+    if (ask) kept.set('ask', ask)
+    return `/agents?${kept.toString()}`
+  }
+  return '/agents'
+}
+
 export function clientRedirect(
   bootstrap: Bootstrap,
   entry: RouteEntry,
@@ -427,11 +443,10 @@ export function clientRedirect(
   pathname: string,
 ): string | null {
   if (entry.redirect === 'agents_builder') {
-    const opens =
-      (search.get('open') && search.get('section')) ||
-      AGENTS_BUILDER_KEYS.some((key) => search.get(key))
-    return opens ? `/agents/build?${search.toString()}` : null
+    if (search.get('open') && search.get('section')) return retiredBuilderTarget(search)
+    return search.get('new') || search.get('template') ? '/agents' : null
   }
+  if (entry.redirect === 'agent_builder') return retiredBuilderTarget(search)
   if (entry.redirect === 'library_named') {
     return libraryMoves(bootstrap, search) ? `${pathname}?${search.toString()}` : null
   }

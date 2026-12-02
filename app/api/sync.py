@@ -581,7 +581,7 @@ def _run_materialized_pass(
     except (TypeError, ValueError):
         logger.warning(
             "data_source.databricks.statement_timeout_seconds is not numeric "
-            "(%r); using the 900s default. Set a number of seconds or 0 to disable.",
+            "(%r); using the 900s default. Set a positive number of seconds.",
             raw_dbx_timeout,
         )
         t = 900.0
@@ -3053,12 +3053,13 @@ def _chunk_artifact_entries(user) -> list:
     ``/api/collections``.
     """
     from app.api.collections import _accessible_corpus_ids
+    from src.ingest.document_source_access import reserved_collection_ids
     from src.knowledge_packaging import SHAREPOINT_EXCLUDED_KEY, artifact_path, load_state, servable
 
     state = load_state()
     if not state:
         return []
-    allowed = set(_accessible_corpus_ids(user))
+    allowed = set(_accessible_corpus_ids(user)) - reserved_collection_ids()
     names = {c["id"]: c.get("name") for c in file_corpora_repo().list_all()}
     out = []
     for cid in sorted(state):
@@ -3367,7 +3368,12 @@ def _build_manifest_for_user(conn, user: dict) -> dict:
     # consulted by `run_pull` to build a name-based RBAC filter, never for
     # hash/download decisions, so it intentionally does not get these
     # fields.
-    _signed_url_store, _mirror_index = _resolve_signed_url_context()
+    from app.auth.scoring_identity import active_binding, is_scoring_caller
+
+    _signed_url_store: ObjectStore | None = None
+    _mirror_index: dict = {}
+    if active_binding() is None and not is_scoring_caller(user):
+        _signed_url_store, _mirror_index = _resolve_signed_url_context()
     tables = {}
     for state in all_states:
         reg = _reg_for(state)
@@ -3569,7 +3575,7 @@ def sync_manifest(
     homepage card.
     """
     from app.auth.session_principal import PRINCIPAL_TYPES
-    from app.auth.view_as import active_ticket
+    from src.source_access.principal import is_view_as
 
     # ``last_pull_at`` / the audit row belong to a HUMAN pull. A restricted
     # principal (co-session or agent-session sandbox) has no user row to
@@ -3594,7 +3600,7 @@ def sync_manifest(
     # this mode owes. Only the two writes with no such interception are
     # skipped: the stamp on the target's row, and the usage event under their
     # name.
-    viewing_as = active_ticket() is not None
+    viewing_as = is_view_as(user)
     if not isinstance(user, PRINCIPAL_TYPES):
         try:
             if not viewing_as:

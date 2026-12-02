@@ -12,6 +12,8 @@ ROOT = {"id": "root1", "email": "root@test.com"}
 
 _SIGN_IN_OUTCOMES = {
     ("POST", "/api/users/{user_id}/identity-relink"): 200,
+    ("POST", "/api/users/{user_id}/email"): 422,
+    ("POST", "/api/users/{user_id}/merge"): 422,
     ("DELETE", "/api/admin/sso/identities/{user_id}"): 404,
     ("DELETE", "/api/admin/group-sources/okta/bindings/{user_id}"): 404,
     ("DELETE", "/api/admin/group-sources/entra/bindings/{user_id}"): 404,

@@ -50,6 +50,7 @@ export function useSettingsSections(
   redesigned = false,
   reminderOwner = false,
   agentProfiles = false,
+  statusOn = true,
 ): SettingsSections {
   const forms = useFormSections()
   const formRecord = useRef<{ artifact: ArtifactDetail; context: PageContext } | null>(null)
@@ -260,7 +261,7 @@ export function useSettingsSections(
                     redesigned ? reminderOwner : owner,
                     context.settings_redesign_enabled,
                   ),
-                  'Saved',
+                  redesigned ? 'Publication settings saved.' : 'Lifecycle settings saved.',
                 ),
             },
             recordKey,
@@ -309,7 +310,10 @@ export function useSettingsSections(
               fields: readerFields,
               values: readersInitial,
               onSubmit: (values) =>
-                save(readersBody(values, items, artifact.reader_menu_hidden), 'Saved'),
+                save(
+                  readersBody(values, items, artifact.reader_menu_hidden),
+                  'Reader experience saved.',
+                ),
             },
             recordKey,
           ),
@@ -356,12 +360,13 @@ export function useSettingsSections(
                 },
               ],
               values: chatInitial,
-              onSubmit: (values) => save(chatBody(values, chatInitial), 'Saved'),
+              onSubmit: (values) =>
+                save(chatBody(values, chatInitial), `Ask ${brand} settings saved.`),
             },
             recordKey,
           ),
         })
-      return sections
+      return statusOn ? sections : sections.filter((section) => section.id !== 'lifecycle')
     },
   }
 }

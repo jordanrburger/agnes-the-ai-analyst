@@ -383,6 +383,54 @@ def test_resent_row_with_unchanged_ctag_downloads_nothing(env, pg_env):  # noqa:
     assert env.downloads == ["item-new"]
 
 
+def test_changed_file_uses_current_scope_preparation_and_keeps_the_feed_cursor(env, pg_env, monkeypatch):  # noqa: F811
+    source_connections_repo().update(
+        "conn1",
+        config={
+            "scopes": [
+                {
+                    "source_scope_id": "folder-a",
+                    "drive_id": DRIVE,
+                    "collection_id": "col_a",
+                    "preparation_profile": "docling-cpu",
+                    "preparation_revision": "revision",
+                }
+            ]
+        },
+    )
+    stable_id = "graph:item-updated"
+    file_id = "f-item-updated"
+    _seed_corpus_file(corpus_id="col_a", file_id=file_id, path="folder-a/item-updated.md")
+    _link(file_id, "col_a", stable_id)
+    state_key = f"sp-delta:{DRIVE}"
+    crawler.save_state("conn1", {"ctags": {stable_id: "docling:revision\nc0"}}, shard_key=state_key)
+    env.page = [_file("item-updated", "folder-a")]
+    profiles: list[str] = []
+
+    def convert(self, *args, preparation_profile="default", **kwargs):
+        profiles.append(preparation_profile)
+        return SimpleNamespace(ok=True, markdown="updated document", rescue="", image_count=0)
+
+    def update(self, **kwargs):
+        assert (kwargs["collection_id"], kwargs["stable_id"], kwargs["markdown"]) == (
+            "col_a",
+            stable_id,
+            "updated document",
+        )
+        return file_id, False
+
+    monkeypatch.setattr(FakePool, "convert", convert)
+    monkeypatch.setattr(PgIngestor, "ingest", update)
+
+    result = content_delta.run_content_delta("conn1", DRIVE)
+
+    assert result["status"] == "done" and result["changed"] == 1
+    assert profiles == ["docling-cpu"]
+    assert env.delta_urls == [f"{DELTA}?token=c0"]
+    assert env.downloads == ["item-updated"]
+    assert crawler.load_state("conn1", shard_key=state_key)["ctags"][stable_id] == "docling:revision\nc1"
+
+
 def test_file_in_an_excluded_subtree_is_not_ingested_without_a_path(env, pg_env):  # noqa: F811
     source_connections_repo().update(
         "conn1",

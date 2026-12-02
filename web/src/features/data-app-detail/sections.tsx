@@ -19,6 +19,7 @@ import {
   FileText,
   History,
   KeyRound,
+  PanelLeft,
   Settings,
   Share2,
   ShieldCheck,
@@ -28,6 +29,7 @@ import {
   Users,
 } from '@keboola/design/icons'
 import { CopyFromLiveNote } from '../data-app-code/CopyFromLiveDialog'
+import { AppMenuSettings } from '../app-menu/AppMenuSettings'
 import { useMemo, useState, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { ApiClient } from '../../api/client'
@@ -75,7 +77,6 @@ import { useFilesQuery } from './useFilesQuery'
 import { QueryCostSection } from './queryCost'
 import { UsageSection } from './usage'
 import { AgentAccessBlock } from './AgentAccess'
-import { SignalsBlock } from './Signals'
 import { IDENTITY_COPY, OWNER_SHARED_WARNING, identityKind } from './identityCopy'
 import { CAN_SEE, ownerNameOf, readsAs, whatYouSee, whoCanOpen } from './accessWords'
 import { collaboratorLabel, useCollaborators } from './collaborators'
@@ -91,7 +92,12 @@ import { formatBytes } from '../../patterns/numberFormat'
 import { parseEnv } from './env'
 import { useSecretsQuery, useTablesQuery } from './queries'
 import { sectionVisibility } from './sectionVisibility'
-import { IDLE_TIMEOUT_DEFAULT, formatIdleTimeout } from './summaries'
+import {
+  IDLE_TIMEOUT_DEFAULT,
+  accessSummary,
+  formatIdleTimeout,
+  identitySummary,
+} from './summaries'
 import type { SectionSummaries } from './useSectionSummaries'
 
 const IDENTITY_OPTIONS: SelectOption[] = [
@@ -266,6 +272,7 @@ interface SectionsContext {
   canChat: boolean
   agentAccess: boolean
   openShare?: () => void
+  codeSearch?: { file?: string; view?: string }
   codeOpen?: boolean | null
   onCodeOpenChange?: (open: boolean) => void
   summaries?: SectionSummaries
@@ -680,7 +687,7 @@ function DescriptionOverrideSection({
       onSubmit: async (values) => {
         const description = typeof values.description === 'string' ? values.description : ''
         await client.patch(app.slug, { description, confirm_broad_share: false })
-        toast('Saved', 'success')
+        toast('Description override saved.', 'success')
         await queryClient.invalidateQueries({ queryKey: DETAIL_QUERY_KEY(app.slug) })
       },
     },
@@ -1185,7 +1192,7 @@ export function FilesSection({
                 files_cache_ttl_s: filesCacheSecondsToSave(values),
                 confirm_broad_share: false,
               })
-              toast('Saved', 'success')
+              toast('Caching settings saved.', 'success')
               await queryClient.invalidateQueries({ queryKey: DETAIL_QUERY_KEY(app.slug) })
             },
           },
@@ -1504,7 +1511,7 @@ export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSe
       id: 'access',
       icon: <Users aria-hidden size={16} />,
       title: 'People & access',
-      meta: 'Who can open it and who can change sharing',
+      meta: accessSummary(app),
       collapsible: 'closed',
       body: (
         <AccessSection
@@ -1521,7 +1528,7 @@ export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSe
       id: 'identity',
       icon: <Database aria-hidden size={16} />,
       title: 'Data identity',
-      meta: 'Whose data the app shows its viewers',
+      meta: identitySummary(app),
       collapsible: 'closed',
       body: (
         <IdentitySection
@@ -1545,29 +1552,27 @@ export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSe
       body: <AgentAccessBlock api={ctx.api} slug={app.slug} isAdmin={ctx.isAdmin} />,
     })
   }
-  if (visible.signals) {
+  if (app.kind === 'hosted' && ctx.agentAccess && ctx.isAdmin && !app.is_draft) {
     sections.push({
-      id: 'signals',
-      icon: <Bell aria-hidden size={16} />,
-      title: 'Signals',
-      meta: summary?.signals ?? 'Which signals from this app reach your Inbox and Home',
+      id: 'app-menu',
+      icon: <PanelLeft aria-hidden size={16} />,
+      title: 'Left menu',
+      meta: 'Show this app’s pages as a section of the left menu',
       collapsible: 'closed',
       body: (
-        <SignalsBlock
+        <AppMenuSettings
           api={ctx.api}
           slug={app.slug}
           appName={app.name}
-          canManage={ctx.canManage}
-          canChat={ctx.canChat}
+          visibility={app.visibility}
+          form={ctx.form}
         />
       ),
     })
   }
   if (app.kind === 'hosted') {
     const codeAtFirst =
-      !app.deployed_sha ||
-      Boolean(new URLSearchParams(window.location.search).get('file')) ||
-      window.location.hash === '#code'
+      !app.deployed_sha || Boolean(ctx.codeSearch?.file) || window.location.hash === '#code'
     const codeOpen = ctx.codeOpen ?? codeAtFirst
     sections.push({
       id: 'code',
@@ -1582,6 +1587,8 @@ export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSe
           api={ctx.api}
           app={app}
           active={codeOpen}
+          initialPath={ctx.codeSearch?.file}
+          initialView={ctx.codeSearch?.view}
           below={
             ctx.canManage && !app.is_draft && app.repo_mode === 'internal' ? (
               <PushAccessSection api={ctx.api} app={app} />
