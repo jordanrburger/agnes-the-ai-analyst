@@ -161,7 +161,7 @@ out.
 |---|---|---|
 | Branch | `proto/<topic>` | any other |
 | Simulated data or behaviour | allowed; marked on screen with `scenario.sh simulated "<text>"` and listed under `Simulated:` | not allowed: `Simulated: nothing` |
-| Shared patterns, rules, gates, agents, skills | never edited; a pattern not approved for the page is built in the feature folder and listed under `Proposals:` | patterns may change when the change needs them (the catalogue's ladder, `.claude/rules/frontend-patterns.md`); rules, gates, agents and skills stay closed while the branch changes UI, unless the person says the task is about them: `python3 scripts/dev/ui_flow.py tooling "<their words>"` |
+| Shared patterns, rules, gates, agents, skills | rules, gates, agents and skills are never edited. A shared pattern is edited only to fix a finding of this change, under the two conditions in *Prototype mode*, and is listed under `Proposals:`; a pattern not approved for the page is built in the feature folder and listed under `Proposals:` | patterns may change when the change needs them (the catalogue's ladder, `.claude/rules/frontend-patterns.md`); rules, gates, agents and skills stay closed while the branch changes UI, unless the person says the task is about them: `python3 scripts/dev/ui_flow.py tooling "<their words>"` |
 | A defect that was there before | reported, never fixed | fixed in the same PR when it is on a screen the change touches and the fix is small; otherwise reported |
 | Reporting such a defect | one Linear issue per shared pattern or screen, searched for first, never one per finding; with no Linear tool connected, draft the issue text under `Existing defects:` | the same |
 | Known defects of the change | listed in the note and shown to the person | each fixed, or accepted by a person (`accepted by <name>` in its own item), before the PR is ready; `gh pr ready` and a create with `--head` run from that branch's own checkout |
@@ -193,6 +193,16 @@ of finished work. They do nothing technical: no git, no setup, no code.
   `AGNES_VERIFY_AUTH=real` with an invented person shows "no permission",
   `reset-demo.sh` starts fresh. Details: the `verify-agnes-app` skill,
   *Demo world and scenarios*.
+- **Fix the reviewer's findings of this change** before you write the result,
+  in the feature code or in a shared pattern. A pattern is edited only when
+  both hold: the edit is the change the pattern itself should get (the page
+  stops working around the pattern; never a special case added for this one
+  page), and every other page that uses the pattern looks and behaves as
+  before. Find those pages (`grep -rl "<Pattern>" web/src`), add one state
+  per page to the inventory and compare its before and after captures. Name
+  each edited pattern under `Proposals:` with the pages that use it. A
+  finding whose only fix is a workaround, or changes another page, stays
+  under `Known defects:` with that reason.
 - **View-as is unchanged.** Use it as it is.
 - **Commit as you go** on the `proto/*` branch.
 - When the request came from a persona critique, walk it again after the
