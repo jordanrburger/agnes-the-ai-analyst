@@ -292,6 +292,7 @@ title 200 characters, note 500 characters.
 | MCP tool | CLI | REST | Who |
 |---|---|---|---|
 | `artifact_data` | `agnes artifact data ID` | `GET /api/artifacts/{id}/data` | readers (SQL shown to Editors) |
+| `artifact_data_status` | `agnes artifact data-status ID` | `GET /api/artifacts/{id}/live-data-status` | readers |
 | `artifact_refresh` | `agnes artifact data ID --refresh` | `POST /api/artifacts/{id}/data/refresh` | Editors, `shared` mode |
 | `artifact_data_settings` | `agnes artifact data-settings ID [--mode] [--identity] [--cadence] [--remote] [--public-snapshot] [--lock NAME] [--unlock NAME]` | `GET` / `PUT /api/artifacts/{id}/data-settings` | Editors |
 | `artifact_code_review` | `agnes artifact code-review ID [--version N] [--rerun]` | `GET /api/artifacts/{id}/code-review`, `POST .../code-review/rerun` | Editors, admins |

@@ -112,6 +112,13 @@ def _plain(value: Decimal) -> Decimal:
     return value.quantize(Decimal(1)) if value == value.to_integral_value() else value.normalize()
 
 
+def _padded_ambiguity(stated: Decimal) -> bool:
+    if stated.normalize().as_tuple().exponent != -3:
+        return False
+    unpadded = find_amounts(format(stated.normalize(), "f") + "%")
+    return len(unpadded) == 1 and unpadded[0].alt_value is not None
+
+
 def value_tolerance(amount: Amount, approximate: bool) -> Decimal:
     stated = abs(amount.value)
     raw_exponent = stated.as_tuple().exponent
@@ -123,7 +130,7 @@ def value_tolerance(amount: Amount, approximate: bool) -> Decimal:
         exponent = normal if isinstance(normal, int) else 0
     else:
         exponent = min(exponent, 0)
-        if amount.percent and exponent == -4 and stated.normalize().as_tuple().exponent == -3:
+        if amount.percent and exponent == -4 and _padded_ambiguity(stated):
             exponent = -3
     return Decimal(10) ** exponent / 2
 

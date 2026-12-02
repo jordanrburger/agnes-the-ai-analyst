@@ -14,6 +14,7 @@ from app.api.artifacts_models import (
     ArtifactDataProgress,
     ArtifactDataStatus,
     ArtifactLiveCursorsChoice,
+    ArtifactLiveDataStatus,
     ArtifactPresenceRoster,
 )
 from app.artifacts.access import human_id, require_artifact_level, require_artifacts_enabled
@@ -64,6 +65,11 @@ router = APIRouter(
     tags=["artifacts"],
     route_class=_NoStoreRoute,
     dependencies=[Depends(require_artifacts_enabled), Depends(_require_viewer_switch)],
+)
+agent_router = APIRouter(
+    tags=["artifacts"],
+    route_class=_NoStoreRoute,
+    dependencies=[Depends(require_artifacts_enabled)],
 )
 _require_read = require_artifact_level("read")
 
@@ -161,6 +167,56 @@ def get_data_status(
     return out
 
 
+@agent_router.get(
+    "/api/artifacts/{artifact_id}/live-data-status",
+    response_model=ArtifactLiveDataStatus,
+    response_model_exclude_unset=True,
+)
+def get_live_data_status(
+    request: Request,
+    version: int | None = Query(
+        default=None,
+        ge=1,
+        le=1_000_000_000,
+        description="The version to report on; omit for the version whose live data readers get.",
+    ),
+    ctx: Any = Depends(_require_read),
+    live: Any = Depends(_live),
+) -> dict:
+    """Live-data state of one version for the caller, with each query's state and timing: for scripts and agents.
+
+    The same service and the same authority rule as the viewer's
+    ``data-status``: per-reader (``viewer`` mode) results only for a person
+    in their own browser session; a personal access token, an agent or
+    view-as gets the shared state, or ``scope: none`` with ``reason:
+    not_observable_to_this_credential``. ``scope`` is ``shared``,
+    ``personal`` or ``none``; ``reason`` tells ``never_run`` from
+    ``not_observable_to_this_credential``, ``held`` and ``no_live_data``.
+    Live data belongs to one version, ``served_version`` (the default); any
+    other version answers ``scope: none`` with ``reason:
+    version_not_current`` (or ``held``) instead of that version's numbers.
+    Each query carries ``state``, ``row_count``, ``refreshed_at``,
+    ``stale_seconds``, ``result_duration_ms`` (the run behind the result
+    shown), ``last_attempt_duration_ms`` and ``last_attempt_status``. A
+    status read never runs a query. Never rows, SQL or error text. Behind the
+    ``artifacts`` switch only.
+    """
+    from app.artifacts.reader_auth import browser_reader
+
+    user, pub, level = ctx
+    _under_limit(STATUS_RATE_LIMIT, "artifact-live-data-status", human_id(user), str(pub["id"]))
+    number = version if version is not None else _served_head(pub)
+    if number is None:
+        raise HTTPException(status_code=404, detail={"error": "version_not_found", "number": None})
+    _live_version(pub, number)
+    caller = _caller(request, user, level)
+    try:
+        return reader_data_status.agent_status_for(live, pub, number, caller, reader=browser_reader(request, user))
+    except ArtifactError as exc:
+        reason = {"reason": exc.extra["reason"]} if exc.extra.get("reason") else {}
+        raise HTTPException(status_code=exc.status, detail={"error": exc.code, **reason}) from exc
+
+
 @router.get(
     "/api/artifacts/{artifact_id}/data-progress",
     response_model=ArtifactDataProgress,
@@ -199,6 +255,13 @@ def _roster_gate(request: Request, user: Any, pub: dict, version: int, page: str
     if not presence.switch_on() or not presence.artifact_open(pub) or not presence.version_live(pub, version, page):
         return None
     return person, presence.visibility_of(person)
+
+
+def _served_head(pub: dict) -> int | None:
+    from src.artifacts.code_review import reader_view
+
+    head = reader_view(pub).get("head_version")
+    return int(head) if head is not None else None
 
 
 def _seen_head(pub: dict, level: str) -> int | None:

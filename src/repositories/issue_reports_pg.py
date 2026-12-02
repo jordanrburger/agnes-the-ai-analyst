@@ -231,6 +231,12 @@ class IssueChangedMeanwhile(Exception):
     pass
 
 
+class UploadFenced(Exception):
+    def __init__(self, reason: str):
+        super().__init__(reason)
+        self.reason = reason
+
+
 class IssueExternallyManaged(Exception):
     """``resolve()`` on a report an external tracker owns.
 
@@ -554,6 +560,32 @@ def _followup_replay(
     ):
         return str(known["comment_id"])
     raise FollowupIdTaken(message_id)
+
+
+def _screenshot_refusal(conn: Connection, issue_id: str, within_seconds: float, *, lock: bool) -> str | None:
+    row = (
+        conn.execute(
+            sa.text(
+                "SELECT screenshot_expected, screenshot_path, external_key, "
+                "created_at > current_timestamp - make_interval(secs => :within) AS in_time "
+                f"FROM issue_reports WHERE id = :id{' FOR UPDATE' if lock else ''}"
+            ),
+            {"id": issue_id, "within": within_seconds},
+        )
+        .mappings()
+        .first()
+    )
+    if row is None:
+        return "missing"
+    if not row["screenshot_expected"]:
+        return "not_expected"
+    if row["screenshot_path"]:
+        return "taken"
+    if row["external_key"]:
+        return "sent"
+    if not row["in_time"]:
+        return "late"
+    return None
 
 
 class IssueReportsPgRepository:
@@ -2828,6 +2860,7 @@ class IssueReportsPgRepository:
         size_bytes: int,
         stored_path: str,
         max_uploads: int,
+        fenced: bool = False,
     ) -> dict[str, Any] | None:
         """Record one uploaded file, or ``None`` when the comment is full.
 
@@ -2870,11 +2903,26 @@ class IssueReportsPgRepository:
                 follow_up=True,
             ):
                 raise IssueRepliesClosed(issue_id)
-            locked = conn.execute(
-                sa.text("SELECT id FROM issue_comments WHERE id = :id FOR UPDATE"), {"id": comment_id}
-            ).scalar()
+            locked = (
+                conn.execute(
+                    sa.text(
+                        "SELECT external_comment_id, external_error, "
+                        "COALESCE(delivery_claimed_until > current_timestamp, false) AS claimed "
+                        "FROM issue_comments WHERE id = :id FOR UPDATE"
+                    ),
+                    {"id": comment_id},
+                )
+                .mappings()
+                .first()
+            )
             if locked is None:
                 raise KeyError(comment_id)
+            if fenced and locked["external_comment_id"]:
+                raise UploadFenced("sent")
+            if fenced and locked["external_error"]:
+                raise UploadFenced("refused")
+            if fenced and locked["claimed"]:
+                raise UploadFenced("claimed")
             held = int(
                 conn.execute(
                     # A file its uploader deleted frees its slot; the sender's
@@ -4216,6 +4264,24 @@ class IssueReportsPgRepository:
 
     def set_screenshot(self, issue_id: str, relative_path: str) -> None:
         self._update(issue_id, "screenshot_path = :v", {"v": relative_path})
+
+    def expected_screenshot_refusal(self, issue_id: str, *, within_seconds: float) -> str | None:
+        with self._engine.connect() as conn:
+            return _screenshot_refusal(conn, issue_id, within_seconds, lock=False)
+
+    def set_expected_screenshot(
+        self, issue_id: str, relative_path: str, place: Callable[[], None], *, within_seconds: float
+    ) -> str | None:
+        with self._engine.begin() as conn:
+            refusal = _screenshot_refusal(conn, issue_id, within_seconds, lock=True)
+            if refusal is not None:
+                return refusal
+            place()
+            conn.execute(
+                sa.text("UPDATE issue_reports SET screenshot_path = :v, updated_at = current_timestamp WHERE id = :id"),
+                {"v": relative_path, "id": issue_id},
+            )
+        return None
 
     def mark_webhook_delivered(self, issue_id: str) -> None:
         self._update(issue_id, "webhook_delivered_at = current_timestamp", {})

@@ -134,6 +134,7 @@ PHRASES: dict[str, str] = {
     "artifact_comment_get": "Read a comment thread on an artifact",
     "artifact_comments": "List the comments on an artifact",
     "artifact_data": "Read the live data behind an artifact",
+    "artifact_data_status": "Check whether an artifact's live data loaded",
     "artifact_decisions": "List the decisions recorded on an artifact",
     "artifact_diff": "Compare two versions of an artifact",
     "artifact_events": "Read the latest activity on artifacts you follow",

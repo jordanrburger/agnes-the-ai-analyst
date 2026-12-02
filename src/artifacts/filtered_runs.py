@@ -11,6 +11,7 @@ from uuid import uuid4
 from src.artifacts import (
     error_text,
     provenance,
+    query_timing,
     reader_filters,
     reader_params,
     result_records,
@@ -393,6 +394,7 @@ class FilteredRuns:
                 "status": "failed",
                 "error": entry.get("error") or "the run failed",
                 **({"error_code": code} if code else {}),
+                **query_timing.of(entry),
             }
         try:
             denial = self._serve_denial(artifact, entry, viewer)
@@ -436,6 +438,7 @@ class FilteredRuns:
             "computed_at": entry.get("computed_at"),
             "expires_at": entry.get("expires_at"),
             "result_id": entry.get("result_id"),
+            **query_timing.of(entry),
             "filters": entry.get("echo"),
             "error": verification["reason"] if withheld else None,
             "verification": verification,
@@ -674,10 +677,15 @@ class FilteredRuns:
     def _run_to_entry(
         self, artifact: dict, plan: Plan, viewer: dict | None, *, shared: bool, http_request: Any = None
     ) -> dict:
+        started = query_timing.start()
         try:
             user = self.live._identity(artifact) if shared else viewer
             assert user is not None
             entry = self._execute(artifact, plan, user, shared=shared, http_request=http_request)
+            took = query_timing.elapsed_ms(started)
+            entry.update(
+                result_duration_ms=took, last_attempt_duration_ms=took, last_attempt_status=query_timing.SUCCEEDED
+            )
             raw = json.dumps(entry, allow_nan=False)
             self.live._assert_result_size(raw.encode("utf-8"))
             self._reserve_bytes(artifact["id"], plan.run_key, len(raw), plan.ttl_s, entry["result_id"])
@@ -695,6 +703,9 @@ class FilteredRuns:
                 "error": message,
                 "authorization": _is_authorization_failure(exc),
                 **({"error_code": code} if (code := _error_code(exc)) else {}),
+                "result_duration_ms": None,
+                "last_attempt_duration_ms": query_timing.elapsed_ms(started),
+                "last_attempt_status": query_timing.FAILED,
             }
             self._save(plan.run_key, entry, min(plan.ttl_s, _FAILURE_TTL_S))
             return entry
