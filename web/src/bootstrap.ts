@@ -296,6 +296,7 @@ export const BootstrapSchema = z.object({
       agent_opens_ready: z.boolean().optional(),
       mcp_display_names: z.boolean().optional(),
       sharepoint_parent_scope_proposal: z.boolean().optional(),
+      quick_search: z.boolean().optional(),
       person_initials_avatars: z.boolean().optional(),
       artifact_embeds: z.boolean().optional(),
       artifact_recently_opened: z.boolean().optional(),

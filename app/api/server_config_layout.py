@@ -5517,6 +5517,15 @@ FIELDS: dict[str, _Field] = {
         "with a mark only when one needs you. Rename and delete are in each row's menu. On by default.",
         "control": "toggle",
     },
+    "features.quick_search": {
+        "label": "Quick search",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "Ctrl/Cmd K and the rail's search open one palette that finds agents, your conversations with them "
+        "and words from your earlier plain chats with Agnes, and opens the one you pick. Off, they open the classic search.",
+        "control": "toggle",
+    },
     "features.diagram_full_screen": {
         "label": "Open diagrams full screen",
         "area": "chat",
@@ -5638,6 +5647,15 @@ FIELDS: dict[str, _Field] = {
         "continues and Esc skips the question or denies the action. The agent also asks only when the answer "
         "changes the result, offers at most three described options, and keeps plans to five steps with a time "
         "estimate. A saved workspace prompt is unaffected. On by default.",
+        "control": "toggle",
+    },
+    "features.semantic_drafter_access": {
+        "label": "Show tables the auto-draft sweep cannot read",
+        "area": "knowledge",
+        "group": "Company memory",
+        "tier": "advanced",
+        "help": "Semantic layer Health and the admin overview list the uncovered tables the semantic auto-draft "
+        "sweep cannot read, with a button that grants the drafter their Data Package. Off by default.",
         "control": "toggle",
     },
     "semantic_layer.annotations_enabled": {

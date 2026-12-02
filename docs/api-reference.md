@@ -4712,7 +4712,7 @@ Admin-only, write-only vault for datasource secrets (`KEBOOLA_STORAGE_TOKEN`, `B
 
 Needs the `package_access_requests` switch and `access_requests.destination` set to `url` or `webhook`; otherwise `404 access_requests_off`.
 
-`POST /api/data-packages/{slug}/access-requests` with `{tables: [table id], reason?}` → `{request, requests: [{id, status, destination, tables, requested_at, decided_at, receiver_request_id, status_url, decision_note, form_url}], created, url}`; `request` is the first of `requests`, which lists every pending or opened request that covers the submission, the newly filed one first, so each selected table has its id and status link. `tables` are tables of the package that are restricted for the caller (`422 tables_required`, `tables_not_in_package`, `tables_not_restricted`); an empty list asks for a package that is not shared with the caller (`422 tables_not_visible` when a table is named). `reason` is plain text of at most 500 characters (`422 reason_too_long`). With destination `url`, `url` is the filled `url_template` (`{package}` the package's name, `{package_slug}`, `{package_id}`, `{table}`, `{user_email}`, `{reason}` URL-encoded) for the client to open, and the request is stored as `opened`. With destination `webhook`, the server POSTs `{package_id, tables, user, reason, requested_at}` as JSON to `access_requests.webhook_url`, signed in the `x-agnes-signature` header (`sha256=` and the hex HMAC-SHA256 of the raw body with the secret), over https only and under the egress rules of agent webhooks, up to three attempts, each one audited (`package_access_request.deliver`). The receiver answers 2xx with `{request_id, status_url?}`; both are validated, `status_url` is kept only when it is https. A failed delivery answers `502 access_request_delivery_failed` and the reader can try again; an invalid `url_template` answers `409 access_request_destination_invalid` and files nothing. One open request per reader, package and table: tables that already have a pending or opened request are not filed again (`created` is false when nothing new was filed), and a declined request does not block a new one. `form_url` is set only on an `opened` request while the destination is `url` and rebuilds the address from the stored tables and reason. Only a browser session can file a request: a person's CLI login token or personal token is accepted only while the `agent_surface_parity` switch is on (off by default), and a chat sandbox's credential is refused. The request clears when the reader can read the table.
+`POST /api/data-packages/{slug}/access-requests` with `{tables: [table id], reason?}` → `{request, requests: [{id, status, destination, tables, requested_at, decided_at, receiver_request_id, status_url, decision_note, form_url}], created, url}`; `request` is the first of `requests`, which lists every pending or opened request that covers the submission, the newly filed one first, so each selected table has its id and status link. `tables` are tables of the package that are restricted for the caller (`422 tables_required`, `tables_not_in_package`, `tables_not_restricted`); an empty list asks for a package that is not shared with the caller (`422 tables_not_visible` when a table is named). `reason` is plain text of at most 500 characters (`422 reason_too_long`). With destination `url`, `url` is the filled `url_template` (`{package}` the package's name, `{package_slug}`, `{package_id}`, `{table}`, `{user_email}`, `{reason}` URL-encoded) for the client to open, and the request is stored as `opened`. With destination `webhook`, the server POSTs `{package_id, tables, user, reason, requested_at}` as JSON to `access_requests.webhook_url`, signed in the `x-agnes-signature` header (`sha256=` and the hex HMAC-SHA256 of the raw body with the secret), over https only and under the egress rules of agent webhooks, up to three attempts, each one audited (`package_access_request.deliver`). The receiver answers 2xx with `{request_id, status_url?}`; both are validated, `status_url` is kept only when it is https. A failed delivery answers `502 access_request_delivery_failed` and the reader can try again; an invalid `url_template` answers `409 access_request_destination_invalid` and files nothing. One open request per reader, package and table: tables that already have a pending or opened request are not filed again (`created` is false when nothing new was filed), and a declined request does not block a new one. `form_url` is set only on an `opened` request while the destination is `url` and rebuilds the address from the stored tables and reason. Only a browser session can file a request: a person's CLI login token or personal token is accepted only while the `agent_surface_parity` switch is on (on by default), and a chat sandbox's credential is refused. The request clears when the reader can read the table.
 
 `GET /api/data-packages/{slug}/detail` adds `request_access: {destination}` and, per table, `access_request: {id, status: pending|opened|declined, destination, requested_at, decided_at, receiver_request_id, status_url, decision_note}`.
 
@@ -6420,7 +6420,8 @@ CLI: `agnes admin semantic coverage tables [--limit N] [--json]`. MCP:
 `admin_semantic_coverage`.
 
 Internal usage tables (`agnes_sessions` and the other `agnes_*` tables) are
-never listed. Each row also carries `drafter_access`: `null` when the `semantic-drafter` identity the
+never listed. With the `semantic_drafter_access` switch on, each row also
+carries `drafter_access`: `null` when the `semantic-drafter` identity the
 auto-draft sweep runs as can read the table, else `{"reason", "package"}` —
 `reason` is `package_not_granted` (with the smallest Data Package holding the
 table) or `not_in_a_data_package`. The sweep skips such tables.
@@ -6429,11 +6430,12 @@ table) or `not_in_a_data_package`. The sweep skips such tables.
 
 - /api/admin/semantic-coverage/drafter-access
 
-`GET /api/admin/semantic-coverage/drafter-access` (admin) lists only
+`GET /api/admin/semantic-coverage/drafter-access` (admin; same switch) lists only
 those tables: `{"tables": [{"table_id", "name", "reason", "package"}]}`. It backs
 the semantic layer page's Health tab and the `/admin` "Needs fixing" row.
 
-`POST /api/admin/semantic-coverage/drafter-access` (admin) takes `{"table_ids": [...]}` and grants the
+`POST /api/admin/semantic-coverage/drafter-access` (admin; `semantic_drafter_access`
+switch, 404 when off) takes `{"table_ids": [...]}` and grants the
 `Semantic drafter` system group, whose only member is the drafter identity,
 the smallest Data Package holding each table. Returns `{"granted":
 [{"package_id", "package_name", "table_ids"}], "not_in_a_data_package": [...]}`.

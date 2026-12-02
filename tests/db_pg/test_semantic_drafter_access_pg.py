@@ -9,6 +9,16 @@ pytestmark = pytest.mark.parametrize("state_backend", ["pg"], indirect=True)
 
 
 @pytest.fixture
+def drafter_access_on(monkeypatch):
+    from app import switches
+
+    original = switches.switch_value
+    monkeypatch.setattr(
+        switches, "switch_value", lambda name: True if name == "semantic_drafter_access" else original(name)
+    )
+
+
+@pytest.fixture
 def chat_manager():
     set_current_chat_manager(object())
     yield
@@ -31,7 +41,7 @@ def _coverage(client, token) -> dict[str, dict]:
     return {row["id"]: row for row in response.json()["tables"]}
 
 
-def test_coverage_marks_tables_the_drafter_cannot_read(state_backend, seeded_app_both):
+def test_coverage_marks_tables_the_drafter_cannot_read(state_backend, seeded_app_both, drafter_access_on):
     _register_uncovered("in_package")
     _register_uncovered("in_no_package")
     package_id = _package_holding("in_package", slug="sales")
@@ -46,7 +56,7 @@ def test_coverage_marks_tables_the_drafter_cannot_read(state_backend, seeded_app
 
 
 def test_grant_picks_the_smallest_package_and_the_next_sweep_drafts_the_table(
-    state_backend, seeded_app_both, chat_manager, monkeypatch
+    state_backend, seeded_app_both, drafter_access_on, chat_manager, monkeypatch
 ):
     _register_uncovered("orders")
     _register_uncovered("customers")
@@ -73,7 +83,7 @@ def test_grant_picks_the_smallest_package_and_the_next_sweep_drafts_the_table(
     assert ["orders" in call["prompt"] for call in calls] == [True]
 
 
-def test_grant_is_audited(state_backend, seeded_app_both):
+def test_grant_is_audited(state_backend, seeded_app_both, drafter_access_on):
     _register_uncovered("orders")
     package_id = _package_holding("orders", slug="orders-only")
     client, token = seeded_app_both["client"], seeded_app_both["admin_token"]
@@ -86,7 +96,7 @@ def test_grant_is_audited(state_backend, seeded_app_both):
     assert [row["params"]["package_ids"] for row in rows] == [[package_id]]
 
 
-def test_grant_route_is_admin_only(state_backend, seeded_app_both):
+def test_grant_route_is_admin_only(state_backend, seeded_app_both, drafter_access_on):
     response = seeded_app_both["client"].post(
         "/api/admin/semantic-coverage/drafter-access",
         json={"table_ids": ["orders"]},
@@ -95,7 +105,7 @@ def test_grant_route_is_admin_only(state_backend, seeded_app_both):
     assert response.status_code == 403
 
 
-def test_grant_upgrades_an_available_grant_to_required(state_backend, seeded_app_both):
+def test_grant_upgrades_an_available_grant_to_required(state_backend, seeded_app_both, drafter_access_on):
     from src.repositories import resource_grants_repo, user_groups_repo
     from src.semantic_drafter_access import DRAFTER_GROUP, DRAFTER_GROUP_DESCRIPTION
 
@@ -115,7 +125,7 @@ def test_grant_upgrades_an_available_grant_to_required(state_backend, seeded_app
     assert [grant["requirement"] for grant in grants] == ["required"]
 
 
-def test_grant_refuses_a_drafter_group_with_other_members(state_backend, seeded_app_both):
+def test_grant_refuses_a_drafter_group_with_other_members(state_backend, seeded_app_both, drafter_access_on):
     from src.repositories import resource_grants_repo, user_group_members_repo, user_groups_repo
     from src.semantic_drafter_access import DRAFTER_GROUP, DRAFTER_GROUP_DESCRIPTION
 
@@ -133,7 +143,9 @@ def test_grant_refuses_a_drafter_group_with_other_members(state_backend, seeded_
     assert resource_grants_repo().list_all(resource_type="data_package") == []
 
 
-def test_grants_to_the_drafter_group_are_not_sharing_in_the_setup_chain(state_backend, seeded_app_both):
+def test_grants_to_the_drafter_group_are_not_sharing_in_the_setup_chain(
+    state_backend, seeded_app_both, drafter_access_on
+):
     from app.services.admin_dashboard import _area_access
     from src.repositories import resource_grants_repo, user_groups_repo
     from src.semantic_drafter_access import DRAFTER_GROUP, DRAFTER_GROUP_DESCRIPTION
@@ -149,7 +161,9 @@ def test_grants_to_the_drafter_group_are_not_sharing_in_the_setup_chain(state_ba
     assert _area_access()["shared"] == 0
 
 
-def test_an_ordinary_group_named_like_the_drafter_group_still_counts_as_sharing(state_backend, seeded_app_both):
+def test_an_ordinary_group_named_like_the_drafter_group_still_counts_as_sharing(
+    state_backend, seeded_app_both, drafter_access_on
+):
     from app.services.admin_dashboard import _area_access
     from src.repositories import resource_grants_repo, user_groups_repo
     from src.semantic_drafter_access import DRAFTER_GROUP

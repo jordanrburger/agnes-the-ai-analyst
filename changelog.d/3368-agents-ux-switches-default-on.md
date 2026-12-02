@@ -8,8 +8,5 @@
   answered together) and, where Home is on, `home_usage_numbers` and `home_numbers_guided_add`. An
   admin can still turn each one off in Server config. `approval_levels` and
   `home_semantic_metric_numbers` keep their defaults.
-- **Quick search, an agent's first prompts and the semantic drafter's access list no longer have a
-  switch.** Ctrl/Cmd K opens quick search, an agent you have not talked to yet greets you with suggested
-  prompts, and semantic layer Health lists the tables the auto-draft sweep cannot read, on every
-  instance. A leftover `features.quick_search`, `features.agent_first_prompts` or
-  `features.semantic_drafter_access` value is ignored.
+- **An agent you have not talked to yet greets you with suggested prompts on every instance.** The
+  `agent_first_prompts` switch is gone; a leftover `features.agent_first_prompts` value is ignored.

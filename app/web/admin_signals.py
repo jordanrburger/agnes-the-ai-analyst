@@ -537,6 +537,10 @@ def _resolve_sync_failures() -> Optional[Signal]:
 
 
 def _resolve_semantic_drafter_unreadable() -> Optional[Signal]:
+    from app.switches import switch_value
+
+    if not switch_value("semantic_drafter_access"):
+        return None
     from src.semantic_drafter_access import unreadable_uncovered_tables
 
     tables = unreadable_uncovered_tables()

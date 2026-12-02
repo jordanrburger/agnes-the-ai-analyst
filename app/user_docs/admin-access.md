@@ -348,7 +348,7 @@ ID or an email), attach an access policy to the table.
   - One open request per reader, package and table; a declined request does not
     block a new one. The reason is plain text of at most 500 characters. A reader
     files a request from a signed-in browser session; a CLI login token or personal
-    token works only while the `agent_surface_parity` switch is on (off by default).
+    token works only while the `agent_surface_parity` switch is on (on by default).
 - **Reporting a decision.** `POST /api/admin/data-packages/access-requests/decision`
   with `{"request_id": "<the id you answered>", "decision": "approved" |
   "declined", "note": "..."}` closes the request. A declined request shows to the

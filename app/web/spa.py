@@ -2405,6 +2405,7 @@ def build_bootstrap(
         "agent_opens_ready": bool(switch_value("agent_opens_ready")),
         "mcp_display_names": bool(switch_value("mcp_display_names")),
         "sharepoint_parent_scope_proposal": bool(switch_value("sharepoint_parent_scope_proposal")),
+        "quick_search": bool(switch_value("quick_search")),
         "person_initials_avatars": bool(switch_value("person_initials_avatars")),
         "artifact_embeds": bool(switch_value("artifact_embeds")),
         "artifact_viewer": bool(switch_value("artifact_viewer")),

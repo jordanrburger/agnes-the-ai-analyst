@@ -12798,6 +12798,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "every page. OFF keeps the generated face."
             ),
         },
+        "quick_search": {
+            "kind": "bool",
+            "default": _flag_default("features", "quick_search", False),
+            "hint": (
+                "Ctrl/Cmd K and the rail's search open one palette that finds agents, your conversations with them "
+                "and words from your earlier plain chats with Agnes. OFF keeps the classic search."
+            ),
+        },
         "open_counts": {
             "kind": "bool",
             "default": _flag_default("features", "open_counts", True),
@@ -13463,6 +13471,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Quick choices: chat question and approval cards take the keyboard while open (number keys choose, "
                 "Enter continues, Esc skips or denies). ON by default. Takes effect on the next page load."
+            ),
+        },
+        "semantic_drafter_access": {
+            "kind": "bool",
+            "default": _flag_default("features", "semantic_drafter_access", False),
+            "hint": (
+                "Semantic layer Health lists the uncovered tables the auto-draft sweep cannot read and lets an "
+                "admin grant the drafter their Data Package. OFF by default. Takes effect on the next page load."
             ),
         },
         "connect_page": {
@@ -16431,17 +16447,9 @@ async def get_server_config_history(
 
 
 _RETIRED_CONFIG_KEYS: dict[tuple[str, ...], str] = {
-    ("features", "quick_search"): (
-        "it is ignored; Ctrl/Cmd K and the rail's search open the quick search palette on every instance. "
-        "Send null to remove a leftover value."
-    ),
     ("features", "agent_first_prompts"): (
         "it is ignored; an agent you have not talked to yet opens with its greeting and suggested first prompts. "
         "Send null to remove a leftover value."
-    ),
-    ("features", "semantic_drafter_access"): (
-        "it is ignored; semantic layer Health always lists the tables the auto-draft sweep cannot read, and an "
-        "admin can grant the drafter their Data Package. Send null to remove a leftover value."
     ),
     ("features", "settings_card_outcomes"): (
         "it is ignored; agents always learn what happened to the settings cards they proposed and can withdraw "

@@ -415,6 +415,24 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="quick_search",
+        purpose="rollout",
+        issue=6992,
+        introduced="2026-11-09",
+        config_keys=("features", "quick_search"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Ctrl/Cmd K and the rail's search open one palette that finds the agents you can use (by name and "
+            "role), your conversations with them (by agent and last message) and words from your earlier "
+            "plain chats with Agnes, and opens the one you pick. Off: they open the classic search. Read on every page load."
+        ),
+    ),
+    Switch(
         name="chat_views",
         purpose="rollout",
         issue=7957,
@@ -624,6 +642,26 @@ SWITCHES: tuple[Switch, ...] = (
             "time estimate. When the agent can't help it says why as `cant_help:` in its sources block, and the web "
             "chat shows a Can't help card with its two next steps on keys 1 and 2. Off: the cards and the prompt "
             "behave as before."
+        ),
+    ),
+    Switch(
+        name="semantic_drafter_access",
+        purpose="rollout",
+        issue=6583,
+        introduced="2026-11-05",
+        config_keys=("features", "semantic_drafter_access"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "GET /api/admin/semantic-coverage marks each uncovered table the semantic-drafter identity cannot "
+            "read with drafter_access (the reason, and the smallest Data Package holding it), and "
+            "POST /api/admin/semantic-coverage/drafter-access lets an admin grant the 'Semantic drafter' system "
+            "group those packages, so the next auto-draft sweep drafts the tables. Off: coverage rows carry no "
+            "drafter_access and the grant route answers 404; the sweep still skips tables it cannot read."
         ),
     ),
     Switch(
