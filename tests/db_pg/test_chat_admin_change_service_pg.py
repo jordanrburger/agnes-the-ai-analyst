@@ -70,6 +70,7 @@ def service_world(pg_engine_at_head, monkeypatch):
     monkeypatch.setattr(notifications, "publish_notification", lambda user, payload, **kw: sent.append((user, payload)))
     monkeypatch.setattr(notifications, "record_in_inbox", lambda user, payload, **kw: True)
     monkeypatch.setattr(admin_changes, "_open_turn_id", lambda session_id: "turn1")
+    monkeypatch.setattr("app.chat.outside_observer.outside_content_checks_on", lambda: True)
 
     def args(category, body=None, **over):
         base = {
@@ -131,6 +132,13 @@ def test_allow_turns_into_ask_while_tainted(service_world):
     service_world.taint("web", "example.com")
     decision = evaluate(**service_world.args("knowledge"))
     assert decision.policy == "ask" and decision.ask_reason["taint"]
+
+
+def test_with_outside_content_checks_off_taint_and_outside_values_do_not_ask(service_world, monkeypatch):
+    monkeypatch.setattr("app.chat.outside_observer.outside_content_checks_on", lambda: False)
+    service_world.taint("web", "example.com")
+    service_world.record_value("email", "dana@outside.example")
+    assert evaluate(**service_world.args("knowledge", body={"owner_email": "dana@outside.example"})).policy == "allow"
 
 
 def test_an_outside_value_asks_unless_the_person_wrote_it(service_world):

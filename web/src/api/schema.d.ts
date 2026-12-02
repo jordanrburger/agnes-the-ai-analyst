@@ -50632,6 +50632,7 @@ export interface components {
             timezone: string;
         };
         ScheduleToolOut: {
+            implied: boolean;
             key: string;
             mutating: boolean;
             name: string;

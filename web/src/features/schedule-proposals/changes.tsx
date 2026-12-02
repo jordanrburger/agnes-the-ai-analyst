@@ -65,9 +65,15 @@ function FieldChange({ field, before, after }: { field: string; before: Terms; a
 type ScheduleTool = ScheduleProposal['tools'][number]
 
 function bySource(tools: ScheduleTool[]): string {
-  const groups = new Map<string, string[]>()
-  for (const tool of tools) groups.set(tool.source, [...(groups.get(tool.source) ?? []), tool.name])
-  return [...groups].map(([source, names]) => `${source}: ${names.join(', ')}`).join(' · ')
+  const groups = new Map<string, ScheduleTool[]>()
+  for (const tool of tools) groups.set(tool.source, [...(groups.get(tool.source) ?? []), tool])
+  return [...groups]
+    .map(([source, group]) =>
+      group.some((tool) => tool.implied)
+        ? `${source} (everything it can read)`
+        : `${source}: ${group.map((tool) => tool.name).join(', ')}`,
+    )
+    .join(' · ')
 }
 
 function toolsHeading(row: ScheduleProposal): string | null {

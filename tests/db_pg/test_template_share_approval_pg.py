@@ -113,7 +113,7 @@ def test_approving_a_template_share_reaches_the_group_and_tells_them(tmp_path, m
     [notice] = _inbox("grantee1", "template_shared_with_you")
     assert notice["title"] == "Month-end close check"
     assert notice["body"] == "Owner shared the template Month-end close check with Sales Ops"
-    assert notice["url"] == f"/agents?view=templates&tpl={template_id}"
+    assert notice["url"] == "/agents"
     [decision] = _inbox("owner1", "template_share_decision")
     assert decision["body"] == "Shared with Sales Ops"
 

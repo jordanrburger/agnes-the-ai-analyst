@@ -59,7 +59,6 @@ ALLOWED_FILES: dict[str, str] = {
     "app/api/server_config_layout.py": "labels the semantic-layer switch that gates Power BI model import",
     "app/switches.py": "describes the switch that gates Power BI model import",
     "cli/commands/admin_semantic.py": "command help names the Power BI model formats",
-    "docs/feature-flags.md": "documents the switch that gates Power BI model import",
     "docs/semantic-layer.md": "documents Power BI model import",
     "app/user_docs/metrics-and-definitions.md": "user documentation of Power BI model import",
     "web/src/features/semantic-sources/CreateSourcePanel.tsx": "the Power BI model formats of a new semantic source",

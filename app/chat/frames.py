@@ -81,6 +81,7 @@ class HistoryMessageFrame(_Stamped):
     sender_agent: FrameSenderAgent | None = None
     client_msg_id: str | None = None
     message_id: str | None = None
+    turn_id: str | None = None
 
 
 class UserMessageAckFrame(_Frame):

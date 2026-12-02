@@ -410,7 +410,11 @@ def _listing_as_a_call_sees_it(user: dict, request: Request) -> list:
     subject = closed_subject_of(token) if token and token.count(".") == 2 else None
 
     def listing() -> list:
-        return docker_listing(agent_call_authority(user, agent_id)).entries
+        from app.chat.tool_approvals import unattended_refused_tool_ids
+
+        entries = docker_listing(agent_call_authority(user, agent_id)).entries
+        refused = unattended_refused_tool_ids(entries, agent_id, getattr(request.state, "chat_session_id", None))
+        return [entry for entry in entries if entry.tool_id not in refused]
 
     return listing() if subject is None else run_with_gate_state(subject, listing)
 

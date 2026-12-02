@@ -149,6 +149,7 @@ type AgentsSearch = {
   view?: string
   section?: string
   schedule?: string
+  edit?: string
   focus?: string
   drawer?: string
   topics_q?: string
@@ -179,6 +180,7 @@ function validateSearch(raw: Record<string, unknown>): AgentsSearch {
     'view',
     'section',
     'schedule',
+    'edit',
     'focus',
     'drawer',
     'topics_q',
@@ -550,6 +552,7 @@ function AgentsRoute() {
         'share',
         'section',
         'schedule',
+        'edit',
         'focus',
         'owner',
         'drawer',
@@ -920,6 +923,19 @@ function AgentsRoute() {
     setDetail({ agentId: openAgent.id, runId })
     agentPanel.set(true)
   }
+  const [scheduleEdit, setScheduleEdit] = useState<{
+    agentId: string
+    id: string
+    prompt: boolean
+  } | null>(null)
+  const openPanel = agentPanel.set
+  const editAgentId = openAgent?.id
+  useEffect(() => {
+    if (!search.edit || !editAgentId) return
+    setScheduleEdit({ agentId: editAgentId, id: search.edit, prompt: search.focus === 'prompt' })
+    openPanel(true)
+    void navigate({ search: (s) => ({ ...s, edit: undefined, focus: undefined }), replace: true })
+  }, [search.edit, search.focus, editAgentId, openPanel, navigate])
   useRailHold(openAgent !== null && !nextLook)
   useRailAgentCount(agents ? agents.length : null)
 
@@ -1493,6 +1509,8 @@ function AgentsRoute() {
         onDetailRun={(id) => setDetail(id ? { agentId: openAgent.id, runId: id } : null)}
         onAddConnection={addConnection}
         connectionMarks={connectionMarks}
+        scheduleEdit={scheduleEdit?.agentId === openAgent.id ? scheduleEdit : null}
+        onScheduleEditDone={() => setScheduleEdit(null)}
       />
     ) : null
 

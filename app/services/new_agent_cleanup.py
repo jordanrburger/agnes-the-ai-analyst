@@ -78,10 +78,81 @@ def _set_up(agent: dict[str, Any]) -> bool:
         _job(agent)
         or str(agent.get("role") or "").strip()
         or str(agent.get("description") or "").strip()
+        or _row_changed(agent)
         or agents_repo().get_scope(agent_id)
         or agent_schedules_repo().list_for_agent(agent_id)
         or agent_triggers_repo().list_for_agent(agent_id)
         or resource_grants_repo().list_all(resource_type="agent", resource_id=agent_id)
+        or _stored_elsewhere(agent)
+    )
+
+
+_FRESH_ROW = {
+    "plugins_mode": "selected",
+    "connections_mode": "selected",
+    "tables_mode": "selected",
+    "memory_mode": "selected",
+    "memory_write_mode": "propose",
+    "graph_mode": "all",
+    "runtime": "sandbox",
+    "run_review": "off",
+}
+
+
+def _row_changed(agent: dict[str, Any]) -> bool:
+    if any(agent.get(column) not in (None, fresh) for column, fresh in _FRESH_ROW.items()):
+        return True
+    if str(agent.get("tone") or "concise").strip() not in ("", "concise") or str(agent.get("greeting") or "").strip():
+        return True
+    if agent.get("model") or agent.get("token_budget_monthly") or agent.get("parent_agent_id"):
+        return True
+    return any(_filled(agent.get(column)) for column in ("knowledge", "plugins", "surfaces", "unit_path"))
+
+
+def _filled(value: Any) -> bool:
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except ValueError:
+            return bool(value.strip())
+    return bool(value)
+
+
+def _stored_elsewhere(agent: dict[str, Any]) -> bool:
+    from src.repositories import (
+        agent_action_policy_repo,
+        agent_connection_sign_ins_repo,
+        agent_credentials_repo,
+        agent_execution_profiles_repo,
+        agent_questions_repo,
+        agent_responsibilities_repo,
+        agent_tool_approvals_repo,
+        agent_units_repo,
+        agent_voice_settings_repo,
+        user_preferences_repo,
+        wallet_repo,
+    )
+
+    agent_id = str(agent["id"])
+    owner_id = str(agent.get("owner_user_id") or "")
+    voice = agent_voice_settings_repo().get(agent_id)
+    return bool(
+        voice.get("enabled")
+        or voice.get("voice_name")
+        or voice.get("twilio_number")
+        or voice.get("require_pin")
+        or voice.get("language_hint") not in (None, "auto")
+        or agent_responsibilities_repo().for_agents([agent_id])
+        or agent_units_repo().for_leads([agent_id])
+        or agent_questions_repo().list_contacts(agent_id)
+        or agent_action_policy_repo().policy_for_agent(agent_id)
+        or agent_connection_sign_ins_repo().modes_for_agent(agent_id)
+        or agent_credentials_repo().list_for_agent(agent_id)
+        or agent_tool_approvals_repo().list_keys(agent_id)
+        or agent_execution_profiles_repo().get(agent_id)
+        or wallet_repo().list_mandates(agent_id=agent_id)
+        or user_preferences_repo().get_agent_approval_level(owner_id, agent_id) is not None
+        or user_preferences_repo().get_agent_admin_tools(owner_id, agent_id) is not None
     )
 
 

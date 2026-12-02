@@ -41,6 +41,7 @@ import {
   isRecipient,
   runOutcome,
   type AgentIndexRow,
+  settingsHref,
 } from './model'
 import { isFailed, RunDrawer, runLabel, type RunDrawerView } from './RunDrawer'
 import { useRunStopping, useStopRun } from './runStop'
@@ -653,6 +654,7 @@ export function AgentDetail({
             ...(s.enabled
               ? [{ label: 'Pause', onSelect: () => toggle.mutate(s), disabled: toggle.isPending }]
               : []),
+            { label: 'Edit schedule', href: settingsHref(agent, s.id) },
             {
               label: 'All its runs',
               onSelect: () => setDrawer({ mode: 'history', filter: { source: [s.name] } }),

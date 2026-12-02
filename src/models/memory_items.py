@@ -20,9 +20,10 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.db_pg import Base
+from src.models.brain_testing import TestRunTagged
 
 
-class MemoryItem(Base):
+class MemoryItem(TestRunTagged, Base):
     __tablename__ = "memory_items"
 
     id: Mapped[str] = mapped_column(String, primary_key=True)
@@ -68,7 +69,7 @@ class MemoryItem(Base):
     )
 
 
-class MemoryItemRevision(Base):
+class MemoryItemRevision(TestRunTagged, Base):
     __tablename__ = "memory_item_revisions"
 
     id: Mapped[str] = mapped_column(String, primary_key=True)
@@ -100,7 +101,7 @@ class MemoryItemRevision(Base):
     )
 
 
-class MemoryItemDomain(Base):
+class MemoryItemDomain(TestRunTagged, Base):
     __tablename__ = "memory_item_domains"
 
     item_id: Mapped[str] = mapped_column(String, ForeignKey("memory_items.id", ondelete="CASCADE"), nullable=False)
@@ -115,7 +116,7 @@ class MemoryItemDomain(Base):
     )
 
 
-class MemoryItemUsage(Base):
+class MemoryItemUsage(TestRunTagged, Base):
     __tablename__ = "memory_item_usage"
 
     source: Mapped[str] = mapped_column(String, nullable=False)
@@ -135,7 +136,7 @@ class MemoryItemUsage(Base):
     )
 
 
-class MemoryItemDismissal(Base):
+class MemoryItemDismissal(TestRunTagged, Base):
     __tablename__ = "memory_item_dismissals"
 
     user_id: Mapped[str] = mapped_column(String, nullable=False)
@@ -150,7 +151,7 @@ class MemoryItemDismissal(Base):
     )
 
 
-class MemoryItemLink(Base):
+class MemoryItemLink(TestRunTagged, Base):
     __tablename__ = "memory_item_links"
 
     id: Mapped[str] = mapped_column(String, primary_key=True)

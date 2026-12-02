@@ -124,7 +124,7 @@ export function KnowledgeNav({
   bootstrap,
 }: {
   api: ApiClient
-  bootstrap: Pick<Bootstrap, 'switches' | 'user'>
+  bootstrap: Pick<Bootstrap, 'switches' | 'user' | 'nav'>
 }) {
   const { pathname, searchStr } = useLocation()
   const shapes = useTopicShapes(api, bootstrap)
@@ -193,6 +193,18 @@ export function KnowledgeNav({
       href: '/knowledge/memory',
       match: (p) => p.startsWith('/knowledge/memory'),
     },
+    ...(bootstrap.nav?.can.brain_pages === true
+      ? [
+          {
+            id: 'brain-pages',
+            label: 'Brain pages',
+            icon: { agnes: 'artifacts' } as PlaceIcon,
+            href: '/artifacts?origin=brain',
+            match: (p: string, s: string) =>
+              p === '/artifacts' && new URLSearchParams(s).get('origin') === 'brain',
+          },
+        ]
+      : []),
     {
       id: 'answers',
       label: 'Certified queries',
@@ -321,7 +333,7 @@ export function KnowledgeNav({
 
 export function knowledgeNav(
   api: ApiClient,
-  bootstrap: Pick<Bootstrap, 'switches' | 'user'>,
+  bootstrap: Pick<Bootstrap, 'switches' | 'user' | 'nav'>,
 ): ReactNode {
   return bootstrap.switches?.knowledge === true ? (
     <KnowledgeNav api={api} bootstrap={bootstrap} />

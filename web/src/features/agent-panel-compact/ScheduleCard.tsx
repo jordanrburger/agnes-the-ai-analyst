@@ -23,6 +23,8 @@ export function ScheduleCard({
   manage,
   runsAvailable,
   editor,
+  edit,
+  onEditDone,
   title = 'Schedule',
   extra,
 }: {
@@ -35,10 +37,12 @@ export function ScheduleCard({
   manage: boolean
   runsAvailable: boolean
   editor?: { api: ApiClient; agentId: string }
+  edit?: { id: string; prompt: boolean } | null
+  onEditDone?: () => void
 }) {
   const queryClient = useQueryClient()
   const [query, setQuery] = useState('')
-  const [target, setTarget] = useState<ScheduleTarget | null>(null)
+  const [picked, setTarget] = useState<ScheduleTarget | null>(null)
   const actions = useScheduleActions({
     slug,
     client,
@@ -47,6 +51,11 @@ export function ScheduleCard({
       void queryClient.invalidateQueries({ queryKey: ['agent-panel-activity', slug] }),
   })
   const inPanel = Boolean(editor && manage)
+  const linked: ScheduleTarget | null =
+    edit && inPanel
+      ? { kind: 'edit', id: edit.id, ...(edit.prompt ? { focus: 'prompt' as const } : {}) }
+      : null
+  const target = picked ?? linked
   if (schedules.length === 0 && !inPanel) return null
   const sorted = sortSchedules(schedules)
   const shown = query
@@ -58,6 +67,7 @@ export function ScheduleCard({
     <PanelCard
       card="schedule"
       title={title}
+      expanded={target !== null}
       summary={
         sorted.length === 0
           ? 'None yet'
@@ -97,6 +107,7 @@ export function ScheduleCard({
           target={target}
           onDone={(saved) => {
             setTarget(null)
+            onEditDone?.()
             if (saved) onChanged()
           }}
         />

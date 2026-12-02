@@ -29,9 +29,10 @@ from sqlalchemy import JSON, Boolean, DateTime, Float, Index, Integer, String, T
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.db_pg import Base
+from src.models.brain_testing import TestRunTagged
 
 
-class SessionFacet(Base):
+class SessionFacet(TestRunTagged, Base):
     __tablename__ = "session_facets"
 
     source: Mapped[str] = mapped_column(String, primary_key=True)

@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any, cast
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
+from src.brain_testing.visibility import visible
 from src.corporate_memory.scope import MemoryReader
 from src.models.agents import Agent
 from src.models.improvement_proposals import ImprovementProposal, ImprovementProposalEvidence
@@ -93,10 +94,16 @@ class MemoryItemLinksPgRepository:
 
         if not isinstance(permit, ScopeMovePermit):
             raise TypeError("a promotion is submitted only through scope_moves")
-        item = conn.execute(sa.select(_items).where(_items.c.id == permit.note_id).with_for_update()).first()
+        item = conn.execute(
+            sa.select(_items).where(_items.c.id == permit.note_id, visible(_items)).with_for_update()
+        ).first()
         if item is None:
             raise ScopeMoveRefused(404, "memory_not_found")
-        scope = str(Scope(item.scope_kind, group_id=item.scope_group_id, user_id=item.scope_user_id, agent_id=item.scope_agent_id))
+        scope = str(
+            Scope(
+                item.scope_kind, group_id=item.scope_group_id, user_id=item.scope_user_id, agent_id=item.scope_agent_id
+            )
+        )
         if scope != permit.source:
             raise ScopeMoveRefused(409, "memory_not_shareable")
         if item.status != "active":
@@ -145,7 +152,7 @@ class MemoryItemLinksPgRepository:
                 .label("rank"),
             )
             .join(_items, _items.c.id == _links.c.personal_item_id)
-            .where(_links.c.personal_item_id.in_(wanted), reader.item_clause(_items))
+            .where(_links.c.personal_item_id.in_(wanted), visible(_links), reader.item_clause(_items))
             .subquery()
         )
         with self._engine.connect() as conn:
@@ -160,7 +167,7 @@ class MemoryItemLinksPgRepository:
     def lock_submitted(self, item_id: str, *, conn: Connection) -> dict[str, Any] | None:
         row = conn.execute(
             sa.select(_links)
-            .where(_links.c.personal_item_id == item_id, _links.c.status == STATUS_SUBMITTED)
+            .where(_links.c.personal_item_id == item_id, _links.c.status == STATUS_SUBMITTED, visible(_links))
             .with_for_update()
         ).first()
         return dict(row._mapping) if row is not None else None
@@ -170,7 +177,7 @@ class MemoryItemLinksPgRepository:
             return []
         rows = conn.execute(
             sa.select(_links)
-            .where(_links.c.personal_item_id.in_(list(item_ids)), _links.c.status == STATUS_SUBMITTED)
+            .where(_links.c.personal_item_id.in_(list(item_ids)), _links.c.status == STATUS_SUBMITTED, visible(_links))
             .order_by(_links.c.id)
             .with_for_update()
         ).all()
@@ -181,13 +188,15 @@ class MemoryItemLinksPgRepository:
         conn.execute(
             sa.select(_proposals.c.id)
             .where(
+                visible(_proposals),
                 _proposals.c.id.in_(
                     sa.select(_evidence.c.proposal_id).where(
                         _evidence.c.source == PROMOTION_SOURCE,
                         _evidence.c.thread_id == thread_id,
                         _evidence.c.withdrawn_at.is_(None),
+                        visible(_evidence),
                     )
-                )
+                ),
             )
             .order_by(_proposals.c.id)
             .with_for_update()
@@ -197,7 +206,7 @@ class MemoryItemLinksPgRepository:
     def _holders(self, conn: Connection, thread_id: str) -> list[dict[str, Any]]:
         created = (
             sa.select(_revisions.c.item_id)
-            .where(_revisions.c.proposal_id == _proposals.c.id)
+            .where(_revisions.c.proposal_id == _proposals.c.id, visible(_revisions))
             .order_by(_revisions.c.revision)
             .limit(1)
             .correlate(_proposals)
@@ -215,20 +224,22 @@ class MemoryItemLinksPgRepository:
                 created.label("created_item_id"),
             )
             .where(
+                visible(_proposals),
                 _proposals.c.id.in_(
                     sa.select(_evidence.c.proposal_id).where(
                         _evidence.c.source == PROMOTION_SOURCE,
                         _evidence.c.thread_id == thread_id,
                         _evidence.c.withdrawn_at.is_(None),
+                        visible(_evidence),
                     )
-                )
+                ),
             )
             .order_by(_proposals.c.decided_at.desc().nulls_first(), _proposals.c.id)
         ).all()
         return [dict(r._mapping) for r in rows]
 
     def reconcile(self, *, after: tuple[datetime, str] | None, limit: int, settle: Settle) -> ReconcileResult:
-        page = sa.select(_links).where(_links.c.status == STATUS_SUBMITTED)
+        page = sa.select(_links).where(_links.c.status == STATUS_SUBMITTED, visible(_links))
         if after is not None:
             page = page.where(
                 sa.tuple_(_links.c.created_at, _links.c.id) > sa.tuple_(sa.literal(after[0]), sa.literal(after[1]))
@@ -238,7 +249,9 @@ class MemoryItemLinksPgRepository:
         with self._engine.begin() as conn:
             links = [dict(r._mapping) for r in conn.execute(page.with_for_update(skip_locked=True))]
             for link in links:
-                signal = conn.execute(sa.select(_signals).where(_signals.c.id == link["signal_id"])).first()
+                signal = conn.execute(
+                    sa.select(_signals).where(_signals.c.id == link["signal_id"], visible(_signals))
+                ).first()
                 outcome = settle(
                     dict(signal._mapping) if signal is not None else None,
                     self._holders(conn, promotion_thread(link["id"])),

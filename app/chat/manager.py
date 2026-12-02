@@ -5845,7 +5845,7 @@ class ChatManager:
     def _admin_state_for_attach(self, live: LiveSession) -> list[dict]:
         from app.auth.admin_gate import chat_admin_writes_on
         from app.chat import admin_changes
-        from src.repositories import chat_admin_changes_repo, chat_outside_content_repo
+        from src.repositories import chat_admin_changes_repo
 
         if not chat_admin_writes_on():
             return []
@@ -5869,7 +5869,7 @@ class ChatManager:
                 frames.append(self._admin_change_frame(row, now))
             elif state in ("executed", "failed", "declined", "expired"):
                 frames.append(self._admin_change_frame(row, now))
-        marks = chat_outside_content_repo().uncleared(live.chat_id)
+        marks = self._outside_content_marks(live)
         if marks:
             frames.append(self._outside_content_frame(marks))
         return frames
@@ -5902,8 +5902,11 @@ class ChatManager:
             await self._broadcast(live, frame, only_to=live.user_email)
 
     def _outside_content_marks(self, live: LiveSession) -> list[dict]:
+        from app.chat.outside_observer import outside_content_checks_on
         from src.repositories import chat_outside_content_repo
 
+        if not outside_content_checks_on():
+            return []
         return chat_outside_content_repo().uncleared(live.chat_id)
 
     async def _deliver_outside_content(self, live: LiveSession) -> None:
@@ -9658,6 +9661,7 @@ class ChatManager:
         message_id: str,
         client_msg_id: str | None,
         sender_agent: dict | None = None,
+        turn_id: str | None = None,
     ) -> None:
         """Show a persisted user message to every socket attached to the session,
         so a second tab sees the question beside the answer it is about to get.
@@ -9671,6 +9675,8 @@ class ChatManager:
             frame["client_msg_id"] = client_msg_id
         if sender_agent:
             frame["sender_agent"] = sender_agent
+        if turn_id:
+            frame["turn_id"] = turn_id
         await self._broadcast(live, frame, offload_stamp=True)
 
     @staticmethod
