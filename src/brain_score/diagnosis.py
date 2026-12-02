@@ -57,10 +57,10 @@ DIAGNOSIS_SCHEMA: dict = {
     "type": "object",
     "additionalProperties": False,
     "properties": {
-        "gap_kind": {"enum": list(GAP_KINDS)},
+        "gap_kind": {"type": "string", "enum": list(GAP_KINDS)},
         "explanation": {"type": "string"},
         "suggested_fix": {"type": "string"},
-        "confidence": {"enum": list(CONFIDENCES)},
+        "confidence": {"type": "string", "enum": list(CONFIDENCES)},
     },
     "required": ["gap_kind", "explanation", "suggested_fix", "confidence"],
 }

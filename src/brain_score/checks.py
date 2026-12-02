@@ -48,8 +48,8 @@ DERIVE_SCHEMA: dict = {
     "type": "object",
     "additionalProperties": False,
     "properties": {
-        "outcome": {"enum": ["answer", "refuse"]},
-        "kind": {"enum": list(KINDS)},
+        "outcome": {"type": "string", "enum": ["answer", "refuse"]},
+        "kind": {"type": "string", "enum": list(KINDS)},
         "values": {
             "type": "array",
             "items": {

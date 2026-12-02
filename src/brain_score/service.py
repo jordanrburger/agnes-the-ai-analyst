@@ -525,7 +525,7 @@ def _derive(question: str, texts: list[tuple[str, str]]) -> dict[str, DerivedChe
         except NoCheckableClaim as exc:
             raise BrainScoreRefusal(422, "no_checkable_claim", exc.message, field=field) from None
         except Exception:
-            logger.warning("Brain Score could not derive checks from an expected answer", exc_info=True)
+            logger.exception("Brain Score could not derive checks from an expected answer")
             raise BrainScoreRefusal(503, "checks_unavailable", CHECKS_UNAVAILABLE_MESSAGE) from None
     return derived
 
