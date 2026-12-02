@@ -77,7 +77,7 @@ def _tool_purpose(description: str) -> str:
 
 _IDENTIFIER = re.compile(r"[A-Za-z0-9_]+")
 _CODE_SPAN_IDENTIFIER = re.compile(r"`([A-Za-z0-9_]+)(?=`)")
-_CALLED_IDENTIFIER = re.compile(r"[A-Za-z0-9_]+(?=\()")
+_CALLED_IDENTIFIER = re.compile(r"(?<![A-Za-z0-9_])[A-Za-z0-9_]+(?=\()")
 
 
 def _named_tools(texts: Iterable[str]) -> set[str]:
