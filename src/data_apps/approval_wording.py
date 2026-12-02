@@ -5,7 +5,7 @@ An app declares, per write action, the words a person sees before an agent runs 
     "approval": {
       "question": "Accept {finding_pks|count} findings for {subunit} in {period|month}?",
       "verb": "Accept",
-      "facts": [{"label": "Reason", "value": "{reason}"}],
+      "facts": [{"label": "Why", "value": "Because {reason}"}],
       "note": "Recorded on the month's certification."
     }
 

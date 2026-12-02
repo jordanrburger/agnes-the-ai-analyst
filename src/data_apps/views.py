@@ -198,7 +198,7 @@ class ActionDeclaration:
 class ProgressDeclaration:
     """How far along a report is for a month, from one of the app's read actions.
 
-    ``report`` matches the ``report`` agents put on their flags (``close``), so Agnes can show the
+    ``report`` matches the ``report`` agents put on their flags (``close``), so the server can show the
     app's own progress next to the flags for that report and month.
     """
 

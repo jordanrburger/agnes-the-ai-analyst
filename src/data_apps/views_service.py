@@ -774,7 +774,7 @@ def _progress_count(value: Any) -> int | None:
 
 
 def progress_shape(body: Any) -> dict[str, Any] | None:
-    """The app's answer as Agnes shows it, or None when it isn't the agreed shape.
+    """The app's answer in the shape the server shows it, or None when it isn't the agreed shape.
 
     ``{"total": 6, "unit": "companies", "counts": {"done": 2, "ready": 0, "open": 1, "blocked": 3},
     "labels": {"done": "Certified", ...}, "to_decide": 3}``: how many items are done, ready, still
