@@ -348,8 +348,11 @@ def check_audience(session: Any, caller_user_id: str, caller_email: str, target:
 
 
 def check_session_kind(session: Any) -> None:
+    from app.auth.scoring_identity import session_is_scoring
     from app.chat.artifact_chat import is_artifact_bound, is_artifact_profile
 
+    if session_is_scoring(session):
+        raise MessageRefused("brain_score_attempt", "A Brain Score attempt cannot message other agents.")
     if is_artifact_bound(session) or is_artifact_profile(getattr(session, "profile", None)):
         raise MessageRefused("companion_session", "A conversation bound to an artifact cannot message other agents.")
 

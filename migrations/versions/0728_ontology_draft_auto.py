@@ -1,7 +1,7 @@
 """ontology_drafts.auto: when the automatic proposal last ran, which documents it has seen, and the suggested types waiting for an admin
 
-Revision ID: 0727_ontology_draft_auto
-Revises: 0726_brain_score
+Revision ID: 0728_ontology_draft_auto
+Revises: 0727_chat_scoring_binding
 Create Date: 2026-12-02
 """
 
@@ -13,8 +13,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects.postgresql import JSONB
 
-revision: str = "0727_ontology_draft_auto"
-down_revision: str | Sequence[str] | None = "0726_brain_score"
+revision: str = "0728_ontology_draft_auto"
+down_revision: str | Sequence[str] | None = "0727_chat_scoring_binding"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

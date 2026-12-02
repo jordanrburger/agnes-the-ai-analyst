@@ -313,7 +313,8 @@ Everything above can also be done from the app's own page, so
 you do not need a terminal. Open the app and, as its owner, a collaborator or
 an admin, you get these sections below the app's header. A closed section says
 what it holds before you open it, such as "Small · sleeps after 30 minutes",
-"2 variables · no secrets" or "3 jobs · last run failed", and a job whose last
+"2 variables · no secrets", "3 jobs · last run failed", who can open the app
+("Groups") or whose access it reads data with ("Reads as you"), and a job whose last
 run failed is also named in the note at the top of the page with a link to that
 run:
 

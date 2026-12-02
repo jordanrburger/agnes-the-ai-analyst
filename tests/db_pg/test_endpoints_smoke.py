@@ -2643,14 +2643,9 @@ class TestUsersSmoke:
 
 
 class TestAccountEmailChangeSmoke:
-    def test_round_trip_behind_the_switch(self, seeded_app_both):
+    def test_round_trip(self, seeded_app_both):
         c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
         body = {"email": "renamed@example.com", "dry_run": True}
-        off = c.post("/api/users/analyst1/email", json=body, headers=h)
-        assert off.status_code == 404, off.text
-        assert off.json()["detail"]["code"] == "feature_disabled"
-        switch_on = {"sections": {"features": {"account_email_change_and_merge": True}}}
-        assert c.post("/api/admin/server-config", json=switch_on, headers=h).status_code == 200
         r = c.post("/api/users/analyst1/email", json=body, headers=h)
         if seeded_app_both["backend"] == "duckdb":
             assert r.status_code == 501, r.text
@@ -2662,17 +2657,12 @@ class TestAccountEmailChangeSmoke:
 
 
 class TestAccountMergeSmoke:
-    def test_round_trip_behind_the_switch(self, seeded_app_both):
+    def test_round_trip(self, seeded_app_both):
         c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
         from src.repositories import users_repo
 
         users_repo().create(id="dup-smoke", email="dup-smoke@example.com", name="Duplicate")
         body = {"merged_user_id": "dup-smoke", "keep_email": "survivor", "dry_run": True}
-        off = c.post("/api/users/analyst1/merge", json=body, headers=h)
-        assert off.status_code == 404, off.text
-        assert off.json()["detail"]["code"] == "feature_disabled"
-        switch_on = {"sections": {"features": {"account_email_change_and_merge": True}}}
-        assert c.post("/api/admin/server-config", json=switch_on, headers=h).status_code == 200
         r = c.post("/api/users/analyst1/merge", json=body, headers=h)
         if seeded_app_both["backend"] == "duckdb":
             assert r.status_code == 501, r.text

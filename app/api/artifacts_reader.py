@@ -6545,6 +6545,7 @@ def _prepared_gate(request: Request, ctx: DataContext, live: Any) -> None:
 
 
 @router.get("/p/{share_id}/prepared", dependencies=[Depends(_require_host_scope)])
+@read_once_per_request
 def prepared_numbers_read(request: Request, ctx: DataContext = _DATA, live=_LIVE) -> Response:
     """The reader's own prepared numbers of this report, for their browser only.
 
@@ -6587,6 +6588,7 @@ def prepared_numbers_read(request: Request, ctx: DataContext = _DATA, live=_LIVE
 
 
 @router.get("/p/{share_id}/prepared/state", dependencies=[Depends(_require_host_scope)])
+@read_once_per_request
 def prepared_numbers_state(request: Request, ctx: DataContext = _DATA, live=_LIVE) -> Response:
     """Whether this reader keeps their numbers of this report ready. Never a number."""
     from src.artifacts import prepared_numbers

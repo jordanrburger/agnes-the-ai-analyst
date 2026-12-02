@@ -435,6 +435,7 @@ DIRECT_ADMIN_CHECK_CALLS: dict[str, int] = {
     "app/auth/providers/email.py": 1,
     "app/auth/providers/password.py": 1,
     "app/auth/router.py": 1,
+    "app/auth/scoring_identity.py": 1,
     "app/auth/super_admin.py": 2,
     "app/auth_context.py": 1,
     "app/chat/approval_actions.py": 2,

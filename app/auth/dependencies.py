@@ -524,6 +524,10 @@ def _maybe_view_as(user: dict, conn: duckdb.DuckDBPyConnection) -> dict | None:
     target = users_repo().get_by_id(ticket.target_user_id)
     if not target or not bool(target.get("active", True)):
         return None
+    from app.auth.scoring_identity import is_scoring_runner
+
+    if is_scoring_runner(target.get("email")):
+        return None
     from src.source_access.principal import with_read_actor
 
     return with_read_actor(target, actor_user_id=ticket.viewer_user_id, via="view_as_ticket")
