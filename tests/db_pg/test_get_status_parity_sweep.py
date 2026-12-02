@@ -59,13 +59,10 @@ _SKIP_SUBSTR = ("throw", "stream", "sse", "/events", "/openapi.json")
 # from `graph_repo()` (see src/repositories/graph_ingest_runs_pg.py) so it
 # needs its own exemption entry even though the reason reads similarly.
 _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
-    "GET /api/v1/me/chief-of-staff": (
+    "GET /api/me/agent": (
         "the default agent's own setup (personal_agents, standing instructions, own schedules and settings) is Postgres-only; the chief_of_staff gate answers the typed 501 on DuckDB"
     ),
-    "GET /api/v1/me/chief-of-staff/memories": (
-        "the default agent's own setup (personal_agents, standing instructions, own schedules and settings) is Postgres-only; the chief_of_staff gate answers the typed 501 on DuckDB"
-    ),
-    "GET /api/v1/me/chief-of-staff/rules": (
+    "GET /api/me/agent/instructions": (
         "the default agent's own setup (personal_agents, standing instructions, own schedules and settings) is Postgres-only; the chief_of_staff gate answers the typed 501 on DuckDB"
     ),
     "GET /api/v1/own-schedules": (

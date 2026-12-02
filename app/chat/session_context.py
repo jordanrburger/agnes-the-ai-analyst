@@ -361,7 +361,7 @@ def _chief_of_staff_craft(session: Any) -> str:
             return ""
         return default_craft(agent)
     except Exception:
-        logger.warning("session context: chief of staff craft unavailable", exc_info=True)
+        logger.warning("session context: default agent craft unavailable", exc_info=True)
         return ""
 
 

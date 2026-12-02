@@ -3619,9 +3619,9 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "Chief of Staff: each person's default agent becomes their Chief of Staff, bound to them, and works "
-            "with their own context, connections and memory. It is bound when they sign in or first ask for it "
-            "(`GET /api/v1/me/chief-of-staff`); a person who already had a separate Chief of Staff or artifact "
+            "One agent per person: each person's Default agent works for them, bound to them, with their own "
+            "context, connections and memory. It is bound when they sign in or first ask for it "
+            "(`GET /api/me/agent`); a person who already had a separate personal agent or artifact "
             "agent has it merged once into the default and retired: its conversations, schedules, tasks, notes, "
             "credentials and settings move, its agent keys are revoked and its webhooks disabled. The "
             "`personal_agent` settings `include_groups` and `exclude_groups` decide who gets one. People land on "
@@ -3635,7 +3635,7 @@ SWITCHES: tuple[Switch, ...] = (
             "unattended work (`my_task_start`) and pausing its task until a later time (`task_wait`); the last "
             "two also need `autonomous_agent`. Built-in templates with presets connect their sources when an "
             "agent is made from them. Off (the default): nobody gets one, its routes answer "
-            "`404 chief_of_staff_disabled` and those tools are not offered. Postgres only. Read on every request."
+            "`404 agent_setup_disabled` and those tools are not offered. Postgres only. Read on every request."
         ),
     ),
     Switch(
