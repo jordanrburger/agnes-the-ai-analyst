@@ -12878,6 +12878,7 @@ access token.
 - /api/memory-domain-suggestions/mine
 - /api/memory/admin/detection-runs
 - /api/memory/autopilot/runs
+- /api/memory/autopilot/widenings
 - /api/memory/bundle
   The token-budgeted bundle of memory items that reach the caller, selected
   from memory items — see `docs/corporate-memory-v2.md` → *Delivery (M3)*;
@@ -13628,6 +13629,28 @@ proposals this run did not reach) and one row per proposal in `results`
 Agnes stored a statement shortened to the person's own words). CLI:
 `agnes admin memory autopilot run`, which repeats the call until nothing is
 left. Audited as `memory.autopilot_run`.
+
+`POST /api/memory/autopilot/widenings` widens company memory kept for a group
+to everyone, for an admin only, while `brain_autopilot` is on (`404 not_found`
+otherwise) and `corporate_memory_v2.autopilot_reach` is `everyone`
+(`409 autopilot_reach_is_groups` otherwise). Body: `{"dry_run"?}` (default
+`false`). Every active memory item kept for a group gets a new revision that
+reaches everyone, and every open memory proposal kept for a group is proposed
+for everyone. An item or proposal in a domain listed under
+`corporate_memory_v2.sensitive_domains`, holding a secret or what reads as a
+credential (a password, key or token with its value, a URL with a password),
+from a private conversation, or linked to a deleted domain keeps its reach and
+is listed under `kept` with its `reason` (`sensitive_domain`, `secret`,
+`private_source`, `deleted_domain`). A widened item keeps its wording, domains,
+proposal link and SharePoint source files; an item changed while the call runs
+is left for the next run. The answer gives `dry_run`,
+the counts `widened_items`, `widened_proposals` and `kept_narrow`, and the rows
+`items` and `proposals` (`id`, `title`, `from_scope`, and `revision` for a
+widened item) and `kept` (`id`, `kind`, `title`, `from_scope`, `reason`). With
+`"dry_run": true` nothing changes. Re-running it changes nothing that already
+reaches everyone. CLI: `agnes admin memory autopilot widen [--dry-run]`.
+Audited as `memory.reach_widening_run`, and each widened item or proposal as
+`memory.reach_widened`.
 
 `PUT /api/memory/proposals/{proposal_id}/statement` rewrites the statement of a
 waiting memory proposal and checks it again. Body: `{"statement",

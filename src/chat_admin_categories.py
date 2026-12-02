@@ -458,6 +458,7 @@ ROUTE_CATEGORIES: dict[str, str] = {
     "POST /api/memory/proposals/{proposal_id}/promotion": "knowledge",
     "POST /api/memory/proposals/{proposal_id}/retargeting": "knowledge",
     "POST /api/memory/autopilot/runs": "knowledge",
+    "POST /api/memory/autopilot/widenings": "authority_graph",
     "POST /api/memory/use-report/judge": "knowledge",
     "POST /api/scripts/deploy": "other_admin",
     "POST /api/scripts/run": "other_admin",

@@ -25,6 +25,7 @@ from src.corporate_memory.autopilot import MAX_SWEEP_LIMIT as AUTOPILOT_MAX_SWEE
 from src.corporate_memory.autopilot import SWEEP_LIMIT as AUTOPILOT_SWEEP_LIMIT
 from src.corporate_memory.autopilot import rejudge_rejected as autopilot_rejudge
 from src.corporate_memory.autopilot import sweep as autopilot_sweep
+from src.corporate_memory.reach import reaches_everyone, widen_to_everyone
 from src.audit_helpers import log_safe
 from src.corporate_memory.check_drafting import gives_answer_away
 from src.corporate_memory.check_scoring import ROLE_PROPOSAL, ROLE_RECHECK, ROLE_REGRESSION
@@ -1045,6 +1046,37 @@ class MemoryAutopilotRunIn(BaseModel):
 
     limit: int = Field(AUTOPILOT_SWEEP_LIMIT, ge=1, le=AUTOPILOT_MAX_SWEEP_LIMIT)
     rejected: bool = False
+
+
+class MemoryReachWideningIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    dry_run: bool = False
+
+
+class MemoryReachWidenedOut(BaseModel):
+    id: str
+    title: str | None = None
+    from_scope: str | None = None
+    revision: int | None = None
+
+
+class MemoryReachKeptOut(BaseModel):
+    id: str
+    kind: Literal["item", "proposal"]
+    title: str | None = None
+    from_scope: str | None = None
+    reason: Literal["sensitive_domain", "secret", "private_source", "deleted_domain"]
+
+
+class MemoryReachWideningOut(BaseModel):
+    dry_run: bool
+    widened_items: int
+    widened_proposals: int
+    kept_narrow: int
+    items: list[MemoryReachWidenedOut]
+    proposals: list[MemoryReachWidenedOut]
+    kept: list[MemoryReachKeptOut]
 
 
 class MemoryAutopilotResultOut(BaseModel):
@@ -2917,6 +2949,40 @@ def run_memory_autopilot(body: MemoryAutopilotRunIn, _admin: dict = Depends(requ
         result="success",
     )
     return MemoryAutopilotRunOut(**{key: value for key, value in swept.items() if key != "status"})
+
+
+@admin_router.post("/autopilot/widenings", response_model=MemoryReachWideningOut)
+@refreshes_admin_queue
+def widen_memory_reach(body: MemoryReachWideningIn, _admin: dict = Depends(require_admin)) -> MemoryReachWideningOut:
+    """Widen group-kept company memory to everyone. Admins only; `404` while `brain_autopilot` is off.
+
+    Runs only when `corporate_memory_v2.autopilot_reach` is `everyone` (`409` `autopilot_reach_is_groups`
+    otherwise). Every active memory item kept for a group gets a new revision that reaches everyone, and every
+    open memory proposal kept for a group is proposed for everyone, so applying it does not narrow the item
+    again. An item or proposal stays as it is when it is in a domain listed under
+    `corporate_memory_v2.sensitive_domains`, when its title or statement holds a secret, or when it came from a
+    private conversation, or when it is linked to a deleted domain; `kept` lists each with its reason. Each widened item or proposal is audited as
+    `memory.reach_widened`. Safe to re-run: what already reaches everyone is left alone. With `dry_run: true`
+    nothing changes and the response lists what would.
+    """
+    if not autopilot_on():
+        raise HTTPException(status_code=404, detail={"error": "not_found"})
+    if not reaches_everyone():
+        raise HTTPException(status_code=409, detail={"error": "autopilot_reach_is_groups"})
+    widening = widen_to_everyone(actor_id=_admin.get("id"), dry_run=body.dry_run)
+    log_safe(
+        user_id=_admin.get("id"),
+        action="memory.reach_widening_run",
+        resource="memory_item:*",
+        params={
+            "dry_run": body.dry_run,
+            "widened_items": len(widening.items),
+            "widened_proposals": len(widening.proposals),
+            "kept_narrow": len(widening.kept),
+        },
+        result="success",
+    )
+    return MemoryReachWideningOut(**widening.to_dict())
 
 
 @admin_router.post("/proposals/{proposal_id}/promotion", response_model=MemoryProposalOut)
