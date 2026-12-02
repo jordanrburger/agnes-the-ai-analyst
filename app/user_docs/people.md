@@ -79,7 +79,22 @@ the address, so a copied link opens the same chart or list.
 
 ### The Org chart
 
-The chart shows who reports to whom from the top, plain cards joined by thin
+The Org chart opens as **Team**: three rows, never wider than one team. At the
+top of the company it shows the person at the top and everyone who reports to
+them. Click a card and that person moves to the middle: their manager above
+them, them, and the people who report to them below, wrapped into rows. Click
+the manager's card, or a name in the line of names above the chart, to go back
+up; **Show my team** puts you in the middle and **Back to the top** returns to
+the top. The person in the middle carries their agents as small chips inside
+their card and **Details** opens their panel; the cards below count their
+reports and agents. Agents whose accountable person is not in the directory
+have no place in the chart, so they wait in **Agents with no owner** beside it.
+A Highlight, a unit picked under Who and **Start chart here** open the whole
+tree instead, and **Whole tree** above the chart switches to it by hand.
+
+#### The whole tree
+
+The whole tree shows who reports to whom from the top, plain cards joined by thin
 lines. A card shows the person's name and role; rest the pointer on it for
 their unit and the rest. It opens on your line: each person above you and
 you, with a quiet **7 more** beside each of them in place of their
