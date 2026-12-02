@@ -7,9 +7,10 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.db_pg import Base
+from src.models.brain_testing import TestRunTagged
 
 
-class ImprovementProposal(Base):
+class ImprovementProposal(TestRunTagged, Base):
     __tablename__ = "improvement_proposals"
 
     id: Mapped[str] = mapped_column(String, primary_key=True)
@@ -58,7 +59,7 @@ class ImprovementProposal(Base):
     )
 
 
-class ImprovementProposalEvidence(Base):
+class ImprovementProposalEvidence(TestRunTagged, Base):
     __tablename__ = "improvement_proposal_evidence"
 
     id: Mapped[str] = mapped_column(String, primary_key=True)
