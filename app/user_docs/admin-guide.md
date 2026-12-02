@@ -2041,10 +2041,32 @@ These are estimates from one measured instance of about 370,000 files. Watch the
   review. **Reading** shows reads, visits and what was never read; visits
   are kept only as long as their retention. **Services** shows the preview
   queue now and **Retry failed previews** (at most 500 at a time, with a
-  reason). You see owners, sizes and counts, never content; a title shows
-  only where Artifact handover would show it, everything else is "Hidden
-  artifact". The same numbers: `agnes admin artifacts overview --section usage`
+  reason). You see owners, sizes and counts, never content; in these tabs a
+  title shows only where Artifact handover would show it, everything else is
+  "Hidden artifact". The same numbers: `agnes admin artifacts overview --section usage`
   and the `admin_artifacts_overview` tool.
+  **Inventory** lists every artifact on the instance, trashed and importing
+  ones included, with its title, owner, sharing, status, newest version,
+  opens and readers in the window, and last activity, so you can find what
+  nobody uses or what is shared too widely. Admins see every title here, with
+  super admin mode on too, and never the content; an admin token narrowed to
+  stack data, or an agent, sees a title only where Artifact handover would
+  show it. Search by title, owner, email or artifact id; the Filter menu
+  narrows by sharing, guests, status, kind, owner, live data, opens, how
+  long nothing happened and how long the artifact has been here (an
+  imported artifact is new here even when its source is old); the Display
+  menu orders the list. Sharing names the widest way an artifact is shared
+  now (Public link, Everyone, Groups, Named people, else Private); ended
+  links, grants and guests do not count. **Opens** count reads in the window,
+  one reader once per 15 minutes, and everyone without a sign-in on a public
+  link counts as one reader; "Not recorded" means the artifact's opens are
+  not being recorded (open counts are off and readership is off for it), so
+  0 never proves nobody read it. Under the list you see since when reads are
+  kept. **Download CSV** gets every matching artifact with the same filters,
+  at most 50,000 at a time. The list is read once per window and reused for
+  a minute, so every page and the download show the same moment; if it was
+  read again while you paged, load it again from the start. The same list:
+  `agnes admin artifacts inventory` and the `admin_artifacts_inventory` tool.
 - [Data approvals](/admin/artifact-data-approvals): shown where **Live data
   decided per person** is on. Everyone an admin allowed to see the live data of
   one artifact although its service account may not serve them: the person, the
