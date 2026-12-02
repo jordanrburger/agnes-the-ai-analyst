@@ -83,6 +83,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "access_policy_writers": ["table_id"],
     "data_app_jobs": ["app_id", "name"],
     "data_app_agent_access": ["app_id"],
+    "home_pin_values": ["pin_id"],
     "app_menu_sections": ["app_slug"],
     "workflow_run_history": ["artifact_id"],
     "agent_exchange_policies": ["owner_user_id"],

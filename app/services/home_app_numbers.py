@@ -27,11 +27,11 @@ PERIOD_MAX_CHARS = 40
 UNIT_MAX_CHARS = 30
 _UNIT_WORDS = {"percent": "%"}
 
-TRANSIENT = frozenset({"app_waking", "app_starting"})
+TRANSIENT = frozenset({"app_asleep", "app_starting"})
 _FLIGHTS = tuple(threading.Lock() for _ in range(64))
 MESSAGES = {
-    "app_waking": "The app was asleep and is starting. The number shows when it is up.",
-    "app_starting": "The app is still starting. The number shows when it is up.",
+    "app_asleep": "The app is asleep. Open it to refresh this number.",
+    "app_starting": "The app is starting. The number shows when it is up.",
     "app_not_running": "The app is stopped. Its owner has to start it.",
     "app_failed": "The app failed to start. Its owner has to look at it.",
     "app_error": "The app answered with an error.",
@@ -74,11 +74,14 @@ class Reading:
     unit: str | None = None
     fetched_at: datetime | None = None
     error: str | None = None
-    needs_wake: bool = False
 
 
 def enabled() -> bool:
-    return views_service.switch_enabled()
+    from app.instance_config import feature_enabled
+
+    return views_service.switch_enabled() and feature_enabled(
+        "data_apps", "enabled", env_var="AGNES_DATA_APPS_ENABLED", default=False
+    )
 
 
 def window() -> timedelta:
@@ -128,12 +131,24 @@ def runnable(declaration: ViewsDeclaration, metric: MetricDeclaration) -> bool:
     return False
 
 
-def resolve(user: Any, slug: str, metric_name: str) -> Resolved:
+def source_key(resolved: Resolved) -> str:
+    return f"{resolved.row['id']}|{resolved.metric.view}|{resolved.metric.action}"
+
+
+def bind(pin_id: str, resolved: Resolved) -> None:
+    _values_repo().bind(pin_id, app_id=str(resolved.row["id"]), source=source_key(resolved))
+
+
+def resolve(user: Any, slug: str, metric_name: str, pin_id: str | None = None) -> Resolved:
     if not enabled():
         raise AppNumberUnavailable("app_off")
     row = _apps_repo().get_by_slug(slug)
     if row is None or row.get("trashed_at") or views_service.unsupported_row(row):
         raise AppNumberUnavailable("removed")
+    if pin_id is not None:
+        bound = (_values_repo().get_value(pin_id) or {}).get("app_id")
+        if bound and bound != str(row["id"]):
+            raise AppNumberUnavailable("removed")
     try:
         reachable = views_service.caller_can_reach_app(user, row)
     except views_service.ViewAccessError:
@@ -228,7 +243,7 @@ def _table(answer: dict[str, Any]) -> tuple[list[Any], list[Any]] | None:
     return None
 
 
-def _run(user: Any, resolved: Resolved) -> tuple[dict[str, Any] | None, str | None, bool]:
+def _run(user: Any, resolved: Resolved) -> tuple[dict[str, Any] | None, str | None]:
     row, declaration, metric = resolved.row, resolved.declaration, resolved.metric
     try:
         if metric.view:
@@ -236,37 +251,37 @@ def _run(user: Any, resolved: Resolved) -> tuple[dict[str, Any] | None, str | No
         else:
             state = row.get("state")
             if state in ("sleeping", "deploying"):
-                return None, ("app_waking" if state == "sleeping" else "app_starting"), state == "sleeping"
+                return None, ("app_asleep" if state == "sleeping" else "app_starting")
             if state in ("created", "building"):
-                return None, "app_not_deployed", False
+                return None, "app_not_deployed"
             answer, _identity = views_service.run_action(
                 row, metric.action, {}, user, declaration=declaration, require_read_only=True
             )
             if not answer.get("ok"):
-                return None, "app_error", False
+                return None, "app_error"
     except views_service.ViewAccessError as exc:
         state = exc.detail.get("state")
         if exc.code == "app_not_running" and state in ("created", "building"):
-            return None, "app_not_deployed", False
+            return None, "app_not_deployed"
         if exc.code == "app_not_running" and state in ("sleeping", "deploying"):
-            return None, ("app_waking" if state == "sleeping" else "app_starting"), False
+            return None, ("app_asleep" if state == "sleeping" else "app_starting")
         if exc.code == "app_not_running" and state == "error":
-            return None, "app_failed", False
+            return None, "app_failed"
         known = {"app_not_running", "app_unreachable", "app_timed_out", "acting_identity_unavailable"}
-        return None, (exc.code if exc.code in known else ("no_access" if exc.status == 403 else "read_failed")), False
+        return None, (exc.code if exc.code in known else ("no_access" if exc.status == 403 else "read_failed"))
     except ViewsError:
-        return None, "read_failed", False
+        return None, "read_failed"
     except Exception as exc:
         status = getattr(exc, "status_code", None)
         if status == 403:
-            return None, "no_access", False
+            return None, "no_access"
         logger.warning("home app number read failed for %s", row.get("slug"), exc_info=True)
-        return None, "read_failed", False
+        return None, "read_failed"
     table = _table(answer)
     parsed = parse_answer(*table) if table is not None else None
     if parsed is None:
-        return None, "bad_answer", False
-    return parsed, None, False
+        return None, "bad_answer"
+    return parsed, None
 
 
 def _reading_of(stored: dict[str, Any] | None) -> Reading:
@@ -290,6 +305,12 @@ def _record(pin_id: str, **fields: Any) -> None:
         logger.info("home pin %s was removed while its number was read", pin_id)
 
 
+def _trusted(stored: dict[str, Any] | None, key: str) -> dict[str, Any] | None:
+    if stored is None or stored.get("source") not in (None, key):
+        return None
+    return stored
+
+
 def current(
     user: Any,
     pin: dict[str, Any],
@@ -300,22 +321,26 @@ def current(
     run: bool = True,
 ) -> Reading:
     repo = _values_repo()
+    key = source_key(resolved)
     if not run:
-        return _reading_of(repo.get_value(pin["id"]))
+        return _reading_of(_trusted(repo.get_value(pin["id"]), key))
     with _FLIGHTS[hash(pin["id"]) % len(_FLIGHTS)]:
         moment = now or datetime.now(UTC)
-        stored = repo.get_value(pin["id"])
+        stored = _trusted(repo.get_value(pin["id"]), key)
         reading = _reading_of(stored)
         if stored is not None:
             spacing = timedelta(seconds=REFRESH_COOLDOWN_SECONDS) if force else window()
             if moment - stored["attempted_at"] < spacing:
                 return reading
-        parsed, error, needs_wake = _run(user, resolved)
+        parsed, error = _run(user, resolved)
+        who = {"app_id": str(resolved.row["id"]), "source": key}
         if error is not None:
+            if error == "no_access":
+                _record(pin["id"], now=moment, error=error, clear=True, **who)
+                return Reading(error=error)
             if error not in TRANSIENT:
-                _record(pin["id"], now=moment, error=error)
+                _record(pin["id"], now=moment, error=error, **who)
             reading.error = error
-            reading.needs_wake = needs_wake
             return reading
         assert parsed is not None
         _record(
@@ -326,6 +351,7 @@ def current(
             period=parsed["period"],
             target=parsed["target"],
             unit=parsed["unit"],
+            **who,
         )
         return Reading(
             value=parsed["value"],

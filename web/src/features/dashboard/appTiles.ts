@@ -33,7 +33,7 @@ export const APP_UNAVAILABLE: Record<string, { title: string; message: string }>
 }
 
 const STALE_REASONS: Record<string, string> = {
-  app_waking: 'App starting',
+  app_asleep: 'App asleep',
   app_starting: 'App starting',
   app_not_running: 'App stopped',
   app_failed: 'App failed',

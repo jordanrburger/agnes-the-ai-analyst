@@ -218,7 +218,7 @@ def _app_view(user: Any, base: dict) -> HomePin:
 
     info: dict[str, Any] = {"kind": "app", "artifact_title": apps.SOURCE}
     try:
-        resolved = apps.resolve(user, base["artifact_id"], base["query_name"])
+        resolved = apps.resolve(user, base["artifact_id"], base["query_name"], pin_id=base["id"])
     except apps.AppNumberUnavailable as exc:
         return HomePin(**base, **info, available=False, unavailable_reason=exc.reason)
     info["artifact_title"] = apps.app_name(resolved.row)
@@ -289,7 +289,7 @@ def _app_value(user: Any, pin: Any, *, run: bool, force: bool = False) -> Artifa
     if row is None:
         return None
     try:
-        resolved = apps.resolve(user, row["artifact_id"], row["query_name"])
+        resolved = apps.resolve(user, row["artifact_id"], row["query_name"], pin_id=row["id"])
     except apps.AppNumberUnavailable:
         return None
     reading = apps.current(user, row, resolved, force=force, run=run)
@@ -390,10 +390,10 @@ def add_home_pin(
         from app.services import home_app_numbers as apps
 
         try:
-            resolved = apps.resolve(user, source["app"], source["metric"])
+            app_resolved = apps.resolve(user, source["app"], source["metric"])
         except apps.AppNumberUnavailable:
             raise HTTPException(status_code=404, detail={"error": "app_number_not_found"}) from None
-        artifact_id, query_name = resolved.row["slug"], resolved.metric.name
+        artifact_id, query_name = app_resolved.row["slug"], app_resolved.metric.name
         resource, params = f"data_app:{artifact_id}", {"app": artifact_id, "metric": query_name}
     elif kind == "usage":
         from app.services import home_usage_numbers as usage
@@ -426,6 +426,8 @@ def add_home_pin(
         raise HTTPException(
             status_code=409, detail={"error": "pin_limit", "message": f"at most {HOME_PIN_LIMIT} pins"}
         ) from None
+    if kind == "app":
+        apps.bind(row["id"], app_resolved)
     if created:
         log_safe(
             user_id=uid,
@@ -548,7 +550,7 @@ def create_app_pin(
 
 
 @router.get("/apps/{slug}/numbers/{metric}", response_model=ArtifactQueryResult)
-async def app_number(
+def app_number(
     slug: str,
     metric: str,
     refresh: bool = Query(False, description="Ask the app again now, at most once a minute."),
@@ -557,40 +559,30 @@ async def app_number(
 ) -> ArtifactQueryResult:
     """A hosted app's number for the caller's Home: the stored value while it is fresh, else read from the app.
 
-    The value is stored per pin, so two people never share one reading. While the app is asleep or down the
-    stored value comes back with `stale: true` and the reason in `refusal.kind`; with no stored value `error`
-    carries the reason in words. Needs the number to be pinned by the caller.
+    The value is stored per pin, so two people never share one reading, and a read never starts or wakes an
+    app. While the app is asleep or down the stored value comes back with `stale: true` and the reason in
+    `refusal.kind`; with no stored value `error` carries the reason in words. Needs the number to be pinned
+    by the caller.
     """
-    from starlette.concurrency import run_in_threadpool
-
+    from app.api.activity import audit_filtered_read
     from app.services import home_app_numbers as apps
 
-    def read() -> tuple[Any, Any]:
-        pin = next(
-            (
-                p
-                for p in _repo().list_for_user(human_id(user))
-                if p.get("kind") == "app" and p["artifact_id"] == slug and p["query_name"] == metric
-            ),
-            None,
-        )
-        if pin is None:
-            raise HTTPException(status_code=404, detail={"error": "app_number_not_found"})
-        try:
-            resolved = apps.resolve(user, slug, metric)
-        except apps.AppNumberUnavailable:
-            raise HTTPException(status_code=404, detail={"error": "app_number_not_found"}) from None
-        reading = apps.current(user, pin, resolved, force=refresh)
-        from app.api.activity import audit_filtered_read
-
-        audit_filtered_read(user, "home.app_number.read", {"app": slug, "metric": metric})
-        return resolved, reading
-
-    resolved, reading = await run_in_threadpool(read)
-    if reading.needs_wake:
-        from app.api.data_apps_proxy import _trigger_wake
-
-        await _trigger_wake(resolved.row)
+    pin = next(
+        (
+            p
+            for p in _repo().list_for_user(human_id(user))
+            if p.get("kind") == "app" and p["artifact_id"] == slug and p["query_name"] == metric
+        ),
+        None,
+    )
+    if pin is None:
+        raise HTTPException(status_code=404, detail={"error": "app_number_not_found"})
+    try:
+        resolved = apps.resolve(user, slug, metric, pin_id=pin["id"])
+    except apps.AppNumberUnavailable:
+        raise HTTPException(status_code=404, detail={"error": "app_number_not_found"}) from None
+    reading = apps.current(user, pin, resolved, force=refresh)
+    audit_filtered_read(user, "home.app_number.read", {"app": slug, "metric": metric})
     return ArtifactQueryResult.model_validate(apps.result(resolved, reading))
 
 

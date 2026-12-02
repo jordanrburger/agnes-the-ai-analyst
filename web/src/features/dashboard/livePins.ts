@@ -36,7 +36,7 @@ function pinQuery(client: Client, pin: HomePin) {
       queryFn: () => client.appData(pin.artifact_id, pin.query_name),
       refetchInterval: (query: { state: { data?: { refusal?: { kind?: unknown } | null } } }) => {
         const kind = query.state.data?.refusal?.kind
-        return kind === 'app_waking' || kind === 'app_starting' ? APP_RETRY_MS : false
+        return kind === 'app_starting' ? APP_RETRY_MS : false
       },
     }
   return {

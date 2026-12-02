@@ -29,6 +29,8 @@ def upgrade() -> None:
         sa.Column("period", sa.String(), nullable=True),
         sa.Column("target", sa.Float(), nullable=True),
         sa.Column("unit", sa.String(), nullable=True),
+        sa.Column("app_id", sa.String(), nullable=True),
+        sa.Column("source", sa.String(), nullable=True),
         sa.Column("fetched_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("attempted_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("last_error", sa.String(), nullable=True),

@@ -140,7 +140,9 @@ def _app(source: dict, principal: Any) -> tuple[Any, dict, dict]:
         raise MonitoringRefused("monitoring_home_pin_required")
     person = people[0]
     try:
-        resolved = home_app_numbers.resolve(person, str(source.get("app") or ""), str(source.get("metric") or ""))
+        resolved = home_app_numbers.resolve(
+            person, str(source.get("app") or ""), str(source.get("metric") or ""), pin_id=pin["id"]
+        )
     except home_app_numbers.AppNumberUnavailable as exc:
         raise MonitoringRefused("monitoring_app_number_unavailable", message=exc.reason) from None
     return resolved, person, pin

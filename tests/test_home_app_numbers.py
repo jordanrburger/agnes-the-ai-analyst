@@ -167,46 +167,78 @@ def _stub(monkeypatch, repo, outcomes):
     return calls
 
 
-def test_a_waking_app_is_asked_again_at_once_and_the_attempt_is_not_recorded(monkeypatch):
-    repo = _Repo()
-    calls = _stub(monkeypatch, repo, (None, "app_waking", True))
-    first = apps.current({}, {"id": "p"}, _resolved())
-    apps.current({}, {"id": "p"}, _resolved())
-    assert len(calls) == 2
-    assert repo.attempts == []
-    assert first.error == "app_waking"
-    assert first.needs_wake is True
+def _resolved_with_id(app_id="app_1", **kw):
+    resolved = _resolved(**kw)
+    return apps.Resolved({**resolved.row, "id": app_id}, resolved.declaration, resolved.metric)
 
 
-def test_a_stopped_app_is_not_asked_again_inside_the_window(monkeypatch):
-    now = datetime(2026, 12, 1, 9, 0, tzinfo=UTC)
-    repo = _Repo()
-    calls = _stub(monkeypatch, repo, (None, "app_not_running", False))
-    apps.current({}, {"id": "p"}, _resolved(), now=now)
-    assert repo.attempts == [{"now": now, "error": "app_not_running"}]
-    repo.stored = {
+def _stored(now, **kw):
+    base = {
         "value": 7.0,
         "previous": None,
         "target": None,
         "period": None,
         "unit": None,
+        "app_id": "app_1",
+        "source": apps.source_key(_resolved_with_id()),
         "fetched_at": now - timedelta(hours=3),
         "attempted_at": now,
-        "last_error": "app_not_running",
+        "last_error": None,
     }
-    again = apps.current({}, {"id": "p"}, _resolved(), now=now + timedelta(minutes=10))
+    return {**base, **kw}
+
+
+def test_an_app_that_is_asleep_is_asked_again_at_once_and_the_attempt_is_not_recorded(monkeypatch):
+    repo = _Repo()
+    calls = _stub(monkeypatch, repo, (None, "app_asleep"))
+    first = apps.current({}, {"id": "p"}, _resolved_with_id())
+    apps.current({}, {"id": "p"}, _resolved_with_id())
+    assert len(calls) == 2
+    assert repo.attempts == []
+    assert first.error == "app_asleep"
+
+
+def test_a_stopped_app_is_not_asked_again_inside_the_window(monkeypatch):
+    now = datetime(2026, 12, 1, 9, 0, tzinfo=UTC)
+    repo = _Repo()
+    calls = _stub(monkeypatch, repo, (None, "app_not_running"))
+    apps.current({}, {"id": "p"}, _resolved_with_id(), now=now)
+    assert repo.attempts[0]["error"] == "app_not_running"
+    repo.stored = _stored(now, last_error="app_not_running")
+    again = apps.current({}, {"id": "p"}, _resolved_with_id(), now=now + timedelta(minutes=10))
     assert len(calls) == 1
     assert again.value == 7.0
     assert again.error == "app_not_running"
-    apps.current({}, {"id": "p"}, _resolved(), now=now + timedelta(minutes=31))
+    apps.current({}, {"id": "p"}, _resolved_with_id(), now=now + timedelta(minutes=31))
     assert len(calls) == 2
 
 
 def test_a_pin_removed_during_its_read_does_not_fail_the_read(monkeypatch):
     repo = _Repo(fail=True)
     parsed = {"value": 1.0, "previous": None, "target": None, "period": None, "unit": None}
-    _stub(monkeypatch, repo, (parsed, None, False))
-    assert apps.current({}, {"id": "gone"}, _resolved()).value == 1.0
+    _stub(monkeypatch, repo, (parsed, None))
+    assert apps.current({}, {"id": "gone"}, _resolved_with_id()).value == 1.0
+
+
+def test_a_reading_from_another_source_is_not_shown_and_is_read_again_at_once(monkeypatch):
+    now = datetime(2026, 12, 1, 9, 0, tzinfo=UTC)
+    repo = _Repo(_stored(now, source="app_1|old-view|"))
+    parsed = {"value": 2.0, "previous": None, "target": None, "period": None, "unit": None}
+    calls = _stub(monkeypatch, repo, (parsed, None))
+    reading = apps.current({}, {"id": "p"}, _resolved_with_id(), now=now + timedelta(minutes=1))
+    assert len(calls) == 1
+    assert reading.value == 2.0
+    assert repo.attempts[0]["source"] == apps.source_key(_resolved_with_id())
+
+
+def test_a_denied_read_removes_the_stored_number(monkeypatch):
+    now = datetime(2026, 12, 1, 9, 0, tzinfo=UTC)
+    repo = _Repo(_stored(now - timedelta(hours=2)))
+    _stub(monkeypatch, repo, (None, "no_access"))
+    reading = apps.current({}, {"id": "p"}, _resolved_with_id(), now=now)
+    assert reading.value is None
+    assert reading.error == "no_access"
+    assert repo.attempts[0]["clear"] is True
 
 
 def test_a_metric_action_that_needs_input_is_refused_at_sync():

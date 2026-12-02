@@ -76,8 +76,8 @@ Home asks for pins with values as today. For an `app` pin the server:
 
 1. Reads the stored last value first and answers with it. Only when it is older than 30 minutes (or missing) does it run the source, as the person the request acts for, with a short timeout. For `action` it uses the read-only action call; for `view` the view read. The 30 minutes are per pin: a reload, a second tab or a second pin of the same app does not run it again inside the window. A person's explicit **Refresh** on the number is the one way past the window, at most once a minute.
 2. On success stores the number as the pin's last value.
-3. On `app_waking`, `app_starting`, `app_not_running`, `502`, `504` or a bad answer, returns the stored last value marked stale, with the reason. A sleeping or starting app is woken by the read (as by any read); a stopped one is never started by a read.
-4. A read that finds the app waking or starting is not recorded: the next request runs it again, and the web tile asks again every 30 seconds until the app answers. Any other failure (stopped, failed, no answer, bad answer) is recorded and does not reset the window, so an app that is down is not retried on every page load. A person's Refresh or Retry goes past the window, at most once a minute.
+3. On `app_asleep`, `app_starting`, `app_not_running`, `502`, `504` or a bad answer, returns the stored last value marked stale, with the reason. A read never wakes or starts an app (a wake from Home would run on the server loop, could undo an owner's stop and leave the app unpromoted until someone visits it), so an `action` number of a sleeping app shows its last value until the app is opened.
+4. A read that finds the app asleep or starting is not recorded: the next request runs it again, and the web tile asks again every 30 seconds until the app answers. Any other failure (stopped, failed, no answer, bad answer) is recorded and does not reset the window, so an app that is down is not retried on every page load. A person's Refresh or Retry goes past the window, at most once a minute.
 
 The stored value is per pin, therefore per person, never per app. An app with `data_identity: viewer` can show two people two different numbers; sharing one stored value across viewers would leak the first viewer's number to the second. The cost is one small row per pin.
 
@@ -89,7 +89,7 @@ New table `home_pin_values(pin_id PK -> home_pins ON DELETE CASCADE, value, prev
 |---|---|
 | Fresh value | value, change, `fetched_at` |
 | App starting or asleep, stored value exists | stored value faded with "updated 2 h ago"; Home retries once in the background |
-| App starting or asleep, nothing stored | "Loading…", then the value; the first read wakes the app |
+| App starting or asleep, nothing stored | the reason in words ("The app is asleep. Open it to refresh this number."); a starting app is asked again every 30 seconds |
 | App stopped or failed, stored value exists | stored value faded with a warning "the app is stopped"; the owner also gets Start the app |
 | App stopped or failed, nothing stored | name and a warning "the app is stopped" in words; owner gets Start the app |
 | App deleted, trashed or never deployed | warning "the app no longer exists" or "the app isn't deployed yet"; Unpin |
@@ -134,7 +134,7 @@ This is the largest part of the change and the main reason the first slice is bi
 ## Risks
 
 - Latency: every uncached read waits for the app (up to 30 s on a cold start). Home never blocks on it: the stored value or "Loading…" shows at once and the number fills in.
-- Wake storms: eight app pins on one Home page would wake up to eight apps. Reads start only for visible tiles and at most once per 30 minutes per pin, so at worst eight apps wake once per half hour.
+- Cold apps: a read never wakes an app, so eight app pins cost at most eight reads per window and no starts.
 - Volume: the 64 KB cap is enough for one row; a larger answer is a bad answer.
 - Stale numbers read as current: the faded style and the age are required, not optional.
 - A manifest `action` that is not really read-only: Agnes cannot verify the declaration, as for other read-only actions.
@@ -142,7 +142,7 @@ This is the largest part of the change and the main reason the first slice is bi
 ## Decisions
 
 - Checks and findings are in the first version, through a monitoring source for an app metric (section 6).
-- A read may wake a sleeping app and never starts a stopped one; a stopped, deleted or undeployed app shows a warning; a pin's source runs at most once every 30 minutes.
+- A read never wakes or starts an app; a stopped, deleted or undeployed app shows a warning; a pin's source runs at most once every 30 minutes.
 - The period is a small caption on the tile.
 - A number from a `viewer`-identity app can be in a personal set only. Apps with `owner` or `service_account` identity may also be in a shared set, since every member would read the same value.
 - A scheduled run reads as the person the personal set belongs to, never as anyone else. If the app's own data identity is gone (its owner was deactivated), the read fails as an unsuccessful observation with the reason "the app's data owner is no longer active", an open finding stays open, and the app's admins are told. Agnes never substitutes another identity.

@@ -103,8 +103,8 @@ class HomePinsPgRepository:
             row = (
                 conn.execute(
                     sa.text(
-                        "SELECT pin_id, value, previous, period, target, unit, fetched_at, attempted_at, last_error "
-                        "FROM home_pin_values WHERE pin_id = :id"
+                        "SELECT pin_id, value, previous, period, target, unit, app_id, source, fetched_at, "
+                        "attempted_at, last_error FROM home_pin_values WHERE pin_id = :id"
                     ),
                     {"id": pin_id},
                 )
@@ -113,36 +113,73 @@ class HomePinsPgRepository:
             )
         return dict(row) if row else None
 
+    def bind(self, pin_id: str, *, app_id: str, source: str) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "INSERT INTO home_pin_values (pin_id, app_id, source, attempted_at) "
+                    "VALUES (:id, :a, :s, to_timestamp(0)) "
+                    "ON CONFLICT (pin_id) DO UPDATE SET app_id = COALESCE(home_pin_values.app_id, :a)"
+                ),
+                {"id": pin_id, "a": app_id, "s": source},
+            )
+
     def record_attempt(
         self,
         pin_id: str,
         *,
         now: datetime,
+        app_id: str | None = None,
+        source: str | None = None,
         value: float | None = None,
         previous: float | None = None,
         period: str | None = None,
         target: float | None = None,
         unit: str | None = None,
         error: str | None = None,
+        clear: bool = False,
     ) -> None:
         with self._engine.begin() as conn:
             if error is None:
                 conn.execute(
                     sa.text(
                         "INSERT INTO home_pin_values "
-                        "(pin_id, value, previous, period, target, unit, fetched_at, attempted_at, last_error) "
-                        "VALUES (:id, :v, :p, :per, :t, :u, :now, :now, NULL) "
+                        "(pin_id, value, previous, period, target, unit, app_id, source, fetched_at, "
+                        "attempted_at, last_error) "
+                        "VALUES (:id, :v, :p, :per, :t, :u, :a, :s, :now, :now, NULL) "
                         "ON CONFLICT (pin_id) DO UPDATE SET value = :v, previous = :p, period = :per, "
-                        "target = :t, unit = :u, fetched_at = :now, attempted_at = :now, last_error = NULL"
+                        "target = :t, unit = :u, app_id = :a, source = :s, fetched_at = :now, "
+                        "attempted_at = :now, last_error = NULL"
                     ),
-                    {"id": pin_id, "v": value, "p": previous, "per": period, "t": target, "u": unit, "now": now},
+                    {
+                        "id": pin_id,
+                        "v": value,
+                        "p": previous,
+                        "per": period,
+                        "t": target,
+                        "u": unit,
+                        "a": app_id,
+                        "s": source,
+                        "now": now,
+                    },
+                )
+            elif clear:
+                conn.execute(
+                    sa.text(
+                        "INSERT INTO home_pin_values (pin_id, app_id, source, attempted_at, last_error) "
+                        "VALUES (:id, :a, :s, :now, :e) "
+                        "ON CONFLICT (pin_id) DO UPDATE SET value = NULL, previous = NULL, period = NULL, "
+                        "target = NULL, unit = NULL, fetched_at = NULL, app_id = :a, source = :s, "
+                        "attempted_at = :now, last_error = :e"
+                    ),
+                    {"id": pin_id, "a": app_id, "s": source, "now": now, "e": error},
                 )
             else:
                 conn.execute(
                     sa.text(
-                        "INSERT INTO home_pin_values (pin_id, attempted_at, last_error) "
-                        "VALUES (:id, :now, :e) "
+                        "INSERT INTO home_pin_values (pin_id, app_id, source, attempted_at, last_error) "
+                        "VALUES (:id, :a, :s, :now, :e) "
                         "ON CONFLICT (pin_id) DO UPDATE SET attempted_at = :now, last_error = :e"
                     ),
-                    {"id": pin_id, "now": now, "e": error},
+                    {"id": pin_id, "a": app_id, "s": source, "now": now, "e": error},
                 )
