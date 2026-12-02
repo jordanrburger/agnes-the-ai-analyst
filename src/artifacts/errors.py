@@ -470,6 +470,7 @@ CODE_STATUS: dict[str, int] = {
     cls.CODE: cls.STATUS
     for cls in (
         UnknownAsset,
+        StatusDisabled,
         NotFound,
         Finalized,
         RetentionFull,
