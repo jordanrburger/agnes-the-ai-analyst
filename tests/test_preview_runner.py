@@ -290,6 +290,7 @@ class _Page:
         self.handlers: dict = {}
         self.steps: list[str] = []
         self.marker_timeouts: list[int] = []
+        self.idle_timeouts: list[int] = []
         self.url = f"https://{APP_HOST}/?t={TOKEN}"
 
     def on(self, name, handler) -> None:
@@ -316,6 +317,7 @@ class _Page:
 
     async def wait_for_load_state(self, state, timeout) -> None:
         self.steps.append(state)
+        self.idle_timeouts.append(timeout)
 
     async def wait_for_timeout(self, ms) -> None:
         pass
@@ -391,3 +393,14 @@ def test_a_server_error_from_the_app_is_reported_even_after_the_kept_diagnostics
     assert len(result["failed_requests"]) == 50
     assert result["own_host_server_error"] is True
     assert other["own_host_server_error"] is False
+
+
+def test_an_app_without_the_ready_marker_gets_until_the_deadline_for_its_requests_to_finish():
+    app_page = _Page(["absent"])
+    _shoot(app_page, deadline_s=40, ready_marker=True)
+    artifact_page = _Page([])
+    _shoot(artifact_page, deadline_s=40)
+
+    assert app_page.steps == ["marker", "networkidle"]
+    assert app_page.idle_timeouts[0] > 30000
+    assert artifact_page.idle_timeouts == [3000]
