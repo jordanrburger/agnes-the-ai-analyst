@@ -1383,7 +1383,7 @@ Both are **operator-owned**. No environment variable overrides them and no API
 writes them: the `access` section is not an editable server-config section, so
 `POST /api/admin/server-config` and `agnes admin config apply` refuse it
 (`422 switch_locked`), and the switch is listed as locked in the feature
-switches of Instance settings and in [`feature-flags.md`](feature-flags.md). An
+switches of Instance settings and in the registry, `app/switches.py`. An
 admin can therefore neither turn super admin mode on after preparing the role
 nor turn it off. Edit the file on
 disk: on a fleet VM that is `/data/state/instance.yaml`, the file on the data

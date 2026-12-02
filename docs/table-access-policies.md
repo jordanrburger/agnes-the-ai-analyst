@@ -40,7 +40,7 @@ Two things a policy does **not** do, worth stating for the admin dialog as much 
 
 ## The feature flag
 
-Attaching (writing) a policy is gated behind `access_policies.enabled` (env `AGNES_ACCESS_POLICIES_ENABLED`), **off by default**. Turn it on in `/admin/server-config` or via the env var before the Access column on `/admin/tables` will accept a save. See [`feature-flags.md`](feature-flags.md#current-flags) for the general convention.
+Attaching (writing) a policy is gated behind `access_policies.enabled` (env `AGNES_ACCESS_POLICIES_ENABLED`), **off by default**. Turn it on in `/admin/server-config` or via the env var before the Access column on `/admin/tables` will accept a save. See [`feature-flags.md`](feature-flags.md) for the general convention.
 
 The flag only gates *new* attachments. A table that already carries a policy stays protected — and the distribution interlocks above stay enforced — regardless of the flag's later state. Turning the flag off after policies exist does not strip them; it only stops an admin from attaching *new* ones until it's re-enabled. Clearing a policy (saving an empty body) always works, flag or no flag — it's a safety valve, not a new grant.
 
@@ -432,7 +432,7 @@ Two known gaps, both fail-closed (nothing here degrades to leaking unfiltered da
 
 - [`RBAC.md`](RBAC.md) — the table-grain grant model this layer sits on top of.
 - [`admin/query-modes.md`](admin/query-modes.md) — `query_mode` and `server_only`, the two states a policied table must be in.
-- [`feature-flags.md`](feature-flags.md) — the `access_policies` flag row and the general feature-flag convention.
+- [`feature-flags.md`](feature-flags.md) — the general feature-flag convention.
 - [`superpowers/specs/2026-08-11-table-access-policies-design.md`](superpowers/specs/2026-08-11-table-access-policies-design.md) — full design: the resolver architecture, the BigQuery transpile, the enforcement ratchet, and the decisions behind each rule above.
 
 
