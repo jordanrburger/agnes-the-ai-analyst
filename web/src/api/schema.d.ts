@@ -34036,6 +34036,7 @@ export interface components {
             };
             persona_ids: string[];
             question: string;
+            remove_persona_ids?: string[];
             repeats?: number | null;
             trusted_path?: components["schemas"]["BrainScoreTrustedPathIn"] | null;
             versions?: {

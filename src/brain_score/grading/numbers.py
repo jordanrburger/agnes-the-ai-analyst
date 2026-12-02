@@ -125,7 +125,10 @@ def find_amounts(text: str) -> list[Amount]:
                     end += offset + sm.end()
                     break
         scaled = factor != 1
-        integer, frac = _split(body, sep, scaled)
+        decimal_mark = (
+            percent and sep in (".", ",") and body.count(sep) == 1 and ("," if sep == "." else ".") not in body
+        )
+        integer, frac = _split(body, sep, scaled or decimal_mark)
         digits = re.sub(r"\D", "", integer)
         frac_digits = re.sub(r"\D", "", frac)
         ambiguous = scaled and sep in (".", ",") and _AMBIGUOUS_SCALED.fullmatch(body) is not None
@@ -162,7 +165,9 @@ def find_amounts(text: str) -> list[Amount]:
                 raw=norm[m.start() : end],
                 percent=percent,
                 scaled=scaled,
-                grouped=sep is not None and (ambiguous or not (scaled and sep in ".," and body.count(sep) == 1)),
+                grouped=sep is not None
+                and not decimal_mark
+                and (ambiguous or not (scaled and sep in ".," and body.count(sep) == 1)),
                 currency=currency,
                 significant=significant,
                 paren=paren,

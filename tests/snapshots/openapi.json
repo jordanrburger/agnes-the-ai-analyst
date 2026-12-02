@@ -35832,6 +35832,16 @@
             "title": "Question",
             "type": "string"
           },
+          "remove_persona_ids": {
+            "items": {
+              "maxLength": 256,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 20,
+            "title": "Remove Persona Ids",
+            "type": "array"
+          },
           "repeats": {
             "anyOf": [
               {
@@ -201558,7 +201568,7 @@
         ]
       },
       "patch": {
-        "description": "Edit a question and its expected answers.\n\nSend `versions` for each expected answer you change; a newer save answers 409 `expectation_changed`.\nA missing `trusted_path` keeps it, null clears it. Expected answers of personas you may not view as stay untouched,\nso rewording the question while one of them has an expected answer answers 403 `hidden_expectations`.",
+        "description": "Edit a question and its expected answers.\n\n`persona_ids` adds or keeps people who ask; a person leaves the question only when listed in\n`remove_persona_ids`, so a person missing from an older form is never removed.\nSend `versions` for each expected answer you change; a newer save answers 409 `expectation_changed`.\nA missing `trusted_path` keeps it, null clears it. Expected answers of personas you may not view as stay untouched,\nso rewording the question while one of them has an expected answer answers 403 `hidden_expectations`.",
         "operationId": "edit_question_api_admin_brain_score_questions__question_id__patch",
         "parameters": [
           {
