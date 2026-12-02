@@ -651,6 +651,9 @@ SWEEP: dict[str, SweptFlag] = {
     "knowledge_repository_search_index": SweptFlag(
         ("features", "knowledge_repository_search_index"), inert_while_off=("knowledge_repository",)
     ),
+    "collections_search_index": SweptFlag(
+        ("features", "collections_search_index"), inert_while_off=("search_index_mirror",)
+    ),
     "knowledge_repository_capture": SweptFlag(
         ("features", "knowledge_repository_capture"), inert_while_off=("knowledge_repository",)
     ),
