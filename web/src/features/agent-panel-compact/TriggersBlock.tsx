@@ -2,8 +2,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Fragment, useMemo, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import { ConfirmAction, CopyValue, ListRow, OverflowMenu, relativeAgo } from '../../patterns'
-import { autonomyApi } from '../agent-builder/autonomyApi'
-import type { Trigger } from '../agent-builder/autonomyModel'
+import { autonomyApi } from '../agent-settings/autonomyApi'
+import type { Trigger } from '../agent-settings/autonomyModel'
 
 const firedLine = (trigger: Trigger) =>
   trigger.last_fired_at ? `Last started ${relativeAgo(trigger.last_fired_at)}` : 'Not started yet'
