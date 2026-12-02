@@ -501,16 +501,41 @@ def test_reading_order_puts_domain_brains_before_company():
     assert [p["audience_key"] for p in reading_order(places)] == ["domain:a", "domain:b", "everyone"]
 
 
-def test_reach_with_two_items_publishes_nothing(world):
+def test_reach_with_two_items_shows_them_on_its_general_page(world):
+    from src.brain_pages.naming import GENERAL_PAGE_SLUG
+
     world.add_domain("md_sales", "sales", "Sales")
     _share_domain_only_with(world, "md_sales", "Sales")
-    _approve("The pipeline is reviewed on Mondays.", "pipeline 1", ["md_sales"])
-    _approve("Pipeline stages follow the playbook.", "pipeline 2", ["md_sales"])
+    ids = [
+        _approve("The pipeline is reviewed on Mondays.", "pipeline 1", ["md_sales"]),
+        _approve("Pipeline stages follow the playbook.", "pipeline 2", ["md_sales"]),
+    ]
     result = _sync(world.extractor)
-    assert result["too_few"] == 2 and result["topics"] == 3
-    sales = "domain:md_sales"
-    assert not [a for a in _areas().values() if a["audience_key"] == sales and a.get("artifact_id")]
+    assert result["too_few"] == 0 and result["topics"] == 4
     assert _topic_by_slug("pipeline", everyone=False)["artifact_id"] is None
+    general = _topic_by_slug(GENERAL_PAGE_SLUG, everyone=False)
+    assert set(_record(general["artifact_id"])["items"]) == set(ids)
+    assert _home_of("domain:md_sales")["artifact_id"]
+
+
+def test_TEAG_3304_small_subject_under_autopilot_is_on_the_general_page_until_it_has_three(world, monkeypatch):
+    from src.brain_pages.naming import GENERAL_PAGE_SLUG
+
+    _switches(monkeypatch, brain_autopilot=True)
+    statements = ("The pipeline is reviewed on Mondays.", "Pipeline stages follow the playbook.", "Pipeline is in EUR.")
+    small = [_approve(s, f"pipeline {n}", ["md_company"]) for n, s in enumerate(statements[:2], start=1)]
+    result = _sync(world.extractor)
+    assert result["too_few"] == 0
+    general = _topic_by_slug(GENERAL_PAGE_SLUG)
+    assert set(_record(general["artifact_id"])["items"]) == set(small)
+    assert _topic_by_slug("pipeline")["artifact_id"] is None
+
+    third = _approve(statements[2], "pipeline 3", ["md_company"])
+    result = _sync(world.extractor)
+    assert result["too_few"] == 0
+    pipeline = _topic_by_slug("pipeline")
+    assert set(_record(pipeline["artifact_id"])["items"]) == {*small, third}
+    assert _status(general["artifact_id"]) == "trashed"
 
 
 def test_unsupported_sentence_replaced_verbatim(world):

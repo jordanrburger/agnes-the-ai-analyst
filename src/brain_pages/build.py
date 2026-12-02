@@ -28,6 +28,7 @@ from src.brain_pages.naming import (
     brain_name,
     digest,
     home_slug,
+    is_general_page,
     is_home,
     space_title,
 )
@@ -135,6 +136,10 @@ class Page:
     held: bool = False
 
 
+def _enough(page: Page) -> bool:
+    return has_enough_items(page.items) or (is_general_page(page.topic) and bool(page.items))
+
+
 class PageBuilder:
     def __init__(
         self,
@@ -186,11 +191,9 @@ class PageBuilder:
         for page in pages:
             if page.topic.get("artifact_id") and not page.blocked:
                 self._guard(page)
-        self._definitions([p for p in pages if has_enough_items(p.items)])
-        live = [p for p in pages if has_enough_items(p.items) and not p.blocked]
-        self.counts["too_few"] += sum(
-            len(p.items) for p in pages if p.items and not has_enough_items(p.items) and not p.blocked
-        )
+        self._definitions([p for p in pages if _enough(p)])
+        live = [p for p in pages if _enough(p) and not p.blocked]
+        self.counts["too_few"] += sum(len(p.items) for p in pages if p.items and not _enough(p) and not p.blocked)
         self.counts["topics"] = len(live)
         held = [p for p in pages if p.held]
         self._build(live)
@@ -342,7 +345,7 @@ class PageBuilder:
         if self.out.artifact(artifact_id) is None:
             self._forget(page)
             return
-        if has_enough_items(page.items) and not self._shows_out_of_reach(page, artifact_id):
+        if _enough(page) and not self._shows_out_of_reach(page, artifact_id):
             return
         if self.out.trash(artifact_id):
             self._forget(page)
