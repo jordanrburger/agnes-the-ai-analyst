@@ -215,11 +215,23 @@ def first_mention(text: str, needle: str) -> int | None:
     return pos if pos >= 0 else None
 
 
-def counted(text: str, end: int, unit: str) -> bool:
+_DATE_PREPOSITIONS = frozenset({"in", "during", "for", "since", "v", "ve", "za", "od", "do"})
+_GAP = re.compile(r"[ \t" + _SPACES + r"]*")
+_WORD_BEFORE = re.compile(r"([^\W\d_]+)[ \t" + _SPACES + r"]+$")
+
+
+def counted(text: str, start: int, end: int, unit: str) -> bool:
     pin = normalise(unit)
     if not pin or pin == "%":
         return False
-    return re.match(re.escape(pin) + r"(?!\w)", normalise(text[end : end + len(unit) + 8])) is not None
+    before = _WORD_BEFORE.search(text[max(0, start - 24) : start])
+    if before is not None and normalise(before.group(1)) in _DATE_PREPOSITIONS:
+        return False
+    gap = _GAP.match(text, end)
+    at = gap.end() if gap else end
+    if at == end or at >= len(text) or not text[at].isalpha():
+        return False
+    return re.match(re.escape(pin) + r"(?!\w)", normalise(text[at : at + len(unit) + 8])) is not None
 
 
 def mentions_word(text: str, needle: str) -> bool:

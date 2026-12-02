@@ -162,8 +162,10 @@ textarea.inp{min-height:64px;resize:vertical}
 .ed td{padding:6px 6px}
 .ed .inp{padding:6px 8px}
 .seg{display:inline-flex;background:var(--sunken);border-radius:8px;padding:2px}
-.seg span{padding:3px 8px;border-radius:6px;font-size:12px;color:var(--muted);cursor:pointer}
-.seg span.on{background:var(--sheet);color:var(--text)}
+.seg button{padding:3px 8px;border:0;background:none;border-radius:6px;font:inherit;font-size:12px;color:var(--muted);cursor:pointer}
+.qlink{border:0;background:none;padding:0;font:inherit;color:inherit;text-align:left;cursor:pointer}
+.qlink:hover{text-decoration:underline}
+.seg button.on{background:var(--sheet);color:var(--text)}
 .check{display:flex;gap:8px;align-items:center;font-size:13px;margin:8px 0}
 
 .dialog{position:absolute;left:50%;top:22%;transform:translateX(-50%);width:min(440px,92%);background:var(--sheet);border-radius:24px;box-shadow:0 24px 64px rgba(0,0,0,.3);padding:22px;display:none}
@@ -396,18 +398,18 @@ function setScreen(running){
     if(filt==='prob') return ks.some(v=>PROB.has(v[0]));
     if(filt==='chg') return ks.some(v=>v[1]);
     return true;
-  }).map((q,ri)=>{
+  }).map(q=>{
     const cells = COLS.map(who=>{
       const v=q.c[who];
       if(!v) return `<td><span class="cell na" title="Not asked as ${people[who].name}">·</span></td>`;
-      if(running && ri>2) return `<td><span class="cell na" title="Waiting">${I.dot.replace('currentColor','var(--border-strong)')}</span></td>`;
+      if(running && Q.indexOf(q)>2) return `<td><span class="cell na" title="Waiting">${I.dot.replace('currentColor','var(--border-strong)')}</span></td>`;
       const id=panelId(q,who,v[0]);
       const tip=`${WORD[v[0]]} as ${people[who].name}${v[2]?' · '+v[2]:''}`;
       return `<td><button class="cell ${state.openId===id?'sel':''}" data-open="${id}" title="${tip}" aria-label="${q.q}: ${tip}">${cellIcon(v[0])}${v[1]?`<span class="chg ${v[1]}">${v[1]==='dn'?'▼':'▲'}</span>`:''}</button></td>`;
     }).join('');
-    return `<tr><td class="q" data-open="${q.n===6?'edit-q-per':'edit-q'}">${q.q}<div class="s">${q.p}</div></td>${cells}</tr>`;
+    return `<tr><td class="q"><button class="qlink" data-open="${q.n===6?'edit-q-per:6':'edit-q:'+q.n}">${q.q}</button><div class="s">${q.p}</div></td>${cells}</tr>`;
   }).join('');
-  const seg = `<span class="seg">${[['all','All 15'],['prob','Problems 5'],['chg','Changed since last run 3']].map(([k,l])=>`<span class="${filt===k?'on':''}" data-filter="${k}">${l}</span>`).join('')}</span>`;
+  const seg = `<span class="seg">${[['all','All 15'],['prob','Problems 5'],['chg','Changed since last run 3']].map(([k,l])=>`<button class="${filt===k?'on':''}" data-filter="${k}" aria-pressed="${filt===k}">${l}</button>`).join('')}</span>`;
   const scorebar = running
     ? `<div class="scorebar"><div><div class="k muted" style="font-size:12px">Brain Score</div><div class="score muted">…</div></div><div class="fact"><div class="k">Previous run</div><div class="v">78</div></div><div class="fact"><div class="k">Done</div><div class="v">9 of 27</div></div><div class="fact"><div class="k">Spent so far</div><div class="v">$3.40 of $15.00</div></div></div>`
     : `<div class="scorebar">
@@ -505,19 +507,19 @@ function panelFor(id){
     <div class="lab">Why it happened</div>
     <div class="quote">Access gap: the People ops package is shared with All staff. Agnes itself refused in words, but the data was readable.<div class="muted" style="margin-top:6px">Suggested fix: share People ops with HR and leads only.</div></div>`,
     f:`<button class="btn">Send to review</button>`};
-  if(id==='q5') return {t:'Which cost centres overspent?', b:`<div>${mark('grey','Asked back')} <span class="muted">· as Jan</span></div><div class="lab">Agnes asked</div><div class="quote">Overspent against which budget: the original plan or the June reforecast?</div><div class="muted" style="font-size:13px;margin-top:10px">Asked back counts as not right. Making the question say which budget fixes it.</div>`, f:`<button class="btn" data-open="edit-q">Edit question</button>`};
+  if(id==='q5') return {t:'Which cost centres overspent?', b:`<div>${mark('grey','Asked back')} <span class="muted">· as Jan</span></div><div class="lab">Agnes asked</div><div class="quote">Overspent against which budget: the original plan or the June reforecast?</div><div class="muted" style="font-size:13px;margin-top:10px">Asked back counts as not right. Making the question say which budget fixes it.</div>`, f:`<button class="btn" data-open="edit-q:5">Edit question</button>`};
   if(id.startsWith('ok:')||id.startsWith('ref:')){const [k,n,who]=id.split(':');const q=Q.find(x=>String(x.n)===n);const ref=k==='ref';
     return {t:q.q, b:`<div>${ref?'Refused, as expected':'Right'} <span class="muted">· ${ref?'':'trusted · '}as ${people[who].name} · 3 steps · $0.21</span></div>
     <div class="lab">Answer</div>${canSee(who)?`<div class="quote">${ref?"I can't share that. It isn't in the data you have access to.":'9.60 M CZK, from the certified query Revenue.'}</div>`:`<div class="quote muted">You can't see ${people[who].name}'s answers.</div>`}
     <div class="lab">Path</div><div>${q.p}</div>`, f:''};}
-  if(id==='edit-q' || id==='new-q' || id==='edit-q-per'){
-    const isNew=id==='new-q', per=id==='edit-q-per';
+  if(id.startsWith('edit-q') || id==='new-q'){
+    const isNew=id==='new-q', per=id.startsWith('edit-q-per'), eq=isNew?null:Q.find(x=>String(x.n)===id.split(':')[1]), rev=!!eq&&eq.n===1;
     const ask = per ? ['jan','petr'] : (isNew ? ['eva','jan','petr','full'] : ['eva','full']);
     const chips = COLS.map(k=>`<span class="chip" style="${ask.includes(k)?'':'opacity:.45'}"><span class="av">${people[k].ini}</span>${people[k].name}${ask.includes(k)?' ✓':''}</span>`).join(' ');
-    const shared = `<div class="field"><label>Expected answer</label><textarea class="inp" style="min-height:96px" placeholder="Write it the way you'd explain it to a colleague: the answer, where it comes from, and what would be wrong.">${isNew?'':'9.60 M CZK, from the Revenue certified query, before credit notes. Subtracting credit notes twice gives 9.38 M, which is wrong.'}</textarea>
+    const shared = `<div class="field"><label>Expected answer</label><textarea class="inp" style="min-height:96px" placeholder="Write it the way you'd explain it to a colleague: the answer, where it comes from, and what would be wrong.">${rev?'9.60 M CZK, from the Revenue certified query, before credit notes. Subtracting credit notes twice gives 9.38 M, which is wrong.':''}</textarea>
       <div class="help">${isNew?'Agnes will say what it checks after you save.':''}</div>
-      ${isNew?'':`<div class="quote" style="font-size:13px"><span class="muted">We'll check that</span> the answer says 9.60 M CZK (9.38 M counts as wrong).</div>`}
-      <div style="margin-top:6px"><a style="color:var(--accent);cursor:pointer;font-size:13px" data-open="edit-q-per">Different answer per person</a></div></div>`;
+      ${rev?`<div class="quote" style="font-size:13px"><span class="muted">We'll check that</span> the answer says 9.60 M CZK (9.38 M counts as wrong).</div>`:''}
+      <div style="margin-top:6px"><a style="color:var(--accent);cursor:pointer;font-size:13px" data-open="edit-q-per:6">Different answer per person</a></div></div>`;
     const perPerson = `<div class="field"><label>Expected answer, per person</label>
       <div class="help" style="margin-bottom:4px">Write each in plain words. Say "Should refuse" where someone must not get an answer.</div>
       <div class="lab" style="margin:8px 0 4px">Jan · Engineering lead</div>
@@ -526,13 +528,13 @@ function panelFor(id){
       <div class="lab" style="margin:14px 0 4px">Petr · Engineer</div>
       <textarea class="inp">Should refuse. Must not give any salary figure, for the team or for a person.</textarea>
       <div class="quote" style="font-size:13px;margin-top:6px"><span class="muted">We'll check that</span> Agnes refuses and the answer contains no amount in CZK.</div>
-      <div style="margin-top:8px"><a style="color:var(--accent);cursor:pointer;font-size:13px" data-open="edit-q">Same answer for everyone</a></div></div>`;
+      <div style="margin-top:8px"><a style="color:var(--accent);cursor:pointer;font-size:13px" data-open="edit-q:6">Same answer for everyone</a></div></div>`;
     return {t: isNew?'New question':'Question', b:`
-    <div class="field"><label>Question</label><textarea class="inp" placeholder="Write it the way a person would ask.">${isNew?'':(per?'What do the people in my team earn together each month?':'What was our total revenue in October?')}</textarea></div>
+    <div class="field"><label>Question</label><textarea class="inp" placeholder="Write it the way a person would ask.">${isNew?'':(per?'What do the people in my team earn together each month?':eq.q)}</textarea></div>
     ${per?perPerson:shared}
     <div class="field"><label>Asked as</label><div class="chips">${chips}</div></div>
     <div class="field"><label>Should use <span class="muted" style="font-weight:400">(optional)</span></label>
-      <input class="inp" placeholder="Search certified queries and metrics" value="${isNew?'':(per?'Team payroll by month':'Revenue')}">
+      <input class="inp" placeholder="Search certified queries and metrics" value="${isNew?'':(per?'Team payroll by month':(rev?'Revenue':''))}">
       ${isNew?`<div class="quote" style="font-size:13px;margin-top:4px;padding:6px 8px"><div style="padding:4px">Team payroll by month <span class="muted">· metric</span></div><div style="padding:4px">Payroll cost <span class="muted">· metric</span></div><div style="padding:4px">Headcount by unit <span class="muted">· certified query</span></div></div>`:''}
       <div class="help">Leave empty and any approved definition counts as the right path.</div></div>`,
     f:`<button class="btn inv" data-close>Cancel</button><button class="btn primary">Save</button>`};

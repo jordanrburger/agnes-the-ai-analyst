@@ -457,6 +457,7 @@ def find_definitions(
     With `exact=true` only definitions named exactly `q` (ignoring case) are listed, filtered before the cut.
     """
     governed = get_metric_governance_enabled()
+    search = None if exact else (q or None)
     catalog = build_catalog(
         request,
         admin,
@@ -464,7 +465,7 @@ def find_definitions(
         category=None,
         view="summary",
         include=set(),
-        q=q or None,
+        q=search,
         domain=None,
         source=None,
         owner=None,
@@ -478,7 +479,7 @@ def find_definitions(
     if governed:
         found += [
             {"kind": "certified_query", "id": query["id"], "name": query["title"]}
-            for query, _ in readable_certified_queries(admin, conn, q=q or None, state="certified")
+            for query, _ in readable_certified_queries(admin, conn, q=search, state="certified")
         ]
     if exact:
         found = [d for d in found if d["name"].casefold() == q.strip().casefold()]
