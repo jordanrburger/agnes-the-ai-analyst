@@ -23,7 +23,7 @@ import hashlib
 import secrets
 from typing import Any, Literal
 
-from src.artifacts import row_cap
+from src.artifacts import query_timing, row_cap
 from src.artifacts.errors import ArtifactError
 from src.artifacts.export_markdown import SOURCE_CONVERTED, SOURCE_ORIGINAL
 from src.artifacts.selectors import text_of_html
@@ -595,6 +595,7 @@ def read_query(
         # without this, that reads indistinguishably from "the query ran
         # and found nothing".
         "error": snapshot.get("last_error") or snapshot.get("error"),
+        **query_timing.of(snapshot),
     }
     from datetime import UTC, datetime
 
