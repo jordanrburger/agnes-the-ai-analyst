@@ -241,3 +241,25 @@ body:has(.viewer-page[data-page-scroll]) {
     display: none;
   }
 }
+
+@media (max-width: 1024px) {
+  .viewer-page > .record-bar {
+    transition:
+      margin-top var(--ds-motion-med) var(--ds-ease-standard),
+      transform var(--ds-motion-med) var(--ds-ease-standard);
+  }
+
+  [data-chrome-hidden] .viewer-page:not([data-page-scroll]) > .record-bar:not(:focus-within) {
+    margin-top: calc(-1 * var(--record-bar-height) - 1px);
+  }
+
+  [data-chrome-hidden] .viewer-page[data-page-scroll] > .record-bar:not(:focus-within) {
+    transform: translateY(calc(-100% - 1px));
+  }
+}
+
+@media (max-width: 1024px) and (prefers-reduced-motion: reduce) {
+  .viewer-page > .record-bar {
+    transition: none;
+  }
+}

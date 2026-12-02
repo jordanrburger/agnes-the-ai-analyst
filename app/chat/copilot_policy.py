@@ -6,6 +6,8 @@ from typing import Any
 
 from yaml import YAMLError
 
+from app.chat.profiles import live_profile
+
 ANTHROPIC_WIRE = "anthropic"
 OPENAI_COMPLETIONS_WIRE = "openai_completions"
 OPENAI_RESPONSES_WIRE = "openai_responses"
@@ -86,7 +88,7 @@ def background_parent_allowed(
         or session.archived
         or getattr(session, "agent_thread", None) not in (None, "main", "topic")
         or getattr(session, "thread_closed_at", None) is not None
-        or getattr(session, "profile", None) is not None
+        or live_profile(session) is not None
         or getattr(session, "profile_context", None) is not None
         or getattr(session, "channel_thread_id", None) is not None
         or getattr(session, "delegated_from", None) is not None
