@@ -9,7 +9,7 @@ from typing import Any
 
 from src.brain_score.grading.answer import lone_figure, same_period, stated_values
 from src.brain_score.grading.numbers import Amount, find_amounts, half_unit, mentions_word, readings, rounded_match
-from src.brain_score.grading.trace import DOCUMENT_READS, is_dry_run, result_rows, tool_numbers
+from src.brain_score.grading.trace import REPORTING, DOCUMENT_READS, is_dry_run, result_rows, tool_numbers
 from src.brain_score.types import Checks, PathGrade, ToolResult
 
 _TABLE = re.compile(r"\b(?:from|join)\s+([A-Za-z_\"`\[][\w.\"`\[\]]*)", re.IGNORECASE)
@@ -181,14 +181,16 @@ def support_value(a: Amount, n: Decimal, tolerance: Decimal) -> Decimal | None:
 
 def period_numbers(item: ToolResult, period: str | None) -> list[Decimal]:
     rows = result_rows(item)
-    if not period or len(rows) <= 1:
+    if not period or not rows:
         return tool_numbers(item)
-    return [
-        n
-        for numbers, periods in rows
-        if any(same_period(year, month, period) for year, month in periods)
-        for n in numbers
-    ]
+    kept: list[Decimal] = []
+    for numbers, periods in rows:
+        matched = [same_period(year, month, period) for year, month, _ in periods]
+        if any(kind == REPORTING and not ok for (_, _, kind), ok in zip(periods, matched)):
+            continue
+        if len(rows) == 1 or any(matched):
+            kept.extend(numbers)
+    return kept
 
 
 def _supported(a: Amount, numbers: list[Decimal], tolerance: Decimal) -> bool:

@@ -564,6 +564,8 @@ def test_path_is_trusted_only_by_a_current_certified_run():
     assert classify_path(ordered, "It was 1,200 CZK.", dated, None, current).grade == "trusted"
     meant = _Judge(JudgeVerdict(True, [("The answer states revenue as 1200 CZK for 2026.", True)], ""))
     assert grade_answer("It was 1,200 CZK.", dated, "", judge=meant).grade == "right"
+    last_year = run_of([{"year": 2025, "revenue": 1300}])
+    assert detect_drift(last_year, "It was 1,300 CZK.", dated, last_right) is None
     undated = run_of([{"region": "north", "revenue": 1300}, {"region": "south", "revenue": 1200}])
     assert detect_drift(undated, "It was 1,300 CZK.", dated, last_right) is None
     cohort = run_of([{"cohort": 2025, "year": 2026, "spend": 1300}])

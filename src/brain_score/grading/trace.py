@@ -21,7 +21,13 @@ _STAMP = re.compile(
 )
 _FENCE = re.compile(r"<<<[^\n]*")
 _DRY_FLAG = re.compile(r"(?<!\S)--dry-run(?![\w-])")
-_PERIOD_WORDS = ("year", "fy", "fiscal", "period", "month", "quarter", "date", "datum", "rok", "obdobi", "mesic", "den")
+_REPORTING_NAMES = frozenset({"date", "datum"})
+_REPORTING_ENDINGS = ("year", "fiscalyear", "fy", "period", "month", "quarter", "rok", "obdobi", "mesic")
+_INCIDENTAL_WORDS = ("date", "datum", "den")
+_SEPARATORS = re.compile(r"[_\-\s]+")
+REPORTING = "reporting"
+INCIDENTAL = "incidental"
+RowPeriod = tuple[str, int | None, str]
 _ISO_PERIOD = re.compile(r"((?:19|20)\d{2})(?:-(0[1-9]|1[0-2])(?:-\d{2}(?:[T ][\d:.]+(?:Z|[+-]\d{2}:?\d{2})?)?)?)?")
 DOCUMENT_READS = frozenset(
     {"knowledge_search", "brain_page", "knowledge_repository_read", "shared_knowledge_read", "collection_file_read"}
@@ -215,33 +221,33 @@ def _column_names(parsed: dict[str, Any]) -> list[str | None]:
     ]
 
 
-def _period_column(name: str) -> bool:
+def _column_kind(name: str) -> str | None:
     folded = "".join(ch for ch in unicodedata.normalize("NFKD", name) if not unicodedata.combining(ch)).lower()
-    return any(word in folded for word in _PERIOD_WORDS)
+    key = _SEPARATORS.sub("", folded)
+    if key in _REPORTING_NAMES or key.endswith(_REPORTING_ENDINGS):
+        return REPORTING
+    return INCIDENTAL if any(word in folded for word in _INCIDENTAL_WORDS) else None
 
 
-def _cell_period(name: str | None, value: Any, wide: bool) -> tuple[str, int | None] | None:
+def _cell_period(name: str | None, value: Any, wide: bool) -> RowPeriod | None:
     if isinstance(value, bool) or not isinstance(value, (str, int)):
         return None
     found = _ISO_PERIOD.fullmatch(str(value).strip())
     if found is None:
         return None
     month = int(found.group(2)) if found.group(2) else None
-    if name is not None:
-        return (found.group(1), month) if _period_column(name) else None
-    if month is not None or wide:
-        return found.group(1), month
-    return None
+    kind = _column_kind(name) if name is not None else REPORTING if month is not None or wide else None
+    return (found.group(1), month, kind) if kind is not None else None
 
 
-def result_rows(item: ToolResult) -> list[tuple[list[Decimal], list[tuple[str, int | None]]]]:
+def result_rows(item: ToolResult) -> list[tuple[list[Decimal], list[RowPeriod]]]:
     if not item.ok or item.name not in ("query", "certified_query_run") or is_dry_run(item):
         return []
     parsed = _parsed(item.result_text)
     if not isinstance(parsed, dict) or not isinstance(parsed.get("rows"), list):
         return []
     names = _column_names(parsed)
-    out: list[tuple[list[Decimal], list[tuple[str, int | None]]]] = []
+    out: list[tuple[list[Decimal], list[RowPeriod]]] = []
     for row in parsed["rows"]:
         if isinstance(row, dict):
             cells: list[tuple[str | None, Any]] = [(str(k), v) for k, v in row.items()]
@@ -250,7 +256,7 @@ def result_rows(item: ToolResult) -> list[tuple[list[Decimal], list[tuple[str, i
         else:
             cells = [(None, row)]
         numbers: list[Decimal] = []
-        periods: list[tuple[str, int | None]] = []
+        periods: list[RowPeriod] = []
         for name, value in cells:
             period = _cell_period(name, value, len(cells) > 1)
             if period is not None:
