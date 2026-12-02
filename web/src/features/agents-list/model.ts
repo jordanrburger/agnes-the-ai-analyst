@@ -163,17 +163,13 @@ export const AGENT_FACETS: Facet<AgentIndexRow>[] = [
   },
 ]
 
-export type AgentView = 'all' | 'scheduled' | 'needs_you' | 'templates'
+export type AgentView = 'all' | 'scheduled' | 'needs_you'
 
 export const AGENT_VIEWS: readonly { value: AgentView; label: string }[] = [
   { value: 'all', label: 'All' },
   { value: 'needs_you', label: 'Needs you' },
   { value: 'scheduled', label: 'Scheduled' },
-  { value: 'templates', label: 'Templates' },
 ]
-
-export const agentTabs = (templates: boolean) =>
-  templates ? AGENT_VIEWS : AGENT_VIEWS.filter((v) => v.value !== 'templates')
 
 export function toAgentView(v: string | undefined): AgentView | undefined {
   if (v === 'attention') return 'needs_you'
@@ -183,7 +179,6 @@ export function toAgentView(v: string | undefined): AgentView | undefined {
 export function inView(a: AgentIndexRow, view: AgentView, scheduled: ReadonlySet<string>): boolean {
   if (view === 'scheduled') return scheduled.has(a.id)
   if (view === 'needs_you') return needsYou(a)
-  if (view === 'templates') return false
   return true
 }
 
