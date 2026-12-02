@@ -128,10 +128,13 @@ export const RULES: readonly {
   },
 ]
 
+export const changedRules = (rules: RuleState): string[] =>
+  RULES.filter((rule) => rules[rule.key] !== undefined && rules[rule.key] !== rule.standard).map(
+    (rule) => rule.changed,
+  )
+
 export const rulesSummary = (rules: RuleState): string =>
-  RULES.filter((rule) => rules[rule.key] !== undefined && rules[rule.key] !== rule.standard)
-    .map((rule) => rule.changed)
-    .join(' · ') || 'Default rules'
+  changedRules(rules).join(' · ') || 'Default rules'
 
 export const MIN_LINK_PASSWORD_LENGTH = 8
 

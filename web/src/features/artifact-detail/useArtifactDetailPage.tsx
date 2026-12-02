@@ -65,7 +65,13 @@ import {
   shareLinks,
   topicHref,
 } from './model'
-import { MIN_LINK_PASSWORD_LENGTH, rulesOf, rulesSummary, serverMessage } from './access'
+import {
+  MIN_LINK_PASSWORD_LENGTH,
+  changedRules,
+  rulesOf,
+  rulesSummary,
+  serverMessage,
+} from './access'
 import { useParentSpacesQuery, useSpaceMembersQuery } from './spaceQueries'
 import { spaceSummary } from './spaceSummary'
 import { ReachCard } from './ReachCard'
@@ -1540,10 +1546,14 @@ export function useArtifactDetailPage(
       if (!context.settings_redesign_enabled) return sections
       const select = (...ids: string[]) =>
         ids.flatMap((id) => sections.filter((section) => section.id === id))
+      const rulesChanged =
+        select('pd-comment-settings').length > 0 ? changedRules(rulesOf(artifact)) : []
       const sharingSection = select('pd-access').map((section) => ({
         ...section,
         title: 'Sharing',
-        meta: inlineSharing ? sharing.savedSummary : context.reach.who.text,
+        meta: [inlineSharing ? sharing.savedSummary : context.reach.who.text, ...rulesChanged]
+          .filter(Boolean)
+          .join(' · '),
         body: (
           <div className="tw:flex tw:flex-col tw:gap-6">
             {section.body}
