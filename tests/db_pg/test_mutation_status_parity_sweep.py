@@ -96,6 +96,10 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     "PUT /api/v1/me/chief-of-staff/about": (
         "the default agent's own setup (personal_agents, standing instructions, own schedules and settings) is Postgres-only; the chief_of_staff gate answers the typed 501 on DuckDB"
     ),
+    "POST /api/admin/brain-score/sets": (
+        "brain_score_repo() is Postgres-only (0726_brain_score, A3 ratchet); the route is refused with the "
+        "typed 501 on DuckDB, before the body is validated"
+    ),
     "POST /api/memory/autopilot/widenings": (
         "corporate memory v2 is Postgres-only (memory_items, improvement_proposals); the route is refused with the typed 501 on DuckDB"
     ),

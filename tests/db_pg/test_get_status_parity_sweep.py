@@ -74,6 +74,22 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     "GET /api/v1/own-settings": (
         "the default agent's own setup (personal_agents, standing instructions, own schedules and settings) is Postgres-only; the chief_of_staff gate answers the typed 501 on DuckDB"
     ),
+    "GET /api/admin/brain-score/summary": (
+        "brain_score_repo() is Postgres-only (0726_brain_score, A3 ratchet); the route is refused with the "
+        "typed 501 on DuckDB, before the body is validated"
+    ),
+    "GET /api/admin/brain-score/sets": (
+        "brain_score_repo() is Postgres-only (0726_brain_score, A3 ratchet); the route is refused with the "
+        "typed 501 on DuckDB, before the body is validated"
+    ),
+    "GET /api/admin/brain-score/people": (
+        "brain_score_repo() is Postgres-only (0726_brain_score, A3 ratchet); the route is refused with the "
+        "typed 501 on DuckDB, before the body is validated"
+    ),
+    "GET /api/admin/brain-score/definitions": (
+        "brain_score_repo() is Postgres-only (0726_brain_score, A3 ratchet); the route is refused with the "
+        "typed 501 on DuckDB, before the body is validated"
+    ),
     "GET /api/v1/me/agent-exchange-policy": (
         "sharing_rules_repo() is Postgres-only (0463_agent_exchanges, A3 ratchet); the route is refused with the typed 501 on DuckDB"
     ),

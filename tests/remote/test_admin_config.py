@@ -315,6 +315,10 @@ SWEEP: dict[str, SweptFlag] = {
             ),
         ),
     ),
+    "brain_score": SweptFlag(
+        ("features", "brain_score"),
+        (StatusProbe("admin", "/api/admin/brain-score/sets", (404,), (200,), off_code="brain_score_disabled"),),
+    ),
     "google_chat_notifications": SweptFlag(
         ("google_chat", "enabled"),
         (StatusProbe("admin", "/api/admin/google-chat", (404,), (200,), off_code="google_chat_disabled"),),

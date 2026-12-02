@@ -139,6 +139,7 @@ class MergeReport:
     agents_paused: int
     default_agent_disabled: dict[str, int]
     workflows_paused: int
+    brain_score_people_archived: int
     assistant_merged: dict[str, int]
     assistant_kept: str | None
     assistants_retired: list[str]
@@ -450,6 +451,14 @@ def _merge_assistants(
         counts["binding_dropped"] = 1
         counts.update(_carry_about(conn, survivor_id, assistants.dropped))
     return {key: value for key, value in counts.items() if value}, kept_id if retired else None, retired
+
+
+def _archive_brain_score_people(conn: Connection, merged_id: str) -> int:
+    archived = conn.execute(
+        sa.text("UPDATE brain_score_personas SET archived_at = now() WHERE user_id = :id AND archived_at IS NULL"),
+        {"id": merged_id},
+    ).rowcount
+    return int(archived or 0)
 
 
 def _pause_inactive_workflows(conn: Connection, merged: dict) -> int:
@@ -773,6 +782,7 @@ def _merge_rows(
     paused_agents = _pause_inactive_agents(conn, merged, actor_id, now)
     default_agent_disabled = _disable_assistant_automation(conn, merged, assistants)
     workflows_paused = _pause_inactive_workflows(conn, merged)
+    brain_score_people_archived = _archive_brain_score_people(conn, merged_id)
     stale_tokens = _revoke_stale_oauth_tokens(conn, merged, now)
     conn.execute(
         sa.text(
@@ -862,6 +872,7 @@ def _merge_rows(
         agents_paused=agents_paused,
         default_agent_disabled=default_agent_disabled,
         workflows_paused=workflows_paused,
+        brain_score_people_archived=brain_score_people_archived,
         assistant_merged=assistant_merged,
         assistant_kept=assistant_kept,
         assistants_retired=assistants_retired,
@@ -991,6 +1002,7 @@ def _replay(record: dict[str, Any], *, dry_run: bool, on_recorded: Callable[[Mer
         agents_paused=stored.get("agents_paused", 0),
         default_agent_disabled=stored.get("default_agent_disabled", {}),
         workflows_paused=stored.get("workflows_paused", 0),
+        brain_score_people_archived=stored.get("brain_score_people_archived", 0),
         assistant_merged=stored.get("assistant_merged", {}),
         assistant_kept=stored.get("assistant_kept"),
         assistants_retired=stored.get("assistants_retired", []),

@@ -4641,6 +4641,50 @@ def _clamped_float(raw: object, *, default: float, lo: float, hi: float) -> floa
     return min(max(value, lo), hi)
 
 
+BRAIN_SCORE_BUDGET_BOUNDS = (15.0, 0.0, 1000.0)
+BRAIN_SCORE_PARALLEL_BOUNDS = (2, 1, 4)
+BRAIN_SCORE_TIMEOUT_BOUNDS = (600, 60, 3600)
+BRAIN_SCORE_WEIGHT_DEFAULTS: dict[str, float] = {"trusted": 1.0, "sourced": 0.75, "improvised": 0.5, "wrong": 0.0}
+
+
+@dataclass(frozen=True)
+class BrainScoreSettings:
+    weights: dict[str, float]
+    default_budget_usd: float
+    parallel_attempts: int
+    attempt_timeout_s: int
+
+
+def get_brain_score_settings() -> BrainScoreSettings:
+    raw_weights = get_value("brain_score", "weights", default=None)
+    source = raw_weights if isinstance(raw_weights, dict) else {}
+    weights = {
+        key: _clamped_float(source.get(key, default), default=default, lo=0.0, hi=1.0)
+        for key, default in BRAIN_SCORE_WEIGHT_DEFAULTS.items()
+    }
+    budget, budget_lo, budget_hi = BRAIN_SCORE_BUDGET_BOUNDS
+    parallel, parallel_lo, parallel_hi = BRAIN_SCORE_PARALLEL_BOUNDS
+    timeout, timeout_lo, timeout_hi = BRAIN_SCORE_TIMEOUT_BOUNDS
+    return BrainScoreSettings(
+        weights=weights,
+        default_budget_usd=_clamped_float(
+            get_value("brain_score", "default_budget_usd", default=budget), default=budget, lo=budget_lo, hi=budget_hi
+        ),
+        parallel_attempts=clamped_int(
+            get_value("brain_score", "parallel_attempts", default=parallel),
+            default=parallel,
+            lo=parallel_lo,
+            hi=parallel_hi,
+        ),
+        attempt_timeout_s=clamped_int(
+            get_value("brain_score", "attempt_timeout_s", default=timeout),
+            default=timeout,
+            lo=timeout_lo,
+            hi=timeout_hi,
+        ),
+    )
+
+
 def memory_fast_path_catch_target() -> float:
     default, lo, hi = MEMORY_FAST_PATH_CATCH_TARGET_BOUNDS
     return _clamped_float(
