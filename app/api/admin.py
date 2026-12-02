@@ -7710,6 +7710,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
     },
     "chat_admin_trust": {
+        "enabled": {
+            "kind": "bool",
+            "default": False,
+            "hint": (
+                "Check content an admin's own chat reads from outside the trusted sources. On: such content shows a "
+                "banner and holds every admin change that would run at once for the person's approval until they "
+                "choose I have checked the content. Off: the chat admin policy alone decides. Read on every request."
+            ),
+        },
         "trusted_connectors": {
             "kind": "array",
             "item_kind": "string",

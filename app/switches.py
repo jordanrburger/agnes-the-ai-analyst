@@ -126,7 +126,8 @@ def _chat_admin_policy_switches() -> tuple[Switch, ...]:
             description=(
                 f"What an admin's own web chat may do for {CATEGORY_DESCRIPTIONS[category]}: allow runs the "
                 "change at once and shows it, ask holds it for the person to decide on a card in their browser, "
-                "deny refuses it. A tainted conversation or an outside value turns allow into ask. "
+                "deny refuses it. With outside-content checks on, a tainted conversation or an outside value turns "
+                "allow into ask. "
                 "Read on every request."
             ),
         )
@@ -1562,6 +1563,25 @@ SWITCHES: tuple[Switch, ...] = (
             "MUTATIONS are always refused from sandboxes, independent of this switch. Read "
             "live per request by `app/api/broker.py` (no restart needed), unlike the other "
             "chat.* switches that resolve through `load_chat_config` at boot."
+        ),
+    ),
+    Switch(
+        name="chat_admin_outside_content",
+        purpose="config",
+        config_keys=("chat_admin_trust", "enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Permanent setting, the security posture an admin picks per instance. On: when an admin's own web chat "
+            "reads content from a source outside the trusted list (the public web, mail from other domains, a "
+            "browser, anything unclassified), the conversation shows a banner and every admin change that would "
+            "run at once waits for the person on a card until they choose I have checked the content; a change "
+            "that uses a value first seen in that content always asks. Off: nothing is recorded, no banner shows, "
+            "and the chat admin policy alone decides. Read on every request."
         ),
     ),
     Switch(

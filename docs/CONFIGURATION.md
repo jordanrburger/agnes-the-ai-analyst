@@ -1474,6 +1474,7 @@ that touches one of them when it comes from a chat credential.
 | Knob | `instance.yaml` path | Default | Resolver |
 |------|----------------------|---------|----------|
 | What a chat does for one category of admin change: `allow`, `ask` or `deny` | `chat_admin_policy.<category>` | `allow` for `data_apps`, `tables`, `jobs_routine`, `knowledge`, `semantic`; `ask` for the other nine | `src.chat_admin_policy.policy_for()` |
+| Whether a chat's reads from untrusted sources are recorded and hold its admin changes (the trust lists below apply only while this is on) | `chat_admin_trust.enabled` | `false` | `app.chat.outside_observer.outside_content_checks_on()` (switch `chat_admin_outside_content`) |
 | MCP sources whose results a chat may read without the conversation becoming untrusted | `chat_admin_trust.trusted_connectors` | `[]` | `app.instance_config.chat_admin_trust()` |
 | MCP sources that read mail | `chat_admin_trust.mail_connectors` | `[]` | same |
 | Sender domains whose mail is trusted | `chat_admin_trust.trusted_email_domains` | the sign-in domains (`auth.allowed_domain`) | same |
