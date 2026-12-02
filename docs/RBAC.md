@@ -1239,6 +1239,9 @@ run and the attempt. `app/auth/scoring_identity.py` resolves it; `app/middleware
   placeholder wording, no evidence or checks, no text-search match on its wording, no place in the admin
   Learned feed, and `403 content_hidden` on approve, reject, edit or re-running its checks (`persona_hidden`
   in `src/corporate_memory/review.py`).
+  Approving it is the allowed admin's choice to publish its text, so the item's text then follows the normal rules
+  for an item at its scope, while the proposal's evidence and links stay hidden from those admins in the items
+  list, item detail, Brain page sources and the Learned feed (`hidden_proposal_ids`).
 
 ### Threat model and accepted gaps
 

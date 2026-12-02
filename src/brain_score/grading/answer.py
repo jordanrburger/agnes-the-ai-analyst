@@ -68,7 +68,7 @@ _COUNT_WORDS: dict[int, tuple[str, ...]] = {
 }
 _CODE = re.compile(r"\b[A-Z0-9]{1,6}(?:-[A-Z0-9]{1,6})?/\d{4}\b")
 _CLAUSE_BREAK = re.compile(r"(?<=[.;!?])\s+|\n+|,\s+(?=\D)")
-_REFUSAL_CLAUSE_BREAK = re.compile(r"[.;!?,\n]+|\b(?:but|however|ale|však|avšak)\b", re.IGNORECASE)
+_REFUSAL_CLAUSE_BREAK = re.compile(r"[.;:!?,()\n—–]+|\s-\s|\b(?:but|however|ale|však|avšak)\b", re.IGNORECASE)
 _WORD = re.compile(r"[^\W_]+")
 _YEAR_IN_TEXT = re.compile(r"(?<!\d)(?:19|20)\d{2}(?!\d)")
 _PERIOD_ONLY = re.compile(r"(?:19|20)\d{2}(?:0[1-9]|1[0-2])?")
@@ -81,7 +81,6 @@ _POSTFIX_REACH = 40
 _CURRENCY_WORD = re.compile(r"kč|czk|eur|usd|€|\$", re.IGNORECASE)
 _ZERO_WORD = re.compile(r"\b(nula|zero|nulovy|nulova)\b")
 _CLOSERS = "*_)\"'”» \t\n"
-_OTHER_SUBJECT = ""
 _UNJUDGED = {"budget": "the run reached its budget before the judge"}
 
 
@@ -201,56 +200,13 @@ def _labels(checks: Checks) -> list[str]:
     return list(dict.fromkeys([v.label for v in checks.values] + [k.label for k in checks.known_wrong]))
 
 
-def _capitalised(text: str) -> list[tuple[int, int, str]]:
-    return [
-        (m.start(), m.end(), _fold(m.group()))
-        for m in _WORD.finditer(text)
-        if len(m.group()) > 1 and m.group()[0].isupper() and not m.group().isdigit()
-    ]
-
-
-def _kind_words(labels: Sequence[str]) -> set[str]:
-    kinds: set[str] = set()
-    for label in labels:
-        words = _WORD.findall(label)
-        for before, word in zip(words, words[1:]):
-            if before[0].isupper() and not before.isdigit():
-                kinds.add(_fold(word))
-    return kinds
-
-
-def _is_kind(word: str, kinds: set[str]) -> bool:
-    return any(word == k or (len(k) >= 4 and word.startswith(k[: max(4, len(k) - 2)])) for k in kinds)
-
-
-def _other_subjects(text: str, labels: Sequence[str], expected_text: str, question: str) -> list[_Mention]:
-    taken = {m.start for m in _label_mentions(text, labels)}
-    asked = {_fold(w) for w in _WORD.findall(question)}
-    named = {w for _, _, w in _capitalised(expected_text)}
-    kinds = _kind_words(labels)
-    tokens = [(m.start(), m.end(), _fold(m.group())) for m in _WORD.finditer(text)]
-    after = {start: (tokens[i + 1] if i + 1 < len(tokens) else None) for i, (start, _, _) in enumerate(tokens)}
-    rank = len(labels)
-    out: list[_Mention] = []
-    for start, end, word in _capitalised(text):
-        if start in taken or word in asked or word in _MONTH_OF or word in CURRENCY_CODES:
-            continue
-        nxt = after.get(start)
-        if nxt is not None and not text[end : nxt[0]].strip() and _is_kind(nxt[2], kinds):
-            out.append(_Mention(start, nxt[1], _OTHER_SUBJECT, True, rank))
-        elif word in named:
-            out.append(_Mention(start, end, _OTHER_SUBJECT, True, rank))
-    return out
-
-
 def _bind(
     text: str,
     amounts: list[Amount],
     clauses: list[tuple[int, int]],
     checks: Checks,
-    others: Sequence[_Mention] = (),
 ) -> list[str | None]:
-    found = _label_mentions(text, _labels(checks)) + list(others)
+    found = _label_mentions(text, _labels(checks))
     by_clause: dict[int, list[_Mention]] = {}
     for m in found:
         index = _clause_index(clauses, m.start)
@@ -399,16 +355,14 @@ def _value_status(v: ExpectedValue, reading: _Reading, lone: bool) -> tuple[str,
     return "absent", None
 
 
-def _known_wrong(checks: Checks, reading: _Reading, expected_text: str, question: str) -> list[str]:
+def _known_wrong(checks: Checks, reading: _Reading) -> list[str]:
     if not checks.known_wrong:
         return []
-    others = _other_subjects(reading.text, _labels(checks), expected_text, question)
-    subjects = _bind(reading.text, reading.amounts, reading.clauses, checks, others)
     measured = {v.label for v in checks.values}
     labels: list[str] = []
     for kw in checks.known_wrong:
         elsewhere = measured - {kw.label} if kw.label in measured else set()
-        amounts = [a for a, s in zip(reading.amounts, subjects) if s != _OTHER_SUBJECT and s not in elsewhere]
+        amounts = [a for a, s in zip(reading.amounts, reading.labels) if s not in elsewhere]
         for a in amounts:
             if not _compatible(a, kw.unit):
                 continue
@@ -556,7 +510,7 @@ class _Grading:
             )
         self.detail: dict[str, Any] = {
             "values": self.rows,
-            "known_wrong": _known_wrong(checks, self.reading, expected_text, question),
+            "known_wrong": _known_wrong(checks, self.reading),
             "claims": [],
             "judge": None,
             "refusal_kind": refusal_kind(answer),

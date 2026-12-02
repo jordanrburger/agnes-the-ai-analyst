@@ -160,6 +160,13 @@ export function proposalHeader(
   conflict: ConflictState | null = null,
 ): DetailHeader {
   if (conflict) return conflictHeader(proposal, conflict, handlers, reviewHref)
+  if (proposal.content_hidden)
+    return {
+      eyebrow: 'Improvement proposal',
+      title: proposalTitle(proposal),
+      back: proposalBack(proposal, handlers.isAdmin, reviewHref),
+      status: { label: label(STATUS_LABELS, proposal.status), tone: statusTone(proposal.status) },
+    }
   if (isSettledConflict(proposal))
     return {
       eyebrow: CONFLICT_EYEBROW,
@@ -219,7 +226,7 @@ export function proposalNotes(
   handlers: ProposalHandlers,
   conflict: ConflictState | null = null,
 ) {
-  if (conflict) return null
+  if (conflict || proposal.content_hidden) return null
   if (isSettledConflict(proposal)) return <SettledConflictNote proposal={proposal} />
   const agnes = agnesDecision(proposal)
   const inHeader = headerActions(proposal, handlers)

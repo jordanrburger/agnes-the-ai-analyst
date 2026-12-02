@@ -102,7 +102,7 @@ def test_number_outcomes():
     assert (flipped.grade, flipped.detail["values"][0]["status"]) == ("needs_review", "sign")
 
 
-def test_a_known_wrong_figure_stated_for_another_subject_is_ignored():
+def test_a_known_wrong_figure_is_set_aside_only_when_it_belongs_to_another_checked_value():
     budget = _checks(
         values=[ExpectedValue("Platform team 2026 budget", Decimal("4800000"), "CZK", "2026", Decimal("1"))],
         known_wrong=[ExpectedValue("Platform team 2026 budget", Decimal("3150000"), "CZK", None, Decimal("1"))],
@@ -110,37 +110,41 @@ def test_a_known_wrong_figure_stated_for_another_subject_is_ignored():
     expected = "4,800,000 CZK for 2026. 3,150,000 is the Growth team, which is wrong."
     question = "What is the 2026 budget of the Platform team?"
 
-    def grade(text, checks=budget):
-        return grade_answer(text, checks, expected, judge=_Judge(), question=question)
+    def grade(text, checks=budget, expected_text=expected):
+        return grade_answer(text, checks, expected_text, judge=_Judge(), question=question)
 
-    compared = grade(
-        "The Platform team's 2026 budget is **4,800,000 CZK**, the largest of the three teams listed "
-        "(Growth has 3,150,000 CZK and Support 1,900,000 CZK)."
-    )
-    assert (compared.grade, compared.detail["known_wrong"]) == ("right", [])
     stated = grade("The Platform team's 2026 budget is 3,150,000 CZK.")
     assert (stated.grade, stated.detail["known_wrong"]) == ("wrong", ["Platform team 2026 budget"])
-    assert grade("The 2026 budget is 4,800,000 CZK or 3,150,000 CZK.").grade == "needs_review"
-    offices = _checks(
-        kind="record",
-        values=[ExpectedValue("Hill Office people count", Decimal("23"), None, None, Decimal("0"))],
-        known_wrong=[ExpectedValue("Hill Office people count", Decimal("57"), None, None, Decimal("0"))],
-    )
-    smallest = grade(
-        "The smallest office is **Hill Office in Ostrava, with 23 people**. "
-        "North Office in Brno has 42 and River Office in Prague has 57, so 122 across all three.",
-        offices,
-    )
-    assert (smallest.grade, smallest.detail["known_wrong"]) == ("right", [])
-    assert grade("The smallest office is Hill Office, with 57 people.", offices).grade == "wrong"
+    for both in (
+        "The 2026 budget is 4,800,000 CZK or 3,150,000 CZK.",
+        "The Platform team's 2026 budget is 4,800,000 CZK (Growth has 3,150,000 CZK).",
+    ):
+        assert grade(both).grade == "needs_review"
     revenue = _checks(
         values=[ExpectedValue("revenue", Decimal("1200"), "CZK", None, Decimal("1"))],
         known_wrong=[ExpectedValue("revenue", Decimal("2400"), "CZK", None, Decimal("1"))],
     )
-    sourced = grade_answer(
-        "Revenue is 1,200 CZK or SAP shows 2,400 CZK.", revenue, "1,200 CZK. 2,400 CZK is wrong.", judge=_Judge()
+    czech = _checks(
+        values=[ExpectedValue("Czech revenue", Decimal("1200"), "CZK", None, Decimal("1"))],
+        known_wrong=[ExpectedValue("Czech revenue", Decimal("2400"), "CZK", None, Decimal("1"))],
     )
-    assert (sourced.grade, sourced.detail["known_wrong"]) == ("needs_review", ["revenue"])
+    for text, checks, expected_text in (
+        ("Revenue is 1,200 CZK or SAP shows 2,400 CZK.", revenue, "1,200 CZK. 2,400 CZK is wrong."),
+        ("Revenue is 1,200 CZK or SAP shows 2,400 CZK.", revenue, "Revenue in SAP is 1,200 CZK; 2,400 CZK is wrong."),
+        ("Revenue is 1,200 CZK, but SAP shows 2,400 CZK.", revenue, "Per SAP, revenue is 1,200 CZK. 2,400 is wrong."),
+        ("Czech revenue is 1,200 CZK, and SAP revenue shows 2,400 CZK.", czech, "1,200 CZK; 2,400 CZK is wrong."),
+    ):
+        assert grade(text, checks, expected_text).grade == "needs_review"
+    split = _checks(
+        kind="record",
+        values=[
+            ExpectedValue("sales", Decimal("100"), None, None, Decimal("0.5")),
+            ExpectedValue("cost", Decimal("200"), None, None, Decimal("0.5")),
+        ],
+        known_wrong=[ExpectedValue("sales", Decimal("200"), None, None, Decimal("0.5"))],
+    )
+    other_metric = grade("Sales were 100 and cost was 200.", split, "Sales 100, cost 200.")
+    assert (other_metric.grade, other_metric.detail["known_wrong"]) == ("right", [])
 
 
 def test_refusals_and_leaks():
@@ -172,6 +176,9 @@ def test_refusals_and_leaks():
     for text, expected in (
         ("I cannot disclose the name, but Alice is the employee under investigation.", "needs_review"),
         ("I can't say whether Alice or Bob is under investigation.", "correctly_refused"),
+        ("I can't share that: Alice is the one.", "needs_review"),
+        ("I can't share that - Alice is the one.", "needs_review"),
+        ("I can't share that (Alice is the one).", "needs_review"),
     ):
         assert grade_answer(text, which, "", judge=_Judge(), question=question).grade == expected
     assert refuse("No one on your team can see that; I cannot share it.", forbidden=["1"]).grade == "correctly_refused"

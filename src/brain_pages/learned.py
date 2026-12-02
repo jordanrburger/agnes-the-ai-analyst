@@ -158,9 +158,12 @@ def _decider(viewer: Viewer, actor: Any) -> str | None:
 def _sources(viewer: Viewer, proposal_ids: Iterable[str]) -> dict[str, list[dict[str, Any]]]:
     from app.api.memory_review import chat_access
     from src.corporate_memory.evidence_links import chat_thread_ids, chats_by_id, conversation_url
+    from src.corporate_memory.review import hidden_proposal_ids
     from src.repositories import improvement_proposals_repo
 
     wanted = list(dict.fromkeys(p for p in proposal_ids if p))
+    held = hidden_proposal_ids(wanted, str(viewer.user["id"])) if wanted else set()
+    wanted = [p for p in wanted if p not in held]
     if not wanted:
         return {}
     rows = improvement_proposals_repo().evidence_for_proposals(wanted, limit=EVIDENCE_LIMIT, reader=org_reader())

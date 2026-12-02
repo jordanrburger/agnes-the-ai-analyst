@@ -433,6 +433,31 @@ def test_a_sent_diagnosis_waits_in_needs_review_and_one_aimed_at_the_set_is_refu
     approved = c.patch(f"/api/memory/proposals/{proposal_id}", headers=h, json={"decision": "approve"})
     assert approved.status_code == 200, approved.text
     assert approved.json()["proposal"]["scope"] == person
+    from src.repositories import improvement_proposals_repo
+
+    widened = improvement_proposals_repo().create(
+        action="create",
+        subject="What was revenue last month?",
+        payload={"title": "Revenue", "statement": "Revenue is invoiced.", "suggested_scope": person, "domain_ids": []},
+        evidence=[
+            {
+                "evidence_kind": "reviewer",
+                "source": "brain_score",
+                "thread_id": wrong,
+                "user_id": "admin1",
+                "statement": "What was revenue last month?",
+                "evidence_quote": "",
+            }
+        ],
+    )
+    applied = c.patch(f"/api/memory/proposals/{widened['id']}", headers=h, json={"decision": "approve", "scope": "all"})
+    item_id = applied.json()["item"]["id"]
+    assert c.get(f"/api/memory/items/{item_id}", headers=h).json()["evidence"]
+    with monkeypatch.context() as patched:
+        patched.setattr("src.corporate_memory.review.may_use_persona", lambda actor, persona: False)
+        item = c.get(f"/api/memory/items/{item_id}", headers=h).json()
+    assert (item["evidence"], item["proposal_id"], item["revisions"][0]["proposal_id"]) == ([], None, None)
+    assert item["statement"] == "Revenue is invoiced."
     leak = _attempt(run_id, persona="persona_jan", question="q_sal", scored_set=scored_set)["id"]
     refused = c.post(f"/api/admin/brain-score/attempts/{leak}/review", headers=h)
     assert refused.status_code == 409

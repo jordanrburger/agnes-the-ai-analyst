@@ -311,10 +311,14 @@ def _over_budget(ctx: _Run, pending: Decimal = Decimal(0)) -> bool:
     return Decimal(str(run["cost_usd"] or 0)) + pending >= Decimal(str(run["budget_usd"]))
 
 
+def _stop_at_budget(ctx: _Run) -> None:
+    ctx.stop.set(*(_run_ended(ctx) or ("stopped_budget", BUDGET)))
+
+
 def _may_pay(ctx: _Run, slot: dict, outcome: AttemptOutcome) -> bool:
     if not _over_budget(ctx, attempt_cost_usd(slot, outcome.chat_id, outcome.cost_usd)):
         return True
-    ctx.stop.set("stopped_budget", BUDGET)
+    _stop_at_budget(ctx)
     return False
 
 
@@ -460,7 +464,7 @@ def _record(ctx: _Run, slot: dict, persona: dict, outcome: AttemptOutcome) -> No
         finished_at=_now(),
     )
     if _over_budget(ctx):
-        ctx.stop.set("stopped_budget", BUDGET)
+        _stop_at_budget(ctx)
     _write_coverage(ctx)
 
 
@@ -596,7 +600,7 @@ def _finish(ctx: _Run) -> dict:
     repo = brain_score_repo()
     _reconcile(ctx.run_id)
     if _over_budget(ctx):
-        ctx.stop.set("stopped_budget", BUDGET)
+        _stop_at_budget(ctx)
     final = _final_status(ctx)
     coverage = _coverage(ctx.run_id, len(ctx.plan.slots))
     with repo.run_lock(ctx.run_id):

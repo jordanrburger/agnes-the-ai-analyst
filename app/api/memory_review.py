@@ -80,12 +80,14 @@ from src.corporate_memory.review import (
     close_retire_proposals,
     decide,
     edit_statement,
+    hidden_among,
+    hidden_proposal_ids,
     merge_proposals,
     persona_hidden,
     retire_item,
     settled_by_retiring,
 )
-from src.corporate_memory.scope import KIND_USER, SUGGESTED_SCOPE_KEY, MemoryReader, Scope, suggested_persona
+from src.corporate_memory.scope import KIND_USER, SUGGESTED_SCOPE_KEY, MemoryReader, Scope
 from src.corporate_memory.sharing import SHARED_WITH_EVERYONE, SHARED_WITH_GROUPS, DomainSharing
 from src.corporate_memory.source_gap_promotion import (
     TO_MEMORY,
@@ -1950,9 +1952,10 @@ def _open_proposals(item_id: str, reviewer: _Reviewer) -> list[MemoryItemOpenPro
 
 
 def _hidden_proposals(reviewer: _Reviewer, proposal_ids: Sequence[str | None]) -> set[str]:
+    held = hidden_proposal_ids(proposal_ids, reviewer.id)
     if reviewer.curated is None:
-        return set()
-    return improvement_proposals_repo().admin_only_ids(
+        return held
+    return held | improvement_proposals_repo().admin_only_ids(
         [pid for pid in proposal_ids if pid], reader=MemoryReader.organisation()
     )
 
@@ -2032,12 +2035,7 @@ def _concealed(out: dict[str, Any], hidden: bool) -> dict[str, Any]:
 
 
 def _hidden_ids(rows: Sequence[dict[str, Any]], reviewer: _Reviewer) -> set[str]:
-    hidden: dict[str, bool] = {}
-    for row in rows:
-        persona = suggested_persona(row)
-        if persona is not None and persona not in hidden:
-            hidden[persona] = persona_hidden(row, reviewer.id)
-    return {str(r["id"]) for r in rows if hidden.get(suggested_persona(r) or "", False)}
+    return hidden_among(rows, reviewer.id)
 
 
 def _blind_scopes(reviewer: _Reviewer) -> list[str]:

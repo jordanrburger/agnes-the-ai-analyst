@@ -113,6 +113,22 @@ def persona_hidden(proposal: Mapping[str, Any], actor_id: str | None) -> bool:
     return persona is not None and (not actor_id or not may_use_persona(actor_id, persona))
 
 
+def hidden_among(proposals: Sequence[Mapping[str, Any]], actor_id: str | None) -> set[str]:
+    verdicts: dict[str, bool] = {}
+    for proposal in proposals:
+        persona = suggested_persona(proposal)
+        if persona is not None and persona not in verdicts:
+            verdicts[persona] = persona_hidden(proposal, actor_id)
+    return {str(p["id"]) for p in proposals if verdicts.get(suggested_persona(p) or "", False)}
+
+
+def hidden_proposal_ids(proposal_ids: Sequence[str | None], actor_id: str | None) -> set[str]:
+    wanted = [str(pid) for pid in dict.fromkeys(proposal_ids) if pid]
+    if not wanted:
+        return set()
+    return hidden_among(improvement_proposals_repo().by_ids(wanted, reader=MemoryReader.organisation()), actor_id)
+
+
 def _require_persona_visible(proposal: Mapping[str, Any], actor_id: str | None) -> None:
     if actor_id is not None and persona_hidden(proposal, actor_id):
         raise ReviewError(CONTENT_HIDDEN, 403, CONTENT_HIDDEN_MESSAGE)
