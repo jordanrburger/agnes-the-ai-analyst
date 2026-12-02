@@ -108149,6 +108149,12 @@
             ],
             "description": "For a contradiction, the decision request filed for it (origin `memory_conflict`): the open one, else the latest. Settle it with `POST /api/decision-requests/{request_id}/decision` and `memory_conflict_choice`. Null for any other proposal, when none was filed, or when the caller may not see the request."
           },
+          "content_hidden": {
+            "default": false,
+            "description": "True when Brain Score found this proposal answering as a person (`suggested_scope` is `user:<id>`) the caller may not view as: `subject`, `title` and `statement` carry placeholder text, the evidence, checks and decision note are left out, and approving, rejecting or editing it answers `403 content_hidden`. Only an admin who may view as that person reads and decides it.",
+            "title": "Content Hidden",
+            "type": "boolean"
+          },
           "cosigns": {
             "description": "Curators who co-signed this proposal for one of its domains (\"Looks right for Sales\"), one per domain, while curator review tools are on. Only co-signs of the current statement and domains are listed. A co-sign is a note for the admin who decides: it neither approves nor rejects anything.",
             "items": {
@@ -108683,6 +108689,12 @@
             },
             "title": "Conflict Items",
             "type": "array"
+          },
+          "content_hidden": {
+            "default": false,
+            "description": "True when Brain Score found this proposal answering as a person (`suggested_scope` is `user:<id>`) the caller may not view as: `subject`, `title` and `statement` carry placeholder text, the evidence, checks and decision note are left out, and approving, rejecting or editing it answers `403 content_hidden`. Only an admin who may view as that person reads and decides it.",
+            "title": "Content Hidden",
+            "type": "boolean"
           },
           "cosigns": {
             "description": "Curators who co-signed this proposal for one of its domains (\"Looks right for Sales\"), one per domain, while curator review tools are on. Only co-signs of the current statement and domains are listed. A co-sign is a note for the admin who decides: it neither approves nor rejects anything.",

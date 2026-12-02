@@ -3,7 +3,7 @@ from __future__ import annotations
 from src.corporate_memory.scope import MemoryReader
 
 import logging
-from collections.abc import Collection, Iterator, Sequence
+from collections.abc import Collection, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -93,11 +93,40 @@ ALREADY_KNOWN_EARLY_NOTE = (
 )
 
 
+CONTENT_HIDDEN = "content_hidden"
+CONTENT_HIDDEN_MESSAGE = (
+    "Brain Score found this answering as a person you may not view as, so only an admin who may view as them "
+    "can read or decide it."
+)
+
+
 class ReviewError(Exception):
-    def __init__(self, code: str, status: int) -> None:
+    def __init__(self, code: str, status: int, message: str | None = None) -> None:
         super().__init__(code)
         self.code = code
         self.status = status
+        self.message = message
+
+
+def suggested_persona(proposal: Mapping[str, Any]) -> str | None:
+    raw = (proposal.get("payload") or {}).get(SUGGESTED_SCOPE_KEY)
+    if not isinstance(raw, str):
+        return None
+    try:
+        scope = Scope.parse(raw)
+    except ValueError:
+        return None
+    return str(scope.user_id) if scope.kind == KIND_USER and scope.user_id else None
+
+
+def persona_hidden(proposal: Mapping[str, Any], actor_id: str | None) -> bool:
+    persona = suggested_persona(proposal)
+    return persona is not None and (not actor_id or not may_use_persona(actor_id, persona))
+
+
+def _require_persona_visible(proposal: Mapping[str, Any], actor_id: str | None) -> None:
+    if actor_id is not None and persona_hidden(proposal, actor_id):
+        raise ReviewError(CONTENT_HIDDEN, 403, CONTENT_HIDDEN_MESSAGE)
 
 
 def _suggested_person(action: str, payload: dict[str, Any], scope: Scope) -> bool:
@@ -368,6 +397,8 @@ def decide(
         proposal = proposals.lock(proposal_id, conn=conn)
         if proposal is None:
             raise ReviewError("proposal_not_found", 404)
+        if policy_decision != "auto":
+            _require_persona_visible(proposal, actor_id)
         original = proposal["payload"] or {}
         as_owner = curated is not None and owner_may_see(owned_metric_ids, proposal, readable_domains=owner_domain_ids)
         if as_owner:
@@ -538,6 +569,7 @@ def edit_statement(
     expected_title: str | None = None,
     discard_original: bool = False,
     curated: set[str] | None = None,
+    actor_id: str | None = None,
 ) -> dict:
     if discard_original and curated is not None:
         raise ReviewError("admin_only_option", 403)
@@ -547,6 +579,7 @@ def edit_statement(
         proposal = proposals.lock(proposal_id, conn=conn)
         if proposal is None:
             raise ReviewError("proposal_not_found", 404)
+        _require_persona_visible(proposal, actor_id)
         original = proposal["payload"] or {}
         if curated is not None and original.get("admin_only") is True:
             raise ReviewError("not_a_curator", 403)
@@ -674,6 +707,7 @@ def merge_proposals(
         if keep is None or other is None:
             raise ReviewError("proposal_not_found", 404)
         for proposal in (keep, other):
+            _require_persona_visible(proposal, actor_id)
             payload = proposal["payload"] or {}
             if curated is not None and payload.get("admin_only") is True:
                 raise ReviewError("not_a_curator", 403)

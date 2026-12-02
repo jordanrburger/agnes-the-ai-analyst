@@ -20,6 +20,7 @@ const FAILURE_REASONS: Record<string, string> = {
   not_a_curator: 'outside your domains',
   persona_not_viewable:
     "you are not allowed to view this person's answers, so it can't be applied to them alone",
+  content_hidden: 'found answering as a person you may not view as',
   widening_needs_admin: 'only an admin can widen an item beyond its group',
 }
 

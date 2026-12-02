@@ -406,11 +406,20 @@ def test_a_sent_diagnosis_waits_in_needs_review_and_one_aimed_at_the_set_is_refu
     assert person == "user:persona_jan"
     listed = c.get("/api/memory/proposals?status=open", headers=h).json()
     assert proposal_id in [p["id"] for p in listed["proposals"]]
+    statement = proposal.json()["statement"]
     with monkeypatch.context() as patched:
         patched.setattr("src.corporate_memory.review.may_use_persona", lambda actor, persona: False)
+        hidden = c.get(f"/api/memory/proposals/{proposal_id}", headers=h).json()
+        listed = c.get("/api/memory/proposals?status=open", headers=h).json()["proposals"]
+        row = next(p for p in listed if p["id"] == proposal_id)
         blocked = c.patch(f"/api/memory/proposals/{proposal_id}", headers=h, json={"decision": "approve"})
-    assert blocked.status_code == 403
-    assert blocked.json()["detail"]["error"] == "persona_not_viewable"
+        edit = {"expected_statement": statement, "statement": "Revenue is invoiced."}
+        edited = c.put(f"/api/memory/proposals/{proposal_id}/statement", headers=h, json=edit)
+    assert hidden["content_hidden"] is row["content_hidden"] is True
+    assert statement not in str(hidden) and statement not in str(row)
+    assert (hidden["evidence"], hidden["can_decide"]) == ([], False)
+    assert (blocked.status_code, edited.status_code) == (403, 403)
+    assert blocked.json()["detail"]["error"] == edited.json()["detail"]["error"] == "content_hidden"
     from src.corporate_memory.review import _narrowest
 
     original = {"suggested_scope": person}

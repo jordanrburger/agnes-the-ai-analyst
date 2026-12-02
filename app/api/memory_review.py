@@ -73,14 +73,18 @@ from src.corporate_memory.policy import SCOPE_HELD_KEY, SCOPE_KEEPING_ACTIONS
 from src.corporate_memory.proposal_combine import merge_enabled
 from src.corporate_memory.retarget import retarget_to_memory
 from src.corporate_memory.review import (
+    CONTENT_HIDDEN,
+    CONTENT_HIDDEN_MESSAGE,
     MERGEABLE_ACTIONS,
     ReviewError,
     close_retire_proposals,
     decide,
     edit_statement,
     merge_proposals,
+    persona_hidden,
     retire_item,
     settled_by_retiring,
+    suggested_persona,
 )
 from src.corporate_memory.scope import KIND_USER, SUGGESTED_SCOPE_KEY, MemoryReader, Scope
 from src.corporate_memory.sharing import SHARED_WITH_EVERYONE, SHARED_WITH_GROUPS, DomainSharing
@@ -556,6 +560,13 @@ class MemoryProposalSummaryOut(BaseModel):
     effects: MemoryDecisionEffectsOut | None = Field(
         None,
         description="What deciding it does and what it did, while memory decision effects are on; null otherwise.",
+    )
+    content_hidden: bool = Field(
+        False,
+        description="True when Brain Score found this proposal answering as a person (`suggested_scope` is "
+        "`user:<id>`) the caller may not view as: `subject`, `title` and `statement` carry placeholder text, the "
+        "evidence, checks and decision note are left out, and approving, rejecting or editing it answers "
+        "`403 content_hidden`. Only an admin who may view as that person reads and decides it.",
     )
 
 
@@ -1676,6 +1687,7 @@ def _original_statement(row: dict[str, Any], reviewer: _Reviewer) -> dict[str, A
 def _proposal(
     row: dict[str, Any], reviewer: _Reviewer, *, withhold_evidence: bool = False, can_decide: bool = False
 ) -> MemoryProposalOut:
+    hidden = bool(_hidden_ids([row], reviewer))
     latest = memory_checks_repo().latest_evaluation(row["id"], reader=MemoryReader.organisation())
     wait = _check_waits([row["id"]]).get(row["id"])
     evidence = _with_withdrawal(
@@ -1714,15 +1726,18 @@ def _proposal(
         if summary["semantic"] is not None:
             summary["semantic"]["probe_reason"] = None
         return MemoryProposalOut.model_validate(
-            {
-                **summary,
-                "effects": effects,
-                "evidence": [],
-                "evidence_withheld": True,
-                "evidence_summary": _evidence_summary(rows, evidence),
-                "verification": _verification(latest, reviewer),
-                "conflict_request": _conflict_request(row, reviewer),
-            }
+            _concealed(
+                {
+                    **summary,
+                    "effects": effects,
+                    "evidence": [],
+                    "evidence_withheld": True,
+                    "evidence_summary": _evidence_summary(rows, evidence),
+                    "verification": _verification(latest, reviewer),
+                    "conflict_request": _conflict_request(row, reviewer),
+                },
+                hidden,
+            )
         )
     names = _user_names(
         [
@@ -1735,29 +1750,32 @@ def _proposal(
     )
     topic = _proposal_topics([row["id"]]).get(row["id"])
     return MemoryProposalOut.model_validate(
-        {
-            **_summary(
-                row,
-                latest,
-                DomainSharing.load(),
-                evidence,
-                names,
-                owners,
-                wait,
-                owner_reach=owner_reach,
-                can_decide=can_decide,
-                target_scope=target_scope,
-                curator_sets=curator_sets,
-                topic=topic,
-                item_titles=item_titles,
-            ),
-            **_original_statement(row, reviewer),
-            "effects": effects,
-            "evidence": _evidence_list(rows, names, reviewer),
-            "verification": _verification(latest, reviewer),
-            "topic_findings": _teaching_findings(rows),
-            "conflict_request": _conflict_request(row, reviewer),
-        }
+        _concealed(
+            {
+                **_summary(
+                    row,
+                    latest,
+                    DomainSharing.load(),
+                    evidence,
+                    names,
+                    owners,
+                    wait,
+                    owner_reach=owner_reach,
+                    can_decide=can_decide,
+                    target_scope=target_scope,
+                    curator_sets=curator_sets,
+                    topic=topic,
+                    item_titles=item_titles,
+                ),
+                **_original_statement(row, reviewer),
+                "effects": effects,
+                "evidence": _evidence_list(rows, names, reviewer),
+                "verification": _verification(latest, reviewer),
+                "topic_findings": _teaching_findings(rows),
+                "conflict_request": _conflict_request(row, reviewer),
+            },
+            hidden,
+        )
     )
 
 
@@ -1860,6 +1878,13 @@ def _sees_check(reviewer: _Reviewer, row: dict[str, Any]) -> bool:
         if item is None or not reviewer.sees(item["domain_ids"]):
             return False
     return True
+
+
+def _hidden_check_proposals(rows: Sequence[dict[str, Any]], reviewer: _Reviewer) -> set[str]:
+    proposals = improvement_proposals_repo()
+    ids = sorted({str(r["proposal_id"]) for r in rows if r.get("proposal_id")})
+    found = [p for i in ids if (p := proposals.get(i, reader=MemoryReader.organisation())) is not None]
+    return _hidden_ids(found, reviewer)
 
 
 def _item(row: dict[str, Any], hidden: Collection[str], sharing: DomainSharing) -> MemoryItemOut:
@@ -1975,7 +2000,48 @@ def _target_scopes(rows: Sequence[dict[str, Any]], reviewer: _Reviewer) -> dict[
 
 
 def _review_error(exc: ReviewError) -> HTTPException:
-    return HTTPException(status_code=exc.status, detail={"error": exc.code})
+    detail = {"error": exc.code, "message": exc.message} if exc.message else {"error": exc.code}
+    return HTTPException(status_code=exc.status, detail=detail)
+
+
+HIDDEN_TITLE = "Hidden: found answering as a person you may not view as"
+HIDDEN_STATEMENT = "You may not view as the person Brain Score found this for, so its wording is hidden."
+_CONCEALED: dict[str, Any] = {
+    "subject": HIDDEN_TITLE,
+    "title": HIDDEN_TITLE,
+    "statement": HIDDEN_STATEMENT,
+    "original_statement": None,
+    "directive_findings": [],
+    "decision_note": None,
+    "topic": None,
+    "cosigns": [],
+    "can_decide": False,
+    "can_merge": False,
+    "effects": None,
+    "evidence": [],
+    "evidence_summary": None,
+    "verification": None,
+    "topic_findings": [],
+    "conflict_request": None,
+    "content_hidden": True,
+}
+
+
+def _concealed(out: dict[str, Any], hidden: bool) -> dict[str, Any]:
+    return {**out, **_CONCEALED} if hidden else out
+
+
+def _hidden_ids(rows: Sequence[dict[str, Any]], reviewer: _Reviewer) -> set[str]:
+    hidden: dict[str, bool] = {}
+    for row in rows:
+        persona = suggested_persona(row)
+        if persona is not None and persona not in hidden:
+            hidden[persona] = persona_hidden(row, reviewer.id)
+    return {str(r["id"]) for r in rows if hidden.get(suggested_persona(r) or "", False)}
+
+
+def _content_hidden() -> HTTPException:
+    return HTTPException(status_code=403, detail={"error": CONTENT_HIDDEN, "message": CONTENT_HIDDEN_MESSAGE})
 
 
 def _proposal_or_404(proposal_id: str) -> dict[str, Any]:
@@ -2173,6 +2239,7 @@ def list_memory_proposals(
     curator_sets = _curator_sets(rows)
     effects = _effects(rows, reviewer)
     item_titles = _conflict_titles(rows, reviewer)
+    hidden = _hidden_ids(rows, reviewer)
     return MemoryProposalListResponse(
         status_counts=status_counts,
         total=listed.total,
@@ -2182,24 +2249,27 @@ def list_memory_proposals(
         next_cursor=next_cursor,
         proposals=[
             MemoryProposalSummaryOut.model_validate(
-                {
-                    **_summary(
-                        r,
-                        evaluations.get(r["id"]),
-                        sharing,
-                        evidence.get(r["id"]),
-                        names,
-                        owners,
-                        waits.get(r["id"]),
-                        owner_reach=owner_reach,
-                        can_decide=reviewer.may_decide(r),
-                        topic=topics.get(r["id"]),
-                        target_scope=target_scopes.get(r.get("target_id") or ""),
-                        curator_sets=curator_sets,
-                        item_titles=item_titles,
-                    ),
-                    "effects": effects.get(r["id"]),
-                }
+                _concealed(
+                    {
+                        **_summary(
+                            r,
+                            evaluations.get(r["id"]),
+                            sharing,
+                            evidence.get(r["id"]),
+                            names,
+                            owners,
+                            waits.get(r["id"]),
+                            owner_reach=owner_reach,
+                            can_decide=reviewer.may_decide(r),
+                            topic=topics.get(r["id"]),
+                            target_scope=target_scopes.get(r.get("target_id") or ""),
+                            curator_sets=curator_sets,
+                            item_titles=item_titles,
+                        ),
+                        "effects": effects.get(r["id"]),
+                    },
+                    r["id"] in hidden,
+                )
             )
             for r in rows
         ],
@@ -2473,6 +2543,7 @@ def edit_memory_proposal_statement(
             expected_title=body.expected_title,
             discard_original=body.discard_original,
             curated=reviewer.curated,
+            actor_id=reviewer.id,
         )
     except ReviewError as exc:
         raise _review_error(exc) from exc
@@ -2777,7 +2848,8 @@ def list_memory_checks(
         domain_ids=None if reviewer.curated is None else sorted(reviewer.curated),
         reader=MemoryReader.organisation(),
     )
-    return MemoryCheckListResponse(checks=[_check(r) for r in rows])
+    hidden = _hidden_check_proposals(rows, reviewer)
+    return MemoryCheckListResponse(checks=[_check(r) for r in rows if r.get("proposal_id") not in hidden])
 
 
 @router.get("/checks/{check_id}", response_model=MemoryCheckDetailOut)
@@ -2789,6 +2861,8 @@ def get_memory_check(check_id: str, reviewer: _Reviewer = Depends(_reviewer)) ->
         raise HTTPException(status_code=404, detail={"error": "check_not_found"})
     if not _sees_check(reviewer, row):
         raise _forbidden()
+    if _hidden_check_proposals([row], reviewer):
+        raise _content_hidden()
     reader = MemoryReader.organisation()
 
     def summarised(runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
