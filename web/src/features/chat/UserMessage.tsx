@@ -1,6 +1,6 @@
 import { ButtonInline, ChatNotice, MessageBubble } from '@keboola/design'
 import { ChatInlineNotice, useLookNext } from '../../patterns'
-import { bubbleTarget } from './bubbleActions'
+import { ownBubbleTarget } from './bubbleActions'
 import { dayChip } from './dayContext'
 import type { ChatMessage } from './model'
 import { OriginalText } from './OriginalText'
@@ -48,10 +48,11 @@ export const UserMessage = ({
       (blocks.askContext ? 1 : 0) +
       (blocks.view ? 1 : 0) >
     0
-  const own = !fromSomeoneElse && !message.senderAgent && !failed && blocks.question
-  const target = own ? bubbleTarget(message.turnId, blocks.question) : null
+  const own = !fromSomeoneElse && !message.senderAgent && !failed
+  const shown = blocks.question || [...blocks.files, ...blocks.artifacts].join(', ')
+  const target = own ? ownBubbleTarget(message.turnId, shown) : null
   return (
-    <ReactableBubble target={target && { ...target, own: true }}>
+    <ReactableBubble target={target}>
       <MessageBubble
         variant="user"
         createdAt={message.createdAt}

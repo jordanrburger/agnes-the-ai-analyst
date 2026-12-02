@@ -109,7 +109,9 @@ export const ReactableBubble = ({
     label: 'Copy',
     icon: <CopyIcon />,
     onSelect: () =>
-      void copyText(plainAnswerText(target.copy) || target.copy, { copied: 'Message copied' }),
+      void copyText(own ? target.copy : plainAnswerText(target.copy) || target.copy, {
+        copied: 'Message copied',
+      }),
   }
   const reply: OverflowMenuItem = {
     label: 'Reply',

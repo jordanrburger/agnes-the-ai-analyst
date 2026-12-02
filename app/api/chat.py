@@ -5127,6 +5127,18 @@ async def _computer_start_heartbeat(ws: WebSocket, mgr: Any, chat_id: str, stop:
             continue
 
 
+def _persisted_turn_id(ws: WebSocket, chat_id: str, client_msg_id: str | None) -> str | None:
+    if not client_msg_id:
+        return None
+    try:
+        row = ws.app.state.chat_repo.get_message_by_client_msg_id(chat_id, client_msg_id)
+    except Exception:
+        logger.warning("could not read the turn of a delivered message in %s", chat_id, exc_info=True)
+        return None
+    turn_id = getattr(row, "turn_id", None) if row is not None else None
+    return turn_id if isinstance(turn_id, str) and turn_id else None
+
+
 async def _deliver_user_msg(
     ws: WebSocket,
     mgr: Any,
@@ -5344,8 +5356,12 @@ async def _deliver_user_msg(
             ack["client_msg_id"] = client_msg_id
         if message_id and outcome is not None:
             outcome["persisted"] = True
+        turn_id: str | None = None
         if message_id:
             ack["message_id"] = message_id
+            turn_id = await asyncio.to_thread(_persisted_turn_id, ws, chat_id, client_msg_id)
+            if turn_id:
+                ack["turn_id"] = turn_id
         else:
             # The claim dropped this submit as a duplicate of one already
             # persisted (a resend of a restored draft whose original landed
@@ -5360,6 +5376,7 @@ async def _deliver_user_msg(
                     sender_email=sender_email,
                     message_id=message_id,
                     client_msg_id=client_msg_id,
+                    turn_id=turn_id,
                 )
             except Exception:
                 logger.warning("user message echo failed for %s", chat_id, exc_info=True)
@@ -5676,6 +5693,7 @@ async def _admit_on_socket(
                         sender_email=user_email,
                         message_id=receipt.message_id,
                         client_msg_id=client_id,
+                        turn_id=receipt.turn_id,
                     )
                 except Exception:
                     logger.warning("user message echo failed for %s", chat_id, exc_info=True)
