@@ -114,7 +114,7 @@ def test_search_widens_candidates_and_reports_terms(e2e_env, monkeypatch):
 
 @pytest.mark.parametrize(
     ("may_read", "expected"),
-    [(True, (["microservice", "app"], [frozenset({"service", "microservice", "app"})])), (False, ([], []))],
+    [(True, (["microservice", "app"], [[["service"], ["microservice"], ["app"]]])), (False, ([], []))],
 )
 def test_terms_come_only_from_models_the_caller_can_read(monkeypatch, may_read, expected):
     from types import SimpleNamespace
@@ -130,3 +130,24 @@ def test_terms_come_only_from_models_the_caller_can_read(monkeypatch, may_read, 
     scope = SimpleNamespace(principal={"id": "u"}, conn=None)
     assert ontology_map.active_expansions("which service is down", scope) == expected
     assert ontology_map.active_expansions("weather report", scope) == ([], [])
+
+
+def test_a_stop_word_name_counts_with_its_term_and_term_order_does_not_change_scores():
+    from src.ingest.retrieval import rank_chunks
+
+    chunks = [
+        {"id": "digest", "file_id": "a", "text": "file, document and attachment bill"},
+        {"id": "specific", "file_id": "b", "text": "attachment frankfurt receipt bill"},
+    ]
+    terms = [
+        Term("file", "", ("document", "attachment")),
+        Term("invoice", "", ("bill",)),
+        Term("receipt", "", ("bill",)),
+    ]
+    first = ontology_map.synonym_groups("file frankfurt", terms)
+    top, _ = rank_chunks(chunks, "file frankfurt document attachment", q_vec=None, groups=first)
+    assert [chunk["id"] for _, chunk in top] == ["specific", "digest"]
+
+    shared = ontology_map.synonym_groups("invoice receipt", terms)
+    ranked = [rank_chunks(chunks, "invoice receipt bill", q_vec=None, groups=g)[0] for g in (shared, shared[::-1])]
+    assert ranked[0] == ranked[1]

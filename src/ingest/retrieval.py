@@ -339,7 +339,7 @@ def _idf(doc_freq: int, n_candidates: int) -> float:
 _TF_SATURATION = 1.0
 
 
-def _lexical_scores(q_terms: set[str], texts: list[str], groups: Sequence[frozenset[str]] = ()) -> list[float]:
+def _lexical_scores(q_terms: set[str], texts: list[str], groups: Sequence[Sequence[Sequence[str]]] = ()) -> list[float]:
     """IDF-weighted, TF-saturated lexical overlap for each candidate text,
     normalized to the query's total IDF mass (so the result stays in
     ``[0, 1)``).
@@ -373,13 +373,15 @@ def _lexical_scores(q_terms: set[str], texts: list[str], groups: Sequence[frozen
     entries = [_tokens(t) for t in texts]
     token_lists = [tl for tl, _ts in entries]
     tokensets = [ts for _tl, ts in entries]
-    units: list[frozenset[str]] = []
-    grouped: set[str] = set()
-    for group in groups:
-        members = frozenset(group & q_terms) - _QUERY_STOP_TOKENS - grouped
-        if members:
-            units.append(members)
-            grouped |= members
+    units = sorted(
+        {
+            frozenset(w for name in group for w in name if len(name) == 1 or w not in _QUERY_STOP_TOKENS) & q_terms
+            for group in groups
+        }
+        - {frozenset()},
+        key=sorted,
+    )
+    grouped = frozenset().union(*units)
     idf = {term: _idf(sum(1 for toks in tokensets if term in toks), n) for term in q_terms - grouped}
     unit_idf = [(unit, _idf(sum(1 for toks in tokensets if not unit.isdisjoint(toks)), n)) for unit in units]
     total_mass = (sum(idf.values()) + sum(weight for _unit, weight in unit_idf)) or 1.0
@@ -456,7 +458,7 @@ def rank_chunks(
     q_vec: Any = _Q_VEC_UNSET,
     relevance_floor: bool = True,
     builtin_vectors: bool = False,
-    groups: Sequence[frozenset[str]] = (),
+    groups: Sequence[Sequence[Sequence[str]]] = (),
 ) -> tuple[list[tuple[float, dict[str, Any]]], str]:
     """Score+rank a candidate chunk set (the #756 hybrid pipeline).
 
@@ -797,7 +799,7 @@ def apply_filename_fallback(
 
 
 def _lexical_shortlist_ids(
-    chunks: list[dict[str, Any]], query: str, *, limit: int, groups: Sequence[frozenset[str]] = ()
+    chunks: list[dict[str, Any]], query: str, *, limit: int, groups: Sequence[Sequence[Sequence[str]]] = ()
 ) -> set:
     """The ``limit`` highest-lexical-score chunk ids from ``chunks`` (#2151).
 

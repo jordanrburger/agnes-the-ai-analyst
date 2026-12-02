@@ -138,8 +138,8 @@ def _named(query: str, terms: Iterable[Term]) -> Iterator[list[list[str]]]:
             yield names
 
 
-def synonym_groups(query: str, terms: Iterable[Term]) -> list[frozenset[str]]:
-    return [frozenset(word for name in names for word in name) for names in _named(query, terms)]
+def synonym_groups(query: str, terms: Iterable[Term]) -> list[list[list[str]]]:
+    return list(_named(query, terms))
 
 
 def expansions(query: str, terms: Iterable[Term]) -> list[str]:
@@ -169,12 +169,14 @@ def visible_terms(principal: Any, conn: Any) -> list[Term]:
     return _when_on(lambda: readable_terms(_ontology_state()[0], principal, conn), [])
 
 
-def active_expansions(query: str, scope: Any) -> tuple[list[str], list[frozenset[str]]]:
-    def compute() -> tuple[list[str], list[frozenset[str]]]:
+def active_expansions(query: str, scope: Any) -> tuple[list[str], list[list[list[str]]]]:
+    off: tuple[list[str], list[list[list[str]]]] = ([], [])
+
+    def compute() -> tuple[list[str], list[list[list[str]]]]:
         rows, all_terms = _ontology_state()
         if not synonym_groups(query, all_terms):
-            return [], []
+            return off
         readable = readable_terms(rows, scope.principal, scope.conn)
         return expansions(query, readable), synonym_groups(query, readable)
 
-    return _when_on(compute, ([], []))
+    return _when_on(compute, off)
