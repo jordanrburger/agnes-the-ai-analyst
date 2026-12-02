@@ -241,6 +241,16 @@ def test_a_failed_read_after_a_source_change_is_recorded_against_the_new_source(
     assert repo.attempts[0]["source"] == apps.source_key(_resolved_with_id())
 
 
+def test_a_waking_app_after_a_source_change_is_not_recorded(monkeypatch):
+    now = datetime(2026, 12, 1, 9, 0, tzinfo=UTC)
+    repo = _Repo(_stored(now - timedelta(hours=2), source="app_1|old-view|"))
+    _stub(monkeypatch, repo, (None, "app_starting"))
+    reading = apps.current({}, {"id": "p"}, _resolved_with_id(), now=now)
+    assert reading.value is None
+    assert reading.error == "app_starting"
+    assert repo.attempts == []
+
+
 def test_a_denied_read_removes_the_stored_number(monkeypatch):
     now = datetime(2026, 12, 1, 9, 0, tzinfo=UTC)
     repo = _Repo(_stored(now - timedelta(hours=2)))

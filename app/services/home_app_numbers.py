@@ -337,6 +337,8 @@ def current(
         parsed, error = _run(user, resolved)
         who = {"app_id": str(resolved.row["id"]), "source": key}
         if error is not None:
+            if foreign and error in TRANSIENT:
+                return Reading(error=error)
             if error == "no_access" or foreign:
                 _record(pin["id"], now=moment, error=error, clear=True, **who)
                 return Reading(error=error)

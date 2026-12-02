@@ -28,6 +28,7 @@ def upgrade() -> None:
             for name in ("app_id", "source"):
                 if name not in have:
                     op.add_column("home_pin_values", sa.Column(name, sa.String(), nullable=True))
+            op.execute("DELETE FROM home_pin_values")
             return
     op.create_table(
         "home_pin_values",
