@@ -123,6 +123,7 @@ export function buildAnswer(fields: TaskField[], values: Record<string, TaskValu
 export interface TaskDecision {
   field: string
   kind: 'boolean' | 'choice' | 'named'
+  words?: 'approve' | 'ok'
   choices: readonly string[]
   note: string | undefined
 }
@@ -141,13 +142,20 @@ function decides(field: TaskField): boolean {
   )
 }
 
-export function namesADecision(step: string | undefined): boolean {
-  if (!step) return false
-  return step
+function stepWords(step: string | undefined): string[] {
+  return (step ?? '')
     .replace(/([a-z])([A-Z])/g, '$1 $2')
     .toLowerCase()
     .split(/[^a-z0-9]+/)
-    .some((word) => DECISION_WORDS.has(word))
+}
+
+export function namesADecision(step: string | undefined): boolean {
+  return stepWords(step).some((word) => DECISION_WORDS.has(word))
+}
+
+function decisionWords(step: string | undefined): 'approve' | 'ok' {
+  const words = stepWords(step)
+  return words.some((word) => ['approve', 'approval', 'approved'].includes(word)) ? 'approve' : 'ok'
 }
 
 export function decisionOf(fields: TaskField[], step?: string): TaskDecision | undefined {
@@ -156,7 +164,13 @@ export function decisionOf(fields: TaskField[], step?: string): TaskDecision | u
   if (!flag) {
     const only = fields.length === 1 ? fields[0] : undefined
     return only && only.name === 'answer' && only.kind === 'text' && namesADecision(step)
-      ? { field: only.name, kind: 'named', choices: [], note: undefined }
+      ? {
+          field: only.name,
+          kind: 'named',
+          words: decisionWords(step),
+          choices: [],
+          note: undefined,
+        }
       : undefined
   }
   if (fields.length > 2) return undefined
@@ -179,7 +193,8 @@ export function decisionAnswer(
 ): Record<string, unknown> {
   const text = note.trim()
   if (decision.kind === 'named') {
-    const word = value === true ? 'OK' : 'Not OK'
+    const approve = decision.words === 'approve'
+    const word = value === true ? (approve ? 'Approve' : 'OK') : approve ? 'Reject' : 'Not OK'
     return { [decision.field]: text ? `${word}: ${text}` : word }
   }
   return decision.note && text

@@ -73,19 +73,24 @@ describe('a decision that ended the run', () => {
   }
 
   it('drops the untaken branch when the default ended the run', () => {
-    const { drawing } = draw(ENDS, [step('route', { decision: { case: 1 } })])
+    const { drawing } = draw(ENDS, [step('route', { state: 'succeeded', decision: { case: 1 } })])
     expect(ids(drawing.nodes)).not.toContain('n:send')
     expect(ids(drawing.nodes)).toContain('n:route~end')
   })
 
   it('drops the untaken branch when no outcome matched', () => {
-    const { drawing } = draw(NO_DEFAULT, [step('route', { decision: { case: 'none' } })])
+    const { drawing } = draw(NO_DEFAULT, [
+      step('route', { state: 'succeeded', decision: { case: 'none' } }),
+    ])
     expect(ids(drawing.nodes)).not.toContain('n:send')
     expect(ids(drawing.nodes)).toContain('n:route~end')
   })
 
   it('drops the end when the case taken has steps', () => {
-    const { drawing } = draw(ENDS, [step('route', { decision: { case: 0 } }), step('send')])
+    const { drawing } = draw(ENDS, [
+      step('route', { state: 'succeeded', decision: { case: 0 } }),
+      step('send'),
+    ])
     expect(ids(drawing.nodes)).toContain('n:send')
     expect(ids(drawing.nodes)).not.toContain('n:route~end')
   })
@@ -97,12 +102,15 @@ describe('a decision that ended the run', () => {
 
   it('says on the card which outcome was taken', () => {
     const info = diagramModel(ENDS).info.get('n:route')
-    expect(takenWords(info, { decision: { case: 1 } })).toBe('Took: otherwise')
-    expect(takenWords(info, { decision: { case: 0 } })).toMatch(/^Took: /)
+    expect(takenWords(info, { state: 'succeeded', decision: { case: 1 } })).toBe('Took: otherwise')
+    expect(takenWords(info, { state: 'succeeded', decision: { case: 0 } })).toMatch(/^Took: /)
     expect(
-      takenWords(diagramModel(NO_DEFAULT).info.get('n:route'), { decision: { case: 'none' } }),
+      takenWords(diagramModel(NO_DEFAULT).info.get('n:route'), {
+        state: 'succeeded',
+        decision: { case: 'none' },
+      }),
     ).toBe('No outcome matched, so the run ended here.')
-    expect(takenWords(info, { decision: null })).toBeUndefined()
+    expect(takenWords(info, { state: 'succeeded', decision: null })).toBeUndefined()
   })
 })
 

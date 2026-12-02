@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime
 from typing import Any, Literal
 
@@ -527,10 +528,11 @@ def list_runs(
         mode=flt.mode,
         definition_version=definition_version if versioned else None,
     )
+    titles = _failed_step_titles(rows)
     rows = [
         row
         | {
-            "failure_reason": failure_reason(row)
+            "failure_reason": failure_reason(row, titles.get(str(row["id"])))
             or (console.rejection_reason(row["id"]) if row.get("state") == "rejected" else None)
         }
         for row in rows
@@ -618,10 +620,40 @@ _FAILURE_BY_CODE = {
 }
 
 
-def failure_reason(run: dict) -> str | None:
+_STEP_IN_ERROR = re.compile(r"^\s*step ([^\s:]+)", re.IGNORECASE)
+_BUDGET_SENTENCE = "{step} stopped at its budget: the next answer would have cost more than what was left."
+
+
+def _failed_step_titles(rows: list[dict]) -> dict[str, str]:
+    from src.repositories import workflow_engine_repo
+    from src.workflows.approvals import step_title
+    from src.workflows.definition_view import step_body
+
+    definitions: dict[str, dict] = {}
+    found: dict[str, str] = {}
+    for row in rows:
+        if row.get("state") != "failed":
+            continue
+        match = _STEP_IN_ERROR.match(row.get("error") or "")
+        if not match:
+            continue
+        leaf = match.group(1).rsplit("/", 1)[-1]
+        activation = row.get("activation_id")
+        if activation and activation not in definitions:
+            pinned = workflow_engine_repo().definition_for(str(activation))
+            definitions[str(activation)] = (pinned or {}).get("definition") or {}
+        definition = definitions.get(str(activation), {}) if activation else {}
+        title = step_title(step_body(definition, leaf)) if definition else None
+        found[str(row["id"])] = title or " ".join(leaf.replace("_", " ").replace("-", " ").split())
+    return found
+
+
+def failure_reason(run: dict, step: str | None = None) -> str | None:
     if run.get("state") != "failed":
         return None
     code = run.get("error_code")
+    if step and code == "step_budget_reached":
+        return _BUDGET_SENTENCE.format(step=step)
     if code in _FAILURE_BY_CODE:
         return _FAILURE_BY_CODE[code]
     error = run.get("error") or ""
@@ -630,10 +662,10 @@ def failure_reason(run: dict) -> str | None:
     if "approval expired" in error:
         return "An approval ran out."
     if "budget cannot cover" in error:
-        return "It reached its budget."
+        return _BUDGET_SENTENCE.format(step=step) if step else "It reached its budget."
     if error.startswith("the engine could not process"):
         return "Agnes could not process the run."
-    return "A step failed."
+    return f"{step} failed." if step else "A step failed."
 
 
 def _approval_outcome(row: dict) -> str:

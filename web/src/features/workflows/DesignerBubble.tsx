@@ -58,7 +58,7 @@ const IGNORE = () => undefined
 const SURFACE =
   'tw:flex-col tw:overflow-hidden tw:border tw:border-solid tw:border-border tw:rounded-popover tw:shadow-lg tw:bg-popover tw:text-popover-foreground'
 const AVOID_PILL =
-  '[data-avoid-pill], .flow-diagram__chip, .flow-diagram__dot, .flow-diagram__edge-label, .flow-diagram__card'
+  '[data-avoid-pill], .flow-diagram__chip, .flow-diagram__dot, .flow-diagram__edge-label, .flow-diagram__card, .react-flow__node, .react-flow__edge-text, td, th, [role="alert"], [role="status"]'
 const FRAME = 'tw:fixed tw:z-50 tw:flex tw:flex-col tw:justify-end tw:pointer-events-none'
 const PHONE_SIZE = 'tw:w-full tw:h-150'
 const WIDE_SIZE = 'tw:w-96 tw:max-w-[calc(100vw-1rem)] tw:h-150'

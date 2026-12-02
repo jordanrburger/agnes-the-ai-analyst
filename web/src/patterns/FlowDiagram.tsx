@@ -1445,7 +1445,7 @@ function Canvas({
     const bounds = {
       x: left - inset,
       y: 0,
-      width: right - left + inset + (compact ? CONTROLS_ROOM : 0),
+      width: right - left + inset + CONTROLS_ROOM,
       height: layout.height,
     }
     const view = getViewportForBounds(
@@ -1472,6 +1472,11 @@ function Canvas({
     const start = (layout.lanes ? (layout.labelWidth ?? 0) * view.zoom : 0) + REVEAL_GAP
     let shift = right > edge ? edge - right : 0
     if (left + shift < start) shift = start - left
+    const origin = startAt ? absoluteBox(layout, startAt) : undefined
+    if (layout.lanes && origin && origin.x * view.zoom + view.x + shift < start) {
+      const keep = start - (origin.x * view.zoom + view.x)
+      if (left + keep <= edge - 80) shift = keep
+    }
     if (shift === 0) return
     beforeReveal.current ??= view
     const calm = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true

@@ -485,6 +485,7 @@ export function useDiagramEditor({
       const { pathname, searchStr } = router.state.location
       const params = new URLSearchParams(searchStr)
       params.set('tab', 'settings')
+      params.delete('from')
       void router.navigate({ href: `${pathname}?${params.toString()}`, replace: true })
     }
     openKind.current = target?.kind
@@ -505,7 +506,6 @@ export function useDiagramEditor({
       window.setTimeout(() => reach(8), 60)
     }
     params.delete('panel')
-    params.delete('from')
     params.delete('section')
     const rest = params.toString()
     void router.navigate({ href: rest ? `${pathname}?${rest}` : pathname, replace: true })

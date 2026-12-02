@@ -56,7 +56,7 @@ describe('a person step that asks for a decision', () => {
 
   it('is a step without an answer shape whose name says approve or OK', () => {
     const decision = decisionOf(free, 'ok_intake')
-    expect(decision).toEqual({ field: 'answer', kind: 'named', choices: [], note: undefined })
+    expect(decision).toMatchObject({ field: 'answer', kind: 'named', choices: [], note: undefined })
     expect(decisionOf(free, 'approveReply')?.kind).toBe('named')
     expect(decisionOf(free, 'book_flight')).toBeUndefined()
     expect(decisionAnswer(decision!, true, '')).toEqual({ answer: 'OK' })

@@ -58,7 +58,7 @@ export function descendants(nodes: readonly FlowNodeSpec[], id: string): Set<str
 export function laneGraph(
   nodes: readonly FlowNodeSpec[],
   edges: readonly FlowEdgeSpec[],
-  options: { loops?: LoopDrawing } = {},
+  options: { loops?: LoopDrawing; keepForks?: boolean } = {},
 ): LaneGraph {
   const drawBack = (options.loops ?? 'back') === 'back'
   const original = new Map(nodes.map((node) => [node.id, node]))
@@ -106,6 +106,7 @@ export function laneGraph(
     const self = specs.get(group.id)
     if (!self) continue
     const frame = self.scope === 'branch' || self.branches === true
+    if (self.branches === true && options.keepForks === true) continue
     const kids = kidsOf(group.id, specs.values())
     const inside = new Set(kids)
     const flow = wires.filter((wire) => !wire.back && !wire.edge.reference)

@@ -165,7 +165,7 @@ export function SettingsTab({
   const mayChange = canEdit && !trashed && !narrow
   const changeFor = (section: string) =>
     mayChange
-      ? `${workflowPage(id, show.instance)}?tab=diagram&panel=settings&from=settings&section=${section}`
+      ? `${workflowPage(id, show.instance)}?tab=settings&panel=settings&from=settings&section=${section}`
       : null
   const noChange = mayChange
     ? undefined

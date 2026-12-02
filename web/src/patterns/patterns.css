@@ -4154,6 +4154,15 @@ p.connection__result {
     border-bottom: 1px solid var(--ds-border);
   }
 
+  .editable-rows
+    .data-table
+    tr:has(td[data-kind='describe']):not(
+      :has(td:not([data-kind='describe'], [data-kind='actions']))
+    ) {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+  }
+
   .editable-rows .data-table td {
     display: flex;
     min-width: 0;

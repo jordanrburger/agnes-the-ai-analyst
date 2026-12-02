@@ -308,7 +308,15 @@ export function RunsTab({
             {entry.runs.map((run) => (
               <li key={run.id}>
                 <Button type="button" variant="inline" onClick={() => openRun(run.id)}>
-                  {`${startedBy(run)}, ${dateTime(run.started_at ?? run.created_at)}`}
+                  {[
+                    modeLabel(run),
+                    startedBy(run),
+                    dateTime(run.started_at ?? run.created_at),
+                    versionOf(run)?.toLowerCase(),
+                    costOf(run),
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
                 </Button>
               </li>
             ))}

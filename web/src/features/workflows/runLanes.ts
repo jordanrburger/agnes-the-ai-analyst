@@ -117,7 +117,10 @@ export function runLanes(input: {
       : personLane(name, subtitle)
   if (mode === 'none') {
     if (input.loops !== undefined) {
-      const flat = laneGraph(model.nodes, model.edges, { loops: input.loops })
+      const flat = laneGraph(model.nodes, model.edges, {
+        loops: input.loops,
+        keepForks: true,
+      })
       return { rows: false, lanes: [], ...flat }
     }
     return {

@@ -2,6 +2,7 @@ import type { FlowEdgeSpec, FlowNodeSpec } from '../../patterns/flowLayout'
 import { pluralize } from '../../patterns/pluralize'
 import type { DiagramInfo, DiagramModel } from './diagram'
 import { descendants, repeats, withoutInsert } from './laneGraph'
+import { decidedCase } from './runs'
 import type { RunStep } from './types'
 
 export type Round = readonly [key: string, index: number]
@@ -67,9 +68,8 @@ export function takenFrame(
   info: DiagramInfo | undefined,
   steps: readonly RunStep[] | undefined,
 ): string | null | undefined {
-  const chosen = steps?.[steps.length - 1]?.decision?.case
-  if (!info?.outcomes || (typeof chosen !== 'number' && typeof chosen !== 'string'))
-    return undefined
+  const chosen = decidedCase(steps?.[steps.length - 1])
+  if (!info?.outcomes || chosen === undefined) return undefined
   const key = String(chosen)
   return key in info.outcomes ? info.outcomes[key] : undefined
 }

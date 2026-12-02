@@ -70,6 +70,14 @@ export function stepState(step: StepLike): string {
   return step.state === 'failed' && step.decision?.cancelled === true ? 'cancelled' : step.state
 }
 
+export function decidedCase(
+  step: (Pick<RunStep, 'state'> & { decision?: RunStep['decision'] }) | undefined,
+): number | string | undefined {
+  if (!step || (step.state !== 'succeeded' && step.state !== 'running')) return undefined
+  const chosen = step.decision?.case
+  return typeof chosen === 'number' || typeof chosen === 'string' ? chosen : undefined
+}
+
 export const SENT_BACK = 'sent_back'
 
 export function sentBackSteps(
@@ -168,6 +176,8 @@ export function stepMark(step: StepLike): Mark {
   if (step.waits_for && stepState(step) === 'running') {
     return { tone: 'needs-you', label: STATUS_WORDS['needs-you'] }
   }
+  if (stepState(step) === 'running' && decidedCase(step) !== undefined)
+    return { tone: 'ready', label: DONE_WORD }
   switch (stepState(step)) {
     case 'pending':
     case 'skipped':
@@ -304,6 +314,10 @@ const LOST_REPLY = /persisted but not delivered|\bmsg_[0-9a-f]{6,}/i
 
 const PLAIN_ERRORS: readonly [RegExp, string][] = [
   [/concurrency_cap/i, 'Too many of your sessions were running at once. Try again in a moment.'],
+  [
+    /chat server (is|was) (shutting down|restarting)/i,
+    'The chat server was restarting. Run it again.',
+  ],
 ]
 
 const TURN_CODES: Record<string, string> = {
@@ -345,11 +359,16 @@ export function plainRunError(error: string, titles?: StepTitles): string {
   const named = error.replace(/\b[Ss]tep ([A-Za-z0-9_.[\]~/-]+)/g, (match, path: string) => {
     const bare = path.replace(/[.:]+$/, '')
     const title = titles?.get(bare)
-    return title ? `'${title}'` : match
+    if (title) return `'${title}'`
+    return /[_/-]/.test(bare) ? `the step '${bare.replace(/[_-]+/g, ' ').trim()}'` : match
   })
+  const unId = named
+    .replace(/\bjob run [0-9a-f]{12,}\b/gi, 'the job run')
+    .replace(/\b[0-9a-f]{20,}\b/gi, '')
+    .replace(/\s{2,}/g, ' ')
   const worded = Object.entries(ERROR_WORDS).reduce(
     (text, [code, word]) => text.split(code).join(word),
-    named.trim(),
+    unId.trim(),
   )
   return worded.charAt(0).toUpperCase() + worded.slice(1)
 }
@@ -361,8 +380,21 @@ export interface RunFailure {
   reason: string | null
 }
 
+const BUDGET_REASON = 'the next answer would have cost more than what was left.'
+
 function specificReason(error: string): string | null {
   return /budget cannot cover/.test(error) ? 'It reached its budget.' : null
+}
+
+function failureSentence(step: string, error: string, titles: StepTitles): string {
+  if (/budget cannot cover/.test(error)) return `${step} stopped at its budget: ${BUDGET_REASON}`
+  const detail = plainRunError(
+    error.replace(/^\s*[Ss]tep [^\s:]+:\s*/, '').replace(/^'[^']*':\s*/, ''),
+    titles,
+  )
+  return /^(the step )?'[^']*'$/.test(detail) || detail === ''
+    ? `${step} failed.`
+    : `${step} failed. ${detail}`
 }
 
 export function runFailure(detail: WorkflowRunDetail): RunFailure {
@@ -390,9 +422,13 @@ export function runFailure(detail: WorkflowRunDetail): RunFailure {
     refusal && refused && ended
       ? approvalReason(refusal)
       : budgetStep
-        ? `${stepName(budgetStep, titles)} stopped at its budget: the next answer would have cost more than what was left.`
+        ? `${stepName(budgetStep, titles)} stopped at its budget: ${BUDGET_REASON}`
         : issue
-          ? (specificReason(issue.text) ?? plainRunError(issue.text, titles))
+          ? failed &&
+            run.state === 'failed' &&
+            (!run.error_code || /budget cannot cover/.test(issue.text))
+            ? failureSentence(stepName(failed, titles), issue.text, titles)
+            : (specificReason(issue.text) ?? plainRunError(issue.text, titles))
           : null
   return {
     heading,

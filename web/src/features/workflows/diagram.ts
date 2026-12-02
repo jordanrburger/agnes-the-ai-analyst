@@ -73,6 +73,7 @@ export interface ActionInfo {
 export interface DiagramOptions {
   edit?: boolean
   selectable?: boolean
+  openRepeats?: boolean
   appNames?: ReadonlyMap<string, string>
   actions?: ReadonlyMap<string, ActionInfo>
 }
@@ -158,6 +159,8 @@ function indexed(steps: unknown): [string, Obj, number][] {
 export function diagramModel(definition: Definition, options: DiagramOptions = {}): DiagramModel {
   const edit = options.edit === true
   const selectable = edit || options.selectable === true ? { openable: true } : {}
+  const repeatOpen =
+    edit || options.selectable === true || options.openRepeats === true ? { openable: true } : {}
   const nodes: FlowNodeSpec[] = []
   const edges: FlowEdgeSpec[] = []
   const info = new Map<string, DiagramInfo>()
@@ -423,7 +426,7 @@ export function diagramModel(definition: Definition, options: DiagramOptions = {
           title,
           detail: repeatText(max, 'repeat'),
           parent,
-          ...selectable,
+          ...repeatOpen,
         },
         name,
         { path, stepKey: name, validatorPath: at },
@@ -451,7 +454,7 @@ export function diagramModel(definition: Definition, options: DiagramOptions = {
           title,
           detail: `${repeatText(max, 'Repeats')} when rejected`,
           parent,
-          ...selectable,
+          ...repeatOpen,
         },
         name,
         { path, stepKey: name, validatorPath: at },

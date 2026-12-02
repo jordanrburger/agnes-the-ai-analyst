@@ -42,9 +42,13 @@ export function CardSave({
           {saving ? 'Saving…' : 'Save as a new version'}
         </Button>
       </div>
-      {blocked !== null && !saving && (
-        <p className="tw:m-0 tw:text-xs tw:text-muted-foreground">{blocked}</p>
-      )}
+      <p
+        className="tw:m-0 tw:text-xs tw:text-muted-foreground"
+        style={{ minHeight: 16 }}
+        aria-live="polite"
+      >
+        {blocked !== null && !saving ? blocked : null}
+      </p>
     </div>
   )
 }

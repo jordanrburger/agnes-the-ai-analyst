@@ -124,8 +124,14 @@ function DecisionForm({
   const options: { value: boolean | string; label: string }[] =
     decision.kind !== 'choice'
       ? [
-          { value: true, label: decision.kind === 'named' ? 'OK' : 'Approve' },
-          { value: false, label: decision.kind === 'named' ? 'Not OK' : 'Reject' },
+          {
+            value: true,
+            label: decision.kind === 'named' && decision.words !== 'approve' ? 'OK' : 'Approve',
+          },
+          {
+            value: false,
+            label: decision.kind === 'named' && decision.words !== 'approve' ? 'Not OK' : 'Reject',
+          },
         ]
       : decision.choices.map((choice, index) => ({ value: choice, label: labels[index] ?? choice }))
   return (

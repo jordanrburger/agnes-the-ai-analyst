@@ -126,7 +126,11 @@ export function RunStatus({
           glyph={!waiting && mark.tone === 'stopped'}
         />
         {!waiting && sentence && <span>{sentence}</span>}
-        {outcome && <span className="tw:font-medium">{outcome}</span>}
+        {outcome && (
+          <span className="tw:truncate tw:font-medium" style={{ maxWidth: '32ch' }} title={outcome}>
+            {outcome}
+          </span>
+        )}
         {picker?.moreWaiting && (
           <AppLink href={picker.moreWaiting.href}>
             {pluralize(picker.moreWaiting.count, 'more run')}
@@ -162,7 +166,7 @@ export function RunStatus({
             .filter(Boolean)
             .join(' · ')}
         </span>
-        <span className="tw:ml-auto tw:flex tw:items-center tw:gap-4">
+        <span className="tw:ml-auto tw:flex tw:shrink-0 tw:items-center tw:gap-4 tw:whitespace-nowrap">
           {picker && <AppLink href={picker.allRunsHref}>All runs</AppLink>}
           <ButtonInline onClick={onReadAsText}>Read the run as text</ButtonInline>
         </span>

@@ -13,7 +13,8 @@ import {
 import type { ApiClient } from '../../api/client'
 import { ConfirmAction, Note, SidePanel, StateView } from '../../patterns'
 import { MAX_FLOW_NODES, type FlowNodeSpec, type FlowStatus } from '../../patterns/flowLayout'
-import { DONE_WORD, STATUS_WORDS } from '../../patterns/statusWords'
+import { pluralize } from '../../patterns/pluralize'
+import { DONE_WORD, STATUS_WORDS, type StatusTone } from '../../patterns/statusWords'
 import { workflowsApi } from './api'
 import {
   diagramModel,
@@ -32,9 +33,9 @@ import { PassedBetweenSteps } from './PassedBetweenSteps'
 import { stepTitles, summarizeSteps } from './present'
 import { LaneSwitch } from './LaneSwitch'
 import { runLanes, useLaneMode, viewerOf } from './runLanes'
-import { approvalOf, isOpen, sentBackSteps, stepState } from './runs'
+import { approvalOf, decidedCase, isOpen, sentBackSteps, stepState } from './runs'
 import { useServiceAppNames } from './ServiceJobPicker'
-import { drawnEdges, unrollRun } from './runUnroll'
+import { drawnEdges, roundOf, unrollRun } from './runUnroll'
 import type { StepEdit } from './editor/DiagramEditor'
 import { StepCard, type StepParty } from './StepCard'
 import type {
@@ -85,7 +86,7 @@ export function overlayStatuses(
     else if (
       newest &&
       meta?.outcomeWords &&
-      newest.decision?.case !== undefined &&
+      decidedCase(newest) !== undefined &&
       statuses[node.id]?.tone === 'running'
     )
       statuses[node.id] = { tone: 'ready', label: DONE_WORD, finished: true }
@@ -151,11 +152,11 @@ export function overlayStatuses(
 
 export function takenWords(
   info: Pick<DiagramInfo, 'outcomeWords'> | undefined,
-  step: Pick<RunStep, 'decision'> | undefined,
+  step: Pick<RunStep, 'decision' | 'state'> | undefined,
 ): string | undefined {
   const words = info?.outcomeWords
-  const chosen = step?.decision?.case
-  if (!words || (typeof chosen !== 'number' && typeof chosen !== 'string')) return undefined
+  const chosen = decidedCase(step)
+  if (!words || chosen === undefined) return undefined
   if (chosen === 'none') return 'No outcome matched, so the run ended here.'
   const word = words[String(chosen)]
   return word ? `Took: ${word}` : undefined
@@ -258,7 +259,7 @@ export function RunOverlayDiagram({
   const definition = pinned?.definition as Definition | null | undefined
   const appNames = useServiceAppNames(client, show.instance === true)
   const model = useMemo(
-    () => (definition ? diagramModel(definition, { actions, appNames }) : null),
+    () => (definition ? diagramModel(definition, { actions, appNames, openRepeats: true }) : null),
     [definition, actions, appNames],
   )
   const steps = useMemo(
@@ -471,6 +472,31 @@ export function RunOverlayDiagram({
   }
   const last = mine[mine.length - 1]
   const stepKey = info?.stepKey
+  const isRepeat = node?.shape === 'group' && node.glyph === 'repeat'
+  const repeatStatus = (): { tone: StatusTone; label: string } | undefined => {
+    if (!isRepeat || !opened) return undefined
+    const inside = nodes.filter((n) => n.parent === opened).map((n) => statuses?.[n.id])
+    const pick = (tone: StatusTone) => inside.find((st) => st?.tone === tone)
+    const loud = pick('needs-you') ?? pick('failed') ?? pick('running')
+    if (loud) return { tone: loud.tone, label: loud.label }
+    const finishedInside = inside.length > 0 && inside.every((st) => st?.finished === true)
+    return finishedInside
+      ? { tone: 'ready', label: DONE_WORD }
+      : { tone: 'stopped', label: STATUS_WORDS.stopped }
+  }
+  const repeatRounds = (): string | undefined => {
+    if (!isRepeat || !stepKey) return undefined
+    const seen = new Set<number>()
+    let items = false
+    for (const step of rootSteps) {
+      const round = roundOf(step.branch, stepKey)
+      if (round === null) continue
+      seen.add(round)
+      if (step.branch.includes(`${stepKey}[`)) items = true
+    }
+    if (seen.size === 0) return 'It did not repeat yet.'
+    return `Ran ${pluralize(seen.size, items ? 'item' : 'round')}.`
+  }
   const card =
     drawn && runId && opened && info && node
       ? {
@@ -483,9 +509,15 @@ export function RunOverlayDiagram({
               workflowId={id}
               runId={runId}
               title={node.title}
-              kindLabel={node.kindLabel ?? (info.outcomes ? 'Decision' : undefined)}
-              taken={takenWords(info, last)}
-              status={statuses[opened] ?? { tone: 'stopped', label: STATUS_WORDS.stopped }}
+              kindLabel={
+                node.kindLabel ??
+                (isRepeat ? 'Repeat step' : info.outcomes ? 'Decision' : undefined)
+              }
+              taken={repeatRounds() ?? takenWords(info, last)}
+              status={
+                repeatStatus() ??
+                statuses[opened] ?? { tone: 'stopped', label: STATUS_WORDS.stopped }
+              }
               steps={mine}
               sentBack={last !== undefined && sentBack.has(last.id)}
               finished={finished}

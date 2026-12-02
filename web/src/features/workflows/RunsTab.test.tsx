@@ -88,7 +88,9 @@ describe('Workflow runs', () => {
     const fold = within(list).getByRole('button', { name: /Failed 3× since/ })
     expect(within(list).getAllByRole('listitem')).toHaveLength(1)
     fireEvent.click(fold)
-    expect(await within(list).findAllByRole('button', { name: /Schedule, / })).toHaveLength(3)
+    expect(
+      await within(list).findAllByRole('button', { name: /Live run · Schedule · / }),
+    ).toHaveLength(3)
   })
 
   it('says on the row what a waiting, rejected or failed run is, and never shows the raw error', async () => {

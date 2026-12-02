@@ -334,6 +334,7 @@ export function useWorkflowPage(id: string, underAdmin: boolean): WorkflowPage {
     </IconButton>
   )
   const tabParam = params.get('tab')
+  const editingSettings = tabParam === 'settings' && params.get('from') === 'settings'
   const readinessTabRedirect = tabParam === 'readiness' && show?.deputy_view === false
   useEffect(() => {
     if (!readinessTabRedirect) return
@@ -535,6 +536,22 @@ export function useWorkflowPage(id: string, underAdmin: boolean): WorkflowPage {
       </>
     )
   }
+
+  const designContent = show ? (
+    <>
+      {waitingLine}
+      <DiagramTab
+        show={show}
+        api={api}
+        viewerId={bootstrap.user.id ?? undefined}
+        canEdit={show.can_manage && (show.instance !== true || viewer.isAdmin)}
+        designable={designable}
+        onActivate={mayOperate(show, role, 'activate') ? controls.activate : undefined}
+        blockedReason={controls.versionBlockedReason}
+        canStartRuns={mayOperate(show, role, 'test_run')}
+      />
+    </>
+  ) : null
 
   return {
     props: {
@@ -827,27 +844,7 @@ export function useWorkflowPage(id: string, underAdmin: boolean): WorkflowPage {
                           {
                             id: 'diagram',
                             title: 'Design',
-                            content: (
-                              <>
-                                {waitingLine}
-                                <DiagramTab
-                                  show={show}
-                                  api={api}
-                                  viewerId={bootstrap.user.id ?? undefined}
-                                  canEdit={
-                                    show.can_manage && (show.instance !== true || viewer.isAdmin)
-                                  }
-                                  designable={designable}
-                                  onActivate={
-                                    mayOperate(show, role, 'activate')
-                                      ? controls.activate
-                                      : undefined
-                                  }
-                                  blockedReason={controls.versionBlockedReason}
-                                  canStartRuns={mayOperate(show, role, 'test_run')}
-                                />
-                              </>
-                            ),
+                            content: designContent,
                           },
                           {
                             id: 'runs',
@@ -933,7 +930,9 @@ export function useWorkflowPage(id: string, underAdmin: boolean): WorkflowPage {
                           {
                             id: 'settings',
                             title: 'Settings',
-                            content: (
+                            content: editingSettings ? (
+                              designContent
+                            ) : (
                               <>
                                 {waitingLine}
                                 <SettingsTab
