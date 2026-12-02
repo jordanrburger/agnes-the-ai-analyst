@@ -896,6 +896,12 @@ describe('artifact viewer parity with the reader', () => {
     await act(() => new Promise((resolve) => setTimeout(resolve, 50)))
   }
 
+  async function frameHasData() {
+    const frame = await readingFrame()
+    await settled()
+    fromFrame(frame, { type: 'pub-data' })
+  }
+
   function activation(isActive: boolean | null) {
     Object.defineProperty(navigator, 'userActivation', {
       configurable: true,
@@ -949,6 +955,7 @@ describe('artifact viewer parity with the reader', () => {
       ),
     )
     mount('read', { data_mode: 'viewer' })
+    await frameHasData()
     expect(await screen.findByRole('link', { name: /^Connect Salesforce/ })).toHaveAttribute(
       'href',
       '/settings/connections?source=sfdc',
@@ -979,11 +986,13 @@ describe('artifact viewer parity with the reader', () => {
     let over: Record<string, unknown> = { missing_columns }
     handlers.set(`GET /api/artifacts/${ID}/data-status`, () => json(dataStatus(over)))
     mount('read', { data_mode: 'viewer' })
+    await frameHasData()
     expect(await screen.findByText('Some numbers are not verified.')).toBeInTheDocument()
     expect(screen.getByText(/sales\.<b>amount \(mrr\), crm\.amount \(churn\)/)).toBeInTheDocument()
     over = { missing_columns, held: { state: 'pending', message: 'A security check is running.' } }
     cleanup()
     mount('read', { data_mode: 'viewer' })
+    await frameHasData()
     expect(await screen.findByText('Live data is not shown yet.')).toBeInTheDocument()
     expect(screen.queryByText('Some numbers are not verified.')).not.toBeInTheDocument()
   })
@@ -996,6 +1005,7 @@ describe('artifact viewer parity with the reader', () => {
     }
     handlers.set(`GET /api/artifacts/${ID}/data-status`, () => json(dataStatus(held)))
     mount('read', { data_mode: 'viewer' })
+    await frameHasData()
     expect(await screen.findByText('Live data is not shown yet.')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Contact the author' })).toHaveAttribute(
       'href',
@@ -1008,6 +1018,7 @@ describe('artifact viewer parity with the reader', () => {
       json(dataStatus({ ...held, readers_note: 'Readers see version 1.' })),
     )
     mount('manage', { data_mode: 'viewer' })
+    await frameHasData()
     expect(await screen.findByText(/Readers see version 1\./)).toBeInTheDocument()
   })
 

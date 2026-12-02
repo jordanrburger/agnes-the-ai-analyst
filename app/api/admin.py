@@ -2483,6 +2483,10 @@ def _bounded_number_rules() -> dict[tuple[str, ...], _BoundedNumberRule]:
     from app.instance_config import (
         AGENT_FINDINGS_FLOAT_BOUNDS,
         AGENT_FINDINGS_INT_BOUNDS,
+        BRAIN_SCORE_BUDGET_BOUNDS,
+        BRAIN_SCORE_PARALLEL_BOUNDS,
+        BRAIN_SCORE_TIMEOUT_BOUNDS,
+        BRAIN_SCORE_WEIGHT_DEFAULTS,
         COMPANY_DECISIONS_BOUNDS,
         MEMORY_CHECK_BUDGET_BOUNDS,
         MEMORY_CHECK_MARGIN_BOUNDS,
@@ -2587,6 +2591,11 @@ def _bounded_number_rules() -> dict[tuple[str, ...], _BoundedNumberRule]:
         ("fast_path_catch_target", MEMORY_FAST_PATH_CATCH_TARGET_BOUNDS),
     ):
         rules[("corporate_memory_v2", key)] = (float, flo, fhi)
+    rules[("brain_score", "default_budget_usd")] = (float, BRAIN_SCORE_BUDGET_BOUNDS[1], BRAIN_SCORE_BUDGET_BOUNDS[2])
+    rules[("brain_score", "parallel_attempts")] = (int, BRAIN_SCORE_PARALLEL_BOUNDS[1], BRAIN_SCORE_PARALLEL_BOUNDS[2])
+    rules[("brain_score", "attempt_timeout_s")] = (int, BRAIN_SCORE_TIMEOUT_BOUNDS[1], BRAIN_SCORE_TIMEOUT_BOUNDS[2])
+    for key in BRAIN_SCORE_WEIGHT_DEFAULTS:
+        rules[("brain_score", "weights", key)] = (float, 0.0, 1.0)
     for key in ("max_members", "max_open_threads", "turn_lease_seconds", "message_max_chars", "max_scope_items"):
         rules[("chat_channels", key)] = (int, 1, None)
     for key in ("max_count", "max_chars"):
@@ -4331,6 +4340,7 @@ def _validate_data_apps_section(sections: dict[str, dict[str, Any]]) -> None:
         "max_apps_per_user": (1, 1000),
         "max_idle_timeout_s": (60, 172800),
         "stop_paused_after_s": (0, 172800),
+        "home_number_refresh_minutes": (5, 1440),
     }
     allowed_top = {"object_store", "alerts", *bounds, *_DATA_APPS_FILE_LIMIT_KEYS}
     unknown = sorted(k for k in patch if k not in allowed_top)
@@ -5837,6 +5847,7 @@ def _apply_extraction_env_locks(fields: dict[str, Any]) -> None:
 _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     "document_sources",
     "instance",
+    "brain_score",
     "session_telemetry",
     "data_source",
     "email",
@@ -5929,7 +5940,8 @@ _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
         "data_apps.max_apps_per_user (apps one person may own), "
         "data_apps.max_idle_timeout_s (the longest idle timeout an owner may choose), "
         "data_apps.stop_paused_after_s (how long a paused app keeps its memory), "
-        "data_apps.host_memory_reserve_bytes (shared container admission reserve) "
+        "data_apps.host_memory_reserve_bytes (shared container admission reserve), "
+        "data_apps.home_number_refresh_minutes (how often Home asks an app for a number) "
         "and data_apps.deploy_wait_seconds; the data_apps and data_apps.allow_same_origin "
         "switches stay locked and _validate_data_apps_section refuses everything else"
     ),
@@ -6013,6 +6025,7 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("deploy_wait_seconds",),
         ("query_cache_seconds",),
         ("host_memory_reserve_bytes",),
+        ("home_number_refresh_minutes",),
     ),
     "artifacts": (
         ("code_review", "model"),
@@ -6313,6 +6326,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "collections": "live",
     "retention": "live",  # every get_*_retention_days() reader (app/instance_config.py) is a thin get_value() wrapper called fresh by the daily retention-prune sweep and by POST /api/admin/run-retention-prune's on-demand path; no window is cached past a save
     "corporate_memory_v2": "live",
+    "brain_score": "live",
     "company_decisions": "live",
     "memory": "live",
     "semantic_layer": "live",
@@ -6615,6 +6629,49 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "value_kind": "string",
             "default": {},
             "hint": REVIEWED_MANIFESTS_HELP,
+        },
+    },
+    "brain_score": {
+        "weights": {
+            "kind": "object",
+            "hint": "Points a Brain Score answer earns, by how it was reached. Each between 0 and 1.",
+            "fields": {
+                "trusted": {
+                    "kind": "float",
+                    "default": 1.0,
+                    "hint": "Points for an answer a trusted path gives, as a share of the question's points. Between 0 and 1. Read on every call.",
+                },
+                "sourced": {
+                    "kind": "float",
+                    "default": 0.75,
+                    "hint": "Points for a right answer found by a source the assistant cites but does not trust yet. Between 0 and 1. Read on every call.",
+                },
+                "improvised": {
+                    "kind": "float",
+                    "default": 0.5,
+                    "hint": "Points for a right answer that rests on nothing stored. Between 0 and 1. Read on every call.",
+                },
+                "wrong": {
+                    "kind": "float",
+                    "default": 0.0,
+                    "hint": "Points for a wrong answer. Between 0 and 1. Read on every call.",
+                },
+            },
+        },
+        "default_budget_usd": {
+            "kind": "float",
+            "default": 15.0,
+            "hint": "How many US dollars one Brain Score run may spend by default. Between 0 and 1000. Read on every call.",
+        },
+        "parallel_attempts": {
+            "kind": "int",
+            "default": 2,
+            "hint": "How many people Brain Score asks at once. Between 1 and 4. Read on every call.",
+        },
+        "attempt_timeout_s": {
+            "kind": "int",
+            "default": 600,
+            "hint": "Seconds one Brain Score question may take before it is given up. Between 60 and 3600. Read on every call.",
         },
     },
     "session_telemetry": {
@@ -7792,6 +7849,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "int",
             "default": 0,
             "hint": "Host memory reserved outside bounded containers; positive values enable shared allocation admission.",
+        },
+        "home_number_refresh_minutes": {
+            "kind": "int",
+            "default": 30,
+            "hint": (
+                "Minutes before Home asks a hosted app for a number again; between reads Home shows the last value. "
+                "5 to 1440; anything else means 30. Read on every request."
+            ),
         },
         "object_store": {
             "kind": "object",
@@ -9337,9 +9402,11 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Tables, comma-separated, whose rows the daily quick restore check does not load into "
                 "the scratch database. Their rows are still read and decompressed from the dump, and "
                 "their schema and indexes are still created. The weekly full restore loads everything. "
-                "Read on every run. Also list any table that references a skipped table through a "
-                "foreign key: restoring that constraint otherwise fails and a healthy dump is reported "
-                "as failed. To load every table daily, name a table that does not exist, such as 'none'."
+                "Read on every run. Tables that reference a skipped table through a foreign key or are "
+                "partitions of one, directly or through other tables, are skipped too, so their "
+                "constraints still restore; until the VM runs the current backup script, keep listing them "
+                "here, such as corpus_chunk_vectors. "
+                "To load every table daily, name a table that does not exist, such as 'none'."
             ),
         },
     },
@@ -11205,6 +11272,27 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "matches no group makes that knowledge wait for a person. Read at the start of each improvement run."
             ),
         },
+        "autopilot_reach": {
+            "kind": "select",
+            "options": ["groups", "everyone"],
+            "default": "groups",
+            "hint": (
+                "Under Brain autopilot: who company knowledge reaches. groups (default): an item kept for a group "
+                "stays with it, and widening it waits for a person. everyone: new and changed knowledge reaches "
+                "everyone and the autopilot may widen an item kept for a group, except an item in a sensitive_domains domain, "
+                "one holding a secret (which the autopilot rejects) or one from a private conversation. "
+                "POST /api/memory/autopilot/widenings widens the items already kept for a group. Read on every call."
+            ),
+        },
+        "sensitive_domains": {
+            "kind": "array",
+            "item_kind": "string",
+            "default": [],
+            "hint": (
+                "Memory Domains (id, slug or name) whose knowledge keeps its group reach when autopilot_reach is "
+                "everyone, for example HR or Legal. Read on every call."
+            ),
+        },
         "check_daily_budget_usd": {
             "kind": "float",
             "default": 5.0,
@@ -11263,14 +11351,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "approval_policy are not consulted. Everything else still waits for a person."
             ),
         },
-        "check_early_stop": {
-            "kind": "bool",
-            "default": _flag_default("corporate_memory_v2", "check_early_stop", False),
-            "hint": (
-                "Stop a memory check once the proposal can no longer be verified, instead of running every "
-                "remaining attempt and the neighbouring-item checks."
-            ),
-        },
         "settle_unproven": {
             "kind": "bool",
             "default": False,
@@ -11278,14 +11358,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Under approval_policy: auto, settle proposals whose checks show no gain: a new item the "
                 "assistant already answers right without closes as already known, and checks that fail with "
                 "and without it are drafted again once before the proposal waits for a person."
-            ),
-        },
-        "proposal_merge": {
-            "kind": "bool",
-            "default": _flag_default("corporate_memory_v2", "proposal_merge", False),
-            "hint": (
-                "Keep one piece of knowledge in one proposal: combine knowledge about the same task into the "
-                "open proposal of the same domain and scope, and let reviewers merge two waiting proposals."
             ),
         },
         "question_domain_coverage": {
@@ -13266,15 +13338,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "via the API."
             ),
         },
-        "semantic_source_vault_token_enabled": {
-            "kind": "bool",
-            "default": _flag_default("features", "semantic_source_vault_token_enabled", True),
-            "hint": (
-                "Lets an admin store the git token of a private-repository semantic source in the vault, on the "
-                "source's page or with `agnes admin semantic source set-secret`. ON by default. OFF: only a server "
-                "environment variable named in token_env gives a source a credential."
-            ),
-        },
         "unsaved_changes_guard": {
             "kind": "bool",
             "default": _flag_default("features", "unsaved_changes_guard", False),
@@ -13472,15 +13535,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "members of a responder group work the reports assigned to their group on My reports, get a Needs "
                 "you item when one is assigned or its reporter replies, and can reassign them and mark them "
                 "duplicates. OFF by default. Takes effect on the next report."
-            ),
-        },
-        "memory_defined_term_guard": {
-            "kind": "bool",
-            "default": _flag_default("features", "memory_defined_term_guard", False),
-            "hint": (
-                "Knowledge naming an agreed metric or glossary term waits for a person, is not proposed to everyone, "
-                "and is offered to the metric's owner as a suggested change. ON by default. Takes effect on the "
-                "next run of the improvement agent."
             ),
         },
         "memory_team_hint_scope": {
@@ -13984,20 +14038,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "or a lost server ends a running answer as interrupted instead of leaving it "
                 "spinning. ON by default. Needs a Postgres-backed instance. A deploy then ends "
                 "running answers instead of pausing them. Turn it off to keep pausing them."
-            ),
-        },
-        "chat_user_memory": {
-            "kind": "bool",
-            "default": _flag_default("features", "chat_user_memory", True),
-            "hint": (
-                "Web chat remembers its user between "
-                "conversations: the agent saves a note automatically, the user can "
-                "undo or edit it, and saved notes load into that user's own later "
-                "conversations, never a shared one or one started without memory. "
-                "Each user can choose to be asked before a note is saved or turn "
-                "memory off for themselves. ON by default. Requires a Postgres-backed "
-                "instance and agent profiles. Turning it off keeps saved notes and "
-                "stops using them."
             ),
         },
         "graph_merge_tools": {

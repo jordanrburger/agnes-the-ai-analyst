@@ -451,6 +451,8 @@ DIRECT_ADMIN_CHECK_CALLS: dict[str, int] = {
     "src/artifacts/service.py": 1,
     "src/artifacts/watches.py": 1,
     "src/audience_classes.py": 1,
+    "src/brain_score/access.py": 1,
+    "src/brain_score/service.py": 2,
     "src/content_systems/resolve.py": 1,
     "src/repositories/workflow_authority_pg.py": 1,
     "src/sharepoint_access/scope.py": 1,

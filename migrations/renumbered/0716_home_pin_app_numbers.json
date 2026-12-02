@@ -1,0 +1,15 @@
+{
+  "apply": [
+    "0716_memory_signal_placements",
+    "0717_account_merges",
+    "0718_session_event_telemetry_row",
+    "0719_section_vectors_in_row",
+    "0720_personal_agent_merged",
+    "0721_conflict_items_index",
+    "0722_embedding_fill",
+    "0723_artifact_query_timing",
+    "0724_brief_document_subject",
+    "0725_home_pin_app_numbers"
+  ],
+  "stamp": "0725_home_pin_app_numbers"
+}

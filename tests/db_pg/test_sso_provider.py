@@ -379,7 +379,7 @@ RENAMED = "renamed@example.com"
 
 
 def _switch_account_changes(client, admin_token, on: bool = True) -> None:
-    body = {"sections": {"features": {"account_email_change_and_merge": on}}}
+    body = {"sections": {"features": {"sso_email_follow": on}}}
     saved = client.post("/api/admin/server-config", json=body, headers=_h(admin_token))
     assert saved.status_code == 200, saved.text
 
@@ -573,6 +573,8 @@ def test_sso_follow_refuses_an_address_with_records_under_it_but_an_admin_may_ta
 
 
 def test_sso_follow_off_when_switch_off(sso_pg, pg_engine):
+    client, admin_token = sso_pg
+    _switch_account_changes(client, admin_token, on=False)
     _link_analyst()
 
     user, error, follow_to = _bind_full(email=RENAMED)
@@ -581,6 +583,21 @@ def test_sso_follow_off_when_switch_off(sso_pg, pg_engine):
     assert user["id"] == "analyst1"
     assert follow_to is None
     assert _email_drift_rows(pg_engine) == []
+
+
+def test_sso_follow_refused_while_google_sign_in_is_offered(sso_pg, pg_engine, monkeypatch):
+    from app.auth.providers import google
+
+    monkeypatch.setattr(google, "GOOGLE_CLIENT_ID", "client-id")
+    monkeypatch.setattr(google, "GOOGLE_CLIENT_SECRET", "client-secret")
+    _link_analyst()
+
+    user, error, follow_to = _bind_full(email=RENAMED)
+
+    assert error is None
+    assert user["id"] == "analyst1"
+    assert follow_to is None
+    assert _email_drift_rows(pg_engine) == [{"user_id": "analyst1", "params": {"reason": "other_email_sign_in"}}]
 
 
 def test_preview_binding_reports_rename(sso_pg):
@@ -977,14 +994,17 @@ def test_callback_okta_userinfo_transport_error_is_handled_not_swallowed(sso_okt
 
 
 def test_callback_okta_second_login_is_a_subject_hit(sso_okta_pg, monkeypatch):
+    from src.repositories import user_external_identities_repo, users_repo
+
     client, _ = sso_okta_pg
     _run_flow(client, monkeypatch, userinfo=_okta_userinfo())
+    first = users_repo().get_by_email("user@example.com")
     client.cookies.clear()
     _, r = _run_flow(client, monkeypatch, userinfo=_okta_userinfo(email="renamed@example.com"))
     assert r.status_code == 302
-    from src.repositories import user_external_identities_repo, users_repo
 
-    assert users_repo().get_by_email("renamed@example.com") is None
+    assert users_repo().get_by_email("renamed@example.com")["id"] == first["id"]
+    assert users_repo().get_by_email("user@example.com") is None
     assert user_external_identities_repo().count() == 1
 
 
