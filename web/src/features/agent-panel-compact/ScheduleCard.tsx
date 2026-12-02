@@ -2,13 +2,7 @@ import { ButtonInline } from '@keboola/design'
 import { useQueryClient } from '@tanstack/react-query'
 import { useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
-import {
-  AppLink,
-  matchesAllTerms,
-  NothingFound,
-  PanelFilter,
-  QUICK_FILTER_THRESHOLD,
-} from '../../patterns'
+import { matchesAllTerms, NothingFound, PanelFilter, QUICK_FILTER_THRESHOLD } from '../../patterns'
 import type { AgentSchedulesApi } from '../agent-schedules/api'
 import { cadenceWords } from '../agent-schedules/cadence'
 import type { ScheduleRow } from '../agent-schedules/types'
@@ -28,7 +22,6 @@ export function ScheduleCard({
   onChanged,
   manage,
   runsAvailable,
-  editHref,
   editor,
   title = 'Schedule',
   extra,
@@ -41,7 +34,6 @@ export function ScheduleCard({
   onChanged: () => void
   manage: boolean
   runsAvailable: boolean
-  editHref?: string
   editor?: { api: ApiClient; agentId: string }
 }) {
   const queryClient = useQueryClient()
@@ -90,14 +82,7 @@ export function ScheduleCard({
               ? [
                   ...(inPanel
                     ? [{ label: 'Edit…', onSelect: () => setTarget({ kind: 'edit', id: s.id }) }]
-                    : editHref
-                      ? [
-                          {
-                            label: 'Edit…',
-                            href: `${editHref}&schedule=${encodeURIComponent(s.id)}`,
-                          },
-                        ]
-                      : []),
+                    : []),
                   ...actions.menu(s),
                 ]
               : []
@@ -120,13 +105,6 @@ export function ScheduleCard({
         <div className="sched-list__more">
           <ButtonInline color="link" onClick={() => setTarget({ kind: 'new' })}>
             Add schedule
-          </ButtonInline>
-        </div>
-      ) : null}
-      {editHref && !inPanel ? (
-        <div className="sched-list__more">
-          <ButtonInline color="link" asChild>
-            <AppLink href={editHref}>Manage schedules</AppLink>
           </ButtonInline>
         </div>
       ) : null}

@@ -305,16 +305,8 @@ function statusGroup(a: AgentIndexRow): (typeof STATUS_GROUPS)[number][0] {
   return 'rest'
 }
 
-export function settingsHref(
-  a: Pick<AgentIndexRow, 'id'>,
-  section?: string,
-  extra: Record<string, string> = {},
-): string {
-  const kept = new URLSearchParams({
-    open: a.id,
-    ...(extra.schedule ? { schedule: extra.schedule } : {}),
-  })
-  return `/agents?${kept.toString()}`
+export function settingsHref(a: Pick<AgentIndexRow, 'id'>): string {
+  return `/agents?${new URLSearchParams({ open: a.id }).toString()}`
 }
 
 export function chatHref(a: AgentIndexRow): string | null {
