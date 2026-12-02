@@ -313,11 +313,42 @@ def _quoted(statement: str) -> str:
     return '"' + statement.rstrip(" .!?") + '"'
 
 
+SUMMARY_LISTED = 4
+SUMMARY_MEASURES = 6
+_ISO_PERIOD = re.compile(r"\d{4}(-\d{2}(-\d{2})?)?")
+
+
+def _measure(v: ExpectedValue) -> str:
+    label = v.label
+    if v.period:
+        label = re.sub(re.escape(v.period), " ", label, flags=re.IGNORECASE)
+    label = " ".join(label.split()).strip(" -–:,")
+    return label or (v.unit or "").strip() or "figure"
+
+
+def _many_values(values: list[ExpectedValue]) -> str:
+    measures = list(dict.fromkeys(_measure(v) for v in values))
+    named = measures[:SUMMARY_MEASURES]
+    if len(measures) > SUMMARY_MEASURES:
+        named.append(f"{len(measures) - SUMMARY_MEASURES} more")
+    text = f"gives {len(values)} figures ({_join(named)})"
+    periods = list(dict.fromkeys(v.period for v in values if v.period))
+    if len(periods) > 2 and all(_ISO_PERIOD.fullmatch(p) for p in periods):
+        text += f" for {len(periods)} periods, from {min(periods)} to {max(periods)}"
+    elif len(periods) > 2:
+        text += f" for {len(periods)} periods"
+    elif periods:
+        text += " for " + _join(periods)
+    return text
+
+
 def summarize(checks: Checks) -> str:
     if checks.outcome == "refuse" or checks.kind == "refusal":
         return REFUSAL_SUMMARY
     clauses: list[str] = []
-    if checks.values:
+    if len(checks.values) > SUMMARY_LISTED:
+        clauses.append(_many_values(checks.values))
+    elif checks.values:
         clauses.append("says " + _join([_value_text(v) for v in checks.values]))
     if checks.statements and checks.kind in _LIST_KINDS:
         items = [s.rstrip(" .!?") for s in checks.statements]
@@ -334,7 +365,9 @@ def summarize(checks: Checks) -> str:
             clauses.append("says the data is missing")
         clauses.append("gives no other figure" if checks.values else "gives no figure")
     sentence = "We'll check that the answer " + _join(clauses)
-    if checks.known_wrong:
+    if len(checks.known_wrong) > SUMMARY_LISTED:
+        sentence += f" and none of the {len(checks.known_wrong)} figures it rules out"
+    elif checks.known_wrong:
         sentence += " and not " + " or ".join(_with_unit(k) for k in checks.known_wrong)
     return sentence + "."
 

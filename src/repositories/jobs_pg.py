@@ -74,6 +74,8 @@ from typing import Any, Dict, List, Optional, Sequence
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
+from src.brain_testing.holdback import hold, holding
+
 PRUNE_STATEMENT_TIMEOUT_MS = 60_000
 WOKEN_WHILE_RUNNING = datetime(1970, 1, 1, tzinfo=timezone.utc)
 
@@ -241,6 +243,9 @@ class JobsPgRepository:
         it) or blocked from starting until this transaction releases the
         lock.
         """
+        if holding():
+            hold("job", name=kind)
+            return None
         now = datetime.now(timezone.utc)
         guard_where = f"WHERE ({require_sql})" if require_sql else ""
 

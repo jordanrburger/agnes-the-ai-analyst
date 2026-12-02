@@ -61,7 +61,7 @@ function FleaEditRoute() {
     }
     await queryClient.invalidateQueries({ queryKey: ['marketplace-detail'] })
     await queryClient.invalidateQueries({ queryKey })
-    toast('Saved', 'success')
+    toast('Listing saved.', 'success')
     await navigate({
       to: '/marketplace/flea/$entity_id',
       params: { entity_id },

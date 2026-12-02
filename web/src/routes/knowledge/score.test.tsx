@@ -170,6 +170,22 @@ beforeEach(() => {
       world.sent = await asked.json()
       return json(world.set.questions[0])
     }
+    if (url.pathname === '/api/admin/brain-score/sets/s1/runs' && asked.method === 'POST') {
+      const body = (await asked.json()) as { confirm: boolean }
+      if (!body.confirm)
+        return json({
+          answers: 4,
+          questions: 2,
+          people: 2,
+          estimate_usd: 1.3,
+          per_answer_usd: 0.33,
+          budget_usd: 15,
+          blocked_personas: [],
+          slots: [],
+        })
+      world.sent = body
+      return json({ run_id: 'r1', job_id: 'j1', deduped: false }, 202)
+    }
     if (url.pathname === '/api/admin/brain-score/sets/s1/questions' && asked.method === 'POST')
       return json(
         {
@@ -316,6 +332,21 @@ describe('Brain Score set page', () => {
     ).toBeInTheDocument()
     expect(within(panel).queryByText(/412,000/)).toBeNull()
     expect(within(panel).queryByRole('button', { name: 'Conversation' })).toBeNull()
+  })
+
+  it('starts a run at the budget typed in the run confirm', async () => {
+    mount('/knowledge/score/s1')
+    await userEvent.click(await screen.findByRole('button', { name: /^Run again/ }))
+    const dialog = await screen.findByRole('dialog', { name: /^Run / })
+    const budget = await within(dialog).findByRole('textbox', { name: 'Stops at' })
+    expect(budget).toHaveValue('')
+    await userEvent.clear(budget)
+    await userEvent.type(budget, '1')
+    expect(within(dialog).getByText(/Below the estimated/)).toBeInTheDocument()
+    await userEvent.clear(budget)
+    await userEvent.type(budget, '40')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Run' }))
+    await waitFor(() => expect(world.sent).toMatchObject({ confirm: true, budget_usd: 40 }))
   })
 
   it('shows why an expected answer cannot be checked at that field', async () => {

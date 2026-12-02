@@ -4,7 +4,7 @@ import type { Computer } from './model'
 
 export const HAND_HEADING = 'I need your hand'
 export const HAND_PHONE_NOTE =
-  'Sent to your phone too. The run waits here without compute, up to a day, and continues when you hand back.'
+  'Sent to your phone too. The run waits until you hand back, then continues.'
 export const HAND_WAITING = 'Not now · waiting for your hand'
 
 const storageKey = (computer: Computer) =>

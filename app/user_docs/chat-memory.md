@@ -33,7 +33,7 @@ With **Ask before saving** chosen, the chat proposes a note in a single line und
 - **Edit** lets you change the wording first, then save.
 - **Dismiss** throws the proposal away. For a few seconds you can still press **Undo**.
 
-After you save, the line says **Saved. Applies from your next conversation.** You can press **Undo** to take the note back.
+After you save, the line says **Note saved. Applies from your next conversation.** You can press **Undo** to take the note back.
 
 ## When the chat offers to share a note
 
