@@ -686,6 +686,9 @@ def _pin_session_time_zone(dbapi_connection, connection_record) -> None:
 def create_pg_engine(url: str | sa.URL, **kwargs: Any) -> sa.Engine:
     engine = sa.create_engine(url, hide_parameters=True, **kwargs)
     sa.event.listen(engine, "connect", _pin_session_time_zone)
+    from src.brain_testing import guard as brain_test_guard
+
+    brain_test_guard.install(engine)
     from src.request_memo import (
         note_checkin,
         note_commit,
