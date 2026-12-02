@@ -1,0 +1,7 @@
+{
+  "apply": [
+    "0721_conflict_items_index",
+    "0722_embedding_fill"
+  ],
+  "stamp": "0724_chat_scoring_binding"
+}
