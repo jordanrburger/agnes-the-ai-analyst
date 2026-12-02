@@ -719,9 +719,10 @@ from an environment that can push branches but can't dispatch a workflow:
   set -euo pipefail
   version=2026.42.0   # this week's next YYYY.W.P
   repo=keboola/agnes-the-ai-analyst
-  for url in "$(git remote get-url origin)" "$(git remote get-url --push origin)"; do
-    [ "$(gh repo view "$url" --json nameWithOwner --jq .nameWithOwner)" = "$repo" ]   # origin fetches from and pushes to the canonical repository, not a fork
-  done
+  urls="$(git remote get-url origin; git remote get-url --all --push origin)"
+  while read -r url; do
+    [ "$(gh repo view "$url" --json nameWithOwner --jq .nameWithOwner)" = "$repo" ]   # every fetch and push URL of origin is the canonical repository, not a fork or mirror
+  done <<< "$urls"
   body=/path/to/body.md   # the PR template, its Ticket section filled in
   git fetch origin '+refs/heads/main:refs/remotes/origin/main' '+refs/heads/release/*:refs/remotes/origin/release/*' --tags
   if [ "$(git rev-parse --is-shallow-repository)" = true ]; then git fetch --unshallow origin; fi   # the back-merge check needs full history
