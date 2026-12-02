@@ -80,15 +80,8 @@ _CHANNEL_WITHHELD_ENTRIES = frozenset({"snapshots", "scripts", "scaffolds", "CLA
 #: `data_apps_disabled` — a wasted round trip, and worse, the skill had already
 #: aimed it at building a hosted dashboard for what was a one-off plot.
 # skill name -> (config section, key, env var, DEFAULT when unset).
-#
-# The default is per-entry, not a constant: `data_apps.enabled` is off until an
-# operator turns it on, but `mcp.connector_ui_enabled` is on until an operator
-# turns it OFF (app/instance_config.py). A shared `default=False` would have
-# pruned the connect skill from every instance that simply never mentioned the
-# flag — the common case — so each entry carries the default its own flag has.
 _FEATURE_GATED_SKILLS = {
     "agnes-data-apps-extras": ("data_apps", "enabled", "AGNES_DATA_APPS_ENABLED", False),
-    "connect-this-tool": ("mcp", "connector_ui_enabled", "AGNES_MCP_CONNECTOR_UI_ENABLED", True),
     "artifact-collaboration": ("artifacts", "enabled", "AGNES_ARTIFACTS_ENABLED", False),
     "artifact-live-data": ("artifacts", "enabled", "AGNES_ARTIFACTS_ENABLED", False),
     "artifact-content-systems": ("artifacts", "enabled", "AGNES_ARTIFACTS_ENABLED", False),

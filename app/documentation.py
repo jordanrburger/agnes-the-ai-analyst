@@ -662,7 +662,6 @@ GATED_PATHS: dict[str, str] = {
     "/me/issues?scope=assigned": "responder_queues",
     "/admin/issues": "issue_reports",
     "/admin/issues/triage": "issue_triage",
-    "/mcp-connect": "mcp_connector_ui",
     "/news": "news",
     "/features": "agnes_features",
     "/features/whats-new": "agnes_features",

@@ -1,0 +1,6 @@
+{
+  "apply": [
+    "0717_account_merges"
+  ],
+  "stamp": "0718_session_event_telemetry_row"
+}
