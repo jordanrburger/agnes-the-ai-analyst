@@ -534,6 +534,9 @@ def test_derive_checks_reads_every_figure_of_a_table_without_the_model(monkeypat
     orders, january, eu = derive_checks("Orders?", about).checks.values
     assert (orders.value, orders.tolerance) == (Decimal("100"), Decimal("0.5"))
     assert (january.value, january.unit, eu.value, eu.unit) == (Decimal("100000"), "USD", Decimal("100.5"), "USD")
+    csv = "month,churn,orders\n2025-01,24%,100,200\n2025-02,21%,90,180\n"
+    stub.replies[csv] = _reply(values=[("churn", "24%", "%", "2025-01"), ("orders", "100", "", "2025-01")])
+    assert [v.value for v in derive_checks("Churn?", csv).checks.values] == [Decimal("24"), Decimal("100")]
     calls = len(stub.seen)
     assert [(v.value, v.unit) for v in derive_checks("Revenue?", gap).checks.values] == [(Decimal("100000"), "USD")]
     assert len(stub.seen) == calls + 1

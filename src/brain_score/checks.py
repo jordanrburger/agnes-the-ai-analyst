@@ -187,15 +187,17 @@ def _occurrences(text: str, piece: str) -> Iterator[int]:
         at = text.find(piece, at + 1)
 
 
-_NUMBER_GOES_ON = re.compile(r"[.,]\d")
-_NUMBER_GOES_ON_BEFORE = re.compile(r"\d[.,]\Z")
+_NUMBER_GOES_ON = re.compile(r"\.\d")
+_NUMBER_GOES_ON_BEFORE = re.compile(r"\d\.\Z")
 
 
 def _amount_at(text: str, piece: str, at: int, unit: str) -> tuple[int, Amount] | None:
     after = at + len(piece)
     if text[at - 1 : at].isdigit() or text[after : after + 1].isdigit():
         return None
-    if _NUMBER_GOES_ON.match(text, after) or _NUMBER_GOES_ON_BEFORE.search(text, 0, at):
+    if piece[-1:].isdigit() and _NUMBER_GOES_ON.match(text, after):
+        return None
+    if piece[:1].isdigit() and _NUMBER_GOES_ON_BEFORE.search(text, 0, at):
         return None
     found = [
         a for a in find_amounts(piece, context=text) if not a.is_year or counted(text, at + a.start, at + a.end, unit)
