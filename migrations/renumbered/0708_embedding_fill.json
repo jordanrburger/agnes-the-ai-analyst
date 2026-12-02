@@ -10,7 +10,8 @@
     "0714_ontology_draft_questions",
     "0715_ontology_type_undo",
     "0716_memory_signal_placements",
-    "0717_account_merges"
+    "0717_account_merges",
+    "0718_session_event_telemetry_row"
   ],
-  "stamp": "0718_embedding_fill"
+  "stamp": "0719_embedding_fill"
 }

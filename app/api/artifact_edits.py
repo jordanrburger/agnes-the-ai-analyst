@@ -125,6 +125,7 @@ class EditReceipt(BaseModel):
     taken: dict[str, int] | None = None
     against_base: AgainstBase | None = None
     warnings: list[str] | None = None
+    metadata_changed: list[Literal["title", "summary", "keywords"]] | None = None
     summary: str
 
 
@@ -371,6 +372,13 @@ def create_edit(
     (`POST /api/render-jobs`), because how the page looks is not checked. Answers
     `404 artifact_content_and_design_separation_disabled` while the switch is off.
 
+    `{"op": "set_meta", "title"?, "summary"?, "keywords"?}` (at most one per edit, on single HTML and composed
+    versions) changes the published version's title, summary or keywords in the same new version as the other
+    operations, or alone. The values not sent are the newest version's, never `from_version`'s; an empty
+    `summary` or `keywords` clears it and an empty `title` answers `422 invalid_edit`. It never changes access,
+    data, mode or design. Sending a title needs Editor access. The receipt's `metadata_changed` lists the fields
+    that differ from the newest version. `to: working_copy` refuses it with `422 invalid_edit`.
+
     On a composed version the operations also include `set_text {block_id, text}`, `insert_block {html, after?,
     before?}`, `delete_block {block_id}`, `set_block {block_id, html}`, `set_data {dataset, json_pointer, value}`,
     `put_data {dataset, json}` (`json: null` removes the dataset) and `patch_part {part: design|behaviour, old,
@@ -452,6 +460,7 @@ def create_edit(
             "companion": (receipt["parts"].get("companion") or {}).get("state", "derived"),
             "kind": receipt.get("kind") or "html",
             "taken": sorted(take) if take else None,
+            "metadata_changed": receipt.get("metadata_changed"),
             "replayed": result["replayed"],
             "request_sha256": request_digest(ops, base, source, note, take),
         },

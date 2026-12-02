@@ -1136,10 +1136,10 @@ supported responses, pick one:
    are the only ones you support and you don't want to run a tunnel either,
    set `mcp.connector_ui_enabled: false` in `instance.yaml` (or
    `AGNES_MCP_CONNECTOR_UI_ENABLED=0`) — see [`CONFIGURATION.md`](CONFIGURATION.md).
-   This hides the user-facing install instructions (`/me/ai-connector`,
-   `/mcp-connect`, the MCP tab of `/home#connect`, and their nav
-   entries) so users on a private-network-only instance are never shown a
-   setup path that cannot work for them. **UI only** — the MCP endpoints
+   This hides the setup for clients that reach Agnes from their vendor's
+   cloud (the Claude connector for claude.ai and Claude desktop, and
+   ChatGPT); the in-network setups (Claude Code, Codex, Cursor, VS Code,
+   `/mcp-connect`, the CLI) stay. **UI only** — the MCP endpoints
    themselves keep serving in-network clients exactly as before; this does
    not disable the MCP protocol.
 
