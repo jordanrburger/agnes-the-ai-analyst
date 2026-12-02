@@ -354,7 +354,10 @@ account's linked sign-in identity, its group-sync links and its SharePoint
 membership snapshot, so the next sign-in links the new one.
 
 With single sign-on, an account follows the address its identity provider
-asserts at sign-in only when nothing is stored under that address yet. When
+asserts at sign-in only when nothing is stored under that address yet and the
+instance offers no Google, Microsoft or Keboola sign-in (those find the
+account by email, so renaming it would split the person in two; the audit log
+then records `other_email_sign_in` and you run `change-email` yourself). When
 chats, uploads, access lists, workflow people or connection owners already
 name it, the account keeps its email and the audit log records
 `sso.identity.email_drift` with `address_has_references`; run `change-email`

@@ -585,6 +585,21 @@ def test_sso_follow_off_when_switch_off(sso_pg, pg_engine):
     assert _email_drift_rows(pg_engine) == []
 
 
+def test_sso_follow_refused_while_google_sign_in_is_offered(sso_pg, pg_engine, monkeypatch):
+    from app.auth.providers import google
+
+    monkeypatch.setattr(google, "GOOGLE_CLIENT_ID", "client-id")
+    monkeypatch.setattr(google, "GOOGLE_CLIENT_SECRET", "client-secret")
+    _link_analyst()
+
+    user, error, follow_to = _bind_full(email=RENAMED)
+
+    assert error is None
+    assert user["id"] == "analyst1"
+    assert follow_to is None
+    assert _email_drift_rows(pg_engine) == [{"user_id": "analyst1", "params": {"reason": "other_email_sign_in"}}]
+
+
 def test_preview_binding_reports_rename(sso_pg):
     from app.auth.providers.sso import preview_binding
 
