@@ -418,7 +418,10 @@ def test_a_stored_trace_is_capped_in_utf8_bytes_and_drops_malformed_elements():
         {"state": "collected", "elements": broken + wide}, reported=True, max_elements=500, max_bytes=16384
     )
     assert kept["dropped"] == 2 and kept["truncated"] is True and 0 < len(kept["elements"]) < 40
-    assert len(json.dumps(kept, ensure_ascii=False).encode("utf-8")) <= 16384
+    assert len(json.dumps(kept).encode("utf-8")) <= 16384
+    small = [{"query": "q", "field": "v", "text": "11", "selector": f"#s{i}"} for i in range(100)]
+    fitted = trace.stored({"state": "collected", "elements": small}, reported=True, max_elements=500, max_bytes=16384)
+    assert len(json.dumps(fitted).encode("utf-8")) <= 16384 and fitted["truncated"] is True
 
 
 def test_r13_a_trace_needs_the_switch_and_an_artifact_and_a_finished_trace_stays_readable(jobs, readable, monkeypatch):

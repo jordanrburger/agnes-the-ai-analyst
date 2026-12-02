@@ -21159,7 +21159,11 @@ def register_foundation_tools(
         on screen (read by the render browser itself, outside the page's own
         scripts, only for elements visible in the screenshot) and source
         (component, author or static); selector limits it to one CSS
-        selector, and trace_summary counts the verdicts. The server then reads each number's raw value
+        selector, and trace_summary counts the verdicts. verified means only
+        that the element's rendered text matches the source value at that
+        address; an element decorated with CSS content or hidden or distorted
+        by styles is unverified with reason styled_content or obscured, and
+        cells inside a shadow root are not traced. The server then reads each number's raw value
         for you, now, under your current access: state resolved, ambiguous,
         incomplete, expired, refused or not_found, value, and verdict
         verified (the screen text matches that value), mismatch or

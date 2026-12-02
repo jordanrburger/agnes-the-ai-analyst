@@ -20,8 +20,23 @@ STATES = ("resolved", "ambiguous", "incomplete", "expired", "refused", "not_foun
 VERDICTS = ("verified", "mismatch", "unverified")
 RESULT_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _FIELDS = frozenset(
-    {"selector", "query", "result", "key_field", "key", "field", "format", "source", "text", "separators"}
+    {
+        "selector",
+        "query",
+        "result",
+        "key_field",
+        "key",
+        "field",
+        "format",
+        "source",
+        "text",
+        "separators",
+        "unverifiable",
+    }
 )
+UNVERIFIABLE = frozenset({"styled_content", "obscured"})
+NUMERIC_FORMATS = frozenset({"number", "percent", "currency"})
+_NUMERIC_STRING = re.compile(r"^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$")
 DEFAULT_SEPARATORS = ",."
 _GROUPS = frozenset({",", ".", " ", "\u00a0", "\u202f", "'", "\u2019"})
 _SPACES = frozenset({" ", "\u00a0", "\u202f"})
@@ -49,6 +64,7 @@ class CellBinding:
     format: str | None = None
     text: str = ""
     separators: str = DEFAULT_SEPARATORS
+    unverifiable: str | None = None
 
     def descriptor(self) -> dict[str, Any]:
         return {
@@ -62,6 +78,7 @@ class CellBinding:
             "source": self.source,
             "text": self.text,
             "separators": self.separators,
+            "unverifiable": self.unverifiable,
         }
 
 
@@ -141,7 +158,16 @@ def parse_binding(raw: Any) -> CellBinding:
         format=fmt,
         text=_short_text(raw.get("text"), MAX_TEXT),
         separators=separators,
+        unverifiable=_unverifiable(raw.get("unverifiable")),
     )
+
+
+def _unverifiable(value: Any) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str) or value not in UNVERIFIABLE:
+        raise BindingInvalid("unverifiable")
+    return value
 
 
 def _column_names(columns: Any) -> list[str]:
@@ -227,8 +253,12 @@ def reading(text: str, separators: str) -> tuple[float, int, str] | None:
     if digits is None or (decimal in body and not tail.isdigit()):
         return None
     value = float(digits + "." + tail) if tail else float(digits)
-    sign = -1.0 if any(mark in prefix for mark in _MINUS) else 1.0
-    return sign * value, len(tail), prefix + suffix
+    opened, closed = "(" in prefix, ")" in suffix
+    if opened != closed:
+        return None
+    negative = opened or any(mark in prefix for mark in _MINUS)
+    rest = (prefix + suffix).replace("(", "").replace(")", "")
+    return (-value if negative else value), len(tail), rest
 
 
 def _text_of(raw: Any) -> str:
@@ -244,13 +274,16 @@ def consistent(displayed: str, raw: Any, fmt: str | None, separators: str = DEFA
     if isinstance(raw, bool):
         return shown.lower() == ("true" if raw else "false")
     number = _as_number(raw)
+    if number is None and fmt in NUMERIC_FORMATS and isinstance(raw, str) and _NUMERIC_STRING.match(raw.strip()):
+        parsed = float(raw.strip())
+        number = parsed if math.isfinite(parsed) else None
     if fmt == "text" or number is None:
         return shown == " ".join(_text_of(raw).split())
     found = reading(displayed.strip(), separators)
     if found is None:
         return False
     value, places, rest = found
-    if fmt == "percent" and "%" not in rest:
+    if ("%" in rest) != (fmt == "percent"):
         return False
     expected = number * 100 if fmt == "percent" else number
     return abs(value - expected) <= 0.5 * 10 ** (-places) + 1e-9 * max(1.0, abs(expected))
@@ -274,8 +307,12 @@ def answer(
         out["observed_by"] = observed_by
     if state == "resolved":
         out["value"] = _bounded_value(raw)
-        matches = consistent(binding.text, raw, binding.format, binding.separators)
-        out["verdict"] = "verified" if matches else "mismatch"
+        if binding.unverifiable is not None:
+            out["verdict"] = "unverified"
+            out["reason"] = binding.unverifiable
+        else:
+            matches = consistent(binding.text, raw, binding.format, binding.separators)
+            out["verdict"] = "verified" if matches else "mismatch"
     else:
         out["verdict"] = "unverified"
     return out

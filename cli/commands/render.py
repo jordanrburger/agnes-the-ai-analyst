@@ -96,7 +96,8 @@ def render_command(
     than the server), which is shown but not counted.
 
     --trace lists each visible number bound to live data and has the server check it against its source for you,
-    now: only "verified" means the number on screen matches the value it reads.
+    now: "verified" means the element's rendered text matches that value; numbers decorated with CSS content or
+    hidden by styles stay "unverified" (styled_content, obscured), and cells in a shadow root are not traced.
     """
     body: dict[str, Any] = {"full_page": full_page}
     from src.artifacts.refs import ArtifactRefError, parse_argument_ref

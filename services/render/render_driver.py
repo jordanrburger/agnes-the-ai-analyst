@@ -45,6 +45,32 @@ TRACE_DOM_JS = """function (o) {
     return joined.length <= 300 ? joined : "";
   }
   function near(el, root, attr) { var h = el.closest("[" + attr + "]"); return h && root.contains(h) ? h : null; }
+  function transparent(color) {
+    if (color === "transparent") { return true; }
+    var m = /^rgba?[(]([^)]*)[)]$/.exec(color || "");
+    if (!m) { return false; }
+    var parts = m[1].split("/").join(",").split(" ").join(",").split(",").filter(Boolean);
+    return parts.length === 4 && parseFloat(parts[3]) === 0;
+  }
+  function flattened(transform) {
+    var m = /^matrix(3d)?[(]([^)]*)[)]$/.exec(transform || "");
+    if (!m) { return false; }
+    var v = m[2].split(",").map(Number);
+    return m[1] ? v[0] * v[5] - v[1] * v[4] === 0 : v[0] * v[3] - v[1] * v[2] === 0;
+  }
+  function decorated(content) { return !!content && content !== "none" && content !== "normal" && content !== '""' && content !== "''"; }
+  function risk(el, root) {
+    for (var n = el; n; n = n.parentElement) {
+      if (decorated(getComputedStyle(n, "::before").content) || decorated(getComputedStyle(n, "::after").content)) {
+        return "styled_content";
+      }
+      var st = getComputedStyle(n);
+      var masked = [st.clipPath, st.maskImage, st.webkitMaskImage, st.filter].some(function (v) { return !!v && v !== "none"; });
+      if (masked || flattened(st.transform) || (n === el && transparent(st.color))) { return "obscured"; }
+      if (n === root) { break; }
+    }
+    return null;
+  }
   function shown(el) {
     if (!el.getClientRects().length || getComputedStyle(el).visibility !== "visible") { return false; }
     for (var n = el; n; n = n.parentElement) {
@@ -89,7 +115,8 @@ TRACE_DOM_JS = """function (o) {
       key_field: keyField ? name(keyField.getAttribute("data-agnes-key-field")) : null,
       key: typedKey(near(el, root, "data-agnes-key")), field: column,
       format: FORMATS[formatName] === 1 ? formatName : null, source: origin,
-      text: String(el.innerText || "").replace(/\\s+/g, " ").trim().slice(0, 200), separators: seps
+      text: String(el.innerText || "").replace(/\\s+/g, " ").trim().slice(0, 200), separators: seps,
+      unverifiable: risk(el, root)
     };
   }
   var scope = document;

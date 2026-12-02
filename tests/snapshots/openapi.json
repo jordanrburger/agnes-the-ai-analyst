@@ -139829,6 +139829,22 @@
             "title": "Text",
             "type": "string"
           },
+          "unverifiable": {
+            "anyOf": [
+              {
+                "enum": [
+                  "styled_content",
+                  "obscured"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the rendered text cannot stand for what was painted: CSS-generated content, or a style that hides or distorts it. Such a number is never verified.",
+            "title": "Unverifiable"
+          },
           "value": {
             "description": "The raw value the server read for you now; null unless state is resolved.",
             "title": "Value"

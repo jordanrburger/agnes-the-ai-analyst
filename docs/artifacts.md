@@ -1377,7 +1377,9 @@ result was cut before the row), `expired` (the result is no longer kept),
 resolved cell carries its raw `value`, and its `verdict` is `verified` when
 the whole on-screen text reads as that value under its format and the page's
 own separators (numbers within the precision shown, percent times 100, a unit
-or currency sign without digits around it; `12,500` is never `12.5`,
+or currency sign without digits around it, `(120)` as minus 120, a numeric
+string read as the number it holds, `%` only with the `percent` format;
+`12,500` is never `12.5`,
 `120e9` and `120 or 999` are never `120`; a null cell shows as empty, `—` or
 `(empty)`) and `mismatch` otherwise; anything else is `unverified`.
 
@@ -1385,7 +1387,14 @@ or currency sign without digits around it; `12,500` is never `12.5`,
 [--selector]` and `POST /api/render-jobs` read the trace in the render
 browser itself, in an isolated script world the page's own code cannot reach,
 right before each screenshot: only elements visible inside the captured area,
-their text as the browser renders it. They check the data generation before
+their text as the browser renders it. `verified` then means one narrow thing:
+the element's rendered text matches the source value at that address. An
+element is `unverifiable` (verdict `unverified`, with the resolved value and
+the reason) when it or an ancestor up to its bound element adds text through
+`::before` or `::after` `content` (`styled_content`), or hides or distorts its
+paint with `clip-path`, a mask, a `filter`, a transform that scales it to
+nothing, or a fully transparent text colour (`obscured`). Cells inside a shadow
+root are not traced. They check the data generation before
 and after the screenshot; when it moved or could not be read, the render waits
 and captures once more, then reports the trace `unstable` (live data is
 marked `unstable` only for its own reasons). A page without the helper reports

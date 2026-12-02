@@ -49590,6 +49590,7 @@ export interface components {
             source: "component" | "author" | "static";
             state: "resolved" | "ambiguous" | "incomplete" | "expired" | "refused" | "not_found";
             text: string;
+            unverifiable?: ("styled_content" | "obscured") | null;
             value?: unknown;
             verdict: "verified" | "mismatch" | "unverified";
         };

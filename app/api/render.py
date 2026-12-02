@@ -67,6 +67,11 @@ class RenderTraceCellOut(BaseModel):
     text: str = Field(default="", description="What the render browser read from the screen, outside page code.")
     separators: str = Field(default=",.", description="The group and decimal separators the page formats with.")
     observed_by: str | None = Field(default=None, description="render: read by the render browser itself.")
+    unverifiable: Literal["styled_content", "obscured"] | None = Field(
+        default=None,
+        description="Why the rendered text cannot stand for what was painted: CSS-generated content, or a style "
+        "that hides or distorts it. Such a number is never verified.",
+    )
     state: Literal["resolved", "ambiguous", "incomplete", "expired", "refused", "not_found"]
     reason: str | None = None
     value: Any = Field(

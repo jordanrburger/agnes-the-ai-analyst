@@ -1425,12 +1425,15 @@ Object.assign(scenarios, {
     const faded = body.add(new Node('div', {}, '', {opacity: '0'}));
     faded.add(new Node('span', {'data-agnes-query': 'q', 'data-agnes-column': 'value'}, '999'));
     body.add(new Node('span', {'data-agnes-query': 'q', 'data-agnes-column': 'value'}, '777', {}, {left: 10, top: 5000, width: 50, height: 20}));
+    const decorated = body.add(new Node('span', {'data-agnes-query': 'q', 'data-agnes-column': 'value'}, '120'));
+    decorated.pseudo = {'::after': {content: '"e9"'}};
+    body.add(new Node('span', {'data-agnes-query': 'q', 'data-agnes-column': 'value'}, '120', {clipPath: 'inset(50%)'}));
     const still = body.add(new Node('div', {'data-agnes-dataset': 'plan', 'data-agnes-source': 'static'}));
     still.add(new Node('b', {'data-agnes-column': 'target'}, '50'));
     const world = {
       document: {querySelectorAll: s => body.querySelectorAll(s), querySelector: s => body.querySelector(s)},
       window: {scrollX: 0, scrollY: 0, innerWidth: 1280, innerHeight: 800},
-      getComputedStyle: n => n.style, CSS: {escape: v => v}, Intl, options: {max_elements: 10, clip: null, selector: null}
+      getComputedStyle: (n, pseudo) => (pseudo ? (n.pseudo || {})[pseudo] || {content: 'none'} : n.style), CSS: {escape: v => v}, Intl, options: {max_elements: 10, clip: null, selector: null}
     };
     return vm.runInNewContext('(' + TRACE_DOM + ')(options)', world);
   },
@@ -3716,8 +3719,10 @@ def test_an_empty_table_key_stays_apart_from_a_missing_one():
 
 def test_the_render_trace_skips_hidden_ancestors_and_cells_outside_the_screenshot():
     out = _run("the_render_trace_skips_hidden_ancestors_and_cells_outside_the_screenshot")
-    assert [(e["query"], e["text"], e["source"], e["result"]) for e in out["elements"]] == [
-        ("q", "120", "component", "r1"),
-        ("plan", "50", "static", None),
+    assert [(e["query"], e["text"], e["source"], e["result"], e["unverifiable"]) for e in out["elements"]] == [
+        ("q", "120", "component", "r1", None),
+        ("q", "120", "author", None, "styled_content"),
+        ("q", "120", "author", None, "obscured"),
+        ("plan", "50", "static", None, None),
     ]
     assert out["hidden"] == 2 and out["elements"][0]["selector"] == "#k > div:nth-of-type(1)"

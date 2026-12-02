@@ -115,6 +115,12 @@ def test_r3_a_typed_key_matches_only_its_own_type_in_the_key_column():
         ("120e9", 120, "number", ",.", "mismatch"),
         ("120 or 999", 120, "number", ",.", "mismatch"),
         ("12.3", 0.1234, "percent", ",.", "mismatch"),
+        ("(120)", -120, "currency", ",.", "verified"),
+        ("(120)", 120, "currency", ",.", "mismatch"),
+        ("(120", -120, "number", ",.", "mismatch"),
+        ("1,200", "1200", "number", ",.", "verified"),
+        ("12.3%", "0.123", "percent", ",.", "verified"),
+        ("120%", 120, "number", ",.", "mismatch"),
     ],
 )
 def test_number_text_must_parse_completely_in_the_page_locale(text, raw, fmt, separators, verdict):
@@ -184,3 +190,8 @@ def test_r4_revoked_access_after_render_leaves_no_raw_value(world):
     shared = resolve({"id": "a1", "data_mode": "shared"}, [_cell(result="r1", text="7")], {"id": "u1"})[0]
     assert (shared["state"], shared["reason"]) == ("refused", "audience_exceeded")
     assert "value" not in shared
+
+
+def test_an_unverifiable_cell_keeps_its_value_but_is_never_verified():
+    styled = answer(_cell(text="120", format="number", unverifiable="styled_content"), "resolved", None, 120)
+    assert (styled["value"], styled["verdict"], styled["reason"]) == (120, "unverified", "styled_content")

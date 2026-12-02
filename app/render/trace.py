@@ -52,7 +52,7 @@ def _empty(state: str, reason: str | None) -> dict[str, Any]:
 
 
 def _bytes(value: Any) -> int:
-    return len(json.dumps(value, ensure_ascii=False).encode("utf-8"))
+    return len(json.dumps(value).encode("utf-8"))
 
 
 def stored(raw: Any, *, reported: bool, max_elements: int, max_bytes: int) -> dict[str, Any]:
@@ -86,16 +86,19 @@ def stored(raw: Any, *, reported: bool, max_elements: int, max_bytes: int) -> di
         "truncated": True,
         "elements": [],
     }
-    size = _bytes(envelope)
+    size = _bytes({**envelope, "truncated": False})
     kept: list[dict[str, Any]] = []
     for piece in parsed[:max_elements]:
-        extra = _bytes(piece) + (1 if kept else 0)
+        extra = _bytes(piece) + (len(", ") if kept else 0)
         if size + extra > max_bytes:
             break
         kept.append(piece)
         size += extra
     envelope["elements"] = kept
     envelope["truncated"] = raw.get("truncated") is True or len(kept) < len(parsed) or total > len(parsed) + dropped
+    while kept and _bytes(envelope) > max_bytes:
+        kept.pop()
+        envelope["truncated"] = True
     return envelope
 
 
