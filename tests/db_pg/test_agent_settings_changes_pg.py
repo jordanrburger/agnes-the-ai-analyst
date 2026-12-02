@@ -242,6 +242,7 @@ def test_new_agent_conversation_opens_with_the_setup_questions(settings_world):
     from src.repositories import chat_message_repo
 
     world = settings_world
+    world.flags["agent_opens_ready"] = False
     session = _live_turn(world)
     created = world.client.post(
         "/api/v1/conversational-agents",
@@ -289,6 +290,7 @@ def test_new_agent_opens_in_its_owners_language(settings_world):
     from src.repositories import chat_message_repo, user_preferences_repo
 
     world = settings_world
+    world.flags["agent_opens_ready"] = False
     user_preferences_repo().set_language("owner1", "cs")
     session = _live_turn(world)
     created = world.client.post(
@@ -442,6 +444,7 @@ def test_the_owner_reviews_proposals_from_a_terminal_but_only_a_full_token_confi
 
 def test_without_the_parity_switch_a_personal_token_cannot_confirm(settings_world):
     world = settings_world
+    world.flags["agent_surface_parity"] = False
     proposed = _chat(world, _scheduled(world), "post", PATH, json={"patch": {"tone": "formal"}}).json()
 
     assert world.client.post(f"{PATH}/{proposed['id']}/confirm", headers=_person_token(world, "all")).status_code == 403
@@ -953,6 +956,7 @@ def test_a_new_agent_opens_ready_and_an_agent_with_open_setup_stops_asking(setti
     from src.repositories import agents_repo
 
     world = settings_world
+    world.flags["agent_opens_ready"] = False
     earlier = _conversational_agent(world, "earlier", name="Earlier Agent")
     checked_earlier = _conversational_agent(world, "checked-earlier", name="Scout", check_before="outside")
     assert "```setup_choices" in setup_turn_note(earlier["agent_id"], earlier["conversation_id"])
@@ -984,6 +988,7 @@ def test_an_ask_card_says_whether_the_person_chose_the_level(settings_world):
     from src.repositories import user_preferences_repo
 
     world = settings_world
+    world.flags["agent_opens_ready"] = False
     world.flags["approval_levels"] = True
 
     def reason(tone: str) -> str:
