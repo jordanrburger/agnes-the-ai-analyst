@@ -1186,7 +1186,12 @@ export const ChatPage = ({
       textareaRef.current?.focus()
     },
     onSend: (text: string) => submit(text),
-    onCardSend: (text: string) => afterAppSaved(() => session.sendFromCard(text)),
+    onCardSend: (text: string) => {
+      const from = session.currentChatId()
+      afterAppSaved(() => {
+        if (session.currentChatId() === from) session.sendFromCard(text)
+      })
+    },
     onResend: (text: string) => afterAppSaved(() => session.send(text)),
     onFocus: () => textareaRef.current?.focus(),
     onSendAction: (text: string, turnId: string | null) => {
