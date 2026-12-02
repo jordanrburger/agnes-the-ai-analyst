@@ -268,6 +268,7 @@ def proposal_to_ontology(
 def make_extractor(default_tier: str | None = None):
     from app.instance_config import load_instance_config
     from connectors.llm import create_routed_extractor
+    from connectors.llm.routing import routing_enabled
 
     try:
         instance_config = load_instance_config()
@@ -275,7 +276,8 @@ def make_extractor(default_tier: str | None = None):
         instance_config = {}
     ai_config = (instance_config or {}).get("ai")
     section = ai_config or {}
-    if section.get("provider") not in (None, "anthropic", "vertex") or section.get("base_url"):
+    single_model = section.get("provider") not in (None, "anthropic", "vertex") or section.get("base_url")
+    if single_model and not (routing_enabled() and (section.get("tiers") or {}).get(default_tier)):
         default_tier = None
     return create_routed_extractor(
         "semantic_layer", purpose="ontology_draft", default_tier=default_tier, ai_config=ai_config

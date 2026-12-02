@@ -69,6 +69,7 @@ it('keeps a draft with work in it, else opens a waiting or automatic one, never 
       node_types: {},
       edge_types: {},
       suggestions: [],
+      name: 'Untitled ontology',
       created_by: 'admin',
       ...extra,
     }) as Draft
@@ -80,6 +81,7 @@ it('keeps a draft with work in it, else opens a waiting or automatic one, never 
   })
   expect(pickDraft([empty, typed, waiting], 'typed')?.id).toBe('typed')
   expect(pickDraft([empty, typed, waiting], 'empty')?.id).toBe('waiting')
+  expect(pickDraft([draft('named', { name: 'ops' }), waiting], 'named')?.id).toBe('named')
   expect(pickDraft([typed, automatic], null)?.id).toBe('auto')
   expect(pickDraft([typed], null)).toBeNull()
 })

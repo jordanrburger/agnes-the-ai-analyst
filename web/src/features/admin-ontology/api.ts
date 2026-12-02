@@ -99,10 +99,20 @@ function hasTypes(draft: Draft): boolean {
   return Object.keys(nodeTypes(draft)).length + Object.keys(edgeTypes(draft)).length > 0
 }
 
+export const NEW_DRAFT_NAME = 'Untitled ontology'
+
+function hasWork(draft: Draft): boolean {
+  return (
+    hasTypes(draft) ||
+    draft.name !== NEW_DRAFT_NAME ||
+    !!draft.document_sample?.length ||
+    !!draft.questions?.length
+  )
+}
+
 export function pickDraft(drafts: Draft[], stored: string | null): Draft | null {
   const mine = drafts.find((draft) => draft.id === stored)
-  if (mine && (hasTypes(mine) || mine.document_sample?.length || mine.questions?.length))
-    return mine
+  if (mine && hasWork(mine)) return mine
   const waiting = drafts.find((draft) => draft.suggestions?.length)
   const automatic = drafts.find((draft) => !draft.created_by && hasTypes(draft))
   return waiting ?? automatic ?? mine ?? null
@@ -122,7 +132,7 @@ export function ontologyApi(api: ApiClient) {
       return chosen
     }
     const created = await unwrap(
-      api.POST('/api/admin/ontology/drafts', { body: { name: 'Untitled ontology' } }),
+      api.POST('/api/admin/ontology/drafts', { body: { name: NEW_DRAFT_NAME } }),
     )
     storeDraftId(created.id)
     return created
