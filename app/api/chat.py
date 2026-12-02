@@ -931,6 +931,7 @@ class RunCardFile(BaseModel):
 class RunCardFix(BaseModel):
     label: str
     href: str | None = None
+    reason: str | None = None
 
 
 class RunCardError(BaseModel):

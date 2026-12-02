@@ -9562,6 +9562,17 @@
             ],
             "title": "Cost Usd"
           },
+          "denied_tool": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Denied Tool"
+          },
           "duration_ms": {
             "anyOf": [
               {
@@ -10186,6 +10197,17 @@
               }
             ],
             "title": "Cost Usd"
+          },
+          "denied_tool": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Denied Tool"
           },
           "duration_ms": {
             "anyOf": [
@@ -32018,6 +32040,17 @@
           "count": {
             "title": "Count",
             "type": "integer"
+          },
+          "denied_tool": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Denied Tool"
           },
           "first_at": {
             "anyOf": [
@@ -143771,6 +143804,17 @@
           "label": {
             "title": "Label",
             "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
           }
         },
         "required": [
@@ -144561,6 +144605,17 @@
           "label": {
             "title": "Label",
             "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
           }
         },
         "required": [
@@ -145106,6 +145161,17 @@
               }
             ],
             "title": "Cost Usd"
+          },
+          "denied_tool": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Denied Tool"
           },
           "duration_ms": {
             "anyOf": [
@@ -195981,7 +196047,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "2026.49.0"
+    "version": "2026.49.9"
   },
   "openapi": "3.1.0",
   "paths": {

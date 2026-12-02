@@ -179,35 +179,32 @@ def asks_owner(row: Mapping[str, Any]) -> bool:
 #: the conversation (when there is one) or the agent — see `fix_for`. Causes
 #: that reach a run only as free text (a refused data scope, an expired
 #: sign-in) are deliberately NOT guessed from the message.
-FIX_ACTIONS: dict[str, tuple[str, str, str | None]] = {
-    "run_budget_exhausted": ("section", "Raise the run budget", "execution"),
-    "budget_exhausted": ("section", "See its monthly token cap", "boundaries"),
-    "engine_approval_failed": ("retry", "Try again — the approval didn't reach the agent", None),
-    "daily_budget": ("admin", "Ask an admin: the instance's daily AI budget is used up", None),
-    "max_session_tokens": ("retry", "Try again — the conversation hit its length limit", None),
-    "rate_limit": ("retry", "Try again — the model was busy", None),
-    "server_restarting": ("retry", "Try again — Agnes was restarting", None),
-    "subprocess_crashed": ("retry", "Try again — the run's sandbox stopped", None),
-    "runner_exception": ("retry", "Try again", None),
-    "engine_session_unusable": ("retry", "Try again", None),
-    "engine_error": ("retry", "Try again", None),
-    "turn_idle_timeout": ("retry", "Try again — the agent stopped responding", None),
-    "wait_exhausted": ("retry", "Open the conversation — it may have finished", None),
-    "human_input_timeout": ("retry", "Try again — nobody was there to answer", None),
-    "start_deadline_passed": ("retry", "Try again — it waited too long to start and never ran", None),
-    "tool_budget_stalled": (
-        "retry",
-        "Open the conversation and reply to continue — the turn hit its tool-call budget",
-        None,
-    ),
+FIX_ACTIONS: dict[str, tuple[str, str, str | None, str | None]] = {
+    "run_budget_exhausted": ("section", "Raise budget", "execution", "It hit its per-run budget"),
+    "budget_exhausted": ("section", "Raise budget", "boundaries", "It used up its monthly budget"),
+    "engine_approval_failed": ("retry", "Try again", None, "Your approval didn't reach it"),
+    "daily_budget": ("admin", "Ask an admin", None, "The workspace's daily AI budget is used up"),
+    "max_session_tokens": ("retry", "Try again", None, "The conversation got too long"),
+    "rate_limit": ("retry", "Try again", None, "The model was busy"),
+    "server_restarting": ("retry", "Try again", None, "Agnes was restarting"),
+    "subprocess_crashed": ("retry", "Try again", None, "Its sandbox stopped"),
+    "runner_exception": ("retry", "Try again", None, None),
+    "engine_session_unusable": ("retry", "Try again", None, None),
+    "engine_error": ("retry", "Try again", None, None),
+    "turn_idle_timeout": ("retry", "Try again", None, "The agent stopped responding"),
+    "wait_exhausted": ("retry", "Open conversation", None, "It may have finished"),
+    "human_input_timeout": ("retry", "Try again", None, "Nobody answered in time"),
+    "start_deadline_passed": ("retry", "Try again", None, "It waited too long to start"),
+    "tool_budget_stalled": ("retry", "Continue in chat", None, "It hit its tool-call limit"),
 }
 
 
 def fix_for(row: Mapping[str, Any], agent_id: str | None = None) -> dict[str, Any] | None:
     """The one next step for a run that failed or is waiting, or None.
 
-    ``{"kind": "section"|"retry"|"admin"|"conversation"|"agent", "label", "href"}``
-    — ``href`` is null for ``retry`` (the client offers Run now) and ``admin``.
+    ``{"kind": "section"|"retry"|"admin"|"conversation"|"agent", "label", "href", "reason"}``
+    — ``href`` is null for ``retry`` (the client offers Run now) and ``admin``;
+    ``label`` is the verb on the button and ``reason`` the short why, or null.
     A question (`needs_input`) is answered in its conversation; a flagged run
     (`needs_attention`: a tool call refused while nobody could approve it) is
     fixed by allowing that tool. Everything else goes through `FIX_ACTIONS`,
@@ -226,28 +223,45 @@ def fix_for(row: Mapping[str, Any], agent_id: str | None = None) -> dict[str, An
         return f"/agents?open={quote(str(agent), safe='')}" + (f"&section={section}" if section else "")
 
     if status == "needs_input" and session:
-        return {"kind": "conversation", "label": "Answer it", "href": f"/chat?session={quote(str(session), safe='')}"}
+        return {
+            "kind": "conversation",
+            "label": "Answer",
+            "href": f"/chat?session={quote(str(session), safe='')}",
+            "reason": None,
+        }
     if status == "needs_attention":
         href = builder("approvals")
         tool = row.get("attention_tool")
         if href and tool:
             # The approvals list opens on this tool rather than on all of them.
             href += "&tool=" + quote(str(tool), safe="")
-        return {"kind": "section", "label": "Allow the tool it needed", "href": href}
+        name = tool_parts(tool)[1] if tool else None
+        return {
+            "kind": "section",
+            "label": f"Allow {name}" if name else "Allow the tool",
+            "href": href,
+            "reason": denial_reason(tool),
+        }
     action = FIX_ACTIONS.get(str(row.get("error_code") or ""))
     if action is not None:
-        kind, label, section = action
+        kind, label, section, reason = action
         href = builder(section) if kind == "section" else None
         if kind == "retry" and row.get("error_code") in ("wait_exhausted", "tool_budget_stalled") and session:
-            return {"kind": "conversation", "label": label, "href": f"/chat?session={quote(str(session), safe='')}"}
-        return {"kind": kind, "label": label, "href": href}
+            return {
+                "kind": "conversation",
+                "label": label,
+                "href": f"/chat?session={quote(str(session), safe='')}",
+                "reason": reason,
+            }
+        return {"kind": kind, "label": label, "href": href, "reason": reason}
     if session:
         return {
             "kind": "conversation",
-            "label": "Open the conversation",
+            "label": "Open conversation",
             "href": f"/chat?session={quote(str(session), safe='')}",
+            "reason": None,
         }
-    return {"kind": "agent", "label": "Open the agent", "href": builder(None)}
+    return {"kind": "agent", "label": "Open agent", "href": builder(None), "reason": None}
 
 
 def cleared_by(row: Mapping[str, Any]) -> str | None:
@@ -273,7 +287,7 @@ def needs_attention(row: Mapping[str, Any]) -> bool:
 
 def unattended_denied_tool(result: Mapping[str, Any], status: str) -> str | None:
     """The first tool a run's turn auto-denied, when that flagged the run —
-    stored as ``attention_tool`` so "Allow the tool it needed" can open the
+    stored as ``attention_tool`` so "Allow <tool>" can open the
     approvals list on it. ``status`` is the one ``unattended_denial_outcome``
     returned; any other run records none."""
     if status != "needs_attention":
@@ -282,14 +296,58 @@ def unattended_denied_tool(result: Mapping[str, Any], status: str) -> str | None
     return str(tool) if tool and tool != "unknown_tool" else None
 
 
+_UNKNOWN_TOOL = "unknown_tool"
+_LEGACY_DENIAL_PREFIX = "this run auto-denied"
+
+
+def tool_parts(tool: str | None) -> tuple[str | None, str]:
+    name = str(tool or "").strip()
+    if name.startswith("mcp__"):
+        _, _, name = name[len("mcp__") :].partition("__")
+    service, dot, rest = name.partition(".")
+    if not dot or not service or not rest:
+        return None, name
+    if service.islower():
+        service = service[0].upper() + service[1:]
+    lead = f"{service}_"
+    if rest.lower().startswith(lead.lower()) and len(rest) > len(lead):
+        rest = rest[len(lead) :]
+    return service, rest
+
+
+def denied_tool_phrase(tool: str | None) -> str:
+    if not tool or tool == _UNKNOWN_TOOL:
+        return "a tool"
+    service, name = tool_parts(tool)
+    if not name:
+        return "a tool"
+    return f"{service}'s {name} tool" if service else f"the {name} tool"
+
+
+def denial_reason(tool: str | None, count: int = 1) -> str:
+    more = f" and {count - 1} more" if count > 1 else ""
+    who = "They" if count > 1 else "It"
+    return f"Couldn't use {denied_tool_phrase(tool)}{more}. {who} needed your approval and nobody was there."
+
+
+def attention_text(row: Mapping[str, Any]) -> str | None:
+    reason = row.get("attention_reason")
+    if row.get("status") == "needs_attention" and (
+        not reason or str(reason).startswith(_LEGACY_DENIAL_PREFIX)
+    ):
+        return denial_reason(row.get("attention_tool"))
+    return reason
+
+
+def denied_tool(row: Mapping[str, Any]) -> str | None:
+    if row.get("status") != "needs_attention":
+        return None
+    return denied_tool_phrase(row.get("attention_tool"))
+
+
 FAILURE_ATTENTION_REASONS: dict[str, str] = {
-    "budget_exhausted": (
-        "this agent used up its monthly token budget and its model call was refused "
-        "- raise its monthly token cap in the agent's boundaries"
-    ),
-    "run_budget_exhausted": (
-        "this run reached its run budget and was stopped - raise the run budget in the agent's execution settings"
-    ),
+    "budget_exhausted": "It used up its monthly budget. Raise the monthly token cap in the agent's boundaries.",
+    "run_budget_exhausted": "It hit its per-run budget. Raise the run budget in the agent's execution settings.",
 }
 
 
@@ -319,13 +377,7 @@ def unattended_denial_outcome(result: Mapping[str, Any], status: str) -> tuple[s
     denials = result.get("unattended_denials") or 0
     if status != "succeeded" or not denials:
         return status, None
-    tool = result.get("unattended_denied_tool") or "a tool"
-    plural = "s" if denials != 1 else ""
-    reason = (
-        f"this run auto-denied {denials} tool call{plural} nobody was there to approve "
-        f"(first: {tool}) — review whether it needed access it didn't get"
-    )
-    return "needs_attention", reason
+    return "needs_attention", denial_reason(result.get("unattended_denied_tool"), int(denials))
 
 
 #: Cap on the stored one-line summary. Long enough for a real sentence,
