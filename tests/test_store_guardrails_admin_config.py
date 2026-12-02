@@ -132,9 +132,10 @@ class TestReviewByteBudget:
         _reset_cache()
         bundle = tmp_path / "bundle"
         bundle.mkdir()
-        (bundle / "a.py").write_text("a" * (96 * 1024))
-        (bundle / "b.py").write_text("b" * (96 * 1024))
-        (bundle / "c.py").write_text("c" * (300 * 1024))
+        (bundle / "a.py").write_text("a" * (64 * 1024))
+        (bundle / "b.py").write_text("b" * (64 * 1024))
+        (bundle / "c.py").write_text("c" * (200 * 1024))
+        (bundle / "d.md").write_text("\u00e9" * (10 * 1024), encoding="utf-8")
         args = {"type_": "plugin", "name": "budget", "version": "1", "description": None, "model": "haiku"}
         client, headers = seeded_app["client"], _auth(seeded_app["admin_token"])
 
@@ -147,19 +148,21 @@ class TestReviewByteBudget:
 
         try:
             _, default, _, _ = llm_review._routed_payload(bundle, **args)
-            assert default["reviewed_bytes"] == 192 * 1024
+            assert default["reviewed_bytes"] == 148 * 1024
             assert default["omitted_files"] == ["c.py"]
 
-            assert set_budget(600 * 1024).status_code == 200
+            assert set_budget(360 * 1024).status_code == 200
             _, raised, _, _ = llm_review._routed_payload(bundle, **args)
-            assert raised["reviewed_bytes"] == raised["total_bytes"] == 492 * 1024
+            assert raised["reviewed_bytes"] == raised["total_bytes"] == 348 * 1024
             assert raised["omitted_files"] == []
-            assert llm_review.review_budget("claude-haiku-4-5", "claude-sonnet-5-5") == 552_000
+            assert llm_review.review_budget("claude-haiku-4-5", "claude-sonnet-5-5") == 368_000
 
-            for bad in (64 * 1024 - 1, 2_952_001, True, "600000"):
+            assert set_budget(ic.GUARDRAILS_REVIEW_MAX_BYTES_BOUNDS[2]).status_code == 200
+            assert llm_review.review_budget("claude-opus-5-5") == ic.GUARDRAILS_REVIEW_MAX_BYTES_BOUNDS[2]
+
+            for bad in (64 * 1024 - 1, 1_968_001, True, "600000"):
                 response = set_budget(bad)
                 assert response.status_code == 422, response.text
                 assert "guardrails.review_max_bytes" in response.json()["detail"]
         finally:
-            _reset_cache()
             ic.reset_cache()

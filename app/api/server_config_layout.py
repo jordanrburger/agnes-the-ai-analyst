@@ -5849,7 +5849,7 @@ FIELDS: dict[str, _Field] = {
         "unit": "bytes",
         "control": "number",
         "help": "How much of an upload the AI check reads. A larger upload waits for an admin. "
-        "Default 256 KiB, up to 2952000 bytes. A larger size costs more per check.",
+        "Default 256 KiB, up to 1968000 bytes. A larger size costs more per check.",
     },
     "guardrails.blocked_quota_per_day": {
         "label": "Blocked uploads per person per day",

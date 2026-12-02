@@ -5,11 +5,6 @@ Mirrors the corporate-memory extraction pattern: builds a prompt, calls
 the result. The model tier is configurable per-instance via
 ``guardrails.review_model`` (Haiku / Sonnet / Opus) — see
 ``app/instance_config.get_guardrails_review_model``.
-
-Cost cap: single-shot, ``guardrails.review_max_bytes`` content payload, max_tokens
-budget tuned for the schema. Retries inside the extractor handle
-transient errors; a hard timeout (configured at the connector level)
-bounds wall-clock cost.
 """
 
 from __future__ import annotations
@@ -54,7 +49,7 @@ logger = logging.getLogger(__name__)
 MAX_RESPONSE_TOKENS = 6000
 _PROMPT_OVERHEAD_TOKENS = 10_000
 _UNKNOWN_CONTEXT_TOKENS = 200_000
-_BYTES_PER_TOKEN = 3
+_BYTES_PER_TOKEN = 2
 
 GATE_SECURITY = "security"
 GATE_SIZE = "size"

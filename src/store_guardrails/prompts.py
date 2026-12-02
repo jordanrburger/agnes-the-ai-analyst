@@ -291,13 +291,7 @@ def build_review_payload(
     platform_tools: list[tuple[str, str]] | None = None,
     budget: int = MAX_REVIEW_BYTES,
 ) -> tuple[str, dict[str, Any]]:
-    """Assemble the user-content prompt sent alongside SYSTEM_PROMPT.
-
-    Walks the plugin tree, prepends a small metadata header, then concats
-    whole text files with a path marker until ``budget`` bytes, so the
-    model gets the most signal-dense parts (manifests, doc, scripts)
-    before less interesting tail content.
-    """
+    """Assemble the user-content prompt sent alongside SYSTEM_PROMPT."""
     # The metadata block is reviewer-controlled (we wrote it). The bundle
     # contents are uploader-controlled, so they live inside <bundle>...
     # </bundle> sentinels — see SYSTEM_PROMPT's trust-boundary paragraph.
@@ -327,7 +321,7 @@ def build_review_payload(
 
     parts: List[str] = list(header)
     used = sum(_utf8_size(p) for p in parts)
-    truncated = False
+    unfit: list[str] = []
     files, oversized = _ranked_text_files(plugin_dir, max_file_bytes=budget)
     coverage: dict[str, Any] = {
         "total_bytes": sum(_utf8_size(body) for _, body in files) + sum(size for _, size in oversized),
@@ -335,7 +329,7 @@ def build_review_payload(
         "omitted_files": [rel for rel, _ in oversized],
     }
 
-    for index, (rel, body) in enumerate(files):
+    for rel, body in files:
         # Escape literal <bundle>/</bundle> tags in BOTH the file path
         # AND the file body so a ZIP member named `</bundle>` or a
         # crafted README can't forge a close tag, escape the sentinel,
@@ -345,17 +339,18 @@ def build_review_payload(
         # bodies were escaped — a filename containing `</bundle>`
         # would bypass the boundary (adversarial-review finding).
         chunk = f"\n--- FILE: {_escape_sentinels(rel)} ---\n{_escape_sentinels(body)}"
-        if used + _utf8_size(chunk) > budget:
-            truncated = True
-            coverage["omitted_files"].extend(r for r, _ in files[index:])
-            break
+        size = _utf8_size(chunk)
+        if used + size > budget:
+            unfit.append(rel)
+            continue
         parts.append(chunk)
-        used += _utf8_size(chunk)
+        used += size
         coverage["reviewed_bytes"] += _utf8_size(body)
 
-    if truncated:
+    if unfit:
+        coverage["omitted_files"].extend(unfit)
         parts.append(
-            f"\n{PIPELINE_TRUNCATION_PREFIX} {len(files) - index} more files "
+            f"\n{PIPELINE_TRUNCATION_PREFIX} {len(unfit)} more files "
             "omitted by the review pipeline to fit the review budget. This is "
             "not a finding and does not raise risk_level.]\n"
         )

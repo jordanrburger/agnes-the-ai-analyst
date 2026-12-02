@@ -198,9 +198,8 @@ with file + line + reason so the uploader can fix and resubmit.
 ### 3. LLM security review (async, configurable tier — Haiku default)
 
 A single-shot agentic review over the baked plugin tree. Reads the
-manifest, primary doc, and every text file in the bundle (capped at
-256 KB total prompt payload and 64 KB per file, with the most
-signal-dense files prioritised). The model returns strict JSON:
+manifest, primary doc, and every text file in the bundle, the most
+signal-dense first, up to the budget under **Budget** below. The model returns strict JSON:
 
 ```json
 {
@@ -225,11 +224,9 @@ stricter floor pin Sonnet or Opus.
 The review is gated as follows.
 
 - **Budget.** The review reads whole files, manifests, docs and scripts
-  first, up to `guardrails.review_max_bytes` UTF-8 bytes (256 KiB by
-  default, 65536 to 2952000, live). The budget never exceeds what the first
-  review model and its second opinion can take: (context window − 16000
-  tokens) × 3 bytes, counting 200000 tokens for a model of unknown window.
-  The verdict records what it read in `llm_findings.coverage`
+  first, up to `guardrails.review_max_bytes` UTF-8 bytes
+  ([CONFIGURATION.md](CONFIGURATION.md)), lowered to what the first review
+  model and its second opinion can take. The verdict records what it read in `llm_findings.coverage`
   (`total_bytes`, `reviewed_bytes`, `omitted_files`; a file over the budget,
   and any archive or compiled file (`.zip`, `.tar`, `.gz`, `.7z`, `.pyc`,
   `.pyo`, `.so`, `.dylib`, `.dll`), is never read and counts as omitted).
@@ -322,7 +319,7 @@ restore and admin bundle import:
   any other file is `content_system_extra_file`, another layout
   `content_system_layout`, and a non-skill type `content_system_wrong_type`;
 - the payload validates against the schema (`content_system_invalid`) and
-  the payload is at most 16 KB and `SKILL.md` at most 20 KB (`content_system_too_large`); the security review reads up to 20 KB of each file of a content-system bundle, so it never sees a clipped recipe, and keeps 8 KB per file for every other bundle;
+  the payload is at most 16 KB and `SKILL.md` at most 20 KB (`content_system_too_large`);
 - `SKILL.md` is byte for byte the text Agnes renders from the payload, with
   only the frontmatter `name:` line normalised for the `-by-<owner>` suffix
   (`content_system_skill_md_mismatch`).

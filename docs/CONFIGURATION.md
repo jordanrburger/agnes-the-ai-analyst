@@ -461,7 +461,7 @@ See [`STORE_GUARDRAILS.md`](STORE_GUARDRAILS.md) for the pipeline these tune.
 | Guardrail block | `guardrails` | `{}` | `get_guardrails_config()` |
 | Pipeline enabled (operator intent) | `guardrails.enabled` | `true` | `get_guardrails_enabled()` |
 | LLM review model tier | `guardrails.review_model` | `haiku` | `get_guardrails_review_model()` |
-| LLM review byte budget (65536 to 2952000) | `guardrails.review_max_bytes` | `262144` | `get_guardrails_review_max_bytes()` |
+| LLM review byte budget (65536 to 1968000) | `guardrails.review_max_bytes` | `262144` | `get_guardrails_review_max_bytes()` |
 | Per-submitter blocked-row quota / day | `guardrails.blocked_quota_per_day` | `50` | `get_guardrails_blocked_quota_per_day()` |
 | Dry-run LLM reviews per user / hour | `guardrails.dryrun_reviews_per_hour` | `30` | `get_guardrails_dryrun_reviews_per_hour()` |
 | Blocked-bundle byte TTL (days) | `guardrails.blocked_bundle_ttl_days` | `30` | `get_guardrails_blocked_bundle_ttl_days()` |

@@ -15226,7 +15226,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": 256 * 1024,
             "hint": (
                 "Bytes of an upload the AI review reads; a larger upload waits for an admin. "
-                "Default 262144 (256 KiB), 65536 to 2952000. A review model with a smaller context "
+                "Default 262144 (256 KiB), 65536 to 1968000. A review model with a smaller context "
                 "window lowers it. A larger budget costs more per review."
             ),
         },

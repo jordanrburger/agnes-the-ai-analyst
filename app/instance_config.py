@@ -3043,15 +3043,11 @@ def get_guardrails_review_model() -> str:
     return resolve_model_tier(raw)
 
 
-GUARDRAILS_REVIEW_MAX_BYTES_BOUNDS = (256 * 1024, 64 * 1024, 2_952_000)
+GUARDRAILS_REVIEW_MAX_BYTES_BOUNDS = (256 * 1024, 64 * 1024, 1_968_000)
 
 
 def get_guardrails_review_max_bytes() -> int:
-    default, lo, hi = GUARDRAILS_REVIEW_MAX_BYTES_BOUNDS
-    raw = get_value("guardrails", "review_max_bytes", default=default)
-    if not isinstance(raw, int) or isinstance(raw, bool):
-        return default
-    return max(lo, min(hi, raw))
+    return _strict_bounded_int("guardrails", "review_max_bytes", GUARDRAILS_REVIEW_MAX_BYTES_BOUNDS)
 
 
 def get_mcp_source_url_strict() -> bool:
@@ -3118,12 +3114,16 @@ COMPANY_DECISIONS_BOUNDS: dict[str, tuple[int, int, int]] = {
 }
 
 
-def _company_decisions_int(key: str) -> int:
-    default, lo, hi = COMPANY_DECISIONS_BOUNDS[key]
-    raw = get_value("company_decisions", key, default=default)
+def _strict_bounded_int(section: str, key: str, bounds: tuple[int, int, int]) -> int:
+    default, lo, hi = bounds
+    raw = get_value(section, key, default=default)
     if not isinstance(raw, int) or isinstance(raw, bool):
         return default
     return max(lo, min(hi, raw))
+
+
+def _company_decisions_int(key: str) -> int:
+    return _strict_bounded_int("company_decisions", key, COMPANY_DECISIONS_BOUNDS[key])
 
 
 def get_company_decisions_request_file_per_minute() -> int:
@@ -3191,9 +3191,7 @@ def get_guardrails_stuck_review_grace_seconds() -> int:
     write, the row would otherwise sit at pending_llm forever — admin
     queue surfaces it indefinitely; submitter never gets a verdict.
 
-    Default 1800s (30 min) comfortably exceeds the Sonnet/Opus p99
-    wall time for the configured ``MAX_REVIEW_BYTES`` payload. Set to
-    0 to disable the reaper entirely.
+    Default 1800s (30 min). Set to 0 to disable the reaper entirely.
     """
     val = get_value("guardrails", "stuck_review_grace_seconds", default=1800)
     try:
