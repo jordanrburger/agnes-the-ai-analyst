@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 
 from app.auth.jwt import create_access_token
-from src.repositories import brain_score_repo, user_group_members_repo, user_groups_repo, users_repo
+from src.repositories import brain_score_repo, metric_repo, user_group_members_repo, user_groups_repo, users_repo
 
 pytestmark = pytest.mark.pg
 
@@ -61,6 +61,9 @@ def test_admin_without_view_as_rights_sees_no_content_and_cannot_add_that_person
     assert (refused.status_code, refused.json()["detail"]["error"]) == (403, "persona_not_permitted")
     added = c.post(f"/api/admin/brain-score/sets/{other['id']}/personas", json={"user_id": "analyst1"}, headers=root)
     assert added.status_code == 201, added.text
+    metric_repo().create(id="m-street", name="m_street", display_name="Straße", category="geo", sql="SELECT 1")
+    exact = c.get("/api/admin/brain-score/definitions", params={"q": "STRASSE", "exact": "true"}, headers=root)
+    assert [d["id"] for d in exact.json()["data"]] == ["m-street"], exact.text
 
 
 def test_kill_switch_off_refuses_every_route(seeded_app_both):
