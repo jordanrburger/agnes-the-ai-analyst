@@ -1711,6 +1711,52 @@ value. Other readers and other reports are not affected. A lease left by a
 process that died expires on its own, and the next refresh runs. If the
 coordination backend is unavailable the refresh runs unguarded.
 
+**Where a per-reader refresh spends its time.** Every `viewer` refresh run a
+reader host starts, progressive or inline, writes one audit row
+`artifact.data.viewer_refresh_timed` (resource `artifact:{share_id}`) when it
+ends, so a slow report open on an instance nobody can shell into is explained
+from `GET /api/admin/activity?action_prefix=artifact.data` and Datadog alone.
+The row carries the refresh request's correlation id, the same one its
+`query.local` rows carry, and is not counted as the request's own audit
+write, so it does not stand in for the route's row. A request that joins a
+run already going writes no second row; the run's `run_id` links them. Params
+hold milliseconds, counts and bounded codes only, never SQL, rows or error
+text:
+
+- `mode` (`progressive`, `inline`, or `inline_fallback` when no progressive
+  slot was free), `status` (`done`, `stopped`, `failed`), `error_type` (an
+  error code, or the exception's class name), `run_id` (progressive),
+  `served` (`ran`; `cadence` inside the cadence; `last_answer` when a waiting
+  refresh answered with another run's rows), `lease_outcome` (`acquired`,
+  `joined_finished`, `timed_out`, `unguarded`, `none`), `queries` (planned),
+  `ran` (with an entry), `busy_count` (queries that got no slot),
+  `runs_executing` and `slots_total_held` (how busy the process was when the
+  run started).
+- One-off phases: `deps_ms` (request arrival to the data token checked),
+  `handler_wait_ms` (to the route handler starting), `handler_ms` (the route's
+  own checks up to admission), `admit_ms` (their sum), `thread_start_ms`
+  (progressive: admission to the run thread starting), `setup_ms` (the run's
+  checks up to the lease), `lease_wait_ms`, `prepare_ms` (cache reads, daily
+  charge and fetch plan before the first query is scheduled),
+  `certified_ms` (the certified-input refresh, which runs alongside the
+  queries) and `certified_join_ms` (waiting for it after the queries),
+  `fetches_ms`, `commit_ms`, `keep_ms` (keeping prepared numbers after a
+  finished run), `finish_ms` (all queries done to run end) and `total_ms`.
+- Offsets from request arrival: `first_query_start_ms` (the first query
+  handed to its engine), `last_query_end_ms`, `queries_done_ms`.
+- Per-query phases as `<name>_ms_sum`, `<name>_ms_max` and `<name>_count`:
+  `queue_wait` (waiting for a parallel worker), `slot_wait` (a query slot),
+  `ready` (the reader's access re-check before a query runs), `entry_prepare`
+  (resolving the query and its tables), `query` (the engine call),
+  `entry_finish` (building the entry and its evidence), `publish` (committing
+  one entry of a progressive run) and `pg_wait` (waiting for a Postgres
+  connection, inside any of the phases above). Queries run in parallel, so a
+  `_sum` is work summed over queries, not a slice of `total_ms`.
+
+The same phases are observed into `agnes_artifact_live_phase_seconds` with
+`refresh_*` labels ([observability](observability.md)); Datadog keeps only
+sums and counts, so the audit row is the per-run record.
+
 How the query timeout binds depends on where the statement runs. A local or
 materialized read is interrupted inside DuckDB. A policied BigQuery `remote`
 read and a Databricks statement get what is left of the budget as the

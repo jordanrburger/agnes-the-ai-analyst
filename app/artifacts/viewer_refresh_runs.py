@@ -11,6 +11,7 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
 
+from src.artifacts import refresh_timing
 from src.artifacts.errors import ArtifactError
 
 log = logging.getLogger(__name__)
@@ -277,7 +278,7 @@ def _release(run: ViewerRun) -> None:
             del _ACTIVE[run.key]
 
 
-def start(ctx: Any, live: Any, request: Any) -> ViewerRun | None:
+def start(ctx: Any, live: Any, request: Any, entered: float | None = None) -> ViewerRun | None:
     key = _key(ctx)
     now = time.monotonic()
     with _LOCK:
@@ -289,28 +290,58 @@ def start(ctx: Any, live: Any, request: Any) -> ViewerRun | None:
         mine = sum(1 for other in _EXECUTING.values() if other.reader_id == ctx.user_id)
         if len(_EXECUTING) >= MAX_ACTIVE or mine >= MAX_ACTIVE_PER_READER:
             return None
+        executing = len(_EXECUTING)
         run = ViewerRun(id=uuid4().hex, key=key, reader_id=ctx.user_id, lease_until=now + LEASE_S)
         run.saw(ctx.claims)
         _ACTIVE[key] = run
         _EXECUTING[run.id] = run
         _RUNS[run.id] = run
     watch = _Watch(run, ctx, live, request)
+    timing = _timing(ctx, request, run, entered, executing)
     context = contextvars.copy_context()
     try:
         threading.Thread(
             target=context.run,
-            args=(_execute, run, watch),
+            args=(_execute, run, watch, timing, refresh_timing.clock()),
             name="artifact-viewer-refresh",
             daemon=True,
         ).start()
     except BaseException as exc:
         run.finish("failed", error=error_answer(exc))
         _release(run)
+        refresh_timing.finish(timing, status=run.status, error_type=refresh_timing.error_code(exc))
         raise
     return run
 
 
-def _execute(run: ViewerRun, watch: _Watch) -> None:
+def _timing(ctx: Any, request: Any, run: ViewerRun, entered: float | None, executing: int) -> Any:
+    origin = refresh_timing.clock() if entered is None else entered
+    timing = refresh_timing.begin(
+        "progressive",
+        user_id=ctx.user_id,
+        share_id=str((ctx.artifact or {}).get("share_id") or ""),
+        entered=origin,
+        request=request,
+        run_id=run.id,
+    )
+    if timing is not None:
+        timing.put("runs_executing", executing)
+        refresh_timing.admitted(timing, origin)
+    return timing
+
+
+def _execute(run: ViewerRun, watch: _Watch, timing: Any = None, spawned: float | None = None) -> None:
+    if timing is not None and spawned is not None:
+        timing.took("thread_start_ms", spawned)
+    try:
+        with refresh_timing.active(timing):
+            _run(run, watch)
+    finally:
+        _release(run)
+        refresh_timing.finish(timing, status=run.status, error_type=refresh_timing.answer_code(run.error))
+
+
+def _run(run: ViewerRun, watch: _Watch) -> None:
     from src.request_memo import without_request_memo
 
     try:
@@ -325,12 +356,11 @@ def _execute(run: ViewerRun, watch: _Watch) -> None:
         if status == "done":
             from src.artifacts import prepared_numbers
 
-            prepared_numbers.keep_after_open(
-                watch.live, watch.ctx.artifact, watch.ctx.user, watch.ctx.claims, watch.request
-            )
+            with refresh_timing.phase("keep_ms"):
+                prepared_numbers.keep_after_open(
+                    watch.live, watch.ctx.artifact, watch.ctx.user, watch.ctx.claims, watch.request
+                )
         run.finish(status, names=list((answer or {}).get("results") or {}), meta=answer)
-    finally:
-        _release(run)
 
 
 def find(run_id: str, ctx: Any) -> ViewerRun:

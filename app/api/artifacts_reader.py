@@ -126,6 +126,7 @@ from src.artifacts import (
     original_dates,
     previews,
     recent_opens,
+    refresh_timing,
     row_cap,
     usage_telemetry,
     verified_metrics,
@@ -494,7 +495,9 @@ _LIVE = Depends(live_data_dependency)
 
 
 def _data(request: Request, share_id: str) -> DataContext:
-    return verify_data_token(request, share_id)
+    context = verify_data_token(request, share_id)
+    refresh_timing.token_checked(request)
+    return context
 
 
 _DATA = Depends(_data)
@@ -6440,6 +6443,7 @@ def data_refresh(request: Request, progressive: bool = False, ctx: DataContext =
     plus ``next_allowed_at``, because the caller is a panel rendering itself,
     and a ``429`` would just make it show nothing.
     """
+    entered = refresh_timing.clock()
     mode = ctx.artifact.get("data_mode") or "none"
     if mode == "none":
         raise ArtifactError("data_disabled", 409, "this artifact does not have live data")
@@ -6456,7 +6460,7 @@ def data_refresh(request: Request, progressive: bool = False, ctx: DataContext =
         if progressive:
             from app.artifacts import viewer_refresh_runs
 
-            run = viewer_refresh_runs.start(ctx, live, request)
+            run = viewer_refresh_runs.start(ctx, live, request, entered)
             if run is not None:
                 return _data_json(
                     {
@@ -6468,10 +6472,28 @@ def data_refresh(request: Request, progressive: bool = False, ctx: DataContext =
                     },
                     status_code=202,
                 )
-        answer = live.refresh_viewer(ctx.artifact, viewer=ctx.user)
-        from src.artifacts import prepared_numbers
+        timing = refresh_timing.begin(
+            "inline_fallback" if progressive else "inline",
+            user_id=ctx.user_id,
+            share_id=str(ctx.artifact.get("share_id") or ""),
+            entered=entered,
+            request=request,
+        )
+        refresh_timing.admitted(timing, entered)
+        status, failure = "failed", None
+        try:
+            with refresh_timing.active(timing):
+                answer = live.refresh_viewer(ctx.artifact, viewer=ctx.user)
+                from src.artifacts import prepared_numbers
 
-        prepared_numbers.keep_after_open(live, ctx.artifact, ctx.user, ctx.claims, request)
+                with refresh_timing.phase("keep_ms"):
+                    prepared_numbers.keep_after_open(live, ctx.artifact, ctx.user, ctx.claims, request)
+            status = "done"
+        except Exception as exc:
+            failure = exc
+            raise
+        finally:
+            refresh_timing.finish(timing, status=status, error_type=refresh_timing.error_code(failure))
         return _data_body(_viewer_refresh_answer(request, ctx, live, answer))
     from src.artifacts.live_data import shared_refresh_pending
 

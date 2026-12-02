@@ -1256,3 +1256,51 @@ def test_fetch_progress_carries_no_counts_past_a_refusal(data_client, reader_sta
 
     response = data_client.get(f"/p/{SHARE}/fetch-progress", headers=_auth(_token(reader_state["artifact"])))
     assert response.status_code == 200 and response.json() == {"state": "idle"}
+
+
+def test_a_progressive_viewer_refresh_records_one_timing_row_without_counting_as_the_routes_audit(
+    data_client, reader_state, live, runs, monkeypatch
+):
+    from app.middleware import audit_fallback
+    from src.repositories import audit_repo
+
+    _viewer(reader_state, live)
+    correlation = "refresh-timing-1"
+
+    def timing_rows() -> list[dict]:
+        rows, _ = audit_repo().query(action="artifact.data.viewer_refresh_timed", correlation_id=correlation, limit=5)
+        return rows
+
+    start = runs.start
+
+    def started(*args, **kwargs):
+        run = start(*args, **kwargs)
+        deadline = time.monotonic() + 5
+        while not timing_rows() and time.monotonic() < deadline:
+            time.sleep(0.02)
+        return run
+
+    counted = audit_fallback.audit_written_count
+    seen_by_fallback: list[int] = []
+
+    def written() -> int:
+        seen_by_fallback.append(counted())
+        return seen_by_fallback[-1]
+
+    monkeypatch.setattr(runs, "start", started)
+    monkeypatch.setattr(audit_fallback, "audit_written_count", written)
+    response = data_client.post(
+        f"/p/{SHARE}/data/refresh?progressive=1",
+        headers={**_auth(_token(reader_state["artifact"])), "X-Request-ID": correlation},
+    )
+    assert response.status_code == 202, response.text
+    run_id = response.json()["run_id"]
+    assert _ended(runs, run_id).status == "done"
+    rows = timing_rows()
+    assert len(rows) == 1
+    params = rows[0]["params"]
+    params = json.loads(params) if isinstance(params, str) else params
+    assert rows[0]["resource"] == f"artifact:{SHARE}"
+    assert (params["mode"], params["status"], params["run_id"]) == ("progressive", "done", run_id)
+    assert {"deps_ms", "handler_wait_ms", "handler_ms", "admit_ms", "thread_start_ms", "total_ms"} <= params.keys()
+    assert seen_by_fallback == [0]
