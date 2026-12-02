@@ -2,6 +2,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import {
   ADA,
+  DELETED_USER,
   EXPOSURE,
   MANDATE,
   MANDATES,
@@ -218,6 +219,12 @@ describe('Wallet mandates', () => {
     ).toBeVisible()
     fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }))
     await waitForParams((p) => !p.has('status') && !p.has('user_id') && !p.has('agent_id'))
+    fireEvent.change(screen.getByLabelText('Person'), { target: { value: 'user-go' } })
+    const deleted = await screen.findByRole('button', { name: 'Deleted user' })
+    expect(deleted).toHaveAttribute('title', DELETED_USER.id)
+    fireEvent.click(deleted)
+    await waitForParams((p) => p.get('user_id') === DELETED_USER.id)
+    expect(screen.getByRole('button', { name: 'Remove filter Person: Deleted user' })).toBeVisible()
   })
 
   it('drops invalid filter values', async () => {

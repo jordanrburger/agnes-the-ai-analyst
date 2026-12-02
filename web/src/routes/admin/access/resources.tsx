@@ -20,6 +20,7 @@ import {
 import { ACCESS_HEADER } from '../../../features/admin-access/header'
 import { ResourceHolders, ShareButton } from '../../../features/admin-access/ResourceHolders'
 import { clearWhenChanged } from '../../../patterns/listState'
+import { useValidatedSearch } from '../../../useValidatedSearch'
 
 const FACET_KEYS = ['kind', 'reach', 'tier', 'origin'] as const
 type FacetKey = (typeof FACET_KEYS)[number]
@@ -63,7 +64,7 @@ function AccessResourcesRoute() {
   const queryClient = useQueryClient()
   const overview = useQuery({ queryKey: OVERVIEW_KEY, queryFn: client.overview })
   const navigate = Route.useNavigate()
-  const search = Route.useSearch()
+  const search = useValidatedSearch(Route)
   const setSearch = (next: ResourcesSearch) =>
     void navigate({ resetScroll: false, search: (prev) => ({ ...prev, ...next }), replace: true })
   const selection = useMemo(() => selectionOf(search), [search])

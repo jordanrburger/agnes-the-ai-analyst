@@ -6,11 +6,12 @@ import itertools
 from collections.abc import Callable, Iterable, Iterator
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 ROW_BATCH_SIZE = 10_000
 DEFAULT_MAX_RESULT_BYTES = 268_435_456
+RowCutoff = Literal["rows", "bytes"]
 _NUMBER_CELL_BYTES = 13
 _FIXED_CELL_BYTES: tuple[tuple[type, int], ...] = (
     (datetime, 35),
@@ -91,9 +92,9 @@ def _row_bytes(row: Iterable[Any]) -> int:
     return size
 
 
-def capped_rows(fetch: Callable[[int], list], limit: int, max_bytes: int) -> tuple[list, bool]:
+def capped_rows(fetch: Callable[[int], list], limit: int, max_bytes: int) -> tuple[list, RowCutoff | None]:
     if limit < 0:
-        return [], True
+        return [], "rows"
     rows: list = []
     size = 0
     widest = 0
@@ -101,15 +102,15 @@ def capped_rows(fetch: Callable[[int], list], limit: int, max_bytes: int) -> tup
     while True:
         batch = fetch(max(1, min(batch_size, limit + 1 - len(rows))))
         if not batch:
-            return rows, False
+            return rows, None
         for row in batch:
             if len(rows) == limit:
-                return rows, True
+                return rows, "rows"
             if max_bytes > 0:
                 row_size = _row_bytes(row)
                 size += row_size
                 if size > max_bytes:
-                    return rows, True
+                    return rows, "bytes"
                 widest = max(widest, row_size)
             rows.append(row)
         if max_bytes > 0:
@@ -118,16 +119,16 @@ def capped_rows(fetch: Callable[[int], list], limit: int, max_bytes: int) -> tup
             batch_size = min(ROW_BATCH_SIZE, 2 * len(batch), max(1, fits))
 
 
-def cursor_rows(cursor: Any, limit: int, max_bytes: int) -> tuple[list, bool]:
+def cursor_rows(cursor: Any, limit: int, max_bytes: int) -> tuple[list, RowCutoff | None]:
     return capped_rows(cursor.fetchmany, limit, max_bytes)
 
 
-def iter_rows(rows: Iterable[Any], limit: int, max_bytes: int) -> tuple[list, bool]:
+def iter_rows(rows: Iterable[Any], limit: int, max_bytes: int) -> tuple[list, RowCutoff | None]:
     remaining = iter(rows)
     return capped_rows(lambda n: list(itertools.islice(remaining, n)), limit, max_bytes)
 
 
-def arrow_rows(table: Any, limit: int, max_bytes: int) -> tuple[list[str], list, bool]:
+def arrow_rows(table: Any, limit: int, max_bytes: int) -> tuple[list[str], list, RowCutoff | None]:
     columns = list(table.column_names)
     offset = 0
 
@@ -137,8 +138,8 @@ def arrow_rows(table: Any, limit: int, max_bytes: int) -> tuple[list[str], list,
         offset += chunk.num_rows
         return [[row.get(c) for c in columns] for row in chunk.to_pylist()]
 
-    rows, truncated = capped_rows(fetch, limit, max_bytes)
-    return columns, rows, truncated
+    rows, cutoff = capped_rows(fetch, limit, max_bytes)
+    return columns, rows, cutoff
 
 
 def fetch_records(cursor: Any) -> list[dict]:

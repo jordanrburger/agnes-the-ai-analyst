@@ -42,27 +42,22 @@ def test_activity_timeline_returns_recent_rows(seeded_app, admin_user):
 
 
 def test_activity_timeline_supports_filters(seeded_app, admin_user):
-    from src.db import get_system_db
-    from src.repositories.audit import AuditRepository
+    from src.repositories import audit_repo
 
-    conn = get_system_db()
-    repo = AuditRepository(conn)
-    repo.log(action="sync.trigger")
-    repo.log(action="auth.login")
-    conn.close()
+    repo = audit_repo()
+    prefixes = ("query.local", "query_local", "%local")
+    for prefix in prefixes:
+        repo.log(action=f"{prefix}.run")
 
-    resp = seeded_app["client"].get("/api/admin/activity?action_prefix=sync.", headers=admin_user)
-    assert resp.status_code == 200
-    actions = {r["action"] for r in resp.json()["rows"]}
-    assert "sync.trigger" in actions
-    assert "auth.login" not in actions
+    for prefix in prefixes:
+        resp = seeded_app["client"].get(
+            "/api/admin/activity", params={"action_prefix": prefix}, headers=admin_user
+        )
+        assert resp.status_code == 200
+        assert [row["action"] for row in resp.json()["rows"]] == [f"{prefix}.run"], prefix
 
 
 def test_activity_timeline_supports_resource_prefix(seeded_app, admin_user):
-    # Activity Center "Resource" dropdown sends `resource_prefix=table:`
-    # (etc). The endpoint must echo the filter so the UI's narrative line
-    # can show it, and the repo must apply it as a LIKE so rows with any
-    # id under that namespace are returned.
     from src.db import get_system_db
     from src.repositories.audit import AuditRepository
 

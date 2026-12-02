@@ -4,11 +4,13 @@ import {
   PasswordSetupForm,
   type PasswordOutcomeMessage,
 } from '../../../features/login/passwordForms'
-import { searchString } from '../../../features/password/api'
+import { termParams } from '../../../patterns/listState'
 import { SignInBackLink, SignInPage } from '../../../patterns/SignInPage'
 import { useSignInBrand } from '../../../features/login/api'
+import { useValidatedSearch } from '../../../useValidatedSearch'
 
 export const Route = createFileRoute('/auth/password/setup')({
+  validateSearch: (raw: Record<string, unknown>) => termParams(raw, ['email', 'token']),
   component: PasswordSetupRoute,
 })
 
@@ -17,10 +19,8 @@ const SIGN_IN = '/login/password'
 function PasswordSetupRoute() {
   const { api } = Route.useRouteContext()
   const signIn = useSignInBrand(api)
-  const search = Route.useSearch()
+  const { email = '', token = '' } = useValidatedSearch(Route)
   const [done, setDone] = useState<PasswordOutcomeMessage | null>(null)
-  const email = searchString(search, 'email')
-  const token = searchString(search, 'token')
   const brand = signIn.name
   const head = done
     ? { title: done.title, description: done.message }

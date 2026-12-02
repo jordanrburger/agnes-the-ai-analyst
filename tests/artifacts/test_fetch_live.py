@@ -337,6 +337,37 @@ def test_a_transient_failure_carries_the_last_rows_forward_with_their_original_t
     assert snapshot["run_date"] == first["run_date"]
 
 
+def _items(*ids: int) -> PassthroughOutcome:
+    data = {"items": [{"id": i} for i in ids], "incomplete_results": False}
+    text = json.dumps(data)
+    return PassthroughOutcome(OK, "ok", source_id="src-gh", text=text, data=data, response_bytes=len(text))
+
+
+def test_a_query_over_fetches_that_outgrows_its_cap_fails_and_drops_its_last_rows(
+    live, svc, repos, upstream, monkeypatch
+):
+    bundle = copy.deepcopy(BUNDLE)
+    bundle["queries"][0] = {
+        "name": "open_issues",
+        "sql": "SELECT id FROM issues ORDER BY id",
+        "over": "fetches",
+        "max_rows": 1,
+    }
+    pub = _artifact(svc, repos, mode="viewer", queries=bundle)
+    upstream.answer = _items(900001)
+    assert _refresh(live, pub)["open_issues"]["rows"] == [[900001]]
+    _due_now(live, monkeypatch)
+    upstream.answer = _items(900001, 900002)
+
+    again = _refresh(live, pub)["open_issues"]
+
+    assert again["rows"] == [] and again["error_code"] == "row_cap_exceeded"
+    assert "more than 1 rows" in again["error"]
+    snapshot = live.snapshot(pub, "open_issues", viewer=VIEWER)
+    assert snapshot["rows"] == [] and snapshot["error_code"] == "row_cap_exceeded"
+    assert live.snapshot(pub, "revenue", viewer=VIEWER)["rows"] == [[1]]
+
+
 def _throttled_once(upstream, monkeypatch, retry_after):
     from src.artifacts import mcp_fetch
 
@@ -907,3 +938,76 @@ def test_a_failing_progress_store_never_fails_the_run(live, real_pub, upstream, 
 
     monkeypatch.setattr(cache, "kv_set", failing)
     assert _refresh(live, real_pub)["open_issues"]["rows"] == [[2, 1800003]]
+
+
+def _timing_of(entry: dict) -> tuple:
+    return entry["result_duration_ms"], entry["last_attempt_duration_ms"], entry["last_attempt_status"]
+
+
+def test_each_query_over_fetches_reports_the_fetch_time_plus_only_its_own_sql(live, svc, repos, upstream, monkeypatch):
+    from src.artifacts import fetch_live, query_timing
+
+    bundle = copy.deepcopy(BUNDLE)
+    bundle["queries"] = [
+        {"name": "fast", "sql": "SELECT count(*) AS n FROM issues", "over": "fetches"},
+        {"name": "slow", "sql": "SELECT sum(id) AS n FROM issues", "over": "fetches"},
+    ]
+    pub = _artifact(svc, repos, mode="viewer", queries=bundle)
+    ticks = iter([0.0, 1.0])
+    monkeypatch.setattr(query_timing, "_clock", lambda: next(ticks, 999.0))
+
+    def timed_sql(ctx, run):
+        row = {"columns": ["n"], "rows": [[1]], "row_count": 1, "truncated": False}
+        return {"fast": {**row, "duration_ms": 10}, "slow": {**row, "duration_ms": 30000}}
+
+    monkeypatch.setattr(fetch_live, "_sql", timed_sql)
+    results = _refresh(live, pub)
+
+    assert _timing_of(results["fast"]) == (1010, 1010, "succeeded")
+    assert _timing_of(results["slow"]) == (31000, 31000, "succeeded")
+
+
+def test_a_fetch_batch_refused_at_commit_keeps_the_measured_attempt():
+    from types import SimpleNamespace
+
+    from src.artifacts import fetch_live
+
+    query = SimpleNamespace(name="q", over_fetches=True)
+    ctx = fetch_live.Context(
+        live=None,
+        artifact={"id": "a1"},
+        manifest=SimpleNamespace(queries=(query,), fetches=()),
+        viewer={"id": "u1"},
+        plan=SimpleNamespace(run_date=date(2026, 12, 1), binding="b", run_key="k"),
+        previous={},
+        prior_refreshed_at=None,
+        attempt="2026-12-01T10:00:00+00:00",
+        expires_at="2026-12-02T10:00:00+00:00",
+        deadline=0.0,
+    )
+    measured = {
+        "q": {
+            "rows": [[1]],
+            "error": None,
+            "refreshed_at": ctx.attempt,
+            "result_duration_ms": 1000,
+            "last_attempt_duration_ms": 1000,
+            "last_attempt_status": "succeeded",
+        }
+    }
+
+    out = fetch_live.Batch({}, ctx).commit(None, measured)["q"]
+
+    assert out["error"] and out["rows"] == []
+    assert _timing_of(out) == (None, 1000, "failed")
+
+
+def test_a_catalog_only_refresh_leaves_the_query_over_fetches_not_run(live, pub, upstream):
+    from src.artifacts.reader_data_status import query_states
+
+    live.refresh_viewer(pub, viewer=VIEWER, include_fetches=False)
+    manifest = live.manifest_for(pub, viewer=VIEWER)
+    entry = {q["name"]: q for q in manifest["queries"]}["open_issues"]
+    assert entry["last_attempt_at"] is None and entry["refreshed_at"] is None
+    states = {q["name"]: q["state"] for q in query_states(manifest)}
+    assert states == {"open_issues": "not_run", "revenue": "ready"}

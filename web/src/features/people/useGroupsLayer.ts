@@ -6,11 +6,13 @@ import { pluralize } from '../../patterns/pluralize'
 import { toast } from '../../patterns/toast'
 import { PEOPLE_KEY, groupGone, peopleApi, personKey } from './api'
 import type { GroupOrigin, PeopleGroupMember } from './model'
-import { effectiveHighlight } from './peopleScope'
+import { isLit } from './peopleScope'
 import {
   MAX_COLOURED_GROUPS,
   groupIds,
   groupsParam,
+  highlightsOf,
+  hlParam,
   peopleHref,
   type PeopleSearch,
   type PeopleViewId,
@@ -251,7 +253,12 @@ export function useGroupsLayer({
   }
   const add = (id: string, label?: string, extra: LayerChange = {}) => {
     if (label) setPicked((prev) => new Map([...prev, [id, label]]))
-    if (!enabled) return onChange({ ...extra, hl: 'groups', groups: groupsParam([id]) })
+    if (!enabled)
+      return onChange({
+        ...extra,
+        hl: hlParam([...highlightsOf(search.hl), 'groups']),
+        groups: groupsParam([id]),
+      })
     setStored((prev) => ({ ...prev, seen: [...new Set([...prev.seen, id])] }))
     if (coloured.includes(id)) return onChange(extra)
     if (full) {
@@ -301,7 +308,7 @@ export function usePeopleGroupsLayer({
 }): GroupsLayer {
   const navigate = useNavigate()
   return useGroupsLayer({
-    enabled: effectiveHighlight(search, isAdmin) === 'groups',
+    enabled: isLit(search, isAdmin, 'groups'),
     search,
     email,
     onChange: (next) =>

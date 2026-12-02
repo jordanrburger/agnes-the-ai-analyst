@@ -72,6 +72,7 @@ from cli.error_render import (
     render_response_error,
     validation_errors_text,
 )
+from cli.lib.numbers import FiniteFloat
 from cli.lib.upload_name import safe_upload_name
 from cli.query_hints import chat_session_not_found_hint
 from cli.session_handoff import announce_session
@@ -2672,7 +2673,12 @@ chat_app.add_typer(admin_change_app, name="admin-change", rich_help_panel=_SECTI
 @admin_change_app.command("wait")
 def chat_admin_change_wait(
     request_id: str = typer.Argument(..., help="Id of the held admin change"),
-    timeout: float = typer.Option(100.0, "--timeout", min=1, help="Seconds to wait before giving up"),
+    timeout: float = typer.Option(
+        50.0,
+        "--timeout",
+        parser=FiniteFloat(minimum=1),
+        help="Seconds to wait before giving up, at least 1; run it again while it is still waiting",
+    ),
     as_json: bool = typer.Option(False, "--json", help="Emit the outcome as JSON"),
 ) -> None:
     """Wait for a held admin change to be run or declined."""
@@ -2714,7 +2720,7 @@ def _thread_line(row: dict) -> str:
     kind = "main" if row.get("kind") == "main" else "topic"
     mark = "*" if row.get("unread") else " "
     state = " (closed)" if row.get("closed_at") else ""
-    title = row.get("title") or ("Main conversation" if kind == "main" else "Untitled topic")
+    title = row.get("title") or ("Main conversation" if kind == "main" else "New topic")
     return f"{mark} {row.get('session_id', '')}  {kind:<5}  {title}{state}"
 
 
@@ -2755,16 +2761,21 @@ def chat_topics(
 @topic_app.command("new")
 def chat_topic_new(
     slug: str = typer.Argument(..., help="Agent slug"),
-    title: str = typer.Argument(..., help="Topic title"),
+    title: str | None = typer.Argument(
+        None, help="Topic title; without one the topic is named from its first question"
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
     """Open a topic with an agent; continue it with `agnes chat <agent> --topic <id>`."""
     _mutate(
         as_json,
         lambda: _for_agent(
-            slug, lambda ref: api_post_json(f"/api/v1/agents/{encode_segment(ref)}/topics", {"title": title})
+            slug,
+            lambda ref: api_post_json(
+                f"/api/v1/agents/{encode_segment(ref)}/topics", {"title": title} if title else {}
+            ),
         ),
-        lambda body: f"Opened topic {body.get('session_id')}: {body.get('title')}",
+        lambda body: f"Opened topic {body.get('session_id')}: {body.get('title') or 'New topic'}",
     )
 
 
@@ -2805,6 +2816,48 @@ def chat_topic_reopen(
         as_json,
         lambda: api_patch_json(f"/api/v1/agent-threads/{encode_segment(topic_id)}", {"closed": False}),
         lambda body: f"Reopened {topic_id}.",
+    )
+
+
+@topic_app.command("delete")
+def chat_topic_delete(
+    topic_id: str = typer.Argument(..., help="Topic id"),
+    yes: bool = typer.Option(False, "--yes", "-y", help="Delete without asking"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Delete a topic and its messages for good; to keep them, close it instead."""
+    if not as_json and not yes:
+        typer.confirm(f"Delete topic {topic_id} and its messages for good?", abort=True)
+    _mutate(
+        as_json,
+        lambda: (
+            api_delete(f"/api/v1/agent-threads/{encode_segment(topic_id)}") or {"session_id": topic_id, "deleted": True}
+        ),
+        lambda body: f"Deleted topic {topic_id}.",
+    )
+
+
+@topic_app.command("continue")
+def chat_topic_continue(
+    session_id: str = typer.Argument(..., help="The main conversation or topic to continue from"),
+    through_turn: str = typer.Option(
+        ...,
+        "--through-turn",
+        help="The turn whose answer the new topic continues from; list them with `agnes chat transcript <id> --turns`",
+    ),
+    title: str | None = typer.Option(
+        None, "--title", help="Topic title; without one it is named from its first question"
+    ),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Start a topic holding the conversation up to and including that turn's answer."""
+    payload: dict = {"through_turn_id": through_turn}
+    if title:
+        payload["title"] = title
+    _mutate(
+        as_json,
+        lambda: api_post_json(f"/api/v1/agent-threads/{encode_segment(session_id)}/continue", payload),
+        lambda body: f"Opened topic {body.get('session_id')} with {body.get('copied', 0)} messages from {session_id}.",
     )
 
 
@@ -3007,7 +3060,7 @@ def chat_conversations(
             typer.echo(f"    {link}")
         for topic in row["topics"]:
             topic_mark = "*" if topic.get("unread") else " "
-            typer.echo(f"    {topic_mark} {topic.get('session_id', '')}  {topic.get('title') or 'Untitled topic'}")
+            typer.echo(f"    {topic_mark} {topic.get('session_id', '')}  {topic.get('title') or 'New topic'}")
             topic_link = conversation_link(topic.get("url"), topic.get("session_id"))
             if topic_link:
                 typer.echo(f"        {topic_link}")
@@ -3657,10 +3710,27 @@ def render_transcript(
 _TRANSCRIPT_PAGE_SIZE = 200
 
 
+def _answered_turns(messages: list[dict]) -> list[tuple[str, str]]:
+    questions: dict[str, str] = {}
+    answered: list[str] = []
+    for message in messages:
+        turn_id = message.get("turn_id")
+        if not turn_id:
+            continue
+        if message.get("role") == "user" and turn_id not in questions:
+            questions[turn_id] = (str(message.get("content") or "").strip().splitlines() or [""])[0][:80]
+        elif message.get("role") == "assistant" and turn_id not in answered:
+            answered.append(turn_id)
+    return [(turn_id, questions.get(turn_id, "")) for turn_id in answered]
+
+
 @chat_app.command("transcript", rich_help_panel=_SECTION_CONVERSATIONS)
 def chat_transcript(
     chat_id: str = typer.Argument(..., help="Conversation id (see `agnes chat sessions`)"),
     as_json: bool = typer.Option(False, "--json", help="Emit the raw message list instead of markdown"),
+    turns: bool = typer.Option(
+        False, "--turns", help="List each finished answer's turn id and question, for `agnes chat topic continue`"
+    ),
 ) -> None:
     """The whole thread, in the web's Copy transcript markdown layout.
 
@@ -3683,7 +3753,7 @@ def chat_transcript(
     message, and is `null` from a server that does not report it.
     """
     title = UNTITLED_CHAT_LABEL
-    if not as_json:
+    if not as_json and not turns:
         try:
             session_row = _find_session_row(chat_id)
         except (V2ClientError, AuthError) as exc:
@@ -3715,6 +3785,10 @@ def chat_transcript(
             break
     if as_json:
         typer.echo(json.dumps({"messages": messages, "agent_post_seq": agent_post_seq}, indent=2, default=str))
+        return
+    if turns:
+        for turn_id, question in _answered_turns(messages):
+            typer.echo(f"{turn_id}  {question}")
         return
     exported_at = datetime.now(UTC).isoformat()
     typer.echo(render_transcript(messages, title=title, chat_id=chat_id, exported_at=exported_at), nl=False)

@@ -22,11 +22,11 @@ export {
   type MetricId,
 } from './definitions'
 export { ExposureFacts, type ExposureFactsProps } from './ExposureFacts'
+export { personLabel } from '../../../patterns/personLabel'
 export {
   AgentName,
   PersonName,
   agentLabel,
-  personLabel,
   type AgentNameProps,
   type PersonNameProps,
 } from './Identity'

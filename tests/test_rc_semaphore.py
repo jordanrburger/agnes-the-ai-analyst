@@ -174,7 +174,13 @@ def test_changed_shared_test_code_compares_nothing(tmp_path, shared):
 
 
 @pytest.mark.parametrize(
-    "path", ["tests/remote/test_smoke.py", "tests/remote/ui/test_pages.py", "tests/remote/known_issues.yaml"]
+    "path",
+    [
+        "tests/remote/test_smoke.py",
+        "tests/remote/ui/test_pages.py",
+        "tests/remote/known_issues.yaml",
+        "tests/remote/domains.yaml",
+    ],
 )
 def test_test_modules_and_the_known_issues_are_not_shared_code(tmp_path, path):
     assert sem.is_shared_test_code(path) is False

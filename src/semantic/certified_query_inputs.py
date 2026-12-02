@@ -256,6 +256,7 @@ class FetchedInputs:
     detail: dict[str, dict[str, Any]]
     fetched_at: datetime
     fingerprints: dict[str, dict[str, Any]]
+    reused: bool = False
 
 
 def _canonical(value: Any) -> str:
@@ -421,21 +422,29 @@ def _bound_fetches(declared: list[Fetch], values: dict[str, Any]) -> list[dict[s
     return [{**spec.as_dict(), "arguments": bound_arguments(spec.arguments, values)} for spec in declared]
 
 
+def bound_inputs(query: dict[str, Any], values: dict[str, Any]) -> list[dict[str, Any]]:
+    return _bound_fetches(normalize_inputs(query.get("inputs")), values)
+
+
 def walk_keys(query: dict[str, Any], values: dict[str, Any]) -> tuple[frozenset[str], bool]:
     from app.instance_config import artifacts_limits
     from src.artifacts.mcp_fetch import walk_keys as keys_of
 
-    fetches = _bound_fetches(normalize_inputs(query.get("inputs")), values)
-    return keys_of(fetches, datetime.now(UTC).date(), artifacts_limits())
+    return keys_of(bound_inputs(query, values), datetime.now(UTC).date(), artifacts_limits())
 
 
 def fetch(
-    query: dict[str, Any], specs: list[ParamSpec], values: dict[str, Any], owner: Any, run_kind: str
+    query: dict[str, Any],
+    specs: list[ParamSpec],
+    values: dict[str, Any],
+    owner: Any,
+    run_kind: str,
+    proceed: Callable[[], bool] | None = None,
 ) -> FetchedInputs:
     from app.instance_config import artifacts_limits
     from app.services.passthrough_call import RunAttribution, reader_context
     from src.artifacts import run_dispatch
-    from src.artifacts.mcp_fetch import run_fetches
+    from src.artifacts.mcp_fetch import run_fetches, while_proceeding
     from src.request_memo import without_request_memo
     from src.run_async import run_async
 
@@ -451,7 +460,7 @@ def fetch(
                 run_date=datetime.now(UTC).date(),
                 deadline=time.monotonic() + max(1, int(limits["query_timeout_s"])),
                 attribution=attribution,
-                admit=_run_admission({spec.name: spec for spec in declared}, specs, owner),
+                admit=while_proceeding(_run_admission({spec.name: spec for spec in declared}, specs, owner), proceed),
                 limits=limits,
                 context_factory=reader_context,
                 honour_retry_after=True,
@@ -473,4 +482,4 @@ def fetch(
         if missing:
             detail[spec.name]["missing_columns"] = missing
     fingerprints = {name: _fingerprint(relation, fetched_at) for name, relation in relations.items()}
-    return FetchedInputs(relations, detail, fetched_at, fingerprints)
+    return FetchedInputs(relations, detail, fetched_at, fingerprints, bool(reused))

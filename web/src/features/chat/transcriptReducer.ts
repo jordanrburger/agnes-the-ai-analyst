@@ -27,6 +27,7 @@ import {
   CONTINUE_WITHOUT_PLUGINS,
   RESTARTING_NOTICE_ID,
   restartedCopy,
+  updatedCopy,
 } from './errorCopy'
 import type {
   AdminChangeDecisionCard,
@@ -82,6 +83,7 @@ export type TranscriptAction =
   | { type: 'prepend'; messages: readonly HistoryMessage[]; brand: string }
   | { type: 'restoreUnsent'; submits: readonly { clientMsgId: string; text: string }[] }
   | { type: 'dropNotice'; id: string }
+  | { type: 'newVersion'; brand: string; reload: () => void }
   | {
       type: 'decisionSending'
       requestId: string
@@ -90,7 +92,7 @@ export type TranscriptAction =
     }
 
 type HistoryPart = NonNullable<HistoryMessage['parts']>[number]
-type StoredPart = Exclude<HistoryPart, { type: 'context_cleared' }>
+type StoredPart = Exclude<HistoryPart, { type: 'context_cleared' } | { type: 'continued_from' }>
 type FramePart = NonNullable<AssistantMessageFrame['parts']>[number]
 
 const SENDER_LIMIT_NACK =
@@ -216,8 +218,11 @@ const producerRunId = (row: HistoryMessage): string | undefined => {
 export const historyToMessage = (row: HistoryMessage): ChatMessage | null => {
   if (row.role !== 'user' && row.role !== 'assistant') return null
   const stored =
-    row.parts?.flatMap((part) => (part.type === 'context_cleared' ? [] : [fromStoredPart(part)])) ??
-    []
+    row.parts?.flatMap((part) =>
+      part.type === 'context_cleared' || part.type === 'continued_from'
+        ? []
+        : [fromStoredPart(part)],
+    ) ?? []
   const calls =
     stored.length === 0
       ? (row.tool_calls ?? []).flatMap((c, i) =>
@@ -305,6 +310,22 @@ const isClearedRow = (row: HistoryMessage) =>
 
 const clearedItem = (cleared: ContextCleared): TranscriptItem => ({ kind: 'cleared', cleared })
 
+const continuedItem = (row: HistoryMessage): TranscriptItem | null => {
+  if (row.role !== 'system') return null
+  const part = (row.parts ?? []).find((p) => p.type === 'continued_from')
+  if (!part || part.type !== 'continued_from') return null
+  return {
+    kind: 'continued',
+    continued: {
+      id: row.id,
+      sourceSessionId: part.source_session_id,
+      sourceMessageId: part.source_message_id,
+      sourceTitle: part.source_title,
+      at: part.at,
+    },
+  }
+}
+
 const clearReason = (row: HistoryMessage) =>
   (row.parts ?? []).some(
     (part) => part.type === 'context_cleared' && part.reason === 'length_limit',
@@ -313,6 +334,8 @@ const clearReason = (row: HistoryMessage) =>
     : undefined
 
 const historyItems = (row: HistoryMessage, brand: string): TranscriptItem[] => {
+  const continued = continuedItem(row)
+  if (continued) return [continued]
   if (isClearedRow(row)) {
     const reason = clearReason(row)
     return [
@@ -422,6 +445,7 @@ const withOpenAssistant = (
       role: 'assistant',
       parts: [],
       streaming: true,
+      arrivedLive: true,
       turnId: seed.turnId,
       createdAt: seed.createdAt,
     }
@@ -991,6 +1015,19 @@ const finalise = (message: ChatMessage, frame: AssistantMessageFrame): ChatMessa
   }
 }
 
+const silentAnswer = (items: readonly TranscriptItem[], frame: AssistantMessageFrame): boolean => {
+  if (
+    frame.content.trim() ||
+    frame.parts?.length ||
+    frame.tool_calls?.length ||
+    frame.interrupted_reason ||
+    frame.interrupted_message
+  )
+    return false
+  const open = items[openAssistantIndex(items)]
+  return open === undefined || (open.kind === 'message' && open.message.parts.length === 0)
+}
+
 const onAssistantMessage = (state: TranscriptState, frame: AssistantMessageFrame, now: number) => {
   if (openAssistantIndex(state.items) === -1) {
     const index = lastAnswerIndex(state.items)
@@ -1250,7 +1287,7 @@ const onError = (state: TranscriptState, frame: ErrorFrame, now: number, brand: 
 
 const restartedItems = (items: readonly TranscriptItem[], brand: string): TranscriptItem[] =>
   items.map((it) =>
-    it.kind === 'notice' && it.notice.id === RESTARTING_NOTICE_ID
+    it.kind === 'notice' && it.notice.id === RESTARTING_NOTICE_ID && !it.notice.action
       ? noticeItem({
           id: RESTARTING_NOTICE_ID,
           tone: 'info',
@@ -1317,10 +1354,25 @@ const onFrame = (
         })),
       }
     case 'activity':
+      if (frame.kind === 'reaction' && !frame.emoji)
+        return state.activity?.kind === 'reaction'
+          ? {
+              ...state,
+              activity: null,
+              turnInFlight:
+                state.activeTurnId !== undefined ||
+                (state.queuedTurnIds?.length ?? 0) > 0 ||
+                hasSending(state),
+            }
+          : state
       return {
         ...state,
         turnInFlight: true,
-        activity: { kind: frame.kind, tool: frame.tool ?? null },
+        activity:
+          state.activity?.kind === 'reaction' &&
+          (frame.kind === 'thinking' || frame.kind === 'starting')
+            ? state.activity
+            : { kind: frame.kind, tool: frame.tool ?? null, emoji: frame.emoji ?? null },
       }
     case 'tool_call':
       return {
@@ -1335,6 +1387,13 @@ const onFrame = (
     case 'assistant_message':
       if (openAssistantIndex(state.items) === -1 && answeredTurn(state.items, frame.turn_id))
         return state
+      if (silentAnswer(state.items, frame))
+        return {
+          ...state,
+          activity: null,
+          items: dropOpenAssistant(state.items),
+          artifacts: Array.isArray(frame.artifacts) ? frame.artifacts : state.artifacts,
+        }
       return {
         ...state,
         activity: null,
@@ -2231,6 +2290,21 @@ export const transcriptReducer = (
         sending: action.sending,
         ...(card.kind === 'approval' && action.submitted ? { submitted: action.submitted } : {}),
       }))
+    case 'newVersion':
+      return {
+        ...state,
+        items: state.items.map((it) =>
+          it.kind === 'notice' && it.notice.id === RESTARTING_NOTICE_ID
+            ? noticeItem({
+                id: RESTARTING_NOTICE_ID,
+                tone: 'info',
+                text: updatedCopy(action.brand),
+                retry: false,
+                action: { label: 'Reload', run: action.reload },
+              })
+            : it,
+        ),
+      }
     case 'dropNotice':
       return {
         ...state,

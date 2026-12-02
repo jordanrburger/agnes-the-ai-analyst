@@ -1,7 +1,6 @@
 import type { ApiClient } from '../../api/client'
 import { ApiError, errorDetail, fieldErrors, rawDetail, unwrap } from '../../api/errors'
 import type {
-  AppSignals,
   BroadShareConfirmation,
   DataAppCollaborators,
   DataAppDeployment,
@@ -288,33 +287,6 @@ export function dataAppDetailApi(api: ApiClient) {
           response: Response
         }>,
       ),
-    signals: (slug: string): Promise<AppSignals> =>
-      unwrap(
-        api.GET('/api/data-apps/{slug}/signals', {
-          params: { path: { slug } },
-        } as never) as unknown as Promise<{
-          data?: AppSignals
-          error?: unknown
-          response: Response
-        }>,
-      ),
-    setSignalsFollow: (slug: string, kinds: string[] | null): Promise<AppSignals> =>
-      unwrap(
-        api.PUT('/api/data-apps/{slug}/signals/follow', {
-          params: { path: { slug } },
-          body: { kinds },
-        } as never) as unknown as Promise<{
-          data?: AppSignals
-          error?: unknown
-          response: Response
-        }>,
-      ),
-    refreshSignals: (slug: string): Promise<unknown> =>
-      unwrap(
-        api.POST('/api/data-apps/{slug}/signals/snapshots', {
-          params: { path: { slug } },
-        } as never) as unknown as Promise<{ data?: unknown; error?: unknown; response: Response }>,
-      ),
     agentAccess: (slug: string): Promise<AgentAccess> =>
       unwrap(
         api.GET('/api/data-apps/{slug}/agent-access', {
@@ -341,6 +313,20 @@ export function dataAppDetailApi(api: ApiClient) {
         api.PUT('/api/data-apps/{slug}/agent-access', {
           params: { path: { slug } },
           body: { allowed_agents: allowedAgents },
+        } as never) as unknown as Promise<{
+          data?: AgentAccess
+          error?: unknown
+          response: Response
+        }>,
+      ),
+    changeAppendAgents: (
+      slug: string,
+      change: { add: string[]; remove: string[] },
+    ): Promise<AgentAccess> =>
+      unwrap(
+        api.PUT('/api/data-apps/{slug}/agent-access', {
+          params: { path: { slug } },
+          body: { append_agents_add: change.add, append_agents_remove: change.remove },
         } as never) as unknown as Promise<{
           data?: AgentAccess
           error?: unknown

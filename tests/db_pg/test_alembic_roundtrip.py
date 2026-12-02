@@ -174,6 +174,83 @@ def test_bulk_snapshot_equals_per_table_snapshot_at_head(pg_engine):
     assert snapshot_schema(pg_engine) == reference
 
 
+def test_upload_description_backfill_is_selective_and_idempotent(pg_engine_at_head):
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+    from alembic.script import ScriptDirectory
+
+    cfg = _alembic_config(str(pg_engine_at_head.url))
+    revision = ScriptDirectory.from_config(cfg).get_revision("0699_upload_collection_labels")
+    collection_id = "col_1111111111111111"
+    orphan_id = "col_2222222222222222"
+    archive_id = "col_3333333333333333"
+    archive_name = f"Archive in collection {archive_id}"
+    legacy = f"Uploaded file sales in collection {collection_id}"
+    orphan = f"Uploaded file sales in collection {orphan_id}"
+    current = "Uploaded file sales in collection Q4 Sales"
+    oldest = f"Uploaded file in collection {collection_id}"
+    cases = [
+        ("legacy", "collection", collection_id, legacy, current),
+        (
+            "legacy_renamed",
+            "collection",
+            collection_id,
+            f"Uploaded file Sales-2024 in collection {collection_id}",
+            "Uploaded file Sales-2024 in collection Q4 Sales",
+        ),
+        (
+            "legacy_multiword",
+            "collection",
+            collection_id,
+            f"Uploaded file Sales 2024 in collection {collection_id}",
+            "Uploaded file Sales 2024 in collection Q4 Sales",
+        ),
+        (
+            "archive_legacy",
+            "collection",
+            archive_id,
+            f"Uploaded file sales in collection {archive_id}",
+            f"Uploaded file sales in collection {archive_name}",
+        ),
+        (
+            "archive_current",
+            "collection",
+            archive_id,
+            f"Uploaded file inventory in collection {archive_name}",
+            f"Uploaded file inventory in collection {archive_name}",
+        ),
+        ("oldest", "collection", collection_id, oldest, oldest),
+        ("current", "collection", collection_id, current, current),
+        ("custom", "collection", collection_id, f"{legacy} (audited)", f"{legacy} (audited)"),
+        ("other_source", "manual", collection_id, legacy, legacy),
+        ("other_collection", "collection", collection_id, orphan, orphan),
+        ("orphan", "collection", orphan_id, orphan, orphan),
+    ]
+    with pg_engine_at_head.begin() as conn:
+        conn.execute(
+            sa.text("INSERT INTO file_corpora (id, slug, name, created_by) VALUES (:id, :slug, :name, 'tester')"),
+            [
+                {"id": collection_id, "slug": "sales", "name": "Q4\t Sales"},
+                {"id": archive_id, "slug": "archive", "name": archive_name},
+            ],
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO table_registry (id, name, source_type, bucket, description) "
+                "VALUES (:id, :id, :source, :bucket, :description)"
+            ),
+            [
+                {"id": table_id, "source": source, "bucket": bucket, "description": description}
+                for table_id, source, bucket, description, _ in cases
+            ],
+        )
+        with Operations.context(MigrationContext.configure(conn)):
+            for _ in range(2):
+                revision.module.upgrade()
+                descriptions = dict(conn.execute(sa.text("SELECT id, description FROM table_registry")).all())
+                assert descriptions == {table_id: expected for table_id, _, _, _, expected in cases}
+
+
 def test_no_model_migration_drift(pg_engine):
     """Run upgrade head, then ask Alembic to autogenerate a diff against
     the live ``Base.metadata``. The diff must be EMPTY.
@@ -301,11 +378,14 @@ def test_section_embedding_without_pgvector_is_real_array_and_converts_once_it_a
     assert repo.vector_enabled() is False
 
     _skip_without_pgvector(pg_engine_at_head)
+    assert repo.ensure_inline_vectors() is True
     assert repo.enable_vector() is True
     assert str(_embedding_type(pg_engine_at_head)).startswith("vector")
     assert repo.vector_enabled() is True
     with pg_engine_at_head.connect() as conn:
         assert conn.execute(sa.text("SELECT CAST('[1,2,3]' AS vector)::text")).scalar() == "[1,2,3]"
+        stored = "SELECT attstorage FROM pg_attribute WHERE attrelid = 'artifact_search_sections'::regclass AND attname = 'embedding'"
+        assert conn.execute(sa.text(stored)).scalar() == "m"
 
 
 @pytest.mark.parametrize(

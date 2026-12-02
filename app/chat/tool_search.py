@@ -127,7 +127,7 @@ TOOL_GROUPS: tuple[ToolGroup, ...] = (
             "dedicated tools: find them with tool search."
         ),
         prefixes=("agent_", "personal_agent_"),
-        names=frozenset({"approval_level_get"}),
+        names=frozenset({"approval_level_get", "flags_list", "flag_get"}),
     ),
     ToolGroup(
         id="artifacts",

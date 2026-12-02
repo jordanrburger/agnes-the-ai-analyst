@@ -36,10 +36,14 @@ import re
 
 #: The reader's own path (before the ``/_pub`` rewrite) of every live-data
 #: route: the manifest, one query, job status, refresh.
-_DATA_PATH = re.compile(r"^/p/[^/]+/(?:data(?:/.*)?|fetch-progress|head|similar|presence/(?:ticket|visibility))$")
+_DATA_PATH = re.compile(
+    r"^/p/[^/]+/(?:data(?:/.*)?|fetch-progress|head|similar|prepared|prepared/state|presence/(?:ticket|visibility))$"
+)
 
 #: How long a browser may cache the preflight answer.
 MAX_AGE_SECONDS = 600
+
+_RUNTIME_MARKED_PATH = re.compile(r"^/p/[^/]+/data(?:/.*)?$")
 
 _PREFLIGHT_HEADERS = [
     (b"access-control-allow-origin", b"null"),
@@ -90,7 +94,18 @@ class ReaderDataCorsMiddleware:
             return
 
         if scope["method"] == "OPTIONS" and _header(scope, b"access-control-request-method") is not None:
-            await send({"type": "http.response.start", "status": 204, "headers": list(_PREFLIGHT_HEADERS)})
+            preflight = list(_PREFLIGHT_HEADERS)
+            if _RUNTIME_MARKED_PATH.match(scope.get("agnes_artifacts_original_path") or ""):
+                preflight = [
+                    (
+                        key,
+                        b"authorization, content-type, x-agnes-runtime"
+                        if key == b"access-control-allow-headers"
+                        else value,
+                    )
+                    for key, value in preflight
+                ]
+            await send({"type": "http.response.start", "status": 204, "headers": preflight})
             await send({"type": "http.response.body", "body": b""})
             return
 

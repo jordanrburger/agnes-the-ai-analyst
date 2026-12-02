@@ -66,9 +66,11 @@ final class ArtifactCommentsModel: Identifiable {
   var passageMarks: [PassageMark] {
     let sent = waitingMarks
     guard var shown = listing else { return phase == .unavailable ? [] : sent }
-    if marksShownVersion { shown.threads.removeAll { $0.version != target.version } }
+    shown.threads.removeAll { !mayPlace($0) }
     return sent + shown.passageMarks
   }
+
+  func mayPlace(_ thread: CommentThread) -> Bool { !marksShownVersion || thread.version == target.version }
 
   private var waitingMarks: [PassageMark] {
     let gone = leaving.filter { left in !waiting.contains { $0.id == left.id } }

@@ -16,8 +16,8 @@ There is no role hierarchy, no inheritance and no "deny" rule. A person's
 access is simply everything their groups have been granted, added together.
 
 Manage it all on [Access](/admin/access). Accounts themselves live on
-[People](/admin/users). For the first-day setup order, see [Admin guide:
-setting up your instance](/documentation/admin-guide).
+[People](/admin/users). Only admins can open these pages. For the first-day
+setup order, see [Admin guide: setting up your instance](/documentation/admin-guide).
 
 ## Groups
 
@@ -37,8 +37,8 @@ Create any other group you need, such as `finance`, `sales-emea` or
 from the **+ Invite person** flow on [People](/admin/users) while you add
 someone.
 
-A group name is at most 120 characters and must differ from every other
-group's name by more than letter case: with `Finance` or the built-in
+A group name needs at least one visible character, is at most 120 characters
+and must differ from every other group's name by more than letter case: with `Finance` or the built-in
 **Everyone** in place, `FINANCE` and `everyone` are refused, on create and on
 rename. Groups that already share a name apart from case keep working and can
 be renamed apart.
@@ -370,12 +370,13 @@ where they are.
 A person's page, reached from [People](/admin/users), lists their groups,
 their effective access and their access tokens, so you can offboard someone
 from one place. The same page lets you correct the person's display name
-(plain text of at most 120 characters: line breaks, tabs and invisible
-formatting characters are refused).
+(plain text with at least one visible character and at most 120 characters).
+Line breaks, tabs and invisible formatting characters are refused.
 Accounts are deactivated from [People](/admin/users). To review personal
 access tokens across the whole instance, open [Tokens](/admin/tokens): its
 counts cover every token, the list shows the newest first and loads older
-ones as you scroll, and searching by owner email finds any of them.
+ones as you scroll, and you can search by owner email. Tokens and agents
+that still refer to a removed account show **Deleted user** as their owner.
 Memberships synced from your directory are removed at the source, as
 described above. With super admin mode on, a super admin, or anyone who holds
 Transcript access, Audit log access or Full data access, can be reset, deleted, deactivated or
@@ -517,7 +518,7 @@ A change that asks shows a card in the chat. It says in one sentence what will h
 
 Only you can answer a card, in your own browser. The chat cannot answer it for you. If the request changes before you answer, you are asked to look again.
 
-While a card waits, the chat waits with it. If you answer after the chat has stopped waiting, it says the change is still waiting and checks again later; it never reports a change as done before you chose **Run it**. From the command line, `agnes chat admin-change wait <id>` waits for the same answer.
+While a card waits, the chat is told at once that the change waits for you, and it keeps checking for your answer. If it stops checking before you answer, it says the change is still waiting, and its next reply learns whether you ran it; it never reports a change as done before you chose **Run it**, and it does not send the change again. From the command line, a command that needs your answer stops at once and names the change, and `agnes chat admin-change wait <id>` keeps checking for your answer for about 50 seconds by default (`--timeout` sets another number of seconds, at least 1; a check already under way can finish a little later; run it again while it still waits).
 
 ### What you see when the chat acts alone
 
@@ -596,14 +597,20 @@ the chat acted without your admin rights rather than that you are not an
 admin.
 
 Unless your administrator has turned off admin reads in chat, your own web
-chat reads with your admin rights: its tools and the `agnes` command in the
-chat read admin lists and settings the way your own `agnes` login does, and
-`whoami` reports the chat as admin. Changes that need admin rights, such as
-creating a data app when only your admin role allows Build apps, are still
-yours to make in the web app or from your own terminal.
-Conversations you share with other people, agent conversations other than
-your own unrestricted agent, and Slack or Teams conversations keep working
-without admin rights.
+chat with your default agent works with your admin rights: its tools and the
+`agnes` command in the chat read admin lists and settings the way your own
+`agnes` login does, `whoami` reports the chat as admin, and it can make admin
+changes, some of which wait for you to approve them on a card in the chat.
+Its admin tools that only read run without asking you. The two source previews
+and the sensitivity backfill estimate count as changes, so they follow the
+same rules as an admin change.
+Your other agents have no admin tools until you turn on **Admin tools** in the
+agent's panel, which applies to your own conversations with that agent only.
+Only an agent with access to all your data, connections, memory and plugins
+can have them. When you ask an agent without admin tools for something that
+needs admin rights, it tells you where to turn them on.
+Conversations you share with other people, someone else's agents, narrowed
+agents, and Slack or Teams conversations keep working without admin rights.
 
 ## Best practices
 

@@ -2322,6 +2322,90 @@ def test_the_mcp_group_tools_read_as_the_person_and_leave_unlisted_groups_out(tm
 class TestAbsences:
     URL = "/api/admin/directory/sources/hr/absences"
 
+    def test_the_agnes_absences_table_reads_the_live_rows_and_follows_the_people_switch(
+        self, tmp_path, monkeypatch, pg_engine
+    ):
+        import sqlalchemy as sa
+
+        from connectors.internal.registry import ensure_internal_package_seeded, ensure_internal_tables_registered
+        from src.repositories import users_repo
+
+        client, admin_token = _client(tmp_path, monkeypatch, pg_engine)
+        _seed_directory(client, admin_token)
+        only_here = _import(
+            client, admin_token, [{"email": "dora@test.com", "name": "Dora", "title": "Clerk"}], "payroll"
+        )
+        assert only_here.status_code == 200, only_here.text
+        users_repo().create(id="solo1", email="solo@test.com", name="Solo")
+        with pg_engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "INSERT INTO users (id, email, name, created_at) "
+                    "VALUES ('solo2', 'Solo@test.com', 'Solo Later', now() + interval '1 day')"
+                )
+            )
+        alias = client.post(
+            "/api/admin/directory/people/solo@test.com/aliases",
+            json={"email": "solo.hr@test.com"},
+            headers=_auth(admin_token),
+        )
+        assert alias.status_code == 200, alias.text
+        ensure_internal_package_seeded(newly_registered=ensure_internal_tables_registered())
+        day = self._day
+        stored = client.put(
+            self.URL,
+            json={
+                "rows": [
+                    {"email": "petra@test.com", "start_date": day(3), "end_date": day(4), "end_half_day": True},
+                    {"email": "solo.hr@test.com", "start_date": day(5), "end_date": day(5)},
+                    {"email": "dora@test.com", "start_date": day(6), "end_date": day(6)},
+                ]
+            },
+            headers=_auth(admin_token),
+        )
+        assert stored.status_code == 200, stored.text
+        sql = (
+            "SELECT email, name, start_date, end_date, start_half_day, end_half_day FROM agnes_absences ORDER BY email"
+        )
+        dora = ["dora@test.com", "Dora", day(6), day(6), False, False]
+        petra = ["petra@test.com", "Petra", day(3), day(4), False, True]
+        solo = ["solo@test.com", "Solo", day(5), day(5), False, False]
+
+        def rows():
+            resp = client.post("/api/query", json={"sql": sql}, headers=_auth(admin_token))
+            assert resp.status_code == 200, resp.text
+            return resp.json()["rows"]
+
+        assert rows() == [dora, petra, solo]
+        analyst = create_access_token("analyst1", "analyst@test.com")
+        as_analyst = client.post("/api/query", json={"sql": sql}, headers=_auth(analyst))
+        assert as_analyst.status_code == 200, as_analyst.text
+        assert as_analyst.json()["rows"] == [dora, petra, solo]
+        from src.workflows.data_sources import identities_in_scope, run_named_query
+
+        named = list(identities_in_scope(sql).values())
+        result, _ = run_named_query(sql, named, dict(users_repo().get_by_id("admin1")), max_rows=100, max_bytes=100000)
+        assert result.rows == [dora, petra, solo]
+        from app.api.query import internal_scope_revision
+        from src.repositories import table_registry_repo
+
+        stamp = table_registry_repo().get("agnes_absences")["registered_at"]
+        ensure_internal_tables_registered()
+        assert table_registry_repo().get("agnes_absences")["registered_at"] == stamp
+        reader = dict(users_repo().get_by_id("analyst1"))
+        revision = internal_scope_revision(reader, "agnes_absences", None)
+        _set_people_switch(tmp_path, False)
+        assert rows() == []
+        assert internal_scope_revision(reader, "agnes_absences", None) != revision
+        _set_people_switch(tmp_path, True)
+        assert rows() == [dora, petra, solo]
+        hidden = client.patch(
+            "/api/admin/directory/people/dora@test.com", json={"hidden": True}, headers=_auth(admin_token)
+        )
+        assert hidden.status_code == 200, hidden.text
+        assert rows() == [petra, solo]
+        assert internal_scope_revision(reader, "agnes_absences", None) != revision
+
     @staticmethod
     def _day(offset: int) -> str:
         from src.directory.absences import today
@@ -2538,3 +2622,60 @@ class TestAbsences:
         ):
             refused = client.get("/api/directory/people", params=bad, headers=viewer)
             assert refused.status_code == 422 and refused.json()["detail"]["error"] == "away_range_invalid"
+
+    def test_several_highlights_light_up_together_and_count_each_person_once(self, tmp_path, monkeypatch, pg_engine):
+        client, admin_token = _client(tmp_path, monkeypatch, pg_engine)
+        _seed_directory(client, admin_token)
+        day = self._day
+        r = client.put(
+            self.URL,
+            json={
+                "rows": [
+                    {"email": "admin@test.com", "start_date": day(-1), "end_date": day(1)},
+                    {"email": "petra@test.com", "start_date": day(-1), "end_date": day(1)},
+                ]
+            },
+            headers=_auth(admin_token),
+        )
+        assert r.status_code == 200, r.text
+        analyst = _auth(create_access_token("analyst1", "analyst@test.com"))
+        lines = client.get(
+            "/api/directory/reporting-lines",
+            params=[("depth", 2), ("highlight", "away"), ("highlight", "leads")],
+            headers=analyst,
+        ).json()
+        nodes = {n["email"]: n for n in lines["nodes"]}
+        assert lines["highlight_total"] == 2 and lines["highlights"] == ["leads", "away"]
+        assert nodes["admin@test.com"]["highlight_lenses"] == ["leads", "away"]
+        assert nodes["admin@test.com"]["highlight_below"] == 1
+        assert nodes["petra@test.com"]["highlight_lenses"] == ["away"]
+        assert nodes["analyst@test.com"]["highlight_lenses"] == [] and not nodes["analyst@test.com"]["highlight_match"]
+        mixed = client.get(
+            "/api/directory/reporting-lines", params=[("highlight", "my_unit"), ("highlight", "leads")], headers=analyst
+        )
+        assert (
+            mixed.status_code == 422 and mixed.json()["detail"]["error"] == "reporting_lines_highlight_not_combinable"
+        )
+        refused = client.get(
+            "/api/directory/reporting-lines",
+            params=[("highlight", "leads"), ("highlight", "needs_fixing")],
+            headers=analyst,
+        )
+        assert refused.status_code == 403
+        listed = client.get(
+            "/api/directory/people", params=[("view", "away"), ("view", "leads")], headers=analyst
+        ).json()
+        assert {row["key"]: row["matched_views"] for row in listed["data"]} == {
+            "admin@test.com": ["leads", "away"],
+            "petra@test.com": ["away"],
+        }
+        assert listed["total"] == 2 and listed["views"] == ["leads", "away"]
+        loner = _auth(create_access_token("loner1", "loner@test.com"))
+        nowhere = client.get("/api/directory/people", params={"view": "my_unit"}, headers=loner).json()
+        assert nowhere["view_unavailable"] == "not_in_directory" and nowhere["views"] == []
+        plain = client.get("/api/directory/people", headers=analyst).json()
+        assert all(row["matched_views"] == [] for row in plain["data"])
+        everyone = client.get(
+            "/api/directory/people", params=[("view", "everyone"), ("view", "leads")], headers=analyst
+        )
+        assert everyone.status_code == 422 and everyone.json()["detail"]["error"] == "people_view_not_combinable"

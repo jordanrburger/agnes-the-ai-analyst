@@ -25,6 +25,7 @@ import pytest
 
 import app.api.collections as collections_api
 from src.db import get_system_db
+from tests._wait import wait_until
 
 
 def _auth(token: str) -> dict:
@@ -933,6 +934,8 @@ def test_list_collections_session_principal_filters_without_crash(seeded_app):
     intersection — not see every collection.
     """
 
+    from fastapi import Response
+
     from app.api.collections import list_collections
     from app.auth.session_principal import AgentPrincipal
     from src.repositories import file_corpora_repo
@@ -941,8 +944,14 @@ def test_list_collections_session_principal_filters_without_crash(seeded_app):
     granted = repo.create(name="SP Granted", slug="sp-granted", description=None, created_by="admin1")
     other = repo.create(name="SP Other", slug="sp-other", description=None, created_by="admin1")
 
-    principal = AgentPrincipal(session_id="chat_sp", agent_id="agent-restricted", owner_user_id="analyst1", owner_email="analyst@test.com", intersection={"collection": frozenset({granted})})
-    result = list_collections(user=principal)
+    principal = AgentPrincipal(
+        session_id="chat_sp",
+        agent_id="agent-restricted",
+        owner_user_id="analyst1",
+        owner_email="analyst@test.com",
+        intersection={"collection": frozenset({granted})},
+    )
+    result = list_collections(response=Response(), user=principal)
     ids = {c["id"] for c in result["items"]}
     assert granted in ids
     assert other not in ids
@@ -1689,6 +1698,21 @@ def _signal_when_move_reaches_its_lock(monkeypatch, entered):
     return reached
 
 
+class _ObservedLock:
+    def __init__(self):
+        self._lock = threading.Lock()
+        self.contended = threading.Event()
+
+    def __enter__(self):
+        if not self._lock.acquire(blocking=False):
+            self.contended.set()
+            self._lock.acquire()
+        return self
+
+    def __exit__(self, *_exc):
+        self._lock.release()
+
+
 async def _during_held_step(c, entered, released, held_request, overlapping_request, settled):
     transport = httpx.ASGITransport(app=c.app)
     async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
@@ -1791,19 +1815,21 @@ def test_move_does_not_retire_a_source_an_upload_is_writing_into(seeded_app, mon
 
     c, src_id, move, upload = _single_file_move_and_upload(seeded_app, "Upserting")
     entered, released = threading.Event(), threading.Event()
-    real_upsert = collections_api._upsert_corpus_file
+    real_upsert = collections_api._write_corpus_file
 
     def _held_upsert(*args, **kwargs):
         entered.set()
         assert released.wait(60)
         return real_upsert(*args, **kwargs)
 
-    monkeypatch.setattr(collections_api, "_upsert_corpus_file", _held_upsert)
-    reached = _signal_when_move_reaches_its_lock(monkeypatch, entered)
+    monkeypatch.setattr(collections_api, "_write_corpus_file", _held_upsert)
+    lock = _ObservedLock()
+    monkeypatch.setattr(collections_api, "_corpus_file_write_lock", lock)
 
-    uploaded, moved, health = asyncio.run(
-        _during_held_step(c, entered, released, upload, move, lambda _move: asyncio.to_thread(reached.wait, 30))
-    )
+    def _move_blocked_or_done(moving):
+        return asyncio.to_thread(wait_until, lambda: lock.contended.is_set() or moving.done(), 30)
+
+    uploaded, moved, health = asyncio.run(_during_held_step(c, entered, released, upload, move, _move_blocked_or_done))
 
     assert uploaded.status_code == 201, uploaded.text
     assert moved.status_code == 200, moved.text
@@ -1939,6 +1965,94 @@ def test_ingest_reingest_and_replace_succeed_while_a_reader_holds_the_extract(se
     meta = dict(reader.execute("SELECT table_name, rows FROM fresh._meta").fetchall())
     reader.close()
     assert meta == {tables[first]: 3, tables[second]: 2}
+
+
+def test_reingest_keeps_the_schema_of_a_preexisting_workbook(seeded_app, tmp_path, monkeypatch):
+    from src.ingest.spreadsheet import XLSX_SCHEMAS_KEY, open_xlsx
+    from src.repositories import corpus_files_repo
+    from tests.spreadsheet_fixtures import write_late_text_workbook
+
+    client = seeded_app["client"]
+    headers = _auth(seeded_app["admin_token"])
+    collection = client.post("/api/collections", json={"name": "Legacy workbook"}, headers=headers).json()
+    corpus_id = collection["id"]
+    book = write_late_text_workbook(tmp_path / "operations.xlsx")
+    with monkeypatch.context() as legacy:
+        legacy.setattr(
+            "src.ingest.tabular.open_xlsx", lambda conn, path, *, sheet: open_xlsx(conn, path, sheet=sheet, legacy=True)
+        )
+        uploaded = client.post(
+            f"/api/collections/{corpus_id}/files",
+            headers=headers,
+            files={
+                "files": (
+                    book.name,
+                    book.read_bytes(),
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                )
+            },
+        )
+    assert uploaded.status_code == 201, uploaded.text
+    file_id = uploaded.json()[0]["file_id"]
+    repo = corpus_files_repo()
+    detail = repo.get(file_id)["processing_detail"]
+    table_id = detail["derived_table_id"]
+    assert detail.pop(XLSX_SCHEMAS_KEY)[table_id]["column_types"] == {"id": "VARCHAR", "note": "VARCHAR"}
+    repo.set_status(file_id, status="indexed", detail=detail)
+
+    reingest = client.post(f"/api/collections/{corpus_id}/files/{file_id}/reingest", headers=headers)
+    assert reingest.status_code == 202, reingest.text
+    row = repo.get(file_id)
+    assert row["processing_status"] == "indexed"
+    assert row["processing_detail"][XLSX_SCHEMAS_KEY][table_id]["column_types"] == {"id": "VARCHAR", "note": "VARCHAR"}
+
+
+def test_incompatible_xlsx_replacement_keeps_the_existing_table(seeded_app, tmp_path):
+    from openpyxl import Workbook
+
+    from src.repositories import corpus_files_repo
+
+    client = seeded_app["client"]
+    headers = _auth(seeded_app["admin_token"])
+    collection = client.post("/api/collections", json={"name": "Replacement workbook"}, headers=headers).json()
+    corpus_id = collection["id"]
+    book = tmp_path / "amounts.xlsx"
+
+    def upload(value):
+        workbook = Workbook()
+        workbook.active.append(["amount"])
+        workbook.active.append([value])
+        workbook.save(book)
+        response = client.post(
+            f"/api/collections/{corpus_id}/files",
+            headers=headers,
+            files={
+                "files": (
+                    book.name,
+                    book.read_bytes(),
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                )
+            },
+            data={"paths": book.name},
+        )
+        assert response.status_code == 201, response.text
+        return response.json()[0]["file_id"]
+
+    file_id = upload(12)
+    detail = corpus_files_repo().get(file_id)["processing_detail"]
+    table_id = detail["derived_table_id"]
+    assert upload("n/a") == file_id
+    row = corpus_files_repo().get(file_id)
+    assert row["processing_status"] == "needs_review"
+    assert (
+        "Column 'amount' contains a value that does not fit its existing DOUBLE type"
+        in row["processing_detail"]["reason"]
+    )
+    assert "The previous table is still available" in row["processing_detail"]["reason"]
+    assert row["processing_detail"]["derived_table_ids"] == [table_id]
+    query = client.post("/api/query", json={"sql": f"SELECT sum(amount) FROM {table_id}"}, headers=headers)
+    assert query.status_code == 200, query.text
+    assert query.json()["rows"] == [[12]]
 
 
 def test_reingest_resets_status_and_reruns(seeded_app, tmp_path):
@@ -2227,6 +2341,38 @@ class TestFileUpsert:
         assert second.json()[0]["processing_status"] == "indexed"
         assert second.json()[0]["processing_detail"]["chunk_count"] == 3
 
+    def test_reupload_unchanged_markdown_indexed_before_sections_is_cut_into_sections(self, seeded_app):
+        c = seeded_app["client"]
+        corpus_id = self._create_and_grant(seeded_app, "Upsert Sections")
+        body = b"# Page\n\nIntro.\n\n## Key requirements\n\nMust start a job.\n\n## Out of scope\n\nNo retries.\n"
+
+        def upload():
+            return c.post(
+                f"/api/collections/{corpus_id}/files",
+                files={"files": ("a.md", io.BytesIO(body), "text/markdown")},
+                data={"paths": "docs/a.md"},
+                headers=_auth(seeded_app["analyst_token"]),
+            )
+
+        first = upload()
+        assert first.status_code == 201, first.text
+        file_id = first.json()[0]["file_id"]
+
+        from src.ingest.markdown_sections import SECTION_VERSION
+        from src.repositories import corpus_chunks_repo, corpus_files_repo
+
+        files = corpus_files_repo()
+        files.set_status(file_id, status="indexed", detail={"tier": 1, "kind": "document", "chunk_count": 1})
+
+        assert upload().status_code == 201
+        detail = files.get(file_id)["processing_detail"]
+        assert detail["sections"] == SECTION_VERSION
+        paths = {chunk["section_path"] for chunk in corpus_chunks_repo().list_for_file(file_id)}
+        assert "Page > Key requirements" in paths and "Page > Out of scope" in paths
+
+        assert upload().status_code == 201
+        assert files.get(file_id)["processing_detail"] == detail
+
     def test_reupload_same_path_unchanged_content_retries_a_failed_row(self, seeded_app):
         """The unchanged-sha256 short-circuit must not strand a row whose
         ingest never completed. Re-uploading the identical bytes is the
@@ -2292,7 +2438,7 @@ class TestFileUpsert:
 
         real_ingest = _runner.ingest_file
 
-        def _spy(file_id):
+        def _spy(file_id, **kwargs):
             called.append(file_id)
             return real_ingest(file_id)
 
@@ -3226,8 +3372,6 @@ class TestFilePreview:
         (the /api/collections list regression above) — and its authority is its
         intersection, so a collection outside that set previews as 404 even
         though the underlying owner is an admin."""
-        import asyncio
-
         import pytest
         from fastapi import HTTPException as _HTTPException
 
@@ -3244,7 +3388,13 @@ class TestFilePreview:
         fid_out = corpus_files_repo().add(
             corpus_id=outside, filename="out.txt", sha256="s", file_type="txt", size_bytes=1, storage_path=None
         )
-        principal = AgentPrincipal(session_id="chat_sp_preview", agent_id="agent-restricted", owner_user_id="analyst1", owner_email="analyst@test.com", intersection={"collection": frozenset({inside})})
+        principal = AgentPrincipal(
+            session_id="chat_sp_preview",
+            agent_id="agent-restricted",
+            owner_user_id="analyst1",
+            owner_email="analyst@test.com",
+            intersection={"collection": frozenset({inside})},
+        )
 
         # Inside the intersection: reached. These rows carry no blob, and a
         # textual row without one degrades to the explanatory shape rather than
@@ -3328,6 +3478,35 @@ class TestTieredAudienceDocumentText:
             )
         assert r.status_code in (200, 201, 422), r.text
         return r.json()[0]["file_id"]
+
+    def test_scoped_chunk_reads_neighbors_and_respects_text_visibility(self, seeded_app):
+        from src.repositories import corpus_chunks_repo, corpus_files_repo
+
+        cid, _ = self._tiered_collection(seeded_app, "Design notes")
+        fid = self._upload(seeded_app, cid, "notes.md", b"Original notes", "text/markdown")
+        repo = corpus_chunks_repo()
+        repo.delete_for_file(fid)
+        repo.add_many(
+            [
+                {"corpus_id": cid, "file_id": fid, "ordinal": i, "text": t, "section_path": f"Section {i}"}
+                for i, t in enumerate(("Other topic", "Workspace exchange", "Applies only when configured", "End"))
+            ]
+        )
+        corpus_files_repo().set_status(fid, status="indexed")
+        hit = repo.list_for_file(fid)[1]["id"]
+        url = f"/api/collections/{cid}/files/{fid}/preview"
+        r = seeded_app["client"].get(url, params={"chunk_id": hit}, headers=_auth(seeded_app["analyst_token"]))
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["chunk_id"] == hit and body["source"] == "chunk"
+        assert [p["section_path"] for p in body["chunks"]] == ["Section 0", "Section 1", "Section 2"]
+        assert body["text"] == "Other topic\n\nWorkspace exchange\n\nApplies only when configured"
+        denied = seeded_app["client"].get(url, params={"chunk_id": hit}, headers=_auth(seeded_app["km_admin_token"]))
+        assert denied.status_code == 200 and denied.json()["text"] is None
+        assert "chunks" not in denied.json()
+        repo.delete_for_file(fid)
+        stale = seeded_app["client"].get(url, params={"chunk_id": hit}, headers=_auth(seeded_app["analyst_token"]))
+        assert stale.status_code == 404 and stale.json()["detail"] == "chunk_not_found"
 
     def test_top_class_caller_gets_raw_and_preview(self, seeded_app):
         cid, _top_group = self._tiered_collection(seeded_app, "Tiered Top")
@@ -4266,3 +4445,206 @@ class TestCollectionSourceProjection:
         )
         assert patched.status_code == 200, patched.text
         assert patched.json()["source"] is None
+
+
+def _count_collection_rebuilds(monkeypatch, corpus_id: str) -> list[str]:
+    from src.orchestrator import SyncOrchestrator
+
+    calls: list[str] = []
+    original = SyncOrchestrator.rebuild_source
+
+    def counting(self, source_name):
+        if source_name == f"collection_{corpus_id}":
+            calls.append(source_name)
+        return original(self, source_name)
+
+    monkeypatch.setattr(SyncOrchestrator, "rebuild_source", counting)
+    return calls
+
+
+def _run_queued(kind: str) -> int:
+    from app.worker import kinds as kinds_mod
+    from src.repositories import jobs_repo
+
+    handler = {
+        "collections-purge": kinds_mod._run_collections_purge,
+        "collections-rebuild": kinds_mod._run_collections_rebuild,
+    }[kind]
+    jobs = sorted(jobs_repo().list(kind=kind, status="queued", limit=500), key=lambda j: j["created_at"])
+    for job in jobs:
+        handler(job["payload_json"])
+        jobs_repo().cancel(job["id"], error="ran_in_test")
+    return len(jobs)
+
+
+def _tabular_collection(seeded_app, name: str) -> str:
+    corpus_id = (
+        seeded_app["client"]
+        .post("/api/collections", json={"name": name}, headers=_auth(seeded_app["analyst_token"]))
+        .json()["id"]
+    )
+    _seed_collection_grant(corpus_id, "analyst1")
+    return corpus_id
+
+
+def _statuses(file_ids: list[str]) -> list[str]:
+    from src.repositories import corpus_files_repo
+
+    return [corpus_files_repo().get(fid)["processing_status"] for fid in file_ids]
+
+
+def test_tabular_burst_in_one_request_rebuilds_once_single_box(seeded_app, monkeypatch):
+    corpus_id = _tabular_collection(seeded_app, "Burst Single Box")
+    rebuilds = _count_collection_rebuilds(monkeypatch, corpus_id)
+
+    up = seeded_app["client"].post(
+        f"/api/collections/{corpus_id}/files",
+        files=[("files", (f"t{i}.csv", io.BytesIO(f"a,b\n{i},2\n".encode()), "text/csv")) for i in range(5)],
+        headers=_auth(seeded_app["analyst_token"]),
+    )
+
+    assert up.status_code == 201, up.text
+    assert _statuses([f["file_id"] for f in up.json()]) == ["indexed"] * 5
+    assert len(rebuilds) == 1
+
+
+def test_tabular_burst_rebuilds_once_role_split(seeded_app, monkeypatch):
+    from app.roles import Role
+
+    corpus_id = _tabular_collection(seeded_app, "Burst Role Split")
+    monkeypatch.setattr("app.roles.role_enabled", lambda r: r != Role.WORKER)
+    rebuilds = _count_collection_rebuilds(monkeypatch, corpus_id)
+
+    file_ids = []
+    for i in range(5):
+        resp = _upload_csv(seeded_app, corpus_id, f"t{i}.csv", f"a,b\n{i},2\n".encode())
+        assert resp.status_code == 201, resp.text
+        file_ids.append(resp.json()[0]["file_id"])
+
+    assert _run_queued("collections-purge") == 5
+    assert _statuses(file_ids) == ["processing"] * 5
+    assert rebuilds == []
+    assert _run_queued("collections-rebuild") == 1
+    assert _statuses(file_ids) == ["indexed"] * 5
+    assert len(rebuilds) == 1
+
+
+def test_reingest_of_a_tabular_file_rebuilds_once(seeded_app, monkeypatch):
+    from app.roles import Role
+
+    corpus_id = _tabular_collection(seeded_app, "Reingest Once")
+    file_id = _upload_csv(seeded_app, corpus_id, "r.csv", b"a,b\n1,2\n").json()[0]["file_id"]
+    assert _statuses([file_id]) == ["indexed"]
+    monkeypatch.setattr("app.roles.role_enabled", lambda r: r != Role.WORKER)
+    rebuilds = _count_collection_rebuilds(monkeypatch, corpus_id)
+
+    r = seeded_app["client"].post(
+        f"/api/collections/{corpus_id}/files/{file_id}/reingest", headers=_auth(seeded_app["admin_token"])
+    )
+    assert r.status_code == 202, r.text
+    _run_queued("collections-purge")
+    _run_queued("collections-rebuild")
+
+    assert _statuses([file_id]) == ["indexed"]
+    assert len(rebuilds) == 1
+
+
+def test_failed_reingest_after_purge_still_rebuilds_the_source(seeded_app, monkeypatch):
+    from app.roles import Role
+    from src.ingest.collection_lock import master_view_answers
+    from src.repositories import corpus_files_repo
+
+    corpus_id = _tabular_collection(seeded_app, "Reingest Fails")
+    file_id = _upload_csv(seeded_app, corpus_id, "f.csv", b"a,b\n1,2\n").json()[0]["file_id"]
+    table_id = corpus_files_repo().get(file_id)["processing_detail"]["derived_table_id"]
+    assert master_view_answers(table_id)
+    monkeypatch.setattr("app.roles.role_enabled", lambda r: r != Role.WORKER)
+    monkeypatch.setattr(
+        "src.ingest.runner.ingest_tabular_detailed", lambda *a, **k: (_ for _ in ()).throw(OSError("disk"))
+    )
+    rebuilds = _count_collection_rebuilds(monkeypatch, corpus_id)
+
+    r = seeded_app["client"].post(
+        f"/api/collections/{corpus_id}/files/{file_id}/reingest", headers=_auth(seeded_app["admin_token"])
+    )
+    assert r.status_code == 202, r.text
+    _run_queued("collections-purge")
+    assert _statuses([file_id]) == ["rejected"]
+    _run_queued("collections-rebuild")
+
+    assert len(rebuilds) == 1
+    assert not master_view_answers(table_id)
+
+
+def test_a_file_waiting_on_a_queued_rebuild_is_not_read_as_a_crashed_ingest(seeded_app):
+    from datetime import datetime, timedelta
+
+    from app.api.collections import REINGEST_STALE_PROCESSING_MINUTES
+    from src.ingest.collection_rebuild import schedule_collection_rebuild
+    from src.repositories import corpus_files_repo, jobs_repo
+
+    corpus_id = _tabular_collection(seeded_app, "Long Wait")
+    file_id = _upload_csv(seeded_app, corpus_id, "w.csv", b"a,b\n1,2\n", paths="w.csv").json()[0]["file_id"]
+    detail = corpus_files_repo().get(file_id)["processing_detail"]
+    corpus_files_repo().set_status(file_id, status="processing", detail={**detail, "awaiting_rebuild": True})
+
+    def backdate() -> None:
+        stale_at = datetime.now(UTC) - timedelta(minutes=REINGEST_STALE_PROCESSING_MINUTES + 5)
+        conn = get_system_db()
+        conn.execute("UPDATE corpus_files SET updated_at = ? WHERE id = ?", [stale_at.replace(tzinfo=None), file_id])
+        conn.close()
+
+    schedule_collection_rebuild(corpus_id)
+    url = f"/api/collections/{corpus_id}/files/{file_id}/reingest"
+    c = seeded_app["client"]
+
+    backdate()
+    waiting = c.post(url, headers=_auth(seeded_app["admin_token"]))
+    reupload = _upload_csv(seeded_app, corpus_id, "w.csv", b"a,b\n1,2\n", paths="w.csv")
+    for job in jobs_repo().list(kind="collections-rebuild", status="queued", limit=500):
+        jobs_repo().cancel(job["id"], error="rebuild_job_lost")
+    backdate()
+    recovered = c.post(url, headers=_auth(seeded_app["admin_token"]))
+
+    assert waiting.status_code == 409, waiting.text
+    assert reupload.status_code == 201 and reupload.json()[0]["processing_status"] == "processing"
+    assert recovered.status_code == 202, recovered.text
+    assert _statuses([file_id]) == ["indexed"]
+
+
+def test_a_rebuild_requested_while_one_runs_queues_a_follow_up(seeded_app, monkeypatch):
+    from datetime import timedelta
+
+    from src.ingest import collection_rebuild
+    from src.ingest.collection_rebuild import collection_rebuild_live, rebuild_job_key, schedule_collection_rebuild
+    from src.repositories import jobs_repo
+
+    corpus_id = _tabular_collection(seeded_app, "Rebuild Follow Up")
+    monkeypatch.setattr(collection_rebuild, "BURST_WINDOW", timedelta(0))
+    schedule_collection_rebuild(corpus_id)
+    claimed = jobs_repo().claim_next(kinds=[collection_rebuild.REBUILD_JOB_KIND], worker_id="test-worker")
+    assert claimed["idempotency_key"] == rebuild_job_key(corpus_id)
+
+    schedule_collection_rebuild(corpus_id)
+    schedule_collection_rebuild(corpus_id)
+
+    live = jobs_repo().list_by_idempotency_prefix(rebuild_job_key(corpus_id), statuses=("queued", "running"))
+    assert sorted(job["status"] for job in live) == ["queued", "running"]
+    assert collection_rebuild_live(corpus_id)
+
+
+def test_an_unchanged_retry_of_a_policied_file_keeps_the_policy(seeded_app):
+    from src.repositories import corpus_files_repo, table_registry_repo
+
+    corpus_id = _tabular_collection(seeded_app, "Policy Retry")
+    file_id = _upload_csv(seeded_app, corpus_id, "c.csv", b"x,y\n1,2\n", paths="c.csv").json()[0]["file_id"]
+    table_id = _policy_the_derived_row(corpus_id)
+    corpus_files_repo().set_status(file_id, status="needs_review", detail={"reason": "view missing"})
+
+    r = _upload_csv(seeded_app, corpus_id, "c.csv", b"x,y\n1,2\n", paths="c.csv")
+
+    assert r.status_code == 201, r.text
+    row = corpus_files_repo().get(file_id)
+    assert row["processing_status"] == "needs_review"
+    assert row["processing_detail"]["reason"].startswith("access_policy_protected_row")
+    assert table_registry_repo().get(table_id)["access_policy_sql"]

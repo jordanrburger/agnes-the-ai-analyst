@@ -95,6 +95,7 @@ from src.corporate_memory.who_decides import curators_domain_sets, needs_curator
 from src.repositories import (
     RequiresPostgresBackend,
     chat_session_repo,
+    decision_requests_repo,
     improvement_proposals_repo,
     memory_checks_repo,
     memory_item_usage_repo,
@@ -364,6 +365,14 @@ class ConflictItemOut(BaseModel):
     title: str | None
 
 
+class ProposalConflictRequestOut(BaseModel):
+    id: str
+    status: str = Field(
+        description="The decision request's status: `open` while the people behind each version can settle it, then "
+        "`decided`, or `withdrawn` once the proposal was decided in memory review."
+    )
+
+
 class TeamHintGroupOut(BaseModel):
     id: str
     name: str
@@ -629,6 +638,13 @@ class MemoryProposalOut(MemoryProposalSummaryOut):
         description="Open repeated-teaching Topic Findings on the Topics or Categories the evidence conversations "
         "sit in: people there keep teaching or correcting the assistant. Context for the reviewer, with no counts of "
         "people; empty when Topic Findings are off.",
+    )
+    conflict_request: ProposalConflictRequestOut | None = Field(
+        None,
+        description="For a contradiction, the decision request filed for it (origin `memory_conflict`): the open one, "
+        "else the latest. Settle it with `POST /api/decision-requests/{request_id}/decision` and "
+        "`memory_conflict_choice`. Null for any other proposal, when none was filed, or when the caller may not "
+        "see the request.",
     )
 
 
@@ -954,6 +970,12 @@ class MemoryRetireIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     note: str | None = Field(None, max_length=2000, description="Why the item is retired; kept on the item.")
+    expected_revision: int | None = Field(
+        None,
+        ge=1,
+        description="Retire only while the item is still at this revision; otherwise `409 item_changed`, so a "
+        "retire confirmed on an older wording never removes a newer one.",
+    )
 
 
 class MemoryReachPreviewOut(BaseModel):
@@ -987,6 +1009,16 @@ class MemoryAutopilotResultOut(BaseModel):
     trimmed: bool = False
 
 
+class MemoryAutopilotMergeOut(BaseModel):
+    source_gap_id: str
+    into: str
+
+
+class MemoryAutopilotRepairOut(BaseModel):
+    converted: list[str] = Field(default_factory=list)
+    merged: list[MemoryAutopilotMergeOut] = Field(default_factory=list)
+
+
 class MemoryAutopilotRunOut(BaseModel):
     open: int
     remaining: int
@@ -996,6 +1028,14 @@ class MemoryAutopilotRunOut(BaseModel):
     skipped: int
     error: int
     results: list[MemoryAutopilotResultOut]
+    repaired: MemoryAutopilotRepairOut = Field(default_factory=lambda: MemoryAutopilotRepairOut())
+    questions_answered: int = Field(
+        0, description="Open knowledge questions this run closed because a stored fact answers them."
+    )
+    budget_used: int | None = Field(
+        None,
+        description="How much of `limit` the run used: proposals decided, failed, or held after a model call.",
+    )
 
 
 class MemorySourceGapPromotionIn(BaseModel):
@@ -1255,7 +1295,9 @@ def _summary(
     shared_with = sharing.describe(scope, domain_ids).as_dict()
     return {
         "gap_kind": gap_kind(payload) if gap else None,
-        "routed_to": _gap_route(payload, owners or {}, names or {}, owner_reach or {}) if gap and row["status"] in OPEN_STATUSES else None,
+        "routed_to": _gap_route(payload, owners or {}, names or {}, owner_reach or {})
+        if gap and row["status"] in OPEN_STATUSES
+        else None,
         "id": row["id"],
         "target_kind": row["target_kind"],
         "action": row["action"],
@@ -1651,6 +1693,7 @@ def _proposal(
                 "evidence_withheld": True,
                 "evidence_summary": _evidence_summary(rows, evidence),
                 "verification": _verification(latest, reviewer),
+                "conflict_request": _conflict_request(row, reviewer),
             }
         )
     names = _user_names(
@@ -1679,8 +1722,23 @@ def _proposal(
             "evidence": _evidence_list(rows, names, reviewer),
             "verification": _verification(latest, reviewer),
             "topic_findings": _teaching_findings(rows),
+            "conflict_request": _conflict_request(row, reviewer),
         }
     )
+
+
+def _conflict_request(row: dict[str, Any], reviewer: _Reviewer) -> ProposalConflictRequestOut | None:
+    from src.company_decisions.requests import can_see, caller_for
+
+    if not is_conflict(row):
+        return None
+    try:
+        found = decision_requests_repo().memory_conflict_for(row["id"])
+    except RequiresPostgresBackend:
+        return None
+    if found is None or not can_see(caller_for(reviewer.user, person_credential=True, via="web"), found):
+        return None
+    return ProposalConflictRequestOut(id=found["id"], status=found["status"])
 
 
 def _evidence_summary(rows: Sequence[dict[str, Any]], counts: Mapping[str, Any]) -> MemoryEvidenceSummaryOut:
@@ -2169,7 +2227,9 @@ def decide_memory_proposal(
     if body.groups:
         raise HTTPException(status_code=422, detail={"error": "groups_not_applicable"})
     guard = {"expected_statement", "expected_title", "as_new_item", "groups"}
-    edits = body.model_dump(exclude={"decision", "note", *guard}, exclude_none=True) if body.decision == "approve" else {}
+    edits = (
+        body.model_dump(exclude={"decision", "note", *guard}, exclude_none=True) if body.decision == "approve" else {}
+    )
     as_decision_owner = reviewer.decides_as_owner(row)
     try:
         result = decide(
@@ -2622,7 +2682,13 @@ def retire_memory_item(item_id: str, body: MemoryRetireIn, reviewer: _Reviewer =
     left open.
     """
     try:
-        retired = retire_item(item_id, curated=reviewer.curated, actor_id=reviewer.id, note=body.note)
+        retired = retire_item(
+            item_id,
+            curated=reviewer.curated,
+            actor_id=reviewer.id,
+            note=body.note,
+            expected_revision=body.expected_revision,
+        )
     except ReviewError as exc:
         if exc.code == "target_not_active" and _close_retire_proposals(item_id, reviewer, body.note):
             invalidate_counts()
@@ -2763,7 +2829,13 @@ def run_memory_autopilot(body: MemoryAutopilotRunIn, _admin: dict = Depends(requ
     Goes through every open memory proposal, oldest first, and judges up to `limit` of them with one model call
     each: an approved one is stored by Agnes, a rejected one closes with the reason in `decision_note`. A conflict,
     a proposal naming an agreed metric or glossary term, or one that widens an item is held for people instead
-    (a conflict also gets its decision request). `remaining` counts the open proposals this run did not reach.
+    (a conflict also gets its decision request), except a conflict settled by agreement: when more people
+    independently back one newer version than the stored item and every other version, and no person has settled
+    that item, the version is applied and the other conflicts on the item are rejected; only the proposal the run
+    reached is counted, under `approved` or `rejected`. A run makes at most `limit` such agreement model calls.
+    `remaining` counts the open proposals this run did not reach.
+    Before judging, an open source gap that carries `resolve_conflict` is turned into a memory contradiction, or
+    merged into the open contradiction about the same stored item; `repaired` lists both.
     With `rejected: true` it instead reopens up to `limit` proposals Agnes rejected and judges them again.
     """
     if not autopilot_on():
@@ -2776,6 +2848,8 @@ def run_memory_autopilot(body: MemoryAutopilotRunIn, _admin: dict = Depends(requ
         params={
             "rejudged": body.rejected,
             **{key: swept.get(key, 0) for key in ("open", "remaining", "approved", "rejected", "held", "error")},
+            "converted": len((swept.get("repaired") or {}).get("converted") or []),
+            "merged": len((swept.get("repaired") or {}).get("merged") or []),
         },
         result="success",
     )

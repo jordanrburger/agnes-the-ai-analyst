@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import unicodedata
 from collections import Counter
+from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -19,6 +20,8 @@ WINDOW_DAYS = 7
 PER_RUN = 20
 PER_DAY = 50
 PER_USER_PER_WEEK = 3
+INELIGIBLE = "ineligible"
+FILED_OUTCOMES = frozenset({"opened", "joined", "already_reported", "decided_since"})
 QUESTION_CHARS = 500
 WHAT_CHARS = 120
 LAPTOP_SOURCE = "analyst"
@@ -73,16 +76,14 @@ def exclusion(row: dict[str, Any]) -> str | None:
     return None
 
 
-def report_for(row: dict[str, Any]) -> dict[str, Any]:
-    question = _clean(row["task_summary"], QUESTION_CHARS)
-    what = _clean(row["task_label"], WHAT_CHARS)
+def _report(*, user_id: str, session_kind: str, session_id: str, question: str, what: str) -> dict[str, Any]:
     return {
-        "user_id": row["user_id"],
+        "user_id": user_id,
         "agent_id": None,
         "credential": "system",
         "surface": SESSION_ANALYSIS_SURFACE,
-        "session_kind": CHAT_SESSION if row["source"] == "chat" else str(row.get("client") or LAPTOP_SOURCE),
-        "session_id": row["thread_id"],
+        "session_kind": session_kind,
+        "session_id": session_id,
         "missing": "data",
         "question": question,
         "question_key": normalise_key(question),
@@ -93,6 +94,68 @@ def report_for(row: dict[str, Any]) -> dict[str, Any]:
         "connector": None,
         "sources": [],
     }
+
+
+def report_for(row: dict[str, Any]) -> dict[str, Any]:
+    return _report(
+        user_id=row["user_id"],
+        session_kind=CHAT_SESSION if row["source"] == "chat" else str(row.get("client") or LAPTOP_SOURCE),
+        session_id=row["thread_id"],
+        question=_clean(row["task_summary"], QUESTION_CHARS),
+        what=_clean(row["task_label"], WHAT_CHARS),
+    )
+
+
+def file_report(
+    reports: Any, report: dict[str, Any], *, ended_at: datetime | None, now: datetime
+) -> tuple[str, dict[str, Any] | None]:
+    outcome, filed = reports.file_found(
+        report,
+        ended_at=ended_at,
+        day_since=now - timedelta(days=1),
+        per_day=PER_DAY,
+        user_since=now - timedelta(days=WINDOW_DAYS),
+        per_user=PER_USER_PER_WEEK,
+    )
+    if filed is not None:
+        log_safe(
+            user_id=SESSION_ANALYSIS_OPENER,
+            action="session_analysis.data_request.filed",
+            resource=f"cant_answer_report:{filed['id']}",
+            params={"data_request": filed["destination_id"], "outcome": outcome},
+            client_kind="system",
+        )
+    return outcome, filed
+
+
+def file_found_report(signal: Mapping[str, Any], what: str) -> tuple[str, str | None]:
+    source = signal.get("source")
+    user_id = signal.get("user_id")
+    session_id = signal.get("thread_id")
+    question = _clean(signal.get("statement"), QUESTION_CHARS) or _clean(signal.get("subject"), QUESTION_CHARS)
+    label = _clean(what, WHAT_CHARS)
+    if source not in (CHAT_SESSION, LAPTOP_SOURCE) or not user_id or not session_id or not question or not label:
+        return INELIGIBLE, None
+    report = _report(
+        user_id=str(user_id),
+        session_kind=CHAT_SESSION if source == CHAT_SESSION else LAPTOP_SOURCE,
+        session_id=str(session_id),
+        question=question,
+        what=label,
+    )
+    ended_at = signal.get("conversation_end")
+    outcome, filed = file_report(
+        cant_answer_reports_repo(),
+        report,
+        ended_at=ended_at if isinstance(ended_at, datetime) else None,
+        now=datetime.now(UTC),
+    )
+    if filed is None:
+        return outcome, None
+    from app.services.admin_queue_notify import refresh_waiting_counts
+
+    refresh_waiting_counts()
+    return outcome, str(filed["destination_id"])
 
 
 def _enabled() -> bool:
@@ -122,23 +185,8 @@ def run(*, now: datetime | None = None) -> dict[str, Any]:
             if counts["opened"] + counts["joined"] >= PER_RUN:
                 counts["over_run_cap"] += 1
                 continue
-            outcome, filed = reports.file_found(
-                report_for(row),
-                ended_at=row.get("ended_at"),
-                day_since=now - timedelta(days=1),
-                per_day=PER_DAY,
-                user_since=now - timedelta(days=WINDOW_DAYS),
-                per_user=PER_USER_PER_WEEK,
-            )
+            outcome, _filed = file_report(reports, report_for(row), ended_at=row.get("ended_at"), now=now)
             counts[outcome] += 1
-            if filed is not None:
-                log_safe(
-                    user_id=SESSION_ANALYSIS_OPENER,
-                    action="session_analysis.data_request.filed",
-                    resource=f"cant_answer_report:{filed['id']}",
-                    params={"data_request": filed["destination_id"], "outcome": outcome},
-                    client_kind="system",
-                )
     if counts["opened"] or counts["joined"]:
         from app.services.admin_queue_notify import refresh_waiting_counts
 

@@ -1,2 +1,0 @@
-### Fixed
-- **Approving a connected tool after the conversation's engine restarted now runs it.** On the Copilot engine, allowing a card for a tool from a connection (saving a memory note, a Linear or GitHub action) after the engine had restarted while the card waited was refused with "The tool call cannot be uniquely paired with its registered execution". The engine restarts in this way when a card is raised during a background compaction, and when a waiting conversation's sandbox comes back.

@@ -313,15 +313,15 @@ def _graph_onboarding_table() -> tuple[list[dict[str, str]], list[dict[str, Any]
 
 
 def _search_index_table() -> tuple[list[dict[str, str]], list[dict[str, Any]]]:
-    from src.ingest.embeddings import embedding_dimension, embedding_model_name
+    from src.ingest.embeddings import configured_embedding_dimension, configured_embedding_model_name
     from src.repositories import ops_export_repo
 
     stats = ops_export_repo().search_index_stats()
     row = {
         "pgvector_installed": stats["pgvector_installed"],
         "postgres_major": stats["postgres_major"],
-        "embedding_model": embedding_model_name(),
-        "embedding_dimension": embedding_dimension(),
+        "embedding_model": configured_embedding_model_name(),
+        "embedding_dimension": configured_embedding_dimension(),
         "chunks_total_estimate": stats["chunks_total_estimate"],
         "chunks_embedded_estimate": stats["chunks_embedded_estimate"],
         "artifact_sections_embedded_percent": stats["artifact_sections_embedded_percent"],

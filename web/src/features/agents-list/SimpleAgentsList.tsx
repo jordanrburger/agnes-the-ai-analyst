@@ -1,16 +1,14 @@
 import { Button, Tooltip } from '@keboola/design'
 import { PlusIcon } from '@keboola/design/icons'
-import { useEffect, useState, type ReactNode } from 'react'
-import { formatNumber, KindTile, StateView, type OverflowMenuItem } from '../../patterns'
-import { ListRow } from '../../patterns/ListRow'
-import { pluralize } from '../../patterns/pluralize'
+import { Fragment, useEffect, useState, type ReactNode } from 'react'
+import { StateView, type OverflowMenuItem } from '../../patterns'
 import { ListPaneHeader } from '../../patterns/ListPaneHeader'
 import { matchesAllTerms } from '../../patterns/quickFilter'
 import { PHONE_QUERY, useNarrow } from '../../patterns/useNarrow'
 import { onListKeys } from './AgentRow'
 import { AgnesRow } from './AgnesRow'
 import { NoMatches } from './NoMatches'
-import { SimpleAgentRow } from './SimpleAgentRow'
+import { SimpleAgentRow, type TopicToggle } from './SimpleAgentRow'
 import { AgentListSkeleton, rememberedListRows, rememberListRows } from './skeletons'
 import type { RowState } from './activity'
 import { searchText, type AgentIndexRow } from './model'
@@ -32,8 +30,10 @@ export interface SimpleAgentsListProps {
   onRename: (agent: AgentIndexRow, name: string) => void
   renamingId: string | null
   onRenameDone: () => void
-  shared: { total: number; listed: number }
-  onShared: () => void
+  under?: (agent: AgentIndexRow) => ReactNode
+  display?: ReactNode
+  preview?: boolean
+  topicToggle?: (agent: AgentIndexRow) => TopicToggle | undefined
 }
 
 export function SimpleAgentsList({
@@ -53,12 +53,14 @@ export function SimpleAgentsList({
   onRename,
   renamingId,
   onRenameDone,
-  shared,
-  onShared,
+  under,
+  display,
+  preview = true,
+  topicToggle,
 }: SimpleAgentsListProps) {
   const phone = useNarrow(PHONE_QUERY)
   const [skeletonRows] = useState(rememberedListRows)
-  const rowCount = agents.length + (shared.total > 0 ? 1 : 0)
+  const rowCount = agents.length
   const unfiltered = term.trim() === ''
   useEffect(() => {
     if (state === 'ready' && unfiltered) rememberListRows(rowCount)
@@ -80,18 +82,22 @@ export function SimpleAgentsList({
       return (
         <section className="agents-simple__list" aria-label="Your agents">
           {shown.map((agent) => (
-            <SimpleAgentRow
-              key={agent.id}
-              agent={agent}
-              brand={brand}
-              open={agent.id === openId}
-              state={stateFor(agent)}
-              renaming={agent.id === renamingId}
-              menu={menuFor(agent)}
-              onOpen={onOpen}
-              onRename={onRename}
-              onRenameDone={onRenameDone}
-            />
+            <Fragment key={agent.id}>
+              <SimpleAgentRow
+                agent={agent}
+                brand={brand}
+                open={agent.id === openId}
+                state={preview ? stateFor(agent) : { ...stateFor(agent), preview: null }}
+                renaming={agent.id === renamingId}
+                menu={menuFor(agent)}
+                onOpen={onOpen}
+                onRename={onRename}
+                onRenameDone={onRenameDone}
+                topicToggle={topicToggle?.(agent)}
+                compact={!preview}
+              />
+              {under?.(agent)}
+            </Fragment>
           ))}
         </section>
       )
@@ -107,7 +113,9 @@ export function SimpleAgentsList({
 
   const body = () => {
     if (state === 'loading')
-      return <AgentListSkeleton rows={skeletonRows} label="Loading your agents…" />
+      return (
+        <AgentListSkeleton rows={skeletonRows} label="Loading your agents…" compact={!preview} />
+      )
     if (state === 'failed')
       return (
         <StateView
@@ -130,19 +138,11 @@ export function SimpleAgentsList({
             unread={stateFor(agnesShown).unread}
             menu={menuFor(agnesShown)}
             onOpen={onOpen}
+            topicToggle={topicToggle?.(agnesShown)}
           />
         ) : null}
+        {agnesShown ? under?.(agnesShown) : null}
         {rows()}
-        {shared.total > 0 && !searching ? (
-          <section className="agents-simple__list" aria-label="Shared with you">
-            <ListRow
-              mark={<KindTile kind="agent" size={28} />}
-              title="Shared with you"
-              sub={`${pluralize(shared.total, 'agent')}, ${formatNumber(shared.listed)} in your list`}
-              onClick={onShared}
-            />
-          </section>
-        ) : null}
       </>
     )
   }
@@ -153,17 +153,20 @@ export function SimpleAgentsList({
         title="Agents"
         phone={phone}
         actions={
-          <Tooltip tooltip="New agent" triggerAsChild>
-            <Button
-              type="button"
-              variant="invisible"
-              size="icon-sm"
-              aria-label="New agent"
-              onClick={onNew}
-            >
-              <PlusIcon aria-hidden size={16} />
-            </Button>
-          </Tooltip>
+          <>
+            {display}
+            <Tooltip tooltip="New agent" triggerAsChild>
+              <Button
+                type="button"
+                variant="invisible"
+                size="icon-sm"
+                aria-label="New agent"
+                onClick={onNew}
+              >
+                <PlusIcon aria-hidden size={16} />
+              </Button>
+            </Tooltip>
+          </>
         }
         search={{
           label: 'Search agents',
@@ -174,7 +177,11 @@ export function SimpleAgentsList({
         }}
       />
       {notices ? <div className="agents-split__notes">{notices}</div> : null}
-      <div className="agents-split__scroll agents-simple" onKeyDown={onListKeys}>
+      <div
+        className="agents-split__scroll agents-simple"
+        data-compact={preview ? undefined : ''}
+        onKeyDown={onListKeys}
+      >
         {body()}
       </div>
     </div>

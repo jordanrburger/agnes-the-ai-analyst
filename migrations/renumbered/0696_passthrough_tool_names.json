@@ -1,0 +1,9 @@
+{
+  "apply": [
+    "0696_user_agent_admin_tools",
+    "0701_app_menu_sections",
+    "0698_agent_flags",
+    "0699_upload_collection_labels"
+  ],
+  "stamp": "0699_upload_collection_labels"
+}

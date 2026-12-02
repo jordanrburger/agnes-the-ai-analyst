@@ -239,6 +239,7 @@ def grants_reaching_user(user_id: str) -> list:
     Reached through the repository factory, so neither half has to know which
     backend it is on.
     """
+    from app.auth.access import _reaches_everyone_scope
     from app.auth.group_sources import group_labels
     from src.repositories import resource_grants_repo, user_group_members_repo
 
@@ -247,7 +248,7 @@ def grants_reaching_user(user_id: str) -> list:
     carrier = carrier_group_id()
 
     out: list = []
-    for row in resource_grants_repo().list_for_groups(list(by_gid)):
+    for row in resource_grants_repo().list_for_groups(list(by_gid), include_everyone=_reaches_everyone_scope(user_id)):
         if audience_id(row, carrier) == EVERYONE_TARGET_ID:
             out.append(
                 dict(

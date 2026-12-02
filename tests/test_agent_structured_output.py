@@ -2591,7 +2591,9 @@ def test_responses_an_evaluator_that_fails_is_a_503_that_keeps_the_paid_answer(e
     # And within that window a retry replays it rather than re-running the (paid) turn.
     again = env["client"].post("/api/v1/agents/support-bot/responses", json=payload, headers=headers)
     assert again.status_code == 503 and len(calls) == 1
-    assert again.json() == body
+    assert body["request_id"] == r.headers["x-request-id"]
+    assert again.headers["x-request-id"] != r.headers["x-request-id"]
+    assert again.json() == {**body, "request_id": again.headers["x-request-id"]}
     assert again.headers["retry-after"] == str(runtime._EVALUATOR_RETRY_AFTER_S)
 
 

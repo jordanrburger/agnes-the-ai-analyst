@@ -36,6 +36,8 @@ Each row says whether your agents use it:
 
 Each agent uses only what you attach to it in the agent's settings; the details of an item list the agents that use it under **Used by**.
 
+An agent's Library listing shows the data packages and memory domains its session can access.
+
 The set of things your agents can use is sometimes called your **stack**, and the CLI's `agnes stack` commands use that word. To see only what's in it, open **Filter** and choose **Agents use it**.
 
 Your admin decides which data you can reach. You decide what your agents do with it.
@@ -163,9 +165,22 @@ What to know:
 
 From a terminal, `agnes collections reindex-folder <collection> <folder or link> --wait` does the same and prints how many files were indexed, unchanged or removed; for a folder of more than about 5,000 files it stops and tells you how many there are, and `--yes` starts it anyway. The chat agent can start it for you too: paste the folder's SharePoint link into the chat and ask it to bring the folder up to date. It asks you first when the folder is that big.
 
+## Reading the context of a search result
+
+Ask your agent to check the paragraphs around a document match when a condition or
+exception could change the answer. From a terminal, run
+`agnes collections search "search terms" --json`, then use the result's IDs
+in `agnes collections cat <corpus_id> <file_id> --chunk-id <chunk_id>`.
+This reads the matching chunk and its immediate neighbors. If the result has
+`matched_on: "filename"`, only the name matched. Run
+`agnes collections cat <corpus_id> <file_id>` without `--chunk-id` to read
+the file from the beginning. You can also omit `--chunk-id` for a content
+match when you want to read the whole file.
 ## Organizing uploaded files
 
 In **Library → Files**, choose **New folder** to create an empty folder. Drag a file into the folder or choose **Move to folder…** in the file’s menu. A folder you create this way keeps its name and opens as a folder even if it contains only one file or you move its last file elsewhere.
+
+For a file listed directly in **Library → Files** with a label such as **Image uploaded** followed by a date, search for `Image uploaded` or the original stored name. The Library page, `agnes library list`, and the Library API and MCP tool all search these names. The date in the label is for display.
 
 An older folder holding one file may still open as that file. Choose **⋯ → Open containing folder** on the file page to see the folder and its actions.
 
@@ -183,7 +198,7 @@ Everything in this section comes from this file alone. When another document you
 
 If there is nothing to show, the section says so, and why when it can: the file has not been read yet, extraction will be retried, the file had no readable text, or extraction failed. A file that is an exact copy of another document says so, and its facts appear on that document instead. Files you upload yourself into an ordinary collection are usually not read into the graph; their page then has no such section.
 
-The file list of a collection also says, under a file, when processing did not cover all of it. A spreadsheet or CSV is loaded as a table rather than read as text, so collection search does not find it and its contents are queried as a table; a workbook with several sheets becomes one table per sheet, and a sheet that could not be loaded is named. An e-mail lists the attachments it skipped. An image that is still waiting says whether image transcription is disabled, no vision model is configured, or its last call failed. A scanned PDF with no text layer says so, because reading it needs OCR. A table that was saved but cannot be queried says so too, and when a re-ingest failed the same way, it says that re-ingesting will not help and the operator of your instance has to look at it.
+The file list of a collection also says, under a file, when processing did not cover all of it. A spreadsheet or CSV is loaded as a table rather than read as text, so collection search does not find it and its contents are queried as a table; a workbook with several sheets becomes one table per sheet, and a sheet that could not be loaded is named. New Excel uploads keep dates and numbers in consistently typed columns. The file names any columns loaded as text because they contain mixed types. Re-ingesting an existing table keeps its column types. If a replacement workbook contains a value that does not fit an existing column type, the file names the column and the previous table stays available. Correct the workbook and upload it again. An e-mail lists the attachments it skipped. An image that is still waiting says whether image transcription is disabled, no vision model is configured, or its last call failed. A scanned PDF with no text layer says so, because reading it needs OCR. A table that was saved but cannot be queried says so too, and when a re-ingest failed the same way, it says that re-ingesting will not help and the operator of your instance has to look at it.
 
 The section shows only what you are allowed to see. If a file was shared with you on its own, you see what that file says, but nothing from the other files in its collection. Some rows may then read **Unnamed**, when the graph cannot tell which name this particular file used.
 
@@ -203,6 +218,10 @@ identifier reuse one Entity. Opposite-direction Relationships can be ingested
 concurrently. Different spellings may still need a reviewed merge.
 
 ### Exact numbers from the knowledge graph
+
+A new instance created from the instance module starts with the settings this
+section and **The knowledge map** below name already turned on, except the one for
+reading permissions per document.
 
 If an admin has turned on **Exact answers from the graph**, your agent and `agnes graph aggregate` can give an exact count, sum, average, median, minimum or maximum over one type of thing or one type of relationship. For example, how many clients use a tool, or the median price of projects above a size:
 
@@ -267,6 +286,8 @@ The map opens in **2D**, where nothing moves while you pick. Scroll to zoom in a
 ### Spreadsheets and CSV files as tables
 
 A spreadsheet or CSV file uploaded to a collection becomes a table you can query. The person who uploaded the file, anyone the collection is shared with, and anyone who gets a data package holding the table can query it under the name the catalog shows for it, in the chat, over MCP or with `agnes query`. `agnes pull` downloads it only as part of a data package you pull; otherwise `agnes query` runs it on the server. Access policies apply to it like to any other table. Whole numbers in a CSV file that are too large for a 64-bit integer, such as long identifiers, keep their exact value: they are stored as an exact decimal, or as text beyond 38 digits, instead of being rounded. Upload it in the [Library](/library): **Add**, then **Upload files** (on the Files tab it is a button of its own). It starts private to you: share the collection, or ask an admin to add the table to a data package. On an instance that shares admin uploads automatically, an admin's upload starts shared with Everyone. The file's page in the Library shows the name of the table it became under **Table**, with a button that copies it. In a workflow you pick the table by the file's name instead (see [Data for workflow agents](/documentation/workflow-data)).
+
+By default, the catalog description for an uploaded table includes the collection's name. People who can access the table through a data package can see that name.
 
 The Library also takes macro-enabled workbooks (`.xlsm`) and Visio diagrams (`.vsdx`). An `.xlsm` becomes one table per sheet, like an `.xlsx`; its macros never run. A `.vsdx` is read as text, page by page: the text in each shape and the connections between shapes, so search and the agent can find and cite a diagram.
 

@@ -22,7 +22,7 @@ DATA_TOO_OLD = "data_too_old"
 
 FEATURE_DISABLED = "feature_disabled"
 SQL_ENTRY = "sql_entry"
-TRUNCATED = "truncated"
+ROW_CAP_EXCEEDED = "row_cap_exceeded"
 INVALID_TIME_VALUES = "invalid_time_values"
 INVALID_TIME_CHECK_FAILED = "invalid_time_check_failed"
 
@@ -106,7 +106,15 @@ def load_pinned(query: Query, conn: Any = None) -> tuple[dict[str, Any] | None, 
     approval_id = str((query.pin or {}).get("approval_id") or "")
     if conn is not None:
         return approvals.get_in(conn, approval_id), approvals.metric_in(conn, metric_id)
-    return approvals.get(approval_id), metric_repo().get(metric_id)
+    from src.request_memo import memoized
+
+    approval = memoized(
+        ("metric_approval", approval_id), lambda: approvals.get(approval_id), tables=("metric_approvals",)
+    )
+    metric = memoized(
+        ("metric_definition", metric_id), lambda: metric_repo().get(metric_id), tables=("metric_definitions",)
+    )
+    return approval, metric
 
 
 def lapse_reason(query: Query, approval: dict[str, Any] | None, metric: dict[str, Any] | None) -> str | None:
@@ -265,6 +273,8 @@ def _evaluate(
     if query is None or query.metric is None:
         return _projection(query, "unverified", SQL_ENTRY, now)
     row = row or {}
+    if row.get("truncated"):
+        return _projection(query, "unverified", ROW_CAP_EXCEEDED, now)
     evidence = row.get("evidence")
     if not isinstance(evidence, dict) or evidence.get("kind") != "metric":
         return _projection(query, "unverified", provenance.PROVENANCE_UNKNOWN, now)
@@ -283,8 +293,6 @@ def _evaluate(
         return _projection(query, "unverified", provenance.PROVENANCE_UNKNOWN, now, evidence)
     if evidence.get("unverified"):
         return _projection(query, "unverified", str(evidence["unverified"]), now, evidence, result_id)
-    if row.get("truncated"):
-        return _projection(query, "unverified", TRUNCATED, now, evidence, result_id)
     expires = evidence.get("expires_at")
     if not expires:
         return _projection(query, "unverified", provenance.PROVENANCE_UNKNOWN, now, evidence, result_id)

@@ -438,6 +438,11 @@ everyone-scoped grant is always `read`. On the DuckDB app-state backend the
 column does not exist: every grant is `read`, owners and admins keep edit, and
 asking for `edit` answers the typed `501`.
 
+A grant on an individual Document makes it discoverable in the Library and
+in document search. Collection listings, folder browsing and collection Stack
+membership still require access to the collection. Document-mode SharePoint
+permissions and audience-class text gates also apply to search.
+
 ### Auto-share for admin uploads (opt-in)
 
 Collections are private to their creator by default — without a grant, only
@@ -782,30 +787,43 @@ the chat acts without their admin rights (`require_admin`, and
 `access_denied_detail` for a grant check such as Build apps) instead of "not
 enabled for your account".
 
-With the `chat_admin_reads` rollout switch on (needs `chat_broker_admin_reads`),
+With `chat_broker_admin_reads` on,
 `app.auth.admin_gate.chat_admin_reads_open` lifts the closure for one request
 when all hold: the method is GET or HEAD; the token is a plain identity token
 (`typ` `session`, `scope=chat`) carrying the claim and a `chat_session_id`; and
 that session is the person's own single-person web chat (surface `web`, not a
 co-session, no channel thread, not delegated, not an action-mode or workflow
-step, its user is the token's subject, and no agent or the person's own
-unrestricted agent). `AdminGateClosedMiddleware` and the token resolver ask
+step, its user is the token's subject) and its agent has admin tools on for
+that person (`src/agent_admin_tools.py`): an agent the person owns that is not
+narrowed (every mode `all`), with **Admin tools** turned on in its agent panel
+(`PUT /api/me/preferences/admin-tools/agents/{agent_id}`, stored per person and
+agent in `user_agent_admin_tools`). A person's default agent starts with them
+on, every other agent with them off, and a session with no agent follows the
+default agent; a narrowed agent or someone else's agent never has them. The
+same predicate decides admin writes and the broker's replay of read-only admin
+routes for the sandbox CLI, so the switch takes effect on the next request; the
+conversation's tool list and the agent's instructions follow on the next
+message (the Copilot session's context fingerprint carries the effective state,
+and a turn note tells the agent: on, read only, off on this instance, off, or
+not available for this agent). The outside-content observer keeps classifying a
+conversation's tool results while admin tools are off, so turning them back on
+does not skip content it read in the meantime. `AdminGateClosedMiddleware` and the token resolver ask
 this one function, so the CLI's replays and the tools' calls agree, and the
 `agnes-foundation` listing shows the admin tools marked read-only. The data
 surface stays `stack`. Each tool call writes `mcp.tool_call` with
 `params.chat_session_id`; a brokered CLI read writes its rows with
 `client_kind` `broker` and `params.broker_session_id`.
 
-Any other method keeps the closure unless the `chat_admin_writes` rollout
-switch is on. The runner's approval card inside the sandbox is not a
+Any other method keeps the closure unless admin changes from a chat are
+available. The runner's approval card inside the sandbox is not a
 server-side guarantee, because a process the agent starts can reach the broker
 without it. So a write is decided on the server, as described next (ADR
 [0019](adr/0019-chat-admin-delegation.md)).
 
 #### Categories and defaults
 
-With `chat_admin_writes` on (it needs `chat_admin_reads` and
-`chat_broker_admin_reads`, and cannot be turned on while
+When admin changes from a chat are available (they need
+`chat_broker_admin_reads` on and are unavailable while
 `data_apps.allow_same_origin` is on), every admin write from an eligible chat
 falls into one category. Each category has a policy read live from
 `chat_admin_policy.<category>` in `instance.yaml` (one switch each,
@@ -852,7 +870,6 @@ changes. Make the change yourself in the web app."
 4. Routes behind `require_admin_all_surface`, which answer 403 on a chat's
    `stack` surface anyway.
 5. No self-escalation: a write to `chat_admin_policy`, `chat_admin_trust`,
-   `features.chat_admin_writes`, `features.chat_admin_reads`,
    `features.approval_levels`, `chat.broker_admin_reads`,
    `data_apps.allow_same_origin` or `auth.allowed_domain` through
    `POST /api/admin/server-config` or `POST /api/admin/configure`. A patch
@@ -872,7 +889,7 @@ Deny, then ask, then allow; the most restrictive answer wins. A change is
 - the body cannot be parsed, or one of the checks fails (it fails to `ask`).
 
 Eligibility is the person's own single-person web chat (the same session
-`chat_admin_reads` accepts), a live session, an admin person, a Postgres
+admin reads accept), a live session, an admin person, a Postgres
 backend and a vault key; anything else gets today's refusal and no record.
 
 #### Trusted sources, taint and the value check
@@ -911,13 +928,25 @@ person, 20 holds per conversation per hour, a declined digest refused for ten
 minutes, three declines pause `ask` in that conversation for 30 minutes, bodies
 up to 64 KiB of JSON or empty.
 
+The chat's clients answer the agent at once and do not hold the call while the
+card waits, so no engine's per-call limit (`chat.per_tool_call_seconds`, which
+the Copilot engine applies to every MCP call and the sandbox applies to every
+command) can cut a change the person has not decided yet. A foundation tool
+answers `409 admin_change_waiting_on_card` with the request id and tells the
+agent to follow it with `admin_change_wait` (one wait of up to 25 seconds per
+call); the `agnes` CLI exits `2` with the same id and `agnes chat admin-change
+wait <id>` waits up to 50 seconds. When the person decides after the agent
+stopped checking, its next message starts with what happened to each card it
+was waiting on (`app/chat/admin_change_outcomes.py`: ran, declined, expired or
+did not complete, the last five in 48 hours).
+
 Every `allow` writes an admin change record, `chat.admin_change.run` with
 `policy=allow` and the category, a row in the conversation, one notification
 per turn, and an entry in `GET /api/me/admin-changes`. The six routes are in
 `app/api/chat_admin_changes.py`: the decision, `GET /api/chat/admin-changes/{id}`
 (the chat's long poll for the result), the per-conversation and per-person
-lists, and the outside-content state and clear routes. While `chat_admin_writes`
-is off or cannot run, every one of them answers `404 chat_admin_writes_disabled`,
+lists, and the outside-content state and clear routes. While admin changes from a chat
+are unavailable, every one of them answers `404 chat_admin_writes_disabled`,
 and so do `agnes chat admin-change wait` and the `admin_change_wait` tool that
 read through them.
 

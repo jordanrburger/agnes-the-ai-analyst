@@ -1,6 +1,6 @@
 [project]
 name = "agnes-the-ai-analyst"
-version = "2026.48.0"
+version = "2026.49.8"
 description = "Agnes — self-hosted AI harness for organizations: governed data access, agents as an API, skills marketplace, corporate memory, hosted data apps, and agent surfaces (web chat, Slack, MCP, CLI)"
 requires-python = ">=3.11,<3.14"
 license = {file = "LICENSE"}
@@ -117,6 +117,7 @@ dependencies = [
 # whole extra in via the Dockerfile's `uv pip install --system --no-cache
 # .[server]`, so nothing here is missing from a server deployment.
 server = [
+    "openpyxl>=3.1",
     "kbcstorage>=0.9.0",
     "playwright>=1.40.0",
     "defusedxml>=0.7.1",
@@ -366,7 +367,7 @@ dev = [
     "hypothesis>=6.100.0",
     "faker>=24.0.0",
     "beautifulsoup4>=4.12",
-    "python-hcl2>=8.1.4",
+    "python-hcl2>=8.2.0",
     # NOTE: fastapi-debug-toolbar moved to the `server` extra (build-once —
     # ships in the production image, inert unless DEBUG=1). See `server` above.
     # Browser automation for the cloud-chat E2E suite (tests/e2e/test_chat_web.py).
@@ -495,7 +496,7 @@ select = ["F", "B006", "B017", "B023", "B904", "PLE", "LOG", "RUF006", "DTZ"]
 
 [tool.uv]
 dev-dependencies = [
-    "python-hcl2>=8.1.4",
+    "python-hcl2>=8.2.0",
     "pytest>=9.0.0",
     "pytest-timeout>=2.0.0",
     "pytest-xdist>=3.0.0",
@@ -543,4 +544,4 @@ url = "https://download.pytorch.org/whl/cpu"
 explicit = true
 
 [tool.agnes]
-released_changelog_sha256 = "50e207b358cded2c0893528fe72503c3a0e1c43be830137d4beadf844b39733c"
+released_changelog_sha256 = "16dc2f89af1423695ce940c7da07e6dc1b29d13e2679a878542da00953a25f11"

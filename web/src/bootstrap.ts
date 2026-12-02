@@ -291,6 +291,8 @@ export const BootstrapSchema = z.object({
       watch_channel_edit: z.boolean().optional(),
       agent_first_prompts: z.boolean().optional(),
       simple_agents_list: z.boolean().optional(),
+      agent_builder_retired: z.boolean().optional(),
+      agent_topics: z.boolean().optional(),
       agent_chat_setup: z.boolean().optional(),
       agent_opens_ready: z.boolean().optional(),
       mcp_display_names: z.boolean().optional(),
@@ -299,6 +301,7 @@ export const BootstrapSchema = z.object({
       person_initials_avatars: z.boolean().optional(),
       artifact_embeds: z.boolean().optional(),
       artifact_recently_opened: z.boolean().optional(),
+      artifact_prepared_numbers: z.boolean().optional(),
       artifact_agnes_panel: z.boolean().optional(),
       artifact_space_reader: z.boolean().optional(),
       data_app_service_identity: z.boolean().optional(),
@@ -384,4 +387,18 @@ export function readBootstrap(doc: Document = document): Bootstrap {
   const el = doc.getElementById('agnes-bootstrap')
   if (!el?.textContent) throw new BootstrapMissingError()
   return parseBootstrap(el.textContent)
+}
+
+let guardsRead: { text: string; guards: Record<string, boolean> } | null = null
+
+export function guardOn(name: string): boolean {
+  if (typeof document === 'undefined') return true
+  try {
+    const text = document.getElementById('agnes-bootstrap')?.textContent ?? ''
+    if (guardsRead?.text !== text)
+      guardsRead = { text, guards: parseBootstrap(text).flags?.guards ?? {} }
+    return guardsRead.guards[name] !== false
+  } catch {
+    return true
+  }
 }

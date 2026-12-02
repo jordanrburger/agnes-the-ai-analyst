@@ -642,17 +642,48 @@ html.agnes-presenting .pubstatus-badge {
         note("Numbers may be incomplete.");
       }
     }
-    if (!notes.length) {
+    var warn = notes.length > 0;
+    var failed = (freshness && freshness.failed_updates) || [];
+    var withheld = (freshness && freshness.withheld) || [];
+    var notComputed = (freshness && freshness.not_computed) || [];
+    if (withheld.length) { warn = true; note("Numbers not shown for " + joinNames(withheld) + "."); }
+    if (notComputed.length && !freshness.refreshing) { note("No numbers yet for " + joinNames(notComputed) + "."); }
+    var asOf = freshness && freshness.oldest_as_of;
+    var dated = asOf && (failed.length || freshness.as_of_due) ? asOf : null;
+    if (dated && failed.length) { warn = true; }
+    if (!dated && !notes.length) {
+      asOfNode = null;
+      noticeShown = null;
       if (fetchBar) { fetchBar.parentNode.removeChild(fetchBar); fetchBar = null; resize(); }
       return;
     }
+    var tone = warn ? "pubstatus-bar pubstatus-bar--held" : "pubstatus-bar pubstatus-bar--valid";
+    var shown = JSON.stringify([tone, dated, failed.length > 0, notes, connect && connect.id, connectBase]);
+    if (fetchBar && shown === noticeShown) {
+      if (asOfNode) {
+        asOfNode.textContent = asOfText(asOfNode.getAttribute("datetime"));
+        if (window.AgnesWhen) { asOfNode.title = window.AgnesWhen.exact(asOfNode.getAttribute("datetime")); }
+        resize();
+      }
+      return;
+    }
+    noticeShown = shown;
+    asOfNode = null;
     if (!fetchBar) {
-      fetchBar = el("div", "pubstatus-bar pubstatus-bar--held");
+      fetchBar = el("div", tone);
       fetchBar.setAttribute("role", "status");
       stack.insertBefore(fetchBar, collapsibleGroup);
     }
+    fetchBar.className = tone;
     fetchBar.textContent = "";
-    fetchBar.appendChild(el("span", null, notes.join(" ")));
+    var line = el("span", null, "");
+    if (dated) {
+      line.appendChild(el("span", null, "Numbers as of "));
+      line.appendChild(whenElement(dated));
+      line.appendChild(el("span", null, (failed.length ? ". The last update failed." : ".") + (notes.length ? " " : "")));
+    }
+    if (notes.length) { line.appendChild(el("span", null, notes.join(" "))); }
+    fetchBar.appendChild(line);
     if (connect && connectBase) {
       var link = el("a", null, "Connect " + connect.source);
       link.href = connectBase + encodeURIComponent(connect.id);
@@ -664,8 +695,95 @@ html.agnes-presenting .pubstatus-badge {
     resize();
   }
 
+  var preparedBar = null;
+  var preparedShownKey = null;
+
+  function preparedLine(freshness) {
+    var flag = freshness && freshness.prepared;
+    if (!flag || !flag.available || freshness.mode !== "viewer") { return null; }
+    if (flag.consent && flag.state === "needs_reconsent") {
+      return { text: "This report changed. Keep your numbers ready?", link: "Keep my numbers ready" };
+    }
+    if (flag.consent && freshness.prepared_at) {
+      return { when: freshness.prepared_at, stop: true };
+    }
+    if (flag.consent && flag.state === "paused_signin") {
+      return { text: "Reconnect your sign-in to keep your numbers ready." };
+    }
+    if (flag.consent && flag.state === "paused_capacity") {
+      return { text: "Not prepared today: capacity." };
+    }
+    var offerAfter = Number(flag.offer_after_s) || 10;
+    if (!flag.consent && typeof freshness.last_refresh_s === "number" && freshness.last_refresh_s > offerAfter) {
+      return { text: "These numbers took " + freshness.last_refresh_s + " s. Keep them ready?", link: "Keep my numbers ready" };
+    }
+    return null;
+  }
+
+  function renderPrepared(freshness) {
+    var line = preparedLine(freshness);
+    var key = JSON.stringify(line);
+    if (key === preparedShownKey) { return; }
+    preparedShownKey = key;
+    if (!line) {
+      if (preparedBar) { preparedBar.parentNode.removeChild(preparedBar); preparedBar = null; resize(); }
+      return;
+    }
+    if (!preparedBar) {
+      preparedBar = el("div", "pubstatus-bar pubstatus-bar--valid");
+      preparedBar.setAttribute("role", "status");
+      stack.insertBefore(preparedBar, collapsibleGroup);
+    }
+    preparedBar.textContent = "";
+    if (line.when) {
+      preparedBar.appendChild(el("span", null, "Prepared for you "));
+      preparedBar.appendChild(whenElement(line.when));
+      preparedBar.appendChild(el("span", null, " · only you can see this "));
+      var stop = el("a", null, "Stop keeping my numbers ready");
+      stop.href = freshness.consent_url;
+      stop.target = "_blank";
+      stop.rel = "noopener";
+      preparedBar.appendChild(stop);
+    } else {
+      preparedBar.appendChild(el("span", null, line.text + " "));
+      if (line.link && freshness.consent_url) {
+        var link = el("a", null, line.link);
+        link.href = freshness.consent_url;
+        link.target = "_blank";
+        link.rel = "noopener";
+        preparedBar.appendChild(link);
+      }
+    }
+    resize();
+  }
+
   var progressBar = null;
   var progressPhase = null;
+
+  var asOfNode = null;
+  var noticeShown = null;
+
+  function asOfText(iso) {
+    var text = window.AgnesWhen ? window.AgnesWhen.text(iso) : String(iso);
+    return text.indexOf("Yesterday") === 0 ? "y" + text.slice(1) : text;
+  }
+
+  function whenElement(iso) {
+    var node = el("time", null, asOfText(iso));
+    node.setAttribute("datetime", String(iso));
+    if (window.AgnesWhen) { node.title = window.AgnesWhen.exact(iso); }
+    asOfNode = node;
+    return node;
+  }
+
+  window.setInterval(function () {
+    if (window.Agnes && typeof window.Agnes.freshness === "function") {
+      renderFetchNotice(window.Agnes.freshness());
+    } else if (asOfNode) {
+      asOfNode.textContent = asOfText(asOfNode.getAttribute("datetime"));
+      resize();
+    }
+  }, 60000);
 
   function joinNames(names) {
     if (names.length < 2) { return names.join(""); }
@@ -736,6 +854,7 @@ html.agnes-presenting .pubstatus-badge {
         var held = freshness && freshness.held;
         renderHeld(held ? held.state : null, held ? held.message : null);
         renderFetchNotice(freshness);
+        renderPrepared(freshness);
       });
       return;
     }
@@ -743,6 +862,13 @@ html.agnes-presenting .pubstatus-badge {
     window.setTimeout(function () { pollForAgnes(elapsedMs + 250); }, 250);
   }
   pollForAgnes(0);
+
+  document.addEventListener("agnes:data-refreshing", function () {
+    if (window.Agnes && typeof window.Agnes.freshness === "function") {
+      renderFetchNotice(window.Agnes.freshness());
+      renderPrepared(window.Agnes.freshness());
+    }
+  });
 
   // --- the corner badge, presentation mode's collapsed form ---
   var badgeOpen = false;

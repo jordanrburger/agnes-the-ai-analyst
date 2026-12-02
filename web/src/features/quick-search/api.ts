@@ -1,6 +1,9 @@
 import type { ApiClient } from '../../api/client'
 import { ApiError, unwrap } from '../../api/errors'
 import type { components } from '../../api/schema'
+import { guardOn, readBootstrap } from '../../bootstrap'
+import { appMenuApi } from '../app-menu/api'
+import type { AppMenuSection } from '../app-menu/types'
 import { chatApi, type PickerAgent, type RailConversation } from '../chat/api'
 
 export type PastTurn = components['schemas']['PastTurnOut']
@@ -8,6 +11,7 @@ export type PastTurn = components['schemas']['PastTurnOut']
 export interface QuickSources {
   agents: PickerAgent[]
   conversations: RailConversation[]
+  pages?: AppMenuSection[]
 }
 
 export const quickSearchKeys = {
@@ -16,6 +20,14 @@ export const quickSearchKeys = {
 }
 
 const MESSAGE_LIMIT = 8
+
+const appMenuOn = (): boolean => {
+  try {
+    return readBootstrap().switches?.agent_data_app_access === true
+  } catch {
+    return false
+  }
+}
 
 const settle = async <T>(promise: Promise<T>, fallback: T): Promise<T> => {
   try {
@@ -47,11 +59,19 @@ export const quickSearchApi = (api: ApiClient) => {
   const chat = chatApi(api)
   return {
     sources: async (): Promise<QuickSources> => {
-      const [agents, conversations] = await Promise.all([
+      const [agents, conversations, pages] = await Promise.all([
         unlessProfilesOff(chat.agents(), []),
-        settle(chat.rail(), []),
+        guardOn('agent_conversations') ? settle(chat.rail(), []) : [],
+        appMenuOn()
+          ? settle(
+              appMenuApi(api)
+                .list()
+                .then((menu) => menu.sections),
+              [],
+            )
+          : Promise.resolve([]),
       ])
-      return { agents, conversations }
+      return { agents, conversations, pages }
     },
     messages: async (q: string): Promise<PastTurn[]> =>
       (

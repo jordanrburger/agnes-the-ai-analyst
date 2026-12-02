@@ -992,6 +992,18 @@ def _memory_question_asks_schedule() -> "str | None":
     return "cron 0 8 * * *"
 
 
+def _new_agent_cleanup_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no new-agent-cleanup row")
+        return None
+    return "cron 30 3 * * *"
+
+
 def _sharepoint_crawl_watch_schedule() -> "str | None":
     try:
         from src.repositories import use_pg
@@ -1004,6 +1016,18 @@ def _sharepoint_crawl_watch_schedule() -> "str | None":
     return "every 1h"
 
 
+def _document_source_sync_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no document-source-sync row")
+        return None
+    return "every 5m"
+
+
 def _telemetry_identity_watch_schedule() -> "str | None":
     try:
         from src.repositories import use_pg
@@ -1014,6 +1038,17 @@ def _telemetry_identity_watch_schedule() -> "str | None":
         logger.exception("scheduler: could not tell the app-state backend; no telemetry-identity-watch row")
         return None
     return "every 1h"
+
+
+def _document_reader_schedule() -> str | None:
+    from src.ingest.document_source_config import available_document_source_types
+    from src.repositories import use_pg
+
+    try:
+        return "every 1m" if use_pg() and available_document_source_types() else None
+    except Exception:
+        logger.exception("scheduler: unable to resolve document reader schedules")
+        return None
 
 
 def _data_app_jobs_due_schedule() -> "str | None":
@@ -1267,6 +1302,18 @@ def _corpus_chunks_embed_schedule() -> "str | None":
     return "every 15m" if installed else None
 
 
+def _collections_search_mirror_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no collections-search-mirror row")
+        return None
+    return "every 15m"
+
+
 #: Daily, off-peak. See :func:`_subscription_renewal_schedule` for why this
 #: sweep has a default cadence where the extraction sweep above has none.
 _SUBSCRIPTION_RENEWAL_SCHEDULE_DEFAULT = "daily 04:30"
@@ -1504,12 +1551,20 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
         "kind": "corpus-chunks-embed",
         "idempotency_key": "corpus-chunks-embed",
     },
+    "collections-search-mirror": {
+        "kind": "collections-search-mirror",
+        "idempotency_key": "collections-search-mirror",
+    },
     # Artifact expiry reminders (spec 2026-09-26 §1). Postgres only — the
     # notice outbox is a Postgres-only table; the handler also no-ops while
     # `artifacts.enabled` is off, which it reads live on every tick.
     "artifacts-expiry-reminders": {
         "kind": "artifacts-expiry-reminders",
         "idempotency_key": "artifacts-expiry-reminders",
+    },
+    "artifacts-prepare": {
+        "kind": "artifacts-prepare",
+        "idempotency_key": "artifacts-prepare",
     },
     "capability-evidence": {
         "kind": "capability-evidence",
@@ -1599,6 +1654,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
         "kind": "memory-question-asks",
         "idempotency_key": "memory-question-asks",
     },
+    "new-agent-cleanup": {
+        "kind": "new-agent-cleanup",
+        "idempotency_key": "new-agent-cleanup",
+    },
     "sharepoint-origin-classify": {
         "kind": "sharepoint-origin-classify",
         "idempotency_key": "sharepoint-origin-classify",
@@ -1610,6 +1669,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "sharepoint-crawl-watch": {
         "kind": "sharepoint-crawl-watch",
         "idempotency_key": "sharepoint-crawl-watch",
+    },
+    "document-source-sync": {
+        "kind": "document-source-sync",
+        "idempotency_key": "document-source-sync",
     },
     "telemetry-identity-watch": {
         "kind": "telemetry-identity-watch",
@@ -2232,6 +2295,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
             )
         )
 
+    mirror_sched = _collections_search_mirror_schedule()
+    if mirror_sched is not None:
+        jobs.append(
+            (
+                "collections-search-mirror",
+                mirror_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["collections-search-mirror"],
+            )
+        )
+
     topics_assign_sched = _session_topics_schedule()
     if topics_assign_sched is not None:
         jobs.append(
@@ -2309,6 +2385,18 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 "POST",
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["artifacts-expiry-reminders"],
+            )
+        )
+
+    if expiry_sched is not None:
+        jobs.append(
+            (
+                "artifacts-prepare",
+                expiry_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["artifacts-prepare"],
             )
         )
 
@@ -2595,6 +2683,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
             )
         )
 
+    new_agent_cleanup_sched = _new_agent_cleanup_schedule()
+    if new_agent_cleanup_sched is not None:
+        jobs.append(
+            (
+                "new-agent-cleanup",
+                new_agent_cleanup_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["new-agent-cleanup"],
+            )
+        )
+
     crawl_watch_sched = _sharepoint_crawl_watch_schedule()
     if crawl_watch_sched is not None:
         jobs.append(
@@ -2605,6 +2706,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 "POST",
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["sharepoint-crawl-watch"],
+            )
+        )
+
+    document_sync_sched = _document_source_sync_schedule()
+    if document_sync_sched is not None:
+        jobs.append(
+            (
+                "document-source-sync",
+                document_sync_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["document-source-sync"],
             )
         )
 
@@ -2632,6 +2746,12 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["service-account-token-expiry"],
             )
+        )
+
+    reader_schedule = _document_reader_schedule()
+    if reader_schedule:
+        jobs.append(
+            ("document-reader-schedules", reader_schedule, "/api/admin/document-reader-schedules/run-due", "POST", 60)
         )
 
     jobs_due_sched = _data_app_jobs_due_schedule()

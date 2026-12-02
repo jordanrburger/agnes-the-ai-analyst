@@ -24,6 +24,7 @@ SQL-injection considerations:
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import math
 import re
@@ -41,7 +42,7 @@ from src.issue_privacy import AUDIT_RIGHT, TRANSCRIPT_RIGHT, restricted_page_sql
 from src.observability.llm_error_reason import REASONS as LLM_ERROR_REASONS
 from src.query_deadline import arm_query_deadline, interrupted_reason, query_cancelled
 from src.request_memo import without_request_memo
-from src.result_rows import cursor_rows
+from src.result_rows import RowCutoff, cursor_rows
 from src.session_analysis.failure_issues import SOURCE_SURFACE as SESSION_ANALYSIS_SURFACE
 from src.sql_ident import quote_ident
 from src.sql_masking import strip_one_trailing_semicolon, terminate_subquery_body
@@ -657,6 +658,31 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
             "route_hop": "How a model route reached this call: cascade (a malformed answer rerun on the route's stronger model) or fallback (the call moved to a fallback model after the route's model failed). NULL for a call on the route's own model, an unrouted call, and calls recorded before this column existed.",
         },
     ),
+    InternalTable(
+        registry_id="agnes_absences",
+        source_table="directory_absences_view",
+        filter_column=None,
+        filter_kind="people",
+        display_name="Absences of everyone",
+        description=(
+            "Approved absences from the directory, one row per absence as its source recorded it: who is away "
+            "(email, name), the first and last day, and whether the first or last day is only half a day. Only "
+            "people the People page shows; people hidden from People, departed or listed only by an identity "
+            "provider are left out. People joins one person's overlapping or adjacent absences into one stretch; "
+            "this table keeps them apart. Filter on dates to read every absence in a range in one query. "
+            "Chat, Slack channel and agent sessions cannot read it; they find who is away with the directory "
+            "search. A hosted app that queries as its viewer cannot read it either. "
+            "Server-side only — query with `agnes query`; there is no local copy."
+        ),
+        column_descriptions={
+            "email": "The absent person's email, lowercased. Join on this.",
+            "name": "The person's display name: their Agnes account name, else the directory name.",
+            "start_date": "First day of the absence (inclusive).",
+            "end_date": "Last day of the absence (inclusive).",
+            "start_half_day": "True when the absence starts at midday on start_date.",
+            "end_half_day": "True when the absence ends at midday on end_date.",
+        },
+    ),
 )
 
 INTERNAL_TABLES_BY_ID: dict[str, InternalTable] = {t.registry_id: t for t in INTERNAL_TABLES}
@@ -670,6 +696,25 @@ def is_internal_table(table_id: str) -> bool:
 
 def is_switch_gated(table_id: str) -> bool:
     return table_id in SHARED_USAGE_TABLE_IDS
+
+
+def is_people_table(table_id: str) -> bool:
+    table = INTERNAL_TABLES_BY_ID.get(table_id)
+    return table is not None and table.filter_kind == "people"
+
+
+def withheld_from_sessions(table_id: str) -> bool:
+    return is_switch_gated(table_id) or is_people_table(table_id)
+
+
+def people_scope_revision(table_id: str) -> str:
+    if not is_people_table(table_id):
+        return ""
+    from src.repositories import directory_repo
+
+    filtered = _people_filter_clause()
+    shown = directory_repo().shown_people_revision() if filtered != "WHERE FALSE" else ""
+    return hashlib.sha256(f"{filtered}\n{shown}".encode()).hexdigest()[:16]
 
 
 def internal_table_ids() -> tuple[str, ...]:
@@ -761,6 +806,8 @@ def build_filter_clause(
     ``withhold_transcript_derived`` takes the rows ``transcript_derived_rows``
     marks out of an unscoped read.
     """
+    if table.filter_kind == "people":
+        return _people_filter_clause()
     from src.source_access.principal import is_view_as
 
     hidden = [rows for rows in (table.owner_only_rows, table.conversation_rows) if rows is not None]
@@ -802,6 +849,20 @@ def build_filter_clause(
     if viewing_as:
         return f"WHERE {own} AND " + " AND ".join(f"NOT COALESCE({rows}, FALSE)" for rows in hidden)
     return f"WHERE {own}"
+
+
+def _people_filter_clause() -> str:
+    from src.people.hidden import hidden_people
+    from src.people.switch import people_enabled
+    from src.repositories import directory_repo
+
+    if not people_enabled():
+        return "WHERE FALSE"
+    left_out = sorted(set(hidden_people()) | directory_repo().departed_emails())
+    if not left_out:
+        return ""
+    listed = ", ".join("'" + email.replace("'", "''") + "'" for email in left_out)
+    return f"WHERE email NOT IN ({listed})"
 
 
 def _shared_filter_clause(table: InternalTable, own: str) -> str:
@@ -1504,7 +1565,7 @@ def execute_internal_query(
     withhold_transcript_columns: bool = False,
     reads_transcripts: bool = False,
     plan_only: bool = False,
-) -> tuple[list[str], list[tuple], bool]:
+) -> tuple[list[str], list[tuple], RowCutoff | None]:
     """Run a SELECT against per-request-scoped internal views.
 
     ``unscoped_tables`` names the tables read without the row filter; left out,
@@ -1673,10 +1734,10 @@ def execute_internal_query(
         deadline = arm_query_deadline(cursor, _seconds_until(give_up_at))
         if plan_only:
             explain(cursor, wrapped)
-            return [], [], False
-        rows, truncated = cursor_rows(cursor.execute(wrapped), limit, max_bytes)
+            return [], [], None
+        rows, cutoff = cursor_rows(cursor.execute(wrapped), limit, max_bytes)
         cols = [d[0] for d in cursor.description] if cursor.description else []
-        return cols, rows, truncated
+        return cols, rows, cutoff
     except duckdb.Error as exc:
         unwrapped = error_without_prefix(exc, wrapper_prefix, body)
         if unwrapped is exc:

@@ -12,6 +12,7 @@ import typer
 
 from cli.client import api_delete, api_get, api_patch, api_post, api_put, error_detail_object
 from cli.commands.admin_memory_notes import notes_app
+from cli.lib.numbers import FiniteFloat
 from cli.query_hints import open_question_not_found_hint, source_gap_not_found_hint, volatile_count_lines
 
 memory_admin_app = typer.Typer(
@@ -510,12 +511,18 @@ def items_usage(
 def items_retire(
     item_id: str,
     note: Optional[str] = typer.Option(None, "--note"),
+    expected_revision: Optional[int] = typer.Option(
+        None, "--expected-revision", help="Retire only while the item is still at this revision"
+    ),
     yes: bool = typer.Option(False, "--yes", "-y"),
 ):
     """Retire a memory item so it is no longer delivered."""
     if not yes:
         typer.confirm(f"Retire memory item {item_id}?", abort=True)
-    resp = api_post(f"/api/memory/items/{item_id}/retire", json={"note": note} if note else {})
+    body: dict = {"note": note} if note else {}
+    if expected_revision is not None:
+        body["expected_revision"] = expected_revision
+    resp = api_post(f"/api/memory/items/{item_id}/retire", json=body)
     if resp.status_code != 200:
         _fail(resp, "retire memory item")
     typer.echo(f"{item_id}: {resp.json()['status']}")
@@ -1227,7 +1234,9 @@ def memory_use_report(
 
 @memory_admin_app.command("use-judge", rich_help_panel=_SECTION_REPORTS)
 def memory_use_judge(
-    max_usd: float = typer.Option(..., "--max-usd", min=0.01, max=50, help="Stop before passing this spend"),
+    max_usd: float = typer.Option(
+        ..., "--max-usd", parser=FiniteFloat(minimum=0.01, maximum=50), help="Stop before passing this spend, from 0.01 to 50 US dollars"
+    ),
     days: int = typer.Option(30, "--days", min=1, max=90),
     confirm: bool = typer.Option(False, "--confirm", help="Start the paid run; without it this is a dry run"),
     as_json: bool = typer.Option(False, "--json"),
@@ -1307,10 +1316,15 @@ def autopilot_run(
 ):
     """Let Agnes judge the open memory proposals now.
 
-    Agnes stores or rejects each one; conflicts stay with people.
+    Agnes stores or rejects each one. Conflicts stay with people, unless more people independently back one
+    newer version than the stored item and every other version and no person has settled it: then that version
+    is applied and the others are closed. Source gaps that carry a contradiction are turned into contradictions
+    first.
     """
     totals = {"approved": 0, "rejected": 0, "held": 0, "skipped": 0, "error": 0}
     results: list[dict] = []
+    converted: list[str] = []
+    merged: list[dict] = []
     held: set[str] = set()
     left = limit
     while True:
@@ -1328,19 +1342,34 @@ def autopilot_run(
         if resp.status_code != 200:
             _fail(resp, "run the autopilot")
         run = resp.json()
+        converted.extend((run.get("repaired") or {}).get("converted") or [])
+        merged.extend((run.get("repaired") or {}).get("merged") or [])
         results.extend(r for r in run["results"] if r["outcome"] != "held" or r["proposal_id"] not in held)
-        held.update(r["proposal_id"] for r in run["results"] if r["outcome"] == "held")
+        newly_held = {r["proposal_id"] for r in run["results"] if r["outcome"] == "held"} - held
+        held.update(newly_held)
         for key in ("approved", "rejected", "skipped", "error"):
             totals[key] += int(run.get(key) or 0)
         totals["held"] = len(held)
         judged = int(run["approved"]) + int(run["rejected"]) + int(run["error"])
+        used = run.get("budget_used")
         if limit:
-            left -= judged
-        if rejected or not run["remaining"] or not judged or (limit and left <= 0):
+            left -= int(used) if used is not None else judged
+        if rejected or not run["remaining"] or not (judged or newly_held) or (limit and left <= 0):
             break
     if as_json:
-        _echo_json({**totals, "remaining": run["remaining"], "results": results})
+        _echo_json(
+            {
+                **totals,
+                "remaining": run["remaining"],
+                "repaired": {"converted": converted, "merged": merged},
+                "results": results,
+            }
+        )
         return
+    for gap_id in converted:
+        typer.echo(f"{gap_id}: source gap turned into a contradiction")
+    for row in merged:
+        typer.echo(f"{row['source_gap_id']}: source gap merged into contradiction {row['into']}")
     for row in results:
         if row["outcome"] in ("approved", "rejected", "error"):
             trimmed = ", trimmed" if row.get("trimmed") else ""

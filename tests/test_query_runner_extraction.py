@@ -94,10 +94,19 @@ def test_the_route_still_answers_a_local_select(orders):
     assert body["row_scope"] is None
 
 
-def test_the_route_still_truncates_at_the_requested_limit(orders):
-    body = _post(orders, "SELECT id FROM orders ORDER BY id", limit=2).json()
-    assert body["row_count"] == 2
-    assert body["truncated"] is True
+def test_the_route_still_truncates_at_the_requested_limit(orders, monkeypatch):
+    sql = "SELECT id FROM orders ORDER BY id"
+    body = _post(orders, sql, limit=2).json()
+    assert (body["row_count"], body["truncated"], body["truncated_reason"], body["truncated_limit"]) == (
+        2,
+        True,
+        "limit",
+        2,
+    )
+
+    monkeypatch.setenv("AGNES_MAX_QUERY_ROWS", "2")
+    tied = _post(orders, sql, limit=2).json()
+    assert (tied["rows"], tied["truncated_reason"], tied["truncated_limit"]) == (body["rows"], "row_ceiling", 2)
 
 
 def test_the_route_still_refuses_a_write_statement(orders):

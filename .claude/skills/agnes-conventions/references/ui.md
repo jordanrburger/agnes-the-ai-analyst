@@ -85,6 +85,8 @@ for Codex, `.codex/hooks.json`) make this the default rather than a choice:
 12. **Words.** Plain words, one word per meaning across the app (check
     `GLOSSARY.md` and neighbouring screens), labels that say what a control
     does. Never invent a status word.
+    The product name comes from the instance brand (`brandNames(bootstrap.instance)`),
+    never a literal "Agnes"; `tests/test_brand_prose_sweep.py` ratchets it.
     A plain-text preview of Markdown follows security.md section 16.
 13. **Check it in the browser before calling it done.** Run the page and look
     at it at desktop width, at tablet width (768 px) and in the dark theme, with realistic

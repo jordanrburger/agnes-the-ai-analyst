@@ -20,6 +20,7 @@ import base64
 import json
 import logging
 import threading
+import unicodedata
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
@@ -34,10 +35,13 @@ from app.auth.access import require_admin
 from app.services import usage_stats
 from app.switches import switch_value
 from src import connector_activity
+from src.product_events import emit
 from src.audit_helpers import log_safe
 from src.repositories import (
     audit_repo,
+    product_events_repo,
     usage_repo,
+    use_pg,
     users_repo,
 )
 from src.session_telemetry.upload_only import upload_only
@@ -371,7 +375,8 @@ def _enrich_with_users(rows: list[dict], users: list[dict] | None = None) -> lis
             # ambiguous it stays unresolved, never silently picking one.
             by_local[lp] = None if lp in by_local else u
     for r in rows:
-        match = by_id.get(r.get("user_id")) or by_local.get(r.get("username") or "")
+        user_id = r.get("user_id")
+        match = by_id.get(user_id) if user_id else by_local.get(r.get("username") or "")
         r["resolved_user_id"] = match.get("id") if match else None
         r["name"] = match.get("name") if match else None
         r["email"] = match.get("email") if match else None
@@ -781,6 +786,118 @@ def adoption_top_skills(
     return {"window": window, "rows": rows}
 
 
+class AdoptionHomeKind(BaseModel):
+    item: Literal["number", "needs_you"]
+    kind: str | None
+    opens: int
+    people: int
+
+
+class AdoptionHomePerson(BaseModel):
+    user_id: str | None
+    name: str | None
+    email: str | None
+    days: int
+    visits: int
+    opens: int
+    last_seen: str | None
+
+
+class AdoptionHomeResponse(BaseModel):
+    window: AdoptionWindow
+    available: bool
+    recording: bool
+    people: int
+    visits: int
+    acted_people: int
+    opens: int
+    pins_added: int
+    pins_removed: int
+    kinds: list[AdoptionHomeKind]
+    persons: list[AdoptionHomePerson]
+    persons_truncated: bool
+
+
+_NO_HOME_USAGE: dict = {
+    "people": 0,
+    "visits": 0,
+    "acted_people": 0,
+    "opens": 0,
+    "pins_added": 0,
+    "pins_removed": 0,
+    "kinds": [],
+    "persons": [],
+    "persons_truncated": False,
+}
+
+_HOME_PERSONS_CAP = 500
+_HOME_SEARCH_CHARS = 200
+
+
+def _folded(text: str) -> str:
+    decomposed = unicodedata.normalize("NFKD", text.lower())
+    return "".join(ch for ch in decomposed if not unicodedata.combining(ch))
+
+
+def _home_matches(user: dict, terms: list[str]) -> bool:
+    haystack = _folded(f"{user.get('name') or ''} {user.get('email') or ''}")
+    return all(term in haystack for term in terms)
+
+
+def _home_persons(rows: list[dict], users: list[dict]) -> list[dict]:
+    by_hash = {emit.person_id_for(u["email"]): u for u in users if u.get("email")}
+    named = []
+    for r in rows:
+        u = by_hash.get(r["person_id"]) or {}
+        named.append(
+            {
+                "user_id": u.get("id"),
+                "name": u.get("name"),
+                "email": u.get("email"),
+                "days": r["days"],
+                "visits": r["visits"],
+                "opens": r["opens"],
+                "last_seen": r["last_at"].isoformat() if r["last_at"] else None,
+            }
+        )
+    return named
+
+
+@router.get("/home", response_model=AdoptionHomeResponse)
+def adoption_home(
+    window: str = Query("7d"),
+    q: str = Query(""),
+    _user: dict = Depends(require_admin),
+):
+    """How people use Home in the window: who opened it and on how many days, who
+    opened a number or a Needs you item from it, which kinds, and pins added or
+    removed. Read from the product events: ``available`` is false on an instance
+    without Postgres, where nothing is recorded, and ``recording`` is false while
+    product events are off (rows recorded before still count). ``persons`` lists
+    at most 500 people, most days on Home first; ``persons_truncated`` is true
+    when more used Home in the window. ``q`` narrows ``persons`` to people whose
+    name or e-mail contains every word, ignoring case and accents; the totals
+    and kinds always cover everyone."""
+    window = _norm_window(window)
+    if not use_pg():
+        return {"window": window, "available": False, "recording": False, **_NO_HOME_USAGE}
+    users = users_repo().list_all()
+    terms = _folded(q[:_HOME_SEARCH_CHARS]).split()
+    only = (
+        [emit.person_id_for(u["email"]) for u in users if u.get("email") and _home_matches(u, terms)] if terms else None
+    )
+    usage = product_events_repo().home_usage(_cutoff(window), _HOME_PERSONS_CAP, only=only)
+    persons = usage["persons"]
+    return {
+        "window": window,
+        "available": True,
+        "recording": emit.enabled(),
+        **usage,
+        "persons": _home_persons(persons[:_HOME_PERSONS_CAP], users),
+        "persons_truncated": len(persons) > _HOME_PERSONS_CAP,
+    }
+
+
 # ===========================================================================
 # Per-user drill-down
 # ===========================================================================
@@ -805,17 +922,14 @@ def adoption_user_kpis(
     same computation behind that user's own /me/activity, so the admin view and
     the analyst view of one person's spend cannot drift apart.
 
-    That key is NARROWER than the one the numbers beside it use: the adoption
-    rows match ``user_id OR username`` so that legacy sessions ingested before
-    the v45 backfill (``user_id IS NULL``, username = the email local-part)
-    still count toward this person's activity. Pricing cannot follow them —
-    there is no id to attribute the spend to — so a user with legacy sessions
-    would otherwise read as tokens over N sessions priced over fewer, with
-    nothing on the card saying so. ``cost_unpriced_sessions`` is that
-    difference, measured with the SAME query and predicate (a second call with
-    an unmatchable username isolates the id-only population), and is ``0`` for
-    everyone whose sessions all carry an id. A non-zero value means
-    ``cost_usd`` understates the tokens next to it. ``upload_only`` is true
+    Adoption counts also include legacy sessions with no user ID whose
+    username matches the account's email local-part. Sessions with a different
+    user ID belong to that account even when the username matches.
+    Cost is available only for sessions that carry a user ID.
+    ``cost_unpriced_sessions`` counts the other sessions by comparing the
+    same query with and without the username fallback. A non-zero value
+    means the displayed cost covers fewer sessions than the displayed tokens.
+    ``upload_only`` is true
     when the person holds no telemetry token and none of their sessions
     received telemetry in the window (``null`` while the telemetry off
     notice switch is off).

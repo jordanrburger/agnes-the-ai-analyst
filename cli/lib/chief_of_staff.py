@@ -44,9 +44,29 @@ def chief_of_staff() -> dict[str, Any]:
     return resp.json()
 
 
+def _default_slug() -> str | None:
+    resp = api_get("/api/v1/agents")
+    if resp.status_code != 200:
+        return None
+    body = resp.json()
+    rows = body.get("data") if isinstance(body, dict) else body
+    for row in rows or []:
+        if isinstance(row, dict) and row.get("is_default"):
+            return str(row.get("slug") or row["id"])
+    return None
+
+
 def chief_of_staff_slug() -> str:
-    body = chief_of_staff()
-    return str(body.get("slug") or body["id"])
+    resp = api_get("/api/v1/me/chief-of-staff")
+    if resp.status_code == 200:
+        body = resp.json()
+        return str(body.get("slug") or body["id"])
+    if str(_detail(resp).get("code") or "") in _NO_COS:
+        slug = _default_slug()
+        if slug:
+            return slug
+    fail(resp)
+    raise AssertionError("unreachable")
 
 
 def import_guide() -> str:

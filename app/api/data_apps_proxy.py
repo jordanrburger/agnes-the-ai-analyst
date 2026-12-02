@@ -46,9 +46,10 @@ contract.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable, Coroutine
 from datetime import UTC, datetime
 from typing import Any
 
@@ -76,7 +77,13 @@ from app.api.data_apps import (
     settle_readiness,
     try_acquire_op_lease,
 )
-from app.auth.data_app_viewer import VIEWER_HEADER_PREFIX, build_viewer_headers, viewer_credential_claims, viewer_via
+from app.auth.data_app_viewer import (
+    VIEWER_HEADER_PREFIX,
+    build_screenshot_viewer_headers,
+    build_viewer_headers,
+    viewer_credential_claims,
+    viewer_via,
+)
 from app.auth.dependencies import _get_db, get_current_user, request_credential_token
 from app.auth.jwt import verify_token
 from app.auth.pat_resolver import DATA_APP_PREVIEW_SCOPE_PREFIX, resolve_token_to_user
@@ -85,6 +92,9 @@ from app.auth.rate_limit import limiter as _rate_limiter
 from app.auth.session_binding import request_chat_session_id
 from app.coordination.base import CoordinationUnavailable
 from app.coordination.factory import coordination
+from app.middleware.request_id import preserve_error_body
+from app.render import app_screenshot_grants
+from app.render.app_screenshot_grants import AppShotPass
 from src.auth_error_literals import MISSING_AUTH_HEADER_DETAIL
 from src.data_apps import alerts as app_alerts
 from src.data_apps import files, files_service, files_store, usage
@@ -187,7 +197,7 @@ _CREDENTIAL_HEADERS = {"authorization", "cookie", "x-storageapi-token"}
 
 _AGNES_COOKIE_NAMES = frozenset({"access_token", "web_csrf"})
 _AGNES_MAIN_HOST_COOKIE_NAMES = _AGNES_COOKIE_NAMES | {"session"}
-_AGNES_COOKIE_PREFIXES = ("agnes_", "adp_preview", "__host-adp_preview")
+_AGNES_COOKIE_PREFIXES = ("agnes_", "adp_preview", "__host-adp_preview", "__host-agnes_")
 _MAX_COOKIE_ATTRIBUTE_BYTES = 1024
 _MAIN_HOST_DROPPED_RESPONSE_HEADERS = frozenset(
     {
@@ -883,7 +893,13 @@ async def _serve_if_listening_again(
     return response
 
 
-async def _proxy(request: Request, slug: str, path: str, viewer_headers: dict[str, str] | None = None) -> Response:
+async def _proxy(
+    request: Request,
+    slug: str,
+    path: str,
+    viewer_headers: dict[str, str] | None = None,
+    timeout: httpx.Timeout | None = None,
+) -> Response:
     """Stream-proxy one request to ``agnes-dataapp-<slug>``'s runtime
     container. ``viewer_headers`` (``build_viewer_headers``) are added after
     the caller's own `x-agnes-viewer*` headers have been stripped.
@@ -921,6 +937,7 @@ async def _proxy(request: Request, slug: str, path: str, viewer_headers: dict[st
             headers=headers,
             params=request.query_params,
             content=request.stream(),
+            timeout=timeout if timeout is not None else httpx.USE_CLIENT_DEFAULT,
         )
         resp = await client.send(upstream_request, stream=True)
     except (httpx.ConnectError, httpx.ConnectTimeout):
@@ -952,7 +969,7 @@ async def _proxy(request: Request, slug: str, path: str, viewer_headers: dict[st
     for set_cookie in resp.headers.get_list("set-cookie"):
         if not _cookie_leaves_app_host(set_cookie, host, app_path, default_path_in_app):
             response.headers.append("set-cookie", set_cookie)
-    return response
+    return preserve_error_body(request.scope, response)
 
 
 async def _stream_object(stream) -> AsyncIterator[bytes]:
@@ -1030,6 +1047,51 @@ async def _audit_access(slug: str, user: dict) -> None:
     )
 
 
+_SCREENSHOT_METHODS = frozenset({"GET", "HEAD", "POST"})
+
+
+def _screenshot_refusal(detail: str, status_code: int = 403, headers: dict[str, str] | None = None) -> JSONResponse:
+    return JSONResponse(
+        {"detail": detail}, status_code=status_code, headers={"Cache-Control": "no-store", **(headers or {})}
+    )
+
+
+def _screenshot_timeout() -> httpx.Timeout:
+    from app.render.settings import preview_settings
+
+    return httpx.Timeout(connect=5, read=preview_settings().timeout_seconds, write=30, pool=5)
+
+
+def _screenshot_forwarding(row: dict[str, Any]) -> tuple[dict[str, str], httpx.Timeout]:
+    return build_screenshot_viewer_headers(row), _screenshot_timeout()
+
+
+async def _check_screenshot(connection: Request | WebSocket, slug: str, token: str) -> AppShotPass | str:
+    if connection.scope.get("agnes_data_app_subdomain") != slug:
+        return app_screenshot_grants.REFUSED
+    return await run_in_threadpool(
+        app_screenshot_grants.check_app_screenshot, token, host=connection.url.hostname or "", slug=slug
+    )
+
+
+async def _serve_screenshot_request(request: Request, slug: str, path: str, token: str) -> Response:
+    if request.method.upper() not in _SCREENSHOT_METHODS:
+        return _screenshot_refusal("method_not_allowed", 405, {"Allow": ", ".join(sorted(_SCREENSHOT_METHODS))})
+    checked = await _check_screenshot(request, slug, token)
+    if not isinstance(checked, AppShotPass):
+        return _screenshot_refusal(checked)
+    row = checked.row
+    if path == files.FILES_URL_SEGMENT or path.startswith(f"{files.FILES_URL_SEGMENT}/"):
+        return await _serve_app_file(request, row, path[len(files.FILES_URL_SEGMENT) + 1 :])
+    if row["state"] != "running":
+        return _screenshot_refusal("app_not_running", 503)
+    viewer_headers, timeout = await run_in_threadpool(_screenshot_forwarding, row)
+    try:
+        return await _proxy(request, slug, path, viewer_headers, timeout=timeout)
+    except (httpx.ConnectError, httpx.TimeoutException):
+        return _screenshot_refusal("app_not_running", 503)
+
+
 @router.get("/apps/{slug}")
 async def proxy_redirect_trailing_slash(slug: str, request: Request):
     qs = f"?{request.url.query}" if request.url.query else ""
@@ -1062,6 +1124,10 @@ async def proxy_app(slug: str, path: str, request: Request, conn=Depends(_get_db
     serving path (wave 3C, spec §7).
     """
     _feature_gate()
+
+    shot_token = request.cookies.get(app_screenshot_grants.COOKIE_NAME)
+    if shot_token is not None and app_screenshot_grants.is_app_shot_token(shot_token):
+        return await _serve_screenshot_request(request, slug, path, shot_token)
 
     # Subdomain-origin requests are rewritten by DataAppSubdomainMiddleware to
     # `/apps/<slug>/<original path>` before they reach this catch-all route —
@@ -1283,7 +1349,12 @@ async def proxy_ws(websocket: WebSocket, slug: str, path: str):
         await websocket.close(code=4404, reason="data_apps_disabled")
         return
 
-    user, via_preview, credential_claims = _ws_resolve_caller(websocket, slug)
+    shot_token = websocket.cookies.get(app_screenshot_grants.COOKIE_NAME)
+    if shot_token is not None and app_screenshot_grants.is_app_shot_token(shot_token):
+        await _proxy_screenshot_ws(websocket, slug, path, shot_token)
+        return
+
+    user, via_preview, credential_claims = await run_in_threadpool(_ws_resolve_caller, websocket, slug)
     if user is None:
         await websocket.close(code=4403, reason="forbidden")
         return
@@ -1330,6 +1401,72 @@ async def proxy_ws(websocket: WebSocket, slug: str, path: str):
         await websocket.close(code=4403, reason=refusal.reason)
         return
 
+    await _bridge_ws(websocket, slug, path, viewer_headers)
+
+
+_SCREENSHOT_WS_RECHECK_S = 5.0
+
+
+async def _settled(task: asyncio.Future) -> Any:
+    while not task.done():
+        with contextlib.suppress(asyncio.CancelledError):
+            await asyncio.wait({task})
+    return None if task.cancelled() or task.exception() is not None else task.result()
+
+
+async def _screenshot_ws_guard(token: str, still_valid: Callable[[], bool], interval_s: float) -> str:
+    loop = asyncio.get_running_loop()
+    revoked = asyncio.Event()
+
+    def on_revoke() -> None:
+        loop.call_soon_threadsafe(revoked.set)
+
+    registering = asyncio.ensure_future(run_in_threadpool(app_screenshot_grants.watch_ws, token, on_revoke))
+    unwatch: Callable[[], None] | None = None
+    try:
+        unwatch = await asyncio.shield(registering)
+        while True:
+            if revoked.is_set():
+                return "screenshot_revoked"
+            if not await run_in_threadpool(still_valid):
+                return "screenshot_ended"
+            try:
+                await asyncio.wait_for(revoked.wait(), timeout=interval_s)
+            except TimeoutError:
+                continue
+    finally:
+        if unwatch is None:
+            unwatch = await _settled(registering)
+        if unwatch is not None:
+            await _settled(asyncio.ensure_future(run_in_threadpool(unwatch)))
+
+
+async def _proxy_screenshot_ws(websocket: WebSocket, slug: str, path: str, token: str) -> None:
+    checked = await _check_screenshot(websocket, slug, token)
+    if not isinstance(checked, AppShotPass):
+        await websocket.close(code=4403, reason=checked)
+        return
+    if checked.row["state"] != "running":
+        await websocket.close(code=4404, reason="app_not_running")
+        return
+    viewer_headers = await run_in_threadpool(build_screenshot_viewer_headers, checked.row)
+    host = websocket.url.hostname or ""
+
+    def still_valid() -> bool:
+        return isinstance(app_screenshot_grants.check_app_screenshot(token, host=host, slug=slug), AppShotPass)
+
+    await _bridge_ws(
+        websocket, slug, path, viewer_headers, guard=_screenshot_ws_guard(token, still_valid, _SCREENSHOT_WS_RECHECK_S)
+    )
+
+
+async def _bridge_ws(
+    websocket: WebSocket,
+    slug: str,
+    path: str,
+    viewer_headers: dict[str, str],
+    guard: Coroutine[Any, Any, str] | None = None,
+) -> None:
     query = f"?{websocket.url.query}" if websocket.url.query else ""
     upstream_url = f"ws://agnes-dataapp-{slug}:8888/{path}{query}"
 
@@ -1373,7 +1510,16 @@ async def proxy_ws(websocket: WebSocket, slug: str, path: str):
                     except Exception:
                         pass
 
-            await asyncio.gather(client_to_upstream(), upstream_to_client(), return_exceptions=True)
+            pumps = asyncio.gather(client_to_upstream(), upstream_to_client(), return_exceptions=True)
+            try:
+                if guard is None:
+                    await pumps
+                else:
+                    owned, guard = guard, None
+                    await _pump_until_guard_ends(websocket, upstream, pumps, owned)
+            finally:
+                pumps.cancel()
+                await _settled(pumps)
     except Exception:
         # Broad on purpose: covers plain connect failures (OSError — refused/
         # unreachable/DNS) as well as the `websockets` library's own
@@ -1387,3 +1533,23 @@ async def proxy_ws(websocket: WebSocket, slug: str, path: str):
             await websocket.close(code=1011, reason="upstream_unreachable")
         except Exception:
             pass
+    finally:
+        if guard is not None:
+            guard.close()
+
+
+async def _pump_until_guard_ends(websocket: WebSocket, upstream: Any, pumps: asyncio.Future, guard: Coroutine) -> None:
+    watcher = asyncio.ensure_future(guard)
+    try:
+        done, _pending = await asyncio.wait({watcher, pumps}, return_when=asyncio.FIRST_COMPLETED)
+        if watcher in done:
+            with contextlib.suppress(Exception):
+                await websocket.close(code=4403, reason=watcher.result())
+            with contextlib.suppress(Exception):
+                await upstream.close()
+            pumps.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await pumps
+    finally:
+        watcher.cancel()
+        await _settled(watcher)

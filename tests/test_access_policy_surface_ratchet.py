@@ -322,6 +322,10 @@ EXEMPT_WITH_REASON: dict[str, str] = {
         "opens the read-only analytics connection and hands it to _usage and _engagement, which read rows only "
         "through _governed_source, where policied_relation applies the table's row policy"
     ),
+    "app/services/claude_enterprise_activity.py::read_seat_tokens_by_email": (
+        "opens the read-only analytics connection and reads rows only through _governed_source, where "
+        "policied_relation applies the table's row policy"
+    ),
     "app/api/library_collection_file.py::_file_tables": (
         "asks only which derived tables of a Library file a caller may read, to list their ids and query names on "
         "the file page; it reads no row, column or value"
@@ -391,6 +395,18 @@ EXEMPT_WITH_REASON: dict[str, str] = {
         "runs a SELECT 1 ... LIMIT 0 existence probe against the master view of a table the ingest worker has "
         "just written and returns only None or a fixed status code; no row, column or value reaches any caller, "
         "and it has no principal to filter by"
+    ),
+    "src/ingest/spreadsheet.py::_open_xlsx_in_worker": (
+        "reads a private temporary parquet created from the caller's new workbook. It stages the result for "
+        "ingestion without querying any registered table or serving stored values to a caller"
+    ),
+    "src/ingest/tabular.py::existing_xlsx_schemas": (
+        "reads only column names and types with DESCRIBE to check an existing workbook's schema during "
+        "replacement. It reads no values, and the schema it returns stays internal to ingestion"
+    ),
+    "src/ingest/tabular.py::ingest_tabular": (
+        "counts rows in a private temporary parquet built from the incoming upload before publication. It "
+        "does not read the previous registered table or return any rows to the caller"
     ),
     "src/semantic/metric_approval.py::table_column_types": (
         "reads only the parquet column names and types (DESCRIBE) of a registered table for the metric approval "
@@ -792,14 +808,6 @@ EXEMPT: frozenset[str] = frozenset(
         # surface -- see the module's docstring for where the real DuckLake
         # write path lives.
         "src/ducklake_session.py::get_ducklake_write",
-        # `ingest_tabular` converts an uploaded collection file into a new
-        # extract.duckdb + parquet. The `read_parquet(...)` COUNT(*) probe
-        # runs on the freshly-written temp parquet BEFORE `table_registry_
-        # repo().register(...)` is ever called a few lines later -- the
-        # table_id does not exist in the registry yet at the point this scan
-        # root's detector fires, so no access policy could possibly be
-        # attached to it.
-        "src/ingest/tabular.py::ingest_tabular",
         # `SyncOrchestrator._attach_and_create_views` -- ATTACHes each
         # source's `extract.duckdb` and creates the RAW master views
         # themselves: the exact `SELECT * FROM <name>` base view every

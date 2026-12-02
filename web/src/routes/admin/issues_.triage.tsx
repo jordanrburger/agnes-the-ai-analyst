@@ -13,6 +13,8 @@ import {
 } from '../../features/admin-issue-triage/history'
 import { triageSections } from '../../features/admin-issue-triage/sections'
 import { DetailPage, LoadFailed, Note, parseDay, StateView } from '../../patterns'
+import { brandNames } from '../../brand'
+import { useValidatedSearch } from '../../useValidatedSearch'
 
 function day(raw: unknown): string | undefined {
   return typeof raw === 'string' && parseDay(raw) ? raw : undefined
@@ -34,7 +36,7 @@ export const Route = createFileRoute('/admin/issues_/triage')({
 
 function AdminIssueTriageRoute() {
   const { api, bootstrap } = Route.useRouteContext()
-  const search = Route.useSearch()
+  const search = useValidatedSearch(Route)
   const navigate = Route.useNavigate()
   const router = useRouter()
   const query = useQuery({
@@ -56,7 +58,7 @@ function AdminIssueTriageRoute() {
     <DetailPage<TriageHealth>
       query={query}
       header={() => ({
-        eyebrow: `${bootstrap.instance.brand || 'Agnes'} Content`,
+        eyebrow: `${brandNames(bootstrap.instance).full} Content`,
         title: 'Issue triage',
         subtitle:
           'Who holds the open reports and for how long, how often triage was unsure or failed, what still waits for it, and which reports went to whom over a period.',

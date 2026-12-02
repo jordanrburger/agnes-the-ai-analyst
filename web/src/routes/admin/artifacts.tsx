@@ -11,6 +11,7 @@ import {
 } from '../../features/admin-artifacts/api'
 import { TryAgain, overviewSections } from '../../features/admin-artifacts/sections'
 import { DetailPage, StateView } from '../../patterns'
+import { useValidatedSearch } from '../../useValidatedSearch'
 
 type TableSearch = { [key: `${string}_q`]: string | undefined }
 
@@ -42,7 +43,7 @@ export const Route = createFileRoute('/admin/artifacts')({
 })
 
 function AdminArtifactsRoute() {
-  const { window = 30, page = 1, q = '' } = Route.useSearch()
+  const { window = 30, page = 1, q = '' } = useValidatedSearch(Route)
   const navigate = Route.useNavigate()
   const { api, bootstrap } = Route.useRouteContext()
   const query = useQuery({

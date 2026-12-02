@@ -133,12 +133,19 @@ def open_manifest(artifact: dict, reader: Any, manifest: dict) -> dict:
         "truncated": False,
         "last_error": None,
         "last_attempt_at": None,
+        "result_duration_ms": None,
+        "last_attempt_duration_ms": None,
+        "last_attempt_status": None,
     }
     queries = []
     for query in manifest.get("queries") or []:
         entry = {k: v for k, v in query.items() if k != "result_generation"}
         built_from = (query.get("name"), int(query.get("result_generation") or 0))
-        queries.append(entry if opened is None or built_from in opened else {**entry, **hidden})
+        if opened is None or built_from in opened:
+            queries.append(entry)
+            continue
+        ran = bool(entry.get("refreshed_at") or entry.get("last_attempt_at"))
+        queries.append({**entry, **hidden, **({"withheld": True} if ran else {})})
     return {**manifest, "queries": queries}
 
 

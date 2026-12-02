@@ -2,7 +2,34 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
+
+from src.ingest.document_preparation import PreparationProfile
+
+
+class AudienceClassIn(BaseModel):
+    """One per-scope audience-class row (2026-08-30 plan, Task 8; spec
+    §4.1-4.3) — ``name`` is the tag Slice 4b's ``claims.audience`` column
+    will carry (same identifier pattern that column's ingest validation
+    uses), ``group_ids`` is the set of groups whose membership defines
+    "holds this class". Order carries no ordinal field of its own — position
+    in ``ConfirmScopeBody.audience_classes``'s list IS the privilege rank."""
+
+    name: str = Field(..., min_length=1, pattern=r"^[a-z0-9_-]{1,64}$")
+    group_ids: list[str] = Field(default_factory=list)
+
+
+class ConfirmScopeBody(BaseModel):
+    source_scope_id: str = Field(..., min_length=1)
+    display_path: str = Field(..., min_length=1)
+    anonymize: bool = False
+    preparation_profile: PreparationProfile | None = None
+    access_mode: Literal["manual", "mirrored"] = "manual"
+    drive_id: str | None = None
+    group_ids: list[str] | None = None
+    include_excluded_subtrees: bool = False
+    audience_classes: list[AudienceClassIn] | None = None
+    min_modified: str | None = None
 
 
 class ScopeCollectionRef(BaseModel):
@@ -84,6 +111,7 @@ class SharePointScope(BaseModel):
     source_scope_id: str | None = None
     display_path: str | None = None
     anonymize: bool = False
+    preparation_profile: PreparationProfile = "default"
     anonymization_declared: bool = False
     collection_id: str | None = None
     collection: ScopeCollectionRef | None = None

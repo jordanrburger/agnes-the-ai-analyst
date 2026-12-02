@@ -381,6 +381,27 @@ locals {
   # first-boot-seed handoff as studio_enabled above — module-wide, one value
   # for every VM, mirroring its historical `var.data_source` env behavior.
   instance_data_source_map = var.data_source != "" ? { type = var.data_source } : {}
+  instance_switch_seed = {
+    features = {
+      better_search               = true
+      graph_auto_reconcile        = true
+      graph_merge_tools           = true
+      graph_word_order_key        = true
+      graph_write_time_resolution = true
+      library_knowledge_map       = true
+      search_index_mirror         = true
+    }
+    graph = {
+      document_status        = true
+      exact_answers          = true
+      record_organisations   = true
+      record_route           = true
+      record_unknown_sources = true
+      source_anchors         = true
+      typed_values           = true
+    }
+    extraction = { facts = { coverage_manifest_enabled = true } }
+  }
   # Assemble the top-level YAML map, dropping empty sub-blocks: `instance:` gets
   # the scalar branding keys plus custom_scripts (verbatim); `theme:` gets the
   # set colours; `studio:` gets the toggle above; `data_source:` gets the
@@ -413,6 +434,24 @@ locals {
       } : section => value if try(inst.llm_vertex, null) != null
     }
   }
+  instance_search_seed = {
+    for inst in local.all_instances : inst.name => {
+      for section, value in {
+        embeddings = {
+          url        = try(inst.search_models.embeddings_url, "")
+          model      = try(inst.search_models.embeddings_model, "")
+          dimensions = try(inst.search_models.dimensions, null)
+          timeout_ms = try(inst.search_models.timeout_ms, null)
+        }
+        reranker = {
+          url             = try(inst.search_models.reranker_url, "")
+          model           = try(inst.search_models.reranker_model, "")
+          prompt_template = try(inst.search_models.reranker_prompt_template, null)
+          timeout_ms      = try(inst.search_models.timeout_ms, null)
+        }
+      } : section => { for k, v in value : k => v if v != null && v != "" } if value.url != ""
+    }
+  }
   instance_branding_map = {
     for inst in local.all_instances : inst.name => merge(
       local.instance_llm_seed[inst.name],
@@ -424,7 +463,9 @@ locals {
       } : {},
       length(local.instance_theme_colors[inst.name]) > 0 ? { theme = local.instance_theme_colors[inst.name] } : {},
       length(local.instance_studio_map) > 0 ? { studio = local.instance_studio_map } : {},
-      length(local.instance_data_source_map) > 0 ? { data_source = local.instance_data_source_map } : {}
+      length(local.instance_data_source_map) > 0 ? { data_source = local.instance_data_source_map } : {},
+      local.instance_switch_seed,
+      length(local.instance_search_seed[inst.name]) > 0 ? { search = local.instance_search_seed[inst.name] } : {}
     )
   }
   instance_branding_b64 = {
@@ -1221,6 +1262,23 @@ resource "google_compute_instance" "vm" {
     # Monitoring that cannot authenticate is worse than none: the agent
     # installs, starts, fails every flush and the caller sees an absent host
     # rather than an error. Catch the missing secret name at plan time.
+    precondition {
+      condition = alltrue([
+        for authority in [
+          for url in compact([try(each.value.search_models.embeddings_url, ""), try(each.value.search_models.reranker_url, "")]) :
+          { host = lower(regex("^https?://([^/?#]*)", url)[0]), port = startswith(url, "https") ? 443 : 80 }
+          ] : length(setintersection(
+            [
+              authority.host,
+              replace(authority.host, "/:[0-9]+$/", ""),
+              can(regex(":[0-9]+$", authority.host)) ? authority.host : "${authority.host}:${authority.port}",
+            ],
+            [for entry in split(",", var.llm_base_url_host_allowlist) : lower(entry)],
+        )) > 0
+      ])
+      error_message = "On instance ${each.value.name}, every search_models URL needs its host (or host:port) in llm_base_url_host_allowlist: the app refuses to call any other host."
+    }
+
     precondition {
       condition     = !var.enable_datadog || var.datadog_api_key_secret != ""
       error_message = "enable_datadog = true requires datadog_api_key_secret (the Secret Manager secret NAME holding the agent's API key)."

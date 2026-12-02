@@ -8,6 +8,8 @@ export interface IssueQueueRow {
   created_by: string
   created_by_email?: string | null
   created_by_name?: string | null
+  created_by_deleted?: boolean | null
+  source_surface?: string
   external_key?: string | null
   external_category?: string | null
   external_error?: string | null

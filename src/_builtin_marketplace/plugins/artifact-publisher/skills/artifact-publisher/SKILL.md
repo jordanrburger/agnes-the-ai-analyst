@@ -81,6 +81,18 @@ artifact_edit(
   example "take version 30 and change the numbers"), edit it directly:
   `artifact_edit(id, base_version=<newest>, from_version=30, ops=[...])`
   publishes a new version built from version 30's page. No restore step.
+- When the person also wants a new title, summary or keywords, add one
+  `{"op": "set_meta", "title": "...", "summary": "...", "keywords": [...]}`
+  to the same `ops` (or send it alone; CLI `--title`, `--summary`,
+  `--keywords`): it lands in the same new version. Send only the fields
+  that change; the rest keep the newest version's values, also with
+  `from_version`. Keywords are a list, one word or phrase per item without
+  commas. `"summary": ""` clears the summary; `"keywords": []` (or `""`)
+  clears the keywords. Where automatic summaries are on, a cleared
+  summary may be written again later (with keywords, if the version has
+  none); keywords cleared while the summary is kept stay cleared. A title
+  cannot be
+  empty. Report the receipt's `metadata_changed` as part of its summary.
 - On any refusal (`companion_conflict`, `document_not_editable`,
   `text_not_found` you cannot resolve, `unsupported_op`) stop and tell the
   person what was refused. Never fall back to rewriting the whole page with
@@ -328,7 +340,9 @@ not write an `<iframe>`.
 - A marked link to anything else, the switch off, no JavaScript and an agent
   reading the page all give a plain working link. Keep the link text
   meaningful. The publish response may carry `notices` (for example
-  `embeds_google_hidden`): read them.
+  `embeds_google_hidden`) and, with live data, `warnings`
+  (`row_check_unavailable`, see `artifact-live-data`): read them and relay
+  them to the user.
 
 ### Title, summary, tags (keywords)
 
@@ -558,6 +572,12 @@ artifact_update(
 CLI: `agnes artifact update ID --base-version 4 --html report.html
 --markdown-source report.md --note "..." --summary "..." --keywords q3,revenue
 [--design-system ds_abc123@3 | --no-design-system] [--queries queries.json]`.
+The CLI update always needs the page (`--html`, `--markdown` or `--parts`),
+even to change only `--queries`; without it it exits 2. On a refusal it
+prints `Error: <message> (HTTP <status>)`, any `  hint: <hint>`, then each
+finding as `  <name>: <reason>` (at most 20) on stderr and exits 1; with
+`--json` it prints the refusal's `detail` object (`error`, `message`,
+`hint`, `findings` or `errors`, …) plus `status` as JSON on stdout and exits 1.
 
 What a new version does NOT inherit, so send it again every time:
 
@@ -752,6 +772,17 @@ the screenshots and read the findings.
   older version says nothing about the new one.
 - `status: failed` means the render did not run (the `error` says why); say
   so instead of claiming the page was checked.
+- On an artifact with live data, read `live_data` too: quote its `state` and
+  `summary`, and for each query not `ready` its `state` and `reason`. Only
+  `ready` (or `not_applicable`) means the numbers loaded; `timed_out` with
+  `still_running` is a slow query, not a broken one. Never call a page done
+  while its live data is `partial`, `unstable`, `refused`, `failed`,
+  `timed_out` or `unobservable`; `unobservable` with reason
+  `runner_without_live_data` leaves the outcome `rendered` although live data
+  was not checked, so say that. Read each viewport's `live_data` too: one
+  screen size can fail where another loaded. `live_data` is the page's own
+  account of itself: it catches data that did not load, it never proves the
+  numbers are right.
 - A screenshot does not guarantee quality. It is one browser at a few sizes:
   say what you saw, never that the page "looks right" everywhere.
 
@@ -790,6 +821,7 @@ the screenshots and read the findings.
 | `409 retention_full` | Document: ask first, delete enough old versions to fall below the limit, or ask an admin to raise it in Server config. Page: ask an admin to raise it in Server config. |
 | `413 too_large` | Load libraries from `/_static/` instead of inlining them; shrink embedded images; or ask an admin to raise `artifacts.limits.max_html_bytes` in Server config. |
 | `422 invalid_queries` | Fix the queries named in the findings (`artifact-live-data`). |
+| `422 row_cap_exceeded` | Shared data, on create and update (only new or changed queries are run): the named query returns more rows than its row cap, so nothing was published. Aggregate it, add a date parameter, or write a top list as `ORDER BY … LIMIT N`, then publish again (`artifact-live-data`). |
 | `422 design_system_invalid` | Send `<id or slug>@<version>` of an existing version (`design_system_get`). |
 | `409 design_system_unavailable` | The base version's design system is gone; ask the user, then send a new one or `clear_design_system=true`. |
 | `400 invalid_content` | Send exactly one of `html`/`markdown`; `markdown_source` only with `html`. |

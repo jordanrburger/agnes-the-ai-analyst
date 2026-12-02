@@ -103,6 +103,24 @@ without names. With the row rule from the setup above a person sees their own
 seat. Without it, everyone who has the package sees the totals of everyone. The
 heading says how many people the numbers cover.
 
+When the leaderboard is on (`activity_leaderboard`), it counts the same seat
+usage. When the reader may read more than their own seat row, each person's
+tokens outside Claude Code from the seat data are added to the tokens that rank
+them (Claude Code is already in their session telemetry, so it is not added
+twice, and neither is Cowork while Cowork session telemetry is on), and a seat
+user with no session telemetry ranks too. A person with seat data carries a
+"Claude Enterprise" badge, and a line under their tokens says how many of them
+are Claude Enterprise (seat) tokens. Team totals include it. Active days are the
+larger of the telemetry days and the seat days, so they are a lower bound for
+someone with both. Seat users without an Agnes account are not on the
+leaderboard.
+
+With the row rule from the setup above, everyone sees only their own seat and
+the leaderboard counts session telemetry only. Without it, everyone who has the
+package sees everyone's names and figures. It counts session telemetry only too
+when a row rule hides a column the seat figure needs (`date`, `email`,
+`actor_type`, `product` or `total_tokens`).
+
 A section is left out while its table has not synced, or when a row rule
 removes a column the section needs, such as `email`. A rule that removes a
 lines of code column keeps the section.

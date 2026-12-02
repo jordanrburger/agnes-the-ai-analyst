@@ -15,19 +15,35 @@ from typing import TYPE_CHECKING, Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
-from src.ingest.embeddings import BUILTIN_MODELS, embedding_dimension, vector_model_key
+from src.ingest.embeddings import (
+    BUILTIN_MODELS,
+    BUILTIN_TAGGED,
+    ENDPOINT_TAGGED,
+    LEGACY_BUILTIN,
+    UNTAGGED,
+    VECTOR_SAMPLE_ROWS,
+    embedding_dimension,
+    is_endpoint_key,
+    key_dimension,
+    search_vector_key,
+    serving_model_key,
+)
 from src.db_pg import exceeded_statement_bound
+from src.search.chunk_window import CHUNK_WINDOW_SQL
 from src.search import collection_mirror
 from src.search.index_mirror import mirror_safely
+from src.search.vector_columns import ENDPOINT_TAG, column_counts
 from src.search.words import words
 
 if TYPE_CHECKING:
     from src.search.scope import RetrievalScope
+    from src.sharepoint_access.scope import ReadScope
 
 # Column-pruned SELECT list for the retrieval candidate-set fetch (#2151) —
 # mirrors src/repositories/corpus_chunks.py's ``_SELECT_NO_EMBED``. Never
 # selects ``embedding``; ``list_embeddings_for_ids`` is the only path that
 # fetches vectors, and only for a caller-bounded id set.
+_TEXT_SHA256 = "encode(sha256(convert_to(text, 'UTF8')), 'hex')"
 _SELECT_NO_EMBED = "id, corpus_id, file_id, ordinal, text, section_path, page, bbox, metadata, created_at"
 # Qualified variant for the ``search_by_filename`` JOIN, where ``corpus_files``
 # also has ``id``/``corpus_id``/``created_at`` columns.
@@ -35,6 +51,9 @@ _SELECT_CC_NO_EMBED = ", ".join(f"cc.{c}" for c in _SELECT_NO_EMBED.split(", "))
 
 _STATEMENT_TIMEOUT_MS = 5_000
 _RETIRE_TIMEOUT_MS = 30_000
+_HAS_SIDE_VECTOR = "SELECT EXISTS (SELECT 1 FROM corpus_chunk_vectors WHERE model = :model)"
+_HAS_TEXT = "c.text IS NOT NULL AND c.text <> ''"
+_NO_SIDE_VECTOR = "NOT EXISTS (SELECT 1 FROM corpus_chunk_vectors v WHERE v.chunk_id = c.id AND v.model = :model)"
 _ALL_TERMS_TIMEOUT_MS = 35_000
 _ANY_TERM_TIMEOUT_MS = 10_000
 
@@ -167,10 +186,10 @@ class CorpusChunksPgRepository:
                 conn.execute(
                     sa.text(
                         "INSERT INTO corpus_chunks "
-                        "(id, corpus_id, file_id, ordinal, text, tsv, embedding, "
+                        "(id, corpus_id, file_id, ordinal, text, tsv, embedding, embedding_model, "
                         " section_path, page, bbox, metadata) "
                         "VALUES (:id, :corpus_id, :file_id, :ordinal, :text, "
-                        f"        to_tsvector('{_FTS_CONFIG}', :tsv_text), :embedding, "
+                        f"        to_tsvector('{_FTS_CONFIG}', :tsv_text), :embedding, :embedding_model, "
                         "        :section_path, :page, :bbox, :metadata)"
                     ),
                     {
@@ -185,6 +204,7 @@ class CorpusChunksPgRepository:
                         # text argument disagree ("inconsistent types deduced").
                         "tsv_text": chunk.get("text"),
                         "embedding": embedding,
+                        "embedding_model": chunk.get("embedding_model") if embedding is not None else None,
                         "section_path": chunk.get("section_path"),
                         "page": chunk.get("page"),
                         "bbox": chunk.get("bbox"),
@@ -193,6 +213,49 @@ class CorpusChunksPgRepository:
                 )
             mirror_safely(conn, "the collection chunks", lambda: collection_mirror.sync_chunks(conn, added))
         return len(chunks)
+
+    def clear_stale_vectors(self, file_id: str, model: str) -> None:
+        with self._engine.begin() as conn:
+            cleared = list(
+                conn.execute(
+                    sa.text(
+                        "UPDATE corpus_chunks SET embedding = NULL, embedding_model = NULL "
+                        "WHERE file_id = :file_id AND embedding_model = :model RETURNING id"
+                    ),
+                    {"file_id": file_id, "model": model},
+                ).scalars()
+            )
+            mirror_safely(conn, "the collection chunks", lambda: collection_mirror.sync_chunk_vectors(conn, cleared))
+
+    def reusable_vectors(self, file_id: str, model: str) -> dict[str, list[float]]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT text_sha256, embedding FROM corpus_chunk_reuse WHERE file_id = :file_id AND model = :model "
+                    "UNION ALL "
+                    f"SELECT {_TEXT_SHA256}, embedding FROM corpus_chunks "
+                    "WHERE file_id = :file_id AND embedding_model = :model AND embedding IS NOT NULL "
+                    "AND text IS NOT NULL"
+                ),
+                {"file_id": file_id, "model": model},
+            ).all()
+        return {digest: list(vector) for digest, vector in rows}
+
+    def park_vectors(self, file_id: str) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "INSERT INTO corpus_chunk_reuse (file_id, text_sha256, model, embedding) "
+                    f"SELECT file_id, {_TEXT_SHA256}, embedding_model, embedding FROM corpus_chunks "
+                    "WHERE file_id = :file_id AND embedding_model IS NOT NULL AND embedding IS NOT NULL "
+                    "AND text IS NOT NULL ON CONFLICT DO NOTHING"
+                ),
+                {"file_id": file_id},
+            )
+
+    def clear_parked_vectors(self, file_id: str) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(sa.text("DELETE FROM corpus_chunk_reuse WHERE file_id = :file_id"), {"file_id": file_id})
 
     def delete_for_file(self, file_id: str) -> None:
         """Remove all chunks for the given file (idempotent)."""
@@ -250,6 +313,16 @@ class CorpusChunksPgRepository:
             )
         return [dict(r) for r in rows]
 
+    def chunk_window(
+        self, scope: ReadScope, corpus_id: str, file_id: str, revision: str, chunk_id: str
+    ) -> list[dict[str, Any]]:
+        files = scope.readable_files("f")
+        chunks = scope.readable_chunks("c")
+        sql = sa.text(CHUNK_WINDOW_SQL.format(bind=":", files=files.text, chunks=chunks.text))
+        params = {"corpus_id": corpus_id, "file_id": file_id, "revision": revision, "chunk_id": chunk_id}
+        with self._engine.connect() as conn:
+            return [dict(row) for row in conn.execute(sql, {**files.params, **chunks.params, **params}).mappings()]
+
     def list_text_for_file(self, file_id: str) -> list[str]:
         """Chunk texts for one file in ordinal order — nothing else.
 
@@ -263,6 +336,18 @@ class CorpusChunksPgRepository:
                 {"file_id": file_id},
             ).all()
         return [r[0] for r in rows]
+
+    def file_ids_with_text(self, scope: ReadScope, file_ids: list[str]) -> set[str]:
+        if not file_ids:
+            return set()
+        readable = scope.readable_chunks("rc")
+        sql = f"SELECT DISTINCT rc.file_id FROM {readable.text} WHERE rc.file_id IN :ids AND rc.text ~ '[^[:space:]]'"
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(sql).bindparams(sa.bindparam("ids", expanding=True)),
+                {**readable.params, "ids": list(file_ids)},
+            ).all()
+        return {r[0] for r in rows}
 
     def list_for_corpus(self, corpus_id: str) -> list[dict[str, Any]]:
         """All chunks for an entire corpus, ordered by file_id then ordinal."""
@@ -303,12 +388,13 @@ class CorpusChunksPgRepository:
         if after_id is not None:
             where += " AND c.id > :after_id"
             params["after_id"] = after_id
-        model = vector_model_key()
+        model = search_vector_key()
         vector, join = "c.embedding", ""
         if model is not None:
-            vector = "COALESCE(v.embedding, CASE WHEN cardinality(c.embedding) = :dim THEN c.embedding END)"
+            counts, count_params = column_counts(model, "c")
+            vector = f"COALESCE(v.embedding, CASE WHEN {counts} THEN c.embedding END)"
             join = " LEFT JOIN corpus_chunk_vectors v ON v.chunk_id = c.id AND v.model = :model"
-            params.update({"model": model, "dim": BUILTIN_MODELS[model][1]})
+            params.update({"model": model, **count_params})
         with self._engine.connect() as conn:
             rows = (
                 conn.execute(
@@ -408,18 +494,19 @@ class CorpusChunksPgRepository:
         if not ids:
             return {}
         readable = scope.readable_chunks("rc")
-        model = vector_model_key()
+        model = search_vector_key()
         if model is None:
             sql = f"SELECT id, embedding FROM {readable.text} WHERE id IN :ids"
             params: dict[str, Any] = {}
         else:
+            counts, count_params = column_counts(model, "rc")
             sql = (
-                f"SELECT rc.id, COALESCE(v.embedding, CASE WHEN cardinality(rc.embedding) = :dim "
-                f"THEN rc.embedding END) FROM {readable.text} "
+                f"SELECT rc.id, COALESCE(v.embedding, CASE WHEN {counts} THEN rc.embedding END) "
+                f"FROM {readable.text} "
                 "LEFT JOIN corpus_chunk_vectors v ON v.chunk_id = rc.id AND v.model = :model "
                 "WHERE rc.id IN :ids"
             )
-            params = {"model": model, "dim": BUILTIN_MODELS[model][1]}
+            params = {"model": model, **count_params}
         with self._engine.begin() as conn:
             conn.execute(sa.text(f"SET LOCAL statement_timeout = {_STATEMENT_TIMEOUT_MS}"))
             rows = conn.execute(
@@ -431,55 +518,108 @@ class CorpusChunksPgRepository:
     def list_missing_embeddings(
         self, *, after_id: str | None, limit: int, model: str | None = None
     ) -> list[dict[str, Any]]:
+        clause, params = self._missing_filter(model)
         with self._engine.begin() as conn:
             conn.execute(sa.text(f"SET LOCAL statement_timeout = {_STATEMENT_TIMEOUT_MS}"))
             rows = conn.execute(
                 sa.text(
-                    f"SELECT id, text FROM corpus_chunks c WHERE {self._missing_clause(model)} "
-                    "AND id > :after ORDER BY id LIMIT :limit"
+                    f"SELECT id, text FROM corpus_chunks c WHERE {clause} AND id > :after ORDER BY id LIMIT :limit"
                 ),
-                {"after": after_id or "", "limit": limit, **self._missing_params(model)},
+                {"after": after_id or "", "limit": limit, **params},
             ).all()
         return [{"id": r[0], "text": r[1]} for r in rows]
 
     def has_missing_embeddings(self, model: str) -> bool:
+        clause, params = self._missing_filter(model)
         with self._engine.begin() as conn:
             conn.execute(sa.text(f"SET LOCAL statement_timeout = {_STATEMENT_TIMEOUT_MS}"))
             return bool(
+                conn.execute(sa.text(f"SELECT EXISTS (SELECT 1 FROM corpus_chunks c WHERE {clause})"), params).scalar()
+            )
+
+    def scan_missing_embeddings(
+        self, *, after_id: str | None, window: int, model: str
+    ) -> tuple[list[dict[str, Any]], str | None]:
+        counts, params = column_counts(model, "c")
+        params.update({"model": model, "after": after_id or ""})
+        with self._engine.begin() as conn:
+            conn.execute(sa.text(f"SET LOCAL statement_timeout = {_RETIRE_TIMEOUT_MS}"))
+            end = conn.execute(
+                sa.text("SELECT id FROM corpus_chunks WHERE id > :after ORDER BY id OFFSET :skip LIMIT 1"),
+                {"after": params["after"], "skip": int(window) - 1},
+            ).scalar()
+            upto = ""
+            if end is not None:
+                upto = " AND c.id <= :end"
+                params["end"] = end
+            rows = conn.execute(
+                sa.text(
+                    f"SELECT c.id, c.text FROM corpus_chunks c WHERE c.id > :after{upto} "
+                    f"AND {_HAS_TEXT} AND NOT COALESCE({counts}, false) AND {_NO_SIDE_VECTOR} ORDER BY c.id"
+                ),
+                params,
+            ).all()
+        return [{"id": r[0], "text": r[1]} for r in rows], end
+
+    def has_missing_embedding_index(self) -> bool:
+        with self._engine.connect() as conn:
+            return bool(
                 conn.execute(
-                    sa.text(f"SELECT EXISTS (SELECT 1 FROM corpus_chunks c WHERE {self._missing_clause(model)})"),
-                    self._missing_params(model),
+                    sa.text(
+                        "SELECT indisvalid FROM pg_index "
+                        "WHERE indexrelid = to_regclass('idx_corpus_chunks_missing_embedding')"
+                    )
                 ).scalar()
             )
 
+    def sample_vector_shapes(self, rows: int) -> set[tuple[int, int]]:
+        with self._engine.begin() as conn:
+            conn.execute(sa.text(f"SET LOCAL statement_timeout = {_RETIRE_TIMEOUT_MS}"))
+            found = conn.execute(
+                sa.text(
+                    f"SELECT DISTINCT cardinality(embedding), CASE WHEN embedding_model IS NULL THEN {UNTAGGED} "
+                    f"WHEN {ENDPOINT_TAG.format(column='embedding_model')} THEN {ENDPOINT_TAGGED} "
+                    f"ELSE {BUILTIN_TAGGED} END FROM ("
+                    "(SELECT embedding, embedding_model FROM corpus_chunks ORDER BY id LIMIT :rows) UNION ALL "
+                    "(SELECT embedding, embedding_model FROM corpus_chunks ORDER BY id DESC LIMIT :rows)) edges "
+                    "WHERE embedding IS NOT NULL"
+                ),
+                {"rows": int(rows)},
+            ).all()
+        return {(int(r[0]), int(r[1])) for r in found}
+
+    def has_side_vectors(self, model: str) -> bool:
+        with self._engine.begin() as conn:
+            conn.execute(sa.text(f"SET LOCAL statement_timeout = {_RETIRE_TIMEOUT_MS}"))
+            return bool(conn.execute(sa.text(_HAS_SIDE_VECTOR), {"model": model}).scalar())
+
     def stored_models(self) -> set[str]:
         found: set[str] = set()
+        in_column = {size for size, kind in self.sample_vector_shapes(VECTOR_SAMPLE_ROWS) if kind != ENDPOINT_TAGGED}
+        legacy_first = sorted(BUILTIN_MODELS.items(), key=lambda item: item[0] != LEGACY_BUILTIN)
         with self._engine.begin() as conn:
-            for key, (_, dim) in BUILTIN_MODELS.items():
-                if conn.execute(
-                    sa.text(
-                        "SELECT EXISTS (SELECT 1 FROM corpus_chunks WHERE cardinality(embedding) = :dim) "
-                        "OR EXISTS (SELECT 1 FROM corpus_chunk_vectors WHERE model = :model)"
-                    ),
-                    {"dim": dim, "model": key},
-                ).scalar():
+            for key, (_, dim) in legacy_first:
+                if LEGACY_BUILTIN in found:
+                    break
+                if dim in in_column or conn.execute(sa.text(_HAS_SIDE_VECTOR), {"model": key}).scalar():
                     found.add(key)
         return found
 
     def drop_retired_vectors(self, keep_model: str, limit: int) -> int:
-        dim = BUILTIN_MODELS[keep_model][1]
+        counts, count_params = column_counts(keep_model, "c")
         with self._engine.begin() as conn:
             conn.execute(sa.text(f"SET LOCAL statement_timeout = {_RETIRE_TIMEOUT_MS}"))
             touched = list(
                 conn.execute(
                     sa.text(
                         "DELETE FROM corpus_chunk_vectors WHERE ctid IN (SELECT o.ctid FROM corpus_chunk_vectors o "
-                        "WHERE o.model <> :model AND (EXISTS (SELECT 1 FROM corpus_chunk_vectors k "
+                        f"WHERE o.model <> :model AND NOT {ENDPOINT_TAG.format(column='o.model')} "
+                        "AND (EXISTS (SELECT 1 FROM corpus_chunk_vectors k "
                         "WHERE k.chunk_id = o.chunk_id AND k.model = :model) OR EXISTS (SELECT 1 FROM corpus_chunks c "
-                        "WHERE c.id = o.chunk_id AND cardinality(c.embedding) = :dim)) LIMIT :limit) "
+                        f"WHERE c.id = o.chunk_id AND {counts})) LIMIT :limit) "
                         "RETURNING chunk_id"
                     ),
-                    {"model": keep_model, "dim": dim, "limit": int(limit)},
+                    {"model": keep_model, "limit": int(limit), **count_params},
                 ).scalars()
             )
             removed = len(touched)
@@ -489,10 +629,11 @@ class CorpusChunksPgRepository:
                         sa.text(
                             "UPDATE corpus_chunks SET embedding = NULL WHERE ctid IN (SELECT c.ctid FROM corpus_chunks c "
                             "WHERE c.embedding IS NOT NULL AND cardinality(c.embedding) <> :dim "
+                            f"AND (c.embedding_model IS NULL OR NOT {ENDPOINT_TAG.format(column='c.embedding_model')}) "
                             "AND EXISTS (SELECT 1 FROM corpus_chunk_vectors v WHERE v.chunk_id = c.id AND v.model = :model) "
                             "LIMIT :limit) RETURNING id"
                         ),
-                        {"model": keep_model, "dim": dim, "limit": int(limit) - removed},
+                        {"model": keep_model, "limit": int(limit) - removed, **count_params},
                     ).scalars()
                 )
                 removed += len(cleared)
@@ -502,55 +643,60 @@ class CorpusChunksPgRepository:
             )
         return removed
 
-    @staticmethod
-    def _missing_clause(model: str | None) -> str:
-        clause = "(c.embedding IS NULL OR cardinality(c.embedding) <> :dim) AND c.text IS NOT NULL AND c.text <> ''"
+    @classmethod
+    def _missing_filter(cls, model: str | None) -> tuple[str, dict[str, Any]]:
+        dim = embedding_dimension() if model is None else key_dimension(model)
+        params: dict[str, Any] = {} if model is None else {"model": model}
         if model is None:
-            return clause
-        return (
-            clause
-            + " AND NOT EXISTS (SELECT 1 FROM corpus_chunk_vectors v WHERE v.chunk_id = c.id AND v.model = :model)"
-        )
-
-    @staticmethod
-    def _missing_params(model: str | None) -> dict[str, Any]:
-        if model is None:
-            return {"dim": embedding_dimension()}
-        return {"dim": BUILTIN_MODELS[model][1], "model": model}
+            clause = "(c.embedding IS NULL OR cardinality(c.embedding) <> :dim)"
+            params["dim"] = dim
+        elif not is_endpoint_key(model) and (dim != BUILTIN_MODELS[LEGACY_BUILTIN][1] or serving_model_key() != model):
+            endpoint_tag = ENDPOINT_TAG.format(column="c.embedding_model")
+            clause = f"(c.embedding IS NULL OR cardinality(c.embedding) <> :dim OR {endpoint_tag})"
+            params["dim"] = dim
+        else:
+            clause = "c.embedding IS NULL"
+        clause += f" AND {_HAS_TEXT}"
+        if model is not None:
+            clause += f" AND {_NO_SIDE_VECTOR}"
+        return clause, params
 
     def set_missing_embeddings(self, vectors: dict[str, list[float]], model: str | None = None) -> int:
-        dim = embedding_dimension(model)
+        dim = embedding_dimension() if model is None else key_dimension(model)
         for embedding in vectors.values():
             if len(embedding) != dim:
                 raise ValueError(f"embedding must be {dim}-dim, got {len(embedding)}")
+        endpoint = model is not None and is_endpoint_key(model)
+        column = model is None or endpoint or serving_model_key() == model
+        free = "embedding IS NULL" if model is not None else "(embedding IS NULL OR cardinality(embedding) <> :dim)"
+        beside = ""
+        beside_params: dict[str, Any] = {}
+        if model is not None and column:
+            counts, beside_params = column_counts(model, "c")
+            beside = f" AND NOT COALESCE({counts}, false)"
         written: list[str] = []
-        if model is not None:
-            with self._engine.begin() as conn:
-                for chunk_id, embedding in vectors.items():
-                    result = conn.execute(
-                        sa.text(
-                            "INSERT INTO corpus_chunk_vectors (chunk_id, model, embedding) "
-                            "SELECT id, :model, :embedding FROM corpus_chunks WHERE id = :id "
-                            "ON CONFLICT (chunk_id, model) DO NOTHING"
-                        ),
-                        {"id": chunk_id, "model": model, "embedding": list(embedding)},
-                    )
-                    if result.rowcount:
-                        written.append(chunk_id)
-                mirror_safely(
-                    conn, "the collection chunks", lambda: collection_mirror.sync_chunk_vectors(conn, written)
-                )
-            return len(written)
         with self._engine.begin() as conn:
             for chunk_id, embedding in vectors.items():
-                result = conn.execute(
-                    sa.text(
-                        "UPDATE corpus_chunks SET embedding = :embedding WHERE id = :id "
-                        "AND (embedding IS NULL OR cardinality(embedding) <> :dim)"
-                    ),
-                    {"id": chunk_id, "embedding": list(embedding), "dim": dim},
-                )
-                if result.rowcount:
+                row = {"id": chunk_id, "embedding": list(embedding)}
+                stored = 0
+                if column:
+                    stored = conn.execute(
+                        sa.text(
+                            "UPDATE corpus_chunks SET embedding = :embedding, embedding_model = :tag "
+                            f"WHERE id = :id AND {free}"
+                        ),
+                        {**row, "tag": model if endpoint else None, **({"dim": dim} if model is None else {})},
+                    ).rowcount
+                if not stored and model is not None:
+                    stored = conn.execute(
+                        sa.text(
+                            "INSERT INTO corpus_chunk_vectors (chunk_id, model, embedding) "
+                            f"SELECT c.id, :model, :embedding FROM corpus_chunks c WHERE c.id = :id{beside} "
+                            "ON CONFLICT (chunk_id, model) DO NOTHING"
+                        ),
+                        {**row, "model": model, **beside_params},
+                    ).rowcount
+                if stored:
                     written.append(chunk_id)
             mirror_safely(conn, "the collection chunks", lambda: collection_mirror.sync_chunk_vectors(conn, written))
         return len(written)

@@ -313,6 +313,24 @@ const noRawErrorText = {
   },
 }
 
+const noRawRouteSearch = {
+  meta: {
+    type: 'problem',
+    schema: [],
+    messages: { raw: 'Read search with useValidatedSearch(Route) and pass it to feature code.' },
+  },
+  create(context) {
+    const report = (node) => context.report({ node, messageId: 'raw' })
+    return {
+      "MemberExpression[computed=false][property.name='useSearch']": report,
+      "MemberExpression[computed=true][property.value='useSearch']": report,
+      "ImportDeclaration[source.value='@tanstack/react-router'] > ImportSpecifier:matches([imported.name='useSearch'], [imported.value='useSearch'])":
+        report,
+      "ObjectPattern > Property:matches([key.name='useSearch'], [key.value='useSearch'])": report,
+    }
+  },
+}
+
 const agnes = {
   rules: {
     'no-raw-number-format': noRawNumberFormat,
@@ -321,6 +339,7 @@ const agnes = {
     'no-loading-text': noLoadingText,
     'button-variant': buttonVariant,
     'no-raw-error-text': noRawErrorText,
+    'no-raw-route-search': noRawRouteSearch,
   },
 }
 
@@ -552,6 +571,12 @@ export default defineConfig([
     ignores: ['**/*.test.tsx', '**/*.stories.tsx'],
     plugins: { agnes },
     rules: { 'agnes/no-loading-text': 'error' },
+  },
+  {
+    files: ['src/routes/**/*.{ts,tsx}', 'src/features/**/*.{ts,tsx}'],
+    ignores: ['**/*.test.{ts,tsx}', '**/*.stories.{ts,tsx}'],
+    plugins: { agnes },
+    rules: { 'agnes/no-raw-route-search': 'error' },
   },
   {
     files: ['src/routes/**/*.{ts,tsx}', 'src/features/**/*.{ts,tsx}'],

@@ -549,6 +549,33 @@ gets `403 token_scope_required` on that route and imports with
 `agnes admin directory absences import`; a token limited to another source gets
 `401`.
 
+### Reading every absence in one query
+
+The absences are also a read-only table, `agnes_absences`, in the seeded data
+package `agnes-people`. Each query reads the directory as it
+is at that moment, so nothing is copied and nothing needs a refresh. A row is
+one absence: `email`, `name`, `start_date`, `end_date`, `start_half_day` and
+`end_half_day`, the same fields the People page shows. It has the people People
+shows and no one else: a person hidden from People, departed or listed only by
+an identity provider is left out, and the table is empty while the People
+section is switched off. People joins one person's overlapping or adjacent
+absences into one stretch; the table keeps each absence as its source sent it.
+Chat, Slack channel and agent sessions cannot read the table; they find who is
+away with the directory search. A hosted app that queries as its viewer cannot
+read it either. A workflow step reads it as the workflow's owner. {{ brand }} grants the package to Everyone when it creates
+it, because everyone who signs in already sees these absences on People; narrow
+it on the Access page if you need to. A grant to Everyone never reaches a
+service account, so a service workflow reads the table only once you grant the
+package to its service account's group. Then an analyst or a workflow step
+reads a whole range at once:
+
+```bash
+agnes query "SELECT name, start_date, end_date FROM agnes_absences WHERE end_date >= DATE '2026-12-01' AND start_date <= DATE '2026-12-31' ORDER BY start_date"
+```
+
+A workflow agent step names the table under `data: {tables: [agnes_absences]}`
+and reads it with `query_tables`.
+
 ## Unit groups
 
 A unit group is an access group made from a unit of the directory. Its members

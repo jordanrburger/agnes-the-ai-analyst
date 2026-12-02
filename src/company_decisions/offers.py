@@ -42,7 +42,6 @@ STOPPED = "stopped"
 CLOSED = "closed"
 ANSWERED = "answered"
 ASK_EXPIRES = timedelta(days=14)
-PARTY = "party"
 
 
 @dataclass(frozen=True)
@@ -236,8 +235,6 @@ def offer_after_turn(
         return waiting
     candidates = eligible(user, now=now)
     found = match(text, candidates, embed=_embedder()) if candidates else None
-    if found is None and candidates and autopilot():
-        found = (candidates[0], PARTY)
     if found is None:
         return None
     item, how = found
@@ -360,7 +357,12 @@ def _person_name(user: Mapping[str, Any]) -> str:
 
 
 def _decision_row(
-    user: Mapping[str, Any], item: OpenItem, chosen: Any, offer_id: str, how: str | None = None
+    user: Mapping[str, Any],
+    item: OpenItem,
+    chosen: Any,
+    offer_id: str,
+    how: str | None = None,
+    by: str | None = None,
 ) -> dict[str, Any]:
     from src.repositories.company_decisions_pg import ACTIVE, new_decision_id
 
@@ -378,7 +380,7 @@ def _decision_row(
         "domain_id": item.domain_id,
         "status": ACTIVE,
         "decided_by_user_id": str(user["id"]),
-        "decided_by_name": _person_name(user),
+        "decided_by_name": by or _person_name(user),
         "decided_at": now,
         "recorded_by": str(user["id"]),
         "confirmed_at": now,
@@ -402,13 +404,13 @@ def _retire(user: Mapping[str, Any], item_ids: list[str], note: str) -> None:
 
 
 def _record_decision(
-    user: Mapping[str, Any], item: OpenItem, chosen: Any, offer_id: str, how: str | None = None
+    user: Mapping[str, Any], item: OpenItem, chosen: Any, offer_id: str, how: str | None = None, by: str | None = None
 ) -> str:
     from src.company_decisions.contradictions import propose_retirements
     from src.corporate_memory.scope import MemoryReader
     from src.repositories import company_decisions_repo, memory_items_repo
 
-    created = company_decisions_repo().insert(_decision_row(user, item, chosen, offer_id, how))
+    created = company_decisions_repo().insert(_decision_row(user, item, chosen, offer_id, how, by))
     losing = list(item.item_ids) if item.kind == RULE_VS_DEFINITION and chosen.label == "A" else []
     if losing and autopilot():
         _retire(user, losing, f"Retired by the company decision {created['id']}.")
@@ -462,7 +464,13 @@ def _confirm_item(user: Mapping[str, Any], item: OpenItem, right: bool, note: st
 
 
 def _apply(
-    user: Mapping[str, Any], item: OpenItem, chosen: Any, offer_id: str, note: str | None, how: str | None = None
+    user: Mapping[str, Any],
+    item: OpenItem,
+    chosen: Any,
+    offer_id: str,
+    note: str | None,
+    how: str | None = None,
+    by: str | None = None,
 ) -> str:
     if item.kind == NOT_CONFIRMED:
         right = chosen.label == "yes"
@@ -473,7 +481,7 @@ def _apply(
                 _verify(created)
             return str(item.proposal_id)
         return _confirm_item(user, item, right, note)
-    decision_id = _record_decision(user, item, chosen, offer_id, how)
+    decision_id = _record_decision(user, item, chosen, offer_id, how, by)
     if item.proposal_id and not (item.kind == RULE_VS_DEFINITION and item.item_ids):
         try:
             decided = _decide_proposal(user, item, chosen.label == "B", note)
@@ -521,12 +529,16 @@ def agreed_reading(item: OpenItem, answers: Mapping[str, str]) -> str | None:
     return reading
 
 
-def _agreement_text(answers: Mapping[str, str]) -> str:
+def _agreed_names(answers: Mapping[str, str]) -> list[str]:
     from src.repositories import users_repo
 
     users = users_repo()
-    names = [str((users.get_by_id(u) or {}).get("name") or "a colleague") for u in sorted(answers)]
-    return f"Both sides agreed in conversations with Agnes: {', '.join(names)}."
+    return [str((users.get_by_id(u) or {}).get("name") or "a colleague") for u in sorted(answers)]
+
+
+def _agreed_by(names: list[str]) -> str:
+    people = names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
+    return f"{people}, by agreement"
 
 
 def _settle_by_agreement(
@@ -536,7 +548,9 @@ def _settle_by_agreement(
     if agreed_reading(item, answers) != chosen.label:
         return None
     offer_id = str(row["id"])
-    result = _apply(user, item, chosen, offer_id, note, how=_agreement_text(answers))
+    names = _agreed_names(answers)
+    how = f"Both sides agreed in conversations with Agnes: {', '.join(names)}."
+    result = _apply(user, item, chosen, offer_id, note, how=how, by=_agreed_by(names))
     settled = _settle(offer_id, str(user["id"]), SETTLED, reading=chosen.label, result_ref=result)
     _close_open_request(user, item, result)
     _close_ask(row, user, f"{chosen.statement} That is now the company answer.", f"/decisions/{result}")
@@ -884,7 +898,7 @@ def _candidate_ids(item: OpenItem, caller: Mapping[str, Any]) -> list[tuple[str,
     found: list[tuple[str, str]] = []
     owners = live_owners()
     for metric_id, owner in owners.items():
-        if any(term in metric_id.casefold() for term in item.terms) or metric_id.casefold() in item.terms:
+        if any(term in metric_id.casefold() for term in item.mentions) or metric_id.casefold() in item.mentions:
             found.append((owner, f"Owns the metric {metric_id}"))
     if item.domain_id:
         found += [(c, "Curates this area's knowledge") for c in curators_of(item.domain_id)]
@@ -895,7 +909,7 @@ def _candidate_ids(item: OpenItem, caller: Mapping[str, Any]) -> list[tuple[str,
 
 
 def _responsible(item: OpenItem, caller: Mapping[str, Any]) -> list[tuple[str, str]]:
-    topic = item.terms[0] if item.terms else item.subject
+    topic = item.mentions[0] if item.mentions else item.subject
     try:
         from src.people.route import route
 

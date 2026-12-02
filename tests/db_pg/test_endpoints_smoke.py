@@ -2595,6 +2595,50 @@ class TestUsersSmoke:
 # ---------------------------------------------------------------------------
 
 
+class TestAccountEmailChangeSmoke:
+    def test_round_trip_behind_the_switch(self, seeded_app_both):
+        c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        body = {"email": "renamed@example.com", "dry_run": True}
+        off = c.post("/api/users/analyst1/email", json=body, headers=h)
+        assert off.status_code == 404, off.text
+        assert off.json()["detail"]["code"] == "feature_disabled"
+        switch_on = {"sections": {"features": {"account_email_change_and_merge": True}}}
+        assert c.post("/api/admin/server-config", json=switch_on, headers=h).status_code == 200
+        r = c.post("/api/users/analyst1/email", json=body, headers=h)
+        if seeded_app_both["backend"] == "duckdb":
+            assert r.status_code == 501, r.text
+            assert r.json()["error"] == "requires_postgres_backend"
+            return
+        assert r.status_code == 200, r.text
+        assert r.json()["dry_run"] is True
+        assert r.json()["new_email"] == "renamed@example.com"
+
+
+class TestAccountMergeSmoke:
+    def test_round_trip_behind_the_switch(self, seeded_app_both):
+        c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        from src.repositories import users_repo
+
+        users_repo().create(id="dup-smoke", email="dup-smoke@example.com", name="Duplicate")
+        body = {"merged_user_id": "dup-smoke", "keep_email": "survivor", "dry_run": True}
+        off = c.post("/api/users/analyst1/merge", json=body, headers=h)
+        assert off.status_code == 404, off.text
+        assert off.json()["detail"]["code"] == "feature_disabled"
+        switch_on = {"sections": {"features": {"account_email_change_and_merge": True}}}
+        assert c.post("/api/admin/server-config", json=switch_on, headers=h).status_code == 200
+        r = c.post("/api/users/analyst1/merge", json=body, headers=h)
+        if seeded_app_both["backend"] == "duckdb":
+            assert r.status_code == 501, r.text
+            assert r.json()["error"] == "requires_postgres_backend"
+            return
+        assert r.status_code == 200, r.text
+        assert r.json()["dry_run"] is True
+        assert r.json()["merged_id"] == "dup-smoke"
+        refused = c.post("/api/users/analyst1/merge", json={**body, "merged_user_id": "analyst1"}, headers=h)
+        assert refused.status_code == 409, refused.text
+        assert refused.json()["detail"]["code"] == "same_account"
+
+
 class TestServiceAccountsSmoke:
     def test_create_and_list(self, seeded_app_both):
         r = seeded_app_both["client"].post(
@@ -2711,8 +2755,21 @@ class TestIssueConnectorsSmoke:
         assert filed.status_code == 201, filed.text
         via = client.get(f"/api/issues/{filed.json()['report']['id']}", headers=admin).json()["via"]
         assert via["thread_url"] == "https://chat.example.com/t/1", via
-        comment = {"thread_ref": "T1", "message_id": "M2", "poster": poster, "body": "Still broken"}
-        assert client.post("/api/issue-connector/v1/comments", json=comment, headers=token).status_code == 201
+        comment = {"thread_ref": "T1", "message_id": "M2", "poster": poster, "body": "", "attachment_count": 1}
+        commented = client.post("/api/issue-connector/v1/comments", json=comment, headers=token)
+        assert commented.status_code == 201, commented.text
+        octets = {**token, "Content-Type": "application/octet-stream"}
+        uploaded = client.post(
+            f"/api/issue-connector/v1/comments/{commented.json()['comment_id']}/uploads",
+            params={"filename": "log.txt"},
+            content=b"trace",
+            headers=octets,
+        )
+        assert uploaded.status_code == 201 and uploaded.json()["size_bytes"] == 5, uploaded.text
+        shot = client.put(
+            f"/api/issue-connector/v1/reports/{filed.json()['report']['id']}/screenshot", content=b"x", headers=octets
+        )
+        assert shot.status_code == 409 and shot.json()["detail"]["error"] == "screenshot_not_expected", shot.text
         resolve = {"thread_ref": "T1", "actor": poster}
         refused = client.post("/api/issue-connector/v1/resolve", json=resolve, headers=token)
         assert refused.status_code == 403 and refused.json()["detail"]["error"] == "actor_cannot_resolve", refused.text
@@ -7347,70 +7404,38 @@ class TestAgentSharePreviewSmoke:
         assert r.status_code == 403, r.text
 
 
-class TestAgentListingSmoke:
-    def test_shared_agent_is_opt_in_until_used_and_own_agent_refuses(self, seeded_app_both):
+class TestAgentAdminToolsSmoke:
+    def test_admin_turns_admin_tools_on_for_an_own_unrestricted_agent_only(self, seeded_app_both):
         import uuid as _uuid
 
-        from app.chat.types import Surface
-        from src.repositories import (
-            agents_repo,
-            chat_message_repo,
-            chat_session_repo,
-            resource_grants_repo,
-            user_group_members_repo,
-            user_groups_repo,
-        )
+        from src import agent_admin_tools
+        from src.repositories import agents_repo
 
         env = seeded_app_both
-        shared_id, used_id, greeted_id, thread_id, own_id = (str(_uuid.uuid4()) for _ in range(5))
-        group = user_groups_repo().create(name="smoke-listing", description="listing", created_by="test")
-        user_group_members_repo().add_member("analyst1", group["id"], source="admin", added_by="test")
-        for agent_id, slug in (
-            (shared_id, "listing-shared"),
-            (used_id, "listing-used"),
-            (greeted_id, "listing-greeted"),
-            (thread_id, "listing-thread"),
-        ):
-            agents_repo().create(id=agent_id, owner_user_id="admin1", name=slug, slug=slug)
-            agents_repo().update(agent_id, status="ready")
-            resource_grants_repo().create(group["id"], "agent", agent_id, assigned_by="test")
-        agents_repo().create(id=own_id, owner_user_id="analyst1", name="Own Smoke", slug="own-smoke")
-        for agent_id, role, surface in (
-            (used_id, "user", Surface.WEB),
-            (greeted_id, "assistant", Surface.WEB),
-            (thread_id, "user", Surface.SLACK_THREAD),
-        ):
-            session = chat_session_repo().create_session(
-                user_email="analyst@test.com", surface=surface, agent_id=agent_id
-            )
-            chat_message_repo().append_message(session_id=session.id, role=role, content="hello")
-        analyst = _analyst_headers(env)
+        admin = _admin_headers(env)
+        own_id = str(_uuid.uuid4())
+        narrowed_id = str(_uuid.uuid4())
+        agents_repo().create(id=own_id, owner_user_id="admin1", name="Admin Own", slug="admin-own")
+        agents_repo().create(
+            id=narrowed_id, owner_user_id="admin1", name="Admin Narrowed", slug="admin-narrowed", tables_mode="selected"
+        )
+        path = "/api/me/preferences/admin-tools/agents/{}"
 
-        def listed() -> dict[str, bool]:
-            r = env["client"].get("/api/v1/agents/index", headers=analyst)
-            assert r.status_code == 200, r.text
-            return {a["id"]: a["listed"] for a in r.json()["agents"]}
-
-        pg = env["backend"] == "pg"
-        before = listed()
-        assert before[own_id] is True
-        assert before[used_id] is True
-        assert before[shared_id] is not pg
-        assert before[greeted_id] is not pg
-        assert before[thread_id] is not pg
-        added = env["client"].put(f"/api/v1/agents/{shared_id}/listing", json={"listed": True}, headers=analyst)
-        if not pg:
-            assert added.status_code == 501, added.text
+        got = env["client"].get(path.format(own_id), headers=admin)
+        if env["backend"] == "duckdb":
+            assert got.status_code == 501, got.text
             return
-        assert added.status_code == 200 and added.json() == {"agent_id": shared_id, "listed": True}
-        assert listed()[shared_id] is True
-        removed = env["client"].put(f"/api/v1/agents/{used_id}/listing", json={"listed": False}, headers=analyst)
-        assert removed.status_code == 200, removed.text
-        assert listed()[used_id] is False
-        own = env["client"].put(f"/api/v1/agents/{own_id}/listing", json={"listed": False}, headers=analyst)
-        assert own.status_code == 403, own.text
-        unknown = env["client"].put("/api/v1/agents/nope/listing", json={"listed": True}, headers=analyst)
-        assert unknown.status_code == 403, unknown.text
+        assert got.status_code == 200, got.text
+        assert got.json() == {"agent_id": own_id, "enabled": False, "available": True, "reason": None}
+        narrowed = env["client"].get(path.format(narrowed_id), headers=admin).json()
+        assert narrowed["available"] is False and narrowed["reason"]
+        assert env["client"].get(path.format(own_id), headers=_analyst_headers(env)).status_code == 403
+
+        on = env["client"].put(path.format(own_id), json={"enabled": True}, headers=admin)
+        assert on.status_code == 200 and on.json()["enabled"] is True
+        assert agent_admin_tools.enabled_for("admin1", agents_repo().get_by_id(own_id)) is True
+        refused = env["client"].put(path.format(narrowed_id), json={"enabled": True}, headers=admin)
+        assert refused.status_code == 400 and refused.json()["detail"]["error"] == "admin_tools_unavailable"
 
 
 class TestAgentInstructionRevisionsSmoke:

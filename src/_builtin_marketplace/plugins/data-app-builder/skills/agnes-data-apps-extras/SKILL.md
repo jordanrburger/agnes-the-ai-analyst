@@ -193,6 +193,17 @@ redeploys the app, and only works on a Postgres-backed Agnes instance. Bring
 this up only if the user asks for per-viewer personalization; don't offer it
 unprompted.
 
+## 3c. Mark the first screen as ready
+
+After each new deployment the server opens the app and keeps an app screenshot
+of its first screen for the app's card. Mark that screen as drawn, so the app
+screenshot waits for the real content instead of a loading state: set
+`window.__agnesReady = true` once the first data has rendered (the
+`nodejs-dashboard` scaffold does this in `src/App.tsx`), or add
+`<meta name="agnes-ready">` to a page that is complete when served. In
+Streamlit, end the first screen with
+`st.markdown('<meta name="agnes-ready">', unsafe_allow_html=True)`.
+
 ## 4. Visual-quality bar, chat voice, jargon ban
 
 - Real React + Vite + Tailwind. Charting libraries come from npm
@@ -442,15 +453,14 @@ person to click anything for it.
   reads as its owner shows its usage under the owner. It names the people behind
   the queries, so tell users it is recorded.
 
-## 15. Signals: what needs a person
+## 15. Notifications: tell the owner or the admins
 
-When the app watches something (a check, an approval queue, a KPI with a
-target), make it tell people: declare kinds of signal under `signals` in
-`agnes-config/views.json` and report what is open from a scheduled job, so it
-works while the app sleeps. Each open signal is an item in the person's Inbox
-and under Needs you on Home, and it resolves when the app stops reporting it.
-Ask the person which findings need someone to act, publish only those, and
-read `references/signals.md` before writing any of it.
+When the app watches something (a check, an approval queue, a KPI with a target) or does
+work that finishes later, make it tell people: the app sends a notification to the Inbox of
+its owner (or the admins) with its own token, from its code or from a scheduled job so it
+works while the app sleeps. Decide with the person who gets it and whether it needs them
+(Needs you) or is only information (Updates), and read `references/notifications.md` before
+writing any of it.
 
 ## References
 
@@ -468,8 +478,10 @@ read `references/signals.md` before writing any of it.
 - `references/agent-reads.md` — letting agents read the app's own data live, without a copy in the catalog.
 - `references/jobs.md` — the `agnes-config/jobs.json` format, what a job's
   container gets, and how its runs are recorded.
+- `references/notifications.md` — sending a notification from the app to the Inbox of its
+  owner or the admins: the call, who gets it, Needs you or Updates, closing it, and
+  sending from a scheduled job.
 - `references/agent-views.md` — the `agnes-config/views.json` template and rules
   (views, metrics, charts, tabs, actions, UI targets).
-- `references/signals.md` — telling people what needs them: kinds in
-  `agnes-config/views.json`, reporting open signals from a scheduled job,
-  the optional read-only source action, and how people choose what they see.
+- `references/app-roles.md` — roles inside the app: the server passes the signed `X-Agnes-Viewer` header, the app maps
+  the viewer to its own roles and checks them on the server.

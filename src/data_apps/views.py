@@ -31,8 +31,6 @@ MAX_STRING_VALUE_CHARS = 1000
 DEFAULT_ROW_LIMIT = 1000
 HARD_MAX_ROW_LIMIT = 5000
 PARAMETER_TYPES = ("string", "number", "date")
-MAX_ACTIONS = 20
-MAX_SIGNAL_KINDS = 20
 MAX_ONE_OF = 100
 MAX_UI_TARGETS = 30
 UI_TARGET_KINDS = ("navigate", "open", "fill", "click")
@@ -210,19 +208,6 @@ class UiTargetDeclaration:
 
 
 @dataclass(frozen=True)
-class SignalKindDeclaration:
-    kind: str
-    label: str
-    description: str = ""
-
-    def public(self) -> dict[str, str]:
-        out = {"kind": self.kind, "label": self.label}
-        if self.description:
-            out["description"] = self.description
-        return out
-
-
-@dataclass(frozen=True)
 class ViewsDeclaration:
     views: tuple[ViewDeclaration, ...]
     tabs: tuple[TabDeclaration, ...]
@@ -231,12 +216,6 @@ class ViewsDeclaration:
     charts: tuple[ChartDeclaration, ...] = ()
     actions: tuple[ActionDeclaration, ...] = ()
     identity_headers: tuple[tuple[str, str], ...] = ()
-    signals: tuple[SignalKindDeclaration, ...] = ()
-    signals_source: str = ""
-
-    def get_signal_kind(self, kind: str) -> SignalKindDeclaration | None:
-        return next((s for s in self.signals if s.kind == kind), None)
-
     ui_targets: tuple[UiTargetDeclaration, ...] = ()
 
     def get_ui_target(self, name: str) -> UiTargetDeclaration | None:
@@ -416,13 +395,26 @@ def _tab_ref(raw: dict[str, Any], code: str, **detail: Any) -> str:
     return value
 
 
+def _safe_tab_query(query: str) -> bool:
+    if any(c in query for c in ("\\", "#", "?")) or any(ord(c) < 33 for c in query):
+        return False
+    try:
+        decoded = unquote(query, errors="strict")
+    except UnicodeDecodeError:
+        return False
+    return not any(c in decoded for c in ("\\", "#")) and not any(ord(c) < 32 for c in decoded)
+
+
 def _safe_tab_path(path: Any) -> bool:
+    if not isinstance(path, str) or len(path) > 500:
+        return False
+    path, mark, query = path.partition("?")
+    if mark and not _safe_tab_query(query):
+        return False
     if (
-        not isinstance(path, str)
-        or not path.startswith("/")
+        not path.startswith("/")
         or path.startswith("//")
-        or len(path) > 500
-        or any(c in path for c in ("\\", "?", "#"))
+        or any(c in path for c in ("\\", "#"))
         or any(ord(c) < 32 for c in path)
         or _ENCODED_PATH_CHAR.search(path)
     ):
@@ -612,49 +604,6 @@ def _parse_action(raw: Any) -> ActionDeclaration:
     )
 
 
-def _parse_signal_kind(raw: Any) -> SignalKindDeclaration:
-    if not isinstance(raw, dict):
-        raise _invalid("signal_kind_invalid", expected="each signal kind is an object")
-    kind = raw.get("kind")
-    if not isinstance(kind, str) or not _NAME.fullmatch(kind):
-        raise _invalid("signal_kind_invalid", field="kind")
-    label = _text(raw, "label", "signal_kind_invalid", MAX_LABEL_CHARS, kind=kind)
-    if not label:
-        raise _invalid("signal_kind_invalid", kind=kind, field="label")
-    description = _text(raw, "description", "signal_kind_invalid", MAX_DESCRIPTION_CHARS, kind=kind)
-    return SignalKindDeclaration(kind=kind, label=label, description=description)
-
-
-def _parse_signals(raw: Any, actions: tuple[ActionDeclaration, ...]) -> tuple[tuple[SignalKindDeclaration, ...], str]:
-    if raw is None:
-        return (), ""
-    source = ""
-    if isinstance(raw, dict):
-        unknown = sorted(str(k) for k in set(raw) - {"kinds", "source"})
-        if unknown:
-            raise _invalid("signals_invalid", keys=unknown, allowed=["kinds", "source"])
-        source = raw.get("source", "")
-        if not isinstance(source, str):
-            raise _invalid("signals_source_invalid", field="source")
-        raw = raw.get("kinds", [])
-    if source:
-        action = next((a for a in actions if a.name == source), None)
-        if action is None or not action.read_only:
-            raise _invalid("signals_source_invalid", source=source, expected="a declared action with read_only true")
-    return _parse_signal_kinds(raw), source
-
-
-def _parse_signal_kinds(raw: Any) -> tuple[SignalKindDeclaration, ...]:
-    if not isinstance(raw, list):
-        raise _invalid("views_file_invalid_shape", expected='"signals" is a list of kinds or {"kinds", "source"}')
-    if len(raw) > MAX_SIGNAL_KINDS:
-        raise _invalid("views_file_too_many_signal_kinds", max=MAX_SIGNAL_KINDS)
-    kinds = tuple(_parse_signal_kind(k) for k in raw)
-    if len({k.kind for k in kinds}) != len(kinds):
-        raise _invalid("signal_kind_duplicate")
-    return kinds
-
-
 def _parse_ui_target(raw: Any) -> UiTargetDeclaration:
     if not isinstance(raw, dict):
         raise _invalid("ui_target_invalid", expected="each target is an object")
@@ -765,15 +714,12 @@ def parse_views_file(raw: str, *, max_bytes: int = VIEWS_FILE_MAX_BYTES) -> View
     raw_actions = data.get("actions", [])
     if not isinstance(raw_actions, list):
         raise _invalid("views_file_invalid_shape", expected='"actions" is a list')
-    if len(raw_actions) > MAX_ACTIONS:
-        raise _invalid("views_file_too_many_actions", max=MAX_ACTIONS)
     actions = tuple(_parse_action(a) for a in raw_actions)
     if len({a.name for a in actions}) != len(actions):
         raise _invalid("action_name_duplicate")
     identity_headers = _parse_identity_headers(data.get("identity_headers"))
     if actions and not identity_headers:
         raise _invalid("identity_headers_missing")
-    signals, signals_source = _parse_signals(data.get("signals"), actions)
     ui_targets = _parse_ui(data.get("ui"))
     tab_ids = {t.id for t in tabs}
     for kind, items in (
@@ -794,8 +740,6 @@ def parse_views_file(raw: str, *, max_bytes: int = VIEWS_FILE_MAX_BYTES) -> View
         charts=charts,
         actions=actions,
         identity_headers=identity_headers,
-        signals=signals,
-        signals_source=signals_source,
         ui_targets=ui_targets,
     )
 

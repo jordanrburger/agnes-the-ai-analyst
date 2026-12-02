@@ -292,6 +292,7 @@ class ChatRepository:
         limit: int | None = None,
         include_profiled: bool = False,
         hide_agent_threads: tuple[str, ...] = (),
+        keep_main_of: str | None = None,
     ) -> list[ChatSession]:
         """The caller's conversations, pinned first then by last message.
 
@@ -324,6 +325,7 @@ class ChatRepository:
                 user_email,
                 include_profiled=include_profiled,
                 hide_agent_threads=hide_agent_threads,
+                keep_main_of=keep_main_of,
                 include_archived=include_archived,
                 archived_only=archived_only,
                 after=after,
@@ -877,6 +879,15 @@ class ChatRepository:
         rows = self._conn.execute(
             _SESSION_SELECT + " WHERE s.sandbox_paused_at IS NOT NULL AND s.sandbox_paused_at < ?" + _SESSION_GROUP,
             [paused_before],
+        ).fetchall()
+        return [_row_to_session(r) for r in rows]
+
+    def list_agent_computer_sessions(self, agent_id: str) -> list[ChatSession]:
+        if self._sessions_pg is not None:
+            return self._sessions_pg.list_agent_computer_sessions(agent_id)
+        rows = self._conn.execute(
+            _SESSION_SELECT + " WHERE s.agent_id = ? AND s.sandbox_id LIKE 'computer:%'" + _SESSION_GROUP,
+            [agent_id],
         ).fetchall()
         return [_row_to_session(r) for r in rows]
 

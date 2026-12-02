@@ -69,7 +69,7 @@ A KPI with no target shows the number and the verification chip only.
 ### Unknown, never green
 
 The status is **Unknown** (and the number `—` when it cannot be read) when
-the query returns no row or more than one row, the result is truncated, the
+the query returns no row or more than one row, the
 column is missing, the value or target is null or not a number, the target
 is zero or negative, both `target` and `target-query` are set, or the limits
 are invalid. A reason line says which. A missing target is not an error;
@@ -86,8 +86,18 @@ no target means no status.
 Agnes (Pick and Region). Every component also marks itself with
 `data-agnes-query` so Ask Agnes knows which query fed it.
 Cells are text; a column of numbers is right-aligned and formatted. The
-table shows the first 200 rows and says so, and says "Truncated" when the
-query result was cut at its row limit.
+table shows the first 200 rows of a complete result and says so.
+
+### A query over its row cap
+
+Live data is the whole result or an error. When a query's result would have
+more rows than its row cap (the instance's per-query limit, 5000 by default,
+or the query's lower `max_rows`), every component reading it — table, chart,
+KPI, filter — shows the reason instead of any rows ("query 'orders' returns
+more than 5000 rows; live data is never shown in part"). Components on other
+queries keep working. Fix the query: aggregate in SQL, add a date
+parameter, write a top-N list as `ORDER BY … LIMIT N`, or build a hosted
+data App when every row is needed.
 
 ## `<agnes-chart>`
 
@@ -153,12 +163,156 @@ stay ordinary headings and paragraphs; there is no element for them. There is no
 
 ## `<agnes-filter>` and `<agnes-time-filter>`
 
-Let a reader narrow numbers. `<agnes-filter>` only works on `metric` entries
-that opt in with `reader_filters` in `queries.json`, within what the approved
-metric and its owner allow. `<agnes-time-filter>` works on `metric` entries
-that opt in with `reader_time_range` and on SQL entries that declare `from` and
-`to` date `parameters`; see
-`artifact-live-data`.
+Let a reader narrow numbers. `<agnes-filter>` works in two modes:
+
+- `param="name"` drives a reader parameter that the components' SQL entries
+  declare in `queries.json` (a value such as an account, a campaign or a
+  region, single or several). This is the mode for your own SQL.
+- `dimension="name"` works on `metric` entries that opt in with
+  `reader_filters`, within what the approved metric and its owner allow.
+
+`<agnes-time-filter>` works on `metric` entries that opt in with
+`reader_time_range` and on SQL entries that declare `from` and `to` date
+`parameters`. See `artifact-live-data` for declaring parameters.
+
+### A report filtered by account and period
+
+`queries.json` (the CLI file form): one query lists the choices, one is
+filtered. `$accounts IS NULL` is true when the reader picked *All*, so the
+guard is what makes an empty selection mean every account.
+
+```json
+{"schema": 1, "queries": [
+  {"name": "accounts",
+   "sql": "SELECT DISTINCT account FROM ad_spend ORDER BY account"},
+  {"name": "spend_by_campaign",
+   "sql": "SELECT account, campaign, SUM(spend) AS spend FROM ad_spend WHERE day BETWEEN $from AND $to AND ($accounts IS NULL OR account IN ($accounts)) GROUP BY account, campaign ORDER BY spend DESC",
+   "parameters": [
+     {"name": "from", "type": "date", "min": {"days_ago": 730}, "default": {"days_ago": 30}},
+     {"name": "to", "type": "date", "min": {"days_ago": 730}, "max": "today", "default": {"days_ago": 1}},
+     {"name": "accounts", "type": "string[]", "default": []}]}
+]}
+```
+
+The page:
+
+```html
+<script src="/_static/agnes-components.js"></script>
+
+<agnes-time-filter scope="report" label="Period" presets="7,30,90"></agnes-time-filter>
+<agnes-filter scope="report" param="accounts" label="Account"
+              options-query="accounts" options-column="account" multiple></agnes-filter>
+
+<agnes-table query="spend_by_campaign" columns="account,campaign,spend"
+             labels="Account,Campaign,Spend"></agnes-table>
+```
+
+The reader sees a searchable checkbox list of accounts with *Apply* and
+*Reset*, and a period picker. Every component on the page whose query
+declares `accounts` (or `from` and `to`) follows them, including components
+added later, for example in another tab. Use `for="id1,id2"` instead of
+`scope="report"` to drive only the listed components.
+
+Rules for `param` filters:
+
+- **Where a list goes in SQL.** A `string[]` or `int[]` placeholder may sit
+  only as the whole list of an `IN`: `col IN ($p)` or `col NOT IN ($p)`, and
+  as `$p IS NULL` / `$p IS NOT NULL` written out (not `ISNULL`). Anywhere
+  else the publish is refused.
+- **Empty means All only with the guard.** The reader's *All* sends an empty
+  list, and the filter offers *All* only when every `IN ($p)` sits under
+  `$p IS NULL OR ...` as above, in the main query's `WHERE` or `HAVING`. Without the guard an empty list matches no
+  rows and the filter offers *Default* (the published value) instead. A
+  published default that is not among the options is still listed, selected.
+- **Lists are sets.** Order and repeats do not matter: `["B", "A", "A"]` is
+  `["A", "B"]`.
+- **Limits.** At most 100 values in one selection, and the whole selection
+  (dates included) at most 4,096 bytes as JSON. Apostrophes are fine
+  (`O'Brien`); values must not contain a backslash or a control character. The control disables *Apply* and says
+  why before the server would refuse.
+- **Options.** `options="a,b,c"` (fixed), or `options-query` plus
+  `options-column`, read from the published result of that query (no filtered
+  run). The options query may return at most 5,000 rows, otherwise the
+  control says "Too many options". Each option must fit the parameter's type:
+  an `int[]` option must be a whole number JavaScript can hold exactly (up to
+  9,007,199,254,740,991); for larger ids declare the parameter `string[]`
+  and cast in SQL. Without `options` or `options-query` the parameter's
+  `allowed` list is used. The options list is not a permission: the server
+  checks every value the reader sends.
+- **One kind per name.** Every component the filter drives must declare the
+  parameter with the same type; otherwise the filter is disabled and says
+  that its targets disagree. A component added later whose query declares the
+  name with another type does not take the report's choice: it says it does
+  not support that filter.
+- **`multiple`** needs a list parameter. Without `multiple` the filter is a
+  single choice (a select, searchable above 6 options); on a list parameter it
+  sends a one-value list.
+- **`from` and `to`** belong to `<agnes-time-filter>`; `param="from"` is
+  refused.
+- **Cost and access.** Each new selection is a filtered run with the same
+  rules as the time filter: per-reader access in `viewer` mode, the cached
+  result serves the same selection again, and runs count against the
+  artifact's hourly limit (`artifacts.limits.max_filtered_runs_per_hour`,
+  default 60; an admin raises it for a busy report).
+- **Signed-in readers only.** Filtered runs need a signed-in reader. On a
+  public snapshot (a public link read without signing in) every filter,
+  period picker and click-to-filter chart or table is shown turned off with
+  "Sign in to filter these numbers", and the published numbers stay. Write
+  a public report so it reads well at its published defaults. A page whose
+  data access lapsed (disconnected) shows "Reload the page to filter these
+  numbers" the same way.
+- *Reset* restores the published default of that one parameter; other filters
+  and the period stay.
+
+### Click a bar or a row to filter
+
+A bar `<agnes-chart>` or an `<agnes-table>` can set a `param` itself: the
+reader clicks a bar or a row and every other component whose query declares
+the parameter follows. No `<agnes-filter>` is needed; when one drives the
+same parameter on the same components, both show the same choice.
+
+```html
+<agnes-chart query="spend_by_account" type="bar" x="account_name" y="spend"
+             drill="accounts" drill-column="account_id" drill-clears="campaigns"></agnes-chart>
+<agnes-table query="spend_by_campaign" columns="campaign_name,spend"
+             drill="campaigns" drill-column="campaign_id"></agnes-table>
+<agnes-table query="spend_by_ad_group" columns="ad_group_name,spend"></agnes-table>
+```
+
+| Attribute | Meaning |
+|---|---|
+| `drill` | the SQL reader parameter a click sets (not `from` or `to`); bar charts and tables only |
+| `drill-column` | the raw result column the value comes from (default: the chart's `x`, the table's `key`, else its first column); use the id column, not a display name |
+| `drill-for` | comma-separated ids of the components to filter; default: every component whose query declares the parameter |
+| `drill-clears` | comma-separated parameters reset to their default whenever this one changes (account clears campaign); a loop or a name nothing on the page sets turns the click off |
+
+- A click sets one value (a one-value list for a list parameter); clicking
+  the picked value again, or *Reset* in the line above the component,
+  returns to the published default. Ctrl or Cmd-click adds or removes a
+  value of a list parameter.
+- The clicked component never filters itself by its own parameter; it marks
+  the picked bars or rows instead.
+- A value that is null, outside a target's `allowed` or date bounds, or that
+  does not fit the type is not clickable. A chart label that covers rows
+  with different `drill-column` values is not clickable either: give each
+  bar one id.
+- A `<agnes-filter>` on the same parameter must drive the same components or
+  none of them; a partial overlap turns the click off with a note.
+- Each click is a filtered run for each affected component, against the
+  artifact's hourly limit like any filter; clicks are coalesced for a quarter
+  of a second, but a run already started still counts. The clicked value
+  must keep every affected component under its row cap; one over it shows
+  `row_cap_exceeded` in that component.
+- Declare the drill parameter `string[]` with `"default": []` and the
+  `($p IS NULL OR col IN ($p))` guard: the published default (All) is what
+  the publish check runs.
+- Like every filter it needs a signed-in reader; on a public snapshot the
+  bars and rows are not clickable and the line above says "Sign in to filter
+  these numbers by clicking".
+
+Full worked example: `references/report-example.md`.
+
+### Metric filters and the time filter
 
 ```html
 <agnes-filter for="kpi1,by_region" dimension="region" label="Region"
@@ -175,13 +329,14 @@ that opt in with `reader_time_range` and on SQL entries that declare `from` and
 | Attribute | Meaning |
 |---|---|
 | `for` | comma-separated element ids of the components to filter |
-| `dimension` | the dimension name to filter by |
+| `param` | the SQL reader parameter to drive (not `from` or `to`); use `param` or `dimension`, never both |
+| `dimension` | the metric dimension name to filter by |
 | `label` | text above the control |
 | `options` | comma-separated fixed choices |
-| `options-query`, `options-column` | choices from another entry's column; the entry must return at most 200 rows, otherwise the control says "Too many options" |
-| `multiple` | allow several values |
+| `options-query`, `options-column` | choices from another entry's column; at most 5,000 rows for `param` and 200 for `dimension`, otherwise the control says "Too many options" |
+| `multiple` | allow several values (a `param` filter needs a `string[]` or `int[]` parameter) |
 | `presets` | (time filter) comma-separated day counts, default `7,30,90` |
-| `scope="report"` | (time filter, without `for`) drive every component on the page whose query takes a period, including components added later, for example in another tab |
+| `scope="report"` | (without `for`) drive every component on the page whose query takes the parameter (or, for the time filter, a period), including components added later, for example in another tab |
 
 The time filter offers the presets and *Report period* (the published
 numbers). It also offers

@@ -604,17 +604,19 @@ class ComputerSandboxProvider:
         handle._start_pump()
         return handle
 
-    async def running_session_ids(self, name: str) -> list[str]:
+    async def held_session_ids(self, name: str) -> list[str]:
         try:
-            return list(await asyncio.to_thread(self._client.list_sessions, name))
+            return list(await asyncio.to_thread(self._client.list_sessions, name, include_stopped=True))
         except ComputersRunnerError as exc:
             raise _runner_error(exc) from exc
 
-    async def stop_session(self, name: str, session_id: str) -> None:
+    async def end_session(self, name: str, session_id: str) -> None:
         try:
-            await asyncio.to_thread(self._client.session_signal, name, session_id, "STOP")
+            await asyncio.to_thread(self._client.session_signal, name, session_id, "KILL")
         except ComputersRunnerError as exc:
-            raise _runner_error(exc) from exc
+            if exc.status_code != 409:
+                raise _runner_error(exc) from exc
+        await _remove_session_dir(self._client, name, session_id)
 
     async def pause(self, handle: ComputerSessionHandle) -> None:
         await handle._detach()

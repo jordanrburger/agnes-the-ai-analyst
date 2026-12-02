@@ -28,6 +28,7 @@ class AgentMessageBody(BaseModel):
 class AgentMessageOut(BaseModel):
     status: str
     to: str
+    agent_id: str
     conversation_id: str
     note: str
 

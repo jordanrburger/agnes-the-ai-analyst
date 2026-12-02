@@ -520,6 +520,7 @@ function RetentionPage() {
                   title: 'Delete runs right away?',
                   body: 'With 0 days, finished runs are deleted as soon as they end.',
                   label: 'Save anyway',
+                  tone: 'danger',
                 }
               : null,
           onSubmit: saveRetention,
@@ -761,6 +762,68 @@ export const CustomField: Story = {
   render: () => <CustomFieldPage />,
 }
 
+function ChoiceFieldPage({ onSubmit }: { onSubmit: (values: FormValues) => Promise<void> }) {
+  return (
+    <FormPage<{ id: string }>
+      query={loaded({ id: 'r1' })}
+      header={() => ({ eyebrow: 'Contradiction', title: 'Which is right about “Churn”?' })}
+      sections={(): FormSection[] => [
+        {
+          id: 'settle',
+          title: 'Settle it',
+          fields: [
+            {
+              kind: 'choice',
+              name: 'pick',
+              label: 'Which statement is right',
+              required: true,
+              requiredMessage: 'Pick one of the two statements.',
+              layout: 'columns',
+              options: [
+                {
+                  value: 'current',
+                  label: 'In the Brain now',
+                  body: 'Monthly churn is churned subscribers divided by active subscribers at the start of the month.',
+                  meta: 'Taught by Petr Svoboda',
+                },
+                {
+                  value: 'new',
+                  label: 'New, from Jana Nováková',
+                  body: 'Churn is counted from the contract date, not from the start of the month.',
+                  meta: 'Said 2 days ago',
+                },
+              ],
+            },
+          ],
+          values: { pick: '' },
+          submitLabel: 'Confirm',
+          onSubmit,
+        },
+      ]}
+      loading="Loading the request"
+      failed={<StateView state="failed" message="Could not load the request." />}
+    />
+  )
+}
+
+const choiceSubmitted = fn(async (_values: FormValues) => {})
+
+export const ChoiceField: Story = {
+  render: () => <ChoiceFieldPage onSubmit={choiceSubmitted} />,
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    choiceSubmitted.mockClear()
+    await userEvent.click(await canvas.findByRole('button', { name: 'Confirm' }))
+    await canvas.findByText('Pick one of the two statements.')
+    await expect(choiceSubmitted).not.toHaveBeenCalled()
+    await userEvent.click(canvas.getByRole('radio', { name: /New, from Jana/ }))
+    await userEvent.click(canvas.getByRole('button', { name: 'Confirm' }))
+    await waitFor(() =>
+      expect(choiceSubmitted).toHaveBeenCalledWith(expect.objectContaining({ pick: 'new' })),
+    )
+  },
+}
+
 const DATASETS = ['analytics', 'finance', 'marketing']
 const TABLES: Record<string, string[]> = { analytics: ['events', 'sessions'], finance: ['orders'] }
 
@@ -839,4 +902,53 @@ export const InlineSave: Story = {
     await userEvent.type(field, 'data@example.com')
     await expect(contact.getByRole('button', { name: 'Save' })).toBeEnabled()
   },
+}
+
+function CollapsedSectionPage() {
+  return (
+    <FormPage<PackageSettings>
+      query={loaded(PACKAGE_SETTINGS)}
+      header={() => ({ title: 'Package settings' })}
+      sections={() => [
+        {
+          id: 'advanced',
+          title: 'Advanced',
+          collapsible: 'closed',
+          fields: [{ kind: 'text', name: 'prefix', label: 'Table prefix' }],
+          values: { prefix: '' },
+          onSubmit: () => Promise.resolve(),
+        },
+      ]}
+      loading="Loading settings…"
+    />
+  )
+}
+
+export const CollapsedSection: Story = {
+  render: () => <CollapsedSectionPage />,
+  play: async ({ canvasElement }) => {
+    const page = within(canvasElement)
+    await userEvent.click(page.getByRole('button', { name: 'Advanced' }))
+    await expect(page.getByRole('textbox', { name: /^Table prefix/ })).toBeVisible()
+  },
+}
+
+export const FilterWhileEditing: Story = {
+  render: () => (
+    <FormPage<PackageSettings>
+      query={loaded(PACKAGE_SETTINGS)}
+      header={() => ({ title: 'Package settings' })}
+      viewParams={['q']}
+      sections={() => [
+        {
+          id: 'general',
+          title: 'General',
+          fields: [{ kind: 'text', name: 'prefix', label: 'Table prefix' }],
+          values: { prefix: '' },
+          onSubmit: () => Promise.resolve(),
+        },
+      ]}
+      loading="Loading settings…"
+    />
+  ),
 }

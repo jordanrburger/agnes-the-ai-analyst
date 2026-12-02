@@ -8,7 +8,7 @@ class _Runs:
         self.events = events
         self.fail = fail
 
-    def fence_sessions(self, session_ids, *, user_id=None):
+    def fence_sessions(self, session_ids, *, user_id=None, canceller=None):
         if self.fail:
             raise RuntimeError("database unavailable")
         self.events.append(f"fence:{session_ids[0]}")

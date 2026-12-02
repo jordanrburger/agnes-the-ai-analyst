@@ -3,7 +3,7 @@
 You are a senior product designer and front-end reviewer. Audit ONE area of a
 web app in detail: the **Agents** page (`/agents`) of Agnes and everything that
 opens from it. That covers the agent list, the conversation pane, the agent
-panel and its cards, the new-agent gallery, the "Shared with you" dialog, run
+panel and its cards, the new-agent gallery, run
 drawers, menus, and the empty and error states. Other pages are out of scope.
 That includes the app rail and the global search. Report them only when they
 break the Agents page layout.

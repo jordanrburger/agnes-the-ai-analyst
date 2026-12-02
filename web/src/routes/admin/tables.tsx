@@ -50,6 +50,7 @@ import {
 import type { TableRow } from '../../features/admin-tables/types'
 import { pluralWord, pluralize } from '../../patterns/pluralize'
 import { searchFlag } from '../../searchParams'
+import { useValidatedSearch } from '../../useValidatedSearch'
 
 const KEY = ['admin-tables'] as const
 const FACET_KEYS = ['source', 'project', 'mode', 'package'] as const
@@ -141,7 +142,7 @@ function AdminTablesRoute() {
   const packageClient = useMemo(() => packageApi(api), [api])
   const queryClient = useQueryClient()
   const navigate = Route.useNavigate()
-  const search = Route.useSearch()
+  const search = useValidatedSearch(Route)
   const sort = search.sort ?? DEFAULT_SORT
 
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set())

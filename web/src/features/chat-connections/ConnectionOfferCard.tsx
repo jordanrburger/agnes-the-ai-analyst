@@ -9,6 +9,7 @@ import {
   ChatCard,
   ChatCardActions,
   ChatCardHead,
+  ChatFold,
   LogoOrMonogram,
   Note,
   PairNode,
@@ -19,6 +20,7 @@ import { AgentAvatar } from '../../patterns/AgentAvatar'
 import { useAgentConversationHost } from '../agent-conversation/host'
 import { sameOriginParent } from '../chat/railBridge'
 import { connectionCardKey, type ChatConnectionsClient, type ConnectionCard } from './api'
+import { cardHintFor, rememberCardHint } from '../agents-list/revealHints'
 import { cardDetail, cardState, cardTitle, oauthHint } from './copy'
 import { returnParams } from './returnParams'
 import { markSignInStarted } from './signInReturn'
@@ -27,10 +29,11 @@ const FAILED = 'That didn’t work. Try again.'
 
 const SIGN_IN_FAILED = 'Sign-in didn’t finish. Try again.'
 
+const returnedConnected = (sourceId: string | null | undefined): boolean =>
+  Boolean(sourceId) && returnParams().get('connected') === sourceId
+
 const justConnected = (sourceId: string | null | undefined): boolean =>
-  Boolean(sourceId) &&
-  returnParams().get('connected') === sourceId &&
-  returnParams().get('attached') === '1'
+  returnedConnected(sourceId) && returnParams().get('attached') === '1'
 
 const signInFailed = (sourceId: string | null | undefined): boolean =>
   Boolean(sourceId) &&
@@ -55,14 +58,50 @@ const adminModePaused = (): boolean => {
   }
 }
 
+const cardRef = (card: ConnectionCard) => card.source_id ?? `service:${card.name}`
+
+const rememberedCard = (card: ConnectionCard): ConnectionCard | null => {
+  if (!card.source_id) return null
+  const hint = cardHintFor(card.session_id, card.source_id)
+  if (!hint || (hint.paused ?? false) !== adminModePaused()) return null
+  return {
+    ...card,
+    kind: hint.kind,
+    source_id: hint.source_id,
+    href: hint.href,
+    oauth_setup_href: hint.oauth_setup_href,
+    admin: hint.admin,
+    attach: hint.attach,
+    owner: hint.owner,
+    redirect: hint.redirect,
+  } as ConnectionCard
+}
+
+const rememberLive = (card: ConnectionCard, live: ConnectionCard) => {
+  if (!card.source_id) return
+  rememberCardHint(card.session_id, card.source_id, {
+    kind: live.kind,
+    source_id: live.source_id ?? null,
+    href: live.href ?? null,
+    oauth_setup_href: live.oauth_setup_href ?? null,
+    admin: live.admin ?? null,
+    attach: live.attach ?? null,
+    owner: live.owner ?? null,
+    redirect: live.redirect ?? null,
+    paused: adminModePaused(),
+  })
+}
+
 const liveCardQuery = (card: ConnectionCard, client: ChatConnectionsClient) => ({
-  queryKey: connectionCardKey(card.session_id, card.source_id ?? `service:${card.name}`),
+  queryKey: connectionCardKey(card.session_id, cardRef(card)),
   queryFn: () =>
-    client.card(
-      card.source_id ? { sourceId: card.source_id } : { service: card.name },
-      card.session_id,
-    ),
-  initialData: card,
+    client
+      .card(card.source_id ? { sourceId: card.source_id } : { service: card.name }, card.session_id)
+      .then((live) => {
+        rememberLive(card, live)
+        return live
+      }),
+  initialData: rememberedCard(card) ?? card,
   initialDataUpdatedAt: 0,
   retry: retryWhileServerIsAway,
   refetchOnWindowFocus: 'always' as const,
@@ -73,7 +112,13 @@ export function useConnectionCardsLive(
   client: ChatConnectionsClient,
 ): boolean {
   const states = useQueries({ queries: cards.map((card) => liveCardQuery(card, client)) })
-  return states.every((state) => state.dataUpdatedAt > 0 || state.isError || state.failureCount > 0)
+  return states.every(
+    (state, index) =>
+      state.dataUpdatedAt > 0 ||
+      state.isError ||
+      state.failureCount > 0 ||
+      rememberedCard(cards[index]!) !== null,
+  )
 }
 
 export const ConnectionOfferCard = ({
@@ -89,8 +134,9 @@ export const ConnectionOfferCard = ({
   const key = query.queryKey
   const live = useQuery(query)
   const current = live.data
+  const known = live.dataUpdatedAt > 0 || rememberedCard(card) !== null
   const browserDecides =
-    live.dataUpdatedAt === 0 &&
+    !known &&
     !live.isError &&
     live.failureCount === 0 &&
     ((card.kind === 'request_access' && !card.admin && viewerIsAdmin()) ||
@@ -110,6 +156,17 @@ export const ConnectionOfferCard = ({
   }
   const retry = useRef<() => void>(startSignIn)
   const liveSource = current.source_id
+  const refetch = live.refetch
+  const agentId = card.agent_id ?? null
+  const reread = useRef('')
+  const settled = live.dataUpdatedAt > 0 && !live.isFetching
+  useEffect(() => {
+    if (!settled || !liveSource || reread.current === liveSource) return
+    if (!returnedConnected(liveSource)) return
+    reread.current = liveSource
+    void refetch()
+    host?.onConnectionsChanged(agentId)
+  }, [settled, liveSource, refetch, host, agentId])
   useEffect(() => {
     if (!liveSource || liveSource === card.source_id) return
     if (justConnected(liveSource)) setUndoable(true)
@@ -127,6 +184,7 @@ export const ConnectionOfferCard = ({
       (next) => {
         setBusy(false)
         if (next) {
+          rememberLive(card, next)
           queryClient.setQueryData(key, next)
           afterwards?.(next)
         } else void live.refetch()
@@ -214,7 +272,7 @@ export const ConnectionOfferCard = ({
         <SkeletonBlock label={`Checking ${current.name}`} lines={3} />
       </ChatCard>
     )
-  return (
+  const cardView = (
     <ChatCard label={`Connection: ${current.name}`}>
       {current.agent_id ? (
         <>
@@ -240,7 +298,7 @@ export const ConnectionOfferCard = ({
         <ChatCardHead mark={logo} title={cardTitle(current)} sub={cardState(current)} />
       )}
       <ChatCardActions note={cardDetail(current)}>{action}</ChatCardActions>
-      {current.kind === 'connect' && current.oauth_setup_href && live.dataUpdatedAt > 0 && (
+      {current.kind === 'connect' && current.oauth_setup_href && known && (
         <Note
           tone="neutral"
           actions={[{ label: 'Set up sign-in', href: current.oauth_setup_href, external: true }]}
@@ -258,5 +316,27 @@ export const ConnectionOfferCard = ({
         </Note>
       )}
     </ChatCard>
+  )
+  if (!known || current.kind !== 'ready') return cardView
+  return (
+    <ChatFold
+      summary={
+        <>
+          <LogoOrMonogram
+            name={current.name}
+            src={current.logo}
+            seed={current.source_id ?? current.name}
+            size={18}
+          />
+          <span>
+            {current.agent_id
+              ? `${current.agent_name ?? 'This agent'}: ${cardTitle(current)}`
+              : cardTitle(current)}
+          </span>
+        </>
+      }
+    >
+      {cardView}
+    </ChatFold>
   )
 }

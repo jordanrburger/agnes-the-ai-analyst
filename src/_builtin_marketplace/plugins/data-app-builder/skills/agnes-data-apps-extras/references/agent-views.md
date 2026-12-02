@@ -73,7 +73,7 @@ description**, but you do both by tool call (below).
 - A metric's `view`, a chart's `metric` and any `tab` must name something the
   file declares, or the sync is refused.
 - Limits: 50 views, 20 parameters per view, 20 tabs, 50 metrics, 50 charts,
-  20 actions, 30 UI targets; the file is at most 256 KiB.
+  30 UI targets, no limit on actions; the file is at most 256 KiB.
 - Unknown keys inside `ui` are refused; an unrecognised top-level key is
   ignored, so a misspelt `metrics` silently declares nothing.
 
@@ -166,12 +166,3 @@ from the file; `data_app_agent_access_sync` (or `agnes app agent-access <slug>
 `ready` means the file is valid and synced. An error names the rule that failed;
 fix the file, never work around it. Full reference: the *Letting an agent read
 what your app shows* section of the data apps user guide.
-
-## Signals, in the same file
-
-An app that watches something also declares what needs a person, under
-`signals`, in this same file: `"signals": {"kinds": [{"kind": "month-end", "label":
-"Month-end findings"}]}`. Each open signal becomes an Inbox item and counts under
-Needs you on Home. Read `references/signals.md` for how to report them, best from
-a scheduled job so a sleeping app still reports.
-

@@ -44,7 +44,10 @@ person asks what leaves the instance.
    change: every stored text is embedded again, and a collection chunk matches by
    words only until its new vector exists. On a CPU, `bge-m3` embeds about 15
    times slower than `bge-small`; an instance with millions of chunks needs a GPU
-   server or keeps the model it has.
+   server or keeps the model it has. For the **Keboola GPU** preset, follow
+   [Keboola GPU](../../../docs/admin/better-search-setup.md#keboola-gpu): the
+   rollout switch and `search.keboola_gpu` come first and are the server
+   operator's to set.
 3. **Prepare the model server host.** For an endpoint: `host:port` goes on
    `AGNES_LLM_BASE_URL_HOST_ALLOWLIST` (the `llm_base_url_host_allowlist` input of
    the `customer-instance` module for a fleet instance, the instance's `.env`
@@ -53,6 +56,13 @@ person asks what leaves the instance.
    saving the settings is refused. A running container keeps its old value: on
    Compose, recreate `app` (and `extraction-worker` when it runs) after editing
    `.env`; a restart does not re-read it.
+   A new fleet instance given the module's `search_models` input already has the
+   addresses and models in its first `instance.yaml`; it still needs the key.
+   Capacity of the instance itself: resizing the VM does not raise the container
+   CPU caps (`app_cpus` stays at 2.0), and RAM matters more than vCPU. The one
+   search index needs about 2.6 KB per vector (1,024 dimensions, half precision),
+   the older artifact section index about 8 KB, and either must fit in the
+   Postgres limit; see *Sizing from the VM* in `docs/DEPLOYMENT.md`.
 4. **Write the settings to a file** and show the diff:
    `agnes admin config apply search.yaml --dry-run`. Endpoint: `search.embeddings.url`,
    `.model`, `.dimensions` (and `search.reranker.*` when there is one). Built-in:
@@ -73,7 +83,8 @@ person asks what leaves the instance.
    names the cause, the `hint` names the step, and `paused after N failures` means
    searches skip that model for a while (a good check ends it). Fix it before going on.
 8. **Verify the effect.** `features.better_search` is a separate rollout switch,
-   off by default. This skill never turns it on or off: that belongs to a staged
+   off by default, except on an instance created from the instance module, which
+   starts with it on. This skill never turns it on or off: that belongs to a staged
    rollout the person runs, with approval. Before that person flips it on an
    instance, say that a section index still stored as arrays is converted once
    when the server offers the `vector` extension, and cannot be converted back

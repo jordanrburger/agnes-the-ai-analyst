@@ -210,6 +210,20 @@ class AccessTokenPgRepository:
                 {"now": datetime.now(UTC), "ip": ip, "id": token_id},
             )
 
+    def mark_repeat_use(self, token_id: str, ip: str) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    """UPDATE personal_access_tokens SET last_used_at = :now
+                       WHERE id = (
+                           SELECT id FROM personal_access_tokens
+                           WHERE id = :id AND last_used_ip = :ip AND last_used_at < :now
+                           FOR NO KEY UPDATE SKIP LOCKED
+                       )"""
+                ),
+                {"now": datetime.now(UTC), "ip": ip, "id": token_id},
+            )
+
     def list_service_account_tokens_to_warn(self, now: datetime, until: datetime) -> list[dict[str, Any]]:
         from src.service_accounts import SERVICE_ACCOUNT_KIND
 

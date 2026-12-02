@@ -1,8 +1,6 @@
-import { useRouter, useSearch } from '@tanstack/react-router'
+import { useRouter } from '@tanstack/react-router'
 import { KnowledgeHelp } from './KnowledgeHelp'
-import type { IndexViewsModel } from '../../patterns'
 import type { Bootstrap } from '../../bootstrap'
-import { useKnowledgeMatches, useKnowledgeNeeds } from './needsYou'
 import { stringifySearch } from '../../searchParams'
 
 export type KnowledgeTabId =
@@ -105,35 +103,6 @@ export function knowledgeTabHref(tab: KnowledgeTabId, q?: string): string {
   return term
     ? `${path}${path.includes('?') ? '&' : '?'}${stringifySearch({ q: term }).slice(1)}`
     : path
-}
-
-export function useKnowledgeViews(active: KnowledgeTabId): IndexViewsModel {
-  const router = useRouter()
-  const context = router.options.context as { bootstrap?: Bootstrap } | undefined
-  const shown = knowledgeTabs(context?.bootstrap)
-  const q = (useSearch({ strict: false }) as { q?: string }).q
-  const needs = useKnowledgeNeeds()
-  const matches = useKnowledgeMatches(q ?? '')
-  const counts = matches ?? needs
-  return {
-    tabs: TABS.filter((tab) => shown.includes(tab.id)).map(
-      (
-        tab,
-      ): {
-        id: string
-        label: string
-        href: string
-        count: number | undefined
-      } => ({
-        id: tab.id,
-        label: tab.label,
-        href: knowledgeTabHref(tab.id, q),
-        count: (counts[tab.id] ?? 0) > 0 ? counts[tab.id] : undefined,
-      }),
-    ),
-    activeId: active,
-    onSelect: (id) => void router.navigate({ href: knowledgeTabHref(id as KnowledgeTabId, q) }),
-  }
 }
 
 const BACK_TARGETS = {

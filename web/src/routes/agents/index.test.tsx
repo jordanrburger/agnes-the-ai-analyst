@@ -71,7 +71,6 @@ function agent(overrides: Partial<AgentIndexRow>): AgentIndexRow {
     id: 'a1',
     slug: 'close-checker',
     name: 'Close checker',
-    listed: true,
     role: 'Flags unreconciled ledger lines',
     status: 'ready',
     is_default: false,
@@ -234,7 +233,12 @@ const detailEntry = (entry: string) =>
     ? `${entry}&schedule=none`
     : entry
 
-function mount(overrides: Record<string, Handler> = {}, entry = PAGE, conversation = false) {
+function mount(
+  overrides: Record<string, Handler> = {},
+  entry = PAGE,
+  conversation = false,
+  switches: Bootstrap['switches'] = undefined,
+) {
   handlers.set('GET /api/v1/agent-schedules', () =>
     json({
       data: [ATTENTION_SCHEDULE],
@@ -288,6 +292,7 @@ function mount(overrides: Record<string, Handler> = {}, entry = PAGE, conversati
       { path: PAGE, spa: true },
       { path: '/agents/schedules', spa: true },
     ],
+    ...(switches ? { switches } : {}),
   }
   const history = createMemoryHistory({
     initialEntries: [conversation ? entry : detailEntry(entry)],
@@ -1010,6 +1015,40 @@ describe('AgentsPage', () => {
       '/agents/build?template=t1',
     )
   })
+
+  it('creates a New agent in one click once the builder is retired', async () => {
+    const bodies: unknown[] = []
+    mount(
+      {
+        'POST /api/v1/agents': async (req) => {
+          bodies.push(await req.json())
+          return json({ id: 'new1', name: 'New agent' }, 201)
+        },
+      },
+      PAGE,
+      false,
+      { plugins_destination: false, agent_builder_retired: true, agent_chat_setup: true },
+    )
+    await screen.findAllByText('Close checker')
+    await userEvent.click(screen.getByRole('button', { name: 'New agent' }))
+    await waitFor(() => expect(bodies).toEqual([{ name: '', created_via: 'agents_plus' }]))
+    expect(screen.queryByRole('dialog', { name: 'New agent' })).toBeNull()
+  })
+
+  it.each(['/agents?from_template=1', '/agents?view=templates&tpl=t1'])(
+    'offers no templates once the builder is retired: %s',
+    async (entry) => {
+      mount(
+        { 'GET /api/v1/agent-templates': () => json({ sections: TEMPLATE_SECTIONS }) },
+        entry,
+        false,
+        { plugins_destination: false, agent_builder_retired: true, agent_chat_setup: true },
+      )
+      await screen.findAllByText('Close checker')
+      expect(screen.queryByRole('dialog', { name: 'New agent' })).toBeNull()
+      expect(screen.queryByText('Revenue digest')).toBeNull()
+    },
+  )
 
   it('drafts an agent from a described job in the gallery', async () => {
     const assign = vi.fn()
@@ -2140,7 +2179,7 @@ describe('AgentsPage landing', () => {
 })
 
 describe('AgentsPage paint gate', () => {
-  it('shows the agent list from a link before the conversation paints, holding back the rest', async () => {
+  it('loads the schedules with the agent list from a link, since the conversation waits on them', async () => {
     let scheduleCalls = 0
     window.history.replaceState(null, '', '/agents?open=a1')
     onTestFinished(() => window.history.replaceState(null, '', '/'))
@@ -2160,9 +2199,9 @@ describe('AgentsPage paint gate', () => {
       true,
     )
     expect(await screen.findByRole('link', { name: /Partner deal-desk/ })).toBeInTheDocument()
-    expect(scheduleCalls).toBe(0)
-    await conversation('Close checker')
     await waitFor(() => expect(scheduleCalls).toBe(1))
+    await conversation('Close checker')
+    expect(scheduleCalls).toBe(1)
   })
 
   it('keeps a conversation opened by slug in place until it paints', async () => {
@@ -2186,7 +2225,6 @@ describe('AgentsPage paint gate', () => {
     )
     const region = await conversation('Partner deal-desk')
     await screen.findByRole('link', { name: /Pipeline digest/ })
-    expect(scheduleCalls).toBe(0)
     expect(history.location.search).toContain('open=partner')
     expect(screen.getByRole('region', { name: 'Conversation with Partner deal-desk' })).toBe(region)
     await waitFor(() => expect(history.location.search).toContain('open=a4'))

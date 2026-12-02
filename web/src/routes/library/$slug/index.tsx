@@ -42,6 +42,8 @@ import {
   uploadedMessage,
   type UploadTarget,
 } from '../../../features/library-collection/words'
+import { brandNames } from '../../../brand'
+import { useValidatedSearch } from '../../../useValidatedSearch'
 
 const FALLBACK_BACK = { href: '/library', label: 'Library' }
 
@@ -68,13 +70,13 @@ export const Route = createFileRoute('/library/$slug/')({
 
 function CollectionRoute() {
   const { slug } = Route.useParams()
-  const search = Route.useSearch()
+  const search = useValidatedSearch(Route)
   const selectedFolder = search.folder?.replace(/^\/+|\/+$/g, '') || undefined
   const navigate = useNavigate()
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => collectionApi(api), [api])
   const queryClient = useQueryClient()
-  const brand = bootstrap.instance.brand_short || bootstrap.instance.brand || 'Agnes'
+  const brand = brandNames(bootstrap.instance).short
   const canChat = bootstrap.user.can_chat === true
 
   const queryKey = [

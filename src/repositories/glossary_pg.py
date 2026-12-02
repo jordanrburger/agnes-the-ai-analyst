@@ -1,6 +1,6 @@
 """Postgres-backed glossary_terms repository. Mirrors src/repositories/glossary.py.
 
-``search`` uses Postgres ``to_tsvector('english', term || ' ' || definition)``
+``search`` uses Postgres ``to_tsvector('english', term || definition || see_also names)``
 with ``plainto_tsquery`` and ``ts_rank`` for ranking, instead of DuckDB's BM25
 extension. Falls back to ``ILIKE`` when the FTS execute raises — same overall
 shape and the same ``bm25_score`` result-column naming as
@@ -17,6 +17,8 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
 logger = logging.getLogger(__name__)
+
+_SEARCH_DOCUMENT = "coalesce(term,'') || ' ' || coalesce(definition,'') || ' ' || coalesce(array_to_string(see_also, ' '),'')"
 
 
 class GlossaryPgRepository:
@@ -125,17 +127,17 @@ class GlossaryPgRepository:
         return True
 
     def search(self, query: str, limit: int = 20, offset: int = 0) -> List[Dict[str, Any]]:
-        """Relevance-ranked search across term + definition via Postgres
+        """Relevance-ranked search across term, definition and see-also names via Postgres
         ``to_tsvector`` / ``plainto_tsquery`` / ``ts_rank`` with an ILIKE
         fallback. Mirrors ``KnowledgePgRepository.search``."""
         params: Dict[str, Any] = {"q": query, "limit": limit, "offset": offset}
 
         fts_sql = (
             "SELECT *, ts_rank("
-            "  to_tsvector('english', coalesce(term,'') || ' ' || coalesce(definition,'')), "
+            f"  to_tsvector('english', {_SEARCH_DOCUMENT}), "
             "  plainto_tsquery('english', :q)"
             ") AS bm25_score FROM glossary_terms "
-            "WHERE to_tsvector('english', coalesce(term,'') || ' ' || coalesce(definition,'')) "
+            f"WHERE to_tsvector('english', {_SEARCH_DOCUMENT}) "
             "  @@ plainto_tsquery('english', :q) "
             "ORDER BY bm25_score DESC, term, id LIMIT :limit OFFSET :offset"
         )
@@ -151,7 +153,7 @@ class GlossaryPgRepository:
                     conn.execute(
                         sa.text(
                             "SELECT *, NULL AS bm25_score FROM glossary_terms "
-                            "WHERE (term ILIKE :p OR definition ILIKE :p) "
+                            "WHERE (term ILIKE :p OR definition ILIKE :p OR array_to_string(see_also, ' ') ILIKE :p) "
                             "ORDER BY term, id LIMIT :limit OFFSET :offset"
                         ),
                         {"p": pattern, "limit": limit, "offset": offset},

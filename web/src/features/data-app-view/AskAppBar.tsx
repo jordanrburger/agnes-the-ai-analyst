@@ -1,3 +1,4 @@
+import { ContextChip } from '@keboola/design'
 import { Sparkles } from 'lucide-react'
 import type { Ref } from 'react'
 import { AppLink, chatColumn, Composer, type ComposerHandle } from '../../patterns'
@@ -70,6 +71,11 @@ export function AskAppBar({
           onStop={onStop}
           disabled={!enabled}
           maxRows={4}
+          above={
+            enabled && context && value.trim() !== '' ? (
+              <ContextChip label={`About ${context.label}`} />
+            ) : undefined
+          }
           tools={
             responder ? (
               <span

@@ -1,6 +1,8 @@
 import { FormGroup, Label, Select } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useState } from 'react'
 import { ApiError } from '../../api/errors'
+import { guardOn } from '../../bootstrap'
 import { Note, StateView } from '../../patterns'
 import { BuilderItem } from '../../patterns/BuilderShell'
 import { toast } from '../../patterns/toast'
@@ -27,10 +29,11 @@ export function MyApprovalLevel({
 }) {
   const queryClient = useQueryClient()
   const key = ['my-approval-level', agentId]
+  const [levelsOn] = useState(() => guardOn('approval_levels'))
   const query = useQuery({
     queryKey: key,
     queryFn: () => client.myApprovalLevel(agentId),
-    enabled: !!agentId,
+    enabled: !!agentId && levelsOn,
     retry: false,
   })
   const save = useMutation({
@@ -43,7 +46,7 @@ export function MyApprovalLevel({
     },
     onError: () => toast.error('Could not save your approvals for this agent — try again.'),
   })
-  if (query.error instanceof ApiError && query.error.status === 404) return null
+  if (!levelsOn || (query.error instanceof ApiError && query.error.status === 404)) return null
   if (query.isError)
     return (
       <Note tone="danger" actions={[{ label: 'Try again', onClick: () => void query.refetch() }]}>

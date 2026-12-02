@@ -39,7 +39,9 @@ import {
   useLookNext,
 } from '../../patterns'
 import { SectionCard } from '../../patterns/SectionCard'
+import { autopilotOn } from '../../features/improvement/autopilot'
 import { pluralize } from '../../patterns/pluralize'
+import { brandNames } from '../../brand'
 
 const KEY = ['user-memory'] as const
 
@@ -109,9 +111,13 @@ function UserMemoriesRoute() {
         row.status === 'pending' ? 'suggest' : 'promote',
         statement,
       ),
-    onSuccess: () => {
+    onSuccess: (_data, { row }) => {
       setPromoting(null)
-      toast.success('Sent to your organization for review')
+      toast.success(
+        row.status === 'pending' && autopilotOn()
+          ? 'Sent to the Brain. It is checked within a few minutes.'
+          : 'Sent to your organization for review',
+      )
       return refresh()
     },
   })
@@ -281,7 +287,7 @@ function UserMemoriesRoute() {
       header={{
         eyebrow: lookNext ? undefined : 'Settings',
         title: 'My memory',
-        subtitle: `Notes ${bootstrap.instance.brand_short || bootstrap.instance.brand} uses at the start of every conversation. Only you can see them.`,
+        subtitle: `Notes ${brandNames(bootstrap.instance).short} uses at the start of every conversation. Only you can see them.`,
       }}
       notice={
         overBudget ? (

@@ -345,13 +345,11 @@ auth:
 #   # Env override: AGNES_MCP_SOURCE_URL_STRICT.
 #   source_url_strict: false
 #
-#   # Expose the user-facing MCP connector surface — Agnes's OWN server, i.e.
-#   # the /me/ai-connector and /mcp-connect install-instruction pages, the MCP
-#   # tab of /home#connect, and their nav/palette entries. On by
-#   # default (current behavior). Set false on a VPN/intranet-only instance
-#   # whose cloud-side MCP clients (e.g. a hosted connector resolved from
-#   # outside the network) can never reach the endpoint, so users are not
-#   # shown a setup path that cannot work for them. UI only — the MCP
+#   # Show setup for MCP clients that reach this server from their vendor's
+#   # cloud: the Claude connector (claude.ai, Claude desktop) and ChatGPT. On
+#   # by default. Set false on a VPN/intranet-only instance, which those
+#   # clients can never reach; in-network setups (Claude Code, Codex, Cursor,
+#   # VS Code, /mcp-connect, the CLI) stay. UI only — the MCP
 #   # protocol endpoints (/api/mcp/http, /api/mcp/sse) keep serving in-network
 #   # clients regardless. See docs/DEPLOYMENT.md. Env override:
 #   # AGNES_MCP_CONNECTOR_UI_ENABLED.
@@ -861,8 +859,6 @@ data_source:
   #                                      # statement RESULT size via the API's byte_limit (no dry-run
   #                                      # primitive exists, unlike BigQuery); a truncated result is
   #                                      # rejected, never written. Default 10 GiB. Set 0 to disable.
-  #   statement_timeout_seconds: 900     # Client-side deadline on a materialize statement; on expiry the
-  #                                      # statement is cancelled on the warehouse. Default 900. 0 disables.
   #   semantic_layer_catalogs: []        # Optional extra catalogs (list or comma string) the metric-view
   #                                      # sync should enumerate; defaults to [catalog].
   #   max_bytes_per_remote_query: 1073741824
@@ -1185,6 +1181,14 @@ ai:
 #   alert_missing_pct: 5.0           # Alert threshold for missing %
 #   alert_imbalance_pct: 60.0        # Alert threshold for imbalance %
 #   alert_high_cardinality: 50       # Alert threshold for high cardinality columns
+
+# --- Query limits (optional) ---
+# query:
+#   timeout_s: 600                 # Execution deadline in seconds
+#   max_rows: 1000000              # Ceiling for /api/query rows. AGNES_MAX_QUERY_ROWS is the legacy fallback.
+#   max_result_bytes: 268435456    # Approximate response row size cap (256 MiB)
+#   max_sql_bytes: 1048576         # Largest SQL statement accepted (1 MiB)
+#   max_inspected_sql_bytes: 262144 # Largest SQL statement inspected for access rules (256 KiB)
 
 # --- Remote query (optional) ---
 # Limits for the server-side hybrid query path (POST /api/query/hybrid), which
@@ -1710,6 +1714,10 @@ sharepoint:
 # `JWT_SECRET_KEY`/`SESSION_SECRET`, and `coordination.backend: redis`.
 # Without those, `app/startup_guards.py::validate_deployment` refuses to
 # boot the worker container.
+document_sources:
+  available_types: []
+  reviewed_manifests: {}
+
 extraction:
   image_transcription:
     enabled: true
@@ -2308,6 +2316,13 @@ extraction:
     max_pages: 50
     # Pages transcribed in parallel; clamped to [1, 8], 1 = one at a time.
     concurrency: 3
+    # Most scan OCR may spend in one UTC day, in US dollars (the same ledger as
+    # the extraction.facts cap). At the cap the run pauses like a provider
+    # refusal: documents stay `convert_empty` and `extraction/retry-empty`
+    # replays them after 00:00 UTC. Empty = 25; 0 = no scan OCR; a value that
+    # is not a number of 0 or more stops scan OCR until it is fixed. Needs the
+    # Postgres app-state backend: without it a set amount also stops scan OCR.
+    # daily_spend_cap_usd: 25
     # Triage: before paying to transcribe a scan up to max_pages, transcribe
     # just a short preview and let a cheap classification call decide
     # whether the rest is worth it. ON by default once scan_ocr.enabled is
@@ -2616,6 +2631,11 @@ studio:
 #     scope: all                      # all | live (shared/viewer data) | static
 #     include_identity: false         # add user.id/email/full_name for signed-in people
 #     events: true                    # false = only the daily summary is sent
+#   prepared_numbers:                 # morning preparation of readers' own numbers (switch
+#                                     # artifact_prepared_numbers); editable in /admin/server-config
+#     window_start: "05:00"           # start of the two-hour window, working days only
+#     timezone: UTC                   # IANA zone of the window and of the working days
+#     inactive_working_days: 3        # pause after this many working days without an open
 #   handover:                         # bulk reassign of a leaver's artifacts; editable in
 #                                     # /admin/server-config, read per call
 #     request_budget_s: 20            # seconds one request keeps starting new artifacts

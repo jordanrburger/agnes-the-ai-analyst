@@ -38,6 +38,13 @@ GENERATED_AGENT_NAMES: tuple[str, ...] = (
 )
 
 
+PLACEHOLDER_AGENT_NAME = "New agent"
+
+
+def is_placeholder_name(name: object) -> bool:
+    return isinstance(name, str) and name.strip() == PLACEHOLDER_AGENT_NAME
+
+
 def generated_agent_name(seed: str) -> str:
     digest = int(hashlib.sha256(seed.encode()).hexdigest(), 16)
     return GENERATED_AGENT_NAMES[digest % len(GENERATED_AGENT_NAMES)]

@@ -204,7 +204,7 @@ def test_a_reset_clears_a_table_whose_name_holds_a_double_quote(pg_engine):
     [
         pytest.param("CREATE TABLE public.left_behind (x int)", id="table"),
         pytest.param("ALTER TABLE public.users ADD COLUMN left_behind int", id="column"),
-        pytest.param("ALTER TABLE public.users ALTER COLUMN name TYPE text", id="column-type"),
+        pytest.param("ALTER TABLE public.org_sources ALTER COLUMN generated_at TYPE timestamp", id="column-type"),
         pytest.param("CREATE INDEX left_behind_idx ON public.users (email)", id="index"),
         pytest.param("CREATE FUNCTION public.left_behind() RETURNS int LANGUAGE sql AS 'SELECT 1'", id="function"),
         pytest.param("CREATE TYPE public.left_behind AS ENUM ('a')", id="enum"),

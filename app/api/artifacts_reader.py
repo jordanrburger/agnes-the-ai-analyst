@@ -104,6 +104,7 @@ from app.artifacts.reader_auth import (
     encode_return_cookie,
     mint_csrf,
     mint_data_token,
+    render_bound,
     passage_fragment,
     renew_data_token,
     resolve_reader_context,
@@ -119,7 +120,16 @@ from app.artifacts.reader_auth import (
     view_as_refresh_refused,
 )
 from app.file_response import DisconnectAwareFileResponse
-from src.artifacts import covers, engagement, original_dates, previews, recent_opens, usage_telemetry, verified_metrics
+from src.artifacts import (
+    covers,
+    engagement,
+    original_dates,
+    previews,
+    recent_opens,
+    row_cap,
+    usage_telemetry,
+    verified_metrics,
+)
 from src.artifacts.code_review import (
     as_seen_at,
     reader_version,
@@ -1518,6 +1528,7 @@ def context(request: Request) -> Response:
                 "/p/{share_id}/data",
                 "/p/{share_id}/data/{name}",
                 "/p/{share_id}/data/refresh",
+                "/p/{share_id}/data/refresh/{run_id}",
                 "/p/{share_id}/data/auto-refresh",
                 "/p/{share_id}/data/jobs/{job_id}",
                 "/p/{share_id}/data/token",
@@ -2173,7 +2184,7 @@ def _menu_tail(
                     else:
                         edit_url = manage_url + "?" + urlencode({"edit": "1", "page": str(page["id"])})
                     edit_label = (
-                        f"Edit with {get_instance_brand_short() or 'Agnes'}" if entry.route == "agnes" else "Edit"
+                        f"Edit with {get_instance_brand_short()}" if entry.route == "agnes" else "Edit"
                     )
     context_query = pages.space_context_query(space_parent) if space_parent else {}
     nearby_url = _nearby_url(ctx, page, context_query) if "nearby" not in hidden else None
@@ -3879,8 +3890,9 @@ def version_embed(
         if isinstance(granted, str):
             return _embed_gate_response(request, share_id, granted)
         ctx = granted
-        if (ctx.asset_binding or {}).get("sb") == "preview":
-            mode = "preview"
+        granted_kind = str((ctx.asset_binding or {}).get("sb") or "")
+        if granted_kind in ("preview", "render"):
+            mode = granted_kind
     elif c:
         redeemed = _embed_code_context(request, share_id, number, c, ask=ask == "1", view=view == "1")
         if isinstance(redeemed, str):
@@ -3930,9 +3942,13 @@ def version_embed(
             tail += _measured_tail(ctx, request, number) + presence_tag
             _record_read(ctx, number, source="page")
         body = _chain(body, tail)
-    preview_tail = _preview_data_tail(ctx, number) if mode == "preview" else None
-    if preview_tail:
-        body = _chain(body, preview_tail)
+    grant_tail = None
+    if mode == "preview":
+        grant_tail = _preview_data_tail(ctx, number)
+    elif mode == "render":
+        grant_tail = _render_data_tail(ctx, number, version)
+    if grant_tail:
+        body = _chain(body, grant_tail)
     response = StreamingResponse(_bounded(body), media_type="text/html; charset=utf-8")
     apply_content_headers(
         response,
@@ -3945,7 +3961,7 @@ def version_embed(
         csp=embed_csp(
             asset_origin_for(request),
             parent,
-            ask=mode in ("ask", "view") or bool(preview_tail),
+            ask=mode in ("ask", "view") or bool(grant_tail),
             assets=assets_source_for(request),
             google_frames=plan.google_frames,
             presence=bool(presence_tag),
@@ -4487,6 +4503,36 @@ def _preview_data_tail(ctx: ReaderContext, number: int) -> bytes | None:
     return ("\n" + tag).encode("utf-8")
 
 
+def _render_data_tail(ctx: ReaderContext, number: int, version: dict | None) -> bytes | None:
+    from app.render.settings import GRANT_SLACK_S, settings
+
+    pub = ctx.artifact
+    binding = ctx.asset_binding or {}
+    job_id = str(binding.get("job") or "")
+    if binding.get("sb") != "render" or not job_id or (pub.get("data_mode") or "none") == "none":
+        return None
+    if ctx.actor is None or not ctx.actor.get("id"):
+        return None
+    from app.render.grants import binding_authority
+
+    if binding_authority(job_id, str(ctx.actor["id"]), pub) is None:
+        return None
+    data_number = reader_version(pub)
+    head = version if (version or {}).get("number") == data_number else _version_for_token(ctx, data_number)
+    ttl = settings().timeout_seconds + GRANT_SLACK_S
+    token = mint_data_token(
+        pub,
+        user_id=str(ctx.actor["id"]),
+        version_number=int(number),
+        queries_hash=(head or {}).get("queries_hash"),
+        ttl_s=ttl,
+        read_only=True,
+        binding={"sb": "render", "job": job_id},
+    )
+    tag = pages.live_data_script_tag(str(pub["share_id"]), token, ttl_s=ttl, version=int(number))
+    return ("\n" + tag).encode("utf-8")
+
+
 def _render_grant_context(share_id: str, number: int, token: str) -> ReaderContext | str:
     from app.artifacts.access import human_id
     from app.render.grants import is_preview_token, redeem
@@ -4603,6 +4649,7 @@ def _embed_code_context(
         "cms": int(binding.get("issued_ms") or 0),
         "cadm": str(binding.get("admin") or ""),
         "org": dict(binding["origin"]),
+        "pur": mode,
     }
     if mode == "embed":
         return ReaderContext(
@@ -6015,6 +6062,11 @@ def data_manifest(ctx: DataContext = _DATA_READ, live=_LIVE) -> Response:
             entry["auto_refresh_due"] = False
     manifest["held"] = hold
     manifest["numbers"] = verifiable_numbers_capability(ctx.artifact, signed_in=ctx.user is not None)
+    from src.artifacts import prepared_numbers
+
+    prepared = None if hold or ctx.user is None else prepared_numbers.manifest_flag(ctx.artifact, ctx.claims, ctx.user)
+    if prepared is not None:
+        manifest["prepared"] = prepared
     return _data_json(manifest)
 
 
@@ -6113,6 +6165,9 @@ def data_snapshot(name: str, request: Request, ctx: DataContext = _DATA_READ, li
     snapshot = _served_snapshot(ctx, name, live.snapshot(ctx.artifact, name, viewer=ctx.user))
     if snapshot is None:
         raise _no_snapshot(ctx)
+    refusal = row_cap.refused_snapshot(snapshot)
+    if refusal is not None:
+        raise refusal
     return _data_json(snapshot)
 
 
@@ -6196,32 +6251,111 @@ def _viewer_refresh_answer(request: Request, ctx: DataContext, live: Any, answer
         return _encoded_object([*empty, ("refused", [_compact(refused)]), ("omitted", [b"[]"])])
     if _runs_with_own_sign_in(live.manifest(ctx.artifact)):
         live.require_person_session(ctx.artifact, ctx.user, request)
+    served, refused = _served_split(ctx, live, None)
+    kept = {name: entry for name, entry in raw.items() if name not in refused}
+    return _bounded_seed(live, meta, served, refused, kept)
+
+
+def _without_rows(entry: Any) -> Any:
+    return {key: value for key, value in entry.items() if key != "rows"} if isinstance(entry, dict) else entry
+
+
+def _served_split(ctx: DataContext, live: Any, names: list[str] | None) -> tuple[dict[str, dict], dict[str, dict]]:
     served: dict[str, dict] = {}
-    refused = {}
-    for name, snapshot in live.viewer_snapshots(ctx.artifact, viewer=ctx.user).items():
+    refused: dict[str, dict] = {}
+    for name, snapshot in live.viewer_snapshots(ctx.artifact, viewer=ctx.user, names=names).items():
         entry = _served_snapshot(ctx, name, snapshot)
+        capped = row_cap.refused_snapshot(entry)
         if entry is None:
             refused[name] = _refusal(_no_snapshot(ctx))
+        elif capped is not None:
+            refused[name] = _refusal(capped)
         else:
             served[name] = entry
-    results = _encoded_object(
-        [(name, _encoded_entry(entry, None) or []) for name, entry in raw.items() if name not in refused]
-    )
-    head = [*meta, ("results", results)]
+    return served, refused
+
+
+def _row_pieces(rows: list) -> list[bytes]:
+    pieces: list[bytes] = []
+    start, step = 0, 1
+    while start < len(rows):
+        chunk = _compact(rows[start : start + step])[1:-1]
+        pieces.append(b"," + chunk if start else chunk)
+        start += step
+        step = max(1, min(_ENCODE_CHUNK_ROWS, step * _ENCODE_CHUNK_BYTES // max(len(chunk), 1)))
+    return pieces
+
+
+def _around_rows(entry: dict, rows: list[bytes]) -> list[bytes]:
+    head = _compact({key: value for key, value in entry.items() if key != "rows"})
+    return [head[:-1] + (b',"rows":[' if len(head) > 2 else b'"rows":['), *rows, b"]}"]
+
+
+class _Results:
+    def __init__(self, results: dict[str, Any] | None) -> None:
+        self.entries = results or {}
+        self.rows = {
+            name: _row_pieces(entry["rows"])
+            for name, entry in self.entries.items()
+            if isinstance(entry, dict) and isinstance(entry.get("rows"), list)
+        }
+        self.full = {
+            name: _around_rows(entry, self.rows[name]) if name in self.rows else (_encoded_entry(entry, None) or [])
+            for name, entry in self.entries.items()
+        }
+        self.stub = {
+            name: [_compact(_without_rows(entry))] if name in self.rows else self.full[name]
+            for name, entry in self.entries.items()
+        }
+
+    def saving(self, name: str) -> int:
+        if name not in self.entries:
+            return 0
+        return _wire_size(self.full[name]) - _wire_size(self.stub[name])
+
+    def same_rows(self, name: str, snapshot: dict) -> bool:
+        return name in self.rows and snapshot.get("rows") == self.entries[name]["rows"]
+
+    def member(self, seeded: set[str]) -> tuple[str, list[bytes]]:
+        members = [(name, self.stub[name] if name in seeded else self.full[name]) for name in self.entries]
+        return ("results", _encoded_object(members))
+
+
+def _bounded_seed(
+    live: Any,
+    head: list[tuple[str, list[bytes]]],
+    served: dict[str, dict],
+    refused: dict[str, dict],
+    results: dict[str, Any] | None = None,
+) -> list[bytes]:
+    encoded = _Results(results)
+    full = [*head, encoded.member(set())] if results is not None else head
     tail = [("refused", [_compact(refused)])]
-    reserved = _encoded_object([*head, ("snapshots", [b"{}"]), *tail, ("omitted", [_compact(sorted(served))])])
+    reserved = _encoded_object([*full, ("snapshots", [b"{}"]), *tail, ("omitted", [_compact(sorted(served))])])
     room = int(live.limits.get("max_result_bytes") or 0) - _wire_size(reserved)
     snapshots: list[bytes] = []
+    seeded: set[str] = set()
     omitted: list[str] = []
     for name in sorted(served, key=lambda n: (served[n].get("row_count") or 0, n)):
         key = (b"," if snapshots else b"") + _compact(name) + b":"
-        pieces = _encoded_entry(served[name], room - len(key)) if room > len(key) else None
+        saving = encoded.saving(name)
+        pieces: list[bytes] | None
+        if encoded.same_rows(name, served[name]):
+            pieces = _around_rows(served[name], encoded.rows[name])
+            if len(key) + _wire_size(pieces) - saving > room:
+                pieces = None
+        else:
+            budget = room + saving - len(key)
+            pieces = _encoded_entry(served[name], budget) if budget > 0 else None
         if pieces is None:
             omitted.append(name)
             continue
-        room -= len(key) + _wire_size(pieces)
+        room -= len(key) + _wire_size(pieces) - saving
         snapshots += [key, *pieces]
+        seeded.add(name)
     omitted.sort()
+    if results is not None:
+        head = [*head, encoded.member(seeded)]
     members = [*head, ("snapshots", [b"{", *snapshots, b"}"]), *tail, ("omitted", [_compact(omitted)])]
     return _encoded_object(members)
 
@@ -6247,15 +6381,18 @@ def _data_body(pieces: list[bytes]) -> Response:
 
 
 @router.post("/p/{share_id}/data/refresh", dependencies=[Depends(_require_host_scope)])
-def data_refresh(request: Request, ctx: DataContext = _DATA, live=_LIVE) -> Response:
+def data_refresh(request: Request, progressive: bool = False, ctx: DataContext = _DATA, live=_LIVE) -> Response:
     """Ask for fresh data, in whichever way this artifact's mode allows.
 
     ``shared`` never runs the queries on the request thread: it enqueues ONE
     deduplicated worker job under the backing account and answers ``202``
     with the job id, because ten readers pressing Refresh are one query run
     and a reader's browser is not a place to hold a 60-second query open.
-    ``viewer`` must run inline — the rows are that reader's own and nothing
-    else could produce them — and answers ``200``.
+    ``viewer`` runs as that reader — the rows are that reader's own and
+    nothing else could produce them. Inline it answers ``200`` with the rows;
+    with ``?progressive=1`` it answers ``202 {run_id, sequence,
+    poll_after_ms, lease_s}`` at once and the run continues in this process,
+    followed through ``GET /p/{share_id}/data/refresh/{run_id}``.
 
     Inside the cadence, neither is an error: the answer is the last result
     plus ``next_allowed_at``, because the caller is a panel rendering itself,
@@ -6274,7 +6411,25 @@ def data_refresh(request: Request, ctx: DataContext = _DATA, live=_LIVE) -> Resp
             raise hold_error(hold)
         if _runs_with_own_sign_in(live.manifest(ctx.artifact)):
             live.require_person_session(ctx.artifact, ctx.user, request)
+        if progressive:
+            from app.artifacts import viewer_refresh_runs
+
+            run = viewer_refresh_runs.start(ctx, live, request)
+            if run is not None:
+                return _data_json(
+                    {
+                        "run_id": run.id,
+                        "status": "running",
+                        "sequence": 0,
+                        "poll_after_ms": viewer_refresh_runs.POLL_AFTER_MS,
+                        "lease_s": viewer_refresh_runs.LEASE_S,
+                    },
+                    status_code=202,
+                )
         answer = live.refresh_viewer(ctx.artifact, viewer=ctx.user)
+        from src.artifacts import prepared_numbers
+
+        prepared_numbers.keep_after_open(live, ctx.artifact, ctx.user, ctx.claims, request)
         return _data_body(_viewer_refresh_answer(request, ctx, live, answer))
     from src.artifacts.live_data import shared_refresh_pending
 
@@ -6312,6 +6467,183 @@ def data_refresh(request: Request, ctx: DataContext = _DATA, live=_LIVE) -> Resp
         },
         status_code=202,
     )
+
+
+@router.get("/p/{share_id}/data/refresh/{run_id}", dependencies=[Depends(_require_host_scope)])
+def data_refresh_progress(
+    run_id: str,
+    request: Request,
+    after: int = Query(0, ge=0, le=1000000),
+    ctx: DataContext = _DATA,
+    live=_LIVE,
+) -> Response:
+    """How far this reader's progressive ``viewer`` refresh has got.
+
+    The run id only locates the run: it answers only to a token of the same
+    reader, artifact, rendered version, query set and session binding that
+    started it, and every call re-takes the checks a refresh takes. Each
+    call keeps the run alive; with no call for ``lease_s`` it schedules no
+    more queries. ``completed`` names the entries committed since
+    ``after``; ``snapshots``, ``refused`` and ``omitted`` describe those
+    entries exactly as the refresh answer does.
+    """
+    if (ctx.artifact.get("data_mode") or "none") != "viewer":
+        raise ArtifactError("refresh_run_unknown", 404, "no such refresh for this page")
+    return _data_body(_viewer_progress_answer(request, ctx, live, run_id, after))
+
+
+def _prepared_gate(request: Request, ctx: DataContext, live: Any) -> None:
+    from src.artifacts import prepared_numbers
+
+    prepared_numbers.require_enabled()
+    if (ctx.artifact.get("data_mode") or "none") != "viewer":
+        raise ArtifactError("not_per_reader", 409, "only a report where each reader sees their own data has this")
+    prepared_numbers.require_reader_presence(ctx.claims, ctx.user, request)
+    live.require_person_session(ctx.artifact, ctx.user, request)
+
+
+@router.get("/p/{share_id}/prepared", dependencies=[Depends(_require_host_scope)])
+def prepared_numbers_read(request: Request, ctx: DataContext = _DATA, live=_LIVE) -> Response:
+    """The reader's own prepared numbers of this report, for their browser only.
+
+    Answers only the reader's own signed-in browser session (a data token
+    minted under their reader-host cookie, not a personal access token, an
+    agent, a chat session, a view-as or a public link), and only after every
+    check a kept result takes: access, the version's security check, the
+    author's approval, certification, table and tool permissions and the
+    binding. ``{prepared_at, expires_at, snapshots, refused}``, or
+    ``{prepared_at: null}`` when nothing valid is kept.
+    """
+    from src.artifacts import prepared_numbers
+
+    _prepared_gate(request, ctx, live)
+    hold = _viewer_hold(ctx)
+    if hold:
+        from src.artifacts.code_review import hold_error
+
+        raise hold_error(hold)
+    taken = prepared_numbers.take(live, ctx.artifact, ctx.user)
+    if taken is None:
+        return _data_json({"prepared_at": None, "expires_at": None, "snapshots": {}, "refused": {}})
+    snapshots: dict[str, Any] = {}
+    refused: dict[str, Any] = {}
+    for name, entry in (taken.get("results") or {}).items():
+        snapshot = _served_snapshot(ctx, name, entry if isinstance(entry, dict) else None)
+        capped = row_cap.refused_snapshot(snapshot) if snapshot is not None else None
+        if snapshot is None or capped is not None or not isinstance(snapshot.get("rows"), list):
+            refused[name] = _refusal(capped or _no_snapshot(ctx))
+        else:
+            snapshots[name] = snapshot
+    return _data_json(
+        {
+            "prepared_at": taken["prepared_at"],
+            "expires_at": taken["expires_at"],
+            "snapshots": snapshots,
+            "refused": refused,
+        }
+    )
+
+
+@router.get("/p/{share_id}/prepared/state", dependencies=[Depends(_require_host_scope)])
+def prepared_numbers_state(request: Request, ctx: DataContext = _DATA, live=_LIVE) -> Response:
+    """Whether this reader keeps their numbers of this report ready. Never a number."""
+    from src.artifacts import prepared_numbers
+
+    prepared_numbers.require_enabled()
+    if prepared_numbers.reader_presence_refusal(ctx.claims, ctx.user, request) is not None:
+        return _data_json({"available": False, "reason": "reader_only", "consent": False, "state": None})
+    consent_url = f"/p/{quote(ctx.artifact['share_id'], safe='')}/prepared/consent"
+    return _data_json(prepared_numbers.reader_host_state(live, ctx.artifact, ctx.user, consent_url))
+
+
+def _prepared_consent_response(
+    request: Request, ctx: ReaderContext, *, state: dict, done: bool = False, error: str | None = None
+) -> Response:
+    token = "" if done else mint_csrf(request)
+    response = HTMLResponse(
+        pages.prepared_numbers_consent_page(ctx.share_id, csrf_token=token, state=state, done=done, error=error)
+    )
+    if token:
+        set_csrf_cookie(response, request, token)
+    apply_chrome_headers(response)
+    response.headers["content-security-policy"] = GATE_CSP
+    response.headers["cross-origin-opener-policy"] = "same-origin"
+    response.headers["cache-control"] = "private, no-store"
+    _allow_own_form_origin(response)
+    return response
+
+
+def _prepared_consent_reader(ctx: ReaderContext) -> tuple[dict, dict]:
+    from src.artifacts import prepared_numbers
+    from src.repositories import users_repo
+
+    prepared_numbers.require_enabled()
+    if (ctx.artifact.get("data_mode") or "none") != "viewer" or not prepared_numbers.may_consent_on_reader_host(ctx):
+        raise NotFound("no such page")
+    user = users_repo().get_by_id(str(ctx.actor["id"])) if ctx.actor else None
+    if user is None or not prepared_numbers.granted_reader(user, ctx.artifact):
+        raise NotFound("no such page")
+    from src.artifacts.code_review import reader_view
+
+    return reader_view(ctx.artifact), user
+
+
+@router.get("/p/{share_id}/prepared/consent", dependencies=[Depends(_require_host_scope)])
+def prepared_numbers_consent(request: Request, ctx: ReaderContext = _READ, live=_LIVE) -> Response:
+    """The trusted page where a reader switches Keep my numbers ready on or off.
+
+    Rendered by the server outside the author's sandbox under the reader-host
+    session; a GET changes nothing.
+    """
+    from src.artifacts import prepared_numbers
+
+    artifact, user = _prepared_consent_reader(ctx)
+    return _prepared_consent_response(request, ctx, state=prepared_numbers.state_of(live, artifact, str(user["id"])))
+
+
+@router.post("/p/{share_id}/prepared/consent", dependencies=[Depends(_require_host_scope)])
+def prepared_numbers_consent_choose(
+    request: Request, csrf_token: str = Form(""), choice: str = Form(""), ctx: ReaderContext = _READ, live=_LIVE
+) -> Response:
+    """Store the reader's choice from the trusted page, with the page's CSRF token."""
+    from src.artifacts import prepared_numbers
+
+    artifact, user = _prepared_consent_reader(ctx)
+    if not csrf_ok(request, csrf_token):
+        return reader_error_response(request, 403, "This form expired. Open it again.")
+    if choice not in ("on", "off"):
+        return reader_error_response(request, 422, "Choose Keep my numbers ready or Stop.")
+    error = None
+    if choice == "on":
+        try:
+            prepared_numbers.give_consent(live, artifact, user, surface="consent_page")
+        except ArtifactError as exc:
+            error = exc.message
+    else:
+        prepared_numbers.withdraw(artifact, str(user["id"]), surface="consent_page")
+    state = prepared_numbers.state_of(live, artifact, str(user["id"]))
+    return _prepared_consent_response(request, ctx, state=state, done=error is None, error=error)
+
+
+@read_once_per_request
+def _viewer_progress_answer(request: Request, ctx: DataContext, live: Any, run_id: str, after: int) -> list[bytes]:
+    from app.artifacts import viewer_refresh_runs
+
+    hold = _viewer_hold(ctx)
+    if hold:
+        from src.artifacts.code_review import hold_error
+
+        raise hold_error(hold)
+    live.require_person_session(ctx.artifact, ctx.user, request)
+    run = viewer_refresh_runs.find(run_id, ctx)
+    run.saw(ctx.claims)
+    run.touch()
+    progress = run.progress(after)
+    names = progress.pop("completed")
+    served, refused = _served_split(ctx, live, names) if names else ({}, {})
+    head = [(key, [_compact(value)]) for key, value in progress.items()]
+    head += [("completed", [_compact(names)]), ("poll_after_ms", [_compact(viewer_refresh_runs.POLL_AFTER_MS)])]
+    return _bounded_seed(live, head, served, refused)
 
 
 @router.post("/p/{share_id}/data/auto-refresh", dependencies=[Depends(_require_host_scope)])
@@ -6379,7 +6711,7 @@ async def data_filtered_run(request: Request, name: str, ctx: DataContext = _DAT
     from starlette.concurrency import run_in_threadpool
 
     body = await _json_body(request)
-    if view_as_refresh_refused(ctx.artifact, ctx.claims):
+    if view_as_refresh_refused(ctx.artifact, ctx.claims) and not render_bound(ctx.claims):
         raise ArtifactError("view_as_read_only", 403, "a view-as session on a shared report cannot run filters")
     hold = _viewer_hold(ctx)
     if hold:
@@ -6475,7 +6807,9 @@ def _numbers_item(live: Any, ctx: ReaderContext, query: Any) -> dict:
     item["verification"] = snapshot["verification"]
     item["error"] = snapshot.get("last_error")
     item["inputs_off"] = certified_entries.inputs_off(query)
-    item["input_refused"] = bool(item["error"]) and certified_entries.reads_inputs(query)
+    item["input_refused"] = (
+        bool(item["error"]) and not snapshot.get("attempt") and certified_entries.reads_inputs(query)
+    )
     item["refreshed_at"] = snapshot.get("refreshed_at")
     columns = list(snapshot.get("columns") or [])[:NUMBERS_COLUMN_LIMIT]
     rows = snapshot.get("rows") or []

@@ -1,4 +1,5 @@
 import { toast } from '../../patterns/toast'
+import { agentMessageBody } from './agentExchange'
 import { copyObtained } from '../../patterns/useCopy'
 import type { ChatApi } from './api'
 import type { HistoryMessage } from './model'
@@ -32,27 +33,38 @@ const allMessages = (client: ChatApi, chatId: string, newestFirst: boolean) =>
   newestFirst ? newestFirstMessages(client, chatId) : forwardMessages(client, chatId)
 
 const messageLines = (m: HistoryMessage, speaker: string): string[] => {
-  const who = m.role === 'user' ? 'You' : m.role === 'assistant' ? speaker : m.role
+  const fromAgent = m.role === 'user' ? m.sender_agent : null
+  const who = fromAgent
+    ? `${fromAgent.name} (agent)`
+    : m.role === 'user'
+      ? 'You'
+      : m.role === 'assistant'
+        ? speaker
+        : m.role
+  const said = (text: string) =>
+    stripTrailerFences(fromAgent ? agentMessageBody(text) : text).trim()
   const head = [`## ${who} · ${m.created_at ?? ''}`, '']
   const parts = m.parts ?? []
-  if (parts.length === 0) return [...head, stripTrailerFences(m.content ?? '').trim(), '']
+  if (parts.length === 0) return [...head, said(m.content ?? ''), '']
   return [
     ...head,
     ...parts.flatMap((part) =>
       part.type === 'text'
-        ? [stripTrailerFences(part.text).trim(), '']
+        ? [said(part.text), '']
         : part.type === 'context_cleared'
           ? ['Context cleared', '']
-          : [
-              `<details><summary>tool: ${stepLabels(part.tool, part.args ?? {}).past} (${part.tool})</summary>`,
-              '',
-              '```json',
-              JSON.stringify(maskSecrets(part.args ?? {}), null, 2),
-              '```',
-              '',
-              '</details>',
-              '',
-            ],
+          : part.type === 'continued_from'
+            ? [`Continued from ${part.source_title}`, '']
+            : [
+                `<details><summary>tool: ${stepLabels(part.tool, part.args ?? {}).past} (${part.tool})</summary>`,
+                '',
+                '```json',
+                JSON.stringify(maskSecrets(part.args ?? {}), null, 2),
+                '```',
+                '',
+                '</details>',
+                '',
+              ],
     ),
   ]
 }

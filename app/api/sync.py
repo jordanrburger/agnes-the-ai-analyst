@@ -581,7 +581,7 @@ def _run_materialized_pass(
     except (TypeError, ValueError):
         logger.warning(
             "data_source.databricks.statement_timeout_seconds is not numeric "
-            "(%r); using the 900s default. Set a number of seconds or 0 to disable.",
+            "(%r); using the 900s default. Set a positive number of seconds.",
             raw_dbx_timeout,
         )
         t = 900.0
@@ -3053,12 +3053,13 @@ def _chunk_artifact_entries(user) -> list:
     ``/api/collections``.
     """
     from app.api.collections import _accessible_corpus_ids
+    from src.ingest.document_source_access import reserved_collection_ids
     from src.knowledge_packaging import SHAREPOINT_EXCLUDED_KEY, artifact_path, load_state, servable
 
     state = load_state()
     if not state:
         return []
-    allowed = set(_accessible_corpus_ids(user))
+    allowed = set(_accessible_corpus_ids(user)) - reserved_collection_ids()
     names = {c["id"]: c.get("name") for c in file_corpora_repo().list_all()}
     out = []
     for cid in sorted(state):

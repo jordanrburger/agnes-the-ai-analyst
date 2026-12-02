@@ -451,7 +451,20 @@ class MessageContextClearedPart(_StoredRecord):
     reason: Literal["length_limit"] | None = None
 
 
-MessagePart = Annotated[MessageTextPart | MessageToolPart | MessageContextClearedPart, Field(discriminator="type")]
+class MessageContinuedFromPart(_StoredRecord):
+    """The line a topic started with Continue from here opens with, pointing at the answer it continues."""
+
+    type: Literal["continued_from"]
+    source_session_id: str
+    source_message_id: str
+    source_title: str
+    at: str
+
+
+MessagePart = Annotated[
+    MessageTextPart | MessageToolPart | MessageContextClearedPart | MessageContinuedFromPart,
+    Field(discriminator="type"),
+]
 
 
 class StoredToolCall(_StoredRecord):
@@ -499,11 +512,22 @@ class CantHelp(BaseModel):
     reason: str
 
 
+class BrainSource(BaseModel):
+    """A Brain page the answer used: its title, link, and who last changed the fact within the last 30 days."""
+
+    page_id: str
+    title: str
+    url: str | None = None
+    taught_by: str | None = None
+    changed_at: str | None = None
+
+
 class MessageSources(BaseModel):
     declared: bool
     claims: list[SourceClaim]
     card: AnswerCard | None = None
     cant_help: CantHelp | None = None
+    brain: list[BrainSource] | None = None
 
 
 class MessageFile(BaseModel):

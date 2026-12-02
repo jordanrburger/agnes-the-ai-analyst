@@ -1,7 +1,8 @@
 import type { ApiClient } from '../../../api/client'
 import type { NotificationItem } from '../api'
+import { AgentFlagPanel } from './AgentFlagPanel'
 import { AgentSharedPanel } from './AgentSharedPanel'
-import { AppSignalPanel } from './AppSignalPanel'
+import { AppNoticePanel } from './AppNoticePanel'
 import { CapabilityEvidencePanel } from './CapabilityEvidencePanel'
 import { CapabilityProposalPanel } from './CapabilityProposalPanel'
 import { CorrectionConfirmPanel } from './CorrectionConfirmPanel'
@@ -23,6 +24,7 @@ export interface KindPanelProps {
   panel: PanelSpec
   agentProfiles: boolean
   now: Date
+  find?: string
   onMarkRead: (item: NotificationItem) => void
   onRemove: (item: NotificationItem) => void
   onViewDetails: (artifactId: string) => void
@@ -36,6 +38,7 @@ export function KindPanel({
   panel,
   agentProfiles,
   now,
+  find,
   onMarkRead,
   onRemove,
   onViewDetails,
@@ -93,14 +96,26 @@ export function KindPanel({
   if (panel.name === 'question_ask') {
     return <QuestionAskPanel key={item.id} api={api} item={item} askId={panel.askId} now={now} />
   }
-  if (panel.name === 'app_signal') {
+  if (panel.name === 'app_notice') {
     return (
-      <AppSignalPanel
+      <AppNoticePanel
         key={item.id}
         api={api}
         item={item}
         slug={panel.slug}
-        signalId={panel.signalId}
+        now={now}
+        onOpenPage={onOpenPage}
+        onMarkRead={onMarkRead}
+      />
+    )
+  }
+  if (panel.name === 'agent_flag') {
+    return (
+      <AgentFlagPanel
+        key={item.id}
+        api={api}
+        item={item}
+        flagId={panel.flagId}
         now={now}
         onOpenPage={onOpenPage}
         onMarkRead={onMarkRead}
@@ -109,7 +124,14 @@ export function KindPanel({
   }
   if (panel.name === 'owner_digest') {
     return (
-      <OwnerDigestPanel key={item.id} api={api} item={item} now={now} onOpenPage={onOpenPage} />
+      <OwnerDigestPanel
+        key={item.id}
+        api={api}
+        item={item}
+        now={now}
+        query={find}
+        onOpenPage={onOpenPage}
+      />
     )
   }
   if (panel.name === 'agent_shared') {

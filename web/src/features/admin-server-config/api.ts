@@ -79,16 +79,16 @@ export function patchFor(
   changes: SettingsChange[],
   sectionOf: (key: string) => { section: string; path: string[] } | undefined,
 ): Record<string, Record<string, unknown>> {
-  const sections: Record<string, Record<string, unknown>> = {}
+  const sections: Record<string, Record<string, unknown>> = Object.create(null)
   for (const change of changes) {
     const at = sectionOf(change.item.key)
     if (!at) continue
     const fallsBack = isEmptyValue(change.after) && isEmptyValue(change.item.resetValue)
     const value = change.reset || fallsBack ? null : leafPatch(change.before, change.after)
-    let node = (sections[at.section] ??= {})
+    let node = (sections[at.section] ??= Object.create(null))
     at.path.forEach((part, i) => {
       if (i === at.path.length - 1) node[part] = value
-      else node = (node[part] ??= {}) as Record<string, unknown>
+      else node = (node[part] ??= Object.create(null)) as Record<string, unknown>
     })
   }
   return sections

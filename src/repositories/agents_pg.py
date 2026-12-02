@@ -52,6 +52,25 @@ _UPDATABLE = frozenset(
 )
 
 
+def soft_delete_on(conn: sa.engine.Connection, agent_id: str) -> bool:
+    deleted = conn.execute(
+        sa.text("UPDATE agents SET deleted_at = :deleted_at WHERE id = :id RETURNING id"),
+        {"deleted_at": datetime.now(timezone.utc), "id": agent_id},
+    ).first()
+    if deleted is None:
+        return False
+    conn.execute(
+        sa.text(
+            "UPDATE agents AS child SET parent_agent_id = gone.parent_agent_id, "
+            "unit_path = CASE WHEN gone.parent_agent_id IS NULL THEN gone.unit_path END, updated_at = now() "
+            "FROM agents AS gone WHERE gone.id = :id AND child.parent_agent_id = :id AND child.id <> :id"
+        ),
+        {"id": agent_id},
+    )
+    conn.execute(sa.text("DELETE FROM agent_units WHERE lead_agent_id = :id"), {"id": agent_id})
+    return True
+
+
 def transfer_owner_on(
     conn: sa.engine.Connection, agent_id: str, *, from_user_id: str, to_user_id: str, slug: str
 ) -> bool:
@@ -226,7 +245,7 @@ class AgentsPgRepository:
 
         agent = self.get_by_id(slug, include_managed=include_managed)
         if agent is None or agent.get("deleted_at") is not None:
-            return None
+            return self._merged_into(user_id, slug)
         if agent["owner_user_id"] == user_id:
             return agent
 
@@ -239,6 +258,26 @@ class AgentsPgRepository:
         if agent["id"] in granted_ids:
             return agent
         return None
+
+    def _merged_into(self, user_id: str, ref: str) -> Optional[Dict[str, Any]]:
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        "SELECT live.* FROM agents AS gone "
+                        "JOIN personal_agents AS p ON p.user_id = gone.owner_user_id "
+                        "JOIN agents AS live ON live.id = p.agent_id AND live.deleted_at IS NULL "
+                        "WHERE gone.owner_user_id = :owner AND gone.deleted_at IS NOT NULL "
+                        "AND (gone.id = :ref OR gone.slug = :ref) "
+                        "AND (p.merged_agent_id = gone.id OR gone.is_default) "
+                        "ORDER BY gone.id = :ref DESC, gone.deleted_at DESC LIMIT 1"
+                    ),
+                    {"owner": user_id, "ref": ref},
+                )
+                .mappings()
+                .first()
+            )
+        return dict(row) if row else None
 
     def list_for_user(self, owner_user_id: str, *, include_managed: bool = False) -> List[Dict[str, Any]]:
         """Every agent this user owns — EXCEPT scratch rows.
@@ -345,21 +384,7 @@ class AgentsPgRepository:
     def soft_delete(self, agent_id: str) -> None:
         assert_unmanaged(agent_id)
         with self._engine.begin() as conn:
-            deleted = conn.execute(
-                sa.text("UPDATE agents SET deleted_at = :deleted_at WHERE id = :id RETURNING id"),
-                {"deleted_at": datetime.now(timezone.utc), "id": agent_id},
-            ).first()
-            if deleted is None:
-                return
-            conn.execute(
-                sa.text(
-                    "UPDATE agents AS child SET parent_agent_id = gone.parent_agent_id, "
-                    "unit_path = CASE WHEN gone.parent_agent_id IS NULL THEN gone.unit_path END, updated_at = now() "
-                    "FROM agents AS gone WHERE gone.id = :id AND child.parent_agent_id = :id AND child.id <> :id"
-                ),
-                {"id": agent_id},
-            )
-            conn.execute(sa.text("DELETE FROM agent_units WHERE lead_agent_id = :id"), {"id": agent_id})
+            soft_delete_on(conn, agent_id)
 
     def clear_memory_auto_notice(self, agent_id: str) -> None:
         with self._engine.begin() as conn:

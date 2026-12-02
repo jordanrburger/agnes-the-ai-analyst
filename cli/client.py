@@ -170,6 +170,14 @@ class AgnesTransportError(Exception):
         self.logfile_path = logfile_path
 
 
+class AdminChangeWaiting(AgnesTransportError):
+    exit_code = 2
+
+    def __init__(self, message: str, request_id: str) -> None:
+        super().__init__(message)
+        self.request_id = request_id
+
+
 class AgnesMaintenanceError(AgnesTransportError):
     def __init__(self, method: str | None, resp: Any):
         super().__init__(maintenance.friendly_message(method, resp))
@@ -670,15 +678,11 @@ def _wait_for_held_change(path: str, resp: httpx.Response) -> httpx.Response:
     request_id = admin_change_wait.pending_request_id(resp)
     if request_id is None:
         return resp
-    settled = admin_change_wait.wait_for(request_id, expires_at=admin_change_wait.held_expiry(resp))
-    if settled is None:
-        error = AgnesTransportError(
-            "The change has not run: the person has not decided yet. "
-            + admin_change_wait.keep_waiting_hint(request_id)
-        )
-        error.exit_code = 2
-        raise error
-    return settled
+    raise AdminChangeWaiting(
+        "The change waits for the person on a card in the chat and has not run. Do not run the command again. "
+        + admin_change_wait.keep_waiting_hint(request_id),
+        request_id,
+    )
 
 
 def api_get(
@@ -764,7 +768,7 @@ _ERROR_DETAIL_TEXT_CAP = 300
 
 
 def error_detail(resp: httpx.Response) -> str:
-    """Human-readable error out of an HTTP error response. Never raises.
+    """Human-readable error out of an HTTP error response.
 
     The app returns FastAPI-style ``{"detail": ...}`` JSON, but the body
     that actually reaches the CLI can be anything — an HTML 403/404 from a
@@ -774,6 +778,10 @@ def error_detail(resp: httpx.Response) -> str:
     """
     if maintenance.is_maintenance_response(resp):
         return maintenance.friendly_message(None, resp)
+    if resp.status_code == 401:
+        from cli.auth_errors import classify_401_response
+
+        raise classify_401_response(resp)
     try:
         body = resp.json()
     except Exception:

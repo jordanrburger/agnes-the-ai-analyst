@@ -45,7 +45,7 @@ def test_policy_defaults_match_the_spec():
 
 
 def test_protected_key_detection_covers_exact_keys_and_whole_sections():
-    assert patch_touches_protected({"features": {"chat_admin_writes": True}})
+    assert patch_touches_protected({"chat": {"broker_admin_reads": True}})
     assert patch_touches_protected({"chat_admin_policy": {"accounts": "allow"}})
     assert patch_touches_protected({"features": None})
     assert not patch_touches_protected({"features": {"news_enabled": True}, "chat": {"max_message_chars": 10}})

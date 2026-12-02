@@ -7,7 +7,7 @@ user sees there, and when to send them.
 
 - `/chat` — a new conversation with you. The empty state is the landing
   dashboard: greeting, composer, task-starter suggestions. With Home on, the
-  way in is the "Ask or search" field at the top of the sidebar (⌘K or ⇧⌘O):
+  way in is the "Ask or search" field in the navigation (⌘K or ⇧⌘O):
   its first row starts a new chat, and typing a question asks it right away.
 - `/chats` — every conversation the user has had: tabs (Active, Pinned,
   Shared, Archived, All), search, filter, ordering under Display, rename,
@@ -127,7 +127,7 @@ user sees there, and when to send them.
   message, an unread dot until it is opened, and a separate mark when it
   needs them; the ⋯ menu or a right-click holds Mark as unread, Rename and
   Delete, **+** asks only for a name, and a magnifier opens search.
-- `/agents/build` — the agent builder: create a named, scoped agent over the
+- `/agents/build` — the agent builder (where the instance still has it): create a named, scoped agent over the
   user's own stack — identity, knowledge, capabilities, surfaces,
   schedules, boundaries. The model and other boundaries are admin-set
   (shown read-only); issuing a PAT for calling the agent as an API happens
@@ -137,9 +137,17 @@ user sees there, and when to send them.
   the phone number that reaches it, this month's usage) and *Instructions
   from artifact* (follow an artifact's latest version instead of the typed
   prompt; lists the artifact's Editors).
+- Where the instance retired the agent builder there is no builder or
+  settings page: `/agents/build` and `/agents/settings` open the agent's
+  chat (`/agents?open=<agent id>`). **+** on `/agents` creates a *New
+  agent* at once that asks for its job and names itself after it. The
+  agent's side panel sets it up (name, what it's for, instructions, what it
+  works with, schedules, where you reach it, Admin tools), and everything
+  else is changed by asking the agent in its chat. There is no *Save as
+  template*.
 - `/agents/schedules` — an old address that now opens `/agents`; there is
-  no separate schedules page. Editing and deleting schedules stays in the
-  builder.
+  no separate schedules page. Schedules are added and edited in the
+  agent's side panel (or in the builder where it still exists).
 - `/home` — the landing hub. For a user whose workspace is not set up yet
   it walks through the install; once onboarded it is a shortcut hub.
 - `/artifacts` — every Artifact (self-contained HTML/Markdown
@@ -301,8 +309,10 @@ user sees there, and when to send them.
   Enterprise (seat)": tokens and requests by product over the rows their row
   rule allows (their own, or everyone's), with Claude Code shown for reference
   and left out of the total, and a seat activity section when they can read the
-  engagement table.
-- `/me/admin-changes` — Admin changes by your chats (Activity center ⋯ → *Admin changes by your chats*, the *details* link on a "Changed with your admin rights" row in a chat, and for admins the Audit log page's ⋯; only when admin changes from a chat are on, the `chat_admin_writes` switch): every admin change their own web chats made or asked for, newest first, with the time, the category and its policy (runs at once or asks first), the state (Ran, with the server's answer when it refused; Waiting for you; Not run; Expired; Did not complete), what it changed and the conversation. They decide a waiting change on its card in that chat, not here. "What did my chat change with my admin rights?" → here.
+  engagement table. With the leaderboard on and more than their own row
+  readable, the leaderboard adds each person's seat tokens outside Claude Code
+  to their tokens, with a Claude Enterprise badge.
+- `/me/admin-changes` — Admin changes by your chats (Activity center ⋯ → *Admin changes by your chats*, the *details* link on a "Changed with your admin rights" row in a chat, and for admins the Audit log page's ⋯; only when admin changes from a chat are available): every admin change their own web chats made or asked for, newest first, with the time, the category and its policy (runs at once or asks first), the state (Ran, with the server's answer when it refused; Waiting for you; Not run; Expired; Did not complete), what it changed and the conversation. They decide a waiting change on its card in that chat, not here. "What did my chat change with my admin rights?" → here.
 - `/me/personal-agent` — Your artifact agent (Settings › Notifications → *Open artifact agent* opens its conversation, or this page; when the personal artifact agent is on): whether the agent is waking or paused, this month's spend against its allowance, the standing rules it follows, its latest wakes, and the daily digests of what it parked and what it left alone, each with Report a missed change. Also the digest time, time zone, automatic following and pause or resume. `?digest=<id>` opens one digest.
 - `/me/knowledge-repository` — Your repository (when Personal Knowledge Repositories are on for them): the hosted copy of their Scout vault, its last push and how many Agnes commits wait to be pulled. With Shared Areas on, it lists what they share and with whom (folders and notes, people, groups and their members, note counts, private notes left out, stops), who was shown which shared note and when (read, or shown in a search, never what was searched), and **Stop sharing** for everyone or one person, in force from the next read. Agnes only stops a share; sharing more is `scoutctl kb share` in their vault.
 - `/inbox` — their Inbox: access requests on their artifacts, mentions, shares, watch answers, schedules that need them and similar, each with why they got it; selecting one opens the page where they act beside the list (newer pages render right there, others show a summary with Open page); filter by type; mark updates as read. Only on instances whose app state runs on Postgres.
@@ -318,7 +328,9 @@ user sees there, and when to send them.
   desktop app; **Claude Code**; **Other tools** for Codex, Cursor, VS Code and
   ChatGPT; **Terminal** for the `agnes` CLI and login token), three numbered
   steps per tool, a picture of where to click, example questions and a
-  *Having trouble?* section. `?tool=<id>` preselects a tool (`?tool=cli`
+  *Having trouble?* section. While the `mcp_connector_ui` switch is off,
+  Claude and ChatGPT, which reach the server from their vendor's cloud, are
+  not offered there or on `/home`. `?tool=<id>` preselects a tool (`?tool=cli`
   opens Terminal). With the switch on, the Help menu entry, the Getting
   started step, a new person's first sign-in and old `/home#connect`,
   `/home#cli`, `/home?tool=` and old connector links all lead here.

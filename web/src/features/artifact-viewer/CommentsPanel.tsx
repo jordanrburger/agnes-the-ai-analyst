@@ -310,23 +310,19 @@ export function useComments(ctx: CommentsContext) {
     setReveal(id)
   }, [])
   const [passage, setPassageNow] = useState<Passage | null>(null)
-  const [quiet, setQuiet] = useState(false)
   const [focusTick, setFocusTick] = useState(0)
   const setPassage = useCallback((next: Passage | null) => {
-    setQuiet(false)
     setFocusTick((n) => n + 1)
     setPassageNow(next)
   }, [])
   const select = (next: Passage) => {
     if (!draft.trim() && !title.trim()) {
-      setQuiet(true)
-      setPassageNow(next)
+      setPassage(next)
       setOffer(null)
     } else setOffer(samePassage(next, passage) ? null : next)
   }
   return {
     passage,
-    quiet,
     focusTick,
     setPassage,
     select,
@@ -962,7 +958,7 @@ export function CommentComposer({
         <Textarea
           id={bodyId}
           key={`${passage ? passage.exact : 'page'}:${state.focusTick}`}
-          autoFocus={passage !== null && !state.quiet}
+          autoFocus={passage !== null}
           minRows={expanded ? 3 : 2}
           value={body}
           placeholder={passage ? 'Comment on this passage…' : `${whole}…`}

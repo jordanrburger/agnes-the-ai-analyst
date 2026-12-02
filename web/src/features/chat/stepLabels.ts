@@ -343,6 +343,8 @@ const DESTRUCTIVE_VERBS: ReadonlySet<string> = new Set([
   'purge',
   'drop',
   'trash',
+  'unset',
+  'revoke',
 ])
 
 const withArticle = (phrase: string) => {

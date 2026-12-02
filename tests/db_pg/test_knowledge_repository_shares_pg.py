@@ -251,6 +251,26 @@ def test_a_vault_that_carries_scout_config_gets_the_narrowing_written_back(share
     assert _read(w, _pat("michal1", "michal@test.com")).status_code == 404
 
 
+def test_a_pending_write_back_reaches_the_vault_of_the_account_the_owner_was_merged_into(shared_world):
+    from src.accounts.merge import merge_accounts
+    from src.knowledge_repository import owner_shares, storage
+    from src.repositories import users_repo
+
+    w = shared_world
+    _sync(w, {"scout-config.yaml": CONFIG}, "config")
+    assert _stop(w, {"glob": FOLDER, "person": "michal@test.com"}).json()["stop"]["write_back"] == "pending"
+    users_repo().create(id="original1", email="original@test.com", name="Original Account")
+
+    report = merge_accounts("original1", "analyst1", keep_email="merged", actor_id="admin1")
+
+    assert report.files_status == "done"
+    assert owner_shares.run_write_back({"user_id": "original1"})["written"] == 1
+    head = storage.head("original1")
+    written = storage.read_blob("original1", storage.tree_blobs("original1", head)["scout-config.yaml"][0]).decode()
+    assert "person:michal@test.com" not in written
+    assert "person:max@test.com" in written
+
+
 def test_a_stop_cleared_before_the_write_back_runs_never_reaches_the_vault(shared_world):
     from src.knowledge_repository import owner_shares, storage
 

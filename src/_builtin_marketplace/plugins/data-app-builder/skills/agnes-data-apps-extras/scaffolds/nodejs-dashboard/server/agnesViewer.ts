@@ -19,6 +19,7 @@ export type Viewer = {
   email: string;
   name?: string;
   groups: string[];
+  groupsTruncated: boolean;
   via: string;
   exp: number;
 };
@@ -85,6 +86,7 @@ export function getViewer(req: Request): Viewer | null {
       email: payload.email,
       name: payload.name,
       groups: Array.isArray(payload.groups) ? payload.groups : [],
+      groupsTruncated: payload.groups_truncated === true,
       via: payload.via,
       exp: payload.exp,
     };

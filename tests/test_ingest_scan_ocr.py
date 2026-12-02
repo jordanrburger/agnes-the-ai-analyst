@@ -147,6 +147,16 @@ def test_disabled_scan_is_byte_identical_to_the_empty_route(tmp_path, monkeypatc
 
 
 def test_enabled_scan_is_transcribed_and_reports_engine_ocr(tmp_path, monkeypatch):
+    from src.ingest import pdf_structure
+    from src.pdfium_lock import PDFIUM_LOCK
+
+    reconstruct = pdf_structure.reconstruct_pdf
+
+    def reconstruct_under_shared_lock(path):
+        assert PDFIUM_LOCK._lock._is_owned()
+        return reconstruct(path)
+
+    monkeypatch.setattr(pdf_structure, "reconstruct_pdf", reconstruct_under_shared_lock)
     client = _FakeClient("page one text", "page two text")
     _enable(monkeypatch, client)
 
@@ -319,6 +329,109 @@ def test_a_400_pauses_the_run_after_one_attempt_never_retried(tmp_path, monkeypa
     assert disabled == {"disabled_reason": "http_400", "provider_error": "invalid_request_error: unsupported model"}
 
 
+@pytest.mark.parametrize(
+    ("cap", "spent", "reason"),
+    [
+        (None, 24.99, None),
+        (None, 25.0, "daily_spend_cap"),
+        (0, 0.0, "daily_spend_cap"),
+        ("many", 0.0, "daily_spend_cap_unreadable"),
+        (float("inf"), 0.0, "daily_spend_cap_unreadable"),
+        (10, RuntimeError("ledger down"), "daily_spend_cap_unreadable"),
+    ],
+)
+def test_the_daily_spend_cap_pauses_the_run_before_any_call(tmp_path, monkeypatch, cap, spent, reason):
+    client = _FakeClient("page text")
+    settings = _enable(monkeypatch, client)
+    _fixed_provider(monkeypatch)
+    monkeypatch.setattr("src.repositories.use_pg", lambda: True)
+    monkeypatch.setattr(
+        scan_ocr,
+        "_config_value",
+        lambda *path, default=None: cap if path[-1] == "daily_spend_cap_usd" else default,
+    )
+
+    def _spent_today(_now, fresh=False):
+        if isinstance(spent, Exception):
+            raise spent
+        return spent
+
+    monkeypatch.setattr(scan_ocr, "_ocr_spent_today", _spent_today)
+
+    recorded = []
+    monkeypatch.setattr(
+        "connectors.sharepoint.facts_extraction.record_provider_limit_condition",
+        lambda **kwargs: recorded.append(kwargs),
+    )
+
+    markdown = ScanTranscriber(settings, client=client).transcribe(_scan_pdf(tmp_path, pages=1))
+
+    assert recorded == []
+    if reason is None:
+        assert markdown == "page text"
+        assert scan_ocr.run_disabled() is None
+    else:
+        assert markdown == ""
+        assert client.calls == []
+        assert scan_ocr.run_disabled()["disabled_reason"] == reason
+        with pytest.raises(scan_ocr.ScanOcrCapped):
+            ScanTranscriber(settings, client=client, run_scoped=False).transcribe(_scan_pdf(tmp_path, name="up.pdf"))
+
+
+@pytest.mark.parametrize(("cap", "reason"), [(None, None), (10, "daily_spend_cap_unreadable")])
+def test_without_postgres_a_set_cap_stops_scan_ocr_and_an_unset_one_does_not(tmp_path, monkeypatch, cap, reason):
+    client = _FakeClient("page text")
+    settings = _enable(monkeypatch, client)
+    _fixed_provider(monkeypatch)
+    monkeypatch.setattr("src.repositories.use_pg", lambda: False)
+    monkeypatch.setattr(
+        scan_ocr,
+        "_config_value",
+        lambda *path, default=None: cap if path[-1] == "daily_spend_cap_usd" else default,
+    )
+
+    markdown = ScanTranscriber(settings, client=client).transcribe(_scan_pdf(tmp_path, pages=1))
+
+    assert markdown == ("page text" if reason is None else "")
+    assert (scan_ocr.run_disabled() or {}).get("disabled_reason") == reason
+
+
+def test_a_balance_near_the_cap_is_read_fresh_not_from_the_cache(monkeypatch):
+    reads = []
+
+    def _spent_today(_now, fresh=False):
+        reads.append(fresh)
+        return 21.0
+
+    monkeypatch.setattr("src.repositories.use_pg", lambda: True)
+    monkeypatch.setattr(scan_ocr, "_ocr_spent_today", _spent_today)
+    monkeypatch.setattr(
+        scan_ocr, "_config_value", lambda *path, default=None: 25 if path[-1] == "daily_spend_cap_usd" else default
+    )
+
+    assert scan_ocr.daily_cap_stop() is None
+    assert reads == [False, True]
+
+
+def test_the_daily_spend_is_read_from_the_start_of_the_utc_day(monkeypatch):
+    from datetime import datetime, timezone
+
+    seen = []
+
+    class _Calls:
+        def cost_usd_since(self, *, workload, purposes, since):
+            seen.append((workload, tuple(purposes), since))
+            return 1.5
+
+    monkeypatch.setattr("src.repositories.llm_calls_repo", lambda: _Calls())
+    monkeypatch.setattr(scan_ocr, "_spend_reading", None)
+
+    first = datetime(2026, 11, 27, 23, 59, tzinfo=timezone.utc)
+    assert scan_ocr._ocr_spent_today(first) == 1.5
+    assert scan_ocr._ocr_spent_today(datetime(2026, 11, 28, 0, 1, tzinfo=timezone.utc)) == 1.5
+    assert [row[2].day for row in seen] == [27, 28]
+    assert all(row[0] == "ocr" and "scan_ocr" in row[1] and "scan_ocr_retry" in row[1] for row in seen)
+
 
 def test_upload_scan_neither_obeys_nor_sets_the_run_pause(tmp_path, monkeypatch):
     refusing = _FakeClient(_ProviderError(400, "invalid_request_error: unsupported model"))
@@ -346,6 +459,7 @@ def test_upload_scan_with_blank_pages_returns_no_text(tmp_path, monkeypatch):
     _enable(monkeypatch, _FakeClient(""), triage_enabled=True, preview_pages=1, min_pages=1)
     _fixed_provider(monkeypatch)
     assert scan_ocr.transcribe_upload_scan(_scan_pdf(tmp_path, pages=3)) == ""
+
 
 _CONTENT_FILTER_400 = (
     "Error code: 400 - {'type': 'error', 'error': {'type': 'invalid_request_error', "
@@ -713,6 +827,63 @@ def test_leading_failures_abort_the_concurrent_path_within_one_wave(tmp_path, mo
 
     # At most one wave beyond the guard's threshold — never the whole cap.
     assert len(client.calls) <= scan_ocr.ABORT_AFTER_LEADING_FAILURES + settings.concurrency
+
+
+def test_two_documents_never_render_through_pdfium_at_once(monkeypatch):
+    inside = 0
+    peak = 0
+    guard = threading.Lock()
+    meet = threading.Barrier(2, timeout=0.2)
+
+    class _Bitmap:
+        def to_pil(self):
+            return object()
+
+    class _Page:
+        def render(self, scale):
+            nonlocal inside, peak
+            with guard:
+                inside += 1
+                peak = max(peak, inside)
+            try:
+                meet.wait()
+            except threading.BrokenBarrierError:
+                pass
+            with guard:
+                inside -= 1
+            return _Bitmap()
+
+        def close(self):
+            pass
+
+    class _Pdf:
+        def __getitem__(self, index):
+            return _Page()
+
+    monkeypatch.setattr(scan_ocr, "render_scale_for", lambda page, requested: 1.0)
+    monkeypatch.setattr(scan_ocr, "encode_page_image", lambda image: (b"png", "image/png"))
+    transcriber = ScanTranscriber(ScanOcrSettings(enabled=True, model="claude-haiku-4-5"), client=_FakeClient("x"))
+    workers = [threading.Thread(target=lambda: transcriber._render_page(_Pdf(), 0)) for _ in range(4)]
+    for worker in workers:
+        worker.start()
+    for worker in workers:
+        worker.join()
+
+    assert peak == 1
+
+
+def test_a_forked_child_gets_a_free_pdfium_lock():
+    import os
+
+    from src.pdfium_lock import PDFIUM_LOCK
+
+    with PDFIUM_LOCK:
+        pid = os.fork()
+        if pid == 0:
+            acquired = PDFIUM_LOCK._lock.acquire(blocking=False)
+            os._exit(0 if acquired else 1)
+        _, status = os.waitpid(pid, 0)
+    assert os.waitstatus_to_exitcode(status) == 0
 
 
 # ------------------------------------------------------- model resolution

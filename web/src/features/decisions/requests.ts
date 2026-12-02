@@ -138,23 +138,23 @@ export function requestStatusBadge(
 }
 
 const ERROR_TEXT: Record<string, string> = {
-  memory_conflict_choice_required: 'Choose what company memory keeps.',
+  memory_conflict_choice_required: 'Pick one of the two statements.',
   memory_conflict_statement_too_long:
-    'The chosen statement is longer than a decision allows. Decide the change in memory review instead.',
+    'The chosen statement is longer than a decision allows. Settle it in memory review instead.',
   memory_conflict_not_organisation_wide:
     'This knowledge is kept for a group, not the whole organisation, so it is decided in memory review.',
   memory_conflict_statement_empty:
     'The chosen statement is empty, so it cannot become a decision. Choose the other statement or decide the change in memory review.',
   memory_conflict_statement_mismatch:
-    'For a conflict in company memory, the decision states the chosen statement. Leave the statement out.',
+    'For a contradiction in the Brain, the decision states the chosen statement. Leave the statement out.',
   memory_conflict_needs_new_decision:
-    'A conflict in company memory is answered with a new decision, not by linking one.',
+    'A contradiction in the Brain is settled by picking a statement, not by linking a decision.',
   memory_conflict_decided_by_self:
-    'Decide this request yourself: a conflict in company memory cannot be recorded for someone else.',
+    'Settle this yourself: a contradiction in the Brain cannot be recorded for someone else.',
   memory_conflict_proposal_not_open:
-    'The change to company memory was already decided elsewhere. Reload the request.',
+    'This contradiction was already settled elsewhere. Reload the request.',
   memory_conflict_target_not_active:
-    'The memory item is no longer active, so the change cannot be applied. Reload the request.',
+    'The statement in the Brain is no longer active, so the change cannot be applied. Reload the request.',
   memory_conflict_not_a_curator:
     'The change touches a domain you do not decide for, so an admin has to decide it.',
   request_not_found: 'This request does not exist or you cannot see it.',

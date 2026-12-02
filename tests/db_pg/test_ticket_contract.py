@@ -142,8 +142,32 @@ def test_revoke_session_invalidates_all_tickets_for_session(repo):
     assert repo.resolve(other) is not None
 
 
+def test_purge_expired_drops_only_the_sessions_expired_tickets(repo):
+    expired = repo.mint("chat_5", "main", ttl_seconds=-1)
+    live = repo.mint("chat_5", "main")
+    other_expired = repo.mint("chat_6", "main", ttl_seconds=-1)
+    repo.purge_expired("chat_5")
+
+    def rows(session_id):
+        if hasattr(repo, "conn"):
+            return repo.conn.execute(
+                "SELECT count(*) FROM chat_broker_tickets WHERE session_id = ?", [session_id]
+            ).fetchone()[0]
+        import sqlalchemy as sa
+
+        with repo._engine.connect() as conn:
+            return conn.execute(
+                sa.text("SELECT count(*) FROM chat_broker_tickets WHERE session_id = :s"), {"s": session_id}
+            ).scalar()
+
+    assert repo.resolve(expired) is None
+    assert repo.resolve(live) is not None
+    assert rows("chat_5") == 1
+    assert rows("chat_6") == 1
+    assert repo.resolve(other_expired) is None
+
+
 def test_revoke_session_unknown_session_is_idempotent(repo):
     bystander = repo.mint("chat_bystander", "main")
     repo.revoke_session("never-existed")
     assert repo.resolve(bystander) is not None
-
