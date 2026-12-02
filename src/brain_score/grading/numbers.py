@@ -24,6 +24,12 @@ _NUMBER = re.compile(
     r"(?P<close>(?(paren)\)|))"
 )
 _YEAR = re.compile(r"(?:19|20)\d{2}")
+_DOT_DECIMAL = re.compile(
+    r"(?<![\d.,])(?:0\.\d+|\d+\.(?:\d{1,2}|\d{4,})(?![\d.,])|\d{1,3}(?:,\d{3})+\.\d+|\d{1,3}(?:,\d{3}){2,}(?![\d.,]))"
+)
+_COMMA_DECIMAL = re.compile(
+    r"(?<![\d.,])(?:0,\d+|\d+,(?:\d{1,2}|\d{4,})(?![\d.,])|\d{1,3}(?:\.\d{3})+,\d+|\d{1,3}(?:\.\d{3}){2,}(?![\d.,]))"
+)
 _PERIOD_CODE = re.compile(r"(?:19|20)\d{2}(?:0[1-9]|1[0-2])")
 
 
@@ -100,8 +106,18 @@ def _matches(norm: str):
         i = m.end()
 
 
-def find_amounts(text: str) -> list[Amount]:
+def decimal_style(text: str) -> str | None:
     norm = unicodedata.normalize("NFC", text)
+    dot = _DOT_DECIMAL.search(norm) is not None
+    comma = _COMMA_DECIMAL.search(norm) is not None
+    if dot != comma:
+        return "." if dot else ","
+    return None
+
+
+def find_amounts(text: str, context: str | None = None) -> list[Amount]:
+    norm = unicodedata.normalize("NFC", text)
+    style = decimal_style(context if context is not None else norm)
     out: list[Amount] = []
     for m in _matches(norm):
         body, sep = m.group("body"), m.group("sep")
@@ -125,10 +141,12 @@ def find_amounts(text: str) -> list[Amount]:
                     end += offset + sm.end()
                     break
         scaled = factor != 1
-        decimal_mark = (
-            percent and sep in (".", ",") and body.count(sep) == 1 and ("," if sep == "." else ".") not in body
-        )
-        integer, frac = _split(body, sep, scaled or decimal_mark)
+        single = sep in (".", ",") and body.count(sep) == 1 and ("," if sep == "." else ".") not in body
+        decimal_mark = percent and single and style in (None, sep)
+        plain_three = not scaled and not percent and single and _AMBIGUOUS_SCALED.fullmatch(body) is not None
+        read_decimal = plain_three and style == sep
+        plain_ambiguous = plain_three and style is None and sep == "."
+        integer, frac = _split(body, sep, scaled or decimal_mark or read_decimal)
         digits = re.sub(r"\D", "", integer)
         frac_digits = re.sub(r"\D", "", frac)
         ambiguous = scaled and sep in (".", ",") and _AMBIGUOUS_SCALED.fullmatch(body) is not None
@@ -139,8 +157,10 @@ def find_amounts(text: str) -> list[Amount]:
                 alt_value = Decimal(digits + "." + frac_digits) * factor
             else:
                 value = Decimal(digits + ("." + frac_digits if frac_digits else "")) * factor
-            if decimal_mark:
+            if decimal_mark and style is None:
                 alt_value = Decimal(digits + frac_digits)
+            if plain_ambiguous:
+                alt_value = Decimal(body.replace(sep, "."))
         except InvalidOperation:
             continue
         if scaled:
@@ -169,6 +189,7 @@ def find_amounts(text: str) -> list[Amount]:
                 scaled=scaled,
                 grouped=sep is not None
                 and not decimal_mark
+                and not read_decimal
                 and (ambiguous or not (scaled and sep in ".," and body.count(sep) == 1)),
                 currency=currency,
                 significant=significant,

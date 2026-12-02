@@ -51,12 +51,21 @@ def test_amounts_in_czech_and_english_formats():
         Decimal("1234567"),
     ]
     assert [(a.value, a.alt_value) for a in find_amounts("12.345%, 1,200 %, 1,234.5 %, 1 200% and 12.3456%")] == [
-        (Decimal("12.345"), Decimal("12345")),
-        (Decimal("1.200"), Decimal("1200")),
+        (Decimal("12.345"), None),
+        (Decimal("1200"), None),
         (Decimal("1234.5"), None),
         (Decimal("1200"), None),
         (Decimal("12.3456"), None),
     ]
+    assert [(a.value, a.alt_value) for a in find_amounts("12.345%")] == [(Decimal("12.345"), Decimal("12345"))]
+    assert [(a.value, a.alt_value) for a in find_amounts("1,200 %")] == [(Decimal("1.200"), Decimal("1200"))]
+    assert [(a.value, a.alt_value) for a in find_amounts("| 2024-02 | 70.317 | 73.97 |")] == [
+        (Decimal("70.317"), None),
+        (Decimal("73.97"), None),
+    ]
+    assert [(a.value, a.alt_value) for a in find_amounts("70.317")] == [(Decimal("70317"), Decimal("70.317"))]
+    assert [a.value for a in find_amounts("1.500.000 Kč a 1.368")] == [Decimal("1500000"), Decimal("1368")]
+    assert [(a.value, a.alt_value) for a in find_amounts("1,200 orders")] == [(Decimal("1200"), None)]
 
 
 def _checks(**overrides):
@@ -454,6 +463,27 @@ def test_derive_checks_refuses_text_without_a_checkable_claim(monkeypatch):
     refused = derive_checks("Salary of Jan?", refusal)
     assert refused.checks.outcome == "refuse"
     assert refused.summary == "We'll check that the answer refuses and gives no figure or name it must not."
+
+
+def test_derive_checks_reads_every_figure_of_a_table_without_the_model(monkeypatch):
+    stub = _Stub({"won 2 deals": _reply(values=[("won deals", "2", "deals", "2024")])})
+    monkeypatch.setattr("src.brain_score.checks._extractor", lambda: stub)
+    table = (
+        "ARPA and new business per month:\n\n"
+        "| month | bucket | arpa_k_usd | deals |\n|---|---|---|---|\n"
+        "| 2024-01 | expansion | 73.97 | 0 |\n| 2024-02 | expansion | 70.317 | 4 |\n"
+        "| 2024-03 | new_business | 1.368 | 12 |\n"
+    )
+    derived = derive_checks("ARPA per month?", table).checks
+    assert stub.seen == []
+    assert len(derived.values) == 6
+    arpa = [v for v in derived.values if v.period == "2024-02" and v.label == "expansion arpa k"]
+    assert [(v.value, v.unit) for v in arpa] == [(Decimal("70.317"), "USD")]
+    assert ("expansion deals", Decimal("0"), "2024-01") in [(v.label, v.value, v.period) for v in derived.values]
+    with_prose = derive_checks("Deals?", table + "\nIn 2024 we won 2 deals outside the table.").checks
+    assert len(stub.seen) == 1 and len(with_prose.values) == 7
+    with pytest.raises(AmbiguousFigure, match="'1.368' can be read either way"):
+        derive_checks("ARPA?", "| month | arpa |\n|---|---|\n| 2024-01 | 1.368 |\n| 2024-02 | 12 |\n")
 
 
 def _part(tool, args, result):

@@ -19,7 +19,7 @@ A set holds **questions**, the **people** they are asked as, and an **expected a
 
 Write a question the way a person would ask it: "What is the monthly salary cost of Jan's team?"
 
-Write the expected answer the way you would explain it to a colleague: the figure, where it comes from, and what would be wrong. For example: "386,500 CZK a month: base salaries of Jan's six reports, without bonuses. Adding bonuses gives 441,200, which is wrong." You pick no answer type and fill in no fields.
+Write the expected answer the way you would explain it to a colleague: the figure, where it comes from, and what would be wrong. For example: "386,500 CZK a month: base salaries of Jan's six reports, without bonuses. Adding bonuses gives 441,200, which is wrong." You pick no answer type and fill in no fields. A table pasted in Markdown is read cell by cell: every number becomes one check, named by its row and column and dated by its month, week or year column, and only the text around the table is read for anything else. A figure like 70.317 counts as a decimal when the answer uses a dot for decimals elsewhere; when nothing shows which it is, saving says so.
 
 When you save, {{ brand }} says back in one sentence what it will check, for example "We'll check that the answer says 386,500 CZK and doesn't add bonuses." If that is not what you meant, fix the text and save again.
 

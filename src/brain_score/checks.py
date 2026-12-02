@@ -96,8 +96,9 @@ class DeriveTooSlow(TimeoutError):
 class AmbiguousFigure(ValueError):
     def __init__(self, amount: Amount) -> None:
         alt = amount.alt_value if amount.alt_value is not None else amount.value
+        mark = "%" if amount.percent else ""
         message = (
-            f"Write {_unambiguous(alt)}% or {_unambiguous(amount.value)}% — "
+            f"Write {_unambiguous(alt)}{mark} or {_unambiguous(amount.value)}{mark} — "
             f"'{amount.raw.strip()}' can be read either way."
         )
         super().__init__(message)
@@ -177,7 +178,9 @@ def _amount_at(text: str, piece: str, at: int, unit: str) -> tuple[int, Amount] 
     after = at + len(piece)
     if text[at - 1 : at].isdigit() or text[after : after + 1].isdigit():
         return None
-    found = [a for a in find_amounts(piece) if not a.is_year or counted(text, at + a.start, at + a.end, unit)]
+    found = [
+        a for a in find_amounts(piece, context=text) if not a.is_year or counted(text, at + a.start, at + a.end, unit)
+    ]
     return (at, found[0]) if len(found) == 1 else None
 
 
@@ -192,7 +195,7 @@ def _figure(
     if hit is None:
         return None
     at, amount = hit
-    if amount.percent and amount.alt_value is not None:
+    if amount.alt_value is not None and not amount.scaled:
         raise AmbiguousFigure(amount)
     start = at + amount.start
     approximate = _APPROXIMATE.search(text[max(0, start - _APPROXIMATE_REACH) : start]) is not None
@@ -207,6 +210,129 @@ def _figure(
         period=_period(period, source),
         tolerance=value_tolerance(amount, approximate),
     )
+
+
+_PROSE_WORDS = 30
+_TABLE_ROW = re.compile(r"^\s*\|.*\|\s*$")
+_TABLE_RULE = re.compile(r"^\s*\|?(?:\s*:?-{2,}:?\s*\|)+\s*(?::?-{2,}:?\s*)?\|?\s*$")
+_PERIOD_HEADER = re.compile(
+    r"(?:^|[\s_])(?:month|week|date|day|period|year|quarter|datum|den|mesic|měsíc|rok|obdobi|období|tyden|týden|"
+    r"ctvrtleti|čtvrtletí)(?:$|[\s_])",
+    re.IGNORECASE,
+)
+_PERIOD_CELL = re.compile(
+    r"(?:19|20)\d{2}(?:-(?:0[1-9]|1[0-2])(?:-[0-3]\d)?|-?W[0-5]?\d|-Q[1-4])?|Q[1-4][ -](?:19|20)\d{2}",
+    re.IGNORECASE,
+)
+_EMPTY_CELLS = frozenset({"", "-", "—", "–", "n/a", "na", "null", "none"})
+_CELL_UNITS = frozenset({"", "$", "€", "%", "kč", "czk", "usd", "eur"})
+_HEADER_UNITS = {"usd": "USD", "czk": "CZK", "eur": "EUR", "kč": "CZK", "pct": "%", "percent": "%", "%": "%"}
+
+
+def _cells(line: str) -> list[str]:
+    inner = line.strip()
+    inner = inner[1:] if inner.startswith("|") else inner
+    inner = inner[:-1] if inner.endswith("|") else inner
+    return [_collapse(c) for c in inner.split("|")]
+
+
+def split_tables(text: str) -> tuple[list[list[list[str]]], str]:
+    lines = text.splitlines()
+    tables: list[list[list[str]]] = []
+    prose: list[str] = []
+    i = 0
+    while i < len(lines):
+        if _TABLE_ROW.match(lines[i]) and i + 1 < len(lines) and _TABLE_RULE.match(lines[i + 1]):
+            block = [_cells(lines[i])]
+            first = i
+            i += 2
+            while i < len(lines) and _TABLE_ROW.match(lines[i]):
+                block.append(_cells(lines[i]))
+                i += 1
+            if _numeric_columns(block, text):
+                tables.append(block)
+            else:
+                prose.extend(lines[first:i])
+        else:
+            prose.append(lines[i])
+            i += 1
+    return tables, "\n".join(prose)
+
+
+def _cell_amount(cell: str, context: str) -> Amount | None:
+    found = find_amounts(cell, context=context)
+    if len(found) != 1:
+        return None
+    rest = (cell[: found[0].start] + cell[found[0].end :]).strip().lower()
+    return found[0] if rest in _CELL_UNITS else None
+
+
+def _column(rows: list[list[str]], index: int) -> list[str]:
+    return [r[index] for r in rows if index < len(r) and r[index].casefold() not in _EMPTY_CELLS]
+
+
+def _period_column(block: list[list[str]]) -> int | None:
+    header, rows = block[0], block[1:]
+    for index, name in enumerate(header):
+        cells = _column(rows, index)
+        if cells and (_PERIOD_HEADER.search(name) or all(_PERIOD_CELL.fullmatch(c) for c in cells)):
+            return index
+    return None
+
+
+def _numeric_columns(block: list[list[str]], context: str) -> list[int]:
+    header, rows = block[0], block[1:]
+    period = _period_column(block)
+    return [
+        index
+        for index in range(len(header))
+        if index != period
+        and (cells := _column(rows, index))
+        and all(_cell_amount(c, context) is not None for c in cells)
+    ]
+
+
+def _heading(name: str) -> tuple[str, str]:
+    unit = ""
+    words = []
+    for word in re.sub(r"[_()\[\]]", " ", name).split():
+        if word.casefold() in _HEADER_UNITS and not unit:
+            unit = _HEADER_UNITS[word.casefold()]
+        else:
+            words.append(word)
+    return " ".join(words), unit
+
+
+def table_values(tables: list[list[list[str]]], context: str) -> list[ExpectedValue]:
+    values: list[ExpectedValue] = []
+    for block in tables:
+        header, rows = block[0], block[1:]
+        period = _period_column(block)
+        numeric = _numeric_columns(block, context)
+        keys = [i for i in range(len(header)) if i != period and i not in numeric]
+        for row in rows:
+            key = " ".join(row[i] for i in keys if i < len(row) and row[i].casefold() not in _EMPTY_CELLS)
+            when = row[period] if period is not None and period < len(row) else ""
+            for index in numeric:
+                cell = row[index] if index < len(row) else ""
+                if cell.casefold() in _EMPTY_CELLS:
+                    continue
+                amount = _cell_amount(cell, context)
+                if amount is None:
+                    continue
+                if amount.alt_value is not None and not amount.scaled:
+                    raise AmbiguousFigure(amount)
+                name, unit = _heading(header[index])
+                values.append(
+                    ExpectedValue(
+                        label=" ".join(p for p in (key, name) if p) or "value",
+                        value=_plain(amount.value),
+                        unit=_unit(amount, unit),
+                        period=when or None,
+                        tolerance=value_tolerance(amount, False),
+                    )
+                )
+    return list(dict.fromkeys(values))
 
 
 def _rows(reply: Mapping[str, Any], key: str) -> list[Mapping[str, Any]]:
@@ -383,9 +509,7 @@ def _prompt(question: str, expected_text: str) -> str:
     )
 
 
-def _derive(
-    extractor: StructuredExtractor, prompt: str, question: str, expected_text: str, timeout_s: float
-) -> DerivedChecks:
+def _derive(extractor: StructuredExtractor, prompt: str, question: str, expected_text: str, timeout_s: float) -> Checks:
     with llm_context(workload=WORKLOAD, purpose=PURPOSE):
         reply = extractor.extract_json(
             prompt=prompt,
@@ -395,8 +519,7 @@ def _derive(
             system=DERIVE_SYSTEM,
             timeout_s=timeout_s,
         )
-    checks = _read_checks(reply, question, expected_text)
-    return DerivedChecks(checks=checks, summary=summarize(checks))
+    return _read_checks(reply, question, expected_text)
 
 
 def _try_timeout(deadline: float | None) -> float | None:
@@ -406,22 +529,57 @@ def _try_timeout(deadline: float | None) -> float | None:
     return min(DERIVE_TIMEOUT_S, left) if left >= MIN_DERIVE_TRY_S else None
 
 
-def derive_checks(question: str, expected_text: str, deadline: float | None = None) -> DerivedChecks:
-    if len(expected_text) > MAX_EXPECTED_CHARS:
-        raise NoCheckableClaim(TOO_LONG_MESSAGE)
-    if not expected_text.strip():
-        raise NoCheckableClaim()
+def _model_checks(question: str, text: str, deadline: float | None) -> Checks:
     extractor = _extractor()
-    prompt = _prompt(question, expected_text)
+    prompt = _prompt(question, text)
     failure: Exception | None = None
     for _ in range(DERIVE_TRIES):
         timeout_s = _try_timeout(deadline)
         if timeout_s is None:
             break
         try:
-            return _derive(extractor, prompt, question, expected_text, timeout_s)
+            return _derive(extractor, prompt, question, text, timeout_s)
         except JUDGE_ERRORS as exc:
             failure = exc
     if failure is not None:
         raise failure
     raise DeriveTooSlow()
+
+
+def _prose_checks(question: str, prose: str, deadline: float | None) -> Checks | None:
+    if not re.search(r"\d", prose) and len(prose.split()) <= _PROSE_WORDS:
+        return None
+    try:
+        return _model_checks(question, prose, deadline)
+    except NoCheckableClaim:
+        return None
+
+
+def _with_tables(values: list[ExpectedValue], prose: Checks | None) -> Checks:
+    if prose is not None and prose.outcome == "refuse":
+        return prose
+    seen = set(values)
+    extra = [v for v in (prose.values if prose else []) if v not in seen]
+    merged = values + extra
+    return Checks(
+        outcome="answer",
+        kind="number" if len(merged) == 1 else "record",
+        values=merged,
+        known_wrong=list(prose.known_wrong) if prose else [],
+        forbidden=list(prose.forbidden) if prose else [],
+        statements=list(prose.statements) if prose else [],
+    )
+
+
+def derive_checks(question: str, expected_text: str, deadline: float | None = None) -> DerivedChecks:
+    if len(expected_text) > MAX_EXPECTED_CHARS:
+        raise NoCheckableClaim(TOO_LONG_MESSAGE)
+    if not expected_text.strip():
+        raise NoCheckableClaim()
+    tables, prose = split_tables(expected_text)
+    values = table_values(tables, expected_text)
+    if values:
+        checks = _with_tables(values, _prose_checks(question, prose, deadline))
+    else:
+        checks = _model_checks(question, expected_text, deadline)
+    return DerivedChecks(checks=checks, summary=summarize(checks))
