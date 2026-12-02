@@ -393,6 +393,8 @@ function DataAppViewRoute() {
   const [dock, dockLayout, setDock] = useDockLayout(APP_DOCK, askRoomWidth)
   const [dragWidth, setDragWidth] = useState<number | null>(null)
   const besideWidth = dragWidth ?? dock.width
+  // Follows the drag live, so it stays a runtime style.
+  const besideStyle = { width: besideWidth }
   const floating = dock.placement === 'float' && !narrow
   const beside = dock.placement === 'right' && !narrow
   const placeAsk = (next: DockPlacement) => {
@@ -1011,7 +1013,7 @@ function DataAppViewRoute() {
                 <div
                   ref={besideDock}
                   className="tw:relative tw:flex tw:min-h-0 tw:shrink-0 tw:flex-col tw:border-l tw:border-border"
-                  style={{ width: besideWidth }}
+                  style={besideStyle}
                   onKeyDown={(event) => dockEscape(event, hideAsk, () => besideDock.current)}
                 >
                   <DockSeam
