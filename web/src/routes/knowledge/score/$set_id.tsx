@@ -81,7 +81,7 @@ function BrainScoreSetRoute() {
         facts: setFacts(s, run.data),
       })}
       notes={(s) => {
-        const items = byUrgency(setNoteItems(s, run.data, open))
+        const items = byUrgency(setNoteItems(runRoster(s, run.data).set, run.data, open))
         return items.length > 0 ? <Note items={items} /> : null
       }}
       sections={(s) => {

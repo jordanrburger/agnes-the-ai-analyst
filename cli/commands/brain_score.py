@@ -555,6 +555,8 @@ def _names_of(set_id: str) -> tuple[dict[str, str], dict[str, str]]:
 
 def _grid_lines(detail: dict) -> list[str]:
     questions, people = _names_of(detail["run"]["set_id"])
+    questions.update({q["id"]: _plain(q["question"]) for q in detail.get("questions") or [] if q.get("question")})
+    people.update({p["id"]: _plain(p["label"]) for p in detail.get("personas") or [] if p.get("label")})
     lines = []
     for cell in detail["grid"]:
         who = people.get(cell["persona_id"], _plain(cell["persona_id"]))

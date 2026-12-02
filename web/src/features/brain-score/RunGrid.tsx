@@ -42,16 +42,16 @@ export interface RunRoster {
 
 export function runRoster(set: SetDetail, run: RunDetail | undefined): RunRoster {
   if (!run) return { set, removed: NONE_REMOVED }
+  const asked = new Map(run.questions.map((q) => [q.id, q.question] as const))
   const questionIds = new Set(set.questions.map((q) => q.id))
   const personaIds = new Set(set.personas.map((p) => p.id))
   const questions = run.questions.filter((q) => q.removed && !questionIds.has(q.id))
   const personas = run.personas.filter((p) => p.removed && !personaIds.has(p.id))
-  if (questions.length === 0 && personas.length === 0) return { set, removed: NONE_REMOVED }
   return {
     set: {
       ...set,
       questions: [
-        ...set.questions,
+        ...set.questions.map((q) => ({ ...q, question: asked.get(q.id) || q.question })),
         ...questions.map((q): SetQuestion => ({
           id: q.id,
           position: 0,
@@ -73,7 +73,10 @@ export function runRoster(set: SetDetail, run: RunDetail | undefined): RunRoster
         })),
       ],
     },
-    removed: new Set([...questions, ...personas].map((item) => item.id)),
+    removed:
+      questions.length + personas.length === 0
+        ? NONE_REMOVED
+        : new Set([...questions, ...personas].map((item) => item.id)),
   }
 }
 

@@ -225,8 +225,10 @@ describe('Brain Score set page', () => {
     expect(router.state.location.search).toMatchObject({ attempt: 'a3' })
   })
 
-  it('keeps a question and a person removed since the run in its grid', async () => {
+  it('shows the run in its own wording and keeps what was removed since', async () => {
     const headcount = 'Headcount at year end'
+    const asked = 'Revenue in September, total'
+    world.run.questions[0]!.question = asked
     world.run.grid.push(
       cell('q0', 'p-eva', 'a4'),
       cell('q0', 'p-ola', 'a5', { grade: 'wrong', path: 'improvised' }),
@@ -240,6 +242,28 @@ describe('Brain Score set page', () => {
     expect(screen.getByRole('button', { name: `${headcount}: Wrong as Ola` })).toBeInTheDocument()
     expect(screen.getByText('Removed from the set')).toBeInTheDocument()
     expect(screen.getByRole('columnheader', { name: 'Ola (removed)' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: `${asked}: Right as Eva` })).toBeInTheDocument()
+    expect(screen.queryByText(REVENUE)).toBeNull()
+  })
+
+  it("switching to one answer and back keeps each person's answer unless the shared one changed", async () => {
+    world.set.questions[0]!.expectations = [
+      { persona_id: 'p-eva', version: 1, expected_text: '1,200 CZK' },
+      { persona_id: 'p-petr', version: 1, expected_text: 'Should refuse' },
+    ] as never
+    mount('/knowledge/score/s1?question=q1')
+    const panel = await screen.findByRole('dialog')
+    const same = () =>
+      userEvent.click(within(panel).getByRole('button', { name: 'Same answer for everyone' }))
+    const each = () =>
+      userEvent.click(within(panel).getByRole('button', { name: 'Different answer per person' }))
+    await same()
+    await each()
+    expect(within(panel).getByRole('textbox', { name: 'Petr' })).toHaveValue('Should refuse')
+    await same()
+    await userEvent.type(within(panel).getByRole('textbox', { name: 'Expected answer' }), ' total')
+    await each()
+    expect(within(panel).getByRole('textbox', { name: 'Petr' })).toHaveValue('1,200 CZK total')
   })
 
   it('shows the hidden line instead of an answer the viewer may not see', async () => {
