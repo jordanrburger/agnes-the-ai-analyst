@@ -60,6 +60,7 @@ EXCLUDED_FROM_SWEEP = {
     "chat_admin_policy_audit_trail": "only changes what a chat sandbox's own credential may write; the personas hold person tokens, so there is nothing to probe; covered by tests/test_admin_server_config.py",
     "chat_admin_policy_deletes_and_purges": "only changes what a chat sandbox's own credential may write; the personas hold person tokens, so there is nothing to probe; covered by tests/test_admin_server_config.py",
     "chat_admin_policy_other_admin": "only changes what a chat sandbox's own credential may write; the personas hold person tokens, so there is nothing to probe; covered by tests/test_admin_server_config.py",
+    "chat_admin_outside_content": "only changes whether an admin's own web chat records what it read from outside and holds its admin changes; the personas hold person tokens and run no chat, so there is nothing to probe; covered by tests/db_pg/test_chat_admin_change_service_pg.py",
     "session_sensitivity_http_gzip": (
         "gates no page or route, only how the rating job encodes its request to an HTTP provider; covered by "
         "tests/session_sensitivity/test_http_provider.py and tests/session_analysis/test_sensitivity.py"

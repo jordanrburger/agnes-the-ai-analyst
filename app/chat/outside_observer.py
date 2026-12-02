@@ -68,10 +68,15 @@ def _compute_eligible(session_id: str) -> bool:
     return bool(user_id) and chat_admin_writes_session_eligible(session_id, user_id, ignore_admin_tools=True)
 
 
-def _is_eligible(session_id: str) -> bool:
+def outside_content_checks_on() -> bool:
     from app.auth.admin_gate import chat_admin_writes_on
+    from app.switches import switch_value
 
-    if not chat_admin_writes_on():
+    return bool(switch_value("chat_admin_outside_content")) and chat_admin_writes_on()
+
+
+def _is_eligible(session_id: str) -> bool:
+    if not outside_content_checks_on():
         return False
     now = time.monotonic()
     with _lock:

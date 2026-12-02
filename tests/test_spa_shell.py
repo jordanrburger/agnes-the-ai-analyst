@@ -859,7 +859,7 @@ def test_build_bootstrap_says_when_the_instance_has_its_own_logo(monkeypatch: py
 def test_settings_page_data_names_the_personal_agent_page() -> None:
     from app.api import page_data
 
-    assert page_data.settings_page_data(None, PLAIN_USER)["personal_agent_href"] == "/me/personal-agent"
+    assert page_data.settings_page_data(None, PLAIN_USER)["personal_agent_href"] == "/me/artifact-updates"
 
 
 def test_build_bootstrap_says_when_the_page_is_embedded_in_a_pane(shared_app) -> None:

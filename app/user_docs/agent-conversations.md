@@ -68,13 +68,13 @@ You can reach a conversation from:
 - the Agents section in the navigation;
 - the **Chat** button on an agent in [Agents](/agents), which opens your main conversation with that agent;
 - a link of the form `/chat?agent=<agent>`;
-- **Open artifact agent** on Settings › Notifications, or the command palette, when you have an artifact agent; both open its conversation. Its settings stay at [Your artifact agent](/me/personal-agent), which also has an **Open conversation** button; the conversation's menu item **Agent settings** opens the agent panel, where it is turned on, which links on to that page. When the agent panel is off, **Agent settings** opens that settings page directly.
+- **Artifact updates** on Settings › Notifications, or the command palette, when Artifact updates are on for you; both open its conversation. Its settings stay at [Artifact updates](/me/artifact-updates), which also has an **Open conversation** button; the conversation's menu item **Agent settings** opens the agent panel, where it is turned on, which links on to that page. When the agent panel is off, **Agent settings** opens that settings page directly.
 
 When you open a long conversation you see its latest messages first; scroll up to load earlier ones.
 
-## Your artifact agent writes to you here
+## Artifact updates reach you here
 
-If you use the personal artifact agent, what it has to tell you arrives as a
+If you use Artifact updates, what your agent has to tell you arrives as a
 message in your main conversation with it, instead of as an entry in your
 inbox. A message about a mention or a share, and the daily digest, are posted
 there and read as they stand: the digest lists the artifacts it is about as

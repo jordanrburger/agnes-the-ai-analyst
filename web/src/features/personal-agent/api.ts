@@ -20,31 +20,31 @@ export const agentKeys = {
 
 export function personalAgentApi(api: ApiClient) {
   return {
-    status: () => unwrap(api.GET('/api/me/personal-agent')),
-    settings: () => unwrap(api.GET('/api/me/personal-agent/settings')),
-    digests: () => unwrap(api.GET('/api/me/personal-agent/digests')),
+    status: () => unwrap(api.GET('/api/me/artifact-updates')),
+    settings: () => unwrap(api.GET('/api/me/artifact-updates/settings')),
+    digests: () => unwrap(api.GET('/api/me/artifact-updates/digests')),
     digest: (id: string) =>
       unwrap(
-        api.GET('/api/me/personal-agent/digests/{digest_id}', {
+        api.GET('/api/me/artifact-updates/digests/{digest_id}', {
           params: { path: { digest_id: id } },
         }),
       ),
     update: (body: AgentSettingsUpdate) =>
-      unwrap(api.PATCH('/api/me/personal-agent/settings', { body })),
+      unwrap(api.PATCH('/api/me/artifact-updates/settings', { body })),
     confirmRule: (ruleId: string) =>
       unwrap(
-        api.POST('/api/me/personal-agent/rules/{rule_id}/confirmation', {
+        api.POST('/api/me/artifact-updates/rules/{rule_id}/confirmation', {
           params: { path: { rule_id: ruleId } },
         }),
       ),
     rejectRule: (ruleId: string) =>
       unwrap(
-        api.POST('/api/me/personal-agent/rules/{rule_id}/rejection', {
+        api.POST('/api/me/artifact-updates/rules/{rule_id}/rejection', {
           params: { path: { rule_id: ruleId } },
         }),
       ),
     reportMissed: (eventId: string) =>
-      unwrap(api.POST('/api/me/personal-agent/missed', { body: { event_id: eventId } })),
+      unwrap(api.POST('/api/me/artifact-updates/missed', { body: { event_id: eventId } })),
   }
 }
 

@@ -155,17 +155,26 @@ export function useRun(api: ApiClient, runId?: string) {
   })
   const status = query.data?.run.status
   const setId = query.data?.run.set_id
+  const cost = query.data?.run.cost_usd ?? null
   const previous = useRef<string | undefined>(undefined)
+  const settledCost = useRef<number | null | undefined>(undefined)
   useEffect(() => {
     const was = previous.current
     previous.current = status
-    if (was && status && isActiveRun(was) && !isActiveRun(status) && setId) {
+    const costWas = settledCost.current
+    settledCost.current = status && !isActiveRun(status) ? cost : undefined
+    const ended = Boolean(was && status && isActiveRun(was) && !isActiveRun(status))
+    const settledLater =
+      costWas !== undefined && settledCost.current !== undefined && costWas !== cost
+    if ((ended || settledLater) && setId) {
       void queryClient.invalidateQueries({ queryKey: brainScoreKeys.set(setId) })
       void queryClient.invalidateQueries({ queryKey: SETS_PREFIX })
       void queryClient.invalidateQueries({ queryKey: brainScoreKeys.summary })
+    }
+    if (ended) {
       void queryClient.invalidateQueries({ queryKey: ATTEMPTS_PREFIX })
     }
-  }, [status, setId, queryClient])
+  }, [status, cost, setId, queryClient])
   return query
 }
 

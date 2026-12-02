@@ -894,6 +894,12 @@ backend and a vault key; anything else gets today's refusal and no record.
 
 #### Trusted sources, taint and the value check
 
+All of this runs only while `chat_admin_trust.enabled` (Instance settings →
+Chat → **Check content from untrusted sources**, switch
+`chat_admin_outside_content`) is on. It is off by default: then nothing is
+classified or recorded, no banner shows, and the category policy, the
+own-reach floor and the other `ask` reasons alone decide.
+
 Everything the model reads is classified where it passes the broker's model
 leg (`app/chat/outside_observer.py`, `app/chat/outside_content.py`). Trusted:
 Agnes's own data and tools, the person's own messages and uploads, connectors

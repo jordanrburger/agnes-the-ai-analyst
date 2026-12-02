@@ -7710,6 +7710,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
     },
     "chat_admin_trust": {
+        "enabled": {
+            "kind": "bool",
+            "default": False,
+            "hint": (
+                "Check content an admin's own chat reads from outside the trusted sources. On: such content shows a "
+                "banner and holds every admin change that would run at once for the person's approval until they "
+                "choose I have checked the content. Off: the chat admin policy alone decides. Read on every request."
+            ),
+        },
         "trusted_connectors": {
             "kind": "array",
             "item_kind": "string",
@@ -8917,7 +8926,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "string",
             "default": "claude-haiku-5-5",
             "hint": (
-                "The model every personal artifact agent uses for its background wakes; chat with the agent uses the instance default model. Read on every wake, so a save applies without a restart."
+                "The model Artifact updates uses for its background wakes; chat with the agent uses the instance default model. Read on every wake, so a save applies without a restart."
             ),
         },
         "autonomous_budget_usd": {
@@ -9001,7 +9010,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "item_kind": "string",
             "default": None,
             "hint": (
-                "Group names whose members get the personal artifact agent. Empty means everyone. Names are case-insensitive; a name with no matching group is ignored. Read on every call."
+                "Group names whose members get Artifact updates. Empty means everyone. Names are case-insensitive; a name with no matching group is ignored. Read on every call."
             ),
         },
         "exclude_groups": {
@@ -9009,7 +9018,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "item_kind": "string",
             "default": None,
             "hint": (
-                "Group names whose members do not get the personal artifact agent. Empty means nobody is excluded. Read on every call."
+                "Group names whose members do not get Artifact updates. Empty means nobody is excluded. Read on every call."
             ),
         },
         "group_precedence": {
@@ -9761,7 +9770,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
         "follows": {
             "kind": "object",
-            "hint": "Artifact follows and the event feed behind the personal artifact agent.",
+            "hint": "Artifact follows and the event feed behind Artifact updates.",
             "fields": {
                 "max_per_user": {
                     "kind": "int",
@@ -12644,7 +12653,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("features", "inprocess_llm_runtime_enabled", False),
             "hint": (
-                "In-process LLM runtime: the server's own LLM calls under ai: and the personal artifact agent's "
+                "In-process LLM runtime: the server's own LLM calls under ai: and Artifact updates' "
                 "wakes run on one provider-neutral runtime inside Agnes. ON adds the google and openai AI "
                 "providers, Gemini models on vertex and models that are not Claude for the personal agent. OFF "
                 "keeps the existing Anthropic, Vertex and OpenAI-compatible clients and refuses google and "
@@ -12864,7 +12873,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("features", "personal_artifact_agent_enabled", False),
             "hint": (
-                "Personal artifact agent: record artifact changes as events and follow artifacts automatically "
+                "Artifact updates: record artifact changes as events and follow artifacts automatically "
                 "from what a person creates, publishes, comments on, is mentioned in or is shared. OFF records "
                 "nothing and answers 409 personal_artifact_agent_disabled on the follow routes. Turn on only "
                 "once every API process and worker runs a release that carries it."
@@ -12988,7 +12997,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Standing instructions: lasting preferences a person gives an agent, kept per person and agent "
                 "and applied in every run of that agent for that person. OFF records and applies nothing and "
-                "personal artifact agent rules work as before. Turn on only once every gateway, API process "
+                "Artifact updates rules work as before. Turn on only once every gateway, API process "
                 "and worker runs a release that carries it."
             ),
         },
@@ -12996,9 +13005,9 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("features", "personal_agent_digest_enabled", True),
             "hint": (
-                "Daily digest of the personal artifact agent: the changes it parked and a count of those it judged "
+                "Daily digest of Artifact updates: the changes it parked and a count of those it judged "
                 "unimportant arrive once a day at each person's local digest time. OFF composes and delivers no "
-                "digest and parked items wait. Only has an effect while the personal artifact agent is on."
+                "digest and parked items wait. Only has an effect while Artifact updates is on."
             ),
         },
         "stack_auto_membership": {

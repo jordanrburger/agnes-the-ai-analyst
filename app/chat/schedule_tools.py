@@ -132,6 +132,17 @@ def _built_in(bare: str) -> bool:
     return "__" not in bare and "." not in bare and classify_tool(bare) is not ToolGate.UNKNOWN
 
 
+def _connection_reads(tools: list[Any], sources: set[str], result: ScheduleTools) -> None:
+    from app.chat import approval_level
+
+    for row in tools:
+        if row.source_id not in sources or row.mutating or row.code != "approval_required":
+            continue
+        if approval_level.is_critical(_frame(row), None):
+            continue
+        result.grants.append({**_grant(f"tool:{row.tool_id}", row), "implied": True, "source_id": row.source_id})
+
+
 def _passthrough(row: Any, result: ScheduleTools, requested: str, agent_id: str) -> None:
     from app.chat import approval_level
     from app.chat.tool_approvals import approved_grant_key_for_frame
@@ -199,6 +210,7 @@ def check_schedule_tools(
         result.unchecked = True
         return result
     agent_id = str(agent["id"])
+    used: set[str] = set()
     for requested in wanted:
         bare = _bare(requested)
         if "." in bare:
@@ -208,9 +220,11 @@ def check_schedule_tools(
         if len(rows) > 1:
             result.blockers.append(_blocker(requested, None, "approval_ambiguous", AMBIGUOUS))
         elif rows:
+            used.add(rows[0].source_id)
             _passthrough(rows[0], result, requested, agent_id)
         elif not _foundation(bare, result, requested, agent_id) and not _built_in(bare):
             result.blockers.append(_blocker(requested, None, "unknown_tool", UNKNOWN_TOOL))
+    _connection_reads(toolset.tools, used, result)
     _check_apps(agent_id, owner_user_id, clean_apps(apps), result)
-    result.grants = list({grant["key"]: grant for grant in result.grants}.values())
+    result.grants = list({grant["key"]: grant for grant in reversed(result.grants)}.values())[::-1]
     return result
