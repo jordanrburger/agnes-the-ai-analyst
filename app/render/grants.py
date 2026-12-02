@@ -37,7 +37,85 @@ def mint(job: dict[str, Any], *, share_id: str, host: str, ttl_s: int) -> str:
     return token
 
 
-def job_level(job: dict[str, Any], artifact: dict) -> tuple[dict, str] | None:
+REPLAY_METHOD = "POST"
+REPLAY_PATH = "/api/render-jobs"
+
+
+def request_credential(request: Any) -> dict[str, Any] | None:
+    import hashlib
+
+    from app.auth.dependencies import is_local_dev_mode, request_credential_token
+    from app.auth.jwt import signing_key_id
+
+    if is_local_dev_mode():
+        return {"k": "dev"}
+    state = getattr(request, "state", None)
+    payload = getattr(state, "token_payload", None) if state is not None else None
+    token = request_credential_token(request)
+    if isinstance(payload, dict) and payload and token:
+        return {
+            "k": "claims",
+            "claims": dict(payload),
+            "digest": hashlib.sha256(token.encode()).hexdigest(),
+            "kid": signing_key_id(),
+        }
+    return None
+
+
+def _replay_request() -> Any:
+    from starlette.requests import Request
+
+    return Request({"type": "http", "method": REPLAY_METHOD, "path": REPLAY_PATH, "headers": [], "query_string": b""})
+
+
+def _chat_session_open(claims: dict[str, Any]) -> bool:
+    from app.auth.session_binding import CARRIED_SESSION_CLAIM
+    from src.repositories import chat_session_repo
+
+    session_id = claims.get("chat_session_id") or claims.get(CARRIED_SESSION_CLAIM)
+    if not session_id:
+        return True
+    session = chat_session_repo().get_session(str(session_id))
+    return session is not None and not getattr(session, "archived", False)
+
+
+def credential_live(record: dict[str, Any], job: dict[str, Any]) -> bool:
+    import hmac
+
+    from app.auth.dependencies import is_local_dev_mode
+    from app.auth.jwt import signing_key_id
+    from app.auth.pat_resolver import resolve_verified_claims, session_revoked
+    from app.render import principal as render_principal
+
+    kind = record.get("k")
+    if kind == "dev":
+        return is_local_dev_mode()
+    claims, digest, kid = record.get("claims"), record.get("digest"), record.get("kid")
+    if kind != "claims" or not isinstance(claims, dict) or not isinstance(digest, str) or not digest:
+        return False
+    if not isinstance(kid, str) or not hmac.compare_digest(kid, signing_key_id()):
+        return False
+    resolved, _reason = resolve_verified_claims(
+        dict(claims), token_digest=digest, request=_replay_request(), replay=True
+    )
+    if resolved is None or render_principal.caller_key(resolved) != job.get("caller_key"):
+        return False
+    if claims.get("typ") is None and isinstance(resolved, dict) and session_revoked(resolved, claims.get("iat")):
+        return False
+    return _chat_session_open(claims)
+
+
+def _origin_holds(job: dict[str, Any], *, for_data: bool) -> bool:
+    origin = (job.get("config") or {}).get("origin")
+    if not isinstance(origin, dict):
+        return not for_data
+    try:
+        return credential_live(origin, job)
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def job_level(job: dict[str, Any], artifact: dict, *, for_data: bool = False) -> tuple[dict, str] | None:
     from app.artifacts.access import effective_level
     from app.artifacts.reader_auth import account_usable, reader_level
     from app.render import principal as render_principal
@@ -47,6 +125,8 @@ def job_level(job: dict[str, Any], artifact: dict) -> tuple[dict, str] | None:
         return None
     user = users_repo().get_by_id(str(job.get("user_id") or ""))
     if user is None or not account_usable(user):
+        return None
+    if not _origin_holds(job, for_data=for_data):
         return None
     if job.get("principal") is None:
         level = reader_level(user, artifact)
@@ -121,6 +201,41 @@ def binding_level(job_id: str, subject: str, artifact: dict) -> str | None:
     except Exception:  # noqa: BLE001
         return None
     return access[1] if access else None
+
+
+def _with_context(user: dict, job: dict[str, Any]) -> dict:
+    from src.artifacts.audience import READER_SESSION_KEY
+
+    config = job.get("config") or {}
+    narrowed = {**user, "credential_surface": "all" if config.get("surface") == "all" else "stack"}
+    if config.get("reader_session_id"):
+        narrowed[READER_SESSION_KEY] = str(config["reader_session_id"])
+    return narrowed
+
+
+def binding_authority(job_id: str, subject: str, artifact: dict) -> tuple[Any, str, dict] | None:
+    from app.render import principal as render_principal
+    from src.repositories import render_jobs_repo
+
+    if not job_id or not subject:
+        return None
+    try:
+        jobs = render_jobs_repo()
+        if not jobs.running_for(job_id, subject):
+            return None
+        job = jobs.get(job_id)
+        if job is None or str(job.get("user_id")) != subject:
+            return None
+        access = job_level(job, artifact, for_data=True)
+        if access is None:
+            return None
+        user, level = access
+        if job.get("principal") is None:
+            return _with_context(user, job), level, job
+        current = render_principal.current(job["principal"])
+    except Exception:  # noqa: BLE001
+        return None
+    return (current, level, job) if current is not None else None
 
 
 def binding_holds(job_id: str, subject: str) -> bool:

@@ -468,6 +468,15 @@
   min-width: 0;
 }
 
+.title-cell__title {
+  min-width: 0;
+}
+
+.title-cell__after {
+  display: inline-flex;
+  vertical-align: 1px;
+}
+
 .title-cell__link {
   font-weight: var(--fw-600, 600);
   color: var(--ds-text-primary);
@@ -2100,6 +2109,10 @@ tr.is-expired,
 .data-table--fixed {
   table-layout: fixed;
   min-width: 56rem;
+}
+
+.index-page .data-table.data-table--top tbody td {
+  vertical-align: top;
 }
 
 @media (max-width: 640px) {
