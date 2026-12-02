@@ -294174,6 +294174,692 @@
         ]
       }
     },
+    "/api/me/artifact-updates": {
+      "get": {
+        "description": "Artifact updates: whether it wakes, this month's spend, your standing rules and its latest wakes.",
+        "operationId": "get_personal_agent_api_me_artifact_updates_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonalAgentStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Personal Agent",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/me/artifact-updates/digests": {
+      "get": {
+        "description": "Your latest daily digests. Access is rechecked on every read; an entry you can no longer see is only counted.",
+        "operationId": "list_digests_api_me_artifact_updates_digests_get",
+        "parameters": [
+          {
+            "description": "How many of the latest digests to return.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 7,
+              "description": "How many of the latest digests to return.",
+              "maximum": 30,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/DigestOut"
+                  },
+                  "title": "Response List Digests Api Me Artifact Updates Digests Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Digests",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/me/artifact-updates/digests/{digest_id}": {
+      "get": {
+        "description": "One daily digest of your personal agent, with access rechecked now.",
+        "operationId": "get_digest_api_me_artifact_updates_digests__digest_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "digest_id",
+            "required": true,
+            "schema": {
+              "title": "Digest Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DigestOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Digest",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/me/artifact-updates/missed": {
+      "post": {
+        "description": "Tell your personal agent it should have told you about a change it judged unimportant. Only for changes it judged for you.",
+        "operationId": "report_missed_api_me_artifact_updates_missed_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MissedCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MissedOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Report Missed",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/me/artifact-updates/rules": {
+      "get": {
+        "description": "Your standing rules for what your personal agent should tell you about, and the changes proposed to them that wait for you to confirm.",
+        "operationId": "list_rules_api_me_artifact_updates_rules_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/RuleItem"
+                  },
+                  "title": "Response List Rules Api Me Artifact Updates Rules Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Rules",
+        "tags": [
+          "artifacts"
+        ]
+      },
+      "post": {
+        "description": "Propose a standing rule, or a replacement for one. Only from your own turn in a chat with your personal agent. The rule takes effect only when you confirm it outside the chat.",
+        "operationId": "set_rule_api_me_artifact_updates_rules_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RuleCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RuleItem"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Rule",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/me/artifact-updates/rules/{rule_id}": {
+      "delete": {
+        "description": "Propose removing a standing rule. Only from your own turn in a chat with your personal agent. The rule stays in force until you confirm the removal outside the chat.",
+        "operationId": "remove_rule_api_me_artifact_updates_rules__rule_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "rule_id",
+            "required": true,
+            "schema": {
+              "title": "Rule Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Rule",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/me/artifact-updates/rules/{rule_id}/confirmation": {
+      "post": {
+        "description": "Confirm a proposed rule or removal so it takes effect. Refused to an agent session, an agent token and any credential that carries a chat session.",
+        "operationId": "confirm_rule_api_me_artifact_updates_rules__rule_id__confirmation_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "rule_id",
+            "required": true,
+            "schema": {
+              "title": "Rule Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RuleItem"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Confirm Rule",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/me/artifact-updates/rules/{rule_id}/rejection": {
+      "post": {
+        "description": "Reject a proposed rule or removal. Refused to an agent session, an agent token and any credential that carries a chat session.",
+        "operationId": "reject_rule_api_me_artifact_updates_rules__rule_id__rejection_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "rule_id",
+            "required": true,
+            "schema": {
+              "title": "Rule Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Reject Rule",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/me/artifact-updates/settings": {
+      "get": {
+        "description": "Artifact updates settings.",
+        "operationId": "get_settings_api_me_artifact_updates_settings_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonalAgentSettings"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Settings",
+        "tags": [
+          "artifacts"
+        ]
+      },
+      "patch": {
+        "description": "Change automatic following, the digest time or the time zone; null for either goes back to the instance default.",
+        "operationId": "update_settings_api_me_artifact_updates_settings_patch",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PersonalAgentSettingsUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonalAgentSettings"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Settings",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
     "/api/me/artifact-watch-channels": {
       "get": {
         "description": "Your channels, your default (``default_channel_id``), the surfaces an\nagent channel can deliver to right now (``surfaces``) and why one is not\n(``surface_status``: ``ready`` / ``not_linked`` / ``not_reachable`` /\n``not_configured``; ``google_chat`` only while Google Chat is on),\nand the per-user channel cap.",
@@ -297551,692 +298237,6 @@
         ]
       }
     },
-    "/api/me/personal-agent": {
-      "get": {
-        "description": "Your personal artifact agent: whether it wakes, this month's spend, your standing rules and its latest wakes.",
-        "operationId": "get_personal_agent_api_me_personal_agent_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PersonalAgentStatus"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Get Personal Agent",
-        "tags": [
-          "artifacts"
-        ]
-      }
-    },
-    "/api/me/personal-agent/digests": {
-      "get": {
-        "description": "Your latest daily digests. Access is rechecked on every read; an entry you can no longer see is only counted.",
-        "operationId": "list_digests_api_me_personal_agent_digests_get",
-        "parameters": [
-          {
-            "description": "How many of the latest digests to return.",
-            "in": "query",
-            "name": "limit",
-            "required": false,
-            "schema": {
-              "default": 7,
-              "description": "How many of the latest digests to return.",
-              "maximum": 30,
-              "minimum": 1,
-              "title": "Limit",
-              "type": "integer"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/DigestOut"
-                  },
-                  "title": "Response List Digests Api Me Personal Agent Digests Get",
-                  "type": "array"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "List Digests",
-        "tags": [
-          "artifacts"
-        ]
-      }
-    },
-    "/api/me/personal-agent/digests/{digest_id}": {
-      "get": {
-        "description": "One daily digest of your personal agent, with access rechecked now.",
-        "operationId": "get_digest_api_me_personal_agent_digests__digest_id__get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "digest_id",
-            "required": true,
-            "schema": {
-              "title": "Digest Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DigestOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Get Digest",
-        "tags": [
-          "artifacts"
-        ]
-      }
-    },
-    "/api/me/personal-agent/missed": {
-      "post": {
-        "description": "Tell your personal agent it should have told you about a change it judged unimportant. Only for changes it judged for you.",
-        "operationId": "report_missed_api_me_personal_agent_missed_post",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/MissedCreate"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/MissedOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Report Missed",
-        "tags": [
-          "artifacts"
-        ]
-      }
-    },
-    "/api/me/personal-agent/rules": {
-      "get": {
-        "description": "Your standing rules for what your personal agent should tell you about, and the changes proposed to them that wait for you to confirm.",
-        "operationId": "list_rules_api_me_personal_agent_rules_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/RuleItem"
-                  },
-                  "title": "Response List Rules Api Me Personal Agent Rules Get",
-                  "type": "array"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "List Rules",
-        "tags": [
-          "artifacts"
-        ]
-      },
-      "post": {
-        "description": "Propose a standing rule, or a replacement for one. Only from your own turn in a chat with your personal agent. The rule takes effect only when you confirm it outside the chat.",
-        "operationId": "set_rule_api_me_personal_agent_rules_post",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/RuleCreate"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "202": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RuleItem"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Set Rule",
-        "tags": [
-          "artifacts"
-        ]
-      }
-    },
-    "/api/me/personal-agent/rules/{rule_id}": {
-      "delete": {
-        "description": "Propose removing a standing rule. Only from your own turn in a chat with your personal agent. The rule stays in force until you confirm the removal outside the chat.",
-        "operationId": "remove_rule_api_me_personal_agent_rules__rule_id__delete",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "rule_id",
-            "required": true,
-            "schema": {
-              "title": "Rule Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Remove Rule",
-        "tags": [
-          "artifacts"
-        ]
-      }
-    },
-    "/api/me/personal-agent/rules/{rule_id}/confirmation": {
-      "post": {
-        "description": "Confirm a proposed rule or removal so it takes effect. Refused to an agent session, an agent token and any credential that carries a chat session.",
-        "operationId": "confirm_rule_api_me_personal_agent_rules__rule_id__confirmation_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "rule_id",
-            "required": true,
-            "schema": {
-              "title": "Rule Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RuleItem"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Confirm Rule",
-        "tags": [
-          "artifacts"
-        ]
-      }
-    },
-    "/api/me/personal-agent/rules/{rule_id}/rejection": {
-      "post": {
-        "description": "Reject a proposed rule or removal. Refused to an agent session, an agent token and any credential that carries a chat session.",
-        "operationId": "reject_rule_api_me_personal_agent_rules__rule_id__rejection_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "rule_id",
-            "required": true,
-            "schema": {
-              "title": "Rule Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Reject Rule",
-        "tags": [
-          "artifacts"
-        ]
-      }
-    },
-    "/api/me/personal-agent/settings": {
-      "get": {
-        "description": "Your personal artifact agent settings.",
-        "operationId": "get_settings_api_me_personal_agent_settings_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PersonalAgentSettings"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Get Settings",
-        "tags": [
-          "artifacts"
-        ]
-      },
-      "patch": {
-        "description": "Change automatic following, the digest time or the time zone; null for either goes back to the instance default.",
-        "operationId": "update_settings_api_me_personal_agent_settings_patch",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/PersonalAgentSettingsUpdate"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PersonalAgentSettings"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Update Settings",
-        "tags": [
-          "artifacts"
-        ]
-      }
-    },
     "/api/me/phone-calls": {
       "get": {
         "description": "The caller's recent phone calls, so a call they did not make can be reported.",
@@ -300126,7 +300126,7 @@
         ]
       },
       "get": {
-        "description": "Your own Recently opened artifacts, newest first; only you see it.\n\nAn open is you opening an artifact in a browser (the reader page or the\nartifact page) or in an iPhone app version that counts them.\nCLI and agent reads never count, and opens within about a minute\nof each other count once, so the order is approximate within a\nminute. Each item has ``artifact_id``, ``last_opened_at`` and\n``accessible``. An accessible item adds ``title``, ``owner_name``,\n``web_url``, ``reader_url``, ``status``, ``updated_at``, ``cover_source``\nand ``cover_url`` (the same card cover the artifact list shows),\n``content_kind``, ``presentation``, ``data_mode``, ``verifiable_numbers``,\n``owner_user_id`` and\n``changed_since_opened`` (someone else published a change more than a\nminute after your last open); one you can no\nlonger open carries only ``title_seen``, the title it had when you opened\nit. Pass ``next_cursor`` back as ``cursor`` for the next page. Your own\npersonal artifact agent sees only the items within its reach. The sign-in of\n``agnes auth login`` and of the iPhone app reads this list with the surface\nit has, and changes nothing in it. Answers ``404 recent_artifacts_disabled``\nwhile the feature is off.",
+        "description": "Your own Recently opened artifacts, newest first; only you see it.\n\nAn open is you opening an artifact in a browser (the reader page or the\nartifact page) or in an iPhone app version that counts them.\nCLI and agent reads never count, and opens within about a minute\nof each other count once, so the order is approximate within a\nminute. Each item has ``artifact_id``, ``last_opened_at`` and\n``accessible``. An accessible item adds ``title``, ``owner_name``,\n``web_url``, ``reader_url``, ``status``, ``updated_at``, ``cover_source``\nand ``cover_url`` (the same card cover the artifact list shows),\n``content_kind``, ``presentation``, ``data_mode``, ``verifiable_numbers``,\n``owner_user_id`` and\n``changed_since_opened`` (someone else published a change more than a\nminute after your last open); one you can no\nlonger open carries only ``title_seen``, the title it had when you opened\nit. Pass ``next_cursor`` back as ``cursor`` for the next page. Your own\nArtifact updates sees only the items within its reach. The sign-in of\n``agnes auth login`` and of the iPhone app reads this list with the surface\nit has, and changes nothing in it. Answers ``404 recent_artifacts_disabled``\nwhile the feature is off.",
         "operationId": "list_recent_artifacts_api_me_recent_artifacts_get",
         "parameters": [
           {
@@ -308140,6 +308140,62 @@
         ]
       }
     },
+    "/api/page-data/artifact-updates": {
+      "get": {
+        "description": "Which parts of the personal agent page are switched on.",
+        "operationId": "personal_agent_page_data_api_page_data_artifact_updates_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonalAgentPageData"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Personal Agent Page Data",
+        "tags": [
+          "page-data"
+        ]
+      }
+    },
     "/api/page-data/artifacts": {
       "get": {
         "description": "The instance's Artifact settings the Artifact pages and the editor assistant read.",
@@ -308359,62 +308415,6 @@
           }
         },
         "summary": "Memory Review Page Data",
-        "tags": [
-          "page-data"
-        ]
-      }
-    },
-    "/api/page-data/personal-agent": {
-      "get": {
-        "description": "Which parts of the personal agent page are switched on.",
-        "operationId": "personal_agent_page_data_api_page_data_personal_agent_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PersonalAgentPageData"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Personal Agent Page Data",
         "tags": [
           "page-data"
         ]

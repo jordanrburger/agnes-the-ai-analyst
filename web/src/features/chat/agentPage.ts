@@ -16,7 +16,7 @@ export const openAgentRunDetails = (
     )
 }
 
-export const PERSONAL_AGENT_SETTINGS_HREF = '/me/personal-agent'
+export const PERSONAL_AGENT_SETTINGS_HREF = '/me/artifact-updates'
 
 export const personalAgentSettingsHref = (agentId?: string | null): string =>
   agentId

@@ -63,7 +63,6 @@ COUNTERPART = {
     "memory": {"remember"},
     "agent": {"agent_list", "agent_runs"},
     "design-system": {"design_system_list", "design_system_get"},
-    "personal-agent": {"personal_agent_status", "personal_agent_rules"},
     "ask": {"agent_ask"},
     "chat": {"agent_ask"},
     "workflow": {"workflow_dsl", "workflow_list", "workflow_show", "workflow_validate", "workflow_create"},
