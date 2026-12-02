@@ -137,6 +137,8 @@ export function CompactAgentPanel({
   onDetailRun,
   onAddConnection,
   connectionMarks,
+  scheduleEdit,
+  onScheduleEditDone,
 }: {
   agent: AgentIndexRow
   brand: string
@@ -156,6 +158,8 @@ export function CompactAgentPanel({
   onDetailRun: (id: string | null) => void
   onAddConnection?: () => void
   connectionMarks?: boolean
+  scheduleEdit?: { id: string; prompt: boolean } | null
+  onScheduleEditDone?: () => void
 }) {
   const slug = agent.slug ?? ''
   const owner = agent.ownership.owner_name || 'its owner'
@@ -317,6 +321,8 @@ export function CompactAgentPanel({
                 runsAvailable={schedulesRunsAvailable}
                 editHref={canManage ? settingsHref(agent, 'schedules') : undefined}
                 editor={canManage ? { api: panelApi.client, agentId: agent.id } : undefined}
+                edit={scheduleEdit}
+                onEditDone={onScheduleEditDone}
                 title="When it runs"
                 extra={<TriggersBlock api={panelApi.client} slug={slug} manage={canManage} />}
               />

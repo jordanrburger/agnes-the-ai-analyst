@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any, cast
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
+from src.brain_testing.visibility import visible
 from src.corporate_memory.scope import KIND_AGENT, KIND_AGENT_USER, KIND_USER, MemoryReader, Scope
 
 if TYPE_CHECKING:
@@ -125,12 +126,17 @@ def _notes_select() -> sa.Select:
         )
         .select_from(
             _items.join(
-                current, sa.and_(current.c.item_id == _items.c.id, current.c.revision == _items.c.current_revision)
+                current,
+                sa.and_(
+                    current.c.item_id == _items.c.id,
+                    current.c.revision == _items.c.current_revision,
+                    visible(current),
+                ),
             )
-            .join(first, sa.and_(first.c.item_id == _items.c.id, first.c.revision == 1))
+            .join(first, sa.and_(first.c.item_id == _items.c.id, first.c.revision == 1, visible(first)))
             .outerjoin(agent, agent.c.id == _items.c.scope_agent_id)
         )
-        .where(_items.c.scope_kind.in_(NOTE_KINDS))
+        .where(_items.c.scope_kind.in_(NOTE_KINDS), visible(_items))
     )
 
 
@@ -155,7 +161,11 @@ class MemoryNotesPgRepository:
 
     def _current_revision(self, conn: Connection, item: Any) -> Any:
         return conn.execute(
-            sa.select(_revisions).where(_revisions.c.item_id == item.id, _revisions.c.revision == item.current_revision)
+            sa.select(_revisions).where(
+                _revisions.c.item_id == item.id,
+                _revisions.c.revision == item.current_revision,
+                visible(_revisions),
+            )
         ).first()
 
     def _add_revision(self, conn: Connection, item: Any, *, now: datetime, **changes: Any) -> None:
@@ -261,7 +271,7 @@ class MemoryNotesPgRepository:
                 )
             )
             if status == "active" and replaces_id:
-                item = conn.execute(sa.select(_items).where(_items.c.id == id)).first()
+                item = conn.execute(sa.select(_items).where(_items.c.id == id, visible(_items))).first()
                 self._retire_lineage(conn, item, replaced=replaces_id, now=now)
 
     def get(self, id: str, *, reader: MemoryReader) -> dict[str, Any] | None:
@@ -313,11 +323,20 @@ class MemoryNotesPgRepository:
                 sa.func.length(current.c.statement).label("content_length"),
             )
             .select_from(
-                _items.join(first, sa.and_(first.c.item_id == _items.c.id, first.c.revision == 1)).join(
-                    current, sa.and_(current.c.item_id == _items.c.id, current.c.revision == _items.c.current_revision)
+                _items.join(first, sa.and_(first.c.item_id == _items.c.id, first.c.revision == 1, visible(first))).join(
+                    current,
+                    sa.and_(
+                        current.c.item_id == _items.c.id,
+                        current.c.revision == _items.c.current_revision,
+                        visible(current),
+                    ),
                 )
             )
-            .where(_items.c.scope_kind.in_(NOTE_KINDS), first.c.source_session_id.in_(list(session_ids)))
+            .where(
+                _items.c.scope_kind.in_(NOTE_KINDS),
+                first.c.source_session_id.in_(list(session_ids)),
+                visible(_items),
+            )
             .order_by(first.c.source_session_id, _items.c.created_at, _items.c.id)
         )
         with self._engine.connect() as conn:
@@ -376,9 +395,11 @@ class MemoryNotesPgRepository:
                 return False
             _lock(conn, _notebook_key(item))
             now = datetime.now(UTC)
-            descendants = self._lineage_cte(item, start=sa.select(_items.c.id).where(_items.c.replaces_item_id == id))
+            descendants = self._lineage_cte(
+                item, start=sa.select(_items.c.id).where(_items.c.replaces_item_id == id, visible(_items))
+            )
             active_descendant = sa.exists().where(
-                _items.c.id.in_(sa.select(descendants.c.id)), _items.c.status == "active"
+                _items.c.id.in_(sa.select(descendants.c.id)), _items.c.status == "active", visible(_items)
             )
             restored = conn.execute(
                 sa.update(_items)
@@ -453,10 +474,19 @@ class MemoryNotesPgRepository:
                 .select_from(
                     _items.join(
                         current,
-                        sa.and_(current.c.item_id == _items.c.id, current.c.revision == _items.c.current_revision),
+                        sa.and_(
+                            current.c.item_id == _items.c.id,
+                            current.c.revision == _items.c.current_revision,
+                            visible(current),
+                        ),
                     )
                 )
-                .where(_items.c.scope_kind == KIND_USER, _items.c.scope_user_id == user_id, _items.c.status == "active")
+                .where(
+                    _items.c.scope_kind == KIND_USER,
+                    _items.c.scope_user_id == user_id,
+                    _items.c.status == "active",
+                    visible(_items),
+                )
             )
         ]
 
@@ -472,6 +502,7 @@ class MemoryNotesPgRepository:
                     _items.c.scope_kind == KIND_AGENT,
                     sa.and_(_items.c.scope_kind == KIND_AGENT_USER, _items.c.scope_user_id == user_id),
                 ),
+                visible(_items),
             )
             .order_by(_items.c.created_at, _items.c.id)
             .with_for_update()
@@ -512,9 +543,7 @@ class MemoryNotesPgRepository:
             if item is None or item.source_kind is None:
                 return False
             conn.execute(
-                sa.update(_items)
-                .where(_items.c.id == id)
-                .values(source_ref=source_ref, updated_at=datetime.now(UTC))
+                sa.update(_items).where(_items.c.id == id).values(source_ref=source_ref, updated_at=datetime.now(UTC))
             )
         return True
 
@@ -535,7 +564,9 @@ class MemoryNotesPgRepository:
             ids = list(
                 conn.execute(
                     sa.select(_items.c.id).where(
-                        _items.c.scope_kind.in_((KIND_AGENT, KIND_AGENT_USER)), _items.c.scope_agent_id == agent_id
+                        _items.c.scope_kind.in_((KIND_AGENT, KIND_AGENT_USER)),
+                        _items.c.scope_agent_id == agent_id,
+                        visible(_items),
                     )
                 ).scalars()
             )
@@ -547,7 +578,9 @@ class MemoryNotesPgRepository:
             ids = list(
                 conn.execute(
                     sa.select(_items.c.id).where(
-                        _items.c.scope_kind.in_((KIND_USER, KIND_AGENT_USER)), _items.c.scope_user_id == user_id
+                        _items.c.scope_kind.in_((KIND_USER, KIND_AGENT_USER)),
+                        _items.c.scope_user_id == user_id,
+                        visible(_items),
                     )
                 ).scalars()
             )
@@ -565,7 +598,9 @@ class MemoryNotesPgRepository:
         return {"notes": len(ids), "signals": int(signals or 0)}
 
     def summary_for_user(self, user_id: str) -> dict[str, Any]:
-        mine = sa.and_(_items.c.scope_kind.in_((KIND_USER, KIND_AGENT_USER)), _items.c.scope_user_id == user_id)
+        mine = sa.and_(
+            _items.c.scope_kind.in_((KIND_USER, KIND_AGENT_USER)), _items.c.scope_user_id == user_id, visible(_items)
+        )
         stmt = sa.select(
             sa.func.count().filter(_items.c.status == "active"),
             sa.func.count().filter(_items.c.status == "pending"),
@@ -596,10 +631,15 @@ class MemoryNotesPgRepository:
             )
             .select_from(
                 _items.join(
-                    current, sa.and_(current.c.item_id == _items.c.id, current.c.revision == _items.c.current_revision)
+                    current,
+                    sa.and_(
+                        current.c.item_id == _items.c.id,
+                        current.c.revision == _items.c.current_revision,
+                        visible(current),
+                    ),
                 )
-                .join(first, sa.and_(first.c.item_id == _items.c.id, first.c.revision == 1))
-                .join(_signals, _signals.c.id == first.c.captured_signal_id)
+                .join(first, sa.and_(first.c.item_id == _items.c.id, first.c.revision == 1, visible(first)))
+                .join(_signals, sa.and_(_signals.c.id == first.c.captured_signal_id, visible(_signals)))
             )
             .where(
                 _items.c.scope_kind.in_((KIND_USER, KIND_AGENT_USER)),
@@ -607,6 +647,7 @@ class MemoryNotesPgRepository:
                 _items.c.created_at < cutoff,
                 first.c.origin == "observed",
                 _signals.c.origin == "personal_capture",
+                visible(_items),
             )
             .order_by(_items.c.created_at, _items.c.id)
         )
@@ -635,7 +676,7 @@ class MemoryNotesPgRepository:
         step = (
             sa.select(_items.c.id)
             .join(lineage, _items.c.replaces_item_id == lineage.c.id)
-            .where(_same_notebook(item, _items))
+            .where(_same_notebook(item, _items), visible(_items))
         )
         return lineage.union(step)
 
@@ -658,7 +699,9 @@ class MemoryNotesPgRepository:
             return False
         _lock(conn, _notebook_key(item))
         prior = conn.execute(
-            sa.select(_items.c.activated_at).where(_items.c.id == id, _items.c.status == "active").with_for_update()
+            sa.select(_items.c.activated_at)
+            .where(_items.c.id == id, _items.c.status == "active", visible(_items))
+            .with_for_update()
         ).first()
         if prior is None:
             return False
@@ -686,7 +729,7 @@ class MemoryNotesPgRepository:
 
 
 def mark_suggested(conn: Connection, id: str, *, content: str | None) -> None:
-    item = conn.execute(sa.select(_items).where(_items.c.id == id)).first()
+    item = conn.execute(sa.select(_items).where(_items.c.id == id, visible(_items))).first()
     if item is None:
         return
     now = datetime.now(UTC)
@@ -717,7 +760,7 @@ def pending_note_for_suggestion(conn: Connection, id: str, *, owner_user_id: str
 
     locked = conn.execute(
         sa.select(_items.c.id, _items.c.source_kind, _items.c.source_ref, _items.c.private_source_at)
-        .where(_items.c.id == id, _items.c.status == "pending")
+        .where(_items.c.id == id, _items.c.status == "pending", visible(_items))
         .with_for_update()
     ).first()
     if locked is None:

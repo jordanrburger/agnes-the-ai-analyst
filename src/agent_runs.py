@@ -168,8 +168,11 @@ _FIX_REQUESTS = {
     "approvals": "Allow the tool {tool} for your unattended runs. Your last run stopped because it needed it.",
     "approvals_any": "Which tools do you need me to allow for your unattended runs?",
     "execution": "Raise your run budget. Your last run stopped because it used it up.",
-    "boundaries": "What is your monthly token cap, and how much of it is left?",
 }
+_MONTHLY_CAP_REQUEST = (
+    "Raise the monthly token cap of my agent with the id {agent}. "
+    "It used up this month's budget and cannot answer until the cap is higher."
+)
 
 
 #: What fixes a failed or waiting run, by the code it ended with — the "Fix →"
@@ -229,6 +232,8 @@ def fix_for(row: Mapping[str, Any], agent_id: str | None = None) -> dict[str, An
         href = f"/agents?open={quote(str(agent), safe='')}"
         if not section:
             return href
+        if section == "boundaries":
+            return "/chat?q=" + quote(_MONTHLY_CAP_REQUEST.format(agent=agent), safe="")
         href += f"&section={section}"
         if tool:
             href += "&tool=" + quote(tool, safe="")

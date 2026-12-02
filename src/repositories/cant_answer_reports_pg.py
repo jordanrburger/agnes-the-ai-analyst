@@ -14,6 +14,8 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
+from src.brain_testing.context import stamp_value
+from src.brain_testing.visibility import visible_sql, with_run
 from src.repositories.improvement_proposals_pg import (
     OPEN_STATUSES,
     STATUS_APPLIED,
@@ -72,7 +74,7 @@ SELECT p.id, p.subject, p.status, p.payload, p.support_distinct_users AS people,
          WHERE r.destination_kind = '{DESTINATION_DATA_REQUEST}' AND r.destination_id = p.id
            AND r.surface = '{SESSION_ANALYSIS_SURFACE}') AS found
   FROM improvement_proposals p
- WHERE p.target_kind = '{TARGET_KIND_DATA_REQUEST}'
+ WHERE {visible_sql('p')} AND p.target_kind = '{TARGET_KIND_DATA_REQUEST}'
 """
 
 
@@ -191,9 +193,9 @@ class CantAnswerReportsPgRepository:
         created = conn.execute(
             sa.text(
                 "INSERT INTO improvement_proposals "
-                "(id, target_kind, action, status, subject, payload, created_by, created_at, updated_at) "
+                "(id, target_kind, action, status, subject, payload, created_by, created_at, updated_at, test_run_id) "
                 f"VALUES (:id, '{TARGET_KIND_DATA_REQUEST}', 'request', 'unverified', :subject, "
-                "CAST(:payload AS jsonb), :created_by, now(), now()) "
+                "CAST(:payload AS jsonb), :created_by, now(), now(), :test_run_id) "
                 f"ON CONFLICT ((payload ->> 'request_key')) WHERE {OPEN_DATA_REQUEST} DO NOTHING RETURNING id"
             ),
             {
@@ -206,16 +208,17 @@ class CantAnswerReportsPgRepository:
                     }
                 ),
                 "created_by": report.get("opened_by") or report["user_id"],
+                "test_run_id": stamp_value(),
             },
         ).scalar()
         if created:
             return created, True
         joined = conn.execute(
             sa.text(
-                "SELECT id FROM improvement_proposals "
-                f"WHERE payload ->> 'request_key' = :key AND {OPEN_DATA_REQUEST} FOR UPDATE"
+                f"SELECT id FROM improvement_proposals p WHERE {visible_sql('p')} "
+                f"AND payload ->> 'request_key' = :key AND {OPEN_DATA_REQUEST} FOR UPDATE"
             ),
-            {"key": key},
+            with_run({"key": key}),
         ).scalar()
         return joined, False
 
@@ -341,10 +344,11 @@ class CantAnswerReportsPgRepository:
             requests.update(
                 conn.execute(
                     sa.text(
-                        f"SELECT id FROM improvement_proposals WHERE target_kind = '{TARGET_KIND_DATA_REQUEST}' "
+                        f"SELECT id FROM improvement_proposals p WHERE {visible_sql('p')} "
+                        f"AND target_kind = '{TARGET_KIND_DATA_REQUEST}' "
                         "AND payload ->> 'opened_from' IN :ids"
                     ).bindparams(sa.bindparam("ids", expanding=True)),
-                    {"ids": report_ids},
+                    with_run({"ids": report_ids}),
                 ).scalars()
             )
             unlocked = sorted(requests - locked)
@@ -369,8 +373,10 @@ class CantAnswerReportsPgRepository:
         opener = payload.get("opened_from")
         opener_gone = (
             conn.execute(
-                sa.text("SELECT created_by = :opener FROM improvement_proposals WHERE id = :id"),
-                {"opener": SESSION_ANALYSIS_OPENER, "id": request_id},
+                sa.text(
+                    f"SELECT created_by = :opener FROM improvement_proposals p WHERE {visible_sql('p')} AND id = :id"
+                ),
+                with_run({"opener": SESSION_ANALYSIS_OPENER, "id": request_id}),
             ).scalar()
             and conn.execute(sa.text("SELECT 1 FROM cant_answer_reports WHERE id = :id"), {"id": opener}).first()
             is None
@@ -428,10 +434,10 @@ class CantAnswerReportsPgRepository:
                 )
                 visible = conn.execute(
                     sa.text(
-                        "SELECT 1 FROM session_facets f WHERE f.source = :source AND f.thread_id = :s "
-                        f"AND {not_private_sql('f')} LIMIT 1"
+                        f"SELECT 1 FROM session_facets f WHERE {visible_sql('f')} AND f.source = :source "
+                        f"AND f.thread_id = :s AND {not_private_sql('f')} LIMIT 1"
                     ),
-                    {"source": CHAT_SESSION if chat else ANALYST_SOURCE, "s": session_id},
+                    with_run({"source": CHAT_SESSION if chat else ANALYST_SOURCE, "s": session_id}),
                 ).first()
                 if visible is None:
                     return "private", None
@@ -463,12 +469,18 @@ class CantAnswerReportsPgRepository:
                     ended_at is not None
                     and conn.execute(
                         sa.text(
-                            "SELECT 1 FROM improvement_proposals "
-                            f"WHERE target_kind = '{TARGET_KIND_DATA_REQUEST}' AND status NOT IN {OPEN_SQL} "
+                            f"SELECT 1 FROM improvement_proposals p WHERE {visible_sql('p')} "
+                            f"AND target_kind = '{TARGET_KIND_DATA_REQUEST}' AND status NOT IN {OPEN_SQL} "
                             "AND (payload ->> 'request_key' = :key OR payload ->> 'request_key_digest' = :digest) "
                             "AND decided_at >= :ended LIMIT 1"
                         ),
-                        {"key": report["request_key"], "digest": key_digest(report["request_key"]), "ended": ended_at},
+                        with_run(
+                            {
+                                "key": report["request_key"],
+                                "digest": key_digest(report["request_key"]),
+                                "ended": ended_at,
+                            }
+                        ),
                     ).first()
                 )
                 if decided_since:
@@ -510,7 +522,7 @@ class CantAnswerReportsPgRepository:
                 rows = (
                     conn.execute(
                         sa.text(f"{_REQUEST_SELECT}{clause} {order} LIMIT :limit OFFSET :offset"),
-                        {"limit": limit + 1, "offset": offset},
+                        with_run({"limit": limit + 1, "offset": offset}),
                     )
                     .mappings()
                     .all()
@@ -518,9 +530,10 @@ class CantAnswerReportsPgRepository:
             else:
                 subjects = conn.execute(
                     sa.text(
-                        f"SELECT p.id, p.subject FROM improvement_proposals p "
-                        f"WHERE p.target_kind = '{TARGET_KIND_DATA_REQUEST}'{clause} {order}"
-                    )
+                        f"SELECT p.id, p.subject FROM improvement_proposals p WHERE {visible_sql('p')} "
+                        f"AND p.target_kind = '{TARGET_KIND_DATA_REQUEST}'{clause} {order}"
+                    ),
+                    with_run(),
                 ).all()
                 matched = [row.id for row in subjects if all(term in _fold(row.subject) for term in terms)]
                 wanted = matched[offset : offset + limit + 1]
@@ -528,7 +541,8 @@ class CantAnswerReportsPgRepository:
                     {
                         row["id"]: row
                         for row in conn.execute(
-                            sa.text(f"{_REQUEST_SELECT} AND p.id = ANY(CAST(:ids AS text[]))"), {"ids": wanted}
+                            sa.text(f"{_REQUEST_SELECT} AND p.id = ANY(CAST(:ids AS text[]))"),
+                            with_run({"ids": wanted}),
                         )
                         .mappings()
                         .all()
@@ -542,7 +556,11 @@ class CantAnswerReportsPgRepository:
 
     def _request_row(self, conn: Connection, request_id: str, *, lock: bool = False) -> Any:
         suffix = " FOR UPDATE OF p" if lock else ""
-        return conn.execute(sa.text(f"{_REQUEST_SELECT} AND p.id = :id{suffix}"), {"id": request_id}).mappings().first()
+        return (
+            conn.execute(sa.text(f"{_REQUEST_SELECT} AND p.id = :id{suffix}"), with_run({"id": request_id}))
+            .mappings()
+            .first()
+        )
 
     def get_request(self, request_id: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
@@ -652,12 +670,13 @@ class CantAnswerReportsPgRepository:
                         "FROM cant_answer_reports r "
                         "LEFT JOIN improvement_proposals p "
                         f"ON r.destination_kind = '{DESTINATION_DATA_REQUEST}' AND p.id = r.destination_id "
+                        f"AND {visible_sql('p')} "
                         "LEFT JOIN semantic_feedback f "
                         f"ON r.destination_kind = '{DESTINATION_SEMANTIC_FEEDBACK}' AND f.id = r.destination_id "
                         f"WHERE r.user_id = :u AND {PERSON_FILED} "
                         "ORDER BY r.created_at DESC, r.id DESC LIMIT :limit OFFSET :offset"
                     ),
-                    {"u": user_id, "limit": limit + 1, "offset": offset},
+                    with_run({"u": user_id, "limit": limit + 1, "offset": offset}),
                 )
                 .mappings()
                 .all()

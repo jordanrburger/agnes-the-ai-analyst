@@ -100,7 +100,7 @@ RAIL_DETAIL_BACK: dict[str, tuple[str, str]] = {
     "data_app": ("/apps", "All apps"),
     "plugin": ("/plugins?view=plugins", "All plugins"),
     "skill": ("/plugins?view=skills", "All skills"),
-    "agent": ("/agents?view=templates", "All agent templates"),
+    "agent": ("/agents", "All agents"),
     "files": ("/library?section=files", "Library"),
     "mcp_source": ("/plugins?view=connections", "All connections"),
     "semantics": ("/library#lib-defs", "Library"),
@@ -182,11 +182,9 @@ def macos_app_connect_url(request: Request) -> str | None:
 
 
 def agent_template_redirect(request: Request) -> RedirectResponse | None:
-    from urllib.parse import urlencode
-
     qp = request.query_params
     if qp.get("section") == "agent":
-        return RedirectResponse(url="/agents?view=templates", status_code=302)
+        return RedirectResponse(url="/agents", status_code=302)
     new_id = (qp.get("new") or "").strip()
     if not new_id:
         return None
@@ -198,7 +196,7 @@ def agent_template_redirect(request: Request) -> RedirectResponse | None:
         logger.debug("could not resolve /library?new=%s to a store entity", new_id, exc_info=True)
         return None
     if entity and (entity.get("type") or "") == "agent":
-        return RedirectResponse(url=f"/agents?{urlencode({'view': 'templates', 'tpl': new_id})}", status_code=302)
+        return RedirectResponse(url="/agents", status_code=302)
     return None
 
 

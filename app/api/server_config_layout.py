@@ -9006,8 +9006,8 @@ for _category, _label in _CHAT_ADMIN_CATEGORY_LABELS.items():
         "area": "chat",
         "group": _CHAT_ADMIN_GROUP,
         "tier": "advanced",
-        "help": "What the chat does when it wants to make this kind of change. Content the chat read from an "
-        "untrusted source turns Run at once into Ask the person.",
+        "help": "What the chat does when it wants to make this kind of change. With Check content from untrusted "
+        "sources on, content the chat read from an untrusted source turns Run at once into Ask the person.",
         "control": "radio",
         "option_labels": _CHAT_ADMIN_POLICY_LABELS,
     }
@@ -9030,6 +9030,16 @@ _CHAT_ADMIN_TRUST_FIELDS: dict[str, tuple[str, str]] = {
         "Trusted web addresses",
         "Address prefixes, such as https://docs.example.com/, whose pages the chat trusts.",
     ),
+}
+FIELDS["chat_admin_trust.enabled"] = {
+    "label": "Check content from untrusted sources",
+    "area": "chat",
+    "group": _CHAT_ADMIN_GROUP,
+    "tier": "advanced",
+    "help": "When the chat reads an untrusted source, such as a web page or mail from another domain, a banner "
+    "says so and changes that would run at once wait for the person until they check the content. "
+    "The trusted sources below apply only while this is on.",
+    "control": "toggle",
 }
 for _key, (_label, _help) in _CHAT_ADMIN_TRUST_FIELDS.items():
     FIELDS[f"chat_admin_trust.{_key}"] = {

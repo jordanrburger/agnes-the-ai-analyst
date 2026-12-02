@@ -8,6 +8,7 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
+from src.brain_testing.visibility import visible
 from src.models.company_decisions import CompanyDecision
 from src.models.knowledge import MemoryDomain
 
@@ -41,7 +42,7 @@ class CompanyDecisionsPgRepository:
         self._t = CompanyDecision.__table__
 
     def _one(self, conn: Connection, decision_id: str, *, lock: bool = False) -> dict[str, Any] | None:
-        stmt = sa.select(self._t).where(self._t.c.id == decision_id)
+        stmt = sa.select(self._t).where(self._t.c.id == decision_id, visible(self._t))
         if lock:
             stmt = stmt.with_for_update()
         row = conn.execute(stmt).mappings().first()
@@ -84,7 +85,7 @@ class CompanyDecisionsPgRepository:
         ids = list(dict.fromkeys(decision_ids))
         if not ids:
             return {}
-        stmt = sa.select(self._t).where(self._t.c.id.in_(ids))
+        stmt = sa.select(self._t).where(self._t.c.id.in_(ids), visible(self._t))
         with self._engine.connect() as conn:
             return {row["id"]: dict(row) for row in conn.execute(stmt).mappings()}
 
@@ -104,7 +105,7 @@ class CompanyDecisionsPgRepository:
         after: tuple[Any, str] | None = None,
     ) -> list[dict[str, Any]]:
         t = self._t
-        stmt = sa.select(t).where(t.c.status.in_(list(statuses)))
+        stmt = sa.select(t).where(t.c.status.in_(list(statuses)), visible(t))
         if after is not None:
             after_decided_at, after_id = after
             stmt = stmt.where(
@@ -131,18 +132,18 @@ class CompanyDecisionsPgRepository:
                 t.c.domain_id.is_(None),
                 sa.exists().where(domains.c.id == t.c.domain_id, domains.c.deleted_at.is_(None)),
             )
-            visible = [sa.and_(t.c.status == ACTIVE, live_domain, sa.or_(*reach))]
+            clauses = [sa.and_(t.c.status == ACTIVE, live_domain, sa.or_(*reach))]
             owned = list(owned_domain_ids)
             if owned:
-                visible.append(t.c.domain_id.in_(owned))
+                clauses.append(t.c.domain_id.in_(owned))
             if party_user_id:
-                visible.append(
+                clauses.append(
                     sa.and_(
                         t.c.status.in_([PENDING, REJECTED]),
                         sa.or_(t.c.recorded_by == party_user_id, t.c.decided_by_user_id == party_user_id),
                     )
                 )
-            stmt = stmt.where(sa.or_(*visible))
+            stmt = stmt.where(sa.or_(*clauses))
         stmt = stmt.order_by(t.c.decided_at.desc(), t.c.id).limit(limit).offset(offset)
         with self._engine.connect() as conn:
             return [dict(r) for r in conn.execute(stmt).mappings()]
@@ -164,6 +165,7 @@ class CompanyDecisionsPgRepository:
                 t.c.status.in_([ACTIVE, SUPERSEDED, RETIRED]),
                 t.c.confirmed_at >= since,
                 t.c.confirmed_at < until,
+                visible(t),
             )
             .order_by(t.c.confirmed_at.desc(), t.c.id)
             .limit(limit)
@@ -176,7 +178,9 @@ class CompanyDecisionsPgRepository:
             self._require(conn, row["supersedes_id"], ACTIVE)
             taken = conn.execute(
                 sa.select(self._t.c.id).where(
-                    self._t.c.supersedes_id == row["supersedes_id"], self._t.c.status != REJECTED
+                    self._t.c.supersedes_id == row["supersedes_id"],
+                    self._t.c.status != REJECTED,
+                    visible(self._t),
                 )
             ).first()
             if taken is not None:

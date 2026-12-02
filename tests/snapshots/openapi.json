@@ -147338,6 +147338,11 @@
       },
       "ScheduleToolOut": {
         "properties": {
+          "implied": {
+            "default": false,
+            "title": "Implied",
+            "type": "boolean"
+          },
           "key": {
             "title": "Key",
             "type": "string"

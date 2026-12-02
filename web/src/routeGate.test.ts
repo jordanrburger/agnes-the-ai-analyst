@@ -171,7 +171,7 @@ describe('clientGate', () => {
     })
     expect(await gate(boot(), '/agents/build', '?open=a1&schedule=s1&ask=Hi')).toEqual({
       state: 'leave',
-      href: '/agents?open=a1&schedule=s1&ask=Hi',
+      href: '/agents?open=a1&edit=s1&ask=Hi',
     })
     expect(await gate(boot(), '/agents', '?view=mine')).toEqual({ state: 'open' })
   })

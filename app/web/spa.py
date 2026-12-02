@@ -488,7 +488,13 @@ REQUIRES: Final[dict[str, Callable[..., Any]]] = {
 
 def _retired_builder_target(query: Any) -> str:
     if query.get("open"):
-        kept = [(key, query.get(key)) for key in ("open", "schedule", "ask") if query.get(key)]
+        kept = [("open", query.get("open"))]
+        if query.get("schedule"):
+            kept.append(("edit", query.get("schedule")))
+            if query.get("focus") == "prompt":
+                kept.append(("focus", "prompt"))
+        if query.get("ask"):
+            kept.append(("ask", query.get("ask")))
         return "/agents?" + urlencode(kept)
     return "/agents"
 

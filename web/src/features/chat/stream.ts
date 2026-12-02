@@ -37,7 +37,7 @@ export interface SendContext {
   runId?: string
   about?: ChatAbout
   workingCopy?: WorkingCopy
-  replyTo?: { turnId: string; text: string }
+  replyTo?: { turnId: string; text: string; own?: boolean }
 }
 
 export const RECONNECT_MAX_ATTEMPTS = 3
@@ -1025,7 +1025,13 @@ export const createChatStream = (deps: StreamDeps) => {
         ...(context.selection ? { selection: context.selection } : {}),
         ...(context.runId ? { reply_to_run_id: context.runId } : {}),
         ...(context.replyTo
-          ? { reply_to: { turn_id: context.replyTo.turnId, text: context.replyTo.text } }
+          ? {
+              reply_to: {
+                turn_id: context.replyTo.turnId,
+                text: context.replyTo.text,
+                ...(context.replyTo.own ? { own: true } : {}),
+              },
+            }
           : {}),
         ...(context.about ? { about: context.about } : {}),
         ...(context.workingCopy ? { working_copy: context.workingCopy } : {}),

@@ -2,7 +2,7 @@ import type { ClientFrame, ServerFrame, UserMsgFrame } from '../../api/chatFrame
 
 export type UserMsgWire = UserMsgFrame & {
   reply_to_run_id?: string
-  reply_to?: { turn_id: string; text: string }
+  reply_to?: { turn_id: string; text: string; own?: boolean }
 }
 
 const SERVER_FRAME_TYPES = {

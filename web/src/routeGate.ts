@@ -425,9 +425,12 @@ export function offFor(
 
 export function retiredBuilderTarget(search: URLSearchParams): string {
   if (search.get('open')) {
-    const kept = new URLSearchParams()
-    for (const key of ['open', 'schedule', 'ask'])
-      if (search.get(key)) kept.set(key, search.get(key) ?? '')
+    const kept = new URLSearchParams({ open: search.get('open') ?? '' })
+    const schedule = search.get('schedule')
+    if (schedule) kept.set('edit', schedule)
+    if (schedule && search.get('focus') === 'prompt') kept.set('focus', 'prompt')
+    const ask = search.get('ask')
+    if (ask) kept.set('ask', ask)
     return `/agents?${kept.toString()}`
   }
   return '/agents'
