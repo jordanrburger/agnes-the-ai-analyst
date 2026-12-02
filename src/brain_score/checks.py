@@ -191,6 +191,16 @@ _NUMBER_GOES_ON = re.compile(r"\.\d")
 _NUMBER_GOES_ON_BEFORE = re.compile(r"\d\.\Z")
 
 
+_PART_AFTER = re.compile(r"[.,]\d")
+_PART_BEFORE = re.compile(r"\d[.,]\Z")
+
+
+def _whole(text: str, piece: str, at: int) -> bool:
+    if piece[-1:].isdigit() and _PART_AFTER.match(text, at + len(piece)):
+        return False
+    return not (piece[:1].isdigit() and _PART_BEFORE.search(text, 0, at))
+
+
 def _amount_at(text: str, piece: str, at: int, unit: str) -> tuple[int, Amount] | None:
     after = at + len(piece)
     if text[at - 1 : at].isdigit() or text[after : after + 1].isdigit():
@@ -258,6 +268,7 @@ def _figure(
     hits = [h for h in (_amount_at(text, piece, at, unit) for at in _occurrences(text, piece)) if h]
     if not hits:
         return None
+    hits = [h for h in hits if _whole(text, piece, h[0])] or hits
     at, amount = hits[0]
     if amount.alt_value is not None and not amount.scaled:
         raise AmbiguousFigure(amount)
