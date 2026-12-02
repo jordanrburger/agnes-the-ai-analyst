@@ -47,7 +47,6 @@ class Amount:
     paren: bool = False
     currency_code: str | None = None
     alt_value: Decimal | None = None
-    extra: tuple[Decimal, ...] = ()
 
     @property
     def is_year(self) -> bool:
@@ -250,6 +249,9 @@ def word_scale(word: str) -> Decimal | None:
     return None
 
 
+_MILLIONS_SUFFIX = re.compile(r"_m(?:_|$)", re.IGNORECASE)
+
+
 def header_currency(name: str) -> str | None:
     for word in header_words(name):
         code = CURRENCY_CODES.get(word.casefold())
@@ -264,13 +266,13 @@ def header_scale(name: str) -> Decimal:
         scale = word_scale(word)
         if scale is None or index > 0 and words[index - 1].casefold() == "per":
             continue
-        if word.casefold() == "m" and header_currency(name) is None:
+        if word.casefold() == "m" and header_currency(name) is None and not _MILLIONS_SUFFIX.search(name):
             continue
         return scale
     return Decimal(1)
 
 
-def scaled_by(amount: Amount, factor: Decimal, keep: bool = False) -> Amount:
+def scaled_by(amount: Amount, factor: Decimal) -> Amount:
     if factor == 1 or amount.scaled or amount.percent:
         return amount
     digits = "".join(str(d) for d in abs(amount.value).as_tuple().digits)
@@ -280,12 +282,11 @@ def scaled_by(amount: Amount, factor: Decimal, keep: bool = False) -> Amount:
         alt_value=None if amount.alt_value is None else amount.alt_value * factor,
         scaled=True,
         significant=len(digits.lstrip("0")) or 1,
-        extra=tuple(readings(amount)) if keep else (),
     )
 
 
 def _in_column(amount: Amount, factor: Decimal, code: str | None) -> Amount:
-    read = scaled_by(amount, factor, keep=True)
+    read = scaled_by(amount, factor)
     if code is None or read.percent or read.currency_code is not None:
         return read
     return replace(read, currency=True, currency_code=code)
@@ -308,8 +309,7 @@ def with_table_scales(text: str, amounts: list[Amount]) -> list[Amount]:
 
 
 def readings(a: Amount) -> list[Decimal]:
-    stated = [a.value] if a.alt_value is None else [a.value, a.alt_value]
-    return stated + [v for v in a.extra if v not in stated]
+    return [a.value] if a.alt_value is None else [a.value, a.alt_value]
 
 
 def half_unit(a: Amount) -> Decimal:

@@ -4,6 +4,7 @@ import re
 import time
 import unicodedata
 from collections.abc import Iterator, Mapping
+from dataclasses import replace
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
@@ -19,6 +20,7 @@ from src.brain_score.grading.numbers import (
     header_words,
     markdown_tables,
     scaled_by,
+    with_table_scales,
     word_scale,
 )
 from src.brain_score.types import KINDS, Checks, DerivedChecks, ExpectedValue
@@ -194,8 +196,35 @@ def _amount_at(text: str, piece: str, at: int, unit: str) -> tuple[int, Amount] 
     return (at, found[0]) if len(found) == 1 else None
 
 
+class _Layout:
+    def __init__(self, expected_text: str) -> None:
+        self.raw = unicodedata.normalize("NFC", expected_text)
+        self.positions: list[int] = []
+        gap = False
+        for index, ch in enumerate(self.raw):
+            if ch.isspace():
+                gap = bool(self.positions)
+                continue
+            if gap:
+                self.positions.append(index - 1)
+            gap = False
+            self.positions.append(index)
+
+    def in_table(self, amount: Amount, start: int, end: int) -> Amount:
+        if end > len(self.positions):
+            return amount
+        placed = replace(amount, start=self.positions[start], end=self.positions[end - 1] + 1)
+        return with_table_scales(self.raw, [placed])[0]
+
+
 def _figure(
-    text: str, label: str, span: str, unit: str = "", period: str = "", source: str = ""
+    text: str,
+    label: str,
+    span: str,
+    unit: str = "",
+    period: str = "",
+    source: str = "",
+    layout: _Layout | None = None,
 ) -> ExpectedValue | None:
     piece = _collapse(span)
     name = _collapse(label)
@@ -208,6 +237,8 @@ def _figure(
     if amount.alt_value is not None and not amount.scaled:
         raise AmbiguousFigure(amount)
     start = at + amount.start
+    if layout is not None:
+        amount = layout.in_table(amount, start, at + amount.end)
     approximate = _APPROXIMATE.search(text[max(0, start - _APPROXIMATE_REACH) : start]) is not None
     try:
         value = _plain(amount.value)
@@ -383,14 +414,17 @@ def _read_checks(reply: object, question: str, expected_text: str) -> Checks:
         raise LLMFormatError("derive_checks reply has an outcome that contradicts its kind")
     text = _collapse(expected_text)
     source = _collapse(question) + " " + text
+    layout = _Layout(expected_text)
     found = [
-        _figure(text, _field(r, "label"), _field(r, "span"), _field(r, "unit"), _field(r, "period"), source)
+        _figure(text, _field(r, "label"), _field(r, "span"), _field(r, "unit"), _field(r, "period"), source, layout)
         for r in _rows(reply, "values")
     ]
     values = list(dict.fromkeys(v for v in found if v is not None))
     units = {v.label: v.unit for v in values if v.unit}
     wrong = [
-        _figure(text, _field(r, "label"), _field(r, "span"), units.get(_collapse(_field(r, "label")), ""))
+        _figure(
+            text, _field(r, "label"), _field(r, "span"), units.get(_collapse(_field(r, "label")), ""), layout=layout
+        )
         for r in _rows(reply, "known_wrong")
     ]
     known_wrong = list(dict.fromkeys(v for v in wrong if v is not None))

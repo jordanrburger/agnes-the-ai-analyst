@@ -495,10 +495,14 @@ def test_derive_checks_reads_every_figure_of_a_table_without_the_model(monkeypat
     assert len(stub.seen) == 1 and len(with_prose.values) == 7
     with pytest.raises(AmbiguousFigure, match="'1.368' can be read either way"):
         derive_checks("ARPA?", "| month | arpa |\n|---|---|\n| 2024-01 | 1.368 |\n| 2024-02 | 12 |\n")
-    literal = [ExpectedValue("arpa", Decimal("70.317"), None, None, Decimal("0.0005"))]
-    copied = "| month | arpa_k_usd |\n|---|---|\n| 2024-02 | 70.317 |\n"
-    held = _Judge(JudgeVerdict(True, [("The answer states arpa as 70.317.", True)]))
-    assert grade_answer(copied, _checks(values=literal), "", judge=held).grade == "right"
+    five = [ExpectedValue("revenue", Decimal("5"), "USD", None, Decimal("0.5"))]
+    thousands = "| metric | amount_k_usd |\n|---|---|\n| revenue | 5 |\n"
+    assert grade_answer(thousands, _checks(values=five), "", judge=_Judge()).grade == "wrong"
+    millions = "| region | revenue_m |\n|---|---|\n| EMEA | 5.25 |\n| APAC | 1.5 |\n"
+    assert [v.value for v in derive_checks("Revenue?", millions).checks.values] == [
+        Decimal("5250000"),
+        Decimal("1500000"),
+    ]
     usd = [ExpectedValue("revenue", Decimal("5000"), "USD", None, Decimal("0.5"))]
     euros = "| region | revenue_k_eur |\n|---|---|\n| EU | 5 |\n"
     assert grade_answer(euros, _checks(values=usd), "", judge=_Judge()).grade != "right"
@@ -512,10 +516,10 @@ def test_derive_checks_reads_every_figure_of_a_table_without_the_model(monkeypat
         ("Orders", Decimal("2031"), "2024-01"),
         ("Returns", Decimal("3"), "2024-01"),
     ]
-    gap = "| Month | Revenue | Orders |\n|---|---|---|\n| 2024-01 | 100 | 25 |\n| 2024-02 | not reported | 30 |\n"
+    gap = "| Month | revenue_k_usd | Orders |\n|---|---|---|\n| 2024-01 | 100 | 25 |\n| 2024-02 | not reported | 30 |\n"
     stub.replies[gap] = _reply(values=[("revenue", "100", "", "2024-01")])
     calls = len(stub.seen)
-    assert [v.value for v in derive_checks("Revenue?", gap).checks.values] == [Decimal("100")]
+    assert [(v.value, v.unit) for v in derive_checks("Revenue?", gap).checks.values] == [(Decimal("100000"), "USD")]
     assert len(stub.seen) == calls + 1
 
 
