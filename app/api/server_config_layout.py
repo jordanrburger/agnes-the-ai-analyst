@@ -1087,7 +1087,7 @@ FIELDS: dict[str, _Field] = {
         "area": "privacy",
         "group": "Retention",
         "tier": "advanced",
-        "help": "Comma-separated tables whose rows the daily check does not load. The full restore test loads them. Tables that reference one of them through a foreign key or are partitions of one are skipped too; until the VM runs the current backup script, keep listing them, such as corpus_chunk_vectors.",
+        "help": "Comma-separated tables whose rows the daily check does not load. The full restore test loads them. Tables that reference one of them through a foreign key or are partitions of one are skipped too; until the VM runs the current backup script, keep listing them.",
     },
     "artifacts.code_review.model": {
         "label": "Security check model",
