@@ -719,9 +719,12 @@ from an environment that can push branches but can't dispatch a workflow:
   set -euo pipefail
   version=2026.42.0   # this week's next YYYY.W.P
   repo=keboola/agnes-the-ai-analyst
-  [ "$(gh repo view "$(git remote get-url origin)" --json nameWithOwner --jq .nameWithOwner)" = "$repo" ]   # origin must be the canonical repository, not a fork
+  for url in "$(git remote get-url origin)" "$(git remote get-url --push origin)"; do
+    [ "$(gh repo view "$url" --json nameWithOwner --jq .nameWithOwner)" = "$repo" ]   # origin fetches from and pushes to the canonical repository, not a fork
+  done
   body=/path/to/body.md   # the PR template, its Ticket section filled in
   git fetch origin '+refs/heads/main:refs/remotes/origin/main' '+refs/heads/release/*:refs/remotes/origin/release/*' --tags
+  if [ "$(git rev-parse --is-shallow-repository)" = true ]; then git fetch --unshallow origin; fi   # the back-merge check needs full history
   main_sha="$(git rev-parse --verify 'refs/remotes/origin/main^{commit}')"
   git worktree add --detach "../cut-$version" "$main_sha"
   cd "../cut-$version"   # the checks below run from canonical main, not the starting checkout
@@ -737,7 +740,7 @@ from an environment that can push branches but can't dispatch a workflow:
   git add CHANGELOG.md pyproject.toml server.json uv.lock
   git add -A changelog.d   # the cut deleted the shipped fragments — stage the deletions
   git commit -m "release: $version"
-  git push "https://github.com/$repo.git" "HEAD:refs/heads/release-cut/v$version"
+  git push origin "HEAD:refs/heads/release-cut/v$version"
   gh pr create --repo "$repo" --base main --head "release-cut/v$version" \
     --label release-cut --title "release: $version" --body-file "$body"
 )
