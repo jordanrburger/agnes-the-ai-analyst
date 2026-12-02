@@ -188,6 +188,39 @@ agnes_quick_check_skip_tables() {
     printf '%s\n' "${table[*]}"
 }
 
+agnes_quick_check_skip_relations() {
+    { printf '\\set skip %s\n' "'$1'"; cat <<'SQL'; } | docker exec -i -e PGCLIENTENCODING="$2" -e PGOPTIONS="-c search_path=pg_catalog" "$POSTGRES_CONTAINER" psql -U agnes -d "$QUICK_CHECK_DB" -X -tA -v ON_ERROR_STOP=1 -f -
+WITH RECURSIVE edges(child, parent) AS (
+    SELECT conrelid, confrelid FROM pg_constraint WHERE contype = 'f'
+    UNION ALL
+    SELECT i.inhrelid, i.inhparent FROM pg_inherits i JOIN pg_class c ON c.oid = i.inhrelid WHERE c.relispartition
+), skipped(oid) AS (
+    SELECT c.oid FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'public' AND c.relname = ANY (string_to_array(:'skip', ' '))
+    UNION
+    SELECT edges.child FROM edges JOIN skipped ON edges.parent = skipped.oid
+)
+SELECT CASE WHEN s.oid IS NULL THEN '-' ELSE '+' END || regexp_replace(n.nspname || ' ' || c.relname, E'[\r\n]', ' ', 'g') || E'\n' || regexp_replace(substr(to_json(format('%I.%I', n.nspname, c.relname))::text, 2, length(to_json(format('%I.%I', n.nspname, c.relname))::text) - 2), E'[\\x7f-\\x9f]', '?', 'g')
+FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace LEFT JOIN skipped s ON s.oid = c.oid
+WHERE c.relkind = 'r' AND n.nspname NOT IN ('pg_catalog', 'information_schema');
+SQL
+}
+
+agnes_quick_check_skip_list() {
+    local dump_file="$1" encoding="$2" rc=0
+    if docker exec "$POSTGRES_CONTAINER" dropdb -U agnes --force --if-exists "$QUICK_CHECK_DB" >&2 \
+        && docker exec "$POSTGRES_CONTAINER" createdb -U agnes "$QUICK_CHECK_DB"; then
+        if ! pg_restore_from_dump "$dump_file" -U agnes -d "$QUICK_CHECK_DB" --no-owner --schema-only >&2 \
+            || ! agnes_quick_check_skip_relations "$(agnes_quick_check_skip_tables)" "$encoding"; then
+            rc=1
+        fi
+    else
+        rc=1
+    fi
+    docker exec "$POSTGRES_CONTAINER" dropdb -U agnes --force --if-exists "$QUICK_CHECK_DB" >&2 || rc=1
+    return "$rc"
+}
+
 agnes_send_alert() {
     [ -n "$WEBHOOK_URL" ] || return 0
     local esc
@@ -277,22 +310,24 @@ pg_restore_canary() {
 }
 
 pg_quick_check() {
-    local dump_file="$1" list_host list_container="/tmp/agnes-quick-check.list" rc=0
+    local dump_file="$1" work encoding list_container="/tmp/agnes-quick-check.list" rc=0
 
     pg_restore_from_dump "$dump_file" -f /dev/null || return 1
 
-    list_host=$(mktemp) || return 1
-    if ! pg_restore_from_dump "$dump_file" --list > "$list_host"; then
-        rm -f "$list_host"
+    work=$(mktemp -d) || return 1
+    if ! pg_restore_from_dump "$dump_file" --list > "$work/toc" \
+        || ! pg_restore_from_dump "$dump_file" --schema-only -f - > "$work/schema.sql" \
+        || ! encoding=$(awk -F "'" '/^SET client_encoding = / { print $2; exit }' "$work/schema.sql") \
+        || ! [[ "$encoding" =~ ^[A-Za-z0-9_]+$ ]] \
+        || ! agnes_quick_check_skip_list "$dump_file" "$encoding" > "$work/skip" \
+        || ! QUICK_CHECK_WORK="$work" awk 'BEGIN { work = ENVIRON["QUICK_CHECK_WORK"]; out = work "/skipped"; printf "" > out; while ((got = (getline key < (work "/skip"))) > 0) { if ((getline shown < (work "/skip")) <= 0) exit 1; mark = substr(key, 1, 1); key = substr(key, 2); if (key in known) { if (mark == "+" || (key in skipped)) exit 1; continue } known[key] = 1; if (mark == "+") skipped[key] = shown } if (got < 0) exit 1 } $2 == "0" && $4 == "TABLE" && $5 == "DATA" { tail = substr($0, index($0, " TABLE DATA ") + 12); hits = 0; hit_skipped = 0; for (i = 1; i <= length(tail); i++) if (substr(tail, i, 1) == " ") { key = substr(tail, 1, i - 1); if (key in known) { hits++; found = key; if (key in skipped) hit_skipped = 1 } } if (hit_skipped && hits > 1) exit 1; if (hit_skipped) { print skipped[found] > out; next } } { print }' "$work/toc" > "$work/filtered" \
+        || ! docker exec -i "$POSTGRES_CONTAINER" sh -c "cat > $list_container" < "$work/filtered"; then
+        rm -rf "$work"
         return 1
     fi
-    if ! awk -v skip="$(agnes_quick_check_skip_tables)" 'BEGIN { n = split(skip, names, " "); for (i = 1; i <= n; i++) skipped[names[i]] = 1 } !(NF == 8 && $4 == "TABLE" && $5 == "DATA" && $6 == "public" && ($7 in skipped))' "$list_host" > "$list_host.filtered" \
-        || ! docker exec -i "$POSTGRES_CONTAINER" sh -c "cat > $list_container" < "$list_host.filtered"; then
-        rm -f "$list_host" "$list_host.filtered"
-        return 1
-    fi
-    rm -f "$list_host.filtered"
-    rm -f "$list_host"
+    echo "quick check skips the rows of:"
+    LC_ALL=C sort "$work/skipped" || rc=1
+    rm -rf "$work"
 
     pg_restore_canary "$dump_file" "$QUICK_CHECK_DB" -L "$list_container" || rc=1
     docker exec "$POSTGRES_CONTAINER" rm -f "$list_container" >/dev/null 2>&1 || true

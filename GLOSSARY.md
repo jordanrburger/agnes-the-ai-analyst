@@ -1126,7 +1126,7 @@ The share of analyzed conversations with a Brain definition that applied (a metr
 _Avoid_: Fact use rate, memory hit rate, Brain accuracy
 
 **Brain autopilot**:
-The rollout switch under which Agnes approves or rejects each company Memory proposal itself with one model call, with no memory checks, no Memory Domains limiting reach and no person asked before storing. A decision shows as **Approved by Agnes** or **Rejected by Agnes** with its reason. Conflicts, agreed definitions and widening an item still go to people.
+The rollout switch under which Agnes approves or rejects each company Memory proposal itself with one model call, with no memory checks, no Memory Domains limiting reach and no person asked before storing. A decision shows as **Approved by Agnes** or **Rejected by Agnes** with its reason. Conflicts, agreed definitions and widening an item still go to people, unless the Autopilot reach is everyone.
 _Avoid_: auto-approve (the older `approval_policy: auto` rule), AI review
 
 **Held for people**:
@@ -1156,6 +1156,14 @@ _Avoid_: ground truth, gold answer, expected value, answer type
 **Reach**:
 The people a Memory Item reaches in a conversation: everyone, or certain groups. It follows from the item's Memory Scope and from who its Memory Domain is shared with. Admin pages show it as **Reaches**.
 _Avoid_: Audience (in text people read), visibility
+
+**Autopilot reach**:
+The instance setting (`corporate_memory_v2.autopilot_reach`) that decides who company knowledge reaches under Brain autopilot: **groups** (the default) keeps a Memory Item with the group it was kept for, and widening it waits for a person; **everyone** proposes new and changed knowledge for everyone and lets Agnes widen a group's item, except one in a Sensitive Domain, one holding a secret, or one from a private conversation. **Widening** (`agnes admin memory autopilot widen`) applies it once to the items already kept for a group.
+_Avoid_: share by default, public memory
+
+**Sensitive Domain**:
+A Memory Domain an admin lists under `corporate_memory_v2.sensitive_domains`, such as HR or Legal, whose knowledge keeps its group Memory Scope when the Autopilot reach is everyone. It changes nothing while the Autopilot reach is groups.
+_Avoid_: private domain (private reads as a secret in settings), secret domain, restricted domain
 
 **Brain** (the place a Brain Page lives):
 Company, for everything that reaches everyone, or a Memory Domain that is shared with groups and not with everyone. Who may read a Brain's pages follows the Brain live: Company any signed-in person, a domain Brain the people who receive that Memory Domain. A Memory Item in two domains appears on a page in both Brains.

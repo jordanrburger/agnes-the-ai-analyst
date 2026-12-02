@@ -9402,9 +9402,11 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Tables, comma-separated, whose rows the daily quick restore check does not load into "
                 "the scratch database. Their rows are still read and decompressed from the dump, and "
                 "their schema and indexes are still created. The weekly full restore loads everything. "
-                "Read on every run. Also list any table that references a skipped table through a "
-                "foreign key: restoring that constraint otherwise fails and a healthy dump is reported "
-                "as failed. To load every table daily, name a table that does not exist, such as 'none'."
+                "Read on every run. Tables that reference a skipped table through a foreign key or are "
+                "partitions of one, directly or through other tables, are skipped too, so their "
+                "constraints still restore; until the VM runs the current backup script, keep listing them "
+                "here, such as corpus_chunk_vectors. "
+                "To load every table daily, name a table that does not exist, such as 'none'."
             ),
         },
     },
@@ -11268,6 +11270,27 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "only that group; someone in several "
                 "waits for a person; someone in none stays organization-wide, and admins are told. A name that "
                 "matches no group makes that knowledge wait for a person. Read at the start of each improvement run."
+            ),
+        },
+        "autopilot_reach": {
+            "kind": "select",
+            "options": ["groups", "everyone"],
+            "default": "groups",
+            "hint": (
+                "Under Brain autopilot: who company knowledge reaches. groups (default): an item kept for a group "
+                "stays with it, and widening it waits for a person. everyone: new and changed knowledge reaches "
+                "everyone and the autopilot may widen an item kept for a group, except an item in a sensitive_domains domain, "
+                "one holding a secret (which the autopilot rejects) or one from a private conversation. "
+                "POST /api/memory/autopilot/widenings widens the items already kept for a group. Read on every call."
+            ),
+        },
+        "sensitive_domains": {
+            "kind": "array",
+            "item_kind": "string",
+            "default": [],
+            "hint": (
+                "Memory Domains (id, slug or name) whose knowledge keeps its group reach when autopilot_reach is "
+                "everyone, for example HR or Legal. Read on every call."
             ),
         },
         "check_daily_budget_usd": {
