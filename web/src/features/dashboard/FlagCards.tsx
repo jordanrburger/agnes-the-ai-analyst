@@ -118,7 +118,7 @@ function CloseRow({
         action={
           <span className="flag-card__actions">
             {owner && severity === 'blocks' ? (
-              <Button variant="invisible" size="small" onClick={() => onChase(flag, owner)}>
+              <Button variant="secondary" size="small" onClick={() => onChase(flag, owner)}>
                 {`Chase ${owner.name.split(' ')[0] ?? owner.name}`}
               </Button>
             ) : null}

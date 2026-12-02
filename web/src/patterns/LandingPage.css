@@ -3547,21 +3547,36 @@ div + .flag-card {
 
 /* Phone: the tag sits above the title and the button under the text, so titles keep their width. */
 @media (max-width: 600px) {
-  .flag-card__row .list-row {
+  .flag-card__head {
+    flex-wrap: wrap;
+  }
+}
+
+.landing-page .whats-next .flag-card__row .list-row__title {
+  display: -webkit-box;
+  overflow: hidden;
+  white-space: normal;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+@container home-section (max-width: 559px) {
+  .landing-page .whats-next .flag-card__row .list-row {
     flex-wrap: wrap;
   }
 
-  .flag-card__row .list-row__main {
+  .landing-page[data-variant='column']
+    .whats-next
+    .flag-card
+    .flag-card__row
+    .list-row[data-action]
+    .list-row__main {
     flex-basis: 100%;
   }
 
-  .flag-card__row .list-row__action {
+  .landing-page .whats-next .flag-card__row .list-row__action {
     margin-left: auto;
     padding-block-end: 8px;
-  }
-
-  .flag-card__head {
-    flex-wrap: wrap;
   }
 }
 
