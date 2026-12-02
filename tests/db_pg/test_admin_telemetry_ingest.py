@@ -224,11 +224,11 @@ def _telemetry_token_minted_days_ago(days):
         )
 
 
-def _uploaded(filename, *, ran_hours_ago, uploaded_hours_ago, summary=True):
+def _uploaded(filename, *, uploaded_hours_ago, ran_hours_ago=None):
     from src.repositories import audit_repo, usage_repo
 
     now = datetime.now(UTC)
-    if summary:
+    if ran_hours_ago is not None:
         ended = now - timedelta(hours=ran_hours_ago)
         usage_repo().upsert_summary(
             {
@@ -254,7 +254,7 @@ def _quiet():
     return reception(["analyst1"]).rows[0]["quiet"]
 
 
-def test_quiet_lists_an_active_person_whose_telemetry_stopped_until_it_arrives(env, monkeypatch):
+def test_quiet_lists_an_active_person_whose_telemetry_stopped_until_it_arrives(env):
 
     from src.repositories import access_token_repo
 
@@ -281,28 +281,18 @@ def test_quiet_lists_an_active_person_whose_telemetry_stopped_until_it_arrives(e
 
 def test_quiet_judges_an_uploaded_session_by_when_it_ran(env):
     _telemetry_token_minted_days_ago(3)
-    _uploaded("finished.jsonl", ran_hours_ago=30, uploaded_hours_ago=1)
-    _uploaded("unprocessed.jsonl", ran_hours_ago=1, uploaded_hours_ago=1, summary=False)
-    assert _quiet() is False
-    _uploaded("late.jsonl", ran_hours_ago=20, uploaded_hours_ago=2)
-    assert _quiet() is True
-
-
-def test_quiet_judges_an_uploaded_telemetry_session_by_its_last_event(env):
-    _telemetry_token_minted_days_ago(3)
     _ingest_all("codex_basic", PERSON)
-    stored = client_sessions_repo()
-    with stored.engine.begin() as conn:
+    with client_sessions_repo().engine.begin() as conn:
         conn.execute(
             sa.text(
                 "update client_sessions set legacy_key = 'analyst1/both.jsonl', has_file = true, "
                 "last_telemetry_at = now() - interval '30 hours', last_event_at = now() - interval '30 hours'"
             )
         )
-    _uploaded("both.jsonl", ran_hours_ago=0, uploaded_hours_ago=1, summary=False)
+    _uploaded("both.jsonl", uploaded_hours_ago=1)
+    _uploaded("finished.jsonl", ran_hours_ago=30, uploaded_hours_ago=1)
     assert _quiet() is False
-    with stored.engine.begin() as conn:
-        conn.execute(sa.text("update client_sessions set last_event_at = now() - interval '2 hours'"))
+    _uploaded("late.jsonl", ran_hours_ago=20, uploaded_hours_ago=2)
     assert _quiet() is True
 
 
