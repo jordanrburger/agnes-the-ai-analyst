@@ -88,8 +88,11 @@ ASSIGN_SYSTEM = (
     "Topics: a topic is one subject a colleague would look up, such as one metric, one rule set or one process. "
     f"Aim for topics of about {PAGE_ITEMS_TARGET[0]} to {PAGE_ITEMS_TARGET[1]} items. When the knowledge on a "
     f"broad subject would make a page of more than {PAGE_ITEMS_TARGET[1]} items, split it into a few clearer "
-    "subjects rather than one long page. A topic needs at least 3 items: put a lone fact into the nearest topic "
-    "of its area. Put a correction or an update into the topic of the knowledge it changes. Prefer an existing "
+    "subjects rather than one long page. A topic covers exactly one subject. Never file a fact under a topic "
+    'about a different subject to fill it up, and never make a catch-all topic such as "Other", "General '
+    'guidelines" or "Miscellaneous": when no listed topic covers a fact\'s subject, start a new topic for it, '
+    "even with one item; a topic with fewer than 3 items is shown on the General page until it has 3. "
+    "Put a correction or an update into the topic of the knowledge it changes. Prefer an existing "
     "area and topic when the knowledge belongs there; create new ones only when none fit. Items already filed "
     "keep their topic unless a restructure moves them. "
     "Names: title each topic in plain business words a colleague would search for, such as "
@@ -99,6 +102,8 @@ ASSIGN_SYSTEM = (
     "Areas: name an area after the items' memory domain when one fits. Otherwise group topics by business "
     f"function: {', '.join(BUSINESS_AREAS[:-1])} or {BUSINESS_AREAS[-1]}, and file every topic of one function "
     "under the same area. Use general only for knowledge that fits none of them. "
+    "A listed topic whose items cover unrelated subjects, as its listed item titles show, is clearly wrong: split "
+    "it into one topic per subject, as many topics as it needs. "
     "Restructures: only when the listed structure is clearly wrong, or a structure request asks for it, return "
     "restructures (rename, split, merge or move) with a reason. A listed topic with far more than "
     f"{PAGE_ITEMS_TARGET[1]} items, or a listed title made of table names or data jargon, is clearly wrong: "
@@ -108,32 +113,13 @@ ASSIGN_SYSTEM = (
 )
 
 
-LONE_FACT_RULE = "A topic needs at least 3 items: put a lone fact into the nearest topic of its area. "
-ONE_SUBJECT_RULE = (
-    "A topic covers exactly one subject. Never file a fact under a topic about a different subject to fill it up, "
-    'and never make a catch-all topic such as "Other", "General guidelines" or "Miscellaneous": when no listed '
-    "topic covers a fact's subject, start a new topic for it, even with one item; a topic with fewer than 3 items is shown on "
-    "the General page until it has 3. "
-)
 DOMAIN_AREA_RULE = "Areas: name an area after the items' memory domain when one fits. Otherwise group"
 FUNCTION_AREA_RULE = "Areas: memory domains are only a hint. Group"
-MIXED_TOPIC_RULE = (
-    "A listed topic whose items cover unrelated subjects, as its listed item titles show, is clearly wrong: split it "
-    "into one topic per subject, as many topics as it needs; a topic with fewer than 3 items is shown on the "
-    "General page until it has 3. "
-)
-RESTRUCTURE_LEAD = "Restructures: only when the listed structure is clearly wrong"
 MAX_LISTED_TITLES = 30
 
 
-def assign_system(one_subject: bool) -> str:
-    if not one_subject:
-        return ASSIGN_SYSTEM
-    return (
-        ASSIGN_SYSTEM.replace(LONE_FACT_RULE, ONE_SUBJECT_RULE)
-        .replace(DOMAIN_AREA_RULE, FUNCTION_AREA_RULE)
-        .replace(RESTRUCTURE_LEAD, f"{MIXED_TOPIC_RULE}{RESTRUCTURE_LEAD}")
-    )
+def assign_system(by_function: bool) -> str:
+    return ASSIGN_SYSTEM.replace(DOMAIN_AREA_RULE, FUNCTION_AREA_RULE) if by_function else ASSIGN_SYSTEM
 
 
 @dataclass
@@ -142,6 +128,7 @@ class AssignResult:
     new_topics: list[dict[str, str]] = field(default_factory=list)
     restructures: list[dict[str, Any]] = field(default_factory=list)
     asked: bool = False
+    failed: bool = False
 
 
 def clean_slug(value: Any) -> str | None:
@@ -164,7 +151,7 @@ def _ask(
     structure: list[dict],
     structure_requests: list[str],
     extractor: Any,
-    one_subject: bool = False,
+    by_function: bool = False,
 ) -> dict:
     from src.observability.llm_context import llm_context
 
@@ -202,7 +189,7 @@ def _ask(
             max_tokens=4000,
             json_schema=ASSIGN_SCHEMA,
             schema_name="brain_pages_assign",
-            system=assign_system(one_subject),
+            system=assign_system(by_function),
         )
 
 
@@ -331,7 +318,7 @@ def assign_items(
     structure: list[dict],
     structure_requests: list[str],
     extractor: Any = None,
-    one_subject: bool = False,
+    by_function: bool = False,
     regroup: bool = False,
 ) -> AssignResult:
     fresh = [item for item in items if item["id"] not in existing]
@@ -347,12 +334,14 @@ def assign_items(
     batches = [fresh[start : start + ASSIGN_BATCH] for start in range(0, len(fresh), ASSIGN_BATCH)] or [[]]
     for batch in batches:
         try:
-            answer = _ask(batch, working, structure_requests, extractor, one_subject)
+            answer = _ask(batch, working, structure_requests, extractor, by_function)
         except Exception:
             logger.exception("brain pages: assignment failed; leaving batch unassigned")
+            result.failed = True
             continue
         if not isinstance(answer, dict) or not isinstance(answer.get("assignments"), list):
             logger.warning("brain pages: unusable assignment answer; leaving batch unassigned")
+            result.failed = True
             continue
         result.asked = result.asked or bool(structure_requests)
         result.restructures.extend(_valid_restructures(answer.get("restructures")))

@@ -330,7 +330,7 @@ def test_prompt_asks_for_findable_subjects_grouped_by_business_function():
     for phrase in (
         "about 5 to 20 items",
         "split it into a few clearer subjects",
-        "at least 3 items",
+        "fewer than 3 items is shown on the General page",
         "plain business words a colleague would search for",
         '"Repairs and maintenance costs"',
         "never a table, schema or column name",

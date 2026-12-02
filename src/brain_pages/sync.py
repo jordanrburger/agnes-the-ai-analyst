@@ -39,6 +39,8 @@ COUNTS = (
     "failed",
 )
 OPEN = "open"
+PLACEMENT_KEY = "placement:format"
+PLACEMENT_FORMAT = "one-subject-1"
 SPEND_PURPOSES = ("brain_pages_assign", DEFINITIONS_PURPOSE, "brain_pages_write", "brain_pages_check")
 
 __all__ = [
@@ -156,6 +158,9 @@ class Run:
             for brain in brains:
                 buckets.setdefault(brain.key, (brain, []))[1].append(item_id)
         requests = self._requests()
+        placed = self.repo.page_state(PLACEMENT_KEY)
+        regroup = self.full or placed is None or str(placed["statements_hash"]) != PLACEMENT_FORMAT
+        failed = False
         for key, (brain, ids) in sorted(buckets.items()):
             tag = audience_tag(brain)
             threads = [thread_id for thread_id, _ in requests.get(tag, [])]
@@ -169,12 +174,14 @@ class Run:
                 requests=[text for _, text in requests.get(tag, [])],
                 extractor=self.extractor,
                 requested_by=threads[0] if len(threads) == 1 else None,
-                fold=not self.unchecked,
-                regroup=self.full,
+                regroup=regroup,
             )
             self.counts["restructures"] += bucket.place()
+            failed = failed or bucket.failed
             if bucket.asked:
                 self.repo.mark_arranged(threads)
+        if regroup and buckets and not failed:
+            self.repo.save_page_state(PLACEMENT_KEY, statements_hash=PLACEMENT_FORMAT, published_revision=0)
 
     def _reach_tags(self) -> dict[str, str]:
         areas = {str(a["slug"]): a for a in self.repo.areas()}

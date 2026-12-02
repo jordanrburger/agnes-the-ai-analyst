@@ -452,18 +452,35 @@ def test_one_narrowed_item_trashes_a_page_that_keeps_enough_items(world, monkeyp
     assert REVENUE not in _artifact_html(fresh)
 
 
-def test_topic_shrinking_to_two_items_is_folded_and_trashed(world):
+def test_topic_shrinking_to_two_items_moves_to_the_general_page_and_is_trashed(world):
+    from src.brain_pages.naming import GENERAL_PAGE_SLUG
+
     _sync(world.extractor)
     old = _topic_by_slug("revenue")
     world.retire(world.ids["revenue3"])
     result = _sync(world.extractor)
     assert _status(old["artifact_id"]) == "trashed" and result["trashed"] == 1
-    refunds = _topic_by_slug("refunds")
-    moved = _topic_by_slug("revenue")
-    assert moved["moved_to_topic_id"] == refunds["id"] and moved["artifact_id"] is None
-    items = _record(refunds["artifact_id"])["items"]
-    assert {world.ids["revenue"], world.ids["revenue2"]} <= set(items)
-    assert REVENUE in html.unescape(_artifact_html(refunds["artifact_id"]))
+    assert _topic_by_slug("revenue")["artifact_id"] is None
+    general = _topic_by_slug(GENERAL_PAGE_SLUG)
+    assert set(_record(general["artifact_id"])["items"]) == {world.ids["revenue"], world.ids["revenue2"]}
+    assert world.ids["revenue"] not in _record(_topic_by_slug("refunds")["artifact_id"])["items"]
+    assert REVENUE in html.unescape(_artifact_html(general["artifact_id"]))
+
+
+def test_TEAG_3304_topics_placed_before_one_subject_placement_are_regrouped_once(world):
+    from src.brain_pages.sync import PLACEMENT_KEY
+    from src.repositories import brain_pages_repo
+
+    _sync(world.extractor)
+    brain_pages_repo().delete_page_state(PLACEMENT_KEY)
+    calls = world.extractor.assign_calls
+    _sync(world.extractor)
+    assert world.extractor.assign_calls > calls
+    assert "Items to file:\n(none)" in world.extractor.prompts[-1]
+    assert "| holds: " in world.extractor.prompts[-1]
+    calls = world.extractor.assign_calls
+    _sync(world.extractor)
+    assert world.extractor.assign_calls == calls
 
 
 def test_item_in_two_brains_gets_a_page_in_each(world):
