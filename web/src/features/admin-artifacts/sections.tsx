@@ -14,7 +14,6 @@ import {
   StateView,
   StatusMark,
   TimeRange,
-  TitleCell,
   Timestamp,
   UrlTabs,
   formatBytes,
@@ -58,7 +57,7 @@ import {
 } from './api'
 import { PublicLinkOff, RetryPreviews } from './actions'
 import { INVENTORY_TAB, InventoryPanel, type InventoryContext } from './inventory'
-import { OwnerName } from './owner'
+import { ArtifactName, OwnerName } from './names'
 
 export const NOT_MEASURED = 'Not measured'
 const SEARCH_MAX_CHARS = 200
@@ -519,14 +518,6 @@ function UsagePanel({ ctx }: { ctx: OverviewContext }) {
         )
       }}
     </Loaded>
-  )
-}
-
-function ArtifactName({ id, title, hidden }: { id: string; title: string; hidden: boolean }) {
-  return hidden ? (
-    <span className="tw:text-muted-foreground">{title}</span>
-  ) : (
-    <TitleCell href={`/artifacts/${encodeURIComponent(id)}`} title={title} />
   )
 }
 

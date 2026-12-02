@@ -36,7 +36,6 @@ export interface InventoryQuery {
 }
 
 export const INVENTORY_PATH = '/api/admin/artifacts/inventory'
-export const INVENTORY_CSV_CAP = 50_000
 
 export function inventoryCsvHref(query: InventoryQuery): string {
   const params = new URLSearchParams()

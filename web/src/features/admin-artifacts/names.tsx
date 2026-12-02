@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { PersonAvatar, ResourceName } from '../../patterns'
+import { PersonAvatar, ResourceName, TitleCell } from '../../patterns'
 
 export function OwnerName({
   name,
@@ -23,6 +23,26 @@ export function OwnerName({
       }
       title={name || email || id}
       meta={note ?? (name && email ? email : undefined)}
+    />
+  )
+}
+
+export function ArtifactName({
+  id,
+  title,
+  hidden,
+  description,
+}: {
+  id: string
+  title: string
+  hidden: boolean
+  description?: string
+}) {
+  return (
+    <TitleCell
+      href={hidden ? undefined : `/artifacts/${encodeURIComponent(id)}`}
+      title={title}
+      description={description}
     />
   )
 }

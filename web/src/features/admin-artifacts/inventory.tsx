@@ -11,6 +11,7 @@ import {
   LoadMore,
   SHARING_LABEL,
   StateView,
+  StatusMark,
   Timestamp,
   formatNumber,
   pluralize,
@@ -22,14 +23,13 @@ import {
 } from '../../patterns'
 import { SectionCard } from '../../patterns/SectionCard'
 import {
-  INVENTORY_CSV_CAP,
   adminArtifactsApi,
   inventoryCsvHref,
   type InventoryQuery,
   type InventoryRow,
   type WindowDays,
 } from './api'
-import { OwnerName } from './owner'
+import { ArtifactName, OwnerName } from './names'
 
 export interface InventoryContext {
   api: ApiClient
@@ -63,7 +63,7 @@ const KIND_WORDS: Record<InventoryRow['kind'], string> = {
 const STATUS_WORDS: Record<string, string> = {
   draft: 'Draft',
   final: 'Final',
-  trashed: 'In the bin',
+  trashed: 'Trash',
 }
 
 const OWNER_WORDS: Record<InventoryRow['owner']['state'], string> = {
@@ -208,7 +208,9 @@ function days(selection: FacetSelection, key: string): number | undefined {
 }
 
 export function inventoryQuery(ctx: InventoryContext): InventoryQuery {
-  const [sort, direction] = (inventoryOrder(ctx.order) ?? DEFAULT_INVENTORY_ORDER).split(':')
+  const [sort = 'last_activity', direction] = (
+    inventoryOrder(ctx.order) ?? DEFAULT_INVENTORY_ORDER
+  ).split(':')
   const f = ctx.filters
   return {
     window: ctx.window,
@@ -227,19 +229,6 @@ export function inventoryQuery(ctx: InventoryContext): InventoryQuery {
   }
 }
 
-function ArtifactCell({ row }: { row: InventoryRow }) {
-  return (
-    <div className="tw:flex tw:flex-col">
-      <span className={row.title_hidden ? 'tw:text-muted-foreground' : undefined} title={row.title}>
-        {row.title}
-      </span>
-      <span className="tw:text-sm tw:text-muted-foreground" title={row.artifact_id}>
-        {KIND_WORDS[row.kind]} · {row.artifact_id}
-      </span>
-    </div>
-  )
-}
-
 function sharingText(row: InventoryRow): string {
   const word = SHARING_WORDS[row.sharing]
   const extra = [
@@ -249,10 +238,10 @@ function sharingText(row: InventoryRow): string {
   return extra.length > 0 ? `${word}, ${extra.join(', ')}` : word
 }
 
-function statusText(row: InventoryRow): string {
-  if (row.import_state === 'importing') return 'Importing'
-  if (row.import_state) return 'Import failed'
-  return STATUS_WORDS[row.status] ?? row.status
+function StatusCell({ row }: { row: InventoryRow }) {
+  if (row.import_state === 'importing') return <StatusMark tone="running" label="Importing" quiet />
+  if (row.import_state) return <StatusMark tone="failed" label="Import failed" quiet />
+  return <>{STATUS_WORDS[row.status] ?? row.status}</>
 }
 
 function opensText(row: InventoryRow): string {
@@ -261,7 +250,18 @@ function opensText(row: InventoryRow): string {
 }
 
 const COLUMNS: Column<InventoryRow>[] = [
-  { id: 'artifact', header: 'Artifact', cell: (row) => <ArtifactCell row={row} /> },
+  {
+    id: 'artifact',
+    header: 'Artifact',
+    cell: (row) => (
+      <ArtifactName
+        id={row.artifact_id}
+        title={row.title}
+        hidden={row.title_hidden}
+        description={`${KIND_WORDS[row.kind]} · ${row.artifact_id}`}
+      />
+    ),
+  },
   {
     id: 'owner',
     header: 'Owner',
@@ -276,7 +276,13 @@ const COLUMNS: Column<InventoryRow>[] = [
     ),
   },
   { id: 'sharing', header: 'Sharing', col: { width: '160px' }, cell: sharingText },
-  { id: 'status', header: 'Status', col: { width: '110px' }, compact: 'hide', cell: statusText },
+  {
+    id: 'status',
+    header: 'Status',
+    col: { width: '110px' },
+    compact: 'hide',
+    cell: (row) => <StatusCell row={row} />,
+  },
   {
     id: 'opens',
     header: 'Opens',
@@ -334,13 +340,14 @@ export function InventoryPanel({ ctx }: { ctx: InventoryContext }) {
     void pages.fetchNextPage().then((result) => {
       if (snapshotChanged(result.error)) void queryClient.resetQueries({ queryKey })
     })
-  const tooMany = total > INVENTORY_CSV_CAP
+  const csvCap = first?.csv_row_cap ?? 0
+  const tooMany = total > csvCap
   const download = tooMany ? (
     <Button
       type="button"
       variant="secondary"
       size="small"
-      disabledReason={`Narrow the list to ${formatNumber(INVENTORY_CSV_CAP)} artifacts or fewer to download it.`}
+      disabledReason={`Narrow the list to ${formatNumber(csvCap)} artifacts or fewer to download it.`}
     >
       Download CSV
     </Button>

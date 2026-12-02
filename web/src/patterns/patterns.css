@@ -488,6 +488,10 @@
   text-decoration: underline;
 }
 
+.title-cell__plain {
+  color: var(--ds-text-secondary);
+}
+
 .title-cell__desc {
   display: block;
   width: 0;
