@@ -120,6 +120,8 @@ describe('skills', () => {
     const other = skill('ops')
     expect(skillSplit([own, other], ['curated-m/sales'])).toEqual({ own: [own], other: [other] })
     expect(skillSplit([own, other], ['m/sales'])).toEqual({ own: [own], other: [other] })
+    const twin = skill('sales', { marketplace_id: 'curated-m' })
+    expect(skillSplit([own, twin], ['curated-m/sales'])).toEqual({ own: [twin], other: [own] })
     expect(skillSplit([own, other], [])).toEqual({ own: [], other: [own, other] })
   })
 

@@ -9,6 +9,7 @@ import {
   pluginLabel,
   pluginToggled,
   purchasedConnections,
+  scopeIds,
   surfaceSummary,
   toolsHealthLine,
   unknownConnection,
@@ -128,11 +129,23 @@ describe('marketplace pool', () => {
   it('treats the listing id and the stored id of one item as the same plugin', () => {
     const skill: MarketplaceItem = { ...item('flea-abc', 'Churn review'), source: 'flea' }
     const plugin = item('curated-mkt/reports', 'Reports')
-    expect(holdsPlugin(['abc', 'mkt/reports'], skill)).toBe(true)
-    expect(holdsPlugin(['abc', 'mkt/reports'], plugin)).toBe(true)
-    expect(holdsPlugin(['other'], plugin)).toBe(false)
-    expect(pluginToggled(['abc', 'flea-abc', 'mkt/reports'], skill)).toEqual(['mkt/reports'])
-    expect(pluginToggled(['mkt/reports'], skill)).toEqual(['mkt/reports', 'flea-abc'])
+    const taken = scopeIds([skill, plugin])
+    expect(holdsPlugin(['abc', 'mkt/reports'], skill, taken)).toBe(true)
+    expect(holdsPlugin(['abc', 'mkt/reports'], plugin, taken)).toBe(true)
+    expect(holdsPlugin(['other'], plugin, taken)).toBe(false)
+    expect(pluginToggled(['abc', 'flea-abc', 'mkt/reports'], skill, taken)).toEqual(['mkt/reports'])
+    expect(pluginToggled(['mkt/reports'], skill, taken)).toEqual(['mkt/reports', 'flea-abc'])
+  })
+
+  it('keeps a plugin whose scope id is another plugin’s listing id', () => {
+    const team = item('curated-team/reports', 'Reports')
+    const curatedTeam = item('curated-curated-team/reports', 'Reports')
+    const taken = scopeIds([team, curatedTeam])
+    const both = ['team/reports', 'curated-team/reports']
+    expect(pluginToggled(both, team, taken)).toEqual(['curated-team/reports'])
+    expect(pluginToggled(both, curatedTeam, taken)).toEqual(['team/reports'])
+    expect(holdsPlugin(['curated-team/reports'], team, taken)).toBe(false)
+    expect(pluginToggled([], team, taken)).toEqual(['team/reports'])
   })
 
   it('humanises an unknown plugin id', () => {

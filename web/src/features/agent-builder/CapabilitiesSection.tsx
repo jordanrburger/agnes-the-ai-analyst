@@ -13,6 +13,7 @@ import {
   holdsPlugin,
   pluginIds,
   pluginToggled,
+  scopeIds,
   signInModeOf,
   toggled,
   toolsHealthLine,
@@ -85,8 +86,11 @@ export function CapabilitiesSection({
   const withheld = agent.tools_health.tools_unavailable
   const pool = plugins ?? []
   const connPool = connections ?? []
-  const attached = pool.filter((item) => holdsPlugin(agent.plugins, item))
-  const unknown = agent.plugins.filter((id) => !pool.some((item) => pluginIds(item).includes(id)))
+  const taken = scopeIds(pool)
+  const attached = pool.filter((item) => holdsPlugin(agent.plugins, item, taken))
+  const unknown = agent.plugins.filter(
+    (id) => !pool.some((item) => pluginIds(item, taken).includes(id)),
+  )
   const attachedConn = connPool.filter((connection) => agent.connections.includes(connection.id))
   const unknownConn = agent.connections.filter((id) => !connPool.some((entry) => entry.id === id))
   const strayWithheld = withheldFor(withheld, null)
@@ -144,7 +148,7 @@ export function CapabilitiesSection({
               !readOnly && (
                 <RemoveButton
                   label={item.name}
-                  onClick={() => onEdit('plugins', pluginToggled(agent.plugins, item))}
+                  onClick={() => onEdit('plugins', pluginToggled(agent.plugins, item, taken))}
                 />
               )
             }
