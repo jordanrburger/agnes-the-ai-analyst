@@ -201,7 +201,7 @@ WITH RECURSIVE edges(child, parent) AS (
     UNION
     SELECT edges.child FROM edges JOIN skipped ON edges.parent = skipped.oid
 )
-SELECT CASE WHEN s.oid IS NULL THEN '-' ELSE '+' END || CASE WHEN strpos(n.nspname || c.relname, E'\n') > 0 THEN E'!\n!' ELSE n.nspname || ' ' || c.relname || E'\n' || format('%I.%I', n.nspname, c.relname) END
+SELECT CASE WHEN s.oid IS NULL THEN '-' ELSE '+' END || regexp_replace(n.nspname || ' ' || c.relname, E'[\r\n]', ' ', 'g') || E'\n' || regexp_replace(format('%I.%I', n.nspname, c.relname), E'[\r\n]', ' ', 'g')
 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace LEFT JOIN skipped s ON s.oid = c.oid
 WHERE c.relkind IN ('r', 'p') AND n.nspname NOT IN ('pg_catalog', 'information_schema');
 SQL
@@ -315,7 +315,7 @@ pg_quick_check() {
     work=$(mktemp -d) || return 1
     if ! pg_restore_from_dump "$dump_file" --list > "$work/toc" \
         || ! agnes_quick_check_skip_list "$dump_file" > "$work/skip" \
-        || ! QUICK_CHECK_WORK="$work" awk 'BEGIN { work = ENVIRON["QUICK_CHECK_WORK"]; out = work "/skipped"; printf "" > out; while ((got = (getline key < (work "/skip"))) > 0) { if ((getline shown < (work "/skip")) <= 0) exit 1; mark = substr(key, 1, 1); key = substr(key, 2); if (key == "!") { if (mark == "+") exit 1; continue } if (key in known) { if (mark == "+" || (key in skipped)) exit 1; continue } known[key] = 1; if (mark == "+") skipped[key] = shown } if (got < 0) exit 1 } $4 == "TABLE" && $5 == "DATA" && match($0, / [^ ]*$/) { rest = substr($0, 1, RSTART - 1); key = substr(rest, index(rest, " TABLE DATA ") + 12); if (key in skipped) { rest = key " "; for (other in known) if (other != key && index(rest, other " ") == 1) exit 1; print skipped[key] > out; next } } { print }' "$work/toc" > "$work/filtered" \
+        || ! QUICK_CHECK_WORK="$work" awk 'BEGIN { work = ENVIRON["QUICK_CHECK_WORK"]; out = work "/skipped"; printf "" > out; while ((got = (getline key < (work "/skip"))) > 0) { if ((getline shown < (work "/skip")) <= 0) exit 1; mark = substr(key, 1, 1); key = substr(key, 2); if (key in known) { if (mark == "+" || (key in skipped)) exit 1; continue } known[key] = 1; if (mark == "+") skipped[key] = shown } if (got < 0) exit 1 } $4 == "TABLE" && $5 == "DATA" { tail = substr($0, index($0, " TABLE DATA ") + 12); hits = 0; hit_skipped = 0; for (i = 1; i <= length(tail); i++) if (substr(tail, i, 1) == " ") { key = substr(tail, 1, i - 1); if (key in known) { hits++; found = key; if (key in skipped) hit_skipped = 1 } } if (hit_skipped && hits > 1) exit 1; if (hit_skipped) { print skipped[found] > out; next } } { print }' "$work/toc" > "$work/filtered" \
         || ! docker exec -i "$POSTGRES_CONTAINER" sh -c "cat > $list_container" < "$work/filtered"; then
         rm -rf "$work"
         return 1
