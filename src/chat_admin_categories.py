@@ -44,7 +44,16 @@ def _create_user_body_category(body: Any) -> str:
     return "accounts"
 
 
+def _brain_score_question_body_category(body: Any) -> str:
+    if not isinstance(body, dict):
+        return "deletes_and_purges"
+    if body.get("remove_persona_ids"):
+        return "fixed:person_only"
+    return "knowledge"
+
+
 BODY_CLASSIFIERS: dict[str, Callable[[Any], str]] = {
+    "PATCH /api/admin/brain-score/questions/{question_id}": _brain_score_question_body_category,
     "POST /api/users": _create_user_body_category,
     "POST /api/jobs": _jobs_body_category,
     "POST /api/admin/server-config": _server_config_body_category,
@@ -104,6 +113,15 @@ ROUTE_CATEGORIES: dict[str, str] = {
     "POST /api/admin/artifacts/{artifact_id}/transfer-ownership": "ownership_transfers",
     "POST /api/admin/authoring-suggestions/{sid}/reject": "knowledge",
     "POST /api/admin/bigquery/test-connection": "secrets_and_sign_in",
+    "DELETE /api/admin/brain-score/personas/{persona_id}": "deletes_and_purges",
+    "DELETE /api/admin/brain-score/questions/{question_id}": "deletes_and_purges",
+    "POST /api/admin/brain-score/sets": "knowledge",
+    "PATCH /api/admin/brain-score/sets/{set_id}": "knowledge",
+    "POST /api/admin/brain-score/sets/{set_id}/archive": "knowledge",
+    "POST /api/admin/brain-score/sets/{set_id}/pin": "knowledge",
+    "POST /api/admin/brain-score/sets/{set_id}/questions": "knowledge",
+    "POST /api/admin/brain-score/sets/{set_id}/questions/reorder": "knowledge",
+    "POST /api/admin/brain-score/sets/{set_id}/unarchive": "knowledge",
     "POST /api/admin/cache-warmup/run": "tables",
     "POST /api/admin/certification-requests/{request_id}/resolve": "knowledge",
     "POST /api/admin/certified-queries/{query_id}/check": "semantic",
