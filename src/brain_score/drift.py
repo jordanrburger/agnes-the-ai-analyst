@@ -4,10 +4,10 @@ import json
 from decimal import Decimal
 from typing import Any
 
-from src.brain_score.grading.answer import stated_values
+from src.brain_score.grading.answer import lone_figure, stated_values
 from src.brain_score.grading.numbers import Amount, readings, rounded_match
-from src.brain_score.grading.path import support_value, trusted_calls
-from src.brain_score.grading.trace import canonical_json, tool_numbers, trace_summary
+from src.brain_score.grading.path import period_numbers, support_value, trusted_calls
+from src.brain_score.grading.trace import canonical_json, trace_summary
 from src.brain_score.types import Checks, ExpectedValue, ToolResult
 
 _RETURNED_MAX = 2000
@@ -17,8 +17,8 @@ def _hits(a: Amount, v: ExpectedValue) -> bool:
     return any(abs(r - v.value) <= v.tolerance for r in readings(a)) or rounded_match(a, v.value)
 
 
-def _new_value(a: Amount, item: ToolResult) -> Decimal | None:
-    found = {support_value(a, n, Decimal(0)) for n in tool_numbers(item)}
+def _new_value(a: Amount, item: ToolResult, period: str | None) -> Decimal | None:
+    found = {support_value(a, n, Decimal(0)) for n in period_numbers(item, period)}
     found.discard(None)
     return found.pop() if len(found) == 1 else None
 
@@ -78,6 +78,8 @@ def detect_drift(trace: list[ToolResult], answer: str, checks: Checks, last_righ
         return None
     v = checks.values[0]
     stated = stated_values(answer, checks)
+    if not stated and (lone := lone_figure(answer, checks)) is not None:
+        stated = [lone]
     if len(stated) != 1 or _hits(stated[0], v):
         return None
     amount = stated[0]
@@ -85,7 +87,7 @@ def detect_drift(trace: list[ToolResult], answer: str, checks: Checks, last_righ
     trusted = trusted_calls(trace, (None, None), _hashes(entries))
     for index in sorted(trusted):
         item = trace[index]
-        new_value = _new_value(amount, item)
+        new_value = _new_value(amount, item, v.period)
         if new_value is None or abs(new_value - v.value) <= v.tolerance:
             continue
         params = trace_summary([item])[0]["params"]

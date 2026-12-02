@@ -306,6 +306,7 @@ SCORING_READ_POSTS: tuple[re.Pattern[str], ...] = (
     re.compile(r"^/api/semantic-models/validate-query$"),
     re.compile(r"^/api/(graph|facts)/(search|neighbors|edges|aggregate)$"),
     re.compile(r"^/api/mcp/http/?$"),
+    re.compile(r"^/api/collections/[^/]+/document-counts$"),
 )
 
 SCORING_REFUSED_GETS: tuple[re.Pattern[str], ...] = (

@@ -272,6 +272,7 @@ class BrainScoreDefinitionListOut(BaseModel):
     data: list[BrainScoreDefinitionOut]
     has_more: bool
     next_cursor: str | None
+    approved_only: bool
 
 
 def _path_sent(body: BrainScoreQuestionIn) -> dict | None:
@@ -280,7 +281,11 @@ def _path_sent(body: BrainScoreQuestionIn) -> dict | None:
 
 @router.get("/summary", response_model=BrainScoreSummaryOut | None)
 def get_summary(admin: dict = Depends(require_admin)):
-    """The pinned set's score, change and what needs attention (the Brain menu line); null with no pinned set."""
+    """The headline set's title, score, change and what needs attention (the Brain menu line).
+
+    The headline set is the pinned set; with none pinned, the set with the most recently finished run, else the
+    oldest set. Null when there is no unarchived set.
+    """
     return service.summary(admin)
 
 
@@ -456,9 +461,11 @@ def find_definitions(
     admin: dict = Depends(require_admin),
     conn: Any = Depends(_get_db),
 ):
-    """Readable approved metrics and certified queries matching `q` (the Should use picker), at most 20.
+    """Definitions matching `q` for the Should use picker, at most 20.
 
-    With `exact=true` only definitions named exactly `q` (ignoring case) are listed, filtered before the cut.
+    With metric governance on (`approved_only`), only approved metrics and certified queries are
+    listed; with it off, every readable metric is. With `exact=true` only definitions named exactly
+    `q` (ignoring case) are listed, filtered before the cut.
     """
     governed = get_metric_governance_enabled()
     search = None if exact else (q or None)
@@ -488,4 +495,9 @@ def find_definitions(
     if exact:
         found = [d for d in found if d["name"].casefold() == q.strip().casefold()]
     found.sort(key=lambda d: (d["name"].casefold(), d["kind"], d["id"]))
-    return {"data": found[:DEFINITIONS_SHOWN], "has_more": len(found) > DEFINITIONS_SHOWN, "next_cursor": None}
+    return {
+        "data": found[:DEFINITIONS_SHOWN],
+        "has_more": len(found) > DEFINITIONS_SHOWN,
+        "next_cursor": None,
+        "approved_only": governed,
+    }

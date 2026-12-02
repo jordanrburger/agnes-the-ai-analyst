@@ -235,13 +235,16 @@ class BrainScoreRepository:
             conn.execute(sa.text("UPDATE brain_score_sets SET pinned = false WHERE pinned"))
             conn.execute(sa.text("UPDATE brain_score_sets SET pinned = true WHERE id = :id"), {"id": set_id})
 
-    def pinned_set(self) -> dict | None:
+    def headline_set(self) -> dict | None:
         with self._engine.connect() as conn:
             return _one(
                 conn.execute(
                     sa.text(
-                        "SELECT * FROM brain_score_sets WHERE archived_at IS NULL "
-                        "ORDER BY pinned DESC, created_at, id LIMIT 1"
+                        "SELECT s.* FROM brain_score_sets s WHERE s.archived_at IS NULL "
+                        "ORDER BY s.pinned DESC, "
+                        "(SELECT max(r.finished_at) FROM brain_score_runs r "
+                        "WHERE r.set_id = s.id AND r.status = 'finished') DESC NULLS LAST, "
+                        "s.created_at, s.id LIMIT 1"
                     )
                 )
             )
@@ -686,6 +689,18 @@ class BrainScoreRepository:
     def get_run(self, run_id: str) -> dict | None:
         with self._engine.connect() as conn:
             return _one(conn.execute(sa.text("SELECT * FROM brain_score_runs WHERE id = :id"), {"id": run_id}))
+
+    def latest_finished_run(self, set_id: str) -> dict | None:
+        with self._engine.connect() as conn:
+            return _one(
+                conn.execute(
+                    sa.text(
+                        "SELECT * FROM brain_score_runs WHERE set_id = :s AND status = 'finished' "
+                        "ORDER BY finished_at DESC NULLS LAST, started_at DESC, id DESC LIMIT 1"
+                    ),
+                    {"s": set_id},
+                )
+            )
 
     def run_by_idempotency_key(self, set_id: str, idempotency_key: str) -> dict | None:
         with self._engine.connect() as conn:
