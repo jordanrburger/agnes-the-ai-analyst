@@ -20,7 +20,7 @@ function rows(brand: string) {
     {
       key: 'marks',
       title: 'The marks',
-      body: 'Each answer gets one: Right, Wrong, Asked back, Answer changed, or "Refused, as expected" where the person must not get an answer. Refusals and leaks, a figure the person must not see, count on their own lines, never in the score. Answer changed waits for you to confirm it.',
+      body: 'Each answer gets one: Right, Wrong, "Refused, as expected" where the person must not get an answer, Leak (a figure the person must not see), Asked back, Answer changed (waits for you to confirm it), Needs a look, Incomplete, Skipped (the budget ran out) or Failed. Refusals and leaks count on their own lines, never in the score.',
     },
     {
       key: 'cost',

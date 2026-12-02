@@ -331,7 +331,7 @@ function PathPicker({
               state="nothing_found"
               message={
                 found.data?.approvedOnly
-                  ? 'Only approved metrics and certified queries are listed.'
+                  ? 'Only approved metrics and certified queries are listed. Try another word, or leave this empty to accept any approved definition.'
                   : 'No certified queries or metrics match.'
               }
             />
