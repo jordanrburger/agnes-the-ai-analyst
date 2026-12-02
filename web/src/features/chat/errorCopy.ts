@@ -70,8 +70,18 @@ export const PLUGINS_UNVERIFIABLE = 'session_plugins_unverifiable'
 
 export const CONTINUE_WITHOUT_PLUGINS = 'continue_without_plugins'
 
-export const PLUGINS_UNVERIFIABLE_COPY =
-  "This conversation's plugins can't be checked right now. You can continue without plugins, or try again later."
+export const PLUGINS_UNVERIFIABLE_COPY = "This conversation can't continue right now."
+
+const PLUGINS_UNVERIFIABLE_DETAIL =
+  "This conversation's plugins can't be checked right now. Try again later."
+
+const WITHOUT_PLUGINS_DETAIL =
+  'If you continue without plugins, the agent works without its skills and plugins until the check works again.'
+
+export const pluginCheckDetail = (rawMessage: string, withoutPlugins: boolean) =>
+  [rawMessage.trim() || PLUGINS_UNVERIFIABLE_DETAIL, withoutPlugins ? WITHOUT_PLUGINS_DETAIL : '']
+    .filter(Boolean)
+    .join(' ')
 
 export const PLUGIN_CHECK_FAILED_COPY =
   "Couldn't change this conversation to continue without plugins. Try again in a moment."
@@ -172,7 +182,7 @@ export const chatErrorCopy = (
   const both = `${k} ${msg}`
   const words = say(brand)
   if (isReadOnlyKind(k)) return msg || readOnlyCopy(k)
-  if (k === PLUGINS_UNVERIFIABLE) return msg || PLUGINS_UNVERIFIABLE_COPY
+  if (k === PLUGINS_UNVERIFIABLE) return PLUGINS_UNVERIFIABLE_COPY
   const unknownCmd = /unknown command:\s*(\/?[\w:.-]+)/i.exec(both)
   if (unknownCmd) {
     return (

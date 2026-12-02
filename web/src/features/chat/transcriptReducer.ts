@@ -23,6 +23,7 @@ import {
   chatErrorRetryable,
   chatErrorTone,
   isReadOnlyKind,
+  pluginCheckDetail,
   PLUGINS_UNVERIFIABLE,
   CONTINUE_WITHOUT_PLUGINS,
   RESTARTING_NOTICE_ID,
@@ -1257,6 +1258,7 @@ const onError = (state: TranscriptState, frame: ErrorFrame, now: number, brand: 
     retryAfterSeconds: frame.retry_after_seconds,
   })
   const restarting = kind === 'server_restarting'
+  const withoutPlugins = !!frame.actions?.includes(CONTINUE_WITHOUT_PLUGINS)
   const base = withoutRestartNotice(delivered)
   const items = notice(
     { ...state, items: base },
@@ -1264,14 +1266,18 @@ const onError = (state: TranscriptState, frame: ErrorFrame, now: number, brand: 
       id: restarting ? RESTARTING_NOTICE_ID : `notice-${frame.id ?? frame.seq ?? now}`,
       tone: chatErrorTone(raw, kind),
       text,
-      details: restarting ? undefined : chatErrorDetail(raw, kind) || undefined,
+      details: restarting
+        ? undefined
+        : kind === PLUGINS_UNVERIFIABLE
+          ? pluginCheckDetail(raw, withoutPlugins)
+          : chatErrorDetail(raw, kind) || undefined,
       resumable,
       retry,
       resendId: frame.client_msg_id && !frame.persisted ? frame.client_msg_id : undefined,
       ...(kind === PLUGINS_UNVERIFIABLE
         ? {
             pluginsCheck: {
-              withoutPlugins: !!frame.actions?.includes(CONTINUE_WITHOUT_PLUGINS),
+              withoutPlugins,
             },
           }
         : {}),

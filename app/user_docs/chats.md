@@ -425,8 +425,9 @@ computer's files. If that cleanup cannot be confirmed, your message is not
 answered and the chat says so; send it again in a minute.
 
 Sometimes {{ brand }} can't check which plugins a conversation may use, for
-example because the account it runs as was deactivated. The conversation then pauses and says
-why, who can fix it (usually an admin), and offers two choices:
+example because the account it runs as was deactivated. The conversation then pauses with a
+short notice; its **Details** say why and who can fix it (usually an admin). It
+offers two choices:
 
 - **Continue without plugins** starts the conversation again with no plugins.
   It stays that way until the check works again; then the plugins come back

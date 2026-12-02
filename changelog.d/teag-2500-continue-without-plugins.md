@@ -3,8 +3,8 @@
   or unreadable plugin record now starts the conversation on a fresh sandbox,
   and an agent that moved to a new owner continues with the new owner's
   plugins. When the check can't run at all, for example because the account the
-  conversation runs as was deactivated, it says why and who can fix it, and
-  offers **Continue without plugins** and **Retry** instead of asking you to
+  conversation runs as was deactivated, it pauses with a
+  short notice whose **Details** say why and who can fix it, and offers **Continue without plugins** and **Retry** instead of asking you to
   start a new conversation. An agent whose owner's account is deactivated stays
   paused, so its conversations offer only **Retry**, and a conversation whose agent
   was deleted says so and stays readable. The same choice is in the API
