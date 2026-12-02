@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useMemo, useState } from 'react'
+import { Fragment, useMemo, useState } from 'react'
 import type { ApiClient } from '../../api/client'
-import { ConfirmAction, ListRow, OverflowMenu, relativeAgo } from '../../patterns'
+import { ConfirmAction, CopyValue, ListRow, OverflowMenu, relativeAgo } from '../../patterns'
 import { autonomyApi } from '../agent-builder/autonomyApi'
 import type { Trigger } from '../agent-builder/autonomyModel'
 
@@ -45,27 +45,31 @@ export function TriggersBlock({
   return (
     <div className="agent-panel-compact__triggers" aria-label="Triggers">
       {rows.map((trigger) => (
-        <ListRow
-          key={trigger.id}
-          interactive={false}
-          title={trigger.name}
-          sub={`When ${trigger.verifier === 'none' ? 'a request' : trigger.verifier} sends an event · ${firedLine(trigger)}${trigger.enabled ? '' : ' · Paused'}`}
-          muted={!trigger.enabled}
-          action={
-            manage ? (
-              <OverflowMenu
-                label={`More for ${trigger.name}`}
-                items={[
-                  {
-                    label: trigger.enabled ? 'Pause' : 'Turn on',
-                    onSelect: () => toggle.mutate(trigger),
-                  },
-                  { label: 'Delete…', danger: true, onSelect: () => setRemoving(trigger) },
-                ]}
-              />
-            ) : undefined
-          }
-        />
+        <Fragment key={trigger.id}>
+          <ListRow
+            interactive={false}
+            title={trigger.name}
+            sub={`When ${trigger.verifier === 'none' ? 'a request' : trigger.verifier} sends an event · ${firedLine(trigger)}${trigger.enabled ? '' : ' · Paused'}`}
+            muted={!trigger.enabled}
+            action={
+              manage ? (
+                <OverflowMenu
+                  label={`More for ${trigger.name}`}
+                  items={[
+                    {
+                      label: trigger.enabled ? 'Pause' : 'Turn on',
+                      onSelect: () => toggle.mutate(trigger),
+                    },
+                    { label: 'Delete…', danger: true, onSelect: () => setRemoving(trigger) },
+                  ]}
+                />
+              ) : undefined
+            }
+          />
+          {manage ? (
+            <CopyValue label="Address" value={trigger.fire_url} copiedLabel="Copied" />
+          ) : null}
+        </Fragment>
       ))}
       <ConfirmAction
         open={removing !== null}

@@ -5,7 +5,6 @@ import { AgentAvatar } from '../../patterns/AgentAvatar'
 import { LeaveGuard } from '../../patterns/leaveGuard'
 import type { AgentTemplate } from './api'
 import { writeBuilderBrief } from './builderBrief'
-import { builderRetired } from './model'
 
 const TEAM = ['analyst', 'watcher', 'digest', 'brief']
 
@@ -20,7 +19,7 @@ const TRAITS = [
 
 export const STARTERS_SHOWN = 3
 export const PAGE_STARTERS_SHOWN = 6
-export const blankAgentHref = () => (builderRetired() ? '/agents' : '/agents/build?new=1')
+export const blankAgentHref = () => '/agents'
 
 export interface WelcomeTemplateGroup {
   key: string

@@ -1,5 +1,4 @@
 import type { ApiClient } from './api/client'
-import { builderRetiredIn } from './features/agents-list/retired'
 import { dropGateAnswer, readArtifactForGate } from './artifactOpen'
 import {
   type Bootstrap,
@@ -373,7 +372,6 @@ export const ENTITY_CHECKS: Record<string, EntityCheck> = {
 }
 
 const WALLET_ACCESS = new Set(['wallet', 'wallet_settings'])
-const AGENTS_BUILDER_KEYS = ['new', 'template']
 const LIBRARY_BANDS = new Set([
   'apps',
   'skills',
@@ -424,7 +422,7 @@ export function offFor(
 export function retiredBuilderTarget(search: URLSearchParams): string {
   if (search.get('open')) {
     const kept = new URLSearchParams()
-    for (const key of ['open', 'schedule'])
+    for (const key of ['open', 'schedule', 'ask'])
       if (search.get(key)) kept.set(key, search.get(key) ?? '')
     return `/agents?${kept.toString()}`
   }
@@ -437,18 +435,11 @@ export function clientRedirect(
   search: URLSearchParams,
   pathname: string,
 ): string | null {
-  const retired = builderRetiredIn(bootstrap.switches)
   if (entry.redirect === 'agents_builder') {
-    if (retired) {
-      if (search.get('open') && search.get('section')) return retiredBuilderTarget(search)
-      return search.get('new') || search.get('template') ? '/agents' : null
-    }
-    const opens =
-      (search.get('open') && search.get('section')) ||
-      AGENTS_BUILDER_KEYS.some((key) => search.get(key))
-    return opens ? `/agents/build?${search.toString()}` : null
+    if (search.get('open') && search.get('section')) return retiredBuilderTarget(search)
+    return search.get('new') || search.get('template') ? '/agents' : null
   }
-  if (entry.redirect === 'agent_builder' && retired) return retiredBuilderTarget(search)
+  if (entry.redirect === 'agent_builder') return retiredBuilderTarget(search)
   if (entry.redirect === 'library_named') {
     return libraryMoves(bootstrap, search) ? `${pathname}?${search.toString()}` : null
   }
