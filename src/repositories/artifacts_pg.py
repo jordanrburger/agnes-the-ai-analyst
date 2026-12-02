@@ -489,7 +489,7 @@ def _memory_candidates_sql(where: str, *, pages: bool) -> str:
           SELECT scored.*, row_number() OVER (PARTITION BY artifact_id ORDER BY sim DESC, page_id, ordinal) AS rn
             FROM scored
         ), top AS (
-          SELECT artifact_id FROM ranked WHERE rn = 1 AND near ORDER BY sim DESC, artifact_id LIMIT :limit
+          SELECT artifact_id FROM ranked WHERE rn = 1 ORDER BY sim DESC, artifact_id LIMIT :limit
         ), counted AS (
           SELECT artifact_id, max(rn) AS found FROM ranked GROUP BY artifact_id
         ), short AS (
@@ -519,42 +519,34 @@ def _semantic_candidates_sql(
     sim = "1 - (s.embedding <=> CAST(:qv AS vector))"
     if dims is None:
         pool = ""
-        near = "TRUE"
-        in_pool = ""
+        source = "artifact_search_sections s"
     else:
         nearest = (
-            search_mirror.nearest_artifacts_sql(index_model, dims)
+            search_mirror.nearest_section_keys_sql(index_model, dims)
             if index_model
-            else f"""SELECT s.artifact_id
+            else f"""SELECT s.artifact_id, s.page_id, s.ordinal
                 FROM artifact_search_sections s
-               WHERE vector_dims(s.embedding) = {dims}
+               WHERE vector_dims(s.embedding) = {dims} AND s.model_fingerprint = :fp
                ORDER BY s.embedding::vector({dims}) <=> CAST(:qv AS vector({dims}))
                LIMIT :ann"""
         )
         pool = f"""ann AS MATERIALIZED (
               {nearest}
-            ), pool AS (
-              SELECT artifact_id FROM ann
-              UNION
-              SELECT unnest(CAST(:include_ids AS varchar[]))
             ), """
-        near = "s.artifact_id IN (SELECT artifact_id FROM ann)"
-        in_pool = (
-            "AND s.artifact_id = ANY(ARRAY(SELECT artifact_id FROM pool))"
-            if index_model
-            else "AND s.artifact_id IN (SELECT artifact_id FROM pool)"
+        source = (
+            "ann a JOIN artifact_search_sections s ON s.artifact_id = a.artifact_id "
+            "AND s.page_id = a.page_id AND s.ordinal = a.ordinal"
         )
     return f"""
         WITH {pool}scored AS (
           SELECT s.artifact_id, p.title, s.page_id, ap.title AS page_title, s.heading_path, s.text, s.ordinal,
-                 s.version_number, {_WINDOW_COLUMNS}, {sim} AS sim, {near} AS near
-            FROM artifact_search_sections s
+                 s.version_number, {_WINDOW_COLUMNS}, {sim} AS sim
+            FROM {source}
             JOIN artifacts p ON p.id = s.artifact_id
             LEFT JOIN artifact_pages ap ON ap.id = s.page_id AND ap.artifact_id = s.artifact_id AND ap.kind = 'page'
             LEFT JOIN users u ON u.id = p.owner_user_id
             {_HEAD_VERSION_JOIN}
            WHERE {where}
-             {in_pool}
              AND {page_rows}
              AND p.status <> 'trashed'
              AND s.version_number = p.head_version
@@ -564,7 +556,7 @@ def _semantic_candidates_sql(
           SELECT scored.*, row_number() OVER (PARTITION BY artifact_id ORDER BY sim DESC, page_id, ordinal) AS rn
             FROM scored
         ), top AS (
-          SELECT artifact_id FROM ranked WHERE rn = 1 AND near ORDER BY sim DESC, artifact_id LIMIT :limit
+          SELECT artifact_id FROM ranked WHERE rn = 1 ORDER BY sim DESC, artifact_id LIMIT :limit
         )
         SELECT r.artifact_id, r.title, r.page_id, r.page_title, r.heading_path, r.text, r.version_number,
                {_WINDOW_RESULT}, r.sim, r.rn, r.artifact_id IN (SELECT artifact_id FROM top) AS in_top
