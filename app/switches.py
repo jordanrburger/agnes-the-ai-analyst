@@ -1244,29 +1244,6 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="chat_user_memory",
-        purpose="rollout",
-        introduced="2026-10-02",
-        default_on_since="2026-11-26",
-        config_keys=("features", "chat_user_memory"),
-        env_var="",
-        kind="bool",
-        default=True,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Web chat remembers its user between conversations: "
-            "the agent saves a note (a standing preference, what the person works on) "
-            "automatically and the user can undo or edit it, and saved notes are loaded into "
-            "that user's own later conversations, never a shared one. Each user can choose to be "
-            "asked before a note is saved, "
-            "turn memory off for themselves or start a single conversation without it. "
-            "Requires a Postgres-backed instance and agent "
-            "profiles; on DuckDB the switch does nothing. Off: saved notes are kept and unused."
-        ),
-    ),
-    Switch(
         name="personal_memory_capture",
         purpose="rollout",
         introduced="2026-10-13",
@@ -1939,48 +1916,6 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="memory_defined_term_guard",
-        purpose="rollout",
-        issue=3839,
-        introduced="2026-11-04",
-        default_on_since="2026-11-18",
-        config_keys=("features", "memory_defined_term_guard"),
-        env_var="",
-        kind="bool",
-        default=True,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Knowledge that names an agreed metric or glossary term waits for a person even under automatic approval, "
-            "is not proposed to a domain shared with everyone, and also reaches Source gaps as a suggested change, "
-            "routed to the metric's owner when there is one. Delivered memory tells the agent that definitions come "
-            "first and to say when a team's rule differs. Off: it takes the normal memory path. Needs "
-            "`corporate_memory_v2` on. Read when a batch of signals starts and when memory is delivered."
-        ),
-    ),
-    Switch(
-        name="memory_check_early_stop",
-        purpose="rollout",
-        issue=5924,
-        introduced="2026-10-29",
-        default_on_since="2026-11-18",
-        config_keys=("corporate_memory_v2", "check_early_stop"),
-        env_var="",
-        kind="bool",
-        default=True,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Stops a memory check as soon as the proposal can no longer be verified, for example when the "
-            "runs with the proposal have all failed, or the runs without it have already passed, so the "
-            "remaining runs and the neighbouring-item runs are not paid for. The proposal ends as unverified "
-            "with the reason no lift, and the rates shown cover only the runs that happened. Needs "
-            "`corporate_memory_v2` on. Off: every run of every check completes, as before."
-        ),
-    ),
-    Switch(
         name="memory_settle_unproven",
         purpose="rollout",
         issue=3258,
@@ -1999,28 +1934,6 @@ SWITCHES: tuple[Switch, ...] = (
             "it, the checks are drafted again once and re-run; if they still fail, the proposal waits for a "
             "person as 'checks could not show this helps'. Off, or under `review`: every such proposal waits "
             "for a person, as before."
-        ),
-    ),
-    Switch(
-        name="memory_proposal_merge",
-        purpose="rollout",
-        issue=3258,
-        introduced="2026-10-21",
-        default_on_since="2026-11-18",
-        config_keys=("corporate_memory_v2", "proposal_merge"),
-        env_var="",
-        kind="bool",
-        default=True,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Keeps one piece of knowledge in one memory proposal. When the improvement run finds new knowledge "
-            "about the same task as an open proposal in the same domain and scope, such as a caveat to a "
-            "recipe, a model check combines them into that proposal with the evidence of both instead of opening "
-            "a second one. Reviewers can also merge two open proposals of one domain and scope, editing the "
-            "combined statement; the other proposal closes as merged and never reaches anyone. Needs "
-            "`corporate_memory_v2` on. Off: every piece of knowledge opens its own proposal, as before."
         ),
     ),
     Switch(
@@ -2185,7 +2098,7 @@ SWITCHES: tuple[Switch, ...] = (
             "outside their memory domains or one meant for a team they are not in. An answer becomes a taught "
             "signal and goes through proposal, check and approval; Not me stops that question for them. Each "
             "person can turn offers off in Settings, Memory. Loop health counts offers, answers and Not me. "
-            "Needs `corporate_memory_v2` and `chat_user_memory` on, since the setting lives on the Memory page. Postgres-only. Makes no LLM calls. Off: no offers are made."
+            "Needs `corporate_memory_v2` on and agent profiles on, since the setting lives on the Memory page. Postgres-only. Makes no LLM calls. Off: no offers are made."
         ),
     ),
     Switch(
@@ -2310,28 +2223,6 @@ SWITCHES: tuple[Switch, ...] = (
             "match fails, and datasets that stay unlinked are reported with a reason. The link is kept apart from "
             "the model's document, so it survives every sync. Off: the admin routes answer 409 feature_disabled "
             "and datasets resolve as before. Postgres-only."
-        ),
-    ),
-    Switch(
-        name="semantic_source_vault_token",
-        purpose="rollout",
-        issue=5762,
-        introduced="2026-10-27",
-        default_on_since="2026-11-26",
-        config_keys=("features", "semantic_source_vault_token_enabled"),
-        env_var="",
-        kind="bool",
-        default=True,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Store the git credential of a private-repository semantic source in the secrets vault instead of "
-            "naming a server environment variable: an admin pastes a token on the source (admin page or "
-            "`agnes admin semantic source set-secret`), it is encrypted at rest and never shown again. On: the "
-            "token is used for that source's clone ahead of `token_env`, and `PUT`/`DELETE "
-            "/api/admin/semantic-sources/{id}/secret` and `secret_stored` on the source exist. Off: only "
-            "`token_env` works, as before."
         ),
     ),
     Switch(

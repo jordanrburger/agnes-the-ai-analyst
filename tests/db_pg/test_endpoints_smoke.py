@@ -1643,18 +1643,14 @@ class TestMemoryReviewSmoke:
         again = c.post("/api/memory/autopilot/runs", json={"limit": 5, "rejected": True}, headers=h)
         assert again.status_code == 200 and again.json()["open"] == 0, again.text
 
-    def test_merge_answers_404_when_switched_off(self, seeded_app_both, monkeypatch):
-        from app import switches
-
+    def test_merge_answers_404_for_an_unknown_proposal(self, seeded_app_both):
         c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
         if seeded_app_both["backend"] == "duckdb":
             pytest.skip("the memory review API answers the typed 501 on DuckDB (test_lists)")
-        real = switches.switch_value
-        monkeypatch.setattr(switches, "switch_value", lambda name: name != "memory_proposal_merge" and real(name))
         body = {"other_id": "prop_y", "statement": "s", "expected_statement": "s", "expected_other_statement": "s"}
         r = c.post("/api/memory/proposals/prop_x/merge", json=body, headers=h)
         assert r.status_code == 404, r.text
-        assert r.json()["detail"] == {"error": "proposal_merge_disabled"}
+        assert r.json()["detail"] == {"error": "proposal_not_found"}
 
     def test_requires_a_curator(self, seeded_app_both):
         c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
@@ -6871,7 +6867,6 @@ class TestSemanticLayerSmoke:
         from cryptography.fernet import Fernet
 
         monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
-        monkeypatch.setattr("src.semantic.git_token.vault_token_enabled", lambda: True)
         c = seeded_app_both["client"]
         h = _admin_headers(seeded_app_both)
         created = c.post(

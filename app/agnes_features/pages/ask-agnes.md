@@ -63,7 +63,7 @@ once**, **Allow for session** or **Deny**. Denying is always safe.
 **Keep conversations in order** · Admin turns on [chat] — **Chats** lets you search,
 pin, rename, archive and delete them.
 
-**Let the chat remember your preferences** · Available [chat_user_memory] — The chat saves
+**Let the chat remember your preferences** · Available [user_memory] — The chat saves
 a note such as "answer in Czech" and shows it under the answer, where you can undo or edit
 it. **Settings › My memory** lists every note and lets you choose to be asked first.
 

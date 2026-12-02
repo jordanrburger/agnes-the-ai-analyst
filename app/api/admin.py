@@ -11274,14 +11274,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "approval_policy are not consulted. Everything else still waits for a person."
             ),
         },
-        "check_early_stop": {
-            "kind": "bool",
-            "default": _flag_default("corporate_memory_v2", "check_early_stop", False),
-            "hint": (
-                "Stop a memory check once the proposal can no longer be verified, instead of running every "
-                "remaining attempt and the neighbouring-item checks."
-            ),
-        },
         "settle_unproven": {
             "kind": "bool",
             "default": False,
@@ -11289,14 +11281,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Under approval_policy: auto, settle proposals whose checks show no gain: a new item the "
                 "assistant already answers right without closes as already known, and checks that fail with "
                 "and without it are drafted again once before the proposal waits for a person."
-            ),
-        },
-        "proposal_merge": {
-            "kind": "bool",
-            "default": _flag_default("corporate_memory_v2", "proposal_merge", False),
-            "hint": (
-                "Keep one piece of knowledge in one proposal: combine knowledge about the same task into the "
-                "open proposal of the same domain and scope, and let reviewers merge two waiting proposals."
             ),
         },
         "question_domain_coverage": {
@@ -13278,15 +13262,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "via the API."
             ),
         },
-        "semantic_source_vault_token_enabled": {
-            "kind": "bool",
-            "default": _flag_default("features", "semantic_source_vault_token_enabled", True),
-            "hint": (
-                "Lets an admin store the git token of a private-repository semantic source in the vault, on the "
-                "source's page or with `agnes admin semantic source set-secret`. ON by default. OFF: only a server "
-                "environment variable named in token_env gives a source a credential."
-            ),
-        },
         "unsaved_changes_guard": {
             "kind": "bool",
             "default": _flag_default("features", "unsaved_changes_guard", False),
@@ -13494,15 +13469,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "members of a responder group work the reports assigned to their group on My reports, get a Needs "
                 "you item when one is assigned or its reporter replies, and can reassign them and mark them "
                 "duplicates. OFF by default. Takes effect on the next report."
-            ),
-        },
-        "memory_defined_term_guard": {
-            "kind": "bool",
-            "default": _flag_default("features", "memory_defined_term_guard", False),
-            "hint": (
-                "Knowledge naming an agreed metric or glossary term waits for a person, is not proposed to everyone, "
-                "and is offered to the metric's owner as a suggested change. ON by default. Takes effect on the "
-                "next run of the improvement agent."
             ),
         },
         "memory_team_hint_scope": {
@@ -14006,20 +13972,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "or a lost server ends a running answer as interrupted instead of leaving it "
                 "spinning. ON by default. Needs a Postgres-backed instance. A deploy then ends "
                 "running answers instead of pausing them. Turn it off to keep pausing them."
-            ),
-        },
-        "chat_user_memory": {
-            "kind": "bool",
-            "default": _flag_default("features", "chat_user_memory", True),
-            "hint": (
-                "Web chat remembers its user between "
-                "conversations: the agent saves a note automatically, the user can "
-                "undo or edit it, and saved notes load into that user's own later "
-                "conversations, never a shared one or one started without memory. "
-                "Each user can choose to be asked before a note is saved or turn "
-                "memory off for themselves. ON by default. Requires a Postgres-backed "
-                "instance and agent profiles. Turning it off keeps saved notes and "
-                "stops using them."
             ),
         },
         "graph_merge_tools": {

@@ -643,6 +643,7 @@ def test_get_status_is_identical_across_backends(tmp_path, monkeypatch, pg_engin
     # the duration of this sweep, mirroring test_mutation_status_parity_sweep.py.
     monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
     monkeypatch.setattr("app.api.admin_session_taxonomy_health.hierarchy_enabled", lambda: True)
+    monkeypatch.setattr("app.chat.user_memory.chat_user_memory_available", lambda: False)
 
     from app.instance_config import reset_cache
 
@@ -650,7 +651,7 @@ def test_get_status_is_identical_across_backends(tmp_path, monkeypatch, pg_engin
         state = tmp_path / backend / "state"
         state.mkdir(parents=True, exist_ok=True)
         (state / "instance.yaml").write_text(
-            "features:\n  monitored_indicators: true\n  chat_user_memory: false\n"
+            "features:\n  monitored_indicators: true\n"
             "  telemetry_health: false\n  quiet_telemetry: false\n"
         )
     reset_cache()

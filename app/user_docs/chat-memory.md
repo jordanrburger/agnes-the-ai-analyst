@@ -3,7 +3,7 @@ title: What the chat remembers about you
 summary: How {{ brand }} can remember a standing preference, what you work on or the people you work with, how it looks up what you said in an earlier chat, how you undo, edit or approve a note, and how to start a conversation without memory.
 section: Help and privacy
 order: 15
-requires: chat_user_memory
+requires: user_memory
 ---
 
 {{ brand }} can remember a few things about you from one conversation to the next, so you don't have to repeat them: a standing preference ("answer in Czech", "show amounts in thousands") or what you work on ("I own the EMEA renewals forecast").
@@ -120,8 +120,6 @@ When suggesting your own notes is turned on, a note can also go to your organiza
 To write a note yourself, type it into the **Add a note** field and press **Add**. A note you add or edit applies from your next conversation, like any other.
 
 The setting **Remember things about me** offers **Ask before saving**, **Save automatically** and **Don't remember**; **Save automatically** is the default. With **Don't remember**, the chat does not use your saved notes, does not search your earlier conversations and does not propose new ones, and your notes stay on the page until you choose one of the other two again. You can still suggest a fact for everyone from the line under an answer; only **Save for me** is refused.
-
-Memory is on unless an admin turns it off for the whole instance. While it is off, this page and the Memory settings are not shown and the chat does not use your notes; they are kept and apply again when memory is turned back on.
 
 Your notes are yours alone. An admin cannot read them: they see only how many you have, and can erase them all, which is also what happens when your account is deleted. An admin can also screen the notes saved automatically for sensitive topics: a model may read a note's text for that, but the admin sees only how many notes were flagged, by topic and by person. That holds while an admin views {{ brand }} as you, too: your notes, the Memory page and the notes above the chat box are not shown to them.
 

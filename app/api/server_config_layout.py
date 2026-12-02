@@ -3954,15 +3954,6 @@ FIELDS: dict[str, _Field] = {
         "and admin issues pages. Off by default. Also needs a support "
         "channel set up.",
     },
-    "features.semantic_source_vault_token_enabled": {
-        "label": "Store semantic source git tokens in the vault",
-        "area": "knowledge",
-        "group": "Semantic layer",
-        "tier": "advanced",
-        "help": "Lets admins paste the access token of a private-repository semantic source on the source "
-        "instead of naming a server environment variable. On by default.",
-        "control": "toggle",
-    },
     "features.data_app_autoscaling_enabled": {
         "label": "Autoscale hosted app backends",
         "area": "integrations",
@@ -5269,15 +5260,6 @@ FIELDS: dict[str, _Field] = {
         "help": "Each SharePoint connection can set a date, and fact extraction then reads only documents "
         "changed in SharePoint on or after it, so turning extraction on does not read the whole backlog. "
         "Off by default.",
-        "control": "toggle",
-    },
-    "features.memory_defined_term_guard": {
-        "label": "Keep changes to agreed definitions out of automatic approval",
-        "area": "knowledge",
-        "group": "Company memory",
-        "tier": "advanced",
-        "help": "Knowledge naming an agreed metric or glossary term waits for a person, is not proposed to everyone, "
-        "and is offered to the metric's owner as a suggested change. On by default.",
         "control": "toggle",
     },
     "features.brain_fast_path": {
@@ -7301,15 +7283,6 @@ FIELDS: dict[str, _Field] = {
         "control": "toggle",
         "essential": 10,
     },
-    "features.chat_user_memory": {
-        "label": "Remember each person's preferences",
-        "area": "chat",
-        "group": "Chat",
-        "tier": "basic",
-        "help": "Chat keeps notes about a person and uses them next time. Each person can undo a note or turn it off.",
-        "control": "toggle",
-        "essential": 9,
-    },
     "features.graph_merge_tools": {
         "label": "Knowledge Graph merge tools",
         "area": "knowledge",
@@ -8710,15 +8683,6 @@ FIELDS: dict[str, _Field] = {
         "once its memory check passes.",
         "control": "toggle",
     },
-    "corporate_memory_v2.check_early_stop": {
-        "label": "Stop memory checks that cannot succeed",
-        "area": "knowledge",
-        "group": "Company memory",
-        "tier": "advanced",
-        "help": "End a memory check as soon as the proposal can no longer be verified, instead of paying for every "
-        "remaining attempt. The proposal ends as unverified with the reason no lift.",
-        "control": "toggle",
-    },
     "corporate_memory_v2.settle_unproven": {
         "label": "Settle proposals checks show no gain for",
         "area": "knowledge",
@@ -8726,15 +8690,6 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Under automatic approval, close a new item the assistant already answers right without, and draft "
         "checks again once when they fail with and without it.",
-        "control": "toggle",
-    },
-    "corporate_memory_v2.proposal_merge": {
-        "label": "Merge related memory proposals",
-        "area": "knowledge",
-        "group": "Company memory",
-        "tier": "advanced",
-        "help": "Keep one piece of knowledge in one proposal: combine a caveat into the open proposal on the same "
-        "task, and let reviewers merge two waiting proposals of one domain.",
         "control": "toggle",
     },
     "corporate_memory_v2.question_domain_coverage": {
