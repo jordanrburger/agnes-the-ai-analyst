@@ -389,7 +389,7 @@ def test_derive_checks_reads_figures_with_the_parser(monkeypatch):
     assert derive_checks("Orders?", "Exactly 1 397 orders").summary == "We'll check that the answer says 1,397 orders."
     table = [
         ExpectedValue(f"{month} {measure}", Decimal(n), unit, month, Decimal("0.5"))
-        for n, month in enumerate(["2024-11", "2024-12", "2025-01"], start=1)
+        for n, month in enumerate(["2024-12", "2025-01", "2024-11"], start=1)
         for measure, unit in (("new deals", "deals"), ("won ARR", "USD"))
     ]
     assert summarize(_checks(values=table)) == (

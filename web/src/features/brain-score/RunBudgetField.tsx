@@ -13,7 +13,8 @@ export const RUN_BUDGET_MAX = 10000
 
 export const BUDGET_INVALID = `Type an amount from ${formatUsd(RUN_BUDGET_MIN)} to ${formatUsd(RUN_BUDGET_MAX)}.`
 
-export function runBudget(text: string): number | 'invalid' {
+export function runBudget(text: string): number | null | 'invalid' {
+  if (text.trim() === '') return null
   const amount = parseAmountInput(text)
   if (amount === null || amount < RUN_BUDGET_MIN || amount > RUN_BUDGET_MAX) return 'invalid'
   return Math.round(amount * 100) / 100
@@ -34,7 +35,8 @@ export function RunBudgetField({
   const id = useId()
   const amount = runBudget(value)
   const shown = typeof amount === 'number' ? formatAmountInput(amount) : value
-  const short = typeof amount === 'number' && amount < estimate
+  const effective = amount === null ? instanceDefault : amount
+  const short = typeof effective === 'number' && effective < estimate
   return (
     <FormGroup>
       <Label htmlFor={id}>Stops at</Label>

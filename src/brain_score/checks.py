@@ -315,6 +315,7 @@ def _quoted(statement: str) -> str:
 
 SUMMARY_LISTED = 4
 SUMMARY_MEASURES = 6
+_ISO_PERIOD = re.compile(r"\d{4}(-\d{2}(-\d{2})?)?")
 
 
 def _measure(v: ExpectedValue) -> str:
@@ -332,8 +333,10 @@ def _many_values(values: list[ExpectedValue]) -> str:
         named.append(f"{len(measures) - SUMMARY_MEASURES} more")
     text = f"gives {len(values)} figures ({_join(named)})"
     periods = list(dict.fromkeys(v.period for v in values if v.period))
-    if len(periods) > 2:
-        text += f" for {len(periods)} periods, from {periods[0]} to {periods[-1]}"
+    if len(periods) > 2 and all(_ISO_PERIOD.fullmatch(p) for p in periods):
+        text += f" for {len(periods)} periods, from {min(periods)} to {max(periods)}"
+    elif len(periods) > 2:
+        text += f" for {len(periods)} periods"
     elif periods:
         text += " for " + _join(periods)
     return text

@@ -66,7 +66,7 @@ export function RunConfirm({
     refetchOnWindowFocus: false,
   })
   const start = useMutation({
-    mutationFn: (budget: number) => startRun(api, setId, true, key, budget),
+    mutationFn: (budget: number | null) => startRun(api, setId, true, key, budget ?? undefined),
     meta: { success: 'Run started.', errorShownInline: true },
     onSuccess: (started) => {
       if (isPlan(started)) return
@@ -87,8 +87,8 @@ export function RunConfirm({
   const blockedIds = new Set(blocked.map((b) => b.persona_id))
   const askedAs = set.personas.filter((p) => !blockedIds.has(p.id)).map(personaName)
   const error = start.error ?? plan.error
-  const budgetValue = budgetText ?? (data ? String(data.budget_usd) : '')
-  const budget = data ? runBudget(budgetValue) : 'invalid'
+  const budgetValue = budgetText ?? ''
+  const budget = runBudget(budgetValue)
   return (
     <ConfirmAction
       open={open}
