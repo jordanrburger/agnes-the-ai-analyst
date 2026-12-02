@@ -200,5 +200,6 @@
 
 .agnes-dock-seam--overlap {
   position: relative;
-  margin-block: -6px;
+  height: 8px;
+  margin-bottom: -8px;
 }

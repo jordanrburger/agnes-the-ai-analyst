@@ -10,3 +10,6 @@
   Its header runs the width of the panel, lined up with the page below it,
   and the resize handle sits on the panel's top border instead of a strip of
   its own.
+- **Opening or hiding the workflow designer keeps your place on the page.** The
+  diagram no longer redraws from scratch when the designer beside it changes
+  its width, which used to send the page back to the top.

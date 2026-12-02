@@ -313,6 +313,7 @@ export interface DockSeamProps {
   onReset?: () => void
   className?: string
   style?: CSSProperties
+  controls?: string
 }
 
 export function DockSeam({
@@ -329,6 +330,7 @@ export function DockSeam({
   onReset,
   className = '',
   style,
+  controls,
 }: DockSeamProps) {
   const dragging = useRef(false)
   const latest = useRef(value)
@@ -369,6 +371,7 @@ export function DockSeam({
     <div
       role="separator"
       aria-orientation={vertical ? 'vertical' : 'horizontal'}
+      aria-controls={controls}
       aria-label={label}
       aria-valuemin={min}
       aria-valuemax={max}

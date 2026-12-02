@@ -289,6 +289,7 @@ export function DesignerBubble({
     <DockSeam
       orientation={side ? 'vertical' : 'horizontal'}
       label="Resize the designer"
+      controls={panelId}
       value={side ? width : (height ?? DOCK_MIN_HEIGHT)}
       min={side ? DOCK_MIN_WIDTH : DOCK_MIN_HEIGHT}
       max={side ? layout.maxWidth : layout.maxHeight}
@@ -306,9 +307,7 @@ export function DesignerBubble({
       onCommit={() => frameInput(true)}
       onReset={() => onLayout(side ? { width: null } : { height: null })}
       className={
-        side
-          ? 'agnes-dock-beside-seam tw:absolute tw:inset-y-0'
-          : 'agnes-dock-seam--overlap'
+        side ? 'agnes-dock-beside-seam tw:absolute tw:inset-y-0' : 'agnes-dock-seam--overlap'
       }
     />
   ) : null
@@ -355,49 +354,47 @@ export function DesignerBubble({
             onKeyDown={onKeyDown}
           >
             {float.moveHandle}
-            <div className="tw:border-b tw:border-border">
-              <DockHeader
-                title="Designer"
-                extra={
-                  about ? (
-                    <span className="tw:inline-flex tw:min-w-0 tw:items-center tw:gap-1 tw:rounded-full tw:bg-muted tw:py-0.5 tw:pr-1 tw:pl-2 tw:text-xs">
-                      <span className="tw:max-w-48 tw:truncate" title={`About: ${about.title}`}>
-                        About: {about.title}
-                      </span>
-                      <IconButton
-                        variant="invisible"
-                        size="icon-xs"
-                        label={`Ask about the whole workflow, not ${about.title}`}
-                        onClick={onAboutCleared}
-                      >
-                        <XIcon size={12} aria-hidden />
-                      </IconButton>
+            <DockHeader
+              title="Designer"
+              extra={
+                about ? (
+                  <span className="tw:inline-flex tw:min-w-0 tw:items-center tw:gap-1 tw:rounded-full tw:bg-muted tw:py-0.5 tw:pr-1 tw:pl-2 tw:text-xs">
+                    <span className="tw:max-w-48 tw:truncate" title={`About: ${about.title}`}>
+                      About: {about.title}
                     </span>
-                  ) : null
-                }
-                onNew={askStartOver}
-                newLabel="Start over"
-                newTooltip="Start over: the designer forgets this conversation, which stays here to read"
-                newIcon={<RotateCcwIcon size={16} aria-hidden />}
-                newDisabledReason={START_OVER_BLOCKED[startOver]}
-                placements={
-                  anchored
-                    ? {
-                        current: layout.placement,
-                        canDockRight: layout.canDockRight,
-                        rightReason: RIGHT_TOO_NARROW,
-                        onPlace: (placement) => {
-                          onLayout({ placement })
-                          window.requestAnimationFrame(() => panel.current?.focus())
-                        },
-                      }
-                    : null
-                }
-                onHide={onMinimize}
-                backTo={phone ? (workflowName ?? 'the workflow') : null}
-                wide={bottom}
-              />
-            </div>
+                    <IconButton
+                      variant="invisible"
+                      size="icon-xs"
+                      label={`Ask about the whole workflow, not ${about.title}`}
+                      onClick={onAboutCleared}
+                    >
+                      <XIcon size={12} aria-hidden />
+                    </IconButton>
+                  </span>
+                ) : null
+              }
+              onNew={askStartOver}
+              newLabel="Start over"
+              newTooltip="Start over: the designer forgets this conversation, which stays here to read"
+              newIcon={<RotateCcwIcon size={16} aria-hidden />}
+              newDisabledReason={START_OVER_BLOCKED[startOver]}
+              placements={
+                anchored
+                  ? {
+                      current: layout.placement,
+                      canDockRight: layout.canDockRight,
+                      rightReason: RIGHT_TOO_NARROW,
+                      onPlace: (placement) => {
+                        onLayout({ placement })
+                        window.requestAnimationFrame(() => panel.current?.focus())
+                      },
+                    }
+                  : null
+              }
+              onHide={onMinimize}
+              backTo={phone ? (workflowName ?? 'the workflow') : null}
+              wide={bottom}
+            />
             <div className="tw:min-h-0 tw:flex-1">
               {unavailable ? (
                 <StateView
