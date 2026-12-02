@@ -14,6 +14,7 @@ from cli.api_paths import encode_segment
 from cli.client import AgnesTransportError, api_delete, api_get, api_patch, api_post, error_detail, error_detail_object
 from cli.commands.admin_artifacts import resolve_user_id
 from cli.lib.numbers import FiniteFloat
+from cli.lib.terminal_text import terminal_plain
 from cli.lib.user_input import read_user_text_or_stdin
 
 brain_score_app = typer.Typer(
@@ -36,13 +37,14 @@ brain_score_app.add_typer(runs_app, name="runs")
 brain_score_app.add_typer(drift_app, name="drift")
 
 _BASE = "/api/admin/brain-score"
-_CONTROL = re.compile("[\\x00-\\x1f\\x7f-\\x9f\\u200b-\\u200f\\u2028-\\u202e\\u2066-\\u2069]")
+_INVISIBLE = re.compile("[\\u200b-\\u200f\\u2028-\\u202e\\u2066-\\u2069]")
 _CANDIDATES_SHOWN = 10
 _DISABLED = "brain_score_disabled"
+_SAVE_TIMEOUT_S = 240.0
 
 
 def _plain(value: object) -> str:
-    return " ".join(_CONTROL.sub(" ", str(value if value is not None else "")).split())
+    return " ".join(terminal_plain(_INVISIBLE.sub(" ", str(value if value is not None else ""))).split())
 
 
 def _block(value: object) -> str:
@@ -55,7 +57,7 @@ def _stop(message: str) -> typer.Exit:
 
 
 def _fail(resp) -> typer.Exit:
-    typer.echo(f"Failed: {error_detail(resp)}", err=True)
+    typer.echo(f"Failed: {_block(error_detail(resp))}", err=True)
     detail = error_detail_object(resp)
     if resp.status_code == 404 and isinstance(detail, dict) and detail.get("error") == _DISABLED:
         typer.echo("Brain Score is switched off on this server.", err=True)
@@ -83,9 +85,14 @@ def _candidates(rows: list[dict]) -> str:
     return "\n".join(lines)
 
 
-def _resolve_set(ref: str, archived: bool = False) -> str:
+def _resolve_set(ref: str, archived: bool | None = False) -> str:
     wanted = ref.strip()
-    rows = _ok(api_get(f"{_BASE}/sets", params={"archived": "true" if archived else "false"}))["data"]
+    flags = (False, True) if archived is None else (archived,)
+    rows = [
+        r
+        for flag in flags
+        for r in _ok(api_get(f"{_BASE}/sets", params={"archived": "true" if flag else "false"}))["data"]
+    ]
     by_id = [r for r in rows if r["id"] == wanted]
     if by_id:
         return by_id[0]["id"]
@@ -147,14 +154,14 @@ def _per_person(entries: list[str], personas: list[dict]) -> dict[str, str]:
 
 
 def _should_use(name: str) -> dict:
-    found = _ok(api_get(f"{_BASE}/definitions", params={"q": name}))["data"]
+    found = _ok(api_get(f"{_BASE}/definitions", params={"q": name.strip(), "exact": "true"}))["data"]
     exact = [d for d in found if d["name"].casefold() == name.strip().casefold()]
     if len(exact) == 1:
         return {"kind": exact[0]["kind"], "id": exact[0]["id"]}
-    lines = "\n".join(f"  {_plain(d['name'])} ({_plain(d['kind'])})" for d in found) or "  none"
     if exact:
+        lines = "\n".join(f"  {_plain(d['name'])} ({_plain(d['kind'])}, {_plain(d['id'])})" for d in exact)
         raise _stop(f"More than one definition is named {_plain(name)!r}:\n{lines}")
-    raise _stop(f"No certified query or metric is named {_plain(name)!r}. Matches:\n{lines}")
+    raise _stop(f"No certified query or metric you can read is named {_plain(name)!r}.")
 
 
 def _hidden_notice(names: list[str]) -> None:
@@ -352,7 +359,7 @@ def add_question(
         body["expected_text"] = _answer_text(expected)
     if should_use is not None:
         body["trusted_path"] = _should_use(should_use)
-    saved = _ok(api_post(f"{_BASE}/sets/{encode_segment(set_id)}/questions", json=body), 201)
+    saved = _ok(api_post(f"{_BASE}/sets/{encode_segment(set_id)}/questions", json=body, timeout=_SAVE_TIMEOUT_S), 201)
     _saved_question(saved, personas, as_json, "Added")
 
 
@@ -363,7 +370,9 @@ def edit_question(
     new_question: str | None = typer.Option(None, "--question", help="The new question text"),
     expected: str | None = typer.Option(None, "--expected", help="Expected answer for every asked person, or -"),
     per_person: list[str] = typer.Option([], "--per-person", help="PERSONA=TEXT for one person (repeatable)"),
-    asked_as: list[str] = typer.Option([], "--asked-as", help="Persona label or id that asks it (repeatable)"),
+    asked_as: list[str] = typer.Option(
+        [], "--asked-as", help="Persona label or id that asks it (repeatable); people left out stop asking it"
+    ),
     should_use: str | None = typer.Option(None, "--should-use", help="Name of the certified query or metric to use"),
     repeats: int | None = typer.Option(None, "--repeats", min=1, max=5, help="Times each person is asked, 1 to 5"),
     as_json: bool = typer.Option(False, "--json"),
@@ -385,6 +394,9 @@ def edit_question(
     chosen = _per_person(per_person, personas)
     body: dict[str, Any] = {"question": new_question if new_question is not None else current["question"]}
     body["persona_ids"] = asked
+    body["remove_persona_ids"] = [
+        pid for pid in existing if pid not in asked and not existing[pid].get("content_hidden")
+    ]
     answers = {
         pid: existing[pid]["expected_text"]
         for pid in asked
@@ -405,7 +417,7 @@ def edit_question(
         body["repeats"] = repeats
     if should_use is not None:
         body["trusted_path"] = _should_use(should_use)
-    saved = _ok(api_patch(f"{_BASE}/questions/{encode_segment(question_id)}", json=body))
+    saved = _ok(api_patch(f"{_BASE}/questions/{encode_segment(question_id)}", json=body, timeout=_SAVE_TIMEOUT_S))
     _saved_question(saved, personas, as_json, "Saved")
 
 
@@ -548,6 +560,8 @@ def _names_of(set_id: str) -> tuple[dict[str, str], dict[str, str]]:
 
 def _grid_lines(detail: dict) -> list[str]:
     questions, people = _names_of(detail["run"]["set_id"])
+    questions.update({q["id"]: _plain(q["question"]) for q in detail.get("questions") or [] if q.get("question")})
+    people.update({p["id"]: _plain(p["label"]) for p in detail.get("personas") or [] if p.get("label")})
     lines = []
     for cell in detail["grid"]:
         who = people.get(cell["persona_id"], _plain(cell["persona_id"]))
@@ -707,7 +721,7 @@ def list_runs(
 
     Runs live only on the server, so there is no --scope; the output says source: server.
     """
-    set_id = _resolve_set(set_ref)
+    set_id = _resolve_set(set_ref, archived=None)
     body = _ok(api_get(f"{_BASE}/sets/{encode_segment(set_id)}/runs", params={"limit": limit}))
     if _emit(body, as_json):
         return

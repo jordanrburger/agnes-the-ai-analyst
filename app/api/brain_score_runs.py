@@ -99,10 +99,24 @@ class BrainScoreGridCellOut(BaseModel):
     status: Literal["waiting", "running", "done", "error", "skipped"]
 
 
+class BrainScoreRunQuestionOut(BaseModel):
+    id: str
+    question: str
+    removed: bool
+
+
+class BrainScoreRunPersonaOut(BaseModel):
+    id: str
+    label: str | None
+    removed: bool
+
+
 class BrainScoreRunDetailOut(BaseModel):
     run: BrainScoreRunOut
     breakdown: BrainScoreBreakdownOut | None
     grid: list[BrainScoreGridCellOut]
+    questions: list[BrainScoreRunQuestionOut]
+    personas: list[BrainScoreRunPersonaOut]
 
 
 class BrainScoreDiagnosisOut(BaseModel):
@@ -240,8 +254,10 @@ def get_run(run_id: str, admin: dict = Depends(require_admin)):
     """One run with its breakdown and a grid cell per question and persona.
 
     A cell's `grade` and `path` stay null until one of its answers is graded; `change` compares the pair's points
-    with the previous finished run when that run asked the same plan. The grid carries no answer content. Only a
-    read of a run that has ended is audited, so following a running one leaves no trail.
+    with the previous finished run when that run asked the same plan. `questions` and `personas` list every question
+    and persona the run asked, with `removed` set for those no longer in the set, and the question as the run asked
+    it. The grid carries no answer content. Only a read of a run that has ended is audited, so following a running
+    one leaves no trail.
     """
     out = _served(lambda: run_service.run_detail(run_id))
     if out["run"]["status"] not in run_service.ACTIVE_STATUSES:

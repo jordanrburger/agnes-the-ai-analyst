@@ -47,6 +47,7 @@ export interface QuestionPanelProps {
 interface Draft {
   question: string
   shared: string
+  sharedBase: string
   perPerson: boolean
   per: Record<string, string>
   asked: string[]
@@ -79,6 +80,7 @@ function loadedFrom(set: SetDetail, question: SetQuestion | null): Loaded {
       draft: {
         question: '',
         shared: '',
+        sharedBase: '',
         perPerson: false,
         per: {},
         asked: set.personas.filter((p) => p.may_view).map((p) => p.id),
@@ -98,6 +100,7 @@ function loadedFrom(set: SetDetail, question: SetQuestion | null): Loaded {
     draft: {
       question: question.question,
       shared: texts[0] ?? '',
+      sharedBase: texts[0] ?? '',
       perPerson: hidden.size > 0 || new Set(texts).size > 1,
       per: Object.fromEntries(visible.map((e) => [e.persona_id, e.expected_text ?? ''])),
       asked: set.personas.filter((p) => byPersona.has(p.id)).map((p) => p.id),
@@ -457,9 +460,10 @@ function ExpectedAnswers({
               setDraft((prev) => ({
                 ...prev,
                 perPerson: true,
-                per: Object.fromEntries(
-                  prev.asked.map((id) => [id, prev.per[id] ?? prev.shared] as const),
-                ),
+                per:
+                  prev.shared === prev.sharedBase
+                    ? prev.per
+                    : Object.fromEntries(prev.asked.map((id) => [id, prev.shared] as const)),
               }))
             }
           >
@@ -526,13 +530,12 @@ function ExpectedAnswers({
         <div>
           <ButtonInline
             onClick={() =>
-              setDraft((prev) => ({
-                ...prev,
-                perPerson: false,
-                shared:
+              setDraft((prev) => {
+                const shared =
                   prev.shared ||
-                  (prev.asked.map((id) => prev.per[id]).find((text) => text?.trim()) ?? ''),
-              }))
+                  (prev.asked.map((id) => prev.per[id]).find((text) => text?.trim()) ?? '')
+                return { ...prev, perPerson: false, shared, sharedBase: shared }
+              })
             }
           >
             Same answer for everyone
@@ -600,9 +603,11 @@ function QuestionForm({
           }),
         )
       }
+      const unticked = loaded.draft.asked.filter((id) => !draft.asked.includes(id))
       const body: EditBody = {
         question: draft.question,
         persona_ids: draft.asked,
+        ...(unticked.length > 0 ? { remove_persona_ids: unticked } : {}),
         versions: loaded.versions,
         ...answers,
         ...(pathKey(draft.path) !== pathKey(loaded.draft.path) ? { trusted_path: sentPath } : {}),

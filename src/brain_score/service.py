@@ -3,17 +3,20 @@ from __future__ import annotations
 import enum
 import logging
 import re
+import time
 from collections import defaultdict
 from decimal import Decimal
 from typing import Any
 
+from app.api.certified_queries import readable_certified_query
+from app.api.metric_catalog import readable_metric
 from app.auth.access import is_user_admin
 from app.auth.super_admin import group_display_name, holds_full_data_access, super_admin_mode
 from app.auth.view_as import viewer_still_permitted
 from app.instance_config import get_brain_score_settings
 from src.brain_score import plan as planning
 from src.brain_score.access import may_use_persona, visible_fields
-from src.brain_score.checks import NoCheckableClaim, derive_checks
+from src.brain_score.checks import DERIVE_TIMEOUT_S, DERIVE_TRIES, AmbiguousFigure, NoCheckableClaim, derive_checks
 from src.brain_score.types import DerivedChecks
 from src.repositories import (
     brain_score_repo,
@@ -41,6 +44,11 @@ PEOPLE_SHOWN = 20
 RUNS_SHOWN = 20
 FULL_DATA_NOTE = "Full data access"
 CHECKS_UNAVAILABLE_MESSAGE = "The assistant could not read the expected answer right now. Nothing was saved; try again."
+AUTHORING_DEADLINE_S = 180.0
+CHECKS_TOO_SLOW_MESSAGE = (
+    "Reading the expected answers took too long. Nothing was saved; save fewer different answers at once."
+)
+RESTRICTED_DEFINITION = "A definition you cannot read"
 
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2066-\u2069]")
 _LINE_BREAK = re.compile(r"[\t\n\r]")
@@ -202,6 +210,12 @@ def _definition(kind: str, ident: str) -> dict | None:
     return metric
 
 
+def _readable_definition(caller: dict, kind: str, ident: str) -> dict | None:
+    if kind == "certified_query":
+        return readable_certified_query(ident, caller, None)
+    return readable_metric(ident, caller, None)
+
+
 def _definition_name(kind: str, found: dict | None) -> str | None:
     if not found:
         return None
@@ -219,13 +233,13 @@ def _sent_path(trusted_path: dict) -> dict | None:
     return {key: ident}
 
 
-def _stored_path(trusted_path: dict | None) -> dict | None:
+def _stored_path(caller: dict, trusted_path: dict | None) -> dict | None:
     if trusted_path is None:
         return None
     kind = trusted_path.get("kind")
     ident = trusted_path.get("id")
     key = _PATH_KEYS.get(kind) if isinstance(kind, str) else None
-    if key is None or not isinstance(ident, str) or not ident or _definition(str(kind), ident) is None:
+    if key is None or not isinstance(ident, str) or not ident or _readable_definition(caller, str(kind), ident) is None:
         raise BrainScoreRefusal(
             422,
             "unknown_definition",
@@ -235,7 +249,13 @@ def _stored_path(trusted_path: dict | None) -> dict | None:
     return {key: ident}
 
 
-def _path_out(stored: dict | None, names: dict[tuple[str, str], str]) -> dict | None:
+def _path_name(caller: dict, kind: str, ident: str) -> str:
+    if _definition(kind, ident) is None:
+        return ident
+    return _definition_name(kind, _readable_definition(caller, kind, ident)) or RESTRICTED_DEFINITION
+
+
+def _path_out(stored: dict | None, caller: dict, names: dict[tuple[str, str], str]) -> dict | None:
     if not stored:
         return None
     for kind, key in _PATH_KEYS.items():
@@ -243,7 +263,7 @@ def _path_out(stored: dict | None, names: dict[tuple[str, str], str]) -> dict | 
         if not ident:
             continue
         if (kind, ident) not in names:
-            names[(kind, ident)] = _definition_name(kind, _definition(kind, ident)) or ident
+            names[(kind, ident)] = _path_name(caller, kind, ident)
         return {"kind": kind, "id": ident, "name": names[(kind, ident)]}
     return None
 
@@ -262,6 +282,7 @@ def _question_out(
     row: dict,
     expectations: list[dict],
     visible: dict[str, bool],
+    caller: dict,
     names: dict[tuple[str, str], str],
 ) -> dict:
     return {
@@ -269,14 +290,14 @@ def _question_out(
         "position": row["position"],
         "question": row["question"],
         "repeats": row["repeats"],
-        "trusted_path": _path_out(row["trusted_path"], names),
+        "trusted_path": _path_out(row["trusted_path"], caller, names),
         "expectations": [_expectation_out(e, visible.get(e["persona_id"], False)) for e in expectations],
     }
 
 
-def _saved_question_out(repo: Any, saved: dict, visible: dict[str, bool]) -> dict:
+def _saved_question_out(repo: Any, caller: dict, saved: dict, visible: dict[str, bool]) -> dict:
     expectations = [e for e in repo.list_expectations(saved["set_id"]) if e["question_id"] == saved["id"]]
-    return _question_out(saved, expectations, visible, {})
+    return _question_out(saved, expectations, visible, caller, {})
 
 
 def _breakdown(run: dict | None) -> dict:
@@ -453,7 +474,7 @@ def set_detail(caller: dict, set_id: str) -> dict:
     for expectation in repo.list_expectations(set_id):
         by_question[expectation["question_id"]].append(expectation)
     names: dict[tuple[str, str], str] = {}
-    questions = [_question_out(q, by_question[q["id"]], visible, names) for q in repo.list_questions(set_id)]
+    questions = [_question_out(q, by_question[q["id"]], visible, caller, names) for q in repo.list_questions(set_id)]
     runs = repo.list_runs(set_id, limit=RUNS_SHOWN)
     settings = get_brain_score_settings()
     chosen = planning.select_pairs(set_id, caller_user_id=caller["id"], persona_ids=None)
@@ -518,13 +539,18 @@ def _answer_for(persona_id: str, expected_text: str | None, per_persona: dict[st
 
 def _derive(question: str, texts: list[tuple[str, str]]) -> dict[str, DerivedChecks]:
     derived: dict[str, DerivedChecks] = {}
+    last_start = time.monotonic() + AUTHORING_DEADLINE_S - DERIVE_TRIES * DERIVE_TIMEOUT_S
     for text, field in texts:
         if text in derived:
             continue
+        if time.monotonic() > last_start:
+            raise BrainScoreRefusal(503, "checks_unavailable", CHECKS_TOO_SLOW_MESSAGE)
         try:
             derived[text] = derive_checks(question, text)
         except NoCheckableClaim as exc:
             raise BrainScoreRefusal(422, "no_checkable_claim", exc.message, field=field) from None
+        except AmbiguousFigure as exc:
+            raise BrainScoreRefusal(422, "ambiguous_figure", exc.message, field=field) from None
         except Exception:
             logger.exception("Brain Score could not derive checks from an expected answer")
             raise BrainScoreRefusal(503, "checks_unavailable", CHECKS_UNAVAILABLE_MESSAGE) from None
@@ -596,22 +622,36 @@ def add_question(
             raise _not_permitted(pid)
     _refuse_stray_answers(per_persona, asked)
     answers = {pid: _answer_for(pid, expected_text, per_persona) for pid in asked}
-    stored_path = _stored_path(trusted_path)
+    stored_path = _stored_path(caller, trusted_path)
     derived = _derive(question, [answers[pid] for pid in asked])
     expectations = [_expectation_write(pid, answers[pid][0], derived[answers[pid][0]], None) for pid in asked]
     fields = {"question": question, "trusted_path": stored_path, "repeats": repeats}
     saved = _save(repo, set_id, None, fields, expectations, [], caller["id"])
-    return _saved_question_out(repo, saved, dict.fromkeys(asked, True))
+    return _saved_question_out(repo, caller, saved, dict.fromkeys(asked, True))
 
 
-def _edited_path(trusted_path: dict | None | Unset, stored: dict | None) -> dict | None | Unset:
+def _edited_path(caller: dict, trusted_path: dict | None | Unset, stored: dict | None) -> dict | None | Unset:
     if trusted_path is UNSET:
         return UNSET
     if trusted_path is None:
         return None if stored is not None else UNSET
     if _sent_path(trusted_path) == stored:
         return UNSET
-    return _stored_path(trusted_path)
+    return _stored_path(caller, trusted_path)
+
+
+def _refuse_bad_removals(removals: list[str], asked: list[str], personas: dict[str, dict]) -> None:
+    if any(pid not in personas for pid in removals):
+        raise BrainScoreRefusal(
+            422, "unknown_persona", "Remove only people who are personas of this set.", field="remove_persona_ids"
+        )
+    if any(pid in asked for pid in removals):
+        raise BrainScoreRefusal(
+            422,
+            "unknown_persona",
+            "A person can't both ask this question and be removed from it.",
+            field="remove_persona_ids",
+        )
 
 
 def edit_question(
@@ -625,6 +665,7 @@ def edit_question(
     trusted_path: dict | None | Unset = UNSET,
     repeats: int | None,
     versions: dict[str, int],
+    remove_persona_ids: list[str] | None = None,
 ) -> dict:
     question = _question_text(question)
     _answer_texts(expected_text, per_persona)
@@ -636,13 +677,27 @@ def edit_question(
     _writable_set(repo, set_id)
     personas = {p["id"]: p for p in repo.list_personas(set_id)}
     asked = _asked_by(persona_ids, personas)
+    removals = list(dict.fromkeys(remove_persona_ids or []))
+    _refuse_bad_removals(removals, asked, personas)
     existing = {e["persona_id"]: e for e in repo.list_expectations(set_id) if e["question_id"] == question_id}
-    usable = _usable(caller["id"], {*asked, *existing, *per_persona}, personas)
+    usable = _usable(caller["id"], {*asked, *existing, *per_persona, *removals}, personas)
     for pid in [*asked, *per_persona]:
         if not usable.get(pid, True) and (pid in per_persona or pid not in existing):
             raise _not_permitted(pid)
+    for pid in removals:
+        if not usable[pid]:
+            raise _not_permitted(pid)
     _refuse_stray_answers(per_persona, asked)
     question_changed = question != current["question"]
+    hidden = [pid for pid in existing if not usable[pid]]
+    if question_changed and hidden:
+        raise BrainScoreRefusal(
+            403,
+            "hidden_expectations",
+            "Someone you may not view as has an expected answer to this question, so you can't reword it. "
+            "Ask an admin who may view as them.",
+            persona_id=hidden[0],
+        )
     changes: list[tuple[str, tuple[str, str], int | None]] = []
     for pid in asked:
         if not usable[pid]:
@@ -663,8 +718,13 @@ def edit_question(
             changes.append((pid, answer, versions[pid]))
         elif question_changed:
             changes.append((pid, answer, old["version"]))
-    removed = [pid for pid in existing if pid not in asked and usable[pid]]
-    path = _edited_path(trusted_path, current["trusted_path"])
+    removed = [pid for pid in removals if pid in existing]
+    if question_changed:
+        listed = {pid for pid, _, _ in changes}
+        for pid, old in existing.items():
+            if pid not in listed and pid not in removed:
+                changes.append((pid, (old["expected_text"], f"per_persona.{pid}"), old["version"]))
+    path = _edited_path(caller, trusted_path, current["trusted_path"])
     fields: dict[str, Any] = {}
     if question_changed:
         fields["question"] = question
@@ -675,7 +735,7 @@ def edit_question(
     derived = _derive(question, [answer for _, answer, _ in changes])
     expectations = [_expectation_write(pid, answer[0], derived[answer[0]], version) for pid, answer, version in changes]
     saved = _save(repo, set_id, question_id, fields, expectations, removed, caller["id"])
-    return _saved_question_out(repo, saved, usable)
+    return _saved_question_out(repo, caller, saved, usable)
 
 
 def remove_question(caller: dict, question_id: str) -> None:

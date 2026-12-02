@@ -452,7 +452,31 @@ def purge_expired_transcripts(retention_days: int, *, now: datetime | None = Non
     cutoff = ((now or datetime.now(UTC)) - timedelta(days=retention_days)).timestamp()
     report = PurgeReport()
     expired = _listing(report, "transcript_files", lambda: _expired_keys(cutoff))
+    report.brain_score_answers += _attempt(report, "brain_score_attempts", lambda: _scrub_scoring(expired))
     return report.add(purge_session_files(expired, keep_files_on_failure=True))
+
+
+def _scrub_scoring(keys: list[str]) -> int:
+    from src.repositories import brain_score_repo
+
+    return brain_score_repo().scrub_sessions([chat_id for key in keys if (chat_id := _owned_chat_id(key))])
+
+
+def _owned_chat_id(key: str) -> str | None:
+    from src.repositories import chat_session_repo, users_repo
+
+    parts = _split_key(key)
+    if parts is None:
+        return None
+    owner_dir, name = parts
+    if not (name.startswith(CHAT_TRANSCRIPT_PREFIX) and name.endswith(TRANSCRIPT_SUFFIX)):
+        return None
+    chat_id = name[len(CHAT_TRANSCRIPT_PREFIX) : -len(TRANSCRIPT_SUFFIX)]
+    session = chat_session_repo().get_session(chat_id)
+    owner = users_repo().get_by_id(owner_dir)
+    if session is None or owner is None or not owner.get("email"):
+        return None
+    return chat_id if str(owner["email"]).lower() == str(session.user_email).lower() else None
 
 
 def _purge_batch(keys: list[str], keep_files_on_failure: bool, thread_ids_from_content: bool) -> PurgeReport:

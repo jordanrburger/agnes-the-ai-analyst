@@ -20,7 +20,7 @@ _CURRENCY_BEFORE = re.compile(r"(?:€|\$|czk|eur|usd)[" + _SPACES + r"]?$", re.
 _NUMBER = re.compile(
     r"(?P<neg>[" + _MINUS + r"][" + _SPACES + r"]?)?"
     r"(?P<paren>\()?"
-    r"(?P<body>\d{1,3}(?P<sep>[" + _SPACES + r".,'])\d{3}(?:(?P=sep)\d{3})*(?:[.,]\d+)?|\d+(?:[.,]\d+)?)"
+    r"(?P<body>\d{1,3}(?P<sep>[" + _SPACES + r".,'])\d{3}(?:(?P=sep)\d{3})*(?!\d)(?:[.,]\d+)?|\d+(?:[.,]\d+)?)"
     r"(?P<close>(?(paren)\)|))"
 )
 _YEAR = re.compile(r"(?:19|20)\d{2}")
@@ -125,7 +125,10 @@ def find_amounts(text: str) -> list[Amount]:
                     end += offset + sm.end()
                     break
         scaled = factor != 1
-        integer, frac = _split(body, sep, scaled)
+        decimal_mark = (
+            percent and sep in (".", ",") and body.count(sep) == 1 and ("," if sep == "." else ".") not in body
+        )
+        integer, frac = _split(body, sep, scaled or decimal_mark)
         digits = re.sub(r"\D", "", integer)
         frac_digits = re.sub(r"\D", "", frac)
         ambiguous = scaled and sep in (".", ",") and _AMBIGUOUS_SCALED.fullmatch(body) is not None
@@ -136,6 +139,8 @@ def find_amounts(text: str) -> list[Amount]:
                 alt_value = Decimal(digits + "." + frac_digits) * factor
             else:
                 value = Decimal(digits + ("." + frac_digits if frac_digits else "")) * factor
+            if decimal_mark:
+                alt_value = Decimal(digits + frac_digits)
         except InvalidOperation:
             continue
         if scaled:
@@ -162,7 +167,9 @@ def find_amounts(text: str) -> list[Amount]:
                 raw=norm[m.start() : end],
                 percent=percent,
                 scaled=scaled,
-                grouped=sep is not None and (ambiguous or not (scaled and sep in ".," and body.count(sep) == 1)),
+                grouped=sep is not None
+                and not decimal_mark
+                and (ambiguous or not (scaled and sep in ".," and body.count(sep) == 1)),
                 currency=currency,
                 significant=significant,
                 paren=paren,
@@ -213,6 +220,25 @@ def first_mention(text: str, needle: str) -> int | None:
         return None
     pos = normalise(text).find(pin)
     return pos if pos >= 0 else None
+
+
+_DATE_PREPOSITIONS = frozenset({"in", "during", "for", "since", "v", "ve", "za", "od", "do"})
+_GAP = re.compile(r"[ \t" + _SPACES + r"]*")
+_WORD_BEFORE = re.compile(r"([^\W\d_]+)[ \t" + _SPACES + r"]+$")
+
+
+def counted(text: str, start: int, end: int, unit: str) -> bool:
+    pin = normalise(unit)
+    if not pin or pin == "%":
+        return False
+    before = _WORD_BEFORE.search(text[max(0, start - 24) : start])
+    if before is not None and normalise(before.group(1)) in _DATE_PREPOSITIONS:
+        return False
+    gap = _GAP.match(text, end)
+    at = gap.end() if gap else end
+    if at == end or at >= len(text) or not text[at].isalpha():
+        return False
+    return re.match(re.escape(pin) + r"(?!\w)", normalise(text[at : at + len(unit) + 8])) is not None
 
 
 def mentions_word(text: str, needle: str) -> bool:

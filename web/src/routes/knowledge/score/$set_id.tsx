@@ -5,7 +5,7 @@ import { useRun, useSet, type SetDetail } from '../../../features/brain-score/ap
 import { AttemptPanel } from '../../../features/brain-score/AttemptPanel'
 import { RunConfirm, StopRunConfirm } from '../../../features/brain-score/RunConfirm'
 import { QuestionPanel } from '../../../features/brain-score/QuestionPanel'
-import { runSection } from '../../../features/brain-score/RunGrid'
+import { runRoster, runSection } from '../../../features/brain-score/RunGrid'
 import { RunsPanel } from '../../../features/brain-score/RunsPanel'
 import { validateSetSearch, type SetSearch } from '../../../features/brain-score/search'
 import {
@@ -81,25 +81,29 @@ function BrainScoreSetRoute() {
         facts: setFacts(s, run.data),
       })}
       notes={(s) => {
-        const items = byUrgency(setNoteItems(s, run.data, open))
+        const items = byUrgency(setNoteItems(runRoster(s, run.data).set, run.data, open))
         return items.length > 0 ? <Note items={items} /> : null
       }}
-      sections={(s) => [
-        runSection(s, {
-          selectedRunId,
-          now,
-          cells: run.data?.grid,
-          run,
-          search,
-          onShow: (show) =>
-            void navigate({
-              search: (prev) => ({ ...prev, show: show === 'all' ? undefined : show }),
-              resetScroll: false,
-            }),
-          open,
-          addQuestion,
-        }),
-      ]}
+      sections={(s) => {
+        const roster = runRoster(s, run.data)
+        return [
+          runSection(roster.set, {
+            selectedRunId,
+            now,
+            cells: run.data?.grid,
+            removed: roster.removed,
+            run,
+            search,
+            onShow: (show) =>
+              void navigate({
+                search: (prev) => ({ ...prev, show: show === 'all' ? undefined : show }),
+                resetScroll: false,
+              }),
+            open,
+            addQuestion,
+          }),
+        ]
+      }}
       aside={(s) =>
         setAside(
           s,
@@ -156,7 +160,7 @@ function BrainScoreSetRoute() {
             <AttemptPanel
               api={api}
               bootstrap={bootstrap}
-              set={set}
+              set={runRoster(set, run.data).set}
               attemptId={search.attempt}
               onClose={() => open({})}
               onEditQuestion={(question) => open({ question })}

@@ -13,6 +13,7 @@ from src.brain_score.grading.judge import Judge, JudgeUnavailable
 from src.brain_score.grading.numbers import (
     CURRENCY_CODES,
     Amount,
+    counted,
     find_amounts,
     first_mention,
     half_unit,
@@ -109,12 +110,17 @@ class _Reading:
     clauses: list[tuple[int, int]]
     amount_starts: list[int]
     amount_ends: list[int]
+    counts: tuple[tuple[int, int], ...] = ()
     periods: dict[int, tuple[list[_PeriodToken], list[int], list[int]]] = field(default_factory=dict)
 
     def period_of(self, amount: Amount) -> _PeriodToken | None:
         index = _clause_index(self.clauses, amount.start)
         if index not in self.periods:
-            found = _period_tokens(self.text, *self.clauses[index])
+            found = [
+                t
+                for t in _period_tokens(self.text, *self.clauses[index])
+                if not any(start < t.end and t.start < end for start, end in self.counts)
+            ]
             self.periods[index] = (found, [t.end for t in found], [t.start for t in found])
         tokens, ends, starts = self.periods[index]
         back = bisect.bisect_right(ends, amount.start)
@@ -234,10 +240,14 @@ def _bind(
 
 def _read(answer: str, checks: Checks) -> _Reading:
     text = unicodedata.normalize("NFC", answer)
-    amounts = [a for a in find_amounts(text) if not _is_period(a)]
+    units = {v.unit for v in (*checks.values, *checks.known_wrong) if v.unit}
+    amounts = [
+        a for a in find_amounts(text) if not _is_period(a) or any(counted(text, a.start, a.end, u) for u in units)
+    ]
+    counts = tuple((a.start, a.end) for a in amounts if _is_period(a))
     clauses = _clauses(text)
     labels = _bind(text, amounts, clauses, checks)
-    return _Reading(text, amounts, labels, clauses, [a.start for a in amounts], [a.end for a in amounts])
+    return _Reading(text, amounts, labels, clauses, [a.start for a in amounts], [a.end for a in amounts], counts=counts)
 
 
 def _unit_code(unit: str | None) -> str | None:

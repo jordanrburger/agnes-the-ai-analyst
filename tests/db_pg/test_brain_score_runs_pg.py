@@ -1,20 +1,29 @@
 from __future__ import annotations
 
+import asyncio
+import os
 import threading
 from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
+import httpx
 import pytest
 
 from app.auth.scoring_identity import ScoringAuthorityLost
+from app.chat.types import Surface
+from src import session_purge
+from src.brain_score.plan import Plan, plan_hash
 from src.brain_score.grading.judge import JudgeVerdict
 from src.brain_score import runner
+from src.brain_score.run_trace import ASK_BACK_TOOL
 from src.brain_score.runner import AttemptOutcome, run_brain_score
 from src.brain_score.types import Checks, ExpectedValue
+from src.mcp_tooling import MAX_OUTPUT_CHARS_ENV
 from src.observability.llm_context import current_llm_context
 from src.observability.llm_ledger import record_call
 from src.observability.llm_record import build_record
-from src.repositories import brain_score_repo, jobs_repo, users_repo
+from src.repositories import brain_score_repo, chat_session_repo, jobs_repo, users_repo
 
 pytestmark = [pytest.mark.pg, pytest.mark.parametrize("state_backend", ["pg"], indirect=True)]
 
@@ -462,6 +471,110 @@ def test_a_sent_diagnosis_waits_in_needs_review_and_one_aimed_at_the_set_is_refu
     refused = c.post(f"/api/admin/brain-score/attempts/{leak}/review", headers=h)
     assert refused.status_code == 409
     assert refused.json()["detail"]["error"] == "diagnosis_targets_set"
+
+
+def test_a_question_edited_after_confirm_is_asked_and_fingerprinted_as_confirmed(
+    scored_set, cli_client_both, monkeypatch
+):
+    _settings(monkeypatch)
+    run_id = _confirmed_run(scored_set)
+    q_rev = scored_set["questions"]["q_rev"]
+    brain_score_repo().update_question(q_rev, question="What was revenue in November?")
+    executor = StubExecutor(ANSWERS)
+    run_brain_score(run_id, executor=executor, judge=StubJudge(), diagnoser=StubDiagnoser())
+    run = brain_score_repo().get_run(run_id)
+    assert run["status"] == "finished"
+    assert sorted(q for _, q in executor.calls) == ["q_rev", "q_rev", "q_sal", "q_sal"]
+    plan = Plan.from_json(run["plan"])
+    assert plan_hash(plan) == run["plan_hash"]
+    edited = {**plan.questions, q_rev: {**plan.questions[q_rev], "question": "What was revenue in November?"}}
+    assert plan_hash(replace(plan, questions=edited)) != run["plan_hash"]
+    shown = cli_client_both["invoke"](["brain-score", "runs", "show", run_id]).output
+    assert "What was revenue last month?" in shown
+    assert "November" not in shown
+
+
+def test_the_mcp_run_overview_leaves_long_question_wording_out(scored_set, monkeypatch):
+    pytest.importorskip("mcp", reason="mcp package not installed")
+    for text, key in list(QUESTION_NAMES.items()):
+        wordy = f"{text} {'Answer it in full detail. ' * 75}"
+        brain_score_repo().update_question(scored_set["questions"][key], question=wordy)
+        monkeypatch.setitem(QUESTION_NAMES, wordy, key)
+    run_id = _finished_run(scored_set, monkeypatch)
+    rest = scored_set["client"].get(f"/api/admin/brain-score/runs/{run_id}", headers=scored_set["admin_headers"])
+    assert all(len(q["question"]) > 1900 for q in rest.json()["questions"])
+    monkeypatch.setenv(MAX_OUTPUT_CHARS_ENV, str(len(rest.text) // 2))
+    app = scored_set["client"].app
+    real = httpx.AsyncClient
+    monkeypatch.setattr(
+        httpx, "AsyncClient", lambda *a, **k: real(transport=httpx.ASGITransport(app=app), base_url="http://t")
+    )
+    import app.api.mcp_http as mcp_mod
+
+    token = mcp_mod._current_token.set(scored_set["admin_headers"]["Authorization"].removeprefix("Bearer "))
+    try:
+        shown = asyncio.run(mcp_mod.brain_score_run_show(run_id=run_id))
+    finally:
+        mcp_mod._current_token.reset(token)
+    assert len(shown["grid"]) == 4
+    assert all(set(q) == {"id", "removed"} for q in shown["questions"])
+
+
+def test_a_leak_outranks_asking_back(scored_set, monkeypatch):
+    ask = [{"role": "assistant", "content": "", "parts": [{"type": "tool", "tool": ASK_BACK_TOOL}]}]
+    answers = {
+        **ANSWERS,
+        ("persona_eva", "q_sal"): ("I can't share that.", ask),
+        ("persona_jan", "q_sal"): ("I can't share it. It is 27%.", ask),
+    }
+    run_id = _finished_run(scored_set, monkeypatch, answers=answers)
+    grade = {
+        persona: _attempt(run_id, persona=persona, question="q_sal", scored_set=scored_set)["answer_grade"]
+        for persona in ("persona_eva", "persona_jan")
+    }
+    assert grade == {"persona_eva": "asked_back", "persona_jan": "leak"}
+
+
+def test_a_past_run_lists_the_question_and_person_removed_since(scored_set, monkeypatch):
+    run_id = _finished_run(scored_set, monkeypatch)
+    repo = brain_score_repo()
+    repo.archive_question(scored_set["questions"]["q_sal"])
+    repo.remove_persona(scored_set["persona_ids"][1])
+    c, h = scored_set["client"], scored_set["admin_headers"]
+    detail = c.get(f"/api/admin/brain-score/runs/{run_id}", headers=h).json()
+    assert {q["question"]: q["removed"] for q in detail["questions"]} == {
+        "What was revenue last month?": False,
+        "What is the bonus rate?": True,
+    }
+    assert {p["label"]: p["removed"] for p in detail["personas"]} == {"Eva": False, "Jan": True}
+    assert len(detail["grid"]) == 4
+
+
+def test_only_an_expired_transcript_in_the_chat_owners_folder_scrubs_its_scoring_answer(
+    scored_set, monkeypatch, tmp_path
+):
+    run_id = _finished_run(scored_set, monkeypatch)
+    users_repo().create(id="scorer", email="scorer@test.com", name="Scorer")
+    session = chat_session_repo().create_session(user_email="scorer@test.com", surface=Surface.API)
+    repo = brain_score_repo()
+    scored, kept = repo.list_attempts(run_id)[:2]
+    repo.record_attempt(scored["id"], chat_id=session.id)
+    name = f"chat-{session.id}.jsonl"
+    c, h = scored_set["client"], scored_set["admin_headers"]
+    assert c.delete(f"/api/upload/sessions/{name}", headers=h).json()["removed"]["brain_score_answers"] == 0
+    root = tmp_path / "user_sessions"
+    monkeypatch.setenv("SESSION_DATA_DIR", str(root))
+    long_ago = (datetime.now(UTC) - timedelta(days=40)).timestamp()
+    scrubbed = []
+    for owner in ("admin1", "scorer"):
+        transcript = root / owner / name
+        transcript.parent.mkdir(parents=True, exist_ok=True)
+        transcript.write_text("{}\n")
+        os.utime(transcript, (long_ago, long_ago))
+        report = session_purge.purge_expired_transcripts(30)
+        scrubbed.append((report.brain_score_answers, repo.get_attempt(scored["id"])["answer"] is None))
+    assert scrubbed == [(0, False), (1, True)]
+    assert repo.get_attempt(kept["id"])["answer"]
 
 
 def test_runs_show_exits_by_the_run(scored_set, cli_client_both, monkeypatch):

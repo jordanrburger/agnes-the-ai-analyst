@@ -384,7 +384,7 @@ function Footer({
         Edit expected answer
       </Button>,
     )
-  } else if (diagnosis) {
+  } else if (diagnosis?.suggested_fix.trim()) {
     items.push(
       <Button
         key="review"

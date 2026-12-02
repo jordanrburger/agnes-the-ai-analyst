@@ -5,7 +5,7 @@ from decimal import Decimal
 import pytest
 
 from connectors.llm.exceptions import LLMFormatError
-from src.brain_score.checks import NoCheckableClaim, derive_checks
+from src.brain_score.checks import AmbiguousFigure, NoCheckableClaim, derive_checks
 from src.brain_score.drift import detect_drift
 from src.brain_score.grading.answer import grade_answer
 from src.brain_score.grading.judge import JudgeUnavailable, JudgeVerdict
@@ -44,6 +44,18 @@ def test_amounts_in_czech_and_english_formats():
     assert amount("31 496 540 Kč").value == Decimal("31496540")
     assert amount("the rate is 27 percent").percent and amount("27 procent").percent
     assert [a.raw for a in find_amounts("in 2026 and 202609") if a.money_like] == []
+    assert [a.value for a in find_amounts("12.3456 % or 12,3456 and 1,234,567")] == [
+        Decimal("12.3456"),
+        Decimal("12.3456"),
+        Decimal("1234567"),
+    ]
+    assert [(a.value, a.alt_value) for a in find_amounts("12.345%, 1,200 %, 1,234.5 %, 1 200% and 12.3456%")] == [
+        (Decimal("12.345"), Decimal("12345")),
+        (Decimal("1.200"), Decimal("1200")),
+        (Decimal("1234.5"), None),
+        (Decimal("1200"), None),
+        (Decimal("12.3456"), None),
+    ]
 
 
 def _checks(**overrides):
@@ -326,6 +338,14 @@ def test_derive_checks_reads_figures_with_the_parser(monkeypatch):
             "150, not 144": _reply(values=[("12 times 12", "150", "")], known_wrong=[("12 times 12", "144")]),
             "Exactly 1 397 orders": _reply(values=[("orders", "1 397", "orders")]),
             "1 397 orders in total": _reply(values=[("number of orders", "1 397", "orders")]),
+            "2024 orders shipped.": _reply(values=[("orders", "2024", "orders")]),
+            "Churn is 12.345%.": _reply(values=[("churn", "12.345%", "")]),
+            "ROI was 1,200 %.": _reply(values=[("roi", "1,200 %", "")]),
+            "Churn is 12.3456%.": _reply(values=[("churn", "12.3456%", "")]),
+            "In 2024, we shipped 2024 orders.": _reply(values=[("orders", "2024", "orders")]),
+            "We shipped 2100 orders, not 2024 orders.": _reply(
+                values=[("orders", "2100", "orders")], known_wrong=[("orders", "2024")]
+            ),
         }
     )
     monkeypatch.setattr("src.brain_score.checks._extractor", lambda: stub)
@@ -341,7 +361,7 @@ def test_derive_checks_reads_figures_with_the_parser(monkeypatch):
     c = derive_checks("Payroll?", "31 496 540 Kč, not 62 993 081 (that adds the bonuses).")
     assert [(v.value, v.tolerance) for v in c.checks.values] == [(Decimal("31496540"), Decimal("0.5"))]
     assert [k.value for k in c.checks.known_wrong] == [Decimal("62993081")]
-    assert c.summary == "We'll check that the answer says payroll is 31,496,540 CZK and not 62,993,081."
+    assert c.summary == "We'll check that the answer says payroll is 31,496,540 CZK and not 62,993,081 CZK."
     assert stub.seen == [("brain_score", "derive_checks")] * 3
     guessed = derive_checks("Margin?", "Margin 12,5 % then.").checks
     assert (guessed.kind, guessed.values[0].period) == ("number", None)
@@ -358,6 +378,35 @@ def test_derive_checks_reads_figures_with_the_parser(monkeypatch):
     assert (
         derive_checks("Orders?", "1 397 orders in total").summary
         == "We'll check that the answer says number of orders is 1,397."
+    )
+    with pytest.raises(AmbiguousFigure, match="Write 12345% or 12.345%"):
+        derive_checks("Churn?", "Churn is 12.345%.")
+    with pytest.raises(AmbiguousFigure, match="Write 1200% or 1.2%"):
+        derive_checks("ROI?", "ROI was 1,200 %.")
+    churn = derive_checks("Churn?", "Churn is 12.3456%.").checks.values
+    assert [(v.value, v.unit, v.tolerance) for v in churn] == [(Decimal("12.3456"), "%", Decimal("0.00005"))]
+    roi = _checks(values=[ExpectedValue("roi", Decimal("1200"), "%", None, Decimal("0.5"))])
+    assert grade_answer("ROI was 1,200%.", roi, "", judge=_Judge()).grade == "right"
+    counted = derive_checks("How many orders shipped?", "2024 orders shipped.").checks.values
+    assert [(v.value, v.unit) for v in counted] == [(Decimal("2024"), "orders")]
+    assert grade_answer("We shipped 2024 orders.", _checks(values=counted), "", judge=_Judge()).grade == "right"
+    refuted = _Judge(JudgeVerdict(False, [], ""))
+    assert grade_answer("In 2024 orders increased.", _checks(values=counted), "", judge=refuted).grade != "right"
+    later = derive_checks("How many orders shipped?", "In 2024, we shipped 2024 orders.").checks.values
+    assert [(v.value, v.unit) for v in later] == [(Decimal("2024"), "orders")]
+    ruled_out = derive_checks("How many orders shipped?", "We shipped 2100 orders, not 2024 orders.").checks
+    assert [(k.value, k.unit) for k in ruled_out.known_wrong] == [(Decimal("2024"), "orders")]
+    both = grade_answer("We shipped 2100 orders and 2024 orders.", ruled_out, "", judge=_Judge())
+    assert both.grade == "needs_review"
+    mixed = _checks(
+        kind="record",
+        values=[
+            ExpectedValue("orders", Decimal("2024"), "orders", None, Decimal("0.5")),
+            ExpectedValue("returns", Decimal("10"), None, "2025", Decimal("0.5")),
+        ],
+    )
+    assert (
+        grade_answer("Orders totaled 2024 orders and returns totaled 10.", mixed, "", judge=_Judge()).grade == "right"
     )
 
 

@@ -113,6 +113,7 @@ class BrainScoreQuestionCreateIn(BrainScoreQuestionIn):
 class BrainScoreQuestionEditIn(BrainScoreQuestionIn):
     repeats: int | None = Field(default=None, ge=service.REPEATS_MIN, le=service.REPEATS_MAX)
     versions: dict[PersonaId, int] = Field(default_factory=dict, max_length=service.MAX_PERSONAS)
+    remove_persona_ids: list[PersonaId] = Field(default_factory=list, max_length=service.MAX_PERSONAS)
 
 
 class BrainScoreReorderIn(BaseModel):
@@ -389,8 +390,11 @@ def reorder_questions(set_id: str, body: BrainScoreReorderIn, admin: dict = Depe
 def edit_question(question_id: str, body: BrainScoreQuestionEditIn, admin: dict = Depends(require_admin)):
     """Edit a question and its expected answers.
 
+    `persona_ids` adds or keeps people who ask; a person leaves the question only when listed in
+    `remove_persona_ids`, so a person missing from an older form is never removed.
     Send `versions` for each expected answer you change; a newer save answers 409 `expectation_changed`.
-    A missing `trusted_path` keeps it, null clears it. Expected answers of personas you may not view as stay untouched.
+    A missing `trusted_path` keeps it, null clears it. Expected answers of personas you may not view as stay untouched,
+    so rewording the question while one of them has an expected answer answers 403 `hidden_expectations`.
     """
     trusted_path = _path_sent(body) if "trusted_path" in body.model_fields_set else UNSET
     return _served(
@@ -404,6 +408,7 @@ def edit_question(question_id: str, body: BrainScoreQuestionEditIn, admin: dict 
             trusted_path=trusted_path,
             repeats=body.repeats,
             versions=body.versions,
+            remove_persona_ids=body.remove_persona_ids,
         )
     )
 
@@ -452,15 +457,18 @@ def find_people(q: str = Query("", max_length=service.QUERY_MAX), admin: dict = 
 def find_definitions(
     request: Request,
     q: str = Query("", max_length=service.QUERY_MAX),
+    exact: bool = Query(False),
     admin: dict = Depends(require_admin),
     conn: Any = Depends(_get_db),
 ):
     """Definitions matching `q` for the Should use picker, at most 20.
 
     With metric governance on (`approved_only`), only approved metrics and certified queries are
-    listed; with it off, every readable metric is.
+    listed; with it off, every readable metric is. With `exact=true` only definitions named exactly
+    `q` (ignoring case) are listed, filtered before the cut.
     """
     governed = get_metric_governance_enabled()
+    search = None if exact else (q or None)
     catalog = build_catalog(
         request,
         admin,
@@ -468,7 +476,7 @@ def find_definitions(
         category=None,
         view="summary",
         include=set(),
-        q=q or None,
+        q=search,
         domain=None,
         source=None,
         owner=None,
@@ -482,8 +490,10 @@ def find_definitions(
     if governed:
         found += [
             {"kind": "certified_query", "id": query["id"], "name": query["title"]}
-            for query, _ in readable_certified_queries(admin, conn, q=q or None, state="certified")
+            for query, _ in readable_certified_queries(admin, conn, q=search, state="certified")
         ]
+    if exact:
+        found = [d for d in found if d["name"].casefold() == q.strip().casefold()]
     found.sort(key=lambda d: (d["name"].casefold(), d["kind"], d["id"]))
     return {
         "data": found[:DEFINITIONS_SHOWN],

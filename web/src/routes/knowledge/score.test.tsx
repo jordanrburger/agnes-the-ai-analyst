@@ -113,6 +113,14 @@ function seed() {
         cell('q1', 'p-petr', 'a2', { grade: 'wrong', path: 'improvised' }),
         cell('q2', 'p-petr', 'a3', { grade: 'wrong', leak: true, change: 'worse' }),
       ],
+      questions: [
+        { id: 'q1', question: REVENUE, removed: false },
+        { id: 'q2', question: SALARIES, removed: false },
+      ],
+      personas: [
+        { id: 'p-eva', label: 'Eva', removed: false },
+        { id: 'p-petr', label: 'Petr', removed: false },
+      ],
     },
     attempts: {
       a3: {
@@ -143,6 +151,7 @@ function seed() {
       },
     } as Record<string, unknown>,
     hold: null as Promise<void> | null,
+    sent: null as unknown,
   }
 }
 
@@ -157,6 +166,10 @@ beforeEach(() => {
     if (url.pathname === '/api/admin/brain-score/summary') return json(null)
     if (url.pathname === '/api/admin/brain-score/sets/s1') return json(world.set)
     if (url.pathname === '/api/admin/brain-score/runs/r1') return json(world.run)
+    if (url.pathname === '/api/admin/brain-score/questions/q1' && asked.method === 'PATCH') {
+      world.sent = await asked.json()
+      return json(world.set.questions[0])
+    }
     if (url.pathname === '/api/admin/brain-score/sets/s1/questions' && asked.method === 'POST')
       return json(
         {
@@ -216,6 +229,61 @@ describe('Brain Score set page', () => {
     const panel = await screen.findByRole('dialog', { name: SALARIES })
     expect(within(panel).getByText('Leak')).toBeInTheDocument()
     expect(router.state.location.search).toMatchObject({ attempt: 'a3' })
+  })
+
+  it('shows the run in its own wording and keeps what was removed since', async () => {
+    const headcount = 'Headcount at year end'
+    const asked = 'Revenue in September, total'
+    world.run.questions[0]!.question = asked
+    world.run.grid.push(
+      cell('q0', 'p-eva', 'a4'),
+      cell('q0', 'p-ola', 'a5', { grade: 'wrong', path: 'improvised' }),
+    )
+    world.run.questions.push({ id: 'q0', question: headcount, removed: true })
+    world.run.personas.push({ id: 'p-ola', label: 'Ola', removed: true })
+    mount('/knowledge/score/s1')
+    expect(
+      await screen.findByRole('button', { name: `${headcount}: Right as Eva` }),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: `${headcount}: Wrong as Ola` })).toBeInTheDocument()
+    expect(screen.getByText('Removed from the set')).toBeInTheDocument()
+    expect(screen.getByRole('columnheader', { name: 'Ola (removed)' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: `${asked}: Right as Eva` })).toBeInTheDocument()
+    expect(screen.queryByText(REVENUE)).toBeNull()
+  })
+
+  it("switching to one answer and back keeps each person's answer unless the shared one changed", async () => {
+    world.set.questions[0]!.expectations = [
+      { persona_id: 'p-eva', version: 1, expected_text: '1,200 CZK' },
+      { persona_id: 'p-petr', version: 1, expected_text: 'Should refuse' },
+    ] as never
+    mount('/knowledge/score/s1?question=q1')
+    const panel = await screen.findByRole('dialog')
+    const same = () =>
+      userEvent.click(within(panel).getByRole('button', { name: 'Same answer for everyone' }))
+    const each = () =>
+      userEvent.click(within(panel).getByRole('button', { name: 'Different answer per person' }))
+    await same()
+    await each()
+    expect(within(panel).getByRole('textbox', { name: 'Petr' })).toHaveValue('Should refuse')
+    await same()
+    await userEvent.type(within(panel).getByRole('textbox', { name: 'Expected answer' }), ' total')
+    await each()
+    expect(within(panel).getByRole('textbox', { name: 'Petr' })).toHaveValue('1,200 CZK total')
+  })
+
+  it('removes only the person unticked in this edit', async () => {
+    world.set.questions[0]!.expectations = [
+      { persona_id: 'p-eva', version: 1, expected_text: '1,200 CZK' },
+      { persona_id: 'p-petr', version: 1, expected_text: '1,200 CZK' },
+    ] as never
+    mount('/knowledge/score/s1?question=q1')
+    const panel = await screen.findByRole('dialog')
+    await userEvent.click(within(panel).getByRole('button', { name: 'Ask as Petr' }))
+    await userEvent.click(within(panel).getByRole('button', { name: 'Save' }))
+    await waitFor(() =>
+      expect(world.sent).toMatchObject({ persona_ids: ['p-eva'], remove_persona_ids: ['p-petr'] }),
+    )
   })
 
   it('shows the hidden line instead of an answer the viewer may not see', async () => {

@@ -1743,9 +1743,18 @@ holds it, and nothing is saved.
 - `POST /sets/{set_id}/questions` `{question, expected_text?, per_persona?,
   persona_ids, trusted_path?: {kind, id}, repeats?}` adds a question;
   `PATCH /questions/{question_id}` takes the same body plus `versions`
+  and `remove_persona_ids`. `persona_ids` adds or keeps the people who ask; a
+  person leaves the question only when listed in `remove_persona_ids`, never
+  because an older form left them out. `versions`
   (`{persona_id: version}` for each expected answer it changes; a newer save
-  answers 409 `expectation_changed` with `persona_id`). A missing
-  `trusted_path` keeps it and `null` clears it. `DELETE /questions/{question_id}`
+  answers 409 `expectation_changed` with `persona_id`; rewording a question
+  while a persona the caller may not view as has an expected answer answers
+  403 `hidden_expectations`). Rewording a question re-derives the checks of
+  every expected answer that stays, from its stored text for people the
+  request leaves out. An expected answer whose percentage reads two ways
+  (`1,200%`, `12.345%`) is refused with 422 `ambiguous_figure`. A missing `trusted_path` keeps it and `null`
+  clears it; a path to a definition the caller cannot read is refused like an
+  unknown one and shown without its name. `DELETE /questions/{question_id}`
   removes a question; `POST /sets/{set_id}/questions/reorder` `{ids}` sets the
   order.
 - `POST /sets/{set_id}/personas` `{user_id, label?}` adds a persona; it needs
@@ -1757,7 +1766,7 @@ holds it, and nothing is saved.
   persona picker); `GET /definitions?q=` lists at most 20 definitions for the
   Should use picker. With metric governance on, `approved_only` is true and only
   approved metrics and certified queries are listed; with it off, every readable
-  metric is.
+  metric is. `exact=true` keeps only those named exactly `q`.
 
 CLI: `agnes brain-score sets list|show|create|rename|archive|unarchive|pin`,
 `questions add|edit|remove|reorder` (`--expected`, `--per-person`,
@@ -1813,7 +1822,7 @@ a person's own credential.
 - `POST /runs/{run_id}/cancel` cancels a queued or running run and answers
   `{run_id, status, cancelled}`; a run that already ended answers
   `cancelled: false` with its status.
-- `GET /runs/{run_id}` answers `{run, breakdown, grid}`: the run row, the
+- `GET /runs/{run_id}` answers `{run, breakdown, grid, questions, personas}`: the run row, the
   stored breakdown (null until the run writes one; `*_usd` as numbers;
   `comparable_to` and `change` are null unless both runs have a score on the
   same plan) and one grid cell per question and persona `{question_id,
@@ -1821,8 +1830,11 @@ a person's own credential.
   `path` stay null until an answer of the pair is graded; `change` is `worse`
   or `better` against the pair's points in the previous finished run when that
   run asked the same plan; `status` is `waiting`, `running`, `done`, `error` or
-  `skipped`. The grid holds no answer content. Only a read of a run that has
-  ended is audited.
+  `skipped`. `questions` (`{id, question, removed}`, the question as the run
+  asked it) and `personas` (`{id, label, removed}`) list everything the run
+  asked, so a run still shows a question or person removed from the set since.
+  The grid holds no answer content. Only a read of a run that has ended is
+  audited.
 - `GET /attempts/{attempt_id}` answers one answer: its grades, points, cost,
   drift state, `expectation_version` (the version it was graded against) and,
   when the caller may view as the persona, `expected_text`, `answer`,
