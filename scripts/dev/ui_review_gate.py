@@ -613,7 +613,9 @@ def handle(event: str, payload: dict) -> dict | None:
 
     if event == "pre-agent":
         agent = str(tool_input.get("subagent_type", ""))
-        reviews_a_change = agent.endswith(APP_REVIEWERS) and JOURNEY_BRIEF not in str(tool_input.get("prompt", ""))
+        reviews_a_change = agent.endswith(APP_REVIEWERS) and not str(tool_input.get("prompt", "")).lstrip().startswith(
+            JOURNEY_BRIEF
+        )
         refusal = ui_flow().review_round_refusal(root) if reviews_a_change else None
         return deny(refusal) if refusal else None
 
