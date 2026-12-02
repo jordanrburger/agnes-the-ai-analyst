@@ -377,6 +377,7 @@ export function OverflowMenu({
   header,
 }: OverflowMenuProps) {
   const keepFocus = useRef(false)
+  const chosen = useRef(false)
   const [ownOpen, setOwnOpen] = useState(false)
   const open = openProp ?? ownOpen
   const setOpen = (next: boolean) => {
@@ -405,8 +406,9 @@ export function OverflowMenu({
         }}
         data-row-activate-ignore
         onCloseAutoFocus={(event) => {
-          if (keepFocus.current || openDialogShown()) event.preventDefault()
+          if (keepFocus.current || chosen.current || openDialogShown()) event.preventDefault()
           keepFocus.current = false
+          chosen.current = false
         }}
       >
         {header}
@@ -416,7 +418,10 @@ export function OverflowMenu({
           onKeepFocus={() => {
             keepFocus.current = true
           }}
-          onDone={() => setOpen(false)}
+          onDone={() => {
+            chosen.current = true
+            setOpen(false)
+          }}
         />
         {safe.length > 0 && danger.length > 0 && <DropdownMenu.Separator />}
         {danger.map((item, i) => (
@@ -426,7 +431,10 @@ export function OverflowMenu({
             onKeepFocus={() => {
               keepFocus.current = true
             }}
-            onDone={() => setOpen(false)}
+            onDone={() => {
+              chosen.current = true
+              setOpen(false)
+            }}
           />
         ))}
       </DropdownMenu.Content>

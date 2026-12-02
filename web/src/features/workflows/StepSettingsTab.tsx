@@ -26,7 +26,10 @@ export function CardSave({
 }) {
   if (!dirty) return null
   return (
-    <div className="tw:flex tw:flex-col tw:gap-2 tw:border-t tw:border-border tw:pt-3">
+    <div
+      data-avoid-pill
+      className="tw:sticky tw:bottom-0 tw:z-10 tw:flex tw:flex-col tw:gap-2 tw:border-t tw:border-border tw:bg-card tw:pt-3"
+    >
       <p className="tw:m-0 tw:text-xs tw:text-muted-foreground">
         {`${runVersion !== null ? `This run keeps version ${runVersion}. ` : ''}Saving adds a new version; runs use it once ${activator} ${activator === 'you' ? 'activate' : 'activates'} it.`}
       </p>

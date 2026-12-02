@@ -273,7 +273,7 @@ export function StepCard({
         }
       : undefined)
   return (
-    <div className="tw:flex tw:flex-col tw:gap-3 tw:text-left">
+    <div data-avoid-pill className="tw:flex tw:flex-col tw:gap-3 tw:text-left">
       <StepCardHead
         kindLabel={kindLabel}
         status={status}

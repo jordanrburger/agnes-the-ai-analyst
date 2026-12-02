@@ -81,8 +81,8 @@ export function ownerColumnShown(rows: readonly WorkflowListItem[], viewer: View
 
 export function LastRun({ row, stacked = false }: { row: WorkflowListItem; stacked?: boolean }) {
   const run = row.last_run
-  if (!run) return <span className={QUIET}>{row.active_version ? "Hasn't run yet" : '—'}</span>
   const waitingIds = useWaitingRunIds()
+  if (!run) return <span className={QUIET}>{row.active_version ? "Hasn't run yet" : '—'}</span>
   const open = !run.finished_at
   const mark =
     open && waitingIds.has(run.id)

@@ -19,7 +19,9 @@ export function useWaiting(
   api: ApiClient,
   id: string,
   enabled: boolean,
-  runs: readonly Pick<WorkflowRun, 'id' | 'state' | 'mode' | 'created_at' | 'started_at'>[] | undefined,
+  runs:
+    | readonly Pick<WorkflowRun, 'id' | 'state' | 'mode' | 'created_at' | 'started_at'>[]
+    | undefined,
 ): Waiting {
   const client = useMemo(() => workflowsApi(api), [api])
   const queryClient = useQueryClient()

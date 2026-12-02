@@ -67,6 +67,7 @@ const FlowDiagram = lazy(() =>
 )
 
 const DIRTY_ID = 'workflow-diagram-editor'
+const EDITED_THIS_VISIT = new Set<string>()
 const EDITOR_TABS = new Set([undefined, 'diagram', 'runs'])
 
 function sameWorkflowEditor(current: GuardedLocation, next: GuardedLocation): boolean {
@@ -266,8 +267,12 @@ export function useDiagramEditor({
   })
   const restoredCopy = editor.restored && !editor.handedOver
   useEffect(() => {
-    if (restoredCopy) toast.info('Your unsaved changes are back from before the page reloaded.')
-  }, [restoredCopy])
+    if (editor.dirty) EDITED_THIS_VISIT.add(id)
+  }, [editor.dirty, id])
+  useEffect(() => {
+    if (restoredCopy && !EDITED_THIS_VISIT.has(id))
+      toast.info('Your unsaved changes are back from before the page reloaded.')
+  }, [restoredCopy, id])
   const live = editing || editor.dirty
   const working = live || cardEdit
   useReportWorkingCopy(id, editor.dirty)

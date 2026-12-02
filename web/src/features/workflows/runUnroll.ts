@@ -1,4 +1,5 @@
 import type { FlowEdgeSpec, FlowNodeSpec } from '../../patterns/flowLayout'
+import { pluralize } from '../../patterns/pluralize'
 import type { DiagramInfo, DiagramModel } from './diagram'
 import { descendants, repeats, withoutInsert } from './laneGraph'
 import type { RunStep } from './types'
@@ -131,6 +132,18 @@ export function unrollRun(input: {
       ].sort((a, b) => a - b)
       const first = seen[0]
       if (first === undefined) continue
+      const bodyIds = new Set(body.map((node) => node.id))
+      nodes = nodes.map((node) =>
+        node.id === pill.id ? { ...node, detail: `Ran ${pluralize(seen.length, 'round')}` } : node,
+      )
+      wires = wires.map((wire) =>
+        wire.edge.from === pill.id &&
+        bodyIds.has(wire.edge.to) &&
+        !wire.edge.reference &&
+        !wire.edge.label
+          ? { ...wire, edge: { ...wire.edge, label: roundLabel(first) } }
+          : wire,
+      )
       for (const node of body) rounds.set(node.id, [...scope, [key, first]])
       if (seen.length < 2) continue
       const ids = new Set(body.map((node) => node.id))

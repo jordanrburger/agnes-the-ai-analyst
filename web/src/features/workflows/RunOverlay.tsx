@@ -169,7 +169,9 @@ export function annotatedNodes(model: DiagramModel, steps: readonly RunStep[]): 
         ? { ...node, detail: `Waits for ${waiting.you ? 'you' : waiting.name}` }
         : node
     const finishedPerson =
-      !waiting && node.detail?.startsWith('Waits for ') && mine.some((step) => step.state === 'succeeded')
+      !waiting &&
+      node.detail?.startsWith('Waits for ') &&
+      mine.some((step) => step.state === 'succeeded')
     const named2 = finishedPerson ? { ...named, detail: 'Answered' } : named
     const notes = [
       mine.length > 1 ? `ran ${mine.length} times` : null,

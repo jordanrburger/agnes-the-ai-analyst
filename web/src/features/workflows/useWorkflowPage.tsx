@@ -60,6 +60,7 @@ import {
   SHOWN_CHECKS,
 } from './pageNotes'
 import { useWorkingCopyChanged } from './workingCopy'
+import { useVersionTest } from './useVersionTest'
 import { useWaiting } from './useWaiting'
 import { RunsTab } from './RunsTab'
 import { SettingsTab } from './SettingsTab'
@@ -73,6 +74,7 @@ import {
   Note,
   type NoteAction,
   type NoteItem,
+  type OverflowMenuItem,
   SkeletonShape,
   StateView,
   UrlTabs,
@@ -127,6 +129,7 @@ export function useWorkflowPage(id: string, underAdmin: boolean): WorkflowPage {
   )
   useShowFollowsRuns(id, runsPage.data?.rows)
   const runNow = useRunNow(api, id, show?.instance)
+  const versionTest = useVersionTest(client, show)
   const state = workflowState(show ?? {})
   const controls = useWorkflowControls(api, show, state, role)
   const streak = failedStreak(
@@ -141,8 +144,11 @@ export function useWorkflowPage(id: string, underAdmin: boolean): WorkflowPage {
   const onTab = params.get('tab')
   const runParam = params.get('run') || null
   const allRuns = params.get('all') === '1'
+  const waitingPick = waiting.settled
+    ? waiting.runIds.find((runId) => runs?.some((run) => run.id === runId))
+    : undefined
   const onRunsTab = show !== undefined && !deputyView && onTab === 'runs' && !allRuns
-  const shownRunId = onRunsTab ? (runParam ?? runToShow(id, runs, waiting.settled ? waiting.runIds[0] : undefined) ?? null) : null
+  const shownRunId = onRunsTab ? (runParam ?? runToShow(id, runs, waitingPick) ?? null) : null
   const shownRun = useQuery({
     queryKey: RUN_KEY(id, shownRunId ?? ''),
     queryFn: () => client.run(shownRunId as string),
@@ -381,14 +387,23 @@ export function useWorkflowPage(id: string, underAdmin: boolean): WorkflowPage {
     }
     if (tab !== null) return finish()
     if (!runsSettled || !waiting.settled) return
-    const pick = waiting.runIds[0] ?? openRun(runsPage.data?.rows)?.id
+    const pick = waitingPick ?? openRun(runsPage.data?.rows)?.id
     if (pick)
       goSearch((next) => {
         next.set('tab', 'runs')
         next.set('run', pick)
       }, true)
     finish()
-  }, [arrived, show, searchStr, runsSettled, runsPage.data?.rows, waiting, goSearch])
+  }, [
+    arrived,
+    show,
+    searchStr,
+    runsSettled,
+    runsPage.data?.rows,
+    waiting.settled,
+    waitingPick,
+    goSearch,
+  ])
 
   useEffect(() => {
     if (show)
@@ -461,6 +476,41 @@ export function useWorkflowPage(id: string, underAdmin: boolean): WorkflowPage {
       }
     }
   }, [activateRaw, show, showFetching, id, role, router, openActivation, versionBlockedReason])
+
+  const latestVersion =
+    show?.versions.reduce<number | null>(
+      (newest, v) => (newest === null || v.version_number > newest ? v.version_number : newest),
+      null,
+    ) ?? null
+  const testable =
+    show !== undefined &&
+    !deputyView &&
+    show.active_version == null &&
+    show.can_test_versions &&
+    latestVersion !== null
+  const testRefusal = show?.versions.find((v) => v.version_number === latestVersion)?.test_refusal
+  const testFromForm = show?.version?.version_number === latestVersion && show?.version?.form_fields
+  const testItems: OverflowMenuItem[] =
+    testable && latestVersion !== null
+      ? [
+          {
+            label: testFromForm ? 'Start test run' : `Test version ${latestVersion}`,
+            disabled: versionTest.isPending || Boolean(testRefusal),
+            disabledReason: testRefusal ?? 'A test run is starting.',
+            onSelect: () => versionTest.mutate(latestVersion),
+          },
+          ...(shownDetail
+            ? [
+                {
+                  label: 'Replay as test run',
+                  disabled: true,
+                  onSelect: () => undefined,
+                  disabledReason: `Replay runs the active version over a run's input, and no version is active yet. Test version ${latestVersion} instead.`,
+                },
+              ]
+            : []),
+        ]
+      : []
 
   const headerLines = (workflow: WorkflowShow) => {
     const title = workflow.title?.trim() || 'Untitled workflow'
@@ -549,6 +599,7 @@ export function useWorkflowPage(id: string, underAdmin: boolean): WorkflowPage {
                 },
               ]
             : []),
+          ...testItems,
           ...(designable ? [{ label: 'Ask the designer', onSelect: openDesigner }] : []),
           ...(deputyView
             ? []

@@ -83,6 +83,7 @@ import {
 import { stepTitles } from './ops'
 import { tablesLine, withTable } from './queryTables'
 import { flatRows, outputFieldsField, schemaText } from './OutputFields'
+import { DEFAULT_MAX_FAILURES } from './defaults'
 import { scheduleField } from './ScheduleField'
 import { runBudgetOf, stepAgentSlug, type AgentAnswer } from './stepBudget'
 import { budgetAmount, stepBudgetField } from './StepBudgetField'
@@ -619,12 +620,16 @@ function numberControl(
   ctx: ControlContext,
 ): Control {
   const limits = base.limits
+  const help =
+    key === 'watch.max_failures'
+      ? `${base.help ? `${base.help} ` : ''}Left empty, it pauses after ${DEFAULT_MAX_FAILURES} in a row, the default.`
+      : base.help
   return single(
     {
       kind: 'number',
       name: fieldName(key),
       label: base.label,
-      help: base.help,
+      help,
       required: base.required,
       min: limits?.exclusive_minimum ? undefined : (limits?.minimum ?? undefined),
       max: limits?.maximum ?? undefined,

@@ -58,7 +58,7 @@ export function EditBar({
     })
   }
   return (
-    <span className="tw:inline-flex tw:flex-wrap tw:items-center tw:gap-2">
+    <span data-avoid-pill className="tw:inline-flex tw:flex-wrap tw:items-center tw:gap-2">
       {fold !== 'all' && (
         <>
           <IconButton

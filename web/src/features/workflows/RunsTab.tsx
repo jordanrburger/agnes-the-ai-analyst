@@ -434,7 +434,9 @@ export function RunsTab({
             canStart
               ? 'This workflow has not run yet. Use Start test run to see what it would do.'
               : latestToTest !== null
-                ? `This workflow has not run yet. Use Test version ${latestToTest} to see what it would do.`
+                ? latestRefusal
+                  ? `This workflow has not run yet. Version ${latestToTest} cannot be tested yet: ${latestRefusal}`
+                  : `This workflow has not run yet. Use Test version ${latestToTest} to see what it would do.`
                 : 'This workflow has not run yet.'
           }
         />

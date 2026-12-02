@@ -277,6 +277,7 @@ export function DesignerBubble({
     const holder = pill?.parentElement
     if (!pill || !holder || !pillDocked) return
     let shift = 0
+    let hidden = false
     const place = () => {
       const base = holder.getBoundingClientRect()
       const left = base.left + pill.offsetLeft
@@ -284,6 +285,22 @@ export function DesignerBubble({
       const right = left + pill.offsetWidth
       const bottom = top + pill.offsetHeight
       let next = 0
+      let covers = false
+      for (const content of document.querySelectorAll('[data-avoid-pill]')) {
+        const r = content.getBoundingClientRect()
+        if (r.width > 0 && r.left < right && r.right > left && r.top < bottom && r.bottom > top)
+          covers = true
+      }
+      if (covers !== hidden) {
+        hidden = covers
+        if (covers) {
+          pill.style.setProperty('opacity', '0')
+          pill.style.setProperty('pointer-events', 'none')
+        } else {
+          pill.style.removeProperty('opacity')
+          pill.style.removeProperty('pointer-events')
+        }
+      }
       for (const control of document.querySelectorAll(
         '.react-flow__controls, #voice-mode-button',
       )) {
@@ -330,6 +347,8 @@ export function DesignerBubble({
       window.removeEventListener('scroll', schedule)
       window.removeEventListener('resize', schedule)
       pill.style.removeProperty('transform')
+      pill.style.removeProperty('opacity')
+      pill.style.removeProperty('pointer-events')
     }
   }, [pillDocked])
   const dragging = useRef(false)

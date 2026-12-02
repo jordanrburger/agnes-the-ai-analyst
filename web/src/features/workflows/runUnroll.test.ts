@@ -78,7 +78,7 @@ describe('unrollRun', () => {
     )
     expect(pairs(drawing.edges)).toEqual(
       expect.arrayContaining([
-        'n:fix>n:draft',
+        'n:fix>n:draft|round 1',
         'n:draft>n:check',
         'n:check>n:draft~it2|round 2',
         'n:draft~it2>n:check~it2',

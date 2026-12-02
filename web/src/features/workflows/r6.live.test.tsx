@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { layoutFlow, usedLanes } from '../../patterns/flowLayout'
 import { diagramModel } from './diagram'
+import { outputSummary } from './passes'
+import { orderWaiting } from './runPick'
+import { approvalCause, plainRunError, rejectedWord, runRowNote } from './runs'
 import { runLanes, type LaneMode } from './runLanes'
 import { unrollRun } from './runUnroll'
 import type { Definition, RunStep } from './types'
@@ -204,4 +207,62 @@ describe('r6 diagram draws', () => {
       await expect(drawn(LOOP_IN_BRANCH, steps, mode)).resolves.toBeTruthy()
     })
   }
+})
+
+describe('r6 words', () => {
+  it('orders the waiting runs live before test, newest first', () => {
+    const run = (id: string, mode: string, at: string) => ({
+      id,
+      mode,
+      created_at: at,
+      started_at: at,
+    })
+    const runs = [
+      run('a', 'test', '2026-11-30T10:00:00Z'),
+      run('b', 'live', '2026-11-29T10:00:00Z'),
+      run('c', 'live', '2026-11-30T09:00:00Z'),
+    ]
+    expect(orderWaiting(['a', 'b', 'c'], runs)).toEqual(['c', 'b', 'a'])
+  })
+
+  it('names a rejected run with its reason', () => {
+    expect(rejectedWord('Risks section is too vague.')).toBe('Rejected: Risks section is too vague')
+    expect(rejectedWord(null)).toBe('Rejected')
+    expect(runRowNote({ state: 'rejected', failure_reason: 'Too vague' })).toBe(
+      'Rejected: Too vague',
+    )
+  })
+
+  it('ends a refusal reason with a full stop', () => {
+    const text = approvalCause(
+      {
+        outcome: 'denied',
+        decided_via: 'user',
+        decided_by_name: 'Admin',
+        agent_slug: null,
+        reason: 'Risks section is too vague',
+        decided_at: null,
+      },
+      'Save the page',
+    )
+    expect(text).toBe("Admin refused the approval of 'Save the page': Risks section is too vague.")
+  })
+
+  it('never shows a raw message id', () => {
+    expect(
+      plainRunError("'AP match': user message msg_63f06654f918 persisted but not delivered"),
+    ).toBe("The agent's reply was lost before it reached the step. Run it again.")
+  })
+
+  it('reads a query result as a sentence', () => {
+    expect(
+      outputSummary({
+        rows: [{}, {}, {}],
+        columns: ['a', 'b'],
+        sources: ['x'],
+        row_count: 3,
+        truncated: false,
+      }),
+    ).toBe('Returned 3 rows.')
+  })
 })

@@ -6,7 +6,7 @@ import { TASK_KEY } from '../../features/workflows/keys'
 import { OpenRunButton, TaskAnswerForm } from '../../features/workflows/TaskAnswerForm'
 import { useAnswerTask } from '../../features/workflows/useAnswerTask'
 import type { WorkflowTask } from '../../features/workflows/types'
-import { AppLink, DetailPage, LoadFailed, Note, StateView } from '../../patterns'
+import { DetailPage, LoadFailed, Note, StateView } from '../../patterns'
 
 export const Route = createFileRoute('/workflow-tasks/$task_id')({
   component: WorkflowTaskRoute,
@@ -54,12 +54,6 @@ function WorkflowTaskRoute() {
             ) : task.state === 'answered' ? (
               <Note tone="neutral" heading="Answered">
                 Your answer was sent and the run goes on.
-                {task.run_url && (
-                  <>
-                    {' '}
-                    <AppLink href={task.run_url}>Open the run</AppLink>
-                  </>
-                )}
               </Note>
             ) : task.state === 'expired' ? (
               <Note tone="warn" heading="This question expired">

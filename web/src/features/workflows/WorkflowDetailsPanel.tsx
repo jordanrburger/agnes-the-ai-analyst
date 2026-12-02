@@ -260,9 +260,10 @@ function PanelBody({
         <Section title="Recent runs">
           <ul className="tw:m-0 tw:flex tw:list-none tw:flex-col tw:gap-2 tw:p-0">
             {recent.map((run) => {
-              const mark = isOpen(run) && waitingIds.has(run.id)
-                ? { tone: 'needs-you' as const, label: STATUS_WORDS['needs-you'] }
-                : runMark(run)
+              const mark =
+                isOpen(run) && waitingIds.has(run.id)
+                  ? { tone: 'needs-you' as const, label: STATUS_WORDS['needs-you'] }
+                  : runMark(run)
               return (
                 <li key={run.id} className="tw:flex tw:items-center tw:justify-between tw:gap-3">
                   <AppLink
