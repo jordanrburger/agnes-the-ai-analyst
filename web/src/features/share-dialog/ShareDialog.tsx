@@ -522,7 +522,9 @@ export function ShareDialog({
       setSavedAll(true)
       if (hadExtras && state.data) onSaved({ state: state.data, queued: false })
       toast(
-        cleared ? pluralWord(cleared, 'Decline cleared.', 'Declines cleared.') : 'Changes saved.',
+        cleared
+          ? pluralWord(cleared, 'Decline cleared.', 'Declines cleared.')
+          : 'Sharing settings saved.',
         'success',
       )
       if (!extra) onClose()
@@ -638,7 +640,7 @@ export function ShareDialog({
               : endChange && !hadExtras
                 ? endSavedText(endChange.name, endChange.endsAt)
                 : hadExtras
-                  ? 'Changes saved.'
+                  ? 'Sharing settings saved.'
                   : 'Access saved.'
             : savedToast(request, res.status === 202, data, added, removed, withdrawn, nameOf),
           'success',

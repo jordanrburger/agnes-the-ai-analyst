@@ -117,7 +117,7 @@ function ChannelSettingsRoute() {
                   description: String(values.description ?? '').trim(),
                 })
                 await refresh()
-                toast.success('Saved.')
+                toast.success('Name and purpose saved.')
               }),
           }
         : {
