@@ -741,7 +741,7 @@
         ],
         "paths": [
           "web/src/routes/agents/build.tsx",
-          "web/src/features/agent-builder/"
+          "web/src/features/agent-settings/"
         ],
         "vocabulary": [
           "agents.new",
