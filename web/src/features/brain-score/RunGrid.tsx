@@ -143,6 +143,15 @@ interface CellProps {
   onOpenAttempt: (attemptId: string) => void
 }
 
+const QUESTION_COLUMN = 'tw:sticky tw:left-0 tw:z-10 tw:bg-card'
+
+const PERSON_COLUMN = 'tw:px-1 tw:text-center'
+
+const SELECTED_CELL = {
+  background: 'var(--ds-state-selected-bg)',
+  color: 'var(--ds-state-selected-ink)',
+}
+
 function GridCellView({
   question,
   persona,
@@ -172,7 +181,7 @@ function GridCellView({
       variant="invisible"
       size="small"
       block
-      className={pressed ? 'tw:bg-selected tw:text-selected-foreground' : undefined}
+      style={pressed ? SELECTED_CELL : undefined}
       aria-pressed={pressed}
       onClick={() => onOpenAttempt(attemptId)}
     >
@@ -226,14 +235,24 @@ export function RunGrid({
     <Table aria-label="Answers by question and person" containerClassName="tw:overflow-x-auto">
       <Table.Header>
         <Table.Row>
-          <Table.Head className="tw:min-w-64">Question</Table.Head>
+          <Table.Head className={QUESTION_COLUMN}>
+            <span className="tw:block tw:min-w-40">Question</span>
+          </Table.Head>
           {personas.map((persona) => (
-            <Table.Head key={persona.id} className="tw:text-center">
-              {personaName(persona)}
+            <Table.Head
+              key={persona.id}
+              className={`${PERSON_COLUMN} tw:text-xs tw:whitespace-normal`}
+            >
+              <span
+                title={personaName(persona)}
+                className="tw:mx-auto tw:line-clamp-2 tw:w-14 tw:break-words"
+              >
+                {personaName(persona)}
+              </span>
               {removed.has(persona.id) && (
                 <>
                   {' '}
-                  <span className="tw:block tw:text-xs tw:font-normal tw:text-muted-foreground">
+                  <span className="tw:block tw:font-normal tw:text-muted-foreground">
                     (removed)
                   </span>
                 </>
@@ -245,8 +264,8 @@ export function RunGrid({
       <Table.Body>
         {rows.map((question) => (
           <Table.Row key={question.id}>
-            <Table.Cell className="tw:min-w-64">
-              <span className="tw:flex tw:flex-col tw:items-start tw:gap-0.5">
+            <Table.Cell className={QUESTION_COLUMN}>
+              <span className="tw:flex tw:min-w-40 tw:flex-col tw:items-start tw:gap-0.5">
                 {removed.has(question.id) ? (
                   <span>{question.question}</span>
                 ) : (
@@ -268,7 +287,7 @@ export function RunGrid({
               </span>
             </Table.Cell>
             {personas.map((persona) => (
-              <Table.Cell key={persona.id} className="tw:text-center">
+              <Table.Cell key={persona.id} className={PERSON_COLUMN}>
                 <GridCellView
                   question={question}
                   persona={persona}
@@ -329,15 +348,19 @@ function RunLegend() {
       </span>
       <span className={item}>
         <StatusMark bare tone="failed" />
-        wrong or leak
+        wrong, leak or failed
       </span>
       <span className={item}>
         <StatusMark bare tone="needs-you" />
-        answer changed
+        answer changed or needs a look
       </span>
       <span className={item}>
         <StatusMark bare tone="found" />
         asked back
+      </span>
+      <span className={item}>
+        <ResultIcon result="skipped" bare />
+        skipped
       </span>
       <span className={item}>
         <span aria-hidden className="tw:inline-flex tw:gap-0.5">

@@ -16,7 +16,7 @@ def test_an_agent_template_is_built_on_the_agents_page(seeded_app):
         "/skills?type=agent", headers=_auth(seeded_app["analyst_token"]), follow_redirects=False
     )
     assert resp.status_code == 302
-    assert resp.headers["location"] == "/agents?view=templates"
+    assert resp.headers["location"] == "/agents"
 
 
 def test_the_builder_needs_a_signed_in_user(seeded_app):

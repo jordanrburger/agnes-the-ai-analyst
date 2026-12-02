@@ -1,7 +1,6 @@
 import { ResourceChip } from '../../patterns/ResourceChip'
 import { pluralize } from '../../patterns/pluralize'
 import { hiddenKind, reachChip, type reachGroups } from '../agents-list/AgentDetail'
-import { builderRetired } from '../agents-list/model'
 import { itemTrouble } from './reachTrouble'
 
 const CHIPS = 8
@@ -64,9 +63,7 @@ export function ReachChips({
           title={
             recipient
               ? 'They were deleted, so the agent can’t use them.'
-              : builderRetired()
-                ? 'They were deleted. Add other data with Add above.'
-                : 'They were deleted. Choose other data in Edit agent.'
+              : 'They were deleted. Add other data with Add above.'
           }
         >
           {`${pluralize(missing, 'attached item')} no longer available`}

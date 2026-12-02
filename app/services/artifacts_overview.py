@@ -182,7 +182,7 @@ DEFINITIONS: dict[str, dict[str, str]] = {
         "surface_coverage_pct": "Share of the versions published in the window whose publish surface is known.",
         "surfaces": "Versions published in the window by credential channel (from the audit log) and author. "
         "Unknown: no audit row with a channel matches the version.",
-        "personal_agent": "People with the personal artifact agent on, and people with at least one run in the window.",
+        "personal_agent": "People with Artifact updates on, and people with at least one run in the window.",
         "by_kind": "Artifacts that are not trashed, by kind.",
     },
     "exposure": {

@@ -637,7 +637,7 @@ auth:
 #                                      # rollup tables are never touched.
 
 # --- Feature flags (optional) ---
-# See docs/feature-flags.md for the full inventory and resolution order.
+# The registry, app/switches.py, lists every switch; docs/feature-flags.md gives the resolution order.
 # features:
 #   stack_auto_membership: false     # Stack membership mode. true (the default since
 #                                    # Wave 0, 2026-08): auto-membership — every granted

@@ -7,6 +7,9 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
+from src.brain_testing.visibility import visible_sql, with_run
+from src.brain_testing.context import stamp_value
+
 _HUMAN = "('approved', 'denied', 'answered', 'dismissed')"
 _STATE = (
     "CASE WHEN outcome IS NOT NULL THEN outcome "
@@ -26,12 +29,14 @@ _KINDS = (
     f"count(*) FILTER (WHERE {_STATE} = 'pending') AS pending, "
     f"count(*) FILTER (WHERE {_STATE} = 'unknown') AS unknown, "
     f"{_percentile('0.5')} AS median_seconds, {_percentile('0.9')} AS p90_seconds "
-    "FROM chat_card_facts WHERE raised_at >= :since GROUP BY kind ORDER BY kind"
+    f"FROM chat_card_facts WHERE raised_at >= :since AND {visible_sql('chat_card_facts')} "
+    "GROUP BY kind ORDER BY kind"
 )
 _OUTCOMES = (
     "SELECT kind, state AS outcome, resolved_surface AS surface, count(*) AS cards, "
     f"{_percentile('0.5')} AS median_seconds, {_percentile('0.9')} AS p90_seconds "
-    f"FROM (SELECT *, {_STATE} AS state FROM chat_card_facts WHERE raised_at >= :since) cards "
+    f"FROM (SELECT *, {_STATE} AS state FROM chat_card_facts WHERE raised_at >= :since "
+    f"AND {visible_sql('chat_card_facts')}) cards "
     "GROUP BY kind, state, resolved_surface ORDER BY kind, state, resolved_surface"
 )
 _PUSHES = (
@@ -50,12 +55,12 @@ class ChatCardFactsPgRepository:
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text(
-                    "INSERT INTO chat_card_facts (session_id, request_id, kind, raised_at, deadline) "
-                    "VALUES (:s, :r, :k, :at, :dl) ON CONFLICT (session_id, request_id) DO UPDATE SET "
+                    "INSERT INTO chat_card_facts (session_id, request_id, kind, raised_at, deadline, test_run_id) "
+                    "VALUES (:s, :r, :k, :at, :dl, :run) ON CONFLICT (session_id, request_id) DO UPDATE SET "
                     "raised_at = LEAST(chat_card_facts.raised_at, EXCLUDED.raised_at), "
                     "deadline = COALESCE(chat_card_facts.deadline, EXCLUDED.deadline)"
                 ),
-                {"s": session_id, "r": request_id, "k": kind, "at": raised_at, "dl": deadline},
+                {"s": session_id, "r": request_id, "k": kind, "at": raised_at, "dl": deadline, "run": stamp_value()},
             )
 
     def record_outcome(
@@ -75,10 +80,17 @@ class ChatCardFactsPgRepository:
             if raised_at is not None:
                 conn.execute(
                     sa.text(
-                        "INSERT INTO chat_card_facts (session_id, request_id, kind, raised_at, deadline) "
-                        "VALUES (:s, :r, :k, :raised, :dl) ON CONFLICT (session_id, request_id) DO NOTHING"
+                        "INSERT INTO chat_card_facts (session_id, request_id, kind, raised_at, deadline, test_run_id) "
+                        "VALUES (:s, :r, :k, :raised, :dl, :run) ON CONFLICT (session_id, request_id) DO NOTHING"
                     ),
-                    {"s": session_id, "r": request_id, "k": kind, "raised": raised_at, "dl": deadline},
+                    {
+                        "s": session_id,
+                        "r": request_id,
+                        "k": kind,
+                        "raised": raised_at,
+                        "dl": deadline,
+                        "run": stamp_value(),
+                    },
                 )
             conn.execute(
                 sa.text(
@@ -93,32 +105,36 @@ class ChatCardFactsPgRepository:
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text(
-                    "INSERT INTO chat_card_facts (session_id, request_id, kind, raised_at, parked_frame) "
-                    "VALUES (:s, :r, 'approval', now(), CAST(:f AS jsonb)) ON CONFLICT (session_id, request_id) "
-                    "DO UPDATE SET parked_frame = EXCLUDED.parked_frame"
+                    "INSERT INTO chat_card_facts (session_id, request_id, kind, raised_at, parked_frame, test_run_id) "
+                    "VALUES (:s, :r, 'approval', now(), CAST(:f AS jsonb), :run) "
+                    "ON CONFLICT (session_id, request_id) DO UPDATE SET parked_frame = EXCLUDED.parked_frame"
                 ),
-                {"s": session_id, "r": request_id, "f": json.dumps(frame)},
+                {"s": session_id, "r": request_id, "f": json.dumps(frame), "run": stamp_value()},
             )
 
     def parked_cards(self, session_id: str) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    "SELECT parked_frame FROM chat_card_facts WHERE session_id = :s AND outcome IS NULL "
-                    "AND parked_frame IS NOT NULL ORDER BY raised_at"
+                    f"SELECT parked_frame FROM chat_card_facts WHERE session_id = :s AND outcome IS NULL "
+                    f"AND parked_frame IS NOT NULL AND {visible_sql('chat_card_facts')} ORDER BY raised_at"
                 ),
-                {"s": session_id},
+                with_run({"s": session_id}),
             ).scalars()
             return [dict(row) for row in rows if isinstance(row, dict)]
 
     def report(self, since: datetime, pushes_since: datetime) -> dict[str, list[dict[str, Any]]]:
-        queries = (("kinds", _KINDS, since), ("outcomes", _OUTCOMES, since), ("pushes", _PUSHES, pushes_since))
+        queries = (
+            ("kinds", _KINDS, with_run({"since": since})),
+            ("outcomes", _OUTCOMES, with_run({"since": since})),
+            ("pushes", _PUSHES, {"since": pushes_since}),
+        )
         with self._engine.connect().execution_options(
             isolation_level="REPEATABLE READ", postgresql_readonly=True
         ) as conn:
             return {
-                name: [dict(row) for row in conn.execute(sa.text(query), {"since": start}).mappings()]
-                for name, query, start in queries
+                name: [dict(row) for row in conn.execute(sa.text(query), params).mappings()]
+                for name, query, params in queries
             }
 
     def scrub_sessions(self, session_ids: list[str]) -> int:

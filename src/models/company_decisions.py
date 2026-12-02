@@ -7,9 +7,10 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.db_pg import Base
+from src.models.brain_testing import TestRunTagged
 
 
-class CompanyDecision(Base):
+class CompanyDecision(TestRunTagged, Base):
     __tablename__ = "company_decisions"
 
     id: Mapped[str] = mapped_column(String, primary_key=True)
@@ -69,7 +70,7 @@ class CompanyDecision(Base):
     )
 
 
-class CompanyDecisionUsage(Base):
+class CompanyDecisionUsage(TestRunTagged, Base):
     __tablename__ = "company_decision_usage"
 
     source: Mapped[str] = mapped_column(String, nullable=False)
@@ -93,7 +94,7 @@ class CompanyDecisionUsage(Base):
     )
 
 
-class DecisionRequest(Base):
+class DecisionRequest(TestRunTagged, Base):
     __tablename__ = "decision_requests"
 
     id: Mapped[str] = mapped_column(String, primary_key=True)
@@ -156,7 +157,7 @@ class DecisionRequest(Base):
     )
 
 
-class DecisionRequestVote(Base):
+class DecisionRequestVote(TestRunTagged, Base):
     __tablename__ = "decision_request_votes"
 
     request_id: Mapped[str] = mapped_column(
@@ -174,7 +175,7 @@ class DecisionRequestVote(Base):
     )
 
 
-class DecisionOffer(Base):
+class DecisionOffer(TestRunTagged, Base):
     __tablename__ = "decision_offers"
 
     id: Mapped[str] = mapped_column(String, primary_key=True)

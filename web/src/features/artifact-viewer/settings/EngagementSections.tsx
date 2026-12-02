@@ -63,7 +63,7 @@ export function AnalyticsRows({
 }) {
   const client = artifactDetailApi(api)
   const queryClient = useQueryClient()
-  const saveSetting = useArtifactSave(api, id)
+  const saveSetting = useArtifactSave(api, id, 'Analytics settings saved.')
   const save = async (body: Record<string, unknown>) => {
     await saveSetting(body)
     void queryClient.invalidateQueries({ queryKey: KEYS.reads(id) })

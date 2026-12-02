@@ -16,7 +16,7 @@ export function errorText(error: unknown, fallback: string): string {
   return fallback
 }
 
-export function useArtifactSave(api: ApiClient, id: string) {
+export function useArtifactSave(api: ApiClient, id: string, savedText: string) {
   const queryClient = useQueryClient()
   return async (body: Record<string, unknown>, onSaved?: () => void) => {
     const { error, response } = await api.PATCH('/api/artifacts/{artifact_id}', {
@@ -25,7 +25,7 @@ export function useArtifactSave(api: ApiClient, id: string) {
     } as never)
     if (error || !response.ok) throw new Error(errorText(error, 'The setting couldn’t be saved.'))
     if (onSaved) onSaved()
-    else toast.success('Saved')
+    else toast.success(savedText)
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: ['artifact-viewer', id] }),
       queryClient.invalidateQueries({ queryKey: DETAIL_KEYS.contentsPages(id) }),

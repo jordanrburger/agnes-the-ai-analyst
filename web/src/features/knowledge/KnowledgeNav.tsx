@@ -66,6 +66,7 @@ interface Place {
   count?: number
   meta?: ReactNode
   attention?: { tone: 'failed' | 'needs-you'; label: string }
+  hint?: string
   match: (path: string, search: string) => boolean
 }
 
@@ -83,6 +84,16 @@ function scorePlace(summary: ScoreSummary): Place {
   const change = summary?.change ?? 0
   const leaks = summary?.needs_attention.leaks ?? 0
   const drifts = summary?.needs_attention.open_drifts ?? 0
+  const attention: Place['attention'] =
+    leaks > 0
+      ? { tone: 'failed', label: 'Leak' }
+      : drifts > 0
+        ? { tone: 'needs-you', label: 'Answer changed' }
+        : undefined
+  const moved =
+    change === 0 ? '' : `, ${change > 0 ? 'up' : 'down'} ${formatNumber(Math.abs(change))}`
+  const hint =
+    summary && score !== null ? `${summary.title}: ${formatNumber(score)}${moved}` : undefined
   return {
     id: 'score',
     label: 'Brain Score',
@@ -102,12 +113,8 @@ function scorePlace(summary: ScoreSummary): Place {
           ) : null}
         </>
       ),
-    attention:
-      leaks > 0
-        ? { tone: 'failed', label: 'Leak' }
-        : drifts > 0
-          ? { tone: 'needs-you', label: 'Answer changed' }
-          : undefined,
+    attention,
+    hint,
     match: (p) => p.startsWith('/knowledge/score'),
   }
 }
@@ -117,7 +124,7 @@ export function KnowledgeNav({
   bootstrap,
 }: {
   api: ApiClient
-  bootstrap: Pick<Bootstrap, 'switches' | 'user'>
+  bootstrap: Pick<Bootstrap, 'switches' | 'user' | 'nav'>
 }) {
   const { pathname, searchStr } = useLocation()
   const shapes = useTopicShapes(api, bootstrap)
@@ -186,6 +193,18 @@ export function KnowledgeNav({
       href: '/knowledge/memory',
       match: (p) => p.startsWith('/knowledge/memory'),
     },
+    ...(bootstrap.nav?.can.brain_pages === true
+      ? [
+          {
+            id: 'brain-pages',
+            label: 'Brain pages',
+            icon: { agnes: 'artifacts' } as PlaceIcon,
+            href: '/artifacts?origin=brain',
+            match: (p: string, s: string) =>
+              p === '/artifacts' && new URLSearchParams(s).get('origin') === 'brain',
+          },
+        ]
+      : []),
     {
       id: 'answers',
       label: 'Certified queries',
@@ -237,6 +256,10 @@ export function KnowledgeNav({
       className="sidenav__item knav-item"
       href={p.href}
       aria-current={p.match(pathname, search) ? 'page' : undefined}
+      title={p.hint}
+      aria-label={
+        p.hint ? [p.label, p.hint, p.attention?.label].filter(Boolean).join(', ') : undefined
+      }
     >
       {placeIcon(p.icon)}
       <span>{p.label}</span>
@@ -310,7 +333,7 @@ export function KnowledgeNav({
 
 export function knowledgeNav(
   api: ApiClient,
-  bootstrap: Pick<Bootstrap, 'switches' | 'user'>,
+  bootstrap: Pick<Bootstrap, 'switches' | 'user' | 'nav'>,
 ): ReactNode {
   return bootstrap.switches?.knowledge === true ? (
     <KnowledgeNav api={api} bootstrap={bootstrap} />

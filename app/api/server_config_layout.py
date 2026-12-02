@@ -5508,22 +5508,13 @@ FIELDS: dict[str, _Field] = {
         "next group sync. Off: a group appears when its first member is synced.",
         "control": "toggle",
     },
-    "features.agent_builder_retired": {
-        "label": "Retire the agent builder",
-        "area": "chat",
-        "group": "Chat",
-        "tier": "advanced",
-        "help": "+ on the Agents page creates an agent that asks for its job and names itself after it; the agent "
-        "panel sets it up and the rest is changed by asking it in its chat; the agent builder is gone. Off by default.",
-        "control": "toggle",
-    },
     "features.simple_agents_list": {
         "label": "Simple agents list",
         "area": "chat",
         "group": "Chat",
         "tier": "advanced",
         "help": "The Agents page lists Agnes first with her own conversation, then your agents by recent activity, "
-        "with a mark only when one needs you. Rename and delete are in each row's menu. Off by default.",
+        "with a mark only when one needs you. Rename and delete are in each row's menu. On by default.",
         "control": "toggle",
     },
     "features.quick_search": {
@@ -5599,7 +5590,7 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "A person can ask an agent in a live chat to create a new agent for them, and it is created at once "
         "without an approval card, or create and edit agents from Claude and the CLI. The new agent never gets "
-        "more access than the person has. Off by default.",
+        "more access than the person has. On by default.",
         "control": "toggle",
     },
     "features.chat_artifact_sharing": {
@@ -8139,7 +8130,7 @@ FIELDS: dict[str, _Field] = {
     "personal_agent.model": {
         "label": "Personal agent model",
         "area": "server",
-        "group": "Personal artifact agent",
+        "group": "Artifact updates",
         "tier": "advanced",
         "help": "Model every personal agent uses for its background wakes. Chat with the agent uses the instance default model.",
         "control": "model",
@@ -8147,7 +8138,7 @@ FIELDS: dict[str, _Field] = {
     "personal_agent.autonomous_budget_usd": {
         "label": "Personal agent monthly budget",
         "area": "server",
-        "group": "Personal artifact agent",
+        "group": "Artifact updates",
         "tier": "advanced",
         "unit": "USD",
         "help": "Most one person's personal agent may spend per calendar month on its own wakes. Spend is reserved before each model call.",
@@ -8155,14 +8146,14 @@ FIELDS: dict[str, _Field] = {
     "personal_agent.max_wakes_per_day": {
         "label": "Personal agent wakes per day",
         "area": "server",
-        "group": "Personal artifact agent",
+        "group": "Artifact updates",
         "tier": "advanced",
         "help": "Most wakes one person's personal agent starts in a UTC day, including retries.",
     },
     "personal_agent.batch_window_minutes": {
         "label": "Collect events for",
         "area": "server",
-        "group": "Personal artifact agent",
+        "group": "Artifact updates",
         "tier": "advanced",
         "unit": "minutes",
         "help": "Changes within this window reach the personal agent together in one wake.",
@@ -8170,35 +8161,35 @@ FIELDS: dict[str, _Field] = {
     "personal_agent.max_model_calls": {
         "label": "Model calls per wake",
         "area": "server",
-        "group": "Personal artifact agent",
+        "group": "Artifact updates",
         "tier": "advanced",
         "help": "Most model calls in one wake.",
     },
     "personal_agent.max_tool_calls": {
         "label": "Tool calls per wake",
         "area": "server",
-        "group": "Personal artifact agent",
+        "group": "Artifact updates",
         "tier": "advanced",
         "help": "Most tool calls in one wake.",
     },
     "personal_agent.max_input_tokens": {
         "label": "Input tokens per call",
         "area": "server",
-        "group": "Personal artifact agent",
+        "group": "Artifact updates",
         "tier": "advanced",
         "help": "Upper bound on one model call's input; a larger request is not sent.",
     },
     "personal_agent.max_output_tokens": {
         "label": "Output tokens per call",
         "area": "server",
-        "group": "Personal artifact agent",
+        "group": "Artifact updates",
         "tier": "advanced",
         "help": "Upper bound on one model call's output.",
     },
     "personal_agent.wake_deadline_seconds": {
         "label": "Wake time limit",
         "area": "server",
-        "group": "Personal artifact agent",
+        "group": "Artifact updates",
         "tier": "advanced",
         "unit": "seconds",
         "help": "A wake still running after this long stops and leaves its remaining events for later.",
@@ -8206,14 +8197,14 @@ FIELDS: dict[str, _Field] = {
     "personal_agent.instance_concurrency": {
         "label": "Wakes running at once",
         "area": "server",
-        "group": "Personal artifact agent",
+        "group": "Artifact updates",
         "tier": "advanced",
         "help": "Most personal agent wakes running at the same time on this instance.",
     },
     "personal_agent.rules_max_chars": {
         "label": "Standing rules size",
         "area": "server",
-        "group": "Personal artifact agent",
+        "group": "Artifact updates",
         "tier": "advanced",
         "unit": "characters",
         "help": "Most characters of standing rules one person's personal agent keeps.",
@@ -8221,14 +8212,14 @@ FIELDS: dict[str, _Field] = {
     "personal_agent.default_digest_time": {
         "label": "Default digest time",
         "area": "server",
-        "group": "Personal artifact agent",
+        "group": "Artifact updates",
         "tier": "advanced",
         "help": "Local time, HH:MM, of the daily digest for everyone who has not chosen their own.",
     },
     "personal_agent.default_timezone": {
         "label": "Default digest time zone",
         "area": "server",
-        "group": "Personal artifact agent",
+        "group": "Artifact updates",
         "tier": "advanced",
         "help": "IANA time zone, e.g. Europe/Prague, of the daily digest for everyone who has not chosen their own.",
     },
@@ -8349,21 +8340,21 @@ FIELDS: dict[str, _Field] = {
     "personal_agent.include_groups": {
         "label": "Personal agent for these groups",
         "area": "server",
-        "group": "Personal artifact agent",
+        "group": "Artifact updates",
         "tier": "advanced",
-        "help": "Only members of these groups get a personal artifact agent. Group names, case-insensitive; empty means everyone.",
+        "help": "Only members of these groups get Artifact updates. Group names, case-insensitive; empty means everyone.",
     },
     "personal_agent.exclude_groups": {
         "label": "No personal agent for these groups",
         "area": "server",
-        "group": "Personal artifact agent",
+        "group": "Artifact updates",
         "tier": "advanced",
-        "help": "Members of these groups get no personal artifact agent. Their follows, rules and agent are kept and automation resumes when they are no longer excluded.",
+        "help": "Members of these groups get no Artifact updates. Their follows, rules and agent are kept and automation resumes when they are no longer excluded.",
     },
     "personal_agent.group_precedence": {
         "label": "When a person is in both lists",
         "area": "server",
-        "group": "Personal artifact agent",
+        "group": "Artifact updates",
         "tier": "advanced",
         "help": "exclude keeps a person in both lists out; include lets membership of an include group win. An empty include list never overrides an exclusion.",
     },
@@ -8372,7 +8363,7 @@ FIELDS: dict[str, _Field] = {
         "area": "server",
         "group": "AI",
         "tier": "advanced",
-        "help": "A person talks to an agent in one conversation that keeps its full history, instead of a new chat each time. Off by default.",
+        "help": "A person talks to an agent in one conversation that keeps its full history, instead of a new chat each time. On by default.",
     },
     "features.chat_channels_enabled": {
         "label": "Let a team talk with a shared agent in a channel",
@@ -8554,7 +8545,7 @@ FIELDS: dict[str, _Field] = {
         "area": "server",
         "group": "AI",
         "tier": "advanced",
-        "help": "A person's lasting preferences for an agent are recorded when they say them, applied in every run of that agent for them, and shown and edited in Agnes. Personal artifact agent rules become standing instructions. Off by default.",
+        "help": "A person's lasting preferences for an agent are recorded when they say them, applied in every run of that agent for them, and shown and edited in Agnes. Artifact updates rules become standing instructions. Off by default.",
     },
     "standing_instructions.max_count": {
         "label": "Standing instructions per person and agent",
@@ -8580,9 +8571,9 @@ FIELDS: dict[str, _Field] = {
     "features.personal_agent_digest_enabled": {
         "label": "Send the daily personal agent digest",
         "area": "server",
-        "group": "Personal artifact agent",
+        "group": "Artifact updates",
         "tier": "advanced",
-        "help": "Once a day, at each person's digest time, their personal agent sends one summary of what it parked and what it judged unimportant. Applies only while the personal artifact agent is on.",
+        "help": "Once a day, at each person's digest time, their personal agent sends one summary of what it parked and what it judged unimportant. Applies only while Artifact updates is on.",
     },
     "features.watch_channel_edit": {
         "label": "Let people edit their watch channels",
@@ -9015,8 +9006,8 @@ for _category, _label in _CHAT_ADMIN_CATEGORY_LABELS.items():
         "area": "chat",
         "group": _CHAT_ADMIN_GROUP,
         "tier": "advanced",
-        "help": "What the chat does when it wants to make this kind of change. Content the chat read from an "
-        "untrusted source turns Run at once into Ask the person.",
+        "help": "What the chat does when it wants to make this kind of change. With Check content from untrusted "
+        "sources on, content the chat read from an untrusted source turns Run at once into Ask the person.",
         "control": "radio",
         "option_labels": _CHAT_ADMIN_POLICY_LABELS,
     }
@@ -9039,6 +9030,16 @@ _CHAT_ADMIN_TRUST_FIELDS: dict[str, tuple[str, str]] = {
         "Trusted web addresses",
         "Address prefixes, such as https://docs.example.com/, whose pages the chat trusts.",
     ),
+}
+FIELDS["chat_admin_trust.enabled"] = {
+    "label": "Check content from untrusted sources",
+    "area": "chat",
+    "group": _CHAT_ADMIN_GROUP,
+    "tier": "advanced",
+    "help": "When the chat reads an untrusted source, such as a web page or mail from another domain, a banner "
+    "says so and changes that would run at once wait for the person until they check the content. "
+    "The trusted sources below apply only while this is on.",
+    "control": "toggle",
 }
 for _key, (_label, _help) in _CHAT_ADMIN_TRUST_FIELDS.items():
     FIELDS[f"chat_admin_trust.{_key}"] = {

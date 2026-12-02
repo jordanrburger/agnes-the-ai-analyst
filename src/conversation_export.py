@@ -66,6 +66,7 @@ from typing import Any
 
 from src.corporate_memory.scope import MemoryReader
 from src.llm_pricing import aggregate_cost_usd
+from src.brain_testing.visibility import is_visible
 
 #: What ``content_mode`` may be on a built record — "off" never reaches this
 #: module (the route refuses the request before calling in).
@@ -891,6 +892,8 @@ def records_for_session_ids(
         if getattr(session, "private_since", None) is not None:
             continue
         if getattr(session, "channel_thread_id", None):
+            continue
+        if not is_visible(getattr(session, "test_run_id", None)):
             continue
         sessions_by_id[sid] = session
     resolved_ids = list(sessions_by_id.keys())

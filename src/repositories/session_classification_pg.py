@@ -10,6 +10,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Engine
 
+from src.brain_testing.visibility import visible_sql, with_run
 from src.models.session_classification import (
     SessionClassification,
     SessionClassificationHistory,
@@ -644,9 +645,10 @@ class SessionClassificationPgRepository:
             rows = conn.execute(
                 sa.text(
                     "select thread_id from session_facets "
-                    "where source = :source and user_id = :user_id and thread_id = any(:ids)"
+                    f"where {visible_sql('session_facets')} and source = :source and user_id = :user_id "
+                    "and thread_id = any(:ids)"
                 ),
-                {"source": source, "user_id": user_id, "ids": ids},
+                with_run({"source": source, "user_id": user_id, "ids": ids}),
             )
             return {row.thread_id for row in rows}
 
@@ -671,9 +673,10 @@ class SessionClassificationPgRepository:
                         conn.execute(
                             sa.text(
                                 "select thread_id, user_id from session_facets "
-                                "where source = :source and thread_id = any(:ids)"
+                                f"where {visible_sql('session_facets')} and source = :source "
+                                "and thread_id = any(:ids)"
                             ),
-                            {"source": source, "ids": unclassified},
+                            with_run({"source": source, "ids": unclassified}),
                         ).all()
                     )
                     held.update({thread: owners.get(thread) for thread in unclassified})
@@ -843,13 +846,14 @@ class SessionClassificationPgRepository:
             unclassified.update(
                 conn.execute(
                     sa.text(
-                        "select f.source, count(*) from session_facets f where f.source = any(:sources) "
+                        "select f.source, count(*) from session_facets f "
+                        f"where {visible_sql('f')} and f.source = any(:sources) "
                         "and not (f.source = :analyst and exists (select 1 from chat_sessions x "
                         "where x.id = f.thread_id)) "
                         "and not exists (select 1 from session_classification c "
                         "where c.source = f.source and c.thread_id = f.thread_id) group by f.source"
                     ),
-                    {"sources": list(SOURCES), "analyst": ANALYST_SOURCE},
+                    with_run({"sources": list(SOURCES), "analyst": ANALYST_SOURCE}),
                 ).all()
             )
         return {
@@ -990,8 +994,11 @@ class SessionClassificationPgRepository:
             ).first()
             if row is None:
                 owner = conn.execute(
-                    sa.text("select user_id from session_facets where source = :source and thread_id = :thread"),
-                    {"source": source, "thread": thread_id},
+                    sa.text(
+                        "select user_id from session_facets "
+                        f"where {visible_sql('session_facets')} and source = :source and thread_id = :thread"
+                    ),
+                    with_run({"source": source, "thread": thread_id}),
                 ).scalar()
                 if owner is None or str(owner) != user_id or not restricted:
                     return False

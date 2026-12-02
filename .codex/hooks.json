@@ -28,7 +28,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"$(git rev-parse --show-toplevel)/scripts/codex_hook.py\" pre-tool-use"
+            "command": "python3 \"$(git rev-parse --show-toplevel)/scripts/codex_hook.py\" pre-tool-use",
+            "timeout": 600
           }
         ]
       }

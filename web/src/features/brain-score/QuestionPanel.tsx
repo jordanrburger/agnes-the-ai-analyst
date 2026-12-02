@@ -62,7 +62,7 @@ interface Loaded {
 }
 
 const QUESTION_MAX = 2000
-const EXPECTED_MAX = 4000
+const EXPECTED_MAX = 16000
 const PATH_KIND_WORD: Record<TrustedPath['kind'], string> = {
   certified_query: 'certified query',
   metric: 'metric',
@@ -222,7 +222,7 @@ function PathPicker({
   const [dismissed, setDismissed] = useState<string | null>(null)
   const [active, setActive] = useState(-1)
   const found = useDefinitions(api, term)
-  const options: DefinitionOption[] = found.data ?? []
+  const options: DefinitionOption[] = found.data?.options ?? []
   const searching = term.trim().length >= 2 && dismissed !== term
   const listed = !path && searching && options.length > 0
   useEffect(() => {
@@ -330,7 +330,16 @@ function PathPicker({
               }
             />
           ) : searching && found.isSuccess && !found.isPlaceholderData ? (
-            <StateView state="nothing_found" message="No certified queries or metrics match." />
+            <StateView
+              state="nothing_found"
+              message={
+                found.data?.approvedOnly
+                  ? 'Only approved metrics and certified queries are listed. Try another word, or leave this empty to accept any approved definition.'
+                  : 'No certified queries or metrics match.'
+              }
+            />
+          ) : searching ? (
+            <StateView state="loading" message="Searching certified queries and metrics" />
           ) : null}
         </>
       )}

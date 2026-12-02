@@ -23,6 +23,12 @@ sync = _load("sync_codex_kit", "scripts/dev/sync_codex_kit.py")
 codex_hook = _load("codex_hook", "scripts/codex_hook.py")
 
 HOOK_EVENTS_NOT_PORTED: dict[str, str] = {}
+HOOK_TOOLS_NOT_PORTED: dict[str, str] = {
+    "MultiEdit": "Codex has no MultiEdit tool; its edits arrive as Edit or Write",
+    "Read": "Codex reads files through shell commands, which the Bash matcher covers",
+    "Agent": "Codex starts a reviewer without a tool call a hook can refuse; docs/codex-development.md says so",
+    "Task": "the older name of the Agent tool",
+}
 
 
 def test_codex_layer_is_in_sync():
@@ -66,6 +72,20 @@ def test_every_claude_hook_event_is_ported():
     assert not missing, (
         f"port these Claude hook events to .codex/hooks.json or exempt them with a reason: {sorted(missing)}"
     )
+
+
+def _matched_tools(entries: list) -> set[str]:
+    return {tool for entry in entries for tool in (entry.get("matcher") or "*").split("|")}
+
+
+def test_every_claude_hook_matcher_is_ported():
+    claude, codex = _hooks(".claude/settings.json"), _hooks(".codex/hooks.json")
+    for event in ("PreToolUse", "PostToolUse"):
+        ported = _matched_tools(codex.get(event, []))
+        missing = set() if "*" in ported else _matched_tools(claude[event]) - ported - set(HOOK_TOOLS_NOT_PORTED)
+        assert not missing, (
+            f"{event}: add {sorted(missing)} to the .codex/hooks.json matcher or exempt it with a reason"
+        )
 
 
 def _only_command(entries: list) -> tuple[str, str]:

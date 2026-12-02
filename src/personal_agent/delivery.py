@@ -14,11 +14,11 @@ log = logging.getLogger(__name__)
 
 DELIVER_JOB_KIND = "personal-agent-deliver"
 DELIVER_BATCH_LIMIT = 100
-INBOX_TITLE = "Your artifact agent"
-SUGGESTION_LABEL = "Suggested by your artifact agent: "
+INBOX_TITLE = "Artifact updates"
+SUGGESTION_LABEL = "Suggested by Artifact updates: "
 SUGGESTION_MAX_CHARS = 500
 SUGGESTION_NOTE = "Open to review a draft request from your agent."
-DIGEST_TITLE = "Your artifact agent: daily digest"
+DIGEST_TITLE = "Artifact updates: daily digest"
 LINK_REMOVED = "[link removed]"
 EXTERNAL_DESTINATIONS: tuple[str, ...] = ("slack", "telegram", "google_chat")
 ALL_DESTINATIONS: tuple[str, ...] = ("inbox", *EXTERNAL_DESTINATIONS)

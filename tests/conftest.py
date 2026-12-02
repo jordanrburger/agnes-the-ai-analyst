@@ -603,6 +603,15 @@ def _guard_real_shell_config():
 _CLI_PROCESS_ENV = ("AGNES_SERVER", "AGNES_TOKEN", "AGNES_REAL_SERVER", "AGNES_NO_UPDATE_CHECK")
 
 
+@pytest.fixture
+def chat_setup_off(monkeypatch):
+    from app import switches
+    from src.agent_chat_setup.switch import SWITCH
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: False if name == SWITCH else real(name))
+
+
 @pytest.fixture(autouse=True)
 def _forget_which_embedding_model_was_loaded(monkeypatch):
     monkeypatch.setattr("src.ingest.embeddings._model_name", None)
@@ -1730,3 +1739,24 @@ def bound_session(tmp_path: Path, monkeypatch):
         )
 
     return bind
+
+
+from tests.brain_testing import hidden_reads as _hidden_reads  # noqa: E402
+
+_hidden_reads.install()
+
+
+@pytest.fixture(autouse=True)
+def _brain_reads_skip_hidden_test_data():
+    watcher = _hidden_reads.watch()
+    found = next(watcher)
+    yield
+    problems = list(dict.fromkeys(found))
+    watcher.close()
+    if problems:
+        pytest.fail(
+            "A read of the Brain's tables does not skip hidden test data. Add visible(table) to the query, or "
+            "visible_sql(alias) with with_run(params) for raw SQL (src/brain_testing/visibility.py):\n  "
+            + "\n  ".join(problems),
+            pytrace=False,
+        )

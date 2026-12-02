@@ -90,6 +90,22 @@ def test_idle_since_filters_by_last_used_and_status(repo, pg_engine_at_head):
     assert ids == {old["id"], never["id"]}
 
 
+def test_hand_waiting_sessions_are_the_fresh_open_requests(repo, pg_engine_at_head):
+    fresh = _make(repo)
+    stale = _make(repo)
+    held = _make(repo)
+    for row, session in ((fresh, "s-fresh"), (stale, "s-stale"), (held, "s-held")):
+        repo.update(row["id"], hand_request_session_id=session, hand_request_reason="r")
+    with pg_engine_at_head.begin() as conn:
+        conn.execute(sa.text("UPDATE computers SET hand_requested_at = now() WHERE id = :a"), {"a": fresh["id"]})
+        conn.execute(
+            sa.text("UPDATE computers SET hand_requested_at = now() - interval '2 hours' WHERE id IN (:a, :b)"),
+            {"a": stale["id"], "b": held["id"]},
+        )
+        conn.execute(sa.text("UPDATE computers SET held_at = now() WHERE id = :a"), {"a": held["id"]})
+    assert repo.hand_waiting_sessions(1800) == {"s-fresh", "s-held"}
+
+
 def test_admit_start_holds_the_running_limit(repo):
     a = _make(repo)
     b = _make(repo)

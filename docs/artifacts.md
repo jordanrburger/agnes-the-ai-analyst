@@ -4936,7 +4936,7 @@ interaction clears and only a manual follow does; `skipped_limit` when an
 automatic follow was refused at `artifacts.follows.max_per_user` (500) and kept
 so the person can see it. At the cap a new automatic follow is skipped, an old
 one is never evicted. A person can turn automatic following off in
-`/api/me/personal-agent/settings` (`auto_follow`).
+`/api/me/artifact-updates/settings` (`auto_follow`).
 
 **Backfill.** The first automatic follow of a person queues
 `artifact-follow-backfill`: it follows, newest first and up to the cap,
@@ -4961,7 +4961,7 @@ still delivered.
 
 Surfaces: `GET|POST /api/me/artifact-follows`, `DELETE
 /api/me/artifact-follows/{artifact_id}`, `GET /api/me/artifact-events`,
-`GET|PATCH /api/me/personal-agent/settings`; CLI `agnes artifact follow
+`GET|PATCH /api/me/artifact-updates/settings`; CLI `agnes artifact follow
 list|add|remove|settings` and `agnes artifact events`; MCP `artifact_follow_list`,
 `artifact_follow_add`, `artifact_follow_remove`, `artifact_events`,
 `personal_agent_settings` (read only, no approval in chat) and
@@ -5052,7 +5052,7 @@ the title seen at the open. Being listed is not a permission: every open is
 authorised again. The person reads and changes it with their own session, PAT
 or MCP connector. The sign-in of `agnes auth login` and of the iPhone app (a `cli-login`
 token with the stack surface, unscoped, of a person) reads the list, with `GET`, and changes nothing in it but through an open,
-under the surface it has. Their own personal artifact agent only reads it, through
+under the surface it has. Their own Artifact updates only reads it, through
 `artifact_recent`, in its own conversation (recognised server-side from the
 conversation's live, not deleted and not paused agent and the person's live
 binding) or on its agent session, limited to the agent's current authority; the
@@ -5078,10 +5078,10 @@ Surfaces: `GET|DELETE /api/me/recent-artifacts`, `POST
 (count only), `artifact.recent.remove` (no artifact id), `artifact.recent.settings_update`;
 reading is not audited and recording writes no audit row.
 
-## Personal artifact agent
+## Artifact updates
 
 Each person who follows an artifact gets a **personal agent**, an ordinary agent
-profile they own (`My artifact agent`, memory writes off, never shareable:
+profile they own (`Artifact updates`, memory writes off, never shareable:
 `409 personal_agent_not_shareable`), provisioned by the `personal-agent-provision`
 job the first time a follow is made. It watches the person's event feed and tells
 them in Agnes when something matters. Its profile carries short standing
@@ -5107,9 +5107,9 @@ case-insensitively; a name with no group is ignored and logged once. There is no
 implicit Admin bypass. A person it is not offered to gets `409
 personal_artifact_agent_not_available` (`reason: "audience"`) on every
 `/api/me/artifact-follows`, `/api/me/artifact-events` and
-`/api/me/personal-agent*` route, so on the CLI and MCP tools too, and no new
+`/api/me/artifact-updates*` route, so on the CLI and MCP tools too, and no new
 follow, backfill, provisioning, wake, delivery, digest or rule change; the
-navigation entry and `/me/personal-agent` page are hidden for them. Messages and
+navigation entry and `/me/artifact-updates` page are hidden for them. Messages and
 digests not yet delivered to them are dropped, as for a user pause. Their own
 actions still record events for other followers. Their follows, checkpoint,
 rules and agent profile are kept and their ordinary chat with the agent still
@@ -5233,7 +5233,7 @@ notification does not bring it back that month. A budget deferral made before
 this rule, waiting for the 1st, is pulled in to the 15-minute retry by the next
 sweep. The daily digest and messages already staged are delivered regardless of budget.
 
-**Pause and rules.** A person pauses with `PATCH /api/me/personal-agent/settings
+**Pause and rules.** A person pauses with `PATCH /api/me/artifact-updates/settings
 {"paused": true}`: no further model calls, staged messages are dropped, the batch
 is deferred without a `retry_at` and resumes when they resume. Standing rules are
 proposed by chatting with the personal agent and applied only by the person: the
@@ -5243,7 +5243,7 @@ chat session of the caller's own personal agent, on a web or chat surface, with
 an open turn of that person and no schedule, trigger, delegation or API run
 behind it. Even then they only create a pending change (`state: proposed`, at
 most 20 at a time); the rule or removal takes effect when the person confirms it
-with `POST /api/me/personal-agent/rules/{rule_id}/confirmation` (`agnes personal-agent
+with `POST /api/me/artifact-updates/rules/{rule_id}/confirmation` (`agnes artifact updates
 rules confirm ID`) or drops it with `.../reject`. Both are refused
 (`require_human_credential`: `403 sandbox_credential_not_allowed`) to an agent
 session and to any credential that carries one, are CLI and REST only, and are never MCP tools, so
@@ -5283,30 +5283,30 @@ on the outbox event key, so a retry after a crash reuses the row and sends one
 notification. An inbox destination left `uncertain` by a crash is reconciled by
 that key on the next delivery and each destination resumes on its own.
 
-**Reading a digest.** The page `/me/personal-agent` and `GET
-/api/me/personal-agent/digests[/{digest_id}]` recheck every item's dependencies
+**Reading a digest.** The page `/me/artifact-updates` and `GET
+/api/me/artifact-updates/digests[/{digest_id}]` recheck every item's dependencies
 (artifact and comment threads) as the person, admin flag removed, on every read;
 an item that fails is shown only as "N items no longer available". Changes the
 agent judged unimportant are listed with a "Report a missed change" action: `POST
-/api/me/personal-agent/missed {event_id}` accepts only an event in the caller's
+/api/me/artifact-updates/missed {event_id}` accepts only an event in the caller's
 own dispositions (`404 event_not_found` otherwise), one report per event, counted
-as `missed_reports` in `GET /api/me/personal-agent`.
+as `missed_reports` in `GET /api/me/artifact-updates`.
 
 **Suggested chat.** `message_owner` may carry `suggest_chat` (plain text, clipped
 to 500 characters). Delivery builds the link `/chat?agent=<slug>&q=<text>` from the
-agent binding, labels the draft "Suggested by your artifact agent" and sets it as
+agent binding, labels the draft "Suggested by Artifact updates" and sets it as
 the inbox item's link. It carries no artifact or session parameter; opening it
 prefills the composer and runs nothing until the person sends it, under the usual
 interactive authorization and approval policy (ADR 0013 §8).
 
-Surfaces: `GET /api/me/personal-agent` (binding, month spend, rules, the latest
+Surfaces: `GET /api/me/artifact-updates` (binding, month spend, rules, the latest
 wakes with their disposition counts, parked items waiting and missed reports),
-`GET|POST /api/me/personal-agent/rules`, `DELETE
-/api/me/personal-agent/rules/{rule_id}` (`202` and `204`; the proposal appears in `GET`),
-`POST /api/me/personal-agent/rules/{rule_id}/confirmation|rejection`, `GET
-/api/me/personal-agent/digests` and `/digests/{digest_id}`, `POST
-/api/me/personal-agent/missed`; the page `/me/personal-agent`; CLI `agnes
-personal-agent runs|rules [confirm|reject ID]|digests|missed` and `agnes artifact
+`GET|POST /api/me/artifact-updates/rules`, `DELETE
+/api/me/artifact-updates/rules/{rule_id}` (`202` and `204`; the proposal appears in `GET`),
+`POST /api/me/artifact-updates/rules/{rule_id}/confirmation|rejection`, `GET
+/api/me/artifact-updates/digests` and `/digests/{digest_id}`, `POST
+/api/me/artifact-updates/missed`; the page `/me/artifact-updates`; CLI `agnes
+artifact updates runs|rules [confirm|reject ID]|digests|missed` and `agnes artifact
 follow settings --pause|--resume`; MCP `personal_agent_status`,
 `personal_agent_rules`, `personal_agent_digests`, `personal_agent_report_missed`,
 `personal_agent_rule_set`, `personal_agent_rule_remove`. Audit:
@@ -10773,8 +10773,8 @@ trail (`space`, `space_path`, `space_position`, `space_offset`,
 `space_limit`, `space_q`; dropped unless each has the shape the Space reader
 accepts, and checked against Space membership where the trail is shown) and
 the five `utm_*` tags; a URL fragment rides the redirect as browsers keep it.
-Opening the head document (`/p/{s}`) is followed for the personal artifact
-agent on the forward exactly as the reader followed it before (the same
+Opening the head document (`/p/{s}`) is followed for Artifact updates
+on the forward exactly as the reader followed it before (the same
 `follow_on_open` rules: a person's own top-level click, not a view-as
 session, not an agent), a Space whose home is its index included; a version, a Page, the review page or the viewer's
 own frames never follow. `?reader=once` (the viewer's Print) serves the

@@ -260,7 +260,7 @@ large for Devin to review. Full text:
   or lacks its registry, documentation or sweep entry;
 - a new or changed `SWEEP` entry in `tests/remote/test_admin_config.py` whose
   PR does not show that switch's sweep case passing against a local instance
-  (`docs/feature-flags.md`, *How to add a switch*, step 6); an
+  (`docs/feature-flags.md`, *How to add a switch*, step 5); an
   `EXCLUDED_FROM_SWEEP` entry needs only its reason.
 
 **Do not flag:** missing scenario evidence on a change with no behavior to

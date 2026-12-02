@@ -803,6 +803,7 @@ class CopilotBackgroundRunsPgRepository:
             _parent_on(conn, current, admission=False)
 
     def append_bound_result(self, job_id: str, retry_here: bool = True) -> dict[str, Any] | None:
+        from app.chat.outside_observer import outside_content_checks_on
         from app.chat.outside_values import extract_from_text, value_hash
         from src.repositories import chat_outside_content_repo
 
@@ -810,6 +811,8 @@ class CopilotBackgroundRunsPgRepository:
         if delivered is None:
             return None
         content = str(delivered.pop("content", "") or "")
+        if not outside_content_checks_on():
+            return delivered
         now = datetime.now(UTC)
         outside = chat_outside_content_repo()
         outside.mark(

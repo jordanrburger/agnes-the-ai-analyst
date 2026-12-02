@@ -9,6 +9,7 @@ from sqlalchemy.exc import IntegrityError, OperationalError
 
 from src.accounts.errors import is_conflict
 from src.accounts.references import HANDLERS, Ref
+from src.brain_testing.context import every_test_run
 
 
 @dataclass
@@ -69,6 +70,7 @@ def _settle(
     return first[0] + second[0], first[1] + second[1], first[2] + second[2]
 
 
+@every_test_run()
 def move_ref(conn: Connection, ref: Ref, old: str, new: str) -> ColumnResult:
     if ref.kind == "handler":
         return _move_handler(conn, ref, old, new)
@@ -107,6 +109,7 @@ def move_all(conn: Connection, refs: list[Ref], old: str, new: str) -> dict[str,
     return results
 
 
+@every_test_run()
 def remaining(conn: Connection, refs: list[Ref], value: str) -> dict[str, int]:
     counts: dict[str, int] = {}
     for ref in refs:
@@ -132,6 +135,7 @@ SCAN_COLUMN_TIMEOUT_MS = 5000
 SCAN_BUDGET_SECONDS = 60.0
 
 
+@every_test_run()
 def scan_unhandled_json(
     conn: Connection,
     needles: list[str],

@@ -281,7 +281,7 @@ export function RunDrawer({
               ]
             : []),
           ...(run.fix?.href && run.fix.kind !== 'conversation' && !aiSetup
-            ? [{ label: run.fix.label.split(' — ')[0] ?? run.fix.label, href: run.fix.href }]
+            ? [{ label: run.fix.label, href: run.fix.href }]
             : []),
           ...(schedule && canEdit && !aiSetup && !(run.fix?.kind === 'section' && run.fix.href)
             ? [{ label: 'Run again', onClick: () => onRetry(schedule) }]
@@ -313,13 +313,25 @@ export function RunDrawer({
             ? recipient
               ? `It asked ${ownerName} something`
               : 'It asked you something'
-            : recipient
-              ? `It needs ${possessive(ownerName)} OK to continue`
-              : 'It needs your OK to continue'
+            : `It couldn't use ${run.denied_tool ?? 'a tool'}`
         }
-        actions={answer ? [{ label: 'Answer', href: answer }] : undefined}
+        actions={
+          answer
+            ? [
+                {
+                  label:
+                    run.status === 'needs_attention'
+                      ? (run.fix?.label ?? 'Allow the tool')
+                      : 'Answer',
+                  href: answer,
+                },
+              ]
+            : undefined
+        }
       >
-        {run.attention_reason ?? 'Its question is at the end of the conversation below.'}
+        {run.status === 'needs_attention'
+          ? `It needed ${recipient ? possessive(ownerName) : 'your'} approval and nobody was there.`
+          : (run.attention_reason ?? 'Its question is at the end of the conversation below.')}
         {run.status === 'needs_input' ? ' Its next scheduled run goes ahead anyway.' : ''}
       </Note>
     ) : run.status === 'running' && run.can_cancel ? (

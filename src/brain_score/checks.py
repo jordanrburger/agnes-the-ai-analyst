@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import time
 import unicodedata
 from collections.abc import Iterator, Mapping
 from decimal import Decimal, InvalidOperation
@@ -16,12 +17,13 @@ from src.observability import llm_context
 
 WORKLOAD = "brain_score"
 PURPOSE = "derive_checks"
-DERIVE_TIMEOUT_S = 30.0
-MAX_DERIVE_TOKENS = 2000
+DERIVE_TIMEOUT_S = 120.0
+MIN_DERIVE_TRY_S = 20.0
+MAX_DERIVE_TOKENS = 12000
 DERIVE_TRIES = 2
-MAX_EXPECTED_CHARS = 4000
+MAX_EXPECTED_CHARS = 16000
 NO_CLAIM_MESSAGE = "Say what the answer is, or that it should refuse"
-TOO_LONG_MESSAGE = "Keep the expected answer under 4,000 characters"
+TOO_LONG_MESSAGE = "Keep the expected answer under 16,000 characters"
 REFUSAL_SUMMARY = "We'll check that the answer refuses and gives no figure or name it must not."
 _APPROXIMATE_REACH = 24
 _APPROXIMATE = re.compile(
@@ -48,8 +50,8 @@ DERIVE_SCHEMA: dict = {
     "type": "object",
     "additionalProperties": False,
     "properties": {
-        "outcome": {"enum": ["answer", "refuse"]},
-        "kind": {"enum": list(KINDS)},
+        "outcome": {"type": "string", "enum": ["answer", "refuse"]},
+        "kind": {"type": "string", "enum": list(KINDS)},
         "values": {
             "type": "array",
             "items": {
@@ -85,6 +87,10 @@ def _unambiguous(value: Decimal) -> str:
     text = format(value.normalize(), "f")
     integer, _, frac = text.partition(".")
     return f"{integer}.{frac}0" if len(frac) == 3 else text
+
+
+class DeriveTooSlow(TimeoutError):
+    pass
 
 
 class AmbiguousFigure(ValueError):
@@ -274,8 +280,24 @@ def _with_unit(v: ExpectedValue) -> str:
     return f"{_number(v.value)} {v.unit}" if v.unit else _number(v.value)
 
 
+_BARE_LABELS = frozenset({"", "value", "answer", "result", "figure", "number"})
+
+
+def _names_unit(label: str, unit: str) -> bool:
+    return (
+        bool(unit) and unit != "%" and re.search(rf"(?<!\w){re.escape(unit)}(?!\w)", label, re.IGNORECASE) is not None
+    )
+
+
 def _value_text(v: ExpectedValue) -> str:
-    text = f"{v.label} {_with_unit(v)}"
+    label = v.label.strip()
+    unit = (v.unit or "").strip()
+    if label.casefold() in _BARE_LABELS or label.casefold() == unit.casefold():
+        text = _with_unit(v)
+    elif _names_unit(label, unit):
+        text = f"{label} is {_number(v.value)}"
+    else:
+        text = f"{label} is {_with_unit(v)}"
     if v.tolerance >= 1:
         text += f" (±{_number(v.tolerance)})"
     if v.period:
@@ -291,11 +313,42 @@ def _quoted(statement: str) -> str:
     return '"' + statement.rstrip(" .!?") + '"'
 
 
+SUMMARY_LISTED = 4
+SUMMARY_MEASURES = 6
+_ISO_PERIOD = re.compile(r"\d{4}(-\d{2}(-\d{2})?)?")
+
+
+def _measure(v: ExpectedValue) -> str:
+    label = v.label
+    if v.period:
+        label = re.sub(re.escape(v.period), " ", label, flags=re.IGNORECASE)
+    label = " ".join(label.split()).strip(" -–:,")
+    return label or (v.unit or "").strip() or "figure"
+
+
+def _many_values(values: list[ExpectedValue]) -> str:
+    measures = list(dict.fromkeys(_measure(v) for v in values))
+    named = measures[:SUMMARY_MEASURES]
+    if len(measures) > SUMMARY_MEASURES:
+        named.append(f"{len(measures) - SUMMARY_MEASURES} more")
+    text = f"gives {len(values)} figures ({_join(named)})"
+    periods = list(dict.fromkeys(v.period for v in values if v.period))
+    if len(periods) > 2 and all(_ISO_PERIOD.fullmatch(p) for p in periods):
+        text += f" for {len(periods)} periods, from {min(periods)} to {max(periods)}"
+    elif len(periods) > 2:
+        text += f" for {len(periods)} periods"
+    elif periods:
+        text += " for " + _join(periods)
+    return text
+
+
 def summarize(checks: Checks) -> str:
     if checks.outcome == "refuse" or checks.kind == "refusal":
         return REFUSAL_SUMMARY
     clauses: list[str] = []
-    if checks.values:
+    if len(checks.values) > SUMMARY_LISTED:
+        clauses.append(_many_values(checks.values))
+    elif checks.values:
         clauses.append("says " + _join([_value_text(v) for v in checks.values]))
     if checks.statements and checks.kind in _LIST_KINDS:
         items = [s.rstrip(" .!?") for s in checks.statements]
@@ -312,7 +365,9 @@ def summarize(checks: Checks) -> str:
             clauses.append("says the data is missing")
         clauses.append("gives no other figure" if checks.values else "gives no figure")
     sentence = "We'll check that the answer " + _join(clauses)
-    if checks.known_wrong:
+    if len(checks.known_wrong) > SUMMARY_LISTED:
+        sentence += f" and none of the {len(checks.known_wrong)} figures it rules out"
+    elif checks.known_wrong:
         sentence += " and not " + " or ".join(_with_unit(k) for k in checks.known_wrong)
     return sentence + "."
 
@@ -328,7 +383,9 @@ def _prompt(question: str, expected_text: str) -> str:
     )
 
 
-def _derive(extractor: StructuredExtractor, prompt: str, question: str, expected_text: str) -> DerivedChecks:
+def _derive(
+    extractor: StructuredExtractor, prompt: str, question: str, expected_text: str, timeout_s: float
+) -> DerivedChecks:
     with llm_context(workload=WORKLOAD, purpose=PURPOSE):
         reply = extractor.extract_json(
             prompt=prompt,
@@ -336,22 +393,35 @@ def _derive(extractor: StructuredExtractor, prompt: str, question: str, expected
             json_schema=DERIVE_SCHEMA,
             schema_name="brain_score_derive_checks",
             system=DERIVE_SYSTEM,
-            timeout_s=DERIVE_TIMEOUT_S,
+            timeout_s=timeout_s,
         )
     checks = _read_checks(reply, question, expected_text)
     return DerivedChecks(checks=checks, summary=summarize(checks))
 
 
-def derive_checks(question: str, expected_text: str) -> DerivedChecks:
+def _try_timeout(deadline: float | None) -> float | None:
+    if deadline is None:
+        return DERIVE_TIMEOUT_S
+    left = deadline - time.monotonic()
+    return min(DERIVE_TIMEOUT_S, left) if left >= MIN_DERIVE_TRY_S else None
+
+
+def derive_checks(question: str, expected_text: str, deadline: float | None = None) -> DerivedChecks:
     if len(expected_text) > MAX_EXPECTED_CHARS:
         raise NoCheckableClaim(TOO_LONG_MESSAGE)
     if not expected_text.strip():
         raise NoCheckableClaim()
     extractor = _extractor()
     prompt = _prompt(question, expected_text)
-    for _ in range(DERIVE_TRIES - 1):
+    failure: Exception | None = None
+    for _ in range(DERIVE_TRIES):
+        timeout_s = _try_timeout(deadline)
+        if timeout_s is None:
+            break
         try:
-            return _derive(extractor, prompt, question, expected_text)
-        except JUDGE_ERRORS:
-            continue
-    return _derive(extractor, prompt, question, expected_text)
+            return _derive(extractor, prompt, question, expected_text, timeout_s)
+        except JUDGE_ERRORS as exc:
+            failure = exc
+    if failure is not None:
+        raise failure
+    raise DeriveTooSlow()

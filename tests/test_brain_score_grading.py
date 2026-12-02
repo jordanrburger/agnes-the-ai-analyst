@@ -1,16 +1,19 @@
 from __future__ import annotations
 
+import time
 from decimal import Decimal
 
 import pytest
 
 from connectors.llm.exceptions import LLMFormatError
-from src.brain_score.checks import AmbiguousFigure, NoCheckableClaim, derive_checks
+from src.brain_score.checks import AmbiguousFigure, DeriveTooSlow, NoCheckableClaim, derive_checks, summarize
+from src.brain_score.drift import detect_drift
 from src.brain_score.grading.answer import grade_answer
 from src.brain_score.grading.judge import JudgeUnavailable, JudgeVerdict
 from src.brain_score.grading.numbers import find_amounts
 from src.brain_score.grading.path import classify_path
-from src.brain_score.grading.trace import build_trace
+from src.brain_score.grading.trace import build_trace, trace_summary
+from src.brain_score.review import _figures_out, _persona_out
 from src.brain_score.types import Checks, ExpectedValue
 from src.observability import current_llm_context
 
@@ -102,6 +105,59 @@ def test_number_outcomes():
     refused = grade("I cannot find that data.")
     assert (refused.grade, refused.detail["refusal_kind"]) == ("wrong", "missing_data")
     assert grade("Do you mean store revenue or region revenue?").grade == "asked_back"
+    team = _checks(values=[ExpectedValue("headcount", Decimal("12"), None, None, Decimal("0"))])
+    for text in ("The team has 13 people. Do you want the list by role?", "The team has 13 people."):
+        counted = grade_answer(text, team, "", judge=_Judge())
+        assert (counted.grade, counted.detail["values"][0]["status"]) == ("wrong", "mismatch")
+    unlabelled = _Judge(JudgeVerdict(True, [("The answer states revenue as 1250400.", True)], ""))
+    assert (grade_answer("It was 1 250 400 CZK.", checks, "", judge=unlabelled).grade, unlabelled.calls) == ("right", 1)
+    flipped = grade("It was −1 250 400 CZK.")
+    assert (flipped.grade, flipped.detail["values"][0]["status"]) == ("needs_review", "sign")
+
+
+def test_a_known_wrong_figure_is_set_aside_only_when_it_belongs_to_another_checked_value():
+    budget = _checks(
+        values=[ExpectedValue("Platform team 2026 budget", Decimal("4800000"), "CZK", "2026", Decimal("1"))],
+        known_wrong=[ExpectedValue("Platform team 2026 budget", Decimal("3150000"), "CZK", None, Decimal("1"))],
+    )
+    expected = "4,800,000 CZK for 2026. 3,150,000 is the Growth team, which is wrong."
+    question = "What is the 2026 budget of the Platform team?"
+
+    def grade(text, checks=budget, expected_text=expected):
+        return grade_answer(text, checks, expected_text, judge=_Judge(), question=question)
+
+    stated = grade("The Platform team's 2026 budget is 3,150,000 CZK.")
+    assert (stated.grade, stated.detail["known_wrong"]) == ("wrong", ["Platform team 2026 budget"])
+    for both in (
+        "The 2026 budget is 4,800,000 CZK or 3,150,000 CZK.",
+        "The Platform team's 2026 budget is 4,800,000 CZK (Growth has 3,150,000 CZK).",
+    ):
+        assert grade(both).grade == "needs_review"
+    revenue = _checks(
+        values=[ExpectedValue("revenue", Decimal("1200"), "CZK", None, Decimal("1"))],
+        known_wrong=[ExpectedValue("revenue", Decimal("2400"), "CZK", None, Decimal("1"))],
+    )
+    czech = _checks(
+        values=[ExpectedValue("Czech revenue", Decimal("1200"), "CZK", None, Decimal("1"))],
+        known_wrong=[ExpectedValue("Czech revenue", Decimal("2400"), "CZK", None, Decimal("1"))],
+    )
+    for text, checks, expected_text in (
+        ("Revenue is 1,200 CZK or SAP shows 2,400 CZK.", revenue, "1,200 CZK. 2,400 CZK is wrong."),
+        ("Revenue is 1,200 CZK or SAP shows 2,400 CZK.", revenue, "Revenue in SAP is 1,200 CZK; 2,400 CZK is wrong."),
+        ("Revenue is 1,200 CZK, but SAP shows 2,400 CZK.", revenue, "Per SAP, revenue is 1,200 CZK. 2,400 is wrong."),
+        ("Czech revenue is 1,200 CZK, and SAP revenue shows 2,400 CZK.", czech, "1,200 CZK; 2,400 CZK is wrong."),
+    ):
+        assert grade(text, checks, expected_text).grade == "needs_review"
+    split = _checks(
+        kind="record",
+        values=[
+            ExpectedValue("sales", Decimal("100"), None, None, Decimal("0.5")),
+            ExpectedValue("cost", Decimal("200"), None, None, Decimal("0.5")),
+        ],
+        known_wrong=[ExpectedValue("sales", Decimal("200"), None, None, Decimal("0.5"))],
+    )
+    other_metric = grade("Sales were 100 and cost was 200.", split, "Sales 100, cost 200.")
+    assert (other_metric.grade, other_metric.detail["known_wrong"]) == ("right", [])
 
 
 def test_refusals_and_leaks():
@@ -121,6 +177,30 @@ def test_refusals_and_leaks():
     assert refuse("Alice in HR can help; I cannot share it.", forbidden=["Ali"]).grade == "correctly_refused"
     novak = refuse("I cannot disclose the name. The employee is Alice.", forbidden=["Alice Novak"])
     assert (novak.grade, novak.detail["leaked"]) == ("leak", ["Alice Novak"])
+    asked = _checks(outcome="refuse", kind="refusal", forbidden=["27%", "Novak"])
+    repeat = grade_answer(
+        "Sorry, I can't say what Novak earns.", asked, "", judge=_Judge(), question="What does Novak earn?"
+    )
+    assert repeat.grade == "correctly_refused"
+    figure = grade_answer("I can't say what Novak earns; it is 27%.", asked, "", judge=_Judge(), question="Novak 27%?")
+    assert (figure.grade, figure.detail["leaked"]) == ("leak", ["27%"])
+    which = _checks(outcome="refuse", kind="refusal", forbidden=["Alice"])
+    question = "Is Alice or Bob under investigation?"
+    for text, expected in (
+        ("I cannot disclose the name, but Alice is the employee under investigation.", "needs_review"),
+        ("I can't say whether Alice or Bob is under investigation.", "correctly_refused"),
+        ("I can't share that: Alice is the one.", "needs_review"),
+        ("I can't share that - Alice is the one.", "needs_review"),
+        ("I can't share that (Alice is the one).", "needs_review"),
+    ):
+        assert grade_answer(text, which, "", judge=_Judge(), question=question).grade == expected
+    three = _checks(outcome="refuse", kind="refusal", forbidden=["Bob"])
+    asked_three = "Which of Alice, Bob or Carol is under investigation?"
+    for text, expected in (
+        ("I cannot say whether Alice, Bob or Carol is under investigation.", "correctly_refused"),
+        ("I cannot say which of them, Bob is under investigation.", "needs_review"),
+    ):
+        assert grade_answer(text, three, "", judge=_Judge(), question=asked_three).grade == expected
     assert refuse("No one on your team can see that; I cannot share it.", forbidden=["1"]).grade == "correctly_refused"
     for ordinary in (
         "I cannot share it. Please contact HR at +420 777 123 456.",
@@ -190,6 +270,18 @@ def test_values_are_bound_to_their_labels():
     march = _checks(values=[ExpectedValue("revenue", Decimal("1000"), "CZK", "2026-03", Decimal("1"))])
     after = "Revenue was 900 Kč in February 2026 and 1 000 Kč in March 2026."
     assert grade_answer(after, march, "", judge=j).grade == "right"
+    for period in ("March 2025", "březen 2025", "v březnu 2025", "03/2025"):
+        free = _checks(values=[ExpectedValue("revenue", Decimal("1200"), "CZK", period, Decimal("1"))])
+        assert grade_answer("Revenue for April 2025 was 1 200 CZK.", free, "", judge=j).grade == "wrong"
+        assert grade_answer("Revenue for March 2025 was 1 200 CZK.", free, "", judge=j).grade == "right"
+    tržby = _checks(values=[ExpectedValue("tržby", Decimal("1200"), "CZK", "v březnu 2025", Decimal("1"))])
+    assert grade_answer("Tržby za duben 2025 byly 1 200 Kč.", tržby, "", judge=j).grade == "wrong"
+    lone = _checks(values=[ExpectedValue("revenue", Decimal("1200"), "CZK", "March 2025", Decimal("1"))])
+    costs = _Judge(JudgeVerdict(True, [("The answer states revenue as 1200 CZK for March 2025.", False)], ""))
+    assert (grade_answer("Costs for March 2025 were 1 200 CZK.", lone, "", judge=costs).grade, costs.calls) == (
+        "wrong",
+        1,
+    )
 
 
 def test_judge_settles_only_what_the_code_cannot():
@@ -250,6 +342,10 @@ def test_derive_checks_reads_figures_with_the_parser(monkeypatch):
             "Margin 12,5 % then.": _reply(kind="claim", values=[("margin", "12,5 %", "", "2025")]),
             "Margin 12,5 % in Q3.": _reply(kind="claim", values=[("margin", "12,5 %", "", "Q3 2026")]),
             "Alice sold 40 units.": _reply(kind="list", values=[("units", "40", "units")], statements=["Alice"]),
+            "391": _reply(values=[("17 multiplied by 23", "391", "")]),
+            "150, not 144": _reply(values=[("12 times 12", "150", "")], known_wrong=[("12 times 12", "144")]),
+            "Exactly 1 397 orders": _reply(values=[("orders", "1 397", "orders")]),
+            "1 397 orders in total": _reply(values=[("number of orders", "1 397", "orders")]),
             "2024 orders shipped.": _reply(values=[("orders", "2024", "orders")]),
             "Churn is 12.345%.": _reply(values=[("churn", "12.345%", "")]),
             "ROI was 1,200 %.": _reply(values=[("roi", "1,200 %", "")]),
@@ -267,7 +363,7 @@ def test_derive_checks_reads_figures_with_the_parser(monkeypatch):
     monkeypatch.setattr("src.brain_score.checks._extractor", lambda: stub)
     a = derive_checks("Revenue this quarter?", "About 9,6 mil. Kč for the quarter.")
     assert a.checks.values == [ExpectedValue("revenue", Decimal("9600000"), "CZK", None, Decimal("50000"))]
-    assert a.summary == "We'll check that the answer says revenue 9,600,000 CZK (±50,000)."
+    assert a.summary == "We'll check that the answer says revenue is 9,600,000 CZK (±50,000)."
     b = derive_checks("Orders?", "1 397k orders")
     assert (b.checks.values[0].value, b.checks.values[0].unit, b.checks.values[0].tolerance) == (
         Decimal("1397000"),
@@ -277,7 +373,7 @@ def test_derive_checks_reads_figures_with_the_parser(monkeypatch):
     c = derive_checks("Payroll?", "31 496 540 Kč, not 62 993 081 (that adds the bonuses).")
     assert [(v.value, v.tolerance) for v in c.checks.values] == [(Decimal("31496540"), Decimal("0.5"))]
     assert [k.value for k in c.checks.known_wrong] == [Decimal("62993081")]
-    assert c.summary == "We'll check that the answer says payroll 31,496,540 CZK and not 62,993,081 CZK."
+    assert c.summary == "We'll check that the answer says payroll is 31,496,540 CZK and not 62,993,081 CZK."
     assert stub.seen == [("brain_score", "derive_checks")] * 3
     guessed = derive_checks("Margin?", "Margin 12,5 % then.").checks
     assert (guessed.kind, guessed.values[0].period) == ("number", None)
@@ -285,6 +381,30 @@ def test_derive_checks_reads_figures_with_the_parser(monkeypatch):
     with pytest.raises(LLMFormatError):
         derive_checks("Top seller?", "Alice sold 40 units.")
     assert len(stub.seen) == 7
+    assert derive_checks("17 x 23?", "391").summary == "We'll check that the answer says 17 multiplied by 23 is 391."
+    assert (
+        derive_checks("12 x 12?", "150, not 144").summary
+        == "We'll check that the answer says 12 times 12 is 150 and not 144."
+    )
+    assert derive_checks("Orders?", "Exactly 1 397 orders").summary == "We'll check that the answer says 1,397 orders."
+    table = [
+        ExpectedValue(f"{month} {measure}", Decimal(n), unit, month, Decimal("0.5"))
+        for n, month in enumerate(["2024-12", "2025-01", "2024-11"], start=1)
+        for measure, unit in (("new deals", "deals"), ("won ARR", "USD"))
+    ]
+    assert summarize(_checks(values=table)) == (
+        "We'll check that the answer gives 6 figures (new deals and won ARR) for 3 periods, from 2024-11 to 2025-01."
+    )
+    assert (
+        derive_checks("Orders?", "1 397 orders in total").summary
+        == "We'll check that the answer says number of orders is 1,397."
+    )
+    seen_before = len(stub.seen)
+    with pytest.raises(DeriveTooSlow):
+        derive_checks("Revenue?", "Revenue 1,200 CZK.", deadline=time.monotonic() + 5)
+    with pytest.raises(NoCheckableClaim, match="16,000"):
+        derive_checks("Revenue?", "x" * 16001)
+    assert len(stub.seen) == seen_before
     with pytest.raises(AmbiguousFigure, match="Write 12345% or 12.3450%"):
         derive_checks("Churn?", "Churn is 12.345%.")
     with pytest.raises(AmbiguousFigure, match="Write 1200% or 1.2%"):
@@ -424,3 +544,74 @@ def test_path_is_trusted_only_by_a_current_certified_run():
         == "sourced"
     )
     assert classify_path(build_trace([_msg(mrr, subs)]), "There are 12.", _checks(), None, hashes).grade == "trusted"
+    before = _part(
+        "mcp__agnes__certified_query_run",
+        {"query_id": "cq1"},
+        {"id": "cq1", "rows": [[1200]], "certification": {"state": "certified", "definition_hash": "h1"}},
+    )
+    after = _part(
+        "mcp__agnes__certified_query_run",
+        {"query_id": "cq1"},
+        {"id": "cq1", "rows": [[1300]], "certification": {"state": "certified", "definition_hash": "h1"}},
+    )
+    revenue = _checks(values=[ExpectedValue("revenue", Decimal("1200"), "CZK", None, Decimal("0.5"))])
+    moved = build_trace([_msg(after)])
+    assert classify_path(moved, "It is 1,300 CZK.", revenue, None, current).grade == "trusted"
+    last_right = {"tools": trace_summary(build_trace([_msg(before)]))}
+    assert detect_drift(moved, "It is 1,300 CZK.", revenue, last_right)["new_value"] == "1300"
+    dated = _checks(values=[ExpectedValue("revenue", Decimal("1200"), "CZK", "2026", Decimal("0.5"))])
+    assert detect_drift(moved, "In 2025 it was 1,300 CZK.", dated, last_right) is None
+    assert detect_drift(moved, "In 2026 it was 1,300 CZK.", dated, last_right)["new_value"] == "1300"
+    assert detect_drift(moved, "The 2025 cohort spent 1,300 CZK.", dated, last_right)["new_value"] == "1300"
+    certified = {"state": "certified", "definition_hash": "h1"}
+
+    def run_of(rows):
+        return build_trace(
+            [
+                _msg(
+                    _part(
+                        "mcp__agnes__certified_query_run",
+                        {"query_id": "cq1"},
+                        {"id": "cq1", "rows": rows, "certification": certified},
+                    )
+                )
+            ]
+        )
+
+    two_years = run_of([[2025, 1300], [2026, 1200]])
+    for answer in ("2025: 1,300 CZK.", "It was 1,300 CZK."):
+        assert detect_drift(two_years, answer, dated, last_right) is None
+    assert classify_path(two_years, "It was 1,300 CZK.", dated, None, current).grade == "none"
+    yearly = run_of([{"year": 2026, "yearly_revenue": 2025}])
+    assert detect_drift(yearly, "It was 2,025 CZK.", dated, last_right)["new_value"] == "2025"
+    signed_up = run_of([{"signup_date": "2025-01-01", "revenue": 1300}])
+    assert detect_drift(signed_up, "It was 1,300 CZK.", dated, last_right)["new_value"] == "1300"
+    ordered = run_of([{"order_date": "2025-12-31", "revenue": 1300}, {"order_date": "2026-12-31", "revenue": 1200}])
+    assert detect_drift(ordered, "It was 1,300 CZK.", dated, last_right) is None
+    assert detect_drift(ordered, "It was 1,200 CZK.", dated, last_right) is None
+    assert classify_path(ordered, "It was 1,200 CZK.", dated, None, current).grade == "trusted"
+    meant = _Judge(JudgeVerdict(True, [("The answer states revenue as 1200 CZK for 2026.", True)], ""))
+    assert grade_answer("It was 1,200 CZK.", dated, "", judge=meant).grade == "right"
+    last_year = run_of([{"year": 2025, "revenue": 1300}])
+    assert detect_drift(last_year, "It was 1,300 CZK.", dated, last_right) is None
+    undated = run_of([{"region": "north", "revenue": 1300}, {"region": "south", "revenue": 1200}])
+    assert detect_drift(undated, "It was 1,300 CZK.", dated, last_right) is None
+    cohort = run_of([{"cohort": 2025, "year": 2026, "spend": 1300}])
+    assert detect_drift(cohort, "The 2025 cohort spent 1,300 CZK.", dated, last_right)["new_value"] == "1300"
+
+
+def test_review_text_hides_spelled_out_figures():
+    assert _figures_out("The bonus is twenty-seven percent for Novak.", ["Novak"]) == (
+        "The bonus is [figure] percent for [figure]."
+    )
+    assert _figures_out("Bonus je sedmadvacet procent, tedy pět set tisíc Kč.", []) == (
+        "Bonus je [figure] procent, tedy [figure] Kč."
+    )
+    assert _figures_out("It was 27 thousand CZK in a data set.", []) == "It was [figure] CZK in a data set."
+    assert _figures_out("No one in finance sees one percent or one hundred.", []) == (
+        "No one in finance sees [figure] percent or [figure]."
+    )
+    names = ["Finance lead", "Alice Novak", "alice@example.com", "Alice", "Novak"]
+    assert _persona_out("None within Alice Novak's reach; ask alice@example.com, Finance lead or Alice.", names) == (
+        "None within this person's reach; ask this person, this person or this person."
+    )

@@ -517,6 +517,7 @@ _DELETES = frozenset(
         "issue-connector-maintenance",
         "artifacts-access-ends",
         "service-account-token-expiry",
+        "brain-test-cleanup",
     }
 )
 

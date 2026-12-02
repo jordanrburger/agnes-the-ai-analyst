@@ -12,7 +12,7 @@ assert _spec and _spec.loader
 gate = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(gate)
 
-ROUTE = "web/src/routes/me/personal-agent.tsx"
+ROUTE = "web/src/routes/me/artifact-updates.tsx"
 TEMPLATE = "app/web/templates/home.html"
 
 
@@ -29,7 +29,7 @@ def test_only_ui_source_is_gated():
         assert gate.is_ui_path(rel)
     for rel in (
         "src/db.py",
-        "web/src/routes/me/personal-agent.test.tsx",
+        "web/src/routes/me/artifact-updates.test.tsx",
         "web/src/routeTree.gen.ts",
         "app/web/static/vendor/lib.min.js",
         "app/web/static/img/logo.png",
