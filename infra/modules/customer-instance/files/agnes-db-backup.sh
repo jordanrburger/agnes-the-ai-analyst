@@ -189,7 +189,7 @@ agnes_quick_check_skip_tables() {
 }
 
 agnes_quick_check_skip_relations() {
-    { printf '\\set skip %s\n' "'$1'"; cat <<'SQL'; } | docker exec -i "$POSTGRES_CONTAINER" psql -U agnes -d "$QUICK_CHECK_DB" -X -tA -v ON_ERROR_STOP=1 -f -
+    { printf '\\set skip %s\n' "'$1'"; cat <<'SQL'; } | docker exec -i -e PGCLIENTENCODING="$2" -e PGOPTIONS="-c search_path=pg_catalog" "$POSTGRES_CONTAINER" psql -U agnes -d "$QUICK_CHECK_DB" -X -tA -v ON_ERROR_STOP=1 -f -
 WITH RECURSIVE edges(child, parent) AS (
     SELECT conrelid, confrelid FROM pg_constraint WHERE contype = 'f'
     UNION ALL
@@ -207,11 +207,11 @@ SQL
 }
 
 agnes_quick_check_skip_list() {
-    local dump_file="$1" rc=0
+    local dump_file="$1" encoding="$2" rc=0
     if ! docker exec "$POSTGRES_CONTAINER" dropdb -U agnes --force --if-exists "$QUICK_CHECK_DB" >&2 \
         || ! docker exec "$POSTGRES_CONTAINER" createdb -U agnes "$QUICK_CHECK_DB" \
         || ! pg_restore_from_dump "$dump_file" -U agnes -d "$QUICK_CHECK_DB" --no-owner --schema-only \
-        || ! agnes_quick_check_skip_relations "$(agnes_quick_check_skip_tables)"; then
+        || ! agnes_quick_check_skip_relations "$(agnes_quick_check_skip_tables)" "$encoding"; then
         rc=1
     fi
     docker exec "$POSTGRES_CONTAINER" dropdb -U agnes --force --if-exists "$QUICK_CHECK_DB" >&2 || rc=1
@@ -307,13 +307,16 @@ pg_restore_canary() {
 }
 
 pg_quick_check() {
-    local dump_file="$1" work list_container="/tmp/agnes-quick-check.list" rc=0
+    local dump_file="$1" work encoding list_container="/tmp/agnes-quick-check.list" rc=0
 
     pg_restore_from_dump "$dump_file" -f /dev/null || return 1
 
     work=$(mktemp -d) || return 1
     if ! pg_restore_from_dump "$dump_file" --list > "$work/toc" \
-        || ! agnes_quick_check_skip_list "$dump_file" > "$work/skip" \
+        || ! pg_restore_from_dump "$dump_file" --schema-only -f - > "$work/schema.sql" \
+        || ! encoding=$(sed -n "s/^SET client_encoding = '\([A-Za-z0-9_]*\)';\$/\1/p" "$work/schema.sql") \
+        || [ -z "$encoding" ] \
+        || ! agnes_quick_check_skip_list "$dump_file" "$encoding" > "$work/skip" \
         || ! QUICK_CHECK_WORK="$work" awk 'BEGIN { work = ENVIRON["QUICK_CHECK_WORK"]; out = work "/skipped"; printf "" > out; while ((got = (getline key < (work "/skip"))) > 0) { if ((getline shown < (work "/skip")) <= 0) exit 1; mark = substr(key, 1, 1); key = substr(key, 2); if (key in known) { if (mark == "+" || (key in skipped)) exit 1; continue } known[key] = 1; if (mark == "+") skipped[key] = shown } if (got < 0) exit 1 } $2 == "0" && $4 == "TABLE" && $5 == "DATA" { tail = substr($0, index($0, " TABLE DATA ") + 12); hits = 0; hit_skipped = 0; for (i = 1; i <= length(tail); i++) if (substr(tail, i, 1) == " ") { key = substr(tail, 1, i - 1); if (key in known) { hits++; found = key; if (key in skipped) hit_skipped = 1 } } if (hit_skipped && hits > 1) exit 1; if (hit_skipped) { print skipped[found] > out; next } } { print }' "$work/toc" > "$work/filtered" \
         || ! docker exec -i "$POSTGRES_CONTAINER" sh -c "cat > $list_container" < "$work/filtered"; then
         rm -rf "$work"

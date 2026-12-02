@@ -59,7 +59,10 @@ case "$cmd" in
         ;;
     exec)
         # Optional `-i` before the container name (pg_restore stdin feed).
-        if [ "${1:-}" = "-i" ]; then shift; fi
+        while [ "${1:-}" = "-i" ] || [ "${1:-}" = "-e" ]; do
+            if [ "$1" = "-e" ]; then echo "fake-env ${2%%=*}" >> "$TRANSCRIPT"; shift; fi
+            shift
+        done
         container="$1"; shift || true
         sub="$1"; shift || true
         case "$sub" in
@@ -84,6 +87,9 @@ case "$cmd" in
                     echo "restore saw the empty log file" >> "$TRANSCRIPT"
                 fi
                 case " $* " in
+                    *" --schema-only -f - "*)
+                        printf '%s\n' "SET client_encoding = 'UTF8';"
+                        ;;
                     *" --list "*)
                         printf '%s\n' \
                             '3465; 0 16385 TABLE DATA public users agnes' \
@@ -308,9 +314,11 @@ grep -qF 'TABLE DATA public users' "$transcript.list" || fail "B: users rows mus
 grep -qF 'TABLE DATA public corpus_chunks ' "$transcript.list" && fail "B: corpus_chunks rows must be skipped by default"
 grep -qF 'TABLE DATA public corpus_chunk_vectors' "$transcript.list" && fail "B: rows of a table that references a skipped table must be skipped"
 grep -qF 'TABLE DATA public corpus_files' "$transcript.list" || fail "B: rows of a table a skipped table references must stay"
+grep -qF "docker exec -i -e PGCLIENTENCODING=UTF8 -e PGOPTIONS=-c search_path=pg_catalog agnes-postgres-1 psql -U agnes -d agnes_backup_canary_quick -X" "$transcript" \
+    || fail "B: the schema query must use the dump's encoding and only the system catalog's functions"
 grep -qF "docker exec -i agnes-postgres-1 pg_restore -U agnes -d agnes_backup_canary_quick --no-owner --schema-only" "$transcript" \
     || fail "B: the tables to skip must come from the dump's schema restored without rows"
-schema_events=$(grep -E 'agnes_backup_canary_quick' "$transcript" | grep -E 'dropdb|createdb|pg_restore|psql' | sed -E 's/^docker exec (-i )?agnes-postgres-1 ([a-z_]+) .*(--schema-only|-L).*/\2 \3/; s/^docker exec (-i )?agnes-postgres-1 ([a-z_]+) .*/\2/' | head -9 | paste -sd, -)
+schema_events=$(grep -E 'agnes_backup_canary_quick' "$transcript" | grep -E 'dropdb|createdb|pg_restore|psql' | sed -E 's/^docker exec (-i |-e PGOPTIONS=-c [^ ]+ |-e [^ ]+ )*agnes-postgres-1 ([a-z_]+) .*(--schema-only|-L).*/\2 \3/; s/^docker exec (-i |-e PGOPTIONS=-c [^ ]+ |-e [^ ]+ )*agnes-postgres-1 ([a-z_]+) .*/\2/' | head -9 | paste -sd, -)
 [ "$schema_events" = "dropdb,createdb,pg_restore --schema-only,psql,dropdb,dropdb,createdb,pg_restore -L,psql" ] \
     || fail "B: the scratch database must take the schema, answer the query and be dropped before the partial restore (got: $schema_events)"
 grep -qF 'INDEX public idx_corpus_chunks_text_fts' "$transcript.list" || fail "B: indexes must stay in the restore list"
