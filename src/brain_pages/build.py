@@ -330,12 +330,22 @@ class PageBuilder:
 
     def _subjects(self, general: dict, items: list[dict], titles: dict[tuple[str, str], str]) -> dict[str, str]:
         tag = tag_of(str(general["area_slug"]))
-        found: dict[str, str] = {}
+        refs: dict[str, tuple[str, str]] = {}
         for item in items:
             ref = parse_ref(self.sections.get(f"{general['id']}/{item['id']}"))
             if ref is not None:
-                found[str(item["id"])] = titles.get((f"{ref[0]}{SEP}{tag}", ref[1])) or humanize(ref[1])
-        return found
+                refs[str(item["id"])] = ref
+        plain = {ref: titles.get((f"{ref[0]}{SEP}{tag}", ref[1])) or humanize(ref[1]) for ref in refs.values()}
+        named = Counter(plain.values())
+        labels: dict[tuple[str, str], str] = {}
+        for ref, title in plain.items():
+            area = str((self.areas.get(f"{ref[0]}{SEP}{tag}") or {}).get("title") or humanize(ref[0]))
+            labels[ref] = title if named[title] == 1 else f"{title} ({area})"
+        clashing = Counter(labels.values())
+        for ref, label in labels.items():
+            if clashing[label] > 1:
+                labels[ref] = f"{label[:-1]}, {humanize(ref[1])})" if label.endswith(")") else label
+        return {item_id: labels[ref] for item_id, ref in refs.items()}
 
     def _pages(self) -> list[Page]:
         pages: list[Page] = []
