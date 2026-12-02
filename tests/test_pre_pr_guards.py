@@ -117,6 +117,8 @@ def test_a_release_of_another_branch_repository_or_checkout_is_refused(tmp_path,
 
     monkeypatch.setattr(pre_pr_guards, "pr_head", head_of)
     assert not pre_pr_guards.readies("gh pr merge 12 --disable-auto")
+    assert pre_pr_guards.readies("gh pr view 12 &&\ngh pr ready 12")
+    assert pre_pr_guards.readies("gh pr view 12 ;\n\ngh pr ready 12")
     other = tmp_path.parent / f"{tmp_path.name}-ui"
     pre_pr_guards._git(tmp_path, "worktree", "add", "-q", "-b", "feature/ui", str(other))
     for command in (

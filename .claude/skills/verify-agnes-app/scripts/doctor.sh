@@ -34,6 +34,7 @@ fi
 
 PG_PORT="$(sed -n 's/^AGNES_VERIFY_PG_PORT=//p' "$RUN_DIR/env" 2>/dev/null)"
 PG_PORT="${PG_PORT:-$((PORT + 46000))}"
+source "$SCRIPTS/pg-env.sh"
 PG_DATA="$(PGCONNECT_TIMEOUT=5 psql -h 127.0.0.1 -p "$PG_PORT" -U agnes -d agnes -tAc 'SHOW data_directory' 2>/dev/null)"
 APP_LISTEN="$(lsof -nP -a -p "$PID" -iTCP -sTCP:LISTEN -Fn 2>/dev/null | sed -n 's/^n//p' | sort -u | tr '\n' ' ')"
 PG_LISTEN="$(lsof -nP -iTCP:"$PG_PORT" -sTCP:LISTEN -Fn 2>/dev/null | sed -n 's/^n//p' | sort -u | tr '\n' ' ')"

@@ -22,6 +22,7 @@ TIMEOUT_SECONDS = 540
 WORKERS = "4"
 BASE_REF = "origin/main"
 SEPARATORS = frozenset({";", "&&", "||", "|", "&", "\n", "(", ")"})
+SEPARATOR_CHARS = ";&|()\n"
 PR_SUBCOMMANDS = frozenset({"create", "ready"})
 PROTOTYPE_BRANCH_PREFIX = "proto/"
 PROTOTYPE_PR_HINT = re.compile(r"\bgh\b.*\bpr\b", re.DOTALL)
@@ -45,7 +46,7 @@ BASE_TIMEOUT_SECONDS = 300
 
 
 def _segments(command: str) -> list[list[str]]:
-    lexer = shlex.shlex(command, posix=True, punctuation_chars=";&|()\n")
+    lexer = shlex.shlex(command, posix=True, punctuation_chars=SEPARATOR_CHARS)
     lexer.whitespace = " \t\r"
     lexer.whitespace_split = True
     try:
@@ -54,7 +55,7 @@ def _segments(command: str) -> list[list[str]]:
         tokens = command.split()
     segments: list[list[str]] = [[]]
     for token in tokens:
-        if token in SEPARATORS:
+        if token in SEPARATORS or (token and not token.strip(SEPARATOR_CHARS)):
             segments.append([])
         else:
             segments[-1].append(token)

@@ -5,7 +5,9 @@ an answer from a named scenario (`scripts/scenario.sh use <name>`), which puts
 the "Simulated: …" mark on the page; **unsupported** has no way to show it yet.
 Every simulated body is the endpoint's own answer: the empty ones were read
 from a fresh instance, the error ones are a `500` with `{"detail": "Simulated failure"}`,
-the loading ones delay the real answer by 8 s.
+the loading ones delay the real answer by 8 s. Capture a loading state with
+`look.sh --while-loading <path>`: without it `look.sh` waits for the network
+to go quiet and photographs the loaded page.
 
 ## Artifacts: list → detail → comments
 

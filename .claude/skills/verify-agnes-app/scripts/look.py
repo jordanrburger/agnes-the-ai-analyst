@@ -160,18 +160,19 @@ def locate_field(page: Any, label: str) -> Any:
     raise LookError(f"fill: no visible field labelled {label!r}")
 
 
-def settle(page: Any) -> None:
+def settle(page: Any, idle: bool = True) -> None:
     from playwright.sync_api import TimeoutError as PlaywrightTimeout
 
-    try:
-        page.wait_for_load_state("networkidle", timeout=SETTLE_TIMEOUT_MS)
-    except PlaywrightTimeout:
-        pass
+    if idle:
+        try:
+            page.wait_for_load_state("networkidle", timeout=SETTLE_TIMEOUT_MS)
+        except PlaywrightTimeout:
+            pass
     page.evaluate("document.fonts ? document.fonts.ready.then(() => true) : true")
     page.wait_for_timeout(300)
 
 
-def run_step(page: Any, step: Step) -> None:
+def run_step(page: Any, step: Step, idle: bool = True) -> None:
     from playwright.sync_api import TimeoutError as PlaywrightTimeout
 
     if step.kind == "click":
@@ -188,7 +189,7 @@ def run_step(page: Any, step: Step) -> None:
             page.get_by_text(step.value).filter(visible=True).first.wait_for(timeout=STEP_TIMEOUT_MS)
         except PlaywrightTimeout as exc:
             raise LookError(f"wait: {step.value!r} did not appear within {STEP_TIMEOUT_MS // 1000} s") from exc
-    settle(page)
+    settle(page, idle)
 
 
 def watch_page(page: Any, base_url: str, findings: Findings) -> None:
@@ -228,13 +229,14 @@ def capture_cell(
             context.add_cookies([{"name": "access_token", "value": args.session_token, "url": args.base_url}])
         page = context.new_page()
         watch_page(page, args.base_url, findings)
+        idle = not args.while_loading
         response = page.goto(args.base_url + path, wait_until="load", timeout=30_000)
-        settle(page)
+        settle(page, idle)
         landed_url = page.url
         stem = f"{slug_for(path)}-{width}-{theme}"
         for step in args.steps:
             try:
-                run_step(page, step)
+                run_step(page, step, idle)
             except (LookError, PlaywrightError) as exc:
                 shot = out_dir / f"{stem}-failed.png"
                 page.screenshot(path=str(shot), full_page=True, animations="disabled")
@@ -366,6 +368,11 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--press", action=StepAction, help="press keys, e.g. Escape or Control+K")
     parser.add_argument("--fill", action=StepAction, help="type into a field: 'LABEL=TEXT'")
     parser.add_argument("--wait", action=StepAction, help="wait until this text is visible")
+    parser.add_argument(
+        "--while-loading",
+        action="store_true",
+        help="capture while requests are still open (a loading state): do not wait for the network to go quiet",
+    )
     parser.add_argument("--base-url", required=True, help=argparse.SUPPRESS)
     parser.add_argument("--run-dir", required=True, type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--auth", default="dev", choices=("dev", "real"), help=argparse.SUPPRESS)

@@ -123,7 +123,7 @@ structure (a type, a guard in CI) before it becomes another rule —
 | `app/api/**`, `app/auth/**`, a new `ResourceType` | [`agnes-rbac`](.claude/skills/agnes-rbac/SKILL.md), [`endpoint-rbac.md`](.claude/skills/agnes-conventions/references/endpoint-rbac.md), [`audit.md`](.claude/skills/agnes-conventions/references/audit.md), [`docs/RBAC.md`](docs/RBAC.md) |
 | Row-level table policies | [`docs/table-access-policies.md`](docs/table-access-policies.md) |
 | A setting, secret or feature switch | [`docs/CONFIGURATION.md`](docs/CONFIGURATION.md#adding-a-configuration-value-or-secret), [`docs/feature-flags.md`](docs/feature-flags.md) |
-| Any page or UI (`app/web/templates/**` holds only the SPA document) | first the pattern catalogue [`web/src/patterns/README.md`](web/src/patterns/README.md), then [`web-page.md`](.claude/skills/agnes-conventions/references/web-page.md), [`ui.md`](.claude/skills/agnes-conventions/references/ui.md) (edits are gated on reading it), and the UX principles indexed in [`ux-principles.md`](.claude/rules/ux-principles.md) (change one with [`agnes-ux-principles`](.claude/skills/agnes-ux-principles/SKILL.md)) |
+| Any page or UI (`app/web/templates/**` holds only the SPA document) | the [UI flow](.claude/skills/agnes-ui-flow/SKILL.md), the pattern catalogue [`web/src/patterns/README.md`](web/src/patterns/README.md), then [`web-page.md`](.claude/skills/agnes-conventions/references/web-page.md), [`ui.md`](.claude/skills/agnes-conventions/references/ui.md) (edits are gated on reading it), and the UX principles indexed in [`ux-principles.md`](.claude/rules/ux-principles.md) (change one with [`agnes-ux-principles`](.claude/skills/agnes-ux-principles/SKILL.md)) |
 | `web/**` (React pages; a page's records are in `web/pages/`) | [`web/src/patterns/README.md`](web/src/patterns/README.md), [`frontend-patterns.md`](.claude/rules/frontend-patterns.md), [`frontend-decisions.md`](.claude/rules/frontend-decisions.md), [`docs/frontend-spa.md`](docs/frontend-spa.md) |
 | A change users can see (page, label, CLI command, default), `app/user_docs/**` | the matching page in `app/user_docs/`, same PR — [`docs/user-documentation.md`](docs/user-documentation.md) |
 | A CLI command, MCP tool or search box | [`command-ux.md`](.claude/skills/agnes-conventions/references/command-ux.md) |
@@ -154,7 +154,6 @@ structure (a type, a guard in CI) before it becomes another rule —
 | Review a diff | `/agnes-review` — scope-gated reviewers (incl. `agnes-reviewer-parity`, `agnes-reviewer-ui`) merged by `agnes-review-consolidator` |
 | Build a plan in parallel worktrees | `/agnes-build`, which runs `agnes-builder` per task |
 | Implement one feature | `agnes-builder` with the [`agnes-conventions`](.claude/skills/agnes-conventions/SKILL.md) playbooks |
-| Any UI change; a prototype on proto/* | [`agnes-ui-flow`](.claude/skills/agnes-ui-flow/SKILL.md), `/prototype` |
 | Chart an effort too open to plan | [`agnes-wayfinder`](.claude/skills/agnes-wayfinder/SKILL.md) |
 | Run for hours, or coordinate several agents | [`agnes-autonomous-runs`](.claude/skills/agnes-autonomous-runs/SKILL.md) |
 | Name, rename or redefine a user-visible concept | [`agnes-domain-language`](.claude/skills/agnes-domain-language/SKILL.md) (`GLOSSARY.md`, `docs/adr/`) |
@@ -164,8 +163,8 @@ structure (a type, a guard in CI) before it becomes another rule —
 | Find out why PRs are stuck | [`stale-pr-sweep`](.claude/skills/stale-pr-sweep/SKILL.md): `python3 scripts/dev/stale_pr_sweep.py` (`--post` comments each author) |
 | Query real Agnes data (any instance); production SQL | read `cli/skills/agnes-data-querying.md` first (discovery, snapshots for remote tables); SQL: `EXPLAIN` first, [runbook](docs/runbooks/querying-production-db.md) |
 
-Agents, commands, skills: `.claude/{agents,commands,skills}/`. A PostToolUse
-hook, `scripts/post-edit-quality.sh`, runs ruff and mypy on every edited Python file.
+Agents, commands, skills: `.claude/{agents,commands,skills}/`. The hook
+`scripts/post-edit-quality.sh` runs ruff and mypy on edited Python files.
 
 ## Codex and other agents
 

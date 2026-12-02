@@ -78,6 +78,7 @@ counts; the gate prints each exact path. The scripts are in
    and changing it, like changing the steps, asks for a new capture. Cover each control behind a click (popover, menu,
    dialog, panel), long content, empty, loading, error, narrow width, and the
    data that makes the state appear (`scenario.sh`, `seed-demo.sh --many`). A
+   loading state takes `--while-loading`, or the capture shows the loaded page. A
    change that adds an interactive control needs at least one entry that opens
    it.
 4. **An "after" capture of every state.** After the last UI change, run each

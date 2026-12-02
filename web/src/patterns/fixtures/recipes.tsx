@@ -40,7 +40,7 @@ const EARLIER_TURNS: [string, string][] = [
   ],
   [
     'What is the difference between a local and a remote dataset?',
-    'A local dataset is copied to Agnes and queried there. A remote one stays in the warehouse and every question runs on it, so it is always current but each query costs warehouse time.',
+    'A local dataset is copied to this instance and queried there. A remote one stays in the warehouse and every question runs on it, so it is always current but each query costs warehouse time.',
   ],
 ]
 
