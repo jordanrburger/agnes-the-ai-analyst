@@ -12,8 +12,8 @@ import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from app.api.agent_builder import PATCHABLE, _sanitize_patch
 from app.api import agent_settings_level as level
+from app.api.agent_patch import PATCHABLE, sanitize_agent_patch
 from app.api.agent_settings_change_out import (
     AgentSettingsChangeListOut,
     AgentSettingsChangeOut,
@@ -400,7 +400,7 @@ def plan_patch(
         if item_id not in knowledge_ids:
             raise scope_item_refused("knowledge", item_id)
     values = (
-        _sanitize_patch(
+        sanitize_agent_patch(
             builder,
             knowledge_ids=knowledge_ids,
             plugin_ids=None,
