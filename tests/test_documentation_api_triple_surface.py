@@ -6397,6 +6397,9 @@ _EXEMPT: dict[str, str] = {
         "changes a person's expected answer; CLI `drift confirm|reject`; human-only like the spending-authority "
         "exemption"
     ),
+    "/api/admin/brain-score/attempts/{attempt_id}/review": (
+        "turns another person's graded answer into a proposal; web only, decided per answer by a person"
+    ),
 }
 
 

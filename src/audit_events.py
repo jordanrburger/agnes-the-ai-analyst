@@ -6728,6 +6728,11 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "An admin confirmed or rejected a changed Brain Score answer.",
     ),
+    "brain_score.review.send": AuditEvent(
+        "brain_score.review.send",
+        "mutation",
+        "An admin sent a Brain Score diagnosis to Brain review as an improvement proposal.",
+    ),
 }
 
 

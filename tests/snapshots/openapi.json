@@ -36999,6 +36999,19 @@
         "title": "BrainScoreReorderIn",
         "type": "object"
       },
+      "BrainScoreReviewOut": {
+        "properties": {
+          "proposal_id": {
+            "title": "Proposal Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "proposal_id"
+        ],
+        "title": "BrainScoreReviewOut",
+        "type": "object"
+      },
       "BrainScoreRunCancelOut": {
         "properties": {
           "cancelled": {
@@ -37041,6 +37054,20 @@
             "title": "Grid",
             "type": "array"
           },
+          "personas": {
+            "items": {
+              "$ref": "#/components/schemas/BrainScoreRunPersonaOut"
+            },
+            "title": "Personas",
+            "type": "array"
+          },
+          "questions": {
+            "items": {
+              "$ref": "#/components/schemas/BrainScoreRunQuestionOut"
+            },
+            "title": "Questions",
+            "type": "array"
+          },
           "run": {
             "$ref": "#/components/schemas/BrainScoreRunOut"
           }
@@ -37048,7 +37075,9 @@
         "required": [
           "run",
           "breakdown",
-          "grid"
+          "grid",
+          "questions",
+          "personas"
         ],
         "title": "BrainScoreRunDetailOut",
         "type": "object"
@@ -37243,6 +37272,36 @@
         "title": "BrainScoreRunOut",
         "type": "object"
       },
+      "BrainScoreRunPersonaOut": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "removed": {
+            "title": "Removed",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "removed"
+        ],
+        "title": "BrainScoreRunPersonaOut",
+        "type": "object"
+      },
       "BrainScoreRunPlanOut": {
         "properties": {
           "answers": {
@@ -37287,6 +37346,29 @@
           "blocked_personas"
         ],
         "title": "BrainScoreRunPlanOut",
+        "type": "object"
+      },
+      "BrainScoreRunQuestionOut": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "question": {
+            "title": "Question",
+            "type": "string"
+          },
+          "removed": {
+            "title": "Removed",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "question",
+          "removed"
+        ],
+        "title": "BrainScoreRunQuestionOut",
         "type": "object"
       },
       "BrainScoreRunStartedOut": {
@@ -203144,6 +203226,71 @@
         ]
       }
     },
+    "/api/admin/brain-score/attempts/{attempt_id}/review": {
+      "post": {
+        "description": "Send a miss's diagnosis to Brain review as an improvement proposal, without the answer's figures.\n\nThe proposal is held at the persona's own scope for a person to widen, is decided by admins only, and points at\nthe attempt through a reviewer evidence row. A second call returns the same `proposal_id`. `404 no_diagnosis`,\n`403 content_hidden` without the view-as right, `409 review_in_progress` while another call is sending it.\nNeeds a person's own credential.",
+        "operationId": "send_to_review_api_admin_brain_score_attempts__attempt_id__review_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "attempt_id",
+            "required": true,
+            "schema": {
+              "title": "Attempt Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrainScoreReviewOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Send To Review",
+        "tags": [
+          "brain-score"
+        ]
+      }
+    },
     "/api/admin/brain-score/compare": {
       "get": {
         "description": "The questions and personas whose grade changed between two runs.\n\n`against` defaults to the previous finished run of the set. Two runs compare only when both finished with a\nscore on the same plan; otherwise `comparable` is false and `changes` is empty. The answers on each side are\nleft out, with `content_hidden`, when the caller may not view as that persona.",
@@ -203564,7 +203711,7 @@
     },
     "/api/admin/brain-score/runs/{run_id}": {
       "get": {
-        "description": "One run with its breakdown and a grid cell per question and persona.\n\nA cell's `grade` and `path` stay null until one of its answers is graded; `change` compares the pair's points\nwith the previous finished run when that run asked the same plan. The grid carries no answer content. Only a\nread of a run that has ended is audited, so following a running one leaves no trail.",
+        "description": "One run with its breakdown and a grid cell per question and persona.\n\nA cell's `grade` and `path` stay null until one of its answers is graded; `change` compares the pair's points\nwith the previous finished run when that run asked the same plan. `questions` and `personas` list every question\nand persona the run asked, with `removed` set for those no longer in the set, and the question as the run asked\nit. The grid carries no answer content. Only a read of a run that has ended is audited, so following a running\none leaves no trail.",
         "operationId": "get_run_api_admin_brain_score_runs__run_id__get",
         "parameters": [
           {
