@@ -829,6 +829,33 @@ reviewer a finding. The step-by-step loop (which guards to run for which diff,
 how to treat WARN findings, when to add a new check) is
 `.claude/skills/verify-agnes-change/SKILL.md`.
 
+**The pre-push gate.** A `PreToolUse` hook (`scripts/dev/pre_pr_guards.py`,
+from `.claude/settings.json` in Claude Code and `scripts/codex_hook.py` in
+Codex) runs before an agent's `git push` (not `--dry-run`, not a branch
+delete), `gh pr create` and `gh pr ready`, and refuses the command while a
+check it ran fails. It runs only the checks the diff against `origin/main`
+touches, in parallel:
+
+| Check | Runs when the diff changes |
+|---|---|
+| the `guards` lane | anything but documentation |
+| `python3 scripts/inline_style_ratchet.py` | `web/src/` |
+| `python3 scripts/ci/suite_cpu_ratchet.py <origin/main> <HEAD>` | a test file, `.test_durations` or `tests/suite_cpu_exceptions/` |
+| `ruff check .` (the `.venv`'s ruff) | a `.py` file or `pyproject.toml` |
+| `pnpm --dir web precheck:check` | `web/`, when pnpm is the version `web/package.json` pins and `web/node_modules` holds the oxfmt and oxlint versions `web/pnpm-lock.yaml` pins |
+
+Each check has a time limit, `check_timeout_seconds` under
+`[tool.agnes.pre_push_gate]` in `pyproject.toml`; a check over it is stopped
+and reported NOT RUN with the reason, as is one whose environment is missing
+(no `.venv`, no `web/node_modules`, tool versions other than the branch pins).
+NOT RUN never blocks. A documentation-only diff skips the gate, and a tree that
+already passed passes again at no cost. `AGNES_SKIP_PRE_PR_GUARDS=1` skips it,
+for emergencies. Every check run that stops or passes, and every bypass, is
+appended as one JSON line to
+`agnes-pre-push-gate.jsonl` in the git common directory
+(`git rev-parse --git-common-dir`), shared by all worktrees and never
+committed; that log is how the gate's effect is measured.
+
 ### Test lanes — what to run locally, and what CI runs
 
 **Broad suites are CI's job, not yours.** The full suite is ~65 000 tests: 10
@@ -866,7 +893,7 @@ test that head anyway.
 | Lane | Command | What it is |
 |---|---|---|
 | `smoke` | `pytest tests/ connectors/ --lane smoke -n 4 -q` | The local gate: the smoke set above, about 700 tests. CI runs it on every PR too. |
-| `guards` | `pytest tests/ connectors/ --lane guards -n 4 -q` | The cheap whole-surface guards and registry sweeps in `scripts/dev/guards_lane.txt` (files or node ids), about 2 000 tests in under a minute. A Claude Code hook (`scripts/dev/pre_pr_guards.py`) runs it before `gh pr create` and `gh pr ready` and blocks the command while it is red (`AGNES_SKIP_PRE_PR_GUARDS=1` skips it, for emergencies); CI runs it as the `guards` job on every non-documentation pull request. |
+| `guards` | `pytest tests/ connectors/ --lane guards -n 4 -q` | The cheap whole-surface guards and registry sweeps in `scripts/dev/guards_lane.txt` (files or node ids), about 2 000 tests in under a minute. The pre-push gate (see *Verification loop*) runs it before an agent's `git push`, `gh pr create` and `gh pr ready`; CI runs it as the `guards` job on every non-documentation pull request. |
 | `impacted` | `pytest tests/ connectors/ --lane impacted -n auto -q` | Only the test files this branch's diff plausibly touches. When the diff is too broad to target (a merge magnet like `src/db.py`, or a match set covering >25% of the suite's runtime) it stops locally instead of running the fast lane; with `--broad-local` it falls back to `fast`. A diff no test file names runs the always-run doc guards and the repo-wide gates. Inspect the selection with `python3 scripts/dev/impacted_tests.py --json`. |
 | `fast` | `pytest tests/ connectors/ --lane fast --broad-local -n 4 -q` | Not a local gate. Every test whose recorded runtime sits under the ~150 ms floor a test pays the moment it builds a `system.duckdb`, **plus every test with no recorded duration in a file your branch changed**. A test with no recorded duration in a file you did not touch is judged by the recorded tests of its file (or, for a file with none, of its directory), and a file the lane would empty is never imported. |
 | full | `pytest tests/ connectors/ --broad-local -n 4 -q` | CI runs this in the merge queue by default (and when a full-suite trigger fires under `MERGE_QUEUE_SCOPE=selected`), on about 10% of queue entries under `MERGE_QUEUE_SCOPE=selected` in the non-blocking `cq-plus-*` jobs, on pushes to `main`/`integration`/`feature/**`, nightly, and on a PR that carries the `full-ci` label. Locally only to reproduce a CI failure. |
