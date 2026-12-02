@@ -1,0 +1,8 @@
+{
+  "apply": [
+    "0726_brain_score",
+    "0727_chat_scoring_binding",
+    "0728_agent_flag_details"
+  ],
+  "stamp": "0728_agent_flag_details"
+}

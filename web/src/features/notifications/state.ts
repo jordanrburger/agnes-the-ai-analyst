@@ -14,9 +14,11 @@ export interface CellState {
   phone: boolean
 }
 
-export type RowStatus = 'handled' | 'review' | 'blocked' | 'expiring' | null
+export type RowStatus = 'handled' | 'review' | 'blocked' | 'expiring' | 'dismissed' | null
 
 export function rowStatus(item: NotificationItem): RowStatus {
+  if (isHandled(item) && item.kind === 'agent_flag' && (item.resolution ?? '').startsWith('Dismissed by '))
+    return 'dismissed'
   if (isHandled(item)) return 'handled'
   if (item.kind === 'admin_queue' && item.target_type === 'store_submissions') return 'review'
   if (item.kind === 'store_submission' && /\bblocked\b/i.test(`${item.title} ${item.body ?? ''}`))
@@ -29,6 +31,7 @@ export function rowStatus(item: NotificationItem): RowStatus {
 export function rowStatusLabel(item: NotificationItem): string | null {
   const status = rowStatus(item)
   if (status === 'handled') return 'Handled'
+  if (status === 'dismissed') return 'Dismissed'
   if (status === 'expiring') return 'Expires soon'
   if (status === 'review') return 'Waiting for admin'
   if (item.kind === 'artifact_code_review' && status === 'blocked') return 'On hold'

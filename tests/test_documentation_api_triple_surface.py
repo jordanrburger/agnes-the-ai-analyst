@@ -4094,6 +4094,18 @@ _EXEMPT: dict[str, str] = {
     "/api/v1/agent-tasks/{task_id}/retry": _AGENT_TASK_OWNER_REASON,
     "/api/v1/agent-tasks/continue": _AGENT_TASK_SESSION_REASON,
     "/api/v1/agent-tasks/ask": _AGENT_QUESTION_ASK_REASON,
+    "/api/data-apps/{slug}/progress/{report}": (
+        "Home's report card reads an app's own progress for a month; an agent reads the same through the app's "
+        "declared read action with `data_app_action_call`, so no separate tool or command"
+    ),
+    "/api/v1/agent-flags/{flag_id}/dismiss": (
+        "a person's decision on a flag an agent raised, reachable as `agnes agent flag dismiss`; no MCP tool, "
+        "so an agent can't set aside its own findings on the person's behalf"
+    ),
+    "/api/v1/agent-flags/{flag_id}/undo-dismiss": (
+        "the person's own undo of their dismissal, reachable as `agnes agent flag undo-dismiss`; no MCP tool, "
+        "for the same reason as dismiss"
+    ),
     "/api/v1/agent-flags/{flag_id}/resolve": (
         "the running agent's own `flag_resolve` tool: only a run or conversation of the agent that raised the "
         "flag may resolve it, and the agent comes from the session, so it has no CLI verb"

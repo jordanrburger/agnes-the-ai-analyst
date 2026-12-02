@@ -629,6 +629,8 @@ POSTURE: dict[str, str] = {
     "POST /api/v1/agent-tasks/ask": "agent.question.ask",
     "POST /api/v1/agent-flags": "agent.flag.raised",
     "POST /api/v1/agent-flags/{flag_id}/resolve": "agent.flag.resolved",
+    "POST /api/v1/agent-flags/{flag_id}/dismiss": "agent.flag.dismissed",
+    "POST /api/v1/agent-flags/{flag_id}/undo-dismiss": "agent.flag.undismissed",
     "PUT /api/v1/me/agent-exchange-policy": "agent.exchange.policy_set",
     "DELETE /api/v1/me/agent-exchange-policy": "agent.exchange.policy_set",
     "PUT /api/v1/own-sharing-rules": "agent.exchange.policy_set",

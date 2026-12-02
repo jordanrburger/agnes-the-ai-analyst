@@ -7,10 +7,10 @@ from urllib.parse import quote
 
 import typer
 
-from cli.client import api_get
+from cli.client import api_get, api_post
 from cli.error_render import render_error
 
-flag_app = typer.Typer(help="Read the findings and actions agents flagged for you.")
+flag_app = typer.Typer(help="Read and dismiss the findings and actions agents flagged for you.")
 
 _CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2066-\u2069]")
 
@@ -32,6 +32,8 @@ def _line(row: dict) -> str:
     report = row.get("report_label") or row.get("report")
     place = ", ".join(_plain(v) for v in (report, row.get("line")) if v)
     parts = [_plain(row["id"]), _plain(row["state"]), _plain(row["kind"]), _plain(row["title"])]
+    if row.get("entity_label") or row.get("entity"):
+        parts.append(_plain(row.get("entity_label") or row.get("entity")))
     if row.get("blocks_close"):
         parts.append("blocks the close")
     if row.get("check"):
@@ -126,6 +128,58 @@ def show_flag(
         typer.echo(f"Link: {_plain(row['link'])}")
     if row.get("run_url"):
         typer.echo(f"Run: {_plain(row['run_url'])}")
+    back = row.get("back_again") or {}
+    if back.get("reason"):
+        who = _plain((back.get("by") or {}).get("name") or "someone")
+        typer.echo(f"Back again: {who} dismissed it on {_plain(back.get('at'))}: {_plain(back['reason'])}")
     if row.get("resolved_at"):
-        typer.echo(f"Resolved {_plain(row['resolved_at'])}: {_plain(row.get('resolution'))}")
+        by = row.get("resolved_by") or {}
+        who = f" by {_plain(by['name'])}" if by.get("type") == "person" and by.get("name") else ""
+        typer.echo(f"Resolved{who} {_plain(row['resolved_at'])}: {_plain(row.get('resolution'))}")
     typer.echo("source: server")
+
+
+def _flag_path(flag_id: str, action: str) -> str:
+    cleaned = flag_id.strip()
+    if not cleaned or "/" in cleaned:
+        typer.echo(f"Invalid flag id: {_plain(cleaned)!r}.", err=True)
+        raise typer.Exit(2)
+    return f"/api/v1/agent-flags/{quote(cleaned, safe='')}/{action}"
+
+
+@flag_app.command("dismiss")
+def dismiss_flag(
+    flag_id: str = typer.Argument(..., help="The flag's id"),
+    reason: str = typer.Option(..., "--reason", help="Why it can be set aside, in one line, such as 'Fixed at the source'"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Dismiss a flag that reached you, with a reason the agent sees.
+
+    It leaves Needs you for everyone it reached and stays dismissed while the agent keeps raising the same
+    thing. A flag that blocks the close can't be dismissed: fix what blocks instead.
+    """
+    resp = api_post(_flag_path(flag_id, "dismiss"), json={"reason": reason})
+    if resp.status_code != 200:
+        _fail(resp)
+    row = resp.json()
+    if as_json:
+        typer.echo(json.dumps({**row, "origin": "server"}, indent=2, default=str))
+        return
+    typer.echo(f"Dismissed: {_plain(row['title'])} ({_plain(reason)})")
+    typer.echo(f"Undo: agnes agent flag undo-dismiss {_plain(row['id'])}")
+
+
+@flag_app.command("undo-dismiss")
+def undo_dismiss_flag(
+    flag_id: str = typer.Argument(..., help="The flag's id"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Take back your own dismissal: the flag is open again for everyone it reached."""
+    resp = api_post(_flag_path(flag_id, "undo-dismiss"))
+    if resp.status_code != 200:
+        _fail(resp)
+    row = resp.json()
+    if as_json:
+        typer.echo(json.dumps({**row, "origin": "server"}, indent=2, default=str))
+        return
+    typer.echo(f"Open again: {_plain(row['title'])}")

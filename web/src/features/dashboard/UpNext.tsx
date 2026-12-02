@@ -22,7 +22,8 @@ import {
   thingLine,
   type AgentFlag,
 } from '../notifications/panels/agentFlagModel'
-import { useAgentFlag } from '../notifications/panels/useAgentFlag'
+import { AgentFlagPanel } from '../notifications/panels/AgentFlagPanel'
+import { useAgentFlag, useOpenAgentFlags } from '../notifications/panels/useAgentFlag'
 import { bodyParts } from '../notifications/panels/panelFor'
 import { NotificationResolve } from '../notifications/ResolveActions'
 import { inlineKind, useInboxResolve, type InboxResolve } from '../notifications/useInboxResolve'
@@ -39,6 +40,8 @@ import type { AgentIndexRow } from '../agents-list/model'
 import { WEEK_RUNS_KEY, lastWeekStart, weekDots, weekLanes, weekStart, type WeekDot } from './week'
 import { WeekOfWork } from './WeekOfWork'
 import { inboxKind, needsYouTrack } from './homeEvents'
+import { entryCount, entryItems, groupWaiting, type WaitingEntry } from './flagGroups'
+import { AgentFlagsCard, CloseCard } from './FlagCards'
 
 export const NEEDS_SHOWN = 5
 export const TODAY_SHOWN = 5
@@ -179,6 +182,7 @@ export function triage({
   now,
   isAdmin = true,
   inDone,
+  blocksClose,
 }: {
   needs: DayGroup
   meetings?: DayGroup
@@ -186,6 +190,8 @@ export function triage({
   now: Date
   isAdmin?: boolean
   inDone?: ReadonlySet<string>
+  /** An open agent flag that blocks the close goes first, ahead of everything else that waits on you. */
+  blocksClose?: (item: DayItem) => boolean
 }): Record<Tier | 'adminWait', DayItem[]> {
   const elsewhere = (item: DayItem) =>
     item.kind === 'agent' &&
@@ -200,7 +206,12 @@ export function triage({
     needs: mine
       .filter((item) => !adminOnly(item, isAdmin))
       .map((item, index) => ({ item, index }))
-      .sort((a, b) => askedAt(a.item) - askedAt(b.item) || a.index - b.index)
+      .sort(
+        (a, b) =>
+          Number(!!blocksClose?.(b.item)) - Number(!!blocksClose?.(a.item)) ||
+          askedAt(a.item) - askedAt(b.item) ||
+          a.index - b.index,
+      )
       .map(({ item }) => item),
     tools: ready(tasks)
       .filter((item) => dueNow(item, now))
@@ -318,6 +329,7 @@ function InboxRow({
   const flag = useAgentFlag(api, item.kind === 'agent_flag' ? (item.target_id ?? null) : null).data
   const action = flag ? (flagAction(flag)?.label ?? day.action.label) : day.action.label
   const track = needsYou ? needsYouTrack(inboxKind(item.kind)) : {}
+  const flagHref = flag ? (flagAction(flag)?.href ?? null) : null
   return (
     <ResolveRow leaving={resolve.leaving.has(item.id)}>
       <span data-need={item.id} hidden />
@@ -348,6 +360,13 @@ function InboxRow({
         action={
           inline ? (
             <NotificationResolve api={api} item={item} resolve={resolve} />
+          ) : flagHref ? (
+            // A flag's own action ("Show in Income statement") goes where it says; the row opens the details.
+            <Button {...track} variant="secondary" size="small" asChild>
+              <AppLink href={flagHref} aria-label={`${action}: ${day.title}`}>
+                {action}
+              </AppLink>
+            </Button>
           ) : (
             <Button
               {...track}
@@ -578,6 +597,7 @@ function NeedPanel({
   const requestId = item?.kind === DECISION_REQUEST ? item.target_id : null
   const decisionId = item && inline === 'confirm' ? item.target_id : null
   const primary = requestId ? decideRequestPath(requestId) : item?.url || day?.action.href
+  const flagId = item?.kind === 'agent_flag' ? (item.target_id ?? null) : null
   const details =
     day && item ? (
       <div className="tw:flex tw:flex-col tw:gap-8 tw:pt-4">
@@ -621,7 +641,13 @@ function NeedPanel({
         ) : undefined
       }
       footer={
-        day && item ? (
+        day && item && flagId ? (
+          <span className="up-next__panel-actions">
+            <Button asChild variant="invisible" size="small">
+              <AppLink href={day.action.href}>Open in Inbox</AppLink>
+            </Button>
+          </span>
+        ) : day && item ? (
           <span className="up-next__panel-actions">
             {inline ? (
               <NotificationResolve api={api} item={item} resolve={resolve} />
@@ -643,7 +669,17 @@ function NeedPanel({
       {day && item && decisionId && (
         <ConfirmDetails api={api} decisionId={decisionId} fallback={details} />
       )}
-      {day && item && !requestId && !decisionId && details}
+      {day && item && flagId && (
+        <AgentFlagPanel
+          api={api}
+          item={item}
+          flagId={flagId}
+          now={new Date()}
+          onOpenPage={(_item, href) => window.location.assign(href)}
+          onMarkRead={() => undefined}
+        />
+      )}
+      {day && item && !flagId && !requestId && !decisionId && details}
     </SidePanel>
   )
 }
@@ -771,6 +807,8 @@ interface TriageState {
   open: (day: InboxDay) => void
   onAskAdmin: (item: AgentDay) => void
   rows: (items: DayItem[], label: string, answerHere: boolean, needsYou?: boolean) => ReactNode
+  flags: ReadonlyMap<string, AgentFlag> | undefined
+  api: ApiClient
   showDrawer: (tier: Tier, start?: number) => void
   onPage: boolean
 }
@@ -830,7 +868,13 @@ export function Triage({
           .map((dot) => dot.agentId)
       : [],
   )
-  const tiers = triage({ needs, meetings, tasks, now, isAdmin, inDone })
+  const openFlags = useOpenAgentFlags(api)
+  const blocksClose = (item: DayItem) =>
+    item.kind === 'inbox' &&
+    item.item.kind === 'agent_flag' &&
+    !!item.item.target_id &&
+    !!openFlags.data?.get(item.item.target_id)?.blocks_close
+  const tiers = triage({ needs, meetings, tasks, now, isAdmin, inDone, blocksClose })
   const named = (item: DayItem): DayItem =>
     item.kind === 'inbox' ? { ...item, title: plainTitle(item.title) } : item
   const live = (items: DayItem[]) =>
@@ -877,7 +921,10 @@ export function Triage({
       needs.state === 'loading' ||
       tasks?.state === 'loading' ||
       meetings?.state === 'loading' ||
-      (doneShown && weekQuery === undefined),
+      (doneShown && weekQuery === undefined) ||
+      // Grouping and blockers-first need the open flags; showing flag rows before that reshuffles them.
+      (openFlags.isLoading &&
+        needs.items.some((item) => item.kind === 'inbox' && item.item.kind === 'agent_flag')),
     asked,
     today,
     workspace,
@@ -896,6 +943,8 @@ export function Triage({
     open,
     onAskAdmin,
     rows,
+    flags: openFlags.data,
+    api,
     showDrawer,
     onPage: !opened && !drawer,
   }
@@ -1009,6 +1058,31 @@ function TodayConnect({ group, brand }: { group?: DayGroup; brand: string }) {
   )
 }
 
+function WaitingEntries({ entries, onPage }: { entries: ReturnType<typeof groupWaiting>; onPage: boolean }) {
+  const { rows, api, open } = useTriage()
+  // Consecutive single items share one list; a close group and the agents' flags are cards between them.
+  const runs: ({ kind: 'items'; items: DayItem[] } | Exclude<WaitingEntry, { kind: 'item' }>)[] = []
+  for (const entry of entries) {
+    const last = runs.at(-1)
+    if (entry.kind !== 'item') runs.push(entry)
+    else if (last?.kind === 'items') last.items.push(entry.item)
+    else runs.push({ kind: 'items', items: [entry.item] })
+  }
+  return (
+    <>
+      {runs.map((run) =>
+        run.kind === 'group' ? (
+          <CloseCard key={run.group.key} api={api} group={run.group} onOpen={open} />
+        ) : run.kind === 'agents' ? (
+          <AgentFlagsCard key="agents" agents={run.agents} onOpen={open} />
+        ) : (
+          <div key={`items-${run.items[0]?.id}`}>{rows(run.items, 'Waiting on you', onPage, true)}</div>
+        ),
+      )}
+    </>
+  )
+}
+
 export function WhatsNext({
   newcomer = false,
   brand = 'Agnes',
@@ -1033,8 +1107,21 @@ export function WhatsNext({
     agents,
     now,
     onAskAdmin,
+    flags,
   } = useTriage()
-  const extra = asked.slice(NEEDS_SHOWN)
+  const entries = groupWaiting(asked, flags)
+  const extraCount = entryCount(entries.slice(NEEDS_SHOWN))
+  // A group can pull in a flag from further down, so the drawer starts at the first item not on the page.
+  const shownIds = new Set(
+    entries
+      .slice(0, NEEDS_SHOWN)
+      .flatMap(entryItems)
+      .map((item) => item.id),
+  )
+  const drawerFrom = Math.max(
+    asked.findIndex((item) => !shownIds.has(item.id)),
+    0,
+  )
   useRememberShape('needs', pending ? undefined : Math.min(asked.length, NEEDS_SHOWN))
   const remembered = lastShape('needs')
   useRememberShape('today', pending ? undefined : today.length)
@@ -1097,15 +1184,15 @@ export function WhatsNext({
                 ? (remembered ?? 3) > 0 && <LandingSkeletonRows rows={remembered ?? 3} />
                 : asked.length > 0 && (
                     <>
-                      {rows(asked.slice(0, NEEDS_SHOWN), 'Waiting on you', onPage, true)}
-                      {extra.length > 0 && (
+                      <WaitingEntries entries={entries.slice(0, NEEDS_SHOWN)} onPage={onPage} />
+                      {extraCount > 0 && (
                         <Button
                           variant="invisible"
                           size="small"
                           className="up-next__more"
-                          onClick={() => showDrawer('needs', NEEDS_SHOWN)}
+                          onClick={() => showDrawer('needs', drawerFrom)}
                         >
-                          Show {formatNumber(extra.length)} more
+                          Show {formatNumber(extraCount)} more
                         </Button>
                       )}
                     </>

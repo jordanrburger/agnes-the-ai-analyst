@@ -40,6 +40,9 @@ class AgentFlag(Base):
     blocks_close: Mapped[bool] = mapped_column(sa.Boolean, server_default=sa.text("false"), nullable=False)
     action_label: Mapped[str | None] = mapped_column(sa.String, nullable=True)
     action_link: Mapped[str | None] = mapped_column(sa.Text, nullable=True)
+    entity: Mapped[str | None] = mapped_column(sa.String, nullable=True)
+    entity_label: Mapped[str | None] = mapped_column(sa.String, nullable=True)
+    last_dismissal: Mapped[dict | None] = mapped_column(postgresql.JSONB, nullable=True)
     recipient_user_id: Mapped[str | None] = mapped_column(
         sa.String, sa.ForeignKey("users.id", ondelete="CASCADE"), nullable=True
     )

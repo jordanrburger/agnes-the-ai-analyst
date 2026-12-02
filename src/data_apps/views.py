@@ -14,6 +14,7 @@ from sqlglot import exp
 from sqlglot.errors import SqlglotError
 
 from src.sql_ident import quote_ident
+from src.data_apps.approval_wording import ApprovalWording, ApprovalWordingError, parse_approval
 
 VIEWS_FILE = "agnes-config/views.json"
 VIEWS_FILE_MAX_BYTES = 262144
@@ -37,6 +38,8 @@ UI_TARGET_KINDS = ("navigate", "open", "fill", "click")
 UI_KEYS = frozenset({"targets"})
 UI_TARGET_KEYS = frozenset({"name", "description", "kind", "parameters", "destructive", "tab"})
 MAX_IDENTITY_HEADERS = 10
+MAX_PROGRESS = 10
+PERIOD_FORMATS = ("YYYYMM", "YYYY-MM")
 ACTION_METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE")
 IDENTITY_FIELDS = ("email", "name", "id", "agent", "acting_as")
 
@@ -174,6 +177,7 @@ class ActionDeclaration:
     parameters: tuple[ViewParameter, ...]
     tab: str = ""
     read_only: bool = False
+    approval: ApprovalWording | None = None
 
     def public(self) -> dict[str, Any]:
         out: dict[str, Any] = {
@@ -185,7 +189,31 @@ class ActionDeclaration:
         }
         if self.tab:
             out["tab"] = self.tab
+        if self.approval is not None:
+            out["approval"] = self.approval.public()
         return out
+
+
+@dataclass(frozen=True)
+class ProgressDeclaration:
+    """How far along a report is for a month, from one of the app's read actions.
+
+    ``report`` matches the ``report`` agents put on their flags (``close``), so Agnes can show the
+    app's own progress next to the flags for that report and month.
+    """
+
+    report: str
+    action: str
+    period_parameter: str
+    period_format: str = "YYYY-MM"
+
+    def public(self) -> dict[str, Any]:
+        return {
+            "report": self.report,
+            "action": self.action,
+            "period_parameter": self.period_parameter,
+            "period_format": self.period_format,
+        }
 
 
 @dataclass(frozen=True)
@@ -220,6 +248,10 @@ class ViewsDeclaration:
     actions: tuple[ActionDeclaration, ...] = ()
     identity_headers: tuple[tuple[str, str], ...] = ()
     ui_targets: tuple[UiTargetDeclaration, ...] = ()
+    progress: tuple[ProgressDeclaration, ...] = ()
+
+    def get_progress(self, report: str) -> ProgressDeclaration | None:
+        return next((p for p in self.progress if p.report == report), None)
 
     def get_ui_target(self, name: str) -> UiTargetDeclaration | None:
         return next((t for t in self.ui_targets if t.name == name), None)
@@ -602,6 +634,10 @@ def _parse_action(raw: Any) -> ActionDeclaration:
         raise _invalid("action_invalid", action=name, field="read_only")
     if method.upper() == "GET" and not read_only:
         raise _invalid("action_get_requires_read_only", action=name)
+    try:
+        approval = parse_approval(raw.get("approval"), name, [p.name for p in parameters])
+    except ApprovalWordingError as exc:
+        raise _invalid(exc.code, **exc.detail) from exc
     return ActionDeclaration(
         name=name,
         description=description,
@@ -610,6 +646,7 @@ def _parse_action(raw: Any) -> ActionDeclaration:
         parameters=parameters,
         tab=tab,
         read_only=read_only,
+        approval=approval,
     )
 
 
@@ -694,6 +731,38 @@ def _parse_identity_headers(raw: Any) -> tuple[tuple[str, str], ...]:
     return tuple(out)
 
 
+def _parse_progress(raw: Any, actions: tuple[ActionDeclaration, ...]) -> tuple[ProgressDeclaration, ...]:
+    if raw is None:
+        return ()
+    if not isinstance(raw, list) or len(raw) > MAX_PROGRESS:
+        raise _invalid("views_file_invalid_shape", expected='"progress" is a list', max=MAX_PROGRESS)
+    out: list[ProgressDeclaration] = []
+    for item in raw:
+        if not isinstance(item, dict) or set(item) - {"report", "action", "period_parameter", "period_format"}:
+            raise _invalid("progress_invalid")
+        report, action, period = item.get("report"), item.get("action"), item.get("period_parameter")
+        if not isinstance(report, str) or not _NAME.fullmatch(report):
+            raise _invalid("progress_invalid", field="report")
+        if not isinstance(period, str) or not _PARAM_NAME.fullmatch(period):
+            raise _invalid("progress_invalid", report=report, field="period_parameter")
+        period_format = item.get("period_format", "YYYY-MM")
+        if period_format not in PERIOD_FORMATS:
+            raise _invalid("progress_invalid", report=report, field="period_format", allowed=list(PERIOD_FORMATS))
+        source = next((a for a in actions if a.name == action), None)
+        if source is None:
+            raise _invalid("progress_action_unknown", report=report, action=action)
+        if not source.read_only:
+            raise _invalid("progress_action_not_read_only", report=report, action=action)
+        names = {p.name for p in source.parameters}
+        needs = sorted(p.name for p in source.parameters if p.required and p.default is None and p.name != period)
+        if period not in names or needs:
+            raise _invalid("progress_parameter_mismatch", report=report, action=action, parameters=needs)
+        out.append(ProgressDeclaration(report=report, action=str(action), period_parameter=period, period_format=period_format))
+    if len({p.report for p in out}) != len(out):
+        raise _invalid("progress_report_duplicate")
+    return tuple(out)
+
+
 def parse_views_file(raw: str, *, max_bytes: int = VIEWS_FILE_MAX_BYTES) -> ViewsDeclaration:
     if not isinstance(raw, str):
         raise _invalid("views_file_invalid_json")
@@ -741,6 +810,7 @@ def parse_views_file(raw: str, *, max_bytes: int = VIEWS_FILE_MAX_BYTES) -> View
         if needs:
             raise _invalid("metric_parameter_required", metric=metric.name, action=metric.action, parameters=needs)
     ui_targets = _parse_ui(data.get("ui"))
+    progress = _parse_progress(data.get("progress"), actions)
     tab_ids = {t.id for t in tabs}
     for kind, items in (
         ("view", views),
@@ -761,6 +831,7 @@ def parse_views_file(raw: str, *, max_bytes: int = VIEWS_FILE_MAX_BYTES) -> View
         actions=actions,
         identity_headers=identity_headers,
         ui_targets=ui_targets,
+        progress=progress,
     )
 
 

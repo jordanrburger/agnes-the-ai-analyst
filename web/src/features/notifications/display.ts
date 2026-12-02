@@ -124,6 +124,7 @@ function sortRows(
 }
 
 export const FOR_YOU = 'For you'
+export const FROM_AGENTS = 'From your agents'
 export const NEEDS_FIXING = 'Needs fixing'
 
 const queueLabel = (queue: string, rows: readonly NotificationItem[]): string =>
@@ -174,14 +175,36 @@ export function groupRows(
   display: InboxDisplay,
   isNew: (item: NotificationItem) => boolean,
   now: Date,
-  options: { sections: boolean; held?: { id: string; at: string } } = { sections: false },
+  options: {
+    sections: boolean
+    held?: { id: string; at: string }
+    /** An open agent flag's severity: puts flags in their own section, those that block the close first,
+     * then those that need a decision, as on Home. */
+    severity?: (item: NotificationItem) => 'blocks' | 'decide' | null | undefined
+  } = { sections: false },
 ): InboxGroup[] {
-  const sorted = sortRows(rows, display, isNew, options.held)
-  if (sorted.length === 0) return []
+  const ordered = sortRows(rows, display, isNew, options.held)
+  if (ordered.length === 0) return []
+  const rank = (item: NotificationItem) => {
+    const level = options.severity?.(item)
+    return level === 'blocks' ? 0 : level === 'decide' ? 1 : 2
+  }
+  // An open flag that blocks the close comes first however the list is grouped or ordered, then one that
+  // needs a decision.
+  const sorted = options.severity ? [...ordered].sort((a, b) => rank(a) - rank(b)) : ordered
   if (display.grouping === 'sections') {
-    return options.sections
-      ? sectionGroups(sorted, display)
-      : [{ key: 'all', label: null, rows: sorted }]
+    const flagged = options.severity
+      ? sorted.filter((item) => item.kind === 'agent_flag' && !item.upkeep)
+      : []
+    const rest = sorted.filter((item) => !flagged.includes(item))
+    const base: InboxGroup[] = rest.length
+      ? options.sections
+        ? sectionGroups(rest, display)
+        : [{ key: 'all', label: flagged.length ? FOR_YOU : null, rows: rest }]
+      : []
+    if (!flagged.length) return base
+    const agents: InboxGroup = { key: 'from-agents', label: FROM_AGENTS, rows: flagged }
+    return flagged.some((item) => rank(item) === 0) ? [agents, ...base] : [...base, agents]
   }
   if (display.grouping === 'day') {
     const days = display.ordering === 'oldest' ? [...DAY_GROUPS].reverse() : DAY_GROUPS

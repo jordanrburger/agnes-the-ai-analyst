@@ -13,6 +13,7 @@ import { ApiError } from '../api/errors'
 import { IconButton } from './IconButton'
 import type { QueryLike } from './IndexPage'
 import type { OverflowMenuItem } from './OverflowMenu'
+import { PageHeader } from './PageHeader'
 import { PageSkeleton } from './PageSkeleton'
 import { RecordBar } from './RecordBar'
 import { SidePanel } from './SidePanel'
@@ -48,6 +49,9 @@ export interface ViewerBar {
   primaryAction?: ReactNode
   menu?: OverflowMenuItem[]
   menuLabel?: string
+  /** Shown as a native Agnes page (eyebrow, title, subtitle, actions) instead of the record bar:
+   *  for a page that sits in the sidebar like any other, such as an app's page in the app menu. */
+  page?: { eyebrow?: string; subtitle?: string }
 }
 
 export interface ViewerPageProps<T> {
@@ -366,73 +370,88 @@ export function ViewerPage<T>({
       ref={pageRef}
       data-page-scroll={pageScroll && !present ? '' : undefined}
     >
-      <RecordBar
-        back={head.back}
-        crumbs={head.crumbs}
-        leading={
-          lead && onLeadingChange
-            ? {
-                open: leadingOpen,
-                label: lead.label,
-                onToggle: () => onLeadingChange(!leadingOpen),
-              }
-            : undefined
-        }
-        lead={head.lead}
-        title={head.title}
-        marks={head.marks}
-        secondaryAction={head.secondaryAction}
-        tools={
-          head.tools || (head.present && onPresentingChange) ? (
-            <>
-              {head.tools}
-              {head.present && onPresentingChange && (
-                <IconButton
-                  label="Present"
-                  variant="invisible"
-                  size="icon-sm"
-                  onClick={() => onPresentingChange(true)}
-                >
-                  <Presentation aria-hidden size={16} />
-                </IconButton>
-              )}
-            </>
-          ) : undefined
-        }
-        assistant={head.assistant}
-        titleMenu={head.titleMenu}
-        primaryAction={head.primaryAction}
-        menu={head.menu}
-        menuLabel={head.menuLabel}
-        panel={
-          tabs.length > 0
-            ? {
-                open: head.panelEntry ? active?.value === head.panelEntry.tab : active !== null,
-                onToggle: () => {
-                  const entry = head.panelEntry?.tab
-                  if (entry) {
-                    const closing = active?.value === entry
-                    focusPanel.current = !closing
-                    onPanelChange(closing ? null : entry)
-                    return
-                  }
-                  focusPanel.current = !active
-                  onPanelChange(active ? null : (reopen?.value ?? null))
-                },
-                label: 'Side panel',
-                flag: tabs.some((t) => t.flag),
-                ...(head.panelEntry
-                  ? {
-                      text: head.panelEntry.text,
-                      iconOnly: true,
-                      icon: head.panelEntry.icon,
-                      count: head.panelEntry.count,
+      {head.page ? (
+        <div className="viewer-page__native">
+          <PageHeader
+            eyebrow={head.page.eyebrow}
+            title={head.title}
+            subtitle={head.page.subtitle}
+            badges={head.marks}
+            secondaryAction={head.secondaryAction}
+            primaryAction={head.primaryAction}
+            menu={head.menu}
+            menuLabel={head.menuLabel}
+          />
+        </div>
+      ) : (
+        <RecordBar
+          back={head.back}
+          crumbs={head.crumbs}
+          leading={
+            lead && onLeadingChange
+              ? {
+                  open: leadingOpen,
+                  label: lead.label,
+                  onToggle: () => onLeadingChange(!leadingOpen),
+                }
+              : undefined
+          }
+          lead={head.lead}
+          title={head.title}
+          marks={head.marks}
+          secondaryAction={head.secondaryAction}
+          tools={
+            head.tools || (head.present && onPresentingChange) ? (
+              <>
+                {head.tools}
+                {head.present && onPresentingChange && (
+                  <IconButton
+                    label="Present"
+                    variant="invisible"
+                    size="icon-sm"
+                    onClick={() => onPresentingChange(true)}
+                  >
+                    <Presentation aria-hidden size={16} />
+                  </IconButton>
+                )}
+              </>
+            ) : undefined
+          }
+          assistant={head.assistant}
+          titleMenu={head.titleMenu}
+          primaryAction={head.primaryAction}
+          menu={head.menu}
+          menuLabel={head.menuLabel}
+          panel={
+            tabs.length > 0
+              ? {
+                  open: head.panelEntry ? active?.value === head.panelEntry.tab : active !== null,
+                  onToggle: () => {
+                    const entry = head.panelEntry?.tab
+                    if (entry) {
+                      const closing = active?.value === entry
+                      focusPanel.current = !closing
+                      onPanelChange(closing ? null : entry)
+                      return
                     }
-                  : {}),
-              }
-            : undefined
-        }
-      />
+                    focusPanel.current = !active
+                    onPanelChange(active ? null : (reopen?.value ?? null))
+                  },
+                  label: 'Side panel',
+                  flag: tabs.some((t) => t.flag),
+                  ...(head.panelEntry
+                    ? {
+                        text: head.panelEntry.text,
+                        iconOnly: true,
+                        icon: head.panelEntry.icon,
+                        count: head.panelEntry.count,
+                      }
+                    : {}),
+                }
+              : undefined
+          }
+        />
+      )}
       <div className="viewer-page__body">
         {lead && leadingOpen && onLeadingChange && (
           <ViewerLeadPanel

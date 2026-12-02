@@ -80,6 +80,8 @@ import {
   tabsOf,
 } from '../../features/data-app-view/model'
 import { useAppAsk } from '../../features/data-app-view/useAppAsk'
+import { FlagBar } from '../../features/data-app-view/FlagBar'
+import { PageFlags, usePageFlagCount } from '../../features/data-app-view/PageFlags'
 import { usePageKnown } from '../../features/data-app-view/usePageKnown'
 import { usePreviewGrant } from '../../features/data-app-view/usePreviewGrant'
 import { usePinMenu } from '../../features/nav-pins/usePinMenu'
@@ -96,6 +98,39 @@ interface ViewSearch {
   chat?: string
   settings?: AppSheetSection
   ops?: AppOpsTab
+  /** Plain extra parameters (such as `entity` or `period`), kept flat and handed to the app page the tab opens. */
+  [key: string]: string | undefined
+}
+
+const KNOWN_SEARCH = new Set(['tab', 'chat', 'settings', 'ops', 'ask', 'flag'])
+const FLAG_ID = /^[A-Za-z0-9_-]{1,64}$/
+const ASK_MAX = 600
+const PASS_KEY = /^[a-z][a-z0-9_]{0,31}$/
+const PASS_VALUE = /^[A-Za-z0-9 ._:+-]{1,128}$/
+const PASS_MAX = 5
+
+/** Extra search parameters a link carries for the app itself, kept only when they are short and plain. */
+export function passParams(raw: Record<string, unknown>): Record<string, string> | undefined {
+  const entries = Object.entries(raw).filter(
+    ([key, value]) =>
+      !KNOWN_SEARCH.has(key) && PASS_KEY.test(key) && typeof value === 'string' && PASS_VALUE.test(value),
+  ) as [string, string][]
+  return entries.length ? Object.fromEntries(entries.slice(0, PASS_MAX)) : undefined
+}
+
+/** The tab's own path with the passed parameters added, the tab's own ones winning. */
+export function withPass(path: string, pass: Record<string, string> | undefined): string {
+  if (!pass) return path
+  const hashAt = path.indexOf('#')
+  const hash = hashAt >= 0 ? path.slice(hashAt) : ''
+  const bare = hashAt >= 0 ? path.slice(0, hashAt) : path
+  const [base, query = ''] = bare.split('?', 2) as [string, string?]
+  const params = new URLSearchParams(query)
+  Object.entries(pass).forEach(([key, value]) => {
+    if (!params.has(key)) params.set(key, value)
+  })
+  const text = params.toString()
+  return `${text ? `${base}?${text}` : base}${hash}`
 }
 
 export const Route = createFileRoute('/apps/view/$slug')({
@@ -104,6 +139,10 @@ export const Route = createFileRoute('/apps/view/$slug')({
     ...(typeof raw.chat === 'string' && raw.chat ? { chat: raw.chat.slice(0, 128) } : {}),
     ...(isAppSheetSection(raw.settings) ? { settings: raw.settings } : {}),
     ...(isAppOpsTab(raw.ops) ? { ops: raw.ops } : {}),
+    ...(typeof raw.ask === 'string' && raw.ask.trim() ? { ask: raw.ask.trim().slice(0, ASK_MAX) } : {}),
+    // The flag that brought you here, for the bar above the app (never handed to the app).
+    ...(typeof raw.flag === 'string' && FLAG_ID.test(raw.flag) ? { flag: raw.flag } : {}),
+    ...passParams(raw),
   }),
   remountDeps: ({ params }) => params.slug,
   component: DataAppViewRoute,
@@ -198,10 +237,22 @@ function DataAppViewRoute() {
         path: item.path,
       }))
     : undefined
+  // Extra parameters belong to the tab the link opened, so in-app navigation to another tab
+  // neither carries them along nor reloads the first tab without them.
+  const arrival = useRef<{ tab: string | undefined; pass: Record<string, string> | undefined } | null>(null)
+  const linkPass = passParams(search)
+  if (
+    arrival.current === null ||
+    // A new link with other parameters (another company, for example) opens its own tab with them.
+    (linkPass && JSON.stringify(linkPass) !== JSON.stringify(arrival.current.pass))
+  )
+    arrival.current = { tab: search.tab, pass: linkPass }
+  const pass = arrival.current.pass
+  const passTab = arrival.current.tab
   const declared = tabsOf(
     access.data?.tabs && access.data.tabs.length > 0 ? access.data.tabs : menuTabs,
     app?.name ?? 'App',
-  )
+  ).map((tab) => (pass && tab.id === passTab ? { ...tab, path: withPass(tab.path, pass) } : tab))
   const startTab = search.tab ? null : (declared.find((tab) => tab.id !== ROOT_TAB) ?? null)
   const activeTab = declared.find((tab) => tab.id === search.tab && tab.id !== ROOT_TAB) ?? startTab
   const waitingForTabs = running && agentAccessOn && access.isPending
@@ -356,8 +407,17 @@ function DataAppViewRoute() {
   const [share, setShare] = useState(readShare)
   const dockShare = askWaiting ? Math.max(share, WAITING_SHARE) : share
   const composer = useRef<ComposerHandle | null>(null)
+  // A link can carry a question to start here (`?ask=`, for example from an agent flag). It only fills
+  // the Ask composer, never sends it, and leaves the address so a reload or a shared link can't repeat it.
+  const pendingAsk = useRef<string | null>(search.ask ?? null)
   const [askMode, setAskMode] = useState<AskMode>(readAskMode)
   const narrow = useNarrow()
+  // The app page's flags: the header chip (wide) or the ⋯ menu (phone) open one panel.
+  const [flagsOpen, setFlagsOpen] = useState(false)
+  const flagTab = activeTab && activeTab.id !== ROOT_TAB ? activeTab.id : null
+  // A close link names its company as `focus`; a statement link as `entity`.
+  const flagEntity = passTab === activeTab?.id ? (pass?.entity ?? pass?.focus ?? null) : null
+  const pageFlagCount = usePageFlagCount(api, slug, flagTab, flagEntity)
   const floating = askMode === 'float' && !narrow
   const switchAskMode = (mode: AskMode) => {
     saveAskMode(mode)
@@ -431,6 +491,26 @@ function DataAppViewRoute() {
   const resume = useRef<HTMLButtonElement | null>(null)
   const focusLater = (target: () => { focus: () => void } | null) =>
     window.requestAnimationFrame(() => target()?.focus())
+  useEffect(() => {
+    if (search.ask) {
+      void navigate({ search: ({ ask: _done, ...rest }) => rest, replace: true })
+    }
+    if (search.ask) pendingAsk.current = search.ask
+    const text = pendingAsk.current
+    if (!text || !canAsk || !running) return
+    pendingAsk.current = null
+    if (ask.chatId) ask.openChat(null)
+    ask.setValue(text)
+    // The composer mounts once the app's tabs are known; keep trying briefly so focus lands in it.
+    let tries = 0
+    const focusComposer = () => {
+      if (composer.current) composer.current.focus()
+      else if (tries++ < 20) window.setTimeout(focusComposer, 150)
+    }
+    // Wait for a closing panel to hand focus back first, so the composer keeps it.
+    window.setTimeout(focusComposer, 350)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs when the composer can take the question
+  }, [canAsk, running, search.ask])
   const openAsk = () => {
     if (!ask.chatId && latest) ask.openChat(latest.id, latest.agentId ?? null)
     setPanel(ASK_PANEL)
@@ -636,13 +716,19 @@ function DataAppViewRoute() {
       bar={(entity) => {
         const state = appState(entity)
         const settingsHref = entity.trashed_at ? pageHref : sheetHref('about')
+        // A page of the app that sits in the sidebar's app menu reads as a native Agnes page: the
+        // menu's name above the page's own title, no app chrome, and a status only when something's wrong.
+        const nativePage =
+          menuShown && activeTab !== null && inMenu.has(activeTab.id) && !search.ops && !entity.trashed_at
+        const healthy = entity.state === 'running' && answering !== false
         return {
-          back: { href: '/apps', label: 'All apps' },
-          lead: <KindTile kind="app" size={20} />,
-          title: pageTitle ? `${entity.name} · ${pageTitle}` : entity.name,
-          titleMenu: pageItems.length > 0,
+          ...(nativePage
+            ? { page: { eyebrow: menuSection?.label ?? entity.name } }
+            : { back: { href: '/apps', label: 'All apps' }, lead: <KindTile kind="app" size={20} /> }),
+          title: nativePage ? (pageTitle ?? entity.name) : pageTitle ? `${entity.name} · ${pageTitle}` : entity.name,
+          titleMenu: !nativePage && pageItems.length > 0,
           menuLabel: pageItems.length > 0 ? 'Pages and actions' : undefined,
-          marks:
+          marks: nativePage && healthy ? undefined :
             entity.kind === 'linked' ? (
               linkedBadge(entity)
             ) : entity.state === 'running' && answering === false ? (
@@ -652,6 +738,19 @@ function DataAppViewRoute() {
             ),
           secondaryAction:
             entity.kind === 'hosted' && !entity.is_draft ? (
+              <span className="tw:flex tw:items-center tw:gap-2">
+              <PageFlags
+                api={api}
+                slug={slug}
+                tab={flagTab}
+                tabLabel={pageTitle ?? entity.name}
+                entity={flagEntity}
+                // On a phone the app bar has no room for the chip; the ⋯ menu opens the same panel.
+                chip={!narrow || nativePage}
+                open={flagsOpen}
+                onOpenChange={setFlagsOpen}
+              />
+              {nativePage ? null : (
               <AccessChip
                 chip={accessChip({
                   visibility: entity.visibility,
@@ -682,8 +781,13 @@ function DataAppViewRoute() {
                     : null
                 }
               />
+              )}
+              </span>
             ) : undefined,
           menu: [
+            ...(narrow && !nativePage && pageFlagCount > 0
+              ? [{ label: `Flags on this page (${pageFlagCount})`, onSelect: () => setFlagsOpen(true) }]
+              : []),
             ...pageItems,
             ...(canOpenApp(entity)
               ? [
@@ -963,6 +1067,22 @@ function DataAppViewRoute() {
           : open('', entity.name)
         return withAsk(
           <>
+            {search.flag ? (
+              <FlagBar
+                api={api}
+                flagId={search.flag}
+                slug={slug}
+                tab={activeTab && activeTab.id !== ROOT_TAB ? activeTab.id : null}
+                onDismissed={() =>
+                  void navigate({ search: ({ line: _line, month: _month, ...rest }) => rest, replace: true })
+                }
+                onClose={() => {
+                  void navigate({ search: ({ flag: _shown, ...rest }) => rest, replace: true })
+                  // The close button goes away with the bar; keep focus on the page, not the body.
+                  focusLater(() => document.querySelector<HTMLIFrameElement>('.viewer-page__canvas iframe'))
+                }}
+              />
+            ) : null}
             {skipToAsk}
             {canvas}
           </>,

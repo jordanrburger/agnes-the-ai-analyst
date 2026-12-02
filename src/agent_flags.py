@@ -27,6 +27,9 @@ AMOUNTS_MAX = 20
 AMOUNT_ABS_MAX = 1e15
 CHECK_MAX = 60
 ACTION_LABEL_MAX = 40
+ENTITY_MAX = 100
+ENTITY_LABEL_MAX = 100
+DISMISS_REASON_MAX = 200
 GROUP_MEMBERS_MAX = 500
 LIST_MAX = 200
 DEFAULT_RESOLUTION = "The agent no longer finds this"
@@ -233,6 +236,26 @@ def _agent_name(agent_id: str) -> str:
     return _name_of(agent)
 
 
+def _agent_look(agent_id: str, cache: dict[str, Any] | None = None) -> dict[str, str] | None:
+    """The agent's avatar, so a flag shows who found it the way the agents list does (None when avatars are off)."""
+    from app.agent_looks import avatars_enabled, look_for_agent
+    from src.repositories import agents_repo
+
+    key = f"look:{agent_id}"
+    if cache is not None and key in cache:
+        return cache[key]
+    look = None
+    try:
+        if avatars_enabled():
+            agent = agents_repo().get_by_id(agent_id) or {}
+            look = look_for_agent(agent, allow_ai=False) if agent else None
+    except Exception:
+        look = None
+    if cache is not None:
+        cache[key] = look
+    return look
+
+
 def _name_of(agent: Mapping[str, Any]) -> str:
     return " ".join(str(agent.get("name") or "An agent").split())
 
@@ -249,6 +272,8 @@ def thing_line(row: Mapping[str, Any]) -> str | None:
         parts.append(f"{documents[0]}{more}")
     if row.get("check_label"):
         parts.append(str(row["check_label"]))
+    if row.get("entity_label"):
+        parts.insert(0, str(row["entity_label"]))
     place = ", ".join(str(v) for v in (row.get("report_label") or row.get("report"), row.get("line")) if v)
     if place and not parts:
         parts.append(place)
@@ -256,13 +281,18 @@ def thing_line(row: Mapping[str, Any]) -> str | None:
 
 
 def inbox_item(row: Mapping[str, Any], agent_name: str, *, show_run: bool) -> dict[str, Any]:
-    details = [agent_name]
-    thing = thing_line(row)
+    # The company leads the title: it's what a person scans a list of flags for. "Blocks the close"
+    # goes last, for channels without the Inbox's severity tag (the Inbox list cuts the line before it).
+    details: list[str] = [agent_name]
+    thing = thing_line({**row, "entity_label": None})
     if thing:
         details.append(thing)
+    if row.get("blocks_close"):
+        details.append("Blocks the close")
+    company = row.get("entity_label")
     return {
         "kind": INBOX_KIND,
-        "title": row["title"],
+        "title": f"{company} · {row['title']}" if company else row["title"],
         "body": " · ".join(details),
         "url": row.get("action_link") or row.get("link") or (run_url(row) if show_run else None),
         "event_key": f"{INBOX_KIND}:{row['id']}",
@@ -323,6 +353,8 @@ def raise_flag(*, session_id: str, caller_user_id: str, caller_email: str, paylo
         "check_label": _text(payload.get("check"), CHECK_MAX, "check"),
         "period": _period(payload.get("period")),
         "blocks_close": bool(payload.get("blocks_close")),
+        "entity": _text(payload.get("entity"), ENTITY_MAX, "entity"),
+        "entity_label": _text(payload.get("entity_label"), ENTITY_LABEL_MAX, "entity_label"),
         **_recipient(agent, payload.get("to_email"), payload.get("to_group")),
     }
     documents = _documents(
@@ -356,7 +388,10 @@ def raise_flag(*, session_id: str, caller_user_id: str, caller_email: str, paylo
             run_id=run_id,
             session_id=session_id,
         )
-        delivered, announced = _project_on(conn, row, name, users, rearm=outcome in ("created", "reopened"))
+        if outcome == "kept_dismissed":
+            delivered, announced = 0, []
+        else:
+            delivered, announced = _project_on(conn, row, name, users, rearm=outcome in ("created", "reopened"))
     _announce(announced)
     return {**view(row, agent_name=name, viewer_id=caller_user_id), "outcome": outcome, "delivered_to": delivered}
 
@@ -377,12 +412,81 @@ def resolve_flag(*, session_id: str, caller_user_id: str, caller_email: str, fla
         if row is None or not _may_change(row, caller_user_id, agent):
             raise FlagRefusal(404, "flag_not_found")
         done = repo.resolve_on(conn, str(row["id"]), text, None)
+        if done is None and row.get("resolved_by_user_id"):
+            # The agent sees the problem is gone: a person's earlier dismissal no longer holds,
+            # so if the same thing comes back later it reaches them again.
+            done = repo.clear_dismissal_on(conn, str(row["id"]), text)
         final = done or row
         notifications_inbox_repo().resolve_target_on(
             conn, INBOX_KIND, TARGET_TYPE, str(final["id"]), final.get("resolution") or text
         )
     outcome = "resolved" if done is not None else "already_resolved"
     return {**view(final, agent_name=_name_of(agent), viewer_id=caller_user_id), "outcome": outcome}
+
+
+def _recipient_of(row: Mapping[str, Any], user_id: str) -> bool:
+    from src.repositories import user_group_members_repo
+
+    if row.get("recipient_user_id"):
+        return str(row["recipient_user_id"]) == user_id
+    group = str(row.get("recipient_group_id") or "")
+    return bool(group) and group in set(user_group_members_repo().list_groups_for_user(user_id))
+
+
+def _person_name(user_id: str, cache: dict[str, Any] | None = None) -> str:
+    from src.repositories import users_repo
+
+    key = f"person:{user_id}"
+    if cache is not None and key in cache:
+        return cache[key]
+    person = users_repo().get_by_id(user_id) or {}
+    name = " ".join(str(person.get("name") or person.get("email") or "Someone").split())
+    if cache is not None:
+        cache[key] = name
+    return name
+
+
+def dismiss_flag(*, user_id: str, flag: str, reason: Any) -> dict:
+    """A person the flag reached sets it aside with a reason. A flag that blocks the close can't be
+    dismissed: what blocks has to be fixed. The agent sees the reason, and the flag stays dismissed
+    while the agent keeps raising the same thing; it comes back only when what it reports changes."""
+    from src.repositories import agent_flags_repo, notifications_inbox_repo
+
+    text = _text(reason, DISMISS_REASON_MAX, "reason", required=True)
+    repo = agent_flags_repo()
+    with repo.engine.begin() as conn:
+        row = repo.get_on(conn, flag, lock=True)
+        if row is None or not _recipient_of(row, user_id):
+            raise FlagRefusal(404, "flag_not_found")
+        if row.get("resolved_at"):
+            raise FlagRefusal(409, "flag_not_open")
+        if row.get("blocks_close"):
+            raise FlagRefusal(409, "flag_blocks_close")
+        done = repo.dismiss_on(conn, str(row["id"]), text, user_id)
+        if done is None:
+            raise FlagRefusal(409, "flag_not_open")
+        notifications_inbox_repo().resolve_target_on(
+            conn, INBOX_KIND, TARGET_TYPE, str(done["id"]), f"Dismissed by {_person_name(user_id)}: {text}"
+        )
+    return {**view(done, agent_name=_agent_name(str(done["agent_id"])), viewer_id=user_id), "outcome": "dismissed"}
+
+
+def undo_dismiss(*, user_id: str, flag: str) -> dict:
+    """Take back your own dismissal: the flag is open again for everyone it reached."""
+    from src.repositories import agent_flags_repo
+
+    repo = agent_flags_repo()
+    with repo.engine.begin() as conn:
+        row = repo.get_on(conn, flag, lock=True)
+        if row is None or not _recipient_of(row, user_id):
+            raise FlagRefusal(404, "flag_not_found")
+        done = repo.undo_dismiss_on(conn, str(row["id"]), user_id)
+        if done is None:
+            raise FlagRefusal(409, "flag_not_dismissed_by_you")
+        name = _agent_name(str(done["agent_id"]))
+        _delivered, announced = _project_on(conn, done, name, recipient_user_ids(done), rearm=True)
+    _announce(announced)
+    return {**view(done, agent_name=name, viewer_id=user_id), "outcome": "reopened"}
 
 
 def _close_open(resolution: str, *, agent_id: str | None = None, group_id: str | None = None) -> int:
@@ -438,12 +542,13 @@ def list_flags(
         offset=max(offset, 0),
     )
     names: dict[str, str] = {}
+    cache: dict[str, Any] = {}
     out = []
     for row in rows[:size]:
         agent_id = str(row["agent_id"])
         if agent_id not in names:
             names[agent_id] = _agent_name(agent_id)
-        out.append(view(row, agent_name=names[agent_id], viewer_id=user_id))
+        out.append(view(row, agent_name=names[agent_id], viewer_id=user_id, cache=cache))
     return {"data": out, "has_more": len(rows) > size}
 
 
@@ -465,7 +570,17 @@ def get_flag(user_id: str, flag_id: str) -> dict[str, Any]:
     return view(row, agent_name=_agent_name(str(row["agent_id"])), viewer_id=user_id)
 
 
-def _recipient_view(row: Mapping[str, Any]) -> dict[str, Any]:
+def _recipient_view(row: Mapping[str, Any], cache: dict[str, Any] | None = None) -> dict[str, Any]:
+    key = f"to:{row.get('recipient_group_id') or ''}:{row.get('recipient_user_id') or ''}"
+    if cache is not None and key in cache:
+        return cache[key]
+    out = _recipient_lookup(row)
+    if cache is not None:
+        cache[key] = out
+    return out
+
+
+def _recipient_lookup(row: Mapping[str, Any]) -> dict[str, Any]:
     from src.repositories import user_groups_repo, users_repo
 
     if row.get("recipient_group_id"):
@@ -480,7 +595,9 @@ def _recipient_view(row: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
-def view(row: Mapping[str, Any], *, agent_name: str, viewer_id: str) -> dict[str, Any]:
+def view(
+    row: Mapping[str, Any], *, agent_name: str, viewer_id: str, cache: dict[str, Any] | None = None
+) -> dict[str, Any]:
     show_run = sees_run(row, viewer_id)
     return {
         "id": row["id"],
@@ -499,13 +616,40 @@ def view(row: Mapping[str, Any], *, agent_name: str, viewer_id: str) -> dict[str
         "check": row.get("check_label"),
         "period": row.get("period"),
         "blocks_close": bool(row.get("blocks_close")),
+        "entity": row.get("entity"),
+        "entity_label": row.get("entity_label"),
         "action": {"label": row["action_label"], "link": row.get("action_link")} if row.get("action_label") else None,
-        "agent": {"id": row["agent_id"], "name": agent_name},
-        "to": _recipient_view(row),
+        "agent": {"id": row["agent_id"], "name": agent_name, "avatar": _agent_look(str(row["agent_id"]), cache)},
+        "to": _recipient_view(row, cache),
         "run_id": row.get("run_id") if show_run else None,
         "run_url": run_url(row) if show_run else None,
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
         "resolved_at": row.get("resolved_at"),
         "resolution": row.get("resolution"),
+        "resolved_by": _resolved_by(row, cache),
+        "dismissed_by_you": bool(row.get("resolved_at"))
+        and str(row.get("resolved_by_user_id") or "") == str(viewer_id),
+        "back_again": _back_again(row, cache),
+    }
+
+
+def _resolved_by(row: Mapping[str, Any], cache: dict[str, Any] | None = None) -> dict[str, Any] | None:
+    if not row.get("resolved_at"):
+        return None
+    if row.get("resolved_by_user_id"):
+        person = str(row["resolved_by_user_id"])
+        return {"type": "person", "id": person, "name": _person_name(person, cache)}
+    return {"type": "agent", "id": None, "name": None}
+
+
+def _back_again(row: Mapping[str, Any], cache: dict[str, Any] | None = None) -> dict[str, Any] | None:
+    last = row.get("last_dismissal")
+    if row.get("resolved_at") or not isinstance(last, Mapping) or not last.get("reason"):
+        return None
+    by = str(last.get("by") or "")
+    return {
+        "reason": last.get("reason"),
+        "at": last.get("at"),
+        "by": {"id": by, "name": _person_name(by, cache) if by else None},
     }

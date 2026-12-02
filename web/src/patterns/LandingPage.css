@@ -3389,3 +3389,249 @@
 .number-panel__finding {
   border-radius: var(--ds-radius-card);
 }
+
+/* Waiting on you: an agent's per-company close flags (with the app's own progress) and the other agent
+   flags, each as one card. Tinted, so no border. */
+.flag-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 4px 12px 8px;
+}
+
+/* Two cards in one list read as sections, split by a hairline, not as boxes in a box. */
+.flag-card + .flag-card,
+.flag-card + div,
+div + .flag-card {
+  margin-top: 8px;
+  padding-top: 18px;
+  border-top: 1px solid color-mix(in srgb, var(--ds-text-primary) 8%, transparent);
+}
+
+.flag-card__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.flag-card__heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  min-width: 0;
+}
+
+.flag-card__title {
+  margin: 0;
+  font-size: var(--fs-15, 15px);
+  font-weight: 600;
+  color: var(--ds-text-primary);
+}
+
+.flag-card__meta {
+  font-size: var(--fs-13, 13px);
+  color: var(--ds-text-secondary);
+}
+
+.flag-card__pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: var(--fs-12, 12px);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.flag-card__pill[data-tone='danger'] {
+  background: var(--ds-accent-danger-bg);
+  color: var(--ds-accent-danger-ink);
+}
+
+.flag-card__progress {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.flag-card__bar {
+  display: flex;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--ds-surface);
+}
+
+.flag-card__bar > span[data-state='done'],
+.flag-card__legend > li[data-state='done']::before {
+  background: var(--ds-accent-success-ink);
+}
+
+.flag-card__bar > span[data-state='ready'],
+.flag-card__legend > li[data-state='ready']::before {
+  /* Half of the certified green, so it reads in both themes. */
+  background: color-mix(in srgb, var(--ds-accent-success-ink) 50%, transparent);
+}
+
+.flag-card__bar > span[data-state='open'],
+.flag-card__legend > li[data-state='open']::before {
+  background: var(--ds-accent-warn-icon);
+}
+
+.flag-card__bar > span[data-state='blocked'],
+.flag-card__legend > li[data-state='blocked']::before {
+  background: var(--ds-accent-danger-ink);
+}
+
+.flag-card__legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--fs-12, 12px);
+  color: var(--ds-text-secondary);
+}
+
+.flag-card__legend > li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.flag-card__legend > li::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+}
+
+.flag-card__rows {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.flag-card__row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 0;
+}
+
+.flag-card__row {
+  margin: 0 -8px;
+  padding-inline: 8px;
+  border-radius: var(--ds-radius-md, 8px);
+}
+
+.flag-card__row:hover {
+  background: color-mix(in srgb, var(--ds-text-primary) 4%, transparent);
+}
+
+.flag-card :is(a, button):focus-visible {
+  outline: var(--ds-focus-outline);
+  outline-offset: var(--ds-focus-outline-offset);
+}
+
+.flag-card__row + .flag-card__row {
+  border-top: 1px solid color-mix(in srgb, var(--ds-text-primary) 8%, transparent);
+}
+
+.flag-card__mark {
+  display: inline-flex;
+  flex: none;
+}
+
+.flag-card__main {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+}
+
+.flag-card__main:focus-visible {
+  outline: var(--ds-focus-outline);
+  outline-offset: var(--ds-focus-outline-offset);
+  border-radius: 4px;
+}
+
+.flag-card__row-title {
+  font-size: var(--fs-14, 14px);
+  font-weight: 500;
+  color: var(--ds-text-primary);
+}
+
+.flag-card__row-title strong {
+  font-weight: 600;
+}
+
+.flag-card__row-note {
+  overflow: hidden;
+  font-size: var(--fs-13, 13px);
+  color: var(--ds-text-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.flag-card__actions {
+  display: inline-flex;
+  flex: none;
+  gap: 6px;
+}
+
+.flag-card__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 0 4px;
+  border-top: 1px solid color-mix(in srgb, var(--ds-text-primary) 8%, transparent);
+  font-size: var(--fs-13, 13px);
+  color: var(--ds-text-secondary);
+}
+
+/* Phone: the tag sits above the title and the button under the text, so titles keep their width. */
+@media (max-width: 600px) {
+  .flag-card__row {
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 6px 10px;
+  }
+
+  .flag-card__main {
+    flex-basis: calc(100% - 40px);
+  }
+
+  .flag-card__row > .flag-tag + .flag-card__main {
+    flex-basis: 100%;
+  }
+
+  .flag-card__row > a,
+  .flag-card__actions {
+    margin-left: auto;
+  }
+
+  .flag-card__head {
+    flex-wrap: wrap;
+  }
+}
+
+
+.flag-card__row-note .flag-tag {
+  margin-right: 8px;
+  vertical-align: 1px;
+}

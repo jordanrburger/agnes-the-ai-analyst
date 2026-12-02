@@ -4,7 +4,7 @@ import logging
 from datetime import datetime
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
@@ -31,7 +31,7 @@ router = APIRouter(
 
 
 class FlagAmount(BaseModel):
-    value: float = Field(description="Signed: positive for incoming, negative for outgoing. Never a sum of both.")
+    value: int | float = Field(description="Signed: positive for incoming, negative for outgoing. Never a sum of both.")
     currency: str = Field(min_length=3, max_length=3, description="ISO 4217 code, such as `CZK`.")
     document: str | None = Field(
         default=None, max_length=agent_flags.DOCUMENT_MAX, description="The document this amount belongs to."
@@ -46,7 +46,7 @@ class FlagAction(BaseModel):
     link: str | None = Field(
         default=None,
         max_length=agent_flags.LINK_MAX,
-        description="A page in Agnes where it is done. Without it the action opens `link`.",
+        description="A page on this instance where it is done. Without it the action opens `link`.",
     )
 
 
@@ -89,7 +89,20 @@ class FlagBody(BaseModel):
         default=None, max_length=agent_flags.CHECK_MAX, description="The check that found it, such as `Bank`."
     )
     period: str | None = Field(default=None, description="The month it belongs to, as `YYYY-MM`.")
-    blocks_close: bool = Field(default=False, description="The period can't be closed while this is open.")
+    blocks_close: bool = Field(
+        default=False,
+        description="The period can't be closed while this is open. A person can't dismiss such a flag: it has to be fixed.",
+    )
+    entity: str | None = Field(
+        default=None,
+        max_length=agent_flags.ENTITY_MAX,
+        description="The company it concerns, as the app identifies it, such as an entity code.",
+    )
+    entity_label: str | None = Field(
+        default=None,
+        max_length=agent_flags.ENTITY_LABEL_MAX,
+        description="The company's name as people know it, shown on the flag, such as `Acme CZ`.",
+    )
     action: FlagAction | None = Field(default=None, description="The one thing the person should do about it.")
     to_email: str | None = Field(
         default=None,
@@ -107,9 +120,42 @@ class FlagResolveBody(BaseModel):
     )
 
 
+class FlagDismissBody(BaseModel):
+    reason: str = Field(
+        min_length=1,
+        max_length=agent_flags.DISMISS_REASON_MAX,
+        description="Why it can be set aside, in one line, such as `Fixed at the source` or `Not a problem`.",
+    )
+
+
+class FlagPerson(BaseModel):
+    id: str | None = None
+    name: str | None = None
+
+
+class FlagResolvedBy(BaseModel):
+    type: Literal["person", "agent"]
+    id: str | None = None
+    name: str | None = None
+
+
+class FlagBackAgain(BaseModel):
+    reason: str
+    at: str | None = None
+    by: FlagPerson
+
+
+class FlagAgentLook(BaseModel):
+    colour: str
+    accessory: str
+    shape: str
+    source: str
+
+
 class FlagAgent(BaseModel):
     id: str
     name: str
+    avatar: FlagAgentLook | None = None
 
 
 class FlagRecipient(BaseModel):
@@ -136,6 +182,8 @@ class FlagOut(BaseModel):
     check: str | None = None
     period: str | None = None
     blocks_close: bool = False
+    entity: str | None = None
+    entity_label: str | None = None
     action: FlagAction | None = None
     agent: FlagAgent
     to: FlagRecipient
@@ -145,10 +193,15 @@ class FlagOut(BaseModel):
     updated_at: datetime
     resolved_at: datetime | None = None
     resolution: str | None = None
+    resolved_by: FlagResolvedBy | None = None
+    dismissed_by_you: bool = False
+    back_again: FlagBackAgain | None = None
 
 
 class FlagChangeOut(FlagOut):
-    outcome: Literal["created", "updated", "reopened", "unchanged", "resolved", "already_resolved"]
+    outcome: Literal[
+        "created", "updated", "reopened", "unchanged", "kept_dismissed", "resolved", "already_resolved", "dismissed"
+    ]
     delivered_to: int | None = None
 
 
@@ -171,13 +224,20 @@ def _person_id(user: Any) -> str:
     return str(user["id"])
 
 
+def _person_only(request: Request, user: Any) -> str:
+    """A person's own decision: an agent or chat session acting for its owner can't dismiss on their behalf."""
+    if isinstance(user, PRINCIPAL_TYPES) or getattr(request.state, "chat_session_id", None):
+        raise HTTPException(status_code=403, detail={"code": "flags_require_person"})
+    return str(user["id"])
+
+
 @router.post("/agent-flags", response_model=FlagChangeOut)
 async def raise_agent_flag(
     body: FlagBody,
     principal: tuple[str, str, str] = Depends(require_posting_session),
     user: Any = Depends(get_current_user),
 ) -> dict:
-    """Raise an Agent flag from inside a running agent's conversation or run: a finding (something wrong) or an action (something a person should do) for the agent's owner (the default), a person in a group the agent is shared with (`to_email`), or such a group (`to_group`); anyone else gets `403 flag_recipient_not_allowed`. It shows in the recipient's Inbox and under Needs you on Home until the agent resolves it, and links to the run that raised it. `link` must point into Agnes (`422 link_not_agnes`). The same `key` from the same agent updates the flag in place, or reopens it when it was resolved; an identical repeat changes nothing (`outcome: unchanged`) but restores a missing Inbox item. A key another person's run raised is refused with `409 flag_key_in_use` unless you own the agent. The agent and the run come from the session, never from the body; a session without an agent gets `409 flag_requires_agent_session`."""
+    """Raise an Agent flag from inside a running agent's conversation or run: a finding (something wrong) or an action (something a person should do) for the agent's owner (the default), a person in a group the agent is shared with (`to_email`), or such a group (`to_group`); anyone else gets `403 flag_recipient_not_allowed`. It shows in the recipient's Inbox and under Needs you on Home until the agent resolves it, and links to the run that raised it. `link` must point into Agnes (`422 link_not_agnes`). The same `key` from the same agent updates the flag in place, or reopens it when it was resolved; an identical repeat changes nothing (`outcome: unchanged`) but restores a missing Inbox item, and an identical repeat of a flag a person dismissed stays dismissed (`outcome: kept_dismissed`; `resolution` holds their reason) until what you report changes. A key another person's run raised is refused with `409 flag_key_in_use` unless you own the agent. The agent and the run come from the session, never from the body; a session without an agent gets `409 flag_requires_agent_session`."""
     session_id, caller_user_id, caller_email = principal
     try:
         result = await run_in_threadpool(
@@ -264,3 +324,45 @@ async def get_agent_flag(flag_id: str, user: Any = Depends(get_current_user)) ->
         return await run_in_threadpool(agent_flags.get_flag, person_id, flag_id)
     except agent_flags.FlagRefusal as exc:
         raise _refuse(exc) from exc
+
+
+@router.post("/agent-flags/{flag_id}/dismiss", response_model=FlagChangeOut)
+async def dismiss_agent_flag(
+    flag_id: str, body: FlagDismissBody, request: Request, user: Any = Depends(get_current_user)
+) -> dict:
+    """Set aside an Agent flag that reached you, directly or through a group, with a one-line `reason`. It leaves Needs you for everyone it reached, the agent sees your reason, and it stays dismissed while the agent keeps raising the same thing; if what the agent reports changes, it comes back with `back_again`. A flag that blocks the close can't be dismissed (`409 flag_blocks_close`): fix what blocks instead. Only a person can dismiss; an agent session gets `403 flags_require_person`. A flag that isn't open gets `409 flag_not_open`; one you can't see, `404 flag_not_found`."""
+    person_id = _person_only(request, user)
+    try:
+        result = await run_in_threadpool(agent_flags.dismiss_flag, user_id=person_id, flag=flag_id, reason=body.reason)
+    except agent_flags.FlagRefusal as exc:
+        raise _refuse(exc) from exc
+    await run_in_threadpool(
+        log_safe,
+        user_id=person_id,
+        action="agent.flag.dismissed",
+        resource=f"agent_flag:{result['id']}",
+        params={"agent_id": result["agent"]["id"], "reason": body.reason},
+        result="success",
+        client_kind=client_kind_from_user(user),
+    )
+    return result
+
+
+@router.post("/agent-flags/{flag_id}/undo-dismiss", response_model=FlagChangeOut)
+async def undo_dismiss_agent_flag(flag_id: str, request: Request, user: Any = Depends(get_current_user)) -> dict:
+    """Take back your own dismissal of an Agent flag: it is open again in Needs you for everyone it reached. Only the person who dismissed it can; anything else gets `409 flag_not_dismissed_by_you`, and an agent session `403 flags_require_person`."""
+    person_id = _person_only(request, user)
+    try:
+        result = await run_in_threadpool(agent_flags.undo_dismiss, user_id=person_id, flag=flag_id)
+    except agent_flags.FlagRefusal as exc:
+        raise _refuse(exc) from exc
+    await run_in_threadpool(
+        log_safe,
+        user_id=person_id,
+        action="agent.flag.undismissed",
+        resource=f"agent_flag:{result['id']}",
+        params={"agent_id": result["agent"]["id"]},
+        result="success",
+        client_kind=client_kind_from_user(user),
+    )
+    return result

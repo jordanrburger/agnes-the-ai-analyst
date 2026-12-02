@@ -1,4 +1,5 @@
-"""agent flags: report name, documents, amounts, check, period, blocks the close, primary action
+"""agent flags: report name, documents, amounts, check, period, blocks the close, primary action,
+entity, last dismissal
 
 Revision ID: 0728_agent_flag_details
 Revises: 0727_chat_scoring_binding
@@ -27,6 +28,9 @@ _COLUMNS = (
     ("blocks_close", sa.Boolean(), sa.text("false")),
     ("action_label", sa.String(), None),
     ("action_link", sa.Text(), None),
+    ("entity", sa.String(), None),
+    ("entity_label", sa.String(), None),
+    ("last_dismissal", postgresql.JSONB(), None),
 )
 
 

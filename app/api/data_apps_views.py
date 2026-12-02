@@ -109,6 +109,40 @@ class ActionResultOut(BaseModel):
     notice: str | None = None
 
 
+class AppProgressCountsOut(BaseModel):
+    done: int
+    ready: int
+    open: int
+    blocked: int
+
+
+class AppProgressOwnerOut(BaseModel):
+    name: str
+    email: str | None = None
+
+
+class AppProgressItemOut(BaseModel):
+    """One item the report counts (a company), its state and who owns it in the app."""
+
+    entity: str
+    state: str
+    owner: AppProgressOwnerOut | None = None
+
+
+class AppProgressOut(BaseModel):
+    """How far along a report is for a month, as the app itself reports it (its declared progress action)."""
+
+    app: str
+    report: str
+    period: str
+    total: int
+    unit: str
+    counts: AppProgressCountsOut
+    labels: dict[str, str]
+    to_decide: int | None = None
+    items: list[AppProgressItemOut] = []
+
+
 class AgentAccessStateOut(BaseModel):
     model_config = ConfigDict(extra="allow")
 
@@ -915,3 +949,55 @@ async def sync_data_app_agent_access(slug: str, user: dict = Depends(require_per
             },
         )
     return state
+
+
+@router.get(
+    "/{slug}/progress/{report}",
+    response_model=AppProgressOut,
+    dependencies=[Depends(reject_keboola_header_credential)],
+)
+@_rate_limiter.limit("60/minute")
+async def read_data_app_progress(
+    request: Request,
+    slug: str,
+    report: str,
+    period: str = Query(..., description="The month as YYYY-MM."),
+    user: Any = Depends(get_current_user),
+):
+    """How far along ``report`` (for example ``close``) is for ``period``, from the app's own data.
+
+    The app declares which read action answers this in ``progress`` in ``agnes-config/views.json``;
+    Agnes runs it as the person asking, so they only see what they may see in the app.
+    """
+    _gate()
+    _refuse_restricted_principal(user)
+    row = _get_row_or_404(slug, user=user)
+    _authorize(user, row)
+    caller_user_id = views_service.caller_person_id(user)
+    try:
+        declaration = await run_in_threadpool(views_service.require_agent_ready, row)
+        result, identity = await run_in_threadpool(
+            lambda: views_service.read_progress(row, report, period, user, declaration=declaration)
+        )
+    except ViewsError as exc:
+        raise _views_error(exc) from exc
+    except views_service.ViewAccessError as exc:
+        if exc.status in (403, 409, 502):
+            log_safe(
+                user_id=caller_user_id,
+                action="data_app.progress_read",
+                resource=f"data_app:{slug}",
+                params={"report": report, "period": period, "refusal": exc.code},
+                result="denied" if exc.status != 502 else "failure",
+                client_kind=client_kind_from_user(user),
+            )
+        raise _access_error(exc) from exc
+    log_safe(
+        user_id=caller_user_id or identity.user_id,
+        action="data_app.progress_read",
+        resource=f"data_app:{slug}",
+        params={"report": report, "period": period, "acting_as": identity.kind},
+        result="success",
+        client_kind=client_kind_from_user(user),
+    )
+    return result

@@ -20,6 +20,9 @@ import { activityAt, cappedCount } from './format'
 import type { InboxSearch } from './inboxSearch'
 import { backlogCount, isRolledUp, olderLabel, queueArea, rolledUpCount } from './kinds'
 import { InboxMark } from './InboxMark'
+import { FlagTag } from './panels/FlagTag'
+import type { AgentFlag, FlagSeverity } from './panels/agentFlagModel'
+import { FlagAgentMark } from './panels/FlagAgentMark'
 import { KindTile as ClassicKindTile } from './KindTile'
 import { useLookNext } from '../../patterns/look'
 import { readToggleLabel, type RowActions } from './rowActions'
@@ -57,6 +60,10 @@ export interface InboxListProps {
   leaving?: ReadonlySet<string>
   rowAction?: (item: NotificationItem) => ReactNode
   rowBelow?: (item: NotificationItem) => ReactNode
+  /** An open agent flag's severity: its row carries the tag. */
+  severity?: (item: NotificationItem) => FlagSeverity | null | undefined
+  /** The agent behind an open flag, drawn as its avatar in place of the generic mark. */
+  flagAgent?: (item: NotificationItem) => AgentFlag['agent'] | undefined
 }
 
 const STATUS_TONE: Record<Exclude<RowStatus, null>, StatusTone> = {
@@ -64,6 +71,7 @@ const STATUS_TONE: Record<Exclude<RowStatus, null>, StatusTone> = {
   review: 'needs-you',
   blocked: 'failed',
   expiring: 'needs-you',
+  dismissed: 'nothing-new',
 }
 
 export function contextLine(item: NotificationItem): string {
@@ -73,13 +81,19 @@ export function contextLine(item: NotificationItem): string {
   return item.kind === 'admin_queue' ? queueArea(item.url) : item.reason
 }
 
-function RowMark({ item }: { item: NotificationItem }) {
+function RowMark({ item, severity }: { item: NotificationItem; severity?: FlagSeverity | null }) {
+  if (severity && !isHandled(item))
+    return (
+      <span data-status={severity}>
+        <FlagTag severity={severity} />
+      </span>
+    )
   const status = rowStatus(item)
   const label = rowStatusLabel(item)
   if (!status || !label) return null
   return (
     <span data-status={status}>
-      <StatusMark tone={STATUS_TONE[status]} label={label} compact={status !== 'handled'} />
+      <StatusMark tone={STATUS_TONE[status]} label={label} compact={status !== 'handled' && status !== 'dismissed'} />
     </span>
   )
 }
@@ -128,10 +142,14 @@ function InboxRow({
   rowRef,
   inline,
   actionable,
+  severity,
+  agent,
 }: {
   item: NotificationItem
   inline?: ReactNode
   actionable: boolean
+  severity?: FlagSeverity | null
+  agent?: AgentFlag['agent']
   open: boolean
   menuOpen: boolean
   state: CellState
@@ -198,11 +216,15 @@ function InboxRow({
           data-inbox-row={item.id}
           size="large"
           selected={open}
-          muted={!isNew}
-          clamp={state.phone ? 2 : 1}
+          muted={!isNew && !severity}
+          clamp={state.phone || severity !== undefined ? 2 : 1}
           tooltip={item.title}
           mark={
-            <InboxMark kind={item.kind} targetType={item.target_type} dimmed={isHandled(item)} />
+            agent ? (
+              <FlagAgentMark agent={agent} size={32} />
+            ) : (
+              <InboxMark kind={item.kind} targetType={item.target_type} dimmed={isHandled(item)} />
+            )
           }
           title={
             <>
@@ -210,9 +232,19 @@ function InboxRow({
               {item.title}
             </>
           }
-          sub={contextLine(item)}
+          sub={
+            severity && !isHandled(item) ? (
+              // The severity leads the line under the title, so a long company name keeps its room.
+              <>
+                {/* The tag already says it blocks the close; the line's own copy of that (for email) goes. */}
+                <FlagTag severity={severity} /> {contextLine(item).replace(/ · Blocks the close$/, '')}
+              </>
+            ) : (
+              contextLine(item)
+            )
+          }
           meta={<RowTime at={activityAt(item)} now={now} />}
-          trailing={<RowMark item={item} />}
+          trailing={severity ? undefined : <RowMark item={item} />}
           actionReveal={actionable ? undefined : 'hover'}
           action={
             actionable && inline ? (
@@ -385,9 +417,11 @@ function ClassicInboxRow({
   onLongPress,
   rowRef,
   inline,
+  severity,
 }: {
   item: NotificationItem
   inline?: ReactNode
+  severity?: FlagSeverity | null
   open: boolean
   menuOpen: boolean
   state: CellState
@@ -507,9 +541,9 @@ function ClassicInboxRow({
               {isNew && <span className="tw:sr-only">Unread:</span>}
               {item.title}
             </span>
-            {!showMore && rowStatusLabel(item) ? (
+            {!showMore && (rowStatusLabel(item) || (severity && !isHandled(item))) ? (
               <span style={{ display: 'inline-flex', flex: '0 0 auto', marginLeft: 6 }}>
-                <RowMark item={item} />
+                <RowMark item={item} severity={severity} />
               </span>
             ) : null}
           </span>
@@ -845,6 +879,8 @@ export function InboxList({
   leaving,
   rowAction,
   rowBelow,
+  severity,
+  flagAgent,
 }: InboxListProps) {
   const lookNext = useLookNext()
   return (
@@ -928,7 +964,9 @@ export function InboxList({
                           <InboxRow
                             item={item}
                             inline={inline}
-                            actionable={!state.phone && !isHandled(item) && state.needsYouTab}
+                            actionable={
+                              !state.phone && !isHandled(item) && state.needsYouTab && item.kind !== 'agent_flag'
+                            }
                             open={item.id === openId}
                             menuOpen={item.id === menuId}
                             state={state}
@@ -939,6 +977,8 @@ export function InboxList({
                             onMenu={onMenu}
                             onLongPress={onLongPress}
                             rowRef={rowRef}
+                            severity={severity?.(item)}
+                            agent={flagAgent?.(item)}
                           />
                         ) : (
                           <ClassicInboxRow
@@ -954,6 +994,7 @@ export function InboxList({
                             onMenu={onMenu}
                             onLongPress={onLongPress}
                             rowRef={rowRef}
+                            severity={severity?.(item)}
                           />
                         )}
                         {rowBelow?.(item)}
