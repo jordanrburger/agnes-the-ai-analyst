@@ -431,11 +431,12 @@ def summary(caller: dict) -> dict | None:
     if row is None:
         return None
     out = _set_row(row)
+    scored = row.get("last_run") if _finished(row.get("last_run")) else repo.latest_finished_run(out["id"])
     return {
         "set_id": out["id"],
         "title": out["title"],
-        "score": out["score"],
-        "change": out["change"],
+        "score": scored["score"] if scored else None,
+        "change": _breakdown(scored).get("change"),
         "needs_attention": {
             "leaks": out["needs_attention"]["leaks"],
             "open_drifts": out["needs_attention"]["open_drifts"],

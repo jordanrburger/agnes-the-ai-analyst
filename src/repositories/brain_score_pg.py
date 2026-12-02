@@ -648,6 +648,18 @@ class BrainScoreRepository:
         with self._engine.connect() as conn:
             return _one(conn.execute(sa.text("SELECT * FROM brain_score_runs WHERE id = :id"), {"id": run_id}))
 
+    def latest_finished_run(self, set_id: str) -> dict | None:
+        with self._engine.connect() as conn:
+            return _one(
+                conn.execute(
+                    sa.text(
+                        "SELECT * FROM brain_score_runs WHERE set_id = :s AND status = 'finished' "
+                        "ORDER BY finished_at DESC NULLS LAST, started_at DESC, id DESC LIMIT 1"
+                    ),
+                    {"s": set_id},
+                )
+            )
+
     def run_by_idempotency_key(self, set_id: str, idempotency_key: str) -> dict | None:
         with self._engine.connect() as conn:
             return _one(

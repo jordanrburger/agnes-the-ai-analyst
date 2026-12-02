@@ -77,12 +77,16 @@ def _persona_out(text: str, names: list[str]) -> str:
     return text
 
 
+_SENTENCE_END = re.compile(r"(?<=[.!?])\s")
+
+
 def _title(text: str) -> str:
-    if len(text) <= TITLE_MAX:
-        return text
-    cut = text[:TITLE_MAX]
+    first = _SENTENCE_END.split(text.strip(), maxsplit=1)[0].strip().rstrip(".")
+    if len(first) <= TITLE_MAX:
+        return first
+    cut = first[: TITLE_MAX - 1]
     head = cut.rpartition(" ")[0]
-    return (head or cut).rstrip()
+    return (head or cut).rstrip(" ,;:") + "…"
 
 
 def _forbidden(attempt: dict) -> list[str]:
@@ -132,6 +136,8 @@ def send_to_review(attempt_id: str, *, user: dict) -> str:
     explanation = within_ceiling(
         redact_contact_details(_figures_out(_persona_out(str(diagnosis.get("explanation") or ""), names), forbidden))
     )
+    asked = _figures_out(str(question.get("question") or ""), forbidden)
+    when = attempt.get("finished_at") or (repo.get_run(attempt["run_id"]) or {}).get("finished_at")
     reason = f"{explanation} {HELD_REASON}".strip()
     with repo.transaction() as conn:
         if not repo.claim_review(attempt_id, conn=conn):
@@ -141,7 +147,7 @@ def send_to_review(attempt_id: str, *, user: dict) -> str:
             raise BrainScoreRefusal(409, "review_in_progress", "This answer is already being sent to review.")
         proposal = improvement_proposals_repo().create(
             action=PROPOSAL_ACTIONS[0],
-            subject=_figures_out(str(question.get("question") or ""), forbidden)[:SUBJECT_MAX],
+            subject=asked[:SUBJECT_MAX],
             target_kind=TARGET_KIND_MEMORY,
             created_by=user["id"],
             payload={
@@ -166,8 +172,9 @@ def send_to_review(attempt_id: str, *, user: dict) -> str:
                     "source": "brain_score",
                     "thread_id": attempt_id,
                     "user_id": user["id"],
-                    "statement": "",
+                    "statement": redact_contact_details(asked),
                     "evidence_quote": "",
+                    "conversation_end": when,
                 }
             ],
             conn=conn,
