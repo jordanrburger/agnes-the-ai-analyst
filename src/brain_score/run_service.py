@@ -21,7 +21,7 @@ from src.brain_score.score import aggregate_repeats, attempt_points, compute_bre
 from src.brain_score.service import BrainScoreRefusal, run_row, run_rows
 from src.brain_score.types import Breakdown, Checks, PairResult
 from src.repositories import brain_score_repo, chat_message_repo, jobs_repo
-from src.repositories.brain_score_pg import StaleExpectation
+from src.repositories.brain_score_pg import ActiveRunExists, StaleExpectation
 
 logger = logging.getLogger(__name__)
 
@@ -71,10 +71,6 @@ def _checked_personas(set_id: str, persona_ids: list[str] | None) -> list[str] |
             422, "unknown_persona", "Choose people who are personas of this set.", field="persona_ids"
         )
     return chosen
-
-
-def _active_run(set_id: str) -> dict | None:
-    return next((r for r in brain_score_repo().list_runs(set_id) if r["status"] in ACTIVE_STATUSES), None)
 
 
 def _enqueue(run_id: str) -> dict:
@@ -179,26 +175,25 @@ def start_run(
             "budget_usd": _usd(budget),
             "blocked_personas": plan.blocked_personas,
         }
-    key = idempotency_key or uuid4().hex
-    active = _active_run(set_id)
-    if active is not None and active.get("idempotency_key") != key:
+    try:
+        run, created = repo.create_run(
+            set_id,
+            user["id"],
+            token_kind,
+            plan.to_json(),
+            planning.plan_hash(plan),
+            plan.estimate_usd,
+            budget,
+            idempotency_key or uuid4().hex,
+            APP_VERSION,
+        )
+    except ActiveRunExists as exc:
         raise BrainScoreRefusal(
             409,
             "run_in_progress",
             "A run of this set is already going. Wait for it to end or cancel it.",
-            run_id=active["id"],
-        )
-    run, created = repo.create_run(
-        set_id,
-        user["id"],
-        token_kind,
-        plan.to_json(),
-        planning.plan_hash(plan),
-        plan.estimate_usd,
-        budget,
-        key,
-        APP_VERSION,
-    )
+            run_id=exc.run_id,
+        ) from None
     return _queued(run, user=user, created=created)
 
 
@@ -398,7 +393,7 @@ def run_detail(run_id: str) -> dict:
             {
                 "question_id": key[0],
                 "persona_id": key[1],
-                "attempt_id": repeats[0]["id"] if repeats else None,
+                "attempt_id": _evidence(repeats, pair.answer_grade if pair else None)["id"] if repeats else None,
                 "grade": pair.answer_grade if pair else None,
                 "path": pair.path_grade if pair else None,
                 "leak": bool(pair.leak) if pair else False,
@@ -603,17 +598,24 @@ def _rewritten_span(amount: Amount, new_value: Decimal) -> str | None:
 
 def _rewrite(text: str, old_value: Decimal, new_value: Decimal, *, exactly_once: bool) -> str | None:
     norm = unicodedata.normalize("NFC", text)
-    spans = [a for a in find_amounts(norm) if a.value == old_value]
+    amounts = find_amounts(norm)
+    spans = [a for a in amounts if a.value == old_value]
     if exactly_once and len(spans) != 1:
         return None
+    rewritten: set[int] = set()
+    out = norm
     for amount in sorted(spans, key=lambda a: a.start, reverse=True):
         replaced = _rewritten_span(amount, new_value)
         if replaced is None:
             if exactly_once:
                 return None
             continue
-        norm = norm[: amount.start] + replaced + norm[amount.end :]
-    return norm
+        out = out[: amount.start] + replaced + out[amount.end :]
+        rewritten.add(amount.start)
+    expected = [new_value if a.start in rewritten else a.value for a in amounts]
+    if [a.value for a in find_amounts(out)] != expected:
+        return None
+    return out
 
 
 def _cannot_rewrite() -> BrainScoreRefusal:
@@ -694,11 +696,32 @@ def _confirmation(attempt: dict, expectation_version: int) -> dict:
     }
 
 
-def _rescore_after_decision(run_id: str) -> None:
-    try:
-        rescore(run_id)
-    except Exception:
-        logger.exception("brain_score: rescore after a drift decision failed for run %s", run_id)
+def _next_finished(run: dict) -> dict | None:
+    if run["status"] != "finished":
+        return None
+    repo = brain_score_repo()
+    cursor: str | None = None
+    newer: dict | None = None
+    while True:
+        page = repo.list_runs(run["set_id"], limit=RUNS_LIMIT_MAX, cursor=cursor)
+        for row in page:
+            if row["id"] == run["id"]:
+                return newer
+            if row["status"] == "finished":
+                newer = row
+        if len(page) < RUNS_LIMIT_MAX:
+            return None
+        cursor = page[-1]["id"]
+
+
+def _rescore_after_decision(run: dict) -> None:
+    for target in (run, _next_finished(run)):
+        if target is None:
+            continue
+        try:
+            rescore(target["id"])
+        except Exception:
+            logger.exception("brain_score: rescore after a drift decision failed for run %s", target["id"])
 
 
 def decide_drift(
@@ -735,7 +758,7 @@ def decide_drift(
             raise _stale() from None
     if not decided:
         raise _already_decided()
-    _rescore_after_decision(run["id"])
+    _rescore_after_decision(run)
     log_safe(
         user_id=user["id"],
         action="brain_score.drift.decide",
@@ -759,12 +782,17 @@ def _comparable(run: dict, against: dict | None) -> bool:
     )
 
 
-def _first_answers(run_id: str) -> dict[tuple[str, str], str | None]:
-    out: dict[tuple[str, str], str | None] = {}
+def _evidence(repeats: list[dict], grade: str | None) -> dict:
+    ordered = sorted(repeats, key=lambda a: a["repeat_index"])
+    return next((a for a in ordered if a.get("answer_grade") == grade), ordered[0])
+
+
+def _evidence_answers(run_id: str, pairs: list[PairResult]) -> dict[tuple[str, str], str | None]:
+    grades = {(p.question_id, p.persona_id): p.answer_grade for p in pairs}
+    slots: dict[tuple[str, str], list[dict]] = {}
     for attempt in brain_score_repo().list_attempts(run_id):
-        if attempt["repeat_index"] == 0:
-            out[(attempt["question_id"], attempt["persona_id"])] = attempt["answer"]
-    return out
+        slots.setdefault((attempt["question_id"], attempt["persona_id"]), []).append(attempt)
+    return {key: _evidence(repeats, grades.get(key))["answer"] for key, repeats in slots.items()}
 
 
 def compare_runs(run_id: str, against: str | None, *, user: dict) -> dict:
@@ -773,9 +801,10 @@ def compare_runs(run_id: str, against: str | None, *, user: dict) -> dict:
     comparable = _comparable(run, other)
     changes: list[dict] = []
     if comparable and other is not None:
-        before = {(p.question_id, p.persona_id): p for p in _run_pairs(other)}
+        earlier = _run_pairs(other)
+        before = {(p.question_id, p.persona_id): p for p in earlier}
         after = _run_pairs(run)
-        old_answers, new_answers = _first_answers(other["id"]), _first_answers(run_id)
+        old_answers, new_answers = _evidence_answers(other["id"], earlier), _evidence_answers(run_id, after)
         visible: dict[str, bool] = {}
         for pair in after:
             key = (pair.question_id, pair.persona_id)
