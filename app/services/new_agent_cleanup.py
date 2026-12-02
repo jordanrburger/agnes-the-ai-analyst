@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import logging
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -45,7 +46,27 @@ def remove_untouched_new_agents(now: datetime | None = None) -> list[str]:
 def untouched_placeholder(agent: dict[str, Any]) -> bool:
     from src.agent_chat_setup.names import is_placeholder_name
 
-    return not agent.get("is_default") and is_placeholder_name(agent.get("name")) and not _set_up(agent)
+    return (
+        not agent.get("is_default")
+        and is_placeholder_name(agent.get("name"))
+        and not _set_up(agent)
+        and _made_with_plus(agent)
+    )
+
+
+def _made_with_plus(agent: dict[str, Any]) -> bool:
+    from src.repositories import audit_repo
+
+    rows = audit_repo().query_for_resources([f"agent:{agent['id']}"], limit=1, actions=["agent.create"])
+    if not rows:
+        return False
+    params = rows[0].get("params")
+    if isinstance(params, str):
+        try:
+            params = json.loads(params)
+        except ValueError:
+            return False
+    return isinstance(params, dict) and params.get("created_via") == "agents_plus"
 
 
 def _set_up(agent: dict[str, Any]) -> bool:
