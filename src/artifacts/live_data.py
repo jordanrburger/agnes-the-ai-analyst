@@ -3374,6 +3374,7 @@ class LiveDataService:
     def _with_refused_inputs(manifest: Manifest, viewer: dict, cached: dict | None) -> dict | None:
         present = (cached or {}).get("results") or {}
         missing = [q for q in certified_input_live.input_queries(manifest) if q.name not in present]
+        certified_input_live.prefetch_schema_checks(missing)
         refused = {q.name: certified_input_live.refused_entry(q, viewer) for q in missing}
         refused = {name: entry for name, entry in refused.items() if entry is not None}
         if not refused:

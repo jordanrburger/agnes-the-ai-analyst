@@ -78,7 +78,9 @@ export function ReportingTree({
   isAdmin,
   onFrom,
   onFocus,
+  display,
 }: {
+  display?: ReactNode
   show: ReportingLinesShow
   groups?: readonly PeopleGroup[]
   accessGroups?: readonly string[]
@@ -410,6 +412,7 @@ export function ReportingTree({
             onTop={goTop}
             onExpandAll={expandAll}
             onCollapseAll={collapseAll}
+            display={display}
           />
         }
         selected={selected}
