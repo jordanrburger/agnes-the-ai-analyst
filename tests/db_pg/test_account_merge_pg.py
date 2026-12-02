@@ -1585,9 +1585,12 @@ def test_merging_a_deactivated_duplicate_turns_off_its_legacy_assistants_automat
     assert fired.status_code == 401, fired.text
 
 
-def test_merge_with_the_chief_of_staff_switch_off_leaves_both_assistants_as_before(env):
+def test_merge_with_the_chief_of_staff_switch_off_leaves_both_assistants_as_before(env, monkeypatch):
+    from app import switches
     from src.repositories import agents_repo, personal_agents_repo
 
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: False if name == "chief_of_staff" else real(name))
     kept, _ = _assistant(env, "analyst1", ORIGINAL, "I run analytics.")
     gone, chat = _assistant(env, "dup1", DUPLICATE, "I like short answers.")
 
