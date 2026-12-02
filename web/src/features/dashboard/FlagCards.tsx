@@ -19,7 +19,13 @@ import type { DayItem } from './dayModel'
 import type { AgentFlagsGroup, FlagGroup } from './flagGroups'
 import { FlagsTip } from './FlagsTip'
 import { TellSomeone } from './TellSomeone'
-import { chaseMessage, ownerOf, useAppProgress, type AppProgress, type AppProgressOwner } from './useAppProgress'
+import {
+  chaseMessage,
+  ownerOf,
+  useAppProgress,
+  type AppProgress,
+  type AppProgressOwner,
+} from './useAppProgress'
 
 type InboxDay = Extract<DayItem, { kind: 'inbox' }>
 type Progress = AppProgress
@@ -63,7 +69,9 @@ function ProgressBar({ progress }: { progress: Progress }) {
 
 const progressSummary = (progress: Progress) =>
   `${progress.total} ${progress.unit || 'in all'}: ` +
-  STATES.map((state) => `${progress.labels[state] ?? STATE_WORD[state]} ${progress.counts[state]}`).join(', ')
+  STATES.map(
+    (state) => `${progress.labels[state] ?? STATE_WORD[state]} ${progress.counts[state]}`,
+  ).join(', ')
 
 function CloseRow({
   day,
@@ -85,7 +93,12 @@ function CloseRow({
   const note = owner ? `Owner: ${owner.name}` : firstSentence(flag.body)
   return (
     <li className="flag-card__row">
-      <button type="button" className="flag-card__main" aria-haspopup="dialog" onClick={() => onOpen(day)}>
+      <button
+        type="button"
+        className="flag-card__main"
+        aria-haspopup="dialog"
+        onClick={() => onOpen(day)}
+      >
         <span className="flag-card__row-title">
           {company ? (
             <>
@@ -193,7 +206,9 @@ export function CloseCard({
         open={!!chasing}
         onOpenChange={(next) => !next && setChasing(null)}
         title={chasing ? `Chase ${chasing.owner.name}` : ''}
-        subtitle={chasing ? `${chasing.flag.entity_label ?? ''} · ${chasing.flag.title}` : undefined}
+        subtitle={
+          chasing ? `${chasing.flag.entity_label ?? ''} · ${chasing.flag.title}` : undefined
+        }
       >
         {chasing && (
           <div className="tw:pt-4">
@@ -250,7 +265,12 @@ export function AgentFlagsCard({
               <span className="flag-card__mark" aria-hidden>
                 <FlagAgentMark agent={flag.agent} />
               </span>
-              <button type="button" className="flag-card__main" aria-haspopup="dialog" onClick={() => onOpen(day)}>
+              <button
+                type="button"
+                className="flag-card__main"
+                aria-haspopup="dialog"
+                onClick={() => onOpen(day)}
+              >
                 <span className="flag-card__row-title">{flag.title}</span>
                 <span className="flag-card__row-note">{agentFlagWhere(flag)}</span>
               </button>

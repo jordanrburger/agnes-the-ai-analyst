@@ -40,8 +40,9 @@ describe('agent flags in Needs you', () => {
     item: row(id, 'agent_flag', { target_id: `flag_${id}` }),
     blocks,
   })
-  const blocksOf = (rows: { item: NotificationItem; blocks: boolean }[]) => (item: NotificationItem) =>
-    rows.find((r) => r.item.id === item.id)?.blocks ? ('blocks' as const) : null
+  const blocksOf =
+    (rows: { item: NotificationItem; blocks: boolean }[]) => (item: NotificationItem) =>
+      rows.find((r) => r.item.id === item.id)?.blocks ? ('blocks' as const) : null
 
   it('puts agent flags in their own section after your other items', () => {
     const flags = [flag('a'), flag('bb')]
@@ -66,10 +67,18 @@ describe('agent flags in Needs you', () => {
   })
 
   it('keeps one plain list when no agent flag is open', () => {
-    const groups = groupRows([row('ask', 'agent_question')], defaultInboxDisplay('needs_you'), () => false, new Date(), {
-      sections: false,
-      severity: () => undefined,
-    })
-    expect(groups).toEqual([{ key: 'all', label: null, rows: [expect.objectContaining({ id: 'ask' })] }])
+    const groups = groupRows(
+      [row('ask', 'agent_question')],
+      defaultInboxDisplay('needs_you'),
+      () => false,
+      new Date(),
+      {
+        sections: false,
+        severity: () => undefined,
+      },
+    )
+    expect(groups).toEqual([
+      { key: 'all', label: null, rows: [expect.objectContaining({ id: 'ask' })] },
+    ])
   })
 })

@@ -53,7 +53,12 @@ export function FlagBar({
   const flag = useAgentFlag(api, flagId, { refetchInterval: 30_000 }).data
   const page = flag ? flagPage(flag) : null
   // Only a flag about a whole report (no statement line) has an owner in the app's progress.
-  const progress = useAppProgress(api, page?.slug, flag && !flag.line ? flag.report : null, flag?.period).data
+  const progress = useAppProgress(
+    api,
+    page?.slug,
+    flag && !flag.line ? flag.report : null,
+    flag?.period,
+  ).data
   const owner = ownerOf(progress, flag?.entity)
   const [mode, setMode] = useState<'idle' | 'dismissing' | 'chasing'>('idle')
   const [more, setMore] = useState(false)
@@ -84,7 +89,11 @@ export function FlagBar({
   const undo = useMutation({
     meta: { success: { inPlace: true } },
     mutationFn: () =>
-      unwrap(api.POST('/api/v1/agent-flags/{flag_id}/undo-dismiss', { params: { path: { flag_id: flagId } } })),
+      unwrap(
+        api.POST('/api/v1/agent-flags/{flag_id}/undo-dismiss', {
+          params: { path: { flag_id: flagId } },
+        }),
+      ),
     onSuccess: async () => {
       setDismissed(null)
       await refresh()
@@ -102,7 +111,12 @@ export function FlagBar({
           {` · Dismissed${done ? `: ${done}` : ''}. The agent sees your reason.`}
         </p>
         <span className="flag-bar__actions">
-          <Button size="small" variant="secondary" onClick={() => undo.mutate()} disabled={undo.isPending}>
+          <Button
+            size="small"
+            variant="secondary"
+            onClick={() => undo.mutate()}
+            disabled={undo.isPending}
+          >
             {dismissed !== null ? 'Undo' : 'Reopen'}
           </Button>
           <Button size="icon-sm" variant="invisible" aria-label="Close" onClick={onClose}>
@@ -111,7 +125,14 @@ export function FlagBar({
         </span>
       </section>
     )
-  if (!flag || flag.state !== 'open' || !page || page.slug !== slug || (tab !== null && page.tab !== tab)) return null
+  if (
+    !flag ||
+    flag.state !== 'open' ||
+    !page ||
+    page.slug !== slug ||
+    (tab !== null && page.tab !== tab)
+  )
+    return null
   const severity = flagSeverity(flag)
   const ask = askHref(flag)
   const company = flag.entity_label ?? flag.entity
@@ -120,7 +141,11 @@ export function FlagBar({
   const reason = flag.body ?? ''
   const short = firstSentence(reason, 400)
   return (
-    <section className="flag-bar" data-tone={severity ?? 'finding'} aria-label={`Flag: ${flag.title}`}>
+    <section
+      className="flag-bar"
+      data-tone={severity ?? 'finding'}
+      aria-label={`Flag: ${flag.title}`}
+    >
       <FlagAgentMark agent={flag.agent} />
       <div className="flag-bar__text">
         <p className="flag-bar__title">
@@ -140,7 +165,9 @@ export function FlagBar({
           <span className="flag-bar__by">{` · ${flag.agent.name}`}</span>
         </p>
         {severity === 'decide' ? (
-          <p className="flag-bar__hint">Decide it on this page. The flag clears once the agent sees it decided.</p>
+          <p className="flag-bar__hint">
+            Decide it on this page. The flag clears once the agent sees it decided.
+          </p>
         ) : null}
         {mode === 'dismissing' ? (
           <div className="flag-bar__form">
@@ -172,7 +199,11 @@ export function FlagBar({
           <X aria-hidden size={16} />
         </Button>
       </span>
-      <ChasePanel flag={flag} owner={mode === 'chasing' ? chase : null} onClose={() => setMode('idle')} />
+      <ChasePanel
+        flag={flag}
+        owner={mode === 'chasing' ? chase : null}
+        onClose={() => setMode('idle')}
+      />
     </section>
   )
 }

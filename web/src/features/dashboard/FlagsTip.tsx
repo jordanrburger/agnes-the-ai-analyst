@@ -28,8 +28,9 @@ export function FlagsTip() {
         setGone(true)
       }}
     >
-      Agents are AI assistants that check your numbers, often overnight. When one spots something, it shows up
-      here with the agent that found it. Open it to see why, or Show to go to the figure.
+      Agents are AI assistants that check your numbers, often overnight. When one spots something,
+      it shows up here with the agent that found it. Open it to see why, or Show to go to the
+      figure.
     </Note>
   )
 }

@@ -23,7 +23,14 @@ describe('owners from the app', () => {
   })
 
   it('drafts a short nudge by first name', () => {
-    expect(chaseMessage({ name: 'Ada Owner', email: null }, 'Acme CZ', 'Payables don’t agree', 'The ledger is off.')).toBe(
+    expect(
+      chaseMessage(
+        { name: 'Ada Owner', email: null },
+        'Acme CZ',
+        'Payables don’t agree',
+        'The ledger is off.',
+      ),
+    ).toBe(
       'Hi Ada, Acme CZ is blocking the close. The ledger is off. Could you fix it at the source, or tell me who can?',
     )
   })

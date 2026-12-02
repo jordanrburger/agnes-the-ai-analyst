@@ -63,13 +63,9 @@ describe('groupWaiting', () => {
     ])
     const [entry] = groupWaiting([row('a'), row('b')], flags)
     const group = entry?.kind === 'group' ? entry.group : null
-    expect(group && [group.app, group.report, group.period, group.heading, group.hrefLabel]).toEqual([
-      'fin',
-      'close',
-      '2026-11',
-      'November month-end close',
-      'Open the month-end close',
-    ])
+    expect(
+      group && [group.app, group.report, group.period, group.heading, group.hrefLabel],
+    ).toEqual(['fin', 'close', '2026-11', 'November month-end close', 'Open the month-end close'])
   })
 })
 

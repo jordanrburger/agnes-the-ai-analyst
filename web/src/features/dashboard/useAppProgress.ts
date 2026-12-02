@@ -23,7 +23,10 @@ export function useAppProgress(
       try {
         return await unwrap(
           api.GET('/api/data-apps/{slug}/progress/{report}', {
-            params: { path: { slug: app ?? '', report: report ?? '' }, query: { period: period ?? '' } },
+            params: {
+              path: { slug: app ?? '', report: report ?? '' },
+              query: { period: period ?? '' },
+            },
           }),
         )
       } catch {
@@ -35,13 +38,21 @@ export function useAppProgress(
 }
 
 /** The person the app says owns this company's part of the report. */
-export function ownerOf(progress: AppProgress | null | undefined, entity: string | null | undefined) {
+export function ownerOf(
+  progress: AppProgress | null | undefined,
+  entity: string | null | undefined,
+) {
   if (!progress || !entity) return null
   return progress.items?.find((item) => item.entity === entity)?.owner ?? null
 }
 
 /** A short, friendly nudge to the owner about a blocker: what's wrong in the agent's words, then the ask. */
-export function chaseMessage(owner: AppProgressOwner, company: string, title: string, why: string): string {
+export function chaseMessage(
+  owner: AppProgressOwner,
+  company: string,
+  title: string,
+  why: string,
+): string {
   const first = owner.name.split(' ')[0] ?? owner.name
   const reason = why.trim() || `${title}.`
   return `Hi ${first}, ${company} is blocking the close. ${reason} Could you fix it at the source, or tell me who can?`

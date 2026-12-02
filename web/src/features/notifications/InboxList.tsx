@@ -93,7 +93,11 @@ function RowMark({ item, severity }: { item: NotificationItem; severity?: FlagSe
   if (!status || !label) return null
   return (
     <span data-status={status}>
-      <StatusMark tone={STATUS_TONE[status]} label={label} compact={status !== 'handled' && status !== 'dismissed'} />
+      <StatusMark
+        tone={STATUS_TONE[status]}
+        label={label}
+        compact={status !== 'handled' && status !== 'dismissed'}
+      />
     </span>
   )
 }
@@ -237,7 +241,8 @@ function InboxRow({
               // The severity leads the line under the title, so a long company name keeps its room.
               <>
                 {/* The tag already says it blocks the close; the line's own copy of that (for email) goes. */}
-                <FlagTag severity={severity} /> {contextLine(item).replace(/ · Blocks the close$/, '')}
+                <FlagTag severity={severity} />{' '}
+                {contextLine(item).replace(/ · Blocks the close$/, '')}
               </>
             ) : (
               contextLine(item)
@@ -965,7 +970,10 @@ export function InboxList({
                             item={item}
                             inline={inline}
                             actionable={
-                              !state.phone && !isHandled(item) && state.needsYouTab && item.kind !== 'agent_flag'
+                              !state.phone &&
+                              !isHandled(item) &&
+                              state.needsYouTab &&
+                              item.kind !== 'agent_flag'
                             }
                             open={item.id === openId}
                             menuOpen={item.id === menuId}

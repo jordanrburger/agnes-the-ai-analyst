@@ -36,7 +36,9 @@ describe('Ask about this', () => {
   })
 
   it('prefers the action’s page and offers nothing for a flag outside an app', () => {
-    expect(askHref(flag({ action: { label: 'Open', link: '/apps/view/finance?tab=closing' } }))).toContain('tab=closing')
+    expect(
+      askHref(flag({ action: { label: 'Open', link: '/apps/view/finance?tab=closing' } })),
+    ).toContain('tab=closing')
     expect(askHref(flag({ link: '/inbox', action: null }))).toBeNull()
     expect(askHref(flag({ link: null, action: null }))).toBeNull()
   })

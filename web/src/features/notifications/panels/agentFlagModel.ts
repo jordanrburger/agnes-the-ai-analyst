@@ -103,13 +103,19 @@ export function flagAction(flag: AgentFlag): { label: string; href: string } | n
   if (flag.action && href) return { label: flag.action.label, href: withFlag(href, flag.id) }
   const report = flag.report_label
   if (flag.link)
-    return { label: report ? `Show in ${report}` : 'Open the page', href: withFlag(flag.link, flag.id) }
+    return {
+      label: report ? `Show in ${report}` : 'Open the page',
+      href: withFlag(flag.link, flag.id),
+    }
   return null
 }
 
 /** The question "Ask about this" starts in the app's own chat: the flag, where it sits, and what to do. */
 export function askText(flag: AgentFlag): string {
-  const where = [flag.entity_label ?? flag.entity, [reportName(flag), flag.line].filter(Boolean).join(' › ')]
+  const where = [
+    flag.entity_label ?? flag.entity,
+    [reportName(flag), flag.line].filter(Boolean).join(' › '),
+  ]
     .filter(Boolean)
     .join(', ')
   return `About the flag “${flag.title}”${where ? ` (${where})` : ''}: what does it mean, and what should I do?`

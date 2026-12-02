@@ -12865,7 +12865,6 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
   gap: 4px;
 }
 
-
 /* An agent flag's severity (FlagTag), the same on Home, in the Inbox and in the details pane. Tinted, no border. */
 .flag-tag {
   display: inline-flex;

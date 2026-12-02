@@ -115,7 +115,9 @@ export const Route = createFileRoute('/apps/view/$slug')({
     ...(typeof raw.chat === 'string' && raw.chat ? { chat: raw.chat.slice(0, 128) } : {}),
     ...(isAppSheetSection(raw.settings) ? { settings: raw.settings } : {}),
     ...(isAppOpsTab(raw.ops) ? { ops: raw.ops } : {}),
-    ...(typeof raw.ask === 'string' && raw.ask.trim() ? { ask: raw.ask.trim().slice(0, ASK_MAX) } : {}),
+    ...(typeof raw.ask === 'string' && raw.ask.trim()
+      ? { ask: raw.ask.trim().slice(0, ASK_MAX) }
+      : {}),
     // The flag that brought you here, for the bar above the app (never handed to the app).
     ...(typeof raw.flag === 'string' && FLAG_ID.test(raw.flag) ? { flag: raw.flag } : {}),
     ...passParams(raw),
@@ -442,7 +444,8 @@ function DataAppViewRoute() {
   const flagTab = activeTab && activeTab.id !== ROOT_TAB ? activeTab.id : null
   // A close link names its company as `focus`; a statement link as `entity`.
   // The company on screen: the address's (the app mirrors it there), or the one a close link focused.
-  const flagEntity = urlPass?.entity ?? (frameTabId === activeTabId ? (framePass?.focus ?? null) : null)
+  const flagEntity =
+    urlPass?.entity ?? (frameTabId === activeTabId ? (framePass?.focus ?? null) : null)
   const pageFlagCount = usePageFlagCount(api, slug, flagTab, flagEntity)
   const floating = askMode === 'float' && !narrow
   const switchAskMode = (mode: AskMode) => {
@@ -758,17 +761,28 @@ function DataAppViewRoute() {
         // A page of the app that sits in the sidebar's app menu reads as a native Agnes page: the
         // menu's name above the page's own title, no app chrome, and a status only when something's wrong.
         const nativePage =
-          menuShown && activeTab !== null && inMenu.has(activeTab.id) && !search.ops && !entity.trashed_at
+          menuShown &&
+          activeTab !== null &&
+          inMenu.has(activeTab.id) &&
+          !search.ops &&
+          !entity.trashed_at
         const healthy = entity.state === 'running' && answering !== false
         return {
           ...(nativePage
             ? { page: { eyebrow: menuSection?.label ?? entity.name } }
-            : { back: { href: '/apps', label: 'All apps' }, lead: <KindTile kind="app" size={20} /> }),
-          title: nativePage ? (pageTitle ?? entity.name) : pageTitle ? `${entity.name} · ${pageTitle}` : entity.name,
+            : {
+                back: { href: '/apps', label: 'All apps' },
+                lead: <KindTile kind="app" size={20} />,
+              }),
+          title: nativePage
+            ? (pageTitle ?? entity.name)
+            : pageTitle
+              ? `${entity.name} · ${pageTitle}`
+              : entity.name,
           titleMenu: !nativePage && pageItems.length > 0,
           menuLabel: pageItems.length > 0 ? 'Pages and actions' : undefined,
-          marks: nativePage && healthy ? undefined :
-            entity.kind === 'linked' ? (
+          marks:
+            nativePage && healthy ? undefined : entity.kind === 'linked' ? (
               linkedBadge(entity)
             ) : entity.state === 'running' && answering === false ? (
               <StatusMark tone="failed" label="Not answering" />
@@ -778,54 +792,59 @@ function DataAppViewRoute() {
           secondaryAction:
             entity.kind === 'hosted' && !entity.is_draft ? (
               <span className="tw:flex tw:items-center tw:gap-2">
-              <PageFlags
-                api={api}
-                slug={slug}
-                tab={flagTab}
-                tabLabel={pageTitle ?? entity.name}
-                entity={flagEntity}
-                // On a phone the app bar has no room for the chip; the ⋯ menu opens the same panel.
-                chip={!narrow || nativePage}
-                open={flagsOpen}
-                onOpenChange={setFlagsOpen}
-              />
-              {nativePage ? null : (
-              <AccessChip
-                chip={accessChip({
-                  visibility: entity.visibility,
-                  dataIdentity: entity.data_identity,
-                  serviceAccountName: entity.service_account?.name ?? null,
-                  serviceAccountActive: entity.service_account?.active ?? null,
-                  ownerName: ownerLabel(entity.owner_name, entity.owner_email),
-                  isOwner: entity.my_role === 'owner',
-                  canManage: ownsAccess,
-                  canEdit: canManage,
-                  agents: access.data
-                    ? {
-                        enabled: access.data.enabled,
-                        ready: access.data.status === 'ready',
-                        allowed: access.data.allowed_agents
-                          ? access.data.allowed_agents.length
-                          : null,
-                      }
-                    : null,
-                })}
-                href={
-                  ownsAccess
-                    ? sheetHref(
-                        entity.visibility !== 'private' && entity.data_identity === 'owner'
-                          ? 'data'
-                          : 'access',
-                      )
-                    : null
-                }
-              />
-              )}
+                <PageFlags
+                  api={api}
+                  slug={slug}
+                  tab={flagTab}
+                  tabLabel={pageTitle ?? entity.name}
+                  entity={flagEntity}
+                  // On a phone the app bar has no room for the chip; the ⋯ menu opens the same panel.
+                  chip={!narrow || nativePage}
+                  open={flagsOpen}
+                  onOpenChange={setFlagsOpen}
+                />
+                {nativePage ? null : (
+                  <AccessChip
+                    chip={accessChip({
+                      visibility: entity.visibility,
+                      dataIdentity: entity.data_identity,
+                      serviceAccountName: entity.service_account?.name ?? null,
+                      serviceAccountActive: entity.service_account?.active ?? null,
+                      ownerName: ownerLabel(entity.owner_name, entity.owner_email),
+                      isOwner: entity.my_role === 'owner',
+                      canManage: ownsAccess,
+                      canEdit: canManage,
+                      agents: access.data
+                        ? {
+                            enabled: access.data.enabled,
+                            ready: access.data.status === 'ready',
+                            allowed: access.data.allowed_agents
+                              ? access.data.allowed_agents.length
+                              : null,
+                          }
+                        : null,
+                    })}
+                    href={
+                      ownsAccess
+                        ? sheetHref(
+                            entity.visibility !== 'private' && entity.data_identity === 'owner'
+                              ? 'data'
+                              : 'access',
+                          )
+                        : null
+                    }
+                  />
+                )}
               </span>
             ) : undefined,
           menu: [
             ...(narrow && !nativePage && pageFlagCount > 0
-              ? [{ label: `Flags on this page (${pageFlagCount})`, onSelect: () => setFlagsOpen(true) }]
+              ? [
+                  {
+                    label: `Flags on this page (${pageFlagCount})`,
+                    onSelect: () => setFlagsOpen(true),
+                  },
+                ]
               : []),
             ...pageItems,
             ...(canOpenApp(entity)
@@ -1115,12 +1134,17 @@ function DataAppViewRoute() {
                 slug={slug}
                 tab={activeTab && activeTab.id !== ROOT_TAB ? activeTab.id : null}
                 onDismissed={() =>
-                  void navigate({ search: ({ line: _line, month: _month, ...rest }) => rest, replace: true })
+                  void navigate({
+                    search: ({ line: _line, month: _month, ...rest }) => rest,
+                    replace: true,
+                  })
                 }
                 onClose={() => {
                   void navigate({ search: ({ flag: _shown, ...rest }) => rest, replace: true })
                   // The close button goes away with the bar; keep focus on the page, not the body.
-                  focusLater(() => document.querySelector<HTMLIFrameElement>('.viewer-page__canvas iframe'))
+                  focusLater(() =>
+                    document.querySelector<HTMLIFrameElement>('.viewer-page__canvas iframe'),
+                  )
                 }}
               />
             ) : null}

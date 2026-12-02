@@ -34,7 +34,12 @@ export function flagsOnPage(
 }
 
 /** How many open flags point at this app page (for the phone menu, where the chip doesn't fit). */
-export function usePageFlagCount(api: ApiClient, slug: string, tab: string | null, entity: string | null): number {
+export function usePageFlagCount(
+  api: ApiClient,
+  slug: string,
+  tab: string | null,
+  entity: string | null,
+): number {
   const flags = useOpenAgentFlags(api)
   return flags.data ? flagsOnPage(flags.data.values(), slug, tab, entity).length : 0
 }
@@ -104,7 +109,10 @@ export function PageFlags({
             const ask = askHref(flag)
             const severity = flagSeverity(flag)
             const company = flag.entity_label ?? flag.entity
-            const where = [[reportName(flag), flag.line].filter(Boolean).join(' › '), flag.agent.name]
+            const where = [
+              [reportName(flag), flag.line].filter(Boolean).join(' › '),
+              flag.agent.name,
+            ]
               .filter(Boolean)
               .join(' · ')
             // The whole flag is the way to it: it opens this page on its company, scrolled to the figure,
@@ -119,7 +127,9 @@ export function PageFlags({
                   {company ? <strong>{company}</strong> : null}
                   {company ? ` · ${flag.title}` : flag.title}
                 </span>
-                {flag.body ? <span className="page-flags__why">{firstSentence(flag.body, 160)}</span> : null}
+                {flag.body ? (
+                  <span className="page-flags__why">{firstSentence(flag.body, 160)}</span>
+                ) : null}
                 <span className="page-flags__where">{where}</span>
               </>
             )

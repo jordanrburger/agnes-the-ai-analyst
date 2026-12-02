@@ -4,7 +4,15 @@ import { useEffect, useRef, useState } from 'react'
 import type { ApiClient } from '../../../api/client'
 import { ApiError, unwrap } from '../../../api/errors'
 import { noteHandled } from '../../../handledNote'
-import { AppLink, FactList, StateView, StatusMark, formatTimestamp, relativeAgo, type Fact } from '../../../patterns'
+import {
+  AppLink,
+  FactList,
+  StateView,
+  StatusMark,
+  formatTimestamp,
+  relativeAgo,
+  type Fact,
+} from '../../../patterns'
 import { TEXT_LINK } from '../../../patterns/textLink'
 import type { NotificationItem } from '../api'
 import { PageLink } from '../PageLink'
@@ -42,7 +50,11 @@ const KIND_LABEL: Record<string, string> = { finding: 'Finding', action: 'Action
 /** Flags dismissed in this tab, so Undo survives the pane re-mounting while the row moves to Updates. */
 const dismissedHere = new Set<string>()
 
-export const DISMISS_REASONS = ['Being fixed at the source', 'Not a problem', 'Expected, already explained'] as const
+export const DISMISS_REASONS = [
+  'Being fixed at the source',
+  'Not a problem',
+  'Expected, already explained',
+] as const
 const OTHER = 'Other'
 
 function shortDate(at: string | null | undefined): string {
@@ -63,67 +75,70 @@ export function DismissForm({
   const reason = choice === OTHER ? other.trim() : choice
   return (
     <>
-    {/* A reason typed under Other isn't lost by leaving the page by accident. */}
-    <LeaveGuard dirty={other.trim().length > 0} />
-    <form
-      onKeyDown={(event) => {
-        // Escape backs out of the reasons, like Cancel, and keeps focus where it was.
-        if (event.key === 'Escape') {
-          event.stopPropagation()
-          onCancel()
-        }
-      }}
-      className="tw:flex tw:flex-col tw:gap-2"
-      style={{ width: '100%', maxWidth: 420, textAlign: 'left' }}
-      onSubmit={(event) => {
-        event.preventDefault()
-        if (reason) onDismiss(reason)
-      }}
-    >
-      <fieldset className="tw:flex tw:flex-col tw:gap-2" style={{ border: 0, margin: 0, padding: 0 }}>
-        <legend style={{ fontWeight: 600, marginBottom: 6 }}>Why can it be set aside?</legend>
-        {[...DISMISS_REASONS, OTHER].map((option, index) => (
-          <label key={option} className="tw:flex tw:items-center tw:gap-2">
-            <input
-              autoFocus={index === 0}
-              type="radio"
-              name="dismiss-reason"
-              value={option}
-              checked={choice === option}
-              onChange={() => setChoice(option)}
-            />
-            {option === OTHER ? 'Other…' : option}
-          </label>
-        ))}
-        {choice === OTHER ? (
-          <input
-            aria-label="Your reason"
-            placeholder="In one line"
-            maxLength={200}
-            value={other}
-            onChange={(event) => setOther(event.target.value)}
-            autoFocus
-            style={{ padding: '6px 10px', borderRadius: 8, border: '1px solid var(--ds-border)' }}
-          />
-        ) : null}
-      </fieldset>
-      <p className="tw:m-0" style={{ fontSize: 13, color: 'var(--ds-text-secondary)' }}>
-        The agent sees your reason. It stays dismissed until what the agent reports changes.
-      </p>
-      <div className="tw:flex tw:gap-2">
-        <Button
-          size="small"
-          type="submit"
-          disabled={busy}
-          disabledReason={reason ? undefined : 'Pick a reason first'}
+      {/* A reason typed under Other isn't lost by leaving the page by accident. */}
+      <LeaveGuard dirty={other.trim().length > 0} />
+      <form
+        onKeyDown={(event) => {
+          // Escape backs out of the reasons, like Cancel, and keeps focus where it was.
+          if (event.key === 'Escape') {
+            event.stopPropagation()
+            onCancel()
+          }
+        }}
+        className="tw:flex tw:flex-col tw:gap-2"
+        style={{ width: '100%', maxWidth: 420, textAlign: 'left' }}
+        onSubmit={(event) => {
+          event.preventDefault()
+          if (reason) onDismiss(reason)
+        }}
+      >
+        <fieldset
+          className="tw:flex tw:flex-col tw:gap-2"
+          style={{ border: 0, margin: 0, padding: 0 }}
         >
-          Dismiss
-        </Button>
-        <Button size="small" variant="secondary" type="button" onClick={onCancel} disabled={busy}>
-          Cancel
-        </Button>
-      </div>
-    </form>
+          <legend style={{ fontWeight: 600, marginBottom: 6 }}>Why can it be set aside?</legend>
+          {[...DISMISS_REASONS, OTHER].map((option, index) => (
+            <label key={option} className="tw:flex tw:items-center tw:gap-2">
+              <input
+                autoFocus={index === 0}
+                type="radio"
+                name="dismiss-reason"
+                value={option}
+                checked={choice === option}
+                onChange={() => setChoice(option)}
+              />
+              {option === OTHER ? 'Other…' : option}
+            </label>
+          ))}
+          {choice === OTHER ? (
+            <input
+              aria-label="Your reason"
+              placeholder="In one line"
+              maxLength={200}
+              value={other}
+              onChange={(event) => setOther(event.target.value)}
+              autoFocus
+              style={{ padding: '6px 10px', borderRadius: 8, border: '1px solid var(--ds-border)' }}
+            />
+          ) : null}
+        </fieldset>
+        <p className="tw:m-0" style={{ fontSize: 13, color: 'var(--ds-text-secondary)' }}>
+          The agent sees your reason. It stays dismissed until what the agent reports changes.
+        </p>
+        <div className="tw:flex tw:gap-2">
+          <Button
+            size="small"
+            type="submit"
+            disabled={busy}
+            disabledReason={reason ? undefined : 'Pick a reason first'}
+          >
+            Dismiss
+          </Button>
+          <Button size="small" variant="secondary" type="button" onClick={onCancel} disabled={busy}>
+            Cancel
+          </Button>
+        </div>
+      </form>
     </>
   )
 }
@@ -156,7 +171,8 @@ function facts(flag: AgentFlag): Fact[] {
   const month = monthLabel(flag.period)
   if (month) out.push({ label: 'Month', value: month })
   // Sent to a group, the group says who else sees it; to one person it's you, so it says nothing.
-  if (flag.to.type === 'group' && flag.to.name) out.push({ label: 'For the group', value: flag.to.name })
+  if (flag.to.type === 'group' && flag.to.name)
+    out.push({ label: 'For the group', value: flag.to.name })
   return out
 }
 
@@ -262,15 +278,16 @@ export function AgentFlagPanel({
   const primary = flagAction(flag)
   const askLink = handled ? null : askHref(flag)
   // The company is in the pane's title; the line says who found it and when.
-  const byline = [flag.agent.name, flag.check]
-    .filter(Boolean)
-    .join(' · ')
+  const byline = [flag.agent.name, flag.check].filter(Boolean).join(' · ')
   const dismissedBy = flag.state === 'resolved' && flag.resolved_by?.type === 'person'
   const mayUndo = dismissedBy && (undoable || Boolean(flag.dismissed_by_you))
   // A decision waiting on a person is made where the agent's action points (an app's own record),
   // so it isn't set aside here; a blocker can't be either.
   const canDismiss =
-    !handled && flag.state === 'open' && !flag.blocks_close && (flagSeverity(flag) !== 'decide' || !primary)
+    !handled &&
+    flag.state === 'open' &&
+    !flag.blocks_close &&
+    (flagSeverity(flag) !== 'decide' || !primary)
   const failed = dismiss.error ?? undo.error
   const severity = flagSeverity(flag)
   return (
@@ -302,13 +319,18 @@ export function AgentFlagPanel({
       ) : null}
       {!handled && flag.back_again ? (
         <p className="flag-detail__text flag-detail__muted">
-          <StatusMark tone="needs-you" label="Back again" size="sm" /> {flag.back_again.by.name ?? 'Someone'} dismissed it
-          {flag.back_again.at ? ` on ${shortDate(flag.back_again.at)}` : ''}: {flag.back_again.reason}. The agent found
-          something different since.
+          <StatusMark tone="needs-you" label="Back again" size="sm" />{' '}
+          {flag.back_again.by.name ?? 'Someone'} dismissed it
+          {flag.back_again.at ? ` on ${shortDate(flag.back_again.at)}` : ''}:{' '}
+          {flag.back_again.reason}. The agent found something different since.
         </p>
       ) : null}
       {failed ? (
-        <p className="flag-detail__text" role="alert" style={{ color: 'var(--ds-accent-danger-ink)' }}>
+        <p
+          className="flag-detail__text"
+          role="alert"
+          style={{ color: 'var(--ds-accent-danger-ink)' }}
+        >
           {failed instanceof ApiError && failed.status === 409
             ? 'This flag changed meanwhile. Reload to see where it stands.'
             : 'That didn’t work. Try again.'}
@@ -321,7 +343,12 @@ export function AgentFlagPanel({
           name={flag.title}
           to={owner.name}
           whoHint="Their email or Slack name"
-          message={chaseMessage(owner, flag.entity_label ?? flag.entity ?? 'This company', flag.title, firstSentence(flag.body, 400))}
+          message={chaseMessage(
+            owner,
+            flag.entity_label ?? flag.entity ?? 'This company',
+            flag.title,
+            firstSentence(flag.body, 400),
+          )}
           about={`agent flag ${flag.id}`}
           onCancel={() => setChasing(false)}
         />
@@ -345,7 +372,13 @@ export function AgentFlagPanel({
             </PageLink>
           ) : null}
           {askLink ? (
-            <PageLink item={item} href={askLink} primary={false} onOpenPage={onOpenPage} onMarkRead={onMarkRead}>
+            <PageLink
+              item={item}
+              href={askLink}
+              primary={false}
+              onOpenPage={onOpenPage}
+              onMarkRead={onMarkRead}
+            >
               Ask about this
             </PageLink>
           ) : null}
@@ -355,12 +388,22 @@ export function AgentFlagPanel({
             </Button>
           ) : null}
           {mayUndo ? (
-            <Button size="small" variant="secondary" onClick={() => undo.mutate()} disabled={undo.isPending}>
+            <Button
+              size="small"
+              variant="secondary"
+              onClick={() => undo.mutate()}
+              disabled={undo.isPending}
+            >
               {undoable ? 'Undo' : 'Reopen'}
             </Button>
           ) : null}
           {canDismiss ? (
-            <Button ref={dismissButton} size="small" variant="invisible" onClick={() => setAsking(true)}>
+            <Button
+              ref={dismissButton}
+              size="small"
+              variant="invisible"
+              onClick={() => setAsking(true)}
+            >
               Dismiss…
             </Button>
           ) : null}

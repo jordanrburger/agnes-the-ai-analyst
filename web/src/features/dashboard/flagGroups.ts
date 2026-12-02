@@ -135,7 +135,11 @@ export function groupWaiting(
 
 /** How many waiting items the entries hold (a group counts each of its flags). */
 export const entryItems = (entry: WaitingEntry): DayItem[] =>
-  entry.kind === 'group' ? entry.group.items : entry.kind === 'agents' ? entry.agents.items : [entry.item]
+  entry.kind === 'group'
+    ? entry.group.items
+    : entry.kind === 'agents'
+      ? entry.agents.items
+      : [entry.item]
 
 export const entryCount = (entries: WaitingEntry[]) =>
   entries.reduce((sum, entry) => sum + entryItems(entry).length, 0)

@@ -17,7 +17,11 @@ export interface CellState {
 export type RowStatus = 'handled' | 'review' | 'blocked' | 'expiring' | 'dismissed' | null
 
 export function rowStatus(item: NotificationItem): RowStatus {
-  if (isHandled(item) && item.kind === 'agent_flag' && (item.resolution ?? '').startsWith('Dismissed by '))
+  if (
+    isHandled(item) &&
+    item.kind === 'agent_flag' &&
+    (item.resolution ?? '').startsWith('Dismissed by ')
+  )
     return 'dismissed'
   if (isHandled(item)) return 'handled'
   if (item.kind === 'admin_queue' && item.target_type === 'store_submissions') return 'review'

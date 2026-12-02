@@ -61,7 +61,9 @@ export const ApprovalPreviewSummary = ({ preview }: { preview: ApprovalPreview }
 
 export const ApprovalPreviewDetails = ({ preview }: { preview: ApprovalPreview }) => (
   <div className="tw:flex tw:flex-col tw:gap-2">
-    {!preview.factsOpen && preview.facts.length > 0 && <FactList label="Details" facts={preview.facts} />}
+    {!preview.factsOpen && preview.facts.length > 0 && (
+      <FactList label="Details" facts={preview.facts} />
+    )}
     {preview.card && <ApprovalPreviewCard card={preview.card} />}
     {preview.markdownExport && (
       <div className="tw:flex tw:flex-col tw:gap-1">

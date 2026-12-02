@@ -1058,7 +1058,13 @@ function TodayConnect({ group, brand }: { group?: DayGroup; brand: string }) {
   )
 }
 
-function WaitingEntries({ entries, onPage }: { entries: ReturnType<typeof groupWaiting>; onPage: boolean }) {
+function WaitingEntries({
+  entries,
+  onPage,
+}: {
+  entries: ReturnType<typeof groupWaiting>
+  onPage: boolean
+}) {
   const { rows, api, open } = useTriage()
   // Consecutive single items share one list; a close group and the agents' flags are cards between them.
   const runs: ({ kind: 'items'; items: DayItem[] } | Exclude<WaitingEntry, { kind: 'item' }>)[] = []
@@ -1076,7 +1082,9 @@ function WaitingEntries({ entries, onPage }: { entries: ReturnType<typeof groupW
         ) : run.kind === 'agents' ? (
           <AgentFlagsCard key="agents" agents={run.agents} onOpen={open} />
         ) : (
-          <div key={`items-${run.items[0]?.id}`}>{rows(run.items, 'Waiting on you', onPage, true)}</div>
+          <div key={`items-${run.items[0]?.id}`}>
+            {rows(run.items, 'Waiting on you', onPage, true)}
+          </div>
         ),
       )}
     </>

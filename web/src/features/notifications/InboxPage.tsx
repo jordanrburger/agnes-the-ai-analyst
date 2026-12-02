@@ -494,7 +494,9 @@ export function InboxPage({
   const openFlags = useOpenAgentFlags(api, tab === 'needs_you')
   const severity = useCallback(
     (item: NotificationItem) =>
-      item.kind === 'agent_flag' && item.target_id ? flagSeverity(openFlags.data?.get(item.target_id)) : undefined,
+      item.kind === 'agent_flag' && item.target_id
+        ? flagSeverity(openFlags.data?.get(item.target_id))
+        : undefined,
     [openFlags.data],
   )
   const groups = useMemo(
@@ -864,7 +866,9 @@ export function InboxPage({
         }
         severity={severity}
         flagAgent={(item) =>
-          item.kind === 'agent_flag' && item.target_id ? openFlags.data?.get(item.target_id)?.agent : undefined
+          item.kind === 'agent_flag' && item.target_id
+            ? openFlags.data?.get(item.target_id)?.agent
+            : undefined
         }
         rowBelow={(item) =>
           resolve.answering === item.id ? (

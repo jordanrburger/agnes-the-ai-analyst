@@ -24,11 +24,18 @@ describe('flags on an app page', () => {
     flag('not-an-app', '/inbox'),
     flag('b', '/apps/view/finance?tab=income-statement&entity=B'),
     flag('a', '/apps/view/finance?tab=income-statement&entity=A'),
-    flag('blocker', null, { blocks_close: true, action: { label: 'Open', link: '/apps/view/finance?tab=income-statement&entity=C' } }),
+    flag('blocker', null, {
+      blocks_close: true,
+      action: { label: 'Open', link: '/apps/view/finance?tab=income-statement&entity=C' },
+    }),
   ]
 
   it('keeps only this app and page, blockers first, then the company on screen', () => {
-    expect(flagsOnPage(flags, 'finance', 'income-statement', 'A').map((f) => f.id)).toEqual(['blocker', 'a', 'b'])
+    expect(flagsOnPage(flags, 'finance', 'income-statement', 'A').map((f) => f.id)).toEqual([
+      'blocker',
+      'a',
+      'b',
+    ])
   })
 
   it('shows nothing for a page no flag points at', () => {

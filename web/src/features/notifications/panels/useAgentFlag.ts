@@ -24,7 +24,8 @@ export function useAgentFlag(
       queryClient
         .getQueryData<{ data: { id: string }[] }>(OPEN_AGENT_FLAGS_QUERY_KEY)
         ?.data.find((flag) => flag.id === flagId) as never,
-    initialDataUpdatedAt: () => queryClient.getQueryState(OPEN_AGENT_FLAGS_QUERY_KEY)?.dataUpdatedAt,
+    initialDataUpdatedAt: () =>
+      queryClient.getQueryState(OPEN_AGENT_FLAGS_QUERY_KEY)?.dataUpdatedAt,
     staleTime: 30_000,
     refetchInterval: options.refetchInterval,
   })
