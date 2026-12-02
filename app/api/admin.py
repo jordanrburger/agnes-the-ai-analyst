@@ -4340,6 +4340,7 @@ def _validate_data_apps_section(sections: dict[str, dict[str, Any]]) -> None:
         "max_apps_per_user": (1, 1000),
         "max_idle_timeout_s": (60, 172800),
         "stop_paused_after_s": (0, 172800),
+        "home_number_refresh_minutes": (5, 1440),
     }
     allowed_top = {"object_store", "alerts", *bounds, *_DATA_APPS_FILE_LIMIT_KEYS}
     unknown = sorted(k for k in patch if k not in allowed_top)
@@ -5939,7 +5940,8 @@ _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
         "data_apps.max_apps_per_user (apps one person may own), "
         "data_apps.max_idle_timeout_s (the longest idle timeout an owner may choose), "
         "data_apps.stop_paused_after_s (how long a paused app keeps its memory), "
-        "data_apps.host_memory_reserve_bytes (shared container admission reserve) "
+        "data_apps.host_memory_reserve_bytes (shared container admission reserve), "
+        "data_apps.home_number_refresh_minutes (how often Home asks an app for a number) "
         "and data_apps.deploy_wait_seconds; the data_apps and data_apps.allow_same_origin "
         "switches stay locked and _validate_data_apps_section refuses everything else"
     ),
@@ -6023,6 +6025,7 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("deploy_wait_seconds",),
         ("query_cache_seconds",),
         ("host_memory_reserve_bytes",),
+        ("home_number_refresh_minutes",),
     ),
     "artifacts": (
         ("code_review", "model"),
@@ -7846,6 +7849,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "int",
             "default": 0,
             "hint": "Host memory reserved outside bounded containers; positive values enable shared allocation admission.",
+        },
+        "home_number_refresh_minutes": {
+            "kind": "int",
+            "default": 30,
+            "hint": (
+                "Minutes before Home asks a hosted app for a number again; between reads Home shows the last value. "
+                "5 to 1440; anything else means 30. Read on every request."
+            ),
         },
         "object_store": {
             "kind": "object",
