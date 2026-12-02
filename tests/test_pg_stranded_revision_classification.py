@@ -145,6 +145,25 @@ def test_legacy_unknown_id_is_stranded_when_every_head_is_dated(monkeypatch):
     assert "STRANDED" in str(exc.value)
 
 
+def test_legacy_ceiling_counts_ancestors_of_a_dated_head(monkeypatch):
+    """With one numbered head and one dated head, the numbered revisions under
+    the dated head still set the ceiling for a legacy id."""
+    from src import db_pg
+
+    revisions = db_pg._PgRevisions(
+        frozenset({"0600_a_lost_sibling"}),
+        frozenset({"0095_memory_detection_runs", "261202_embedding_fill"}),
+        frozenset({"0600_a_lost_sibling"}),
+        False,
+    )
+    monkeypatch.setattr(db_pg, "_pg_revisions", lambda: revisions)
+
+    with pytest.raises(RuntimeError) as exc:
+        db_pg.assert_pg_at_head()
+
+    assert "STRANDED" in str(exc.value)
+
+
 def test_assert_never_mutates_schema_on_a_repairable_stranded_id(monkeypatch):
     """``assert_pg_at_head()`` is the check-only path — even when the
     stranded id has a registered repair, it must only name the repair, not

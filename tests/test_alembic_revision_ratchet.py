@@ -28,6 +28,7 @@ files already on disk.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -125,6 +126,20 @@ def test_migration_chain_has_a_single_root():
     script = _script_directory()
 
     assert script.get_bases() == ["0001_baseline"], script.get_bases()
+
+
+def test_no_caller_upgrades_to_a_single_head():
+    """``upgrade head`` refuses a tree with several heads, so a new call would
+    pass today and fail in whichever pull request adds the second head."""
+    single = re.compile(r"""command\.upgrade\([^\n]*,\s*["']head["']\)""")
+    offenders = [
+        f"{path.relative_to(REPO_ROOT)}"
+        for directory in ("app", "src", "scripts", "tests")
+        for path in sorted((REPO_ROOT / directory).rglob("*.py"))
+        if single.search(path.read_text(encoding="utf-8"))
+    ]
+
+    assert not offenders, f'use "heads" instead of "head" in: {offenders}'
 
 
 @pytest.mark.parametrize(

@@ -852,10 +852,10 @@ def _numbered_head_ref(heads: frozenset[str]) -> str:
     def numbered_key(revision_id: str) -> tuple[int, str]:
         return (_revision_number_prefix(revision_id) or -1, revision_id)
 
-    head_ref = max(heads, key=numbered_key)
-    if _revision_number_prefix(head_ref) is not None:
-        return head_ref
-    return max((r.revision for r in _script_directory().walk_revisions("base", "heads")), key=numbered_key)
+    if all(_revision_number_prefix(head) is not None for head in heads):
+        return max(heads, key=numbered_key)
+    shipped = (r.revision for r in _script_directory().walk_revisions("base", "heads"))
+    return max((*heads, *shipped), key=numbered_key)
 
 
 def _unknown_revision_is_stranded(current: str, head: str) -> Optional[bool]:
