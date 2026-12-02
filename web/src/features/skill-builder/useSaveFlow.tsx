@@ -395,8 +395,8 @@ export function useSaveFlow(options: SaveFlowOptions) {
         })
         flashToast(
           updated.visibility_status === 'pending'
-            ? 'Saved — the new version is with the automated review.'
-            : 'Saved.',
+            ? `${TYPES[editing.type].label} saved — the new version is with the automated review.`
+            : `${TYPES[editing.type].label} saved.`,
           'success',
         )
         window.location.assign(libraryHref(editing.id))

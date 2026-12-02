@@ -11,15 +11,18 @@ import { Note } from '../../patterns/Note'
 import { formatNumber, formatUsd } from '../../patterns/numberFormat'
 import { pluralize } from '../../patterns/pluralize'
 import { brainScoreKeys, SETS_PREFIX, type RunPlan, type SetDetail, type RunDetail } from './api'
+import { BUDGET_INVALID, RunBudgetField, runBudget } from './RunBudgetField'
 import { personaName } from './setView'
 
 const isPlan = (body: object): body is RunPlan => 'estimate_usd' in body
 
-function startRun(api: ApiClient, setId: string, confirm: boolean, key: string) {
+function startRun(api: ApiClient, setId: string, confirm: boolean, key: string, budget?: number) {
   return unwrap(
     api.POST('/api/admin/brain-score/sets/{set_id}/runs', {
       params: { path: { set_id: setId } },
-      body: confirm ? { confirm: true, idempotency_key: key } : { confirm: false },
+      body: confirm
+        ? { confirm: true, idempotency_key: key, budget_usd: budget }
+        : { confirm: false },
     }),
   )
 }
@@ -44,8 +47,12 @@ export function RunConfirm({
   const queryClient = useQueryClient()
   const setId = set.set.id
   const [key, setKey] = useState(newKey)
+  const [budgetText, setBudgetText] = useState<string | null>(null)
   useEffect(() => {
-    if (!open) setKey(newKey())
+    if (!open) {
+      setKey(newKey())
+      setBudgetText(null)
+    }
   }, [open])
   const plan = useQuery({
     queryKey: [...brainScoreKeys.set(setId), 'plan', key],
@@ -59,7 +66,7 @@ export function RunConfirm({
     refetchOnWindowFocus: false,
   })
   const start = useMutation({
-    mutationFn: () => startRun(api, setId, true, key),
+    mutationFn: (budget: number | undefined) => startRun(api, setId, true, key, budget),
     meta: { success: 'Run started.', errorShownInline: true },
     onSuccess: (started) => {
       if (isPlan(started)) return
@@ -80,6 +87,8 @@ export function RunConfirm({
   const blockedIds = new Set(blocked.map((b) => b.persona_id))
   const askedAs = set.personas.filter((p) => !blockedIds.has(p.id)).map(personaName)
   const error = start.error ?? plan.error
+  const budgetValue = budgetText ?? ''
+  const budget = runBudget(budgetValue)
   return (
     <ConfirmAction
       open={open}
@@ -89,11 +98,15 @@ export function RunConfirm({
       confirmLabel="Run"
       busyLabel="Starting…"
       busy={start.isPending}
-      confirmDisabled={!data}
+      confirmDisabled={!data || budget === 'invalid'}
+      confirmDisabledReason={data && budget === 'invalid' ? BUDGET_INVALID : undefined}
       loading={!data && !plan.error ? 'Pricing the run' : undefined}
       error={error ? humanError(error) : undefined}
       onCancel={close}
-      onConfirm={() => start.mutate()}
+      onConfirm={() => {
+        if (data && budget !== 'invalid')
+          start.mutate(budget ?? (data.budget_usd > 0 ? data.budget_usd : undefined))
+      }}
     >
       {data && (
         <div className="tw:flex tw:flex-col tw:gap-3">
@@ -106,9 +119,14 @@ export function RunConfirm({
                 value: `${formatNumber(data.answers)} (${pluralize(data.questions, 'question')}, ${pluralize(data.people, 'person', 'people')})`,
               },
               { label: 'Estimated cost', value: `about ${formatUsd(data.estimate_usd)}` },
-              { label: 'Stops at', value: formatUsd(data.budget_usd) },
               ...(askedAs.length > 0 ? [{ label: 'Asked as', value: askedAs.join(', ') }] : []),
             ]}
+          />
+          <RunBudgetField
+            value={budgetValue}
+            onChange={setBudgetText}
+            estimate={data.estimate_usd}
+            instanceDefault={data.budget_usd}
           />
           {blocked.length > 0 && (
             <Note

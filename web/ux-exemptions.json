@@ -429,15 +429,6 @@
         }
       }
     },
-    "features/agent-builder/useAboutPage.tsx": {
-      "count": 1,
-      "sections": {
-        "instructions": {
-          "kind": "not-settings",
-          "reason": "The agent's About page is a read page for the people who use the agent, not a management or settings page; its instructions are edited in the builder."
-        }
-      }
-    },
     "features/artifact-detail/useArtifactDetailPage.tsx": {
       "count": 6,
       "sections": {

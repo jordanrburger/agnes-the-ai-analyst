@@ -41682,11 +41682,14 @@ export interface components {
         };
         HandBackBody: {
             note: string;
+            reopen: boolean;
+            requested_at?: string | null;
         };
         HandRequestBody: {
             reason: string;
         };
         HandRequestOut: {
+            on_its_screen: boolean;
             reason: string;
             requested_at?: string | null;
             session_id?: string | null;

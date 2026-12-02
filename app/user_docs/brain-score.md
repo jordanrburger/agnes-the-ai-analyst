@@ -41,7 +41,7 @@ You can read a person's expected answers and answers only while you may view as 
 
 ## Run it
 
-Choose **Run**. {{ brand }} first prices the run: how many answers it will ask, an estimate of the cost, and the amount it will stop at. Nothing starts until you confirm, and the instance pays for the run.
+Choose **Run**. {{ brand }} first prices the run: how many answers it will ask, an estimate of the cost, and the amount it will stop at. **Stops at** starts at the instance's default and can be changed for this run, from $0.01 to $10,000; a warning says when it is below the estimate. Nothing starts until you confirm, and the instance pays for the run.
 
 A run leaves a person out, and says why, when:
 

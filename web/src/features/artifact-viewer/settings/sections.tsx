@@ -131,7 +131,7 @@ export function ReachSection({
 }
 
 export function CommentRulesSection({ api, id, a, editable }: SaveProps & { editable: boolean }) {
-  const save = useArtifactSave(api, id)
+  const save = useArtifactSave(api, id, 'Comment settings saved.')
   const open = a.comments_open === true
   const visible = a.comments_visible === true
   if (!editable)
@@ -198,7 +198,7 @@ export function LifecycleSection({
   lastValidDay?: boolean
   agentProfiles?: boolean
 }) {
-  const save = useArtifactSave(api, id)
+  const save = useArtifactSave(api, id, 'Lifecycle settings saved.')
   const agents = useQuery({
     queryKey: ['artifact-detail', id, 'reminder-agents'],
     queryFn: () => artifactDetailApi(api).reminderAgents(),
@@ -319,11 +319,11 @@ const PRESENTATION: { value: Presentation; label: string }[] = [
 function openedAs(id: string, next: string) {
   const standalone = document.documentElement.hasAttribute('data-standalone')
   if ((next === 'full_page') === standalone) {
-    toast.success('Saved')
+    toast.success('Reader view saved.')
     return
   }
   const href = `/artifacts/${encodeURIComponent(id)}${next === 'full_page' ? '?standalone=1' : ''}`
-  toast.success('Saved', {
+  toast.success('Reader view saved.', {
     action: { label: 'Open it that way now', onClick: () => window.location.assign(href) },
   })
 }
@@ -344,7 +344,7 @@ function ReaderMenuPreview() {
 }
 
 export function ReadersSection({ api, id, a, ctx }: SaveProps & { ctx: SettingsContext }) {
-  const save = useArtifactSave(api, id)
+  const save = useArtifactSave(api, id, 'Reader view saved.')
   const [saving, setSaving] = useState(false)
   const apply = async (body: Record<string, unknown>, onSaved?: () => void) => {
     setSaving(true)
@@ -465,8 +465,14 @@ export function ReadersSection({ api, id, a, ctx }: SaveProps & { ctx: SettingsC
   )
 }
 
-export function ChatSection({ api, id, a, ctx }: SaveProps & { ctx: SettingsContext }) {
-  const save = useArtifactSave(api, id)
+export function ChatSection({
+  api,
+  id,
+  a,
+  ctx,
+  brand,
+}: SaveProps & { ctx: SettingsContext; brand: string }) {
+  const save = useArtifactSave(api, id, `Ask ${brand} settings saved.`)
   if (!ctx.chat_switch) return null
   return (
     <SidePanelSection

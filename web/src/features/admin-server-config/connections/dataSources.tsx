@@ -139,7 +139,7 @@ function SourceConnection({
               throw err
             }
             await refresh()
-            return 'Saved.'
+            return `${spec.where.label} saved.`
           },
         },
       ]}

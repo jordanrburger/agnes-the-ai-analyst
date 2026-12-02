@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 TAGGED_TABLES: tuple[str, ...] = (
+    "brain_test_held",
     "chat_card_facts",
     "decision_offers",
     "decision_request_votes",
