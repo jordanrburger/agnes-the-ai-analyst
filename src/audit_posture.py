@@ -1756,7 +1756,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/brain-score/summary": "exempt:ui_support",
     "GET /api/admin/brain-score/sets": "exempt:ui_support",
     "GET /api/admin/brain-score/sets/{set_id}": "brain_score_set.read",
-    "GET /api/admin/brain-score/people": "exempt:ui_support",
+    "GET /api/admin/brain-score/people": "brain_score.people_search",
     "GET /api/admin/brain-score/definitions": "exempt:ui_support",
     "GET /api/admin/brain-score/sets/{set_id}/runs": "exempt:ui_support",
     "GET /api/admin/brain-score/runs/{run_id}": "brain_score.run.read",

@@ -684,6 +684,11 @@ def test_candidates_include_every_active_item_and_open_proposal_without_a_cap(st
             subject=f"lesson {n}",
             payload={"title": f"lesson {n}", "statement": f"Lesson number {n}.", "domain_ids": ["md_finance"]},
         )
+    proposals.create(
+        action="create",
+        subject="held",
+        payload={"title": "held", "statement": "As one person.", "domain_ids": [], "suggested_scope": "user:u1"},
+    )
     limits = []
     list_items, list_proposals = MemoryItemsPgRepository.list_items, ImprovementProposalsPgRepository.list
     monkeypatch.setattr(
@@ -699,7 +704,7 @@ def test_candidates_include_every_active_item_and_open_proposal_without_a_cap(st
     assert sorted(c.id for c in candidates if c.kind == "item") == ["mem_0", "mem_1", "mem_2"]
     assert len([c for c in candidates if c.kind == "proposal"]) == 3
     assert len(items.list_items(limit=None, reader=MemoryReader.organisation())) == 3 and len(items.list_items(limit=2, reader=MemoryReader.organisation())) == 2
-    assert len(proposals.list(limit=None, reader=MemoryReader.organisation())) == 3 and len(proposals.list(limit=2, reader=MemoryReader.organisation())) == 2
+    assert len(proposals.list(limit=None, reader=MemoryReader.organisation())) == 4 and len(proposals.list(limit=2, reader=MemoryReader.organisation())) == 2
 
 
 def test_a_fix_gap_names_the_metric_its_entities_name_and_only_one(store):

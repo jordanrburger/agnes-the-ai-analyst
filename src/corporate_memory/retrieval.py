@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from src.corporate_memory.scope import ALL, MemoryReader
+from src.corporate_memory.scope import ALL, MemoryReader, suggested_persona
 
 import re
 import threading
@@ -167,6 +167,7 @@ def load_candidates() -> list[Candidate]:
         out.extend(
             _proposal_candidate(p)
             for p in improvement_proposals_repo().list(status=status, limit=None, reader=MemoryReader.organisation())
+            if suggested_persona(p) is None
         )
     return out
 
@@ -177,7 +178,7 @@ def load_rejected_candidates(limit: int = REJECTED_CANDIDATE_LIMIT, *, target_ki
     rows = improvement_proposals_repo().rejected_lessons(
         limit=limit, target_kind=target_kind, reader=MemoryReader.organisation()
     )
-    return [_proposal_candidate(p) for p in rows]
+    return [_proposal_candidate(p) for p in rows if suggested_persona(p) is None]
 
 
 EMBEDDING_CACHE_SIZE = 10_000

@@ -36329,6 +36329,10 @@
       },
       "BrainScoreDefinitionListOut": {
         "properties": {
+          "approved_only": {
+            "title": "Approved Only",
+            "type": "boolean"
+          },
           "data": {
             "items": {
               "$ref": "#/components/schemas/BrainScoreDefinitionOut"
@@ -36355,7 +36359,8 @@
         "required": [
           "data",
           "has_more",
-          "next_cursor"
+          "next_cursor",
+          "approved_only"
         ],
         "title": "BrainScoreDefinitionListOut",
         "type": "object"
@@ -36403,6 +36408,15 @@
           },
           "suggested_fix": {
             "title": "Suggested Fix",
+            "type": "string"
+          },
+          "target": {
+            "default": "brain",
+            "enum": [
+              "brain",
+              "set"
+            ],
+            "title": "Target",
             "type": "string"
           }
         },
@@ -36775,7 +36789,7 @@
           "expected_text": {
             "anyOf": [
               {
-                "maxLength": 4000,
+                "maxLength": 16000,
                 "type": "string"
               },
               {
@@ -36786,7 +36800,7 @@
           },
           "per_persona": {
             "additionalProperties": {
-              "maxLength": 4000,
+              "maxLength": 16000,
               "type": "string"
             },
             "maxProperties": 20,
@@ -36843,7 +36857,7 @@
           "expected_text": {
             "anyOf": [
               {
-                "maxLength": 4000,
+                "maxLength": 16000,
                 "type": "string"
               },
               {
@@ -36854,7 +36868,7 @@
           },
           "per_persona": {
             "additionalProperties": {
-              "maxLength": 4000,
+              "maxLength": 16000,
               "type": "string"
             },
             "maxProperties": 20,
@@ -37004,10 +37018,15 @@
           "proposal_id": {
             "title": "Proposal Id",
             "type": "string"
+          },
+          "proposal_url": {
+            "title": "Proposal Url",
+            "type": "string"
           }
         },
         "required": [
-          "proposal_id"
+          "proposal_id",
+          "proposal_url"
         ],
         "title": "BrainScoreReviewOut",
         "type": "object"
@@ -109381,6 +109400,12 @@
             ],
             "description": "For a contradiction, the decision request filed for it (origin `memory_conflict`): the open one, else the latest. Settle it with `POST /api/decision-requests/{request_id}/decision` and `memory_conflict_choice`. Null for any other proposal, when none was filed, or when the caller may not see the request."
           },
+          "content_hidden": {
+            "default": false,
+            "description": "True when Brain Score found this proposal answering as a person (`suggested_scope` is `user:<id>`) the caller may not view as: `subject`, `title` and `statement` carry placeholder text, the evidence, checks and decision note are left out, a `q` search does not match its wording, and approving, rejecting, editing it or re-running its checks answers `403 content_hidden`. Only an admin who may view as that person reads and decides it.",
+            "title": "Content Hidden",
+            "type": "boolean"
+          },
           "cosigns": {
             "description": "Curators who co-signed this proposal for one of its domains (\"Looks right for Sales\"), one per domain, while curator review tools are on. Only co-signs of the current statement and domains are listed. A co-sign is a note for the admin who decides: it neither approves nor rejects anything.",
             "items": {
@@ -109736,6 +109761,17 @@
             "title": "Subject",
             "type": "string"
           },
+          "suggested_scope": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SuggestedScopeOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The narrowest scope the filer suggests for a memory `create`, such as the one person a Brain Score answer was graded as. The approve dialog starts from it instead of `scope`, and approving with it as `scope` applies the item to that person only; a reviewer may widen it. Null when none was suggested."
+          },
           "support_distinct_users": {
             "title": "Support Distinct Users",
             "type": "integer"
@@ -109915,6 +109951,12 @@
             },
             "title": "Conflict Items",
             "type": "array"
+          },
+          "content_hidden": {
+            "default": false,
+            "description": "True when Brain Score found this proposal answering as a person (`suggested_scope` is `user:<id>`) the caller may not view as: `subject`, `title` and `statement` carry placeholder text, the evidence, checks and decision note are left out, a `q` search does not match its wording, and approving, rejecting, editing it or re-running its checks answers `403 content_hidden`. Only an admin who may view as that person reads and decides it.",
+            "title": "Content Hidden",
+            "type": "boolean"
           },
           "cosigns": {
             "description": "Curators who co-signed this proposal for one of its domains (\"Looks right for Sales\"), one per domain, while curator review tools are on. Only co-signs of the current statement and domains are listed. A co-sign is a note for the admin who decides: it neither approves nor rejects anything.",
@@ -110236,6 +110278,17 @@
           "subject": {
             "title": "Subject",
             "type": "string"
+          },
+          "suggested_scope": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SuggestedScopeOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The narrowest scope the filer suggests for a memory `create`, such as the one person a Brain Score answer was graded as. The approve dialog starts from it instead of `scope`, and approving with it as `scope` applies the item to that person only; a reviewer may widen it. Null when none was suggested."
           },
           "support_distinct_users": {
             "title": "Support Distinct Users",
@@ -170588,6 +170641,32 @@
         "title": "SuggestedSchedule",
         "type": "object"
       },
+      "SuggestedScopeOut": {
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The person's name, or null when the account no longer exists.",
+            "title": "Name"
+          },
+          "scope": {
+            "description": "The suggested Memory Scope, `user:<id>` for one person.",
+            "title": "Scope",
+            "type": "string"
+          }
+        },
+        "required": [
+          "scope"
+        ],
+        "title": "SuggestedScopeOut",
+        "type": "object"
+      },
       "Suggestion": {
         "properties": {
           "action": {
@@ -203268,7 +203347,7 @@
     },
     "/api/admin/brain-score/attempts/{attempt_id}/review": {
       "post": {
-        "description": "Send a miss's diagnosis to Brain review as an improvement proposal, without the answer's figures.\n\nThe proposal is held at the persona's own scope for a person to widen, is decided by admins only, and points at\nthe attempt through a reviewer evidence row. A second call returns the same `proposal_id`. `404 no_diagnosis`,\n`403 content_hidden` without the view-as right, `409 review_in_progress` while another call is sending it.\nNeeds a person's own credential.",
+        "description": "Send a miss's diagnosis to Brain review as an improvement proposal, without the answer's figures.\n\nThe proposal waits in Brain's Needs review queue for an admin: its scope is held for the admin to choose who gets\nit, it carries the person who answered as a suggested scope, applied on approval only when the approving admin may view as them, it is decided by admins only, and it points at the attempt through a reviewer evidence row. `proposal_url` is\nthe page that shows it. A second call returns the same proposal. `404 no_diagnosis`, `403 content_hidden`\nwithout the view-as right, `409 diagnosis_targets_set` when the diagnosis says the Brain Score set itself needs\nthe fix, `409 review_in_progress` while another call is sending it. Needs a person's own credential.",
         "operationId": "send_to_review_api_admin_brain_score_attempts__attempt_id__review_post",
         "parameters": [
           {
@@ -203418,7 +203497,7 @@
     },
     "/api/admin/brain-score/definitions": {
       "get": {
-        "description": "Readable approved metrics and certified queries matching `q` (the Should use picker), at most 20.\n\nWith `exact=true` only definitions named exactly `q` (ignoring case) are listed, filtered before the cut.",
+        "description": "Definitions matching `q` for the Should use picker, at most 20.\n\nWith metric governance on (`approved_only`), only approved metrics and certified queries are\nlisted; with it off, every readable metric is. With `exact=true` only definitions named exactly\n`q` (ignoring case) are listed, filtered before the cut.",
         "operationId": "find_definitions_api_admin_brain_score_definitions_get",
         "parameters": [
           {
@@ -204747,7 +204826,7 @@
     },
     "/api/admin/brain-score/summary": {
       "get": {
-        "description": "The pinned set's score, change and what needs attention (the Brain menu line); null with no pinned set.",
+        "description": "The headline set's title, score, change and what needs attention (the Brain menu line).\n\nThe headline set is the pinned set; with none pinned, the set with the most recently finished run, else the\noldest set. Null when there is no unarchived set.",
         "operationId": "get_summary_api_admin_brain_score_summary_get",
         "parameters": [
           {
@@ -303931,7 +304010,7 @@
         ]
       },
       "patch": {
-        "description": "Approve (optionally with edits) or reject a memory proposal. Approval applies it to the item store.\n\nA curator rejects only a proposal whose domains are all domains they curate. A curator approves only when they\nalso curate every domain the approval touches: the domains after any edit, and the current domains of the\nitem it updates or retires and of every item a conflict resolution retires. A reject ignores edits.\n\nA semantic-layer finding (`target_kind=semantic_model`) is decided by an admin, or by the owner of the metric\nit is about when it is organisation-wide: approving it writes a semantic annotation, returned as `annotation`,\nand `new_text` is the one field an approval may edit.\n\n`expected_statement` and `expected_title`, when sent with an approval of a memory proposal, are the wording the\napprover was looking at; if someone edited the statement meanwhile the answer is `409 statement_changed` and\nnothing is applied. An update or conflict resolution whose current item was retired answers\n`409 target_not_active` unless `as_new_item` is sent, which adds its statement as a new item instead; a retire\nproposal whose item is already retired closes as applied without changing it.\n\nA skill proposal (`target_kind=skill`) is decided by an admin. Approving one applies it: a new skill is\npublished to the Store as an organisation skill (listed for everyone once the Store's review approves it) and\ninstalled for `groups`, an update to a Store skill becomes\na pending Store version, and an update to a curated-marketplace skill is recorded for its maintainers to apply;\nthe proposal's `skill.applied` says which. Approval answers `409 skill_apply_unavailable` while skill checks\nand apply are off, `409 skill_checks_running` while its checks run, `409 skill_not_checked` before\nany check run, `409 skill_check_incomplete` when its last check run did not finish (the daily budget ran out or a\nrun failed), `409 skill_check_failed` when a check got\nworse with the skill, `409 skill_store_blocked` when the Store's safety review refuses it, `409\nskill_target_pending` while the Store skill it updates has a version under review, and `422\nskill_groups_required` for a new skill without `groups`. Every decision on a skill proposal answers `404\nproposal_not_found` while the `session_analysis_skill_proposals` switch is off.\n\nA source gap (`target_kind=source_gap`) is decided by an admin: `reject` dismisses it, and while curator\nrouting (`memory_curator_routing`) is on, `approve` resolves a gap that needs a fix at the source\n(`gap_kind=fix`); any other approval of a gap answers `409 source_gap_needs_promotion`.",
+        "description": "Approve (optionally with edits) or reject a memory proposal. Approval applies it to the item store.\n\nA curator rejects only a proposal whose domains are all domains they curate. A curator approves only when they\nalso curate every domain the approval touches: the domains after any edit, and the current domains of the\nitem it updates or retires and of every item a conflict resolution retires. A reject ignores edits.\n\nA semantic-layer finding (`target_kind=semantic_model`) is decided by an admin, or by the owner of the metric\nit is about when it is organisation-wide: approving it writes a semantic annotation, returned as `annotation`,\nand `new_text` is the one field an approval may edit.\n\n`expected_statement` and `expected_title`, when sent with an approval of a memory proposal, are the wording the\napprover was looking at; if someone edited the statement meanwhile the answer is `409 statement_changed` and\nnothing is applied. A proposal with a `suggested_scope` approved without `scope` applies at that suggested\nscope. An update or conflict resolution whose current item was retired answers\n`409 target_not_active` unless `as_new_item` is sent, which adds its statement as a new item instead; a retire\nproposal whose item is already retired closes as applied without changing it.\n\nA skill proposal (`target_kind=skill`) is decided by an admin. Approving one applies it: a new skill is\npublished to the Store as an organisation skill (listed for everyone once the Store's review approves it) and\ninstalled for `groups`, an update to a Store skill becomes\na pending Store version, and an update to a curated-marketplace skill is recorded for its maintainers to apply;\nthe proposal's `skill.applied` says which. Approval answers `409 skill_apply_unavailable` while skill checks\nand apply are off, `409 skill_checks_running` while its checks run, `409 skill_not_checked` before\nany check run, `409 skill_check_incomplete` when its last check run did not finish (the daily budget ran out or a\nrun failed), `409 skill_check_failed` when a check got\nworse with the skill, `409 skill_store_blocked` when the Store's safety review refuses it, `409\nskill_target_pending` while the Store skill it updates has a version under review, and `422\nskill_groups_required` for a new skill without `groups`. Every decision on a skill proposal answers `404\nproposal_not_found` while the `session_analysis_skill_proposals` switch is off.\n\nA source gap (`target_kind=source_gap`) is decided by an admin: `reject` dismisses it, and while curator\nrouting (`memory_curator_routing`) is on, `approve` resolves a gap that needs a fix at the source\n(`gap_kind=fix`); any other approval of a gap answers `409 source_gap_needs_promotion`.",
         "operationId": "decide_memory_proposal_api_memory_proposals__proposal_id__patch",
         "parameters": [
           {

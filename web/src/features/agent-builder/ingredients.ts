@@ -383,6 +383,41 @@ export function surfaceSummary(surfaces: Record<string, boolean>): string {
 export const toggled = (ids: string[], id: string): string[] =>
   ids.includes(id) ? ids.filter((entry) => entry !== id) : [...ids, id]
 
+const LISTING_PREFIX: Record<MarketplaceItem['source'], string> = {
+  curated: 'curated-',
+  flea: 'flea-',
+}
+
+const scopeId = (item: MarketplaceItem): string => {
+  const prefix = LISTING_PREFIX[item.source]
+  return item.id.startsWith(prefix) ? item.id.slice(prefix.length) : item.id
+}
+
+export const scopeIds = (pool: readonly MarketplaceItem[]): ReadonlySet<string> =>
+  new Set(pool.map(scopeId))
+
+export const pluginIds = (item: MarketplaceItem, taken: ReadonlySet<string>): string[] => {
+  const scoped = scopeId(item)
+  return scoped === item.id || taken.has(item.id) ? [scoped] : [item.id, scoped]
+}
+
+export const holdsPlugin = (
+  attached: readonly string[],
+  item: MarketplaceItem,
+  taken: ReadonlySet<string>,
+): boolean => pluginIds(item, taken).some((id) => attached.includes(id))
+
+export const pluginToggled = (
+  attached: string[],
+  item: MarketplaceItem,
+  taken: ReadonlySet<string>,
+): string[] => {
+  const ids = pluginIds(item, taken)
+  return ids.some((id) => attached.includes(id))
+    ? attached.filter((entry) => !ids.includes(entry))
+    : [...attached, ...ids.slice(0, 1)]
+}
+
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 

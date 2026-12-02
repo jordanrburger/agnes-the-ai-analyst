@@ -34225,6 +34225,7 @@ export interface components {
             planned: number;
         };
         BrainScoreDefinitionListOut: {
+            approved_only: boolean;
             data: components["schemas"]["BrainScoreDefinitionOut"][];
             has_more: boolean;
             next_cursor: string | null;
@@ -34239,6 +34240,7 @@ export interface components {
             explanation: string;
             gap_kind: string;
             suggested_fix: string;
+            target: "brain" | "set";
         };
         BrainScoreDriftDecisionIn: {
             action: "confirm" | "reject";
@@ -34325,6 +34327,7 @@ export interface components {
         };
         BrainScoreReviewOut: {
             proposal_id: string;
+            proposal_url: string;
         };
         BrainScoreRunCancelOut: {
             cancelled: boolean;
@@ -45162,6 +45165,7 @@ export interface components {
             conflict_item_ids: string[];
             conflict_items?: components["schemas"]["ConflictItemOut"][];
             conflict_request?: components["schemas"]["ProposalConflictRequestOut"] | null;
+            content_hidden: boolean;
             cosigns?: components["schemas"]["MemoryCosignOut"][];
             created_at: string | null;
             decided_at: string | null;
@@ -45206,6 +45210,7 @@ export interface components {
             statement: string;
             status: string;
             subject: string;
+            suggested_scope?: components["schemas"]["SuggestedScopeOut"] | null;
             support_distinct_users: number;
             target_id: string | null;
             target_kind: string;
@@ -45227,6 +45232,7 @@ export interface components {
             check_wait?: components["schemas"]["MemoryCheckWaitOut"] | null;
             conflict_item_ids: string[];
             conflict_items?: components["schemas"]["ConflictItemOut"][];
+            content_hidden: boolean;
             cosigns?: components["schemas"]["MemoryCosignOut"][];
             created_at: string | null;
             decided_at: string | null;
@@ -45267,6 +45273,7 @@ export interface components {
             statement: string;
             status: string;
             subject: string;
+            suggested_scope?: components["schemas"]["SuggestedScopeOut"] | null;
             support_distinct_users: number;
             target_id: string | null;
             target_kind: string;
@@ -54328,6 +54335,10 @@ export interface components {
             cadence: string;
             prompt: string;
             text: string;
+        };
+        SuggestedScopeOut: {
+            name?: string | null;
+            scope: string;
         };
         Suggestion: {
             action: components["schemas"]["SuggestionAction"];
