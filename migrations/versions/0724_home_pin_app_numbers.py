@@ -25,10 +25,11 @@ def upgrade() -> None:
         inspector = sa.inspect(op.get_bind())
         if inspector.has_table("home_pin_values"):
             have = {column["name"] for column in inspector.get_columns("home_pin_values")}
-            for name in ("app_id", "source"):
-                if name not in have:
-                    op.add_column("home_pin_values", sa.Column(name, sa.String(), nullable=True))
-            op.execute("DELETE FROM home_pin_values")
+            missing = [name for name in ("app_id", "source") if name not in have]
+            for name in missing:
+                op.add_column("home_pin_values", sa.Column(name, sa.String(), nullable=True))
+            if missing:
+                op.execute("DELETE FROM home_pin_values")
             return
     op.create_table(
         "home_pin_values",
