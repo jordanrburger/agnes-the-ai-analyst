@@ -178,7 +178,7 @@ function SsoConnection({ api }: { api: ApiClient }) {
     }
     setDraft({})
     await refresh()
-    return 'Saved.'
+    return 'Sign-on settings saved.'
   }
 
   const run = async (action: () => Promise<string>) => {
@@ -624,7 +624,7 @@ function OktaConnection({ api }: { api: ApiClient }) {
       throw new Error(plain(err), { cause: err })
     }
     await refresh()
-    return 'Saved.'
+    return 'Okta group sync settings saved.'
   }
 
   const run = async (action: () => Promise<string>) => {
@@ -982,7 +982,7 @@ function EntraConnection({ api }: { api: ApiClient }) {
       throw new Error(plain(err), { cause: err })
     }
     await refresh()
-    return 'Saved.'
+    return 'Entra group sync settings saved.'
   }
 
   const run = async (action: () => Promise<string>) => {
@@ -1300,7 +1300,7 @@ function GoogleConnection({ api }: { api: ApiClient }) {
       throw new Error(plain(err), { cause: err })
     }
     await refresh()
-    return 'Saved.'
+    return 'Google group sync settings saved.'
   }
 
   const run = async (action: () => Promise<string>) => {

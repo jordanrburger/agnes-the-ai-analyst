@@ -265,7 +265,7 @@ describe('signOn connections', () => {
     await userEvent.clear(input)
     await userEvent.type(input, 'new-id')
     await userEvent.click(screen.getAllByRole('button', { name: 'Save' })[1] as HTMLElement)
-    expect(await screen.findByText('Saved.')).toBeInTheDocument()
+    expect(await screen.findByText('Sign-on settings saved.')).toBeInTheDocument()
     expect(api.PUT).toHaveBeenCalledWith(
       SSO,
       expect.objectContaining({ body: expect.objectContaining({ client_id: 'new-id' }) }),

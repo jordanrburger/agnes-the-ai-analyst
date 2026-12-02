@@ -221,7 +221,9 @@ export function isSharedOrWaiting(row: Pick<IndexRow, 'sharing'> | undefined): b
 }
 
 export const savedToastText = (row: Pick<IndexRow, 'sharing'> | undefined): string =>
-  isShared(row) ? "Saved. Everyone it's shared with sees the change right away." : 'Saved.'
+  isShared(row)
+    ? "Agent saved. Everyone it's shared with sees the change right away."
+    : 'Agent saved.'
 
 const groupWords = (groups: string[]): string =>
   groups.length === 1 ? (groups[0] ?? '') : `${groups.length} groups`
