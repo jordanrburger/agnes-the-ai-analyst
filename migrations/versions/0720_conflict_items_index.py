@@ -5,8 +5,8 @@ import logging
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0719_conflict_items_index"
-down_revision = "0718_session_event_telemetry_row"
+revision = "0720_conflict_items_index"
+down_revision = "0719_section_vectors_in_row"
 branch_labels = None
 depends_on = None
 

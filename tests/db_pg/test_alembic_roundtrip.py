@@ -378,11 +378,14 @@ def test_section_embedding_without_pgvector_is_real_array_and_converts_once_it_a
     assert repo.vector_enabled() is False
 
     _skip_without_pgvector(pg_engine_at_head)
+    assert repo.ensure_inline_vectors() is True
     assert repo.enable_vector() is True
     assert str(_embedding_type(pg_engine_at_head)).startswith("vector")
     assert repo.vector_enabled() is True
     with pg_engine_at_head.connect() as conn:
         assert conn.execute(sa.text("SELECT CAST('[1,2,3]' AS vector)::text")).scalar() == "[1,2,3]"
+        stored = "SELECT attstorage FROM pg_attribute WHERE attrelid = 'artifact_search_sections'::regclass AND attname = 'embedding'"
+        assert conn.execute(sa.text(stored)).scalar() == "m"
 
 
 @pytest.mark.parametrize(
