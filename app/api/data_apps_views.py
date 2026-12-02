@@ -967,7 +967,7 @@ async def read_data_app_progress(
     """How far along ``report`` (for example ``close``) is for ``period``, from the app's own data.
 
     The app declares which read action answers this in ``progress`` in ``agnes-config/views.json``;
-    It runs as the person asking, so they only see what they may see in the app.
+    it runs as the person asking, so they only see what they may see in the app.
     """
     return await run_in_threadpool(_read_progress, slug, report, period, user)
 
