@@ -764,7 +764,6 @@
 }
 
 @media (max-width: 640px) {
-
   .agents-edit-template__pair {
     grid-template-columns: 1fr;
   }
