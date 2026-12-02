@@ -625,7 +625,7 @@ to something you will recognize later. A title is plain text of up to 200
 characters: line breaks, control characters and invisible formatting
 characters (such as right-to-left overrides or zero-width spaces) are refused.
 
-Where your administrator has turned on the [Chief of Staff](/documentation/chief-of-staff),
+Where your administrator has turned on [one agent per person](/documentation/your-agent),
 your home conversation with {{ brand }} is pinned at the top of the list: your morning brief, schedule
 results, artifact updates, the daily digest and questions handed over to you arrive there.
 

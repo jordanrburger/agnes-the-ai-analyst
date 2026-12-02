@@ -1,6 +1,6 @@
-# Give my Chief of Staff what this laptop knows about me
+# Give my agent what this laptop knows about me
 
-Goal: my Chief of Staff in Agnes (my personal agent) learns who I am, what I work on and how I work from what I already did and wrote down on this machine, so it does not ask me again. It gets only the items I approve, each one short, in my own words, with no secret in it.
+Goal: my own agent in Agnes (my Default agent) learns who I am, what I work on and how I work from what I already did and wrote down on this machine, so it does not ask me again. It gets only the items I approve, each one short, in my own words, with no secret in it.
 
 Extra places to look: the ones I name when you ask.
 
@@ -36,7 +36,7 @@ Draft short notes, one fact each, in these groups:
 2. How I work: how I want answers written, the tools I use, my working hours and habits, what annoys me.
 3. My projects: what each one is and where it stands, one note per project, with the month the state is from ("as of October 2026"), since a project's state goes stale.
 4. People: who I work with and on what (names and roles only).
-5. Preferences and rules: things the Chief of Staff must always or never do. The corrections and preferences I repeat in my sessions belong here: they tell the Chief of Staff how I want an agent to work for me.
+5. Preferences and standing instructions: things my agent must always or never do. The corrections and preferences I repeat in my sessions belong here: they tell my agent how I want an agent to work for me.
 
 Never draft a note that holds a password, a token, an API key, a private key, a connection string, a customer's name, a personal identification number, health or salary information, or a whole file's content. When a fact sits next to a secret, keep the fact and leave the secret out. Leave out instructions that only make sense to a coding agent in one repository (build commands, lint rules, code style).
 
@@ -44,16 +44,16 @@ Write each note as a plain sentence about me, at most two sentences, without a f
 
 ## Review with me
 
-Think about what my Chief of Staff needs to act as me, not about what the files hold: it needs my role, my projects and their state, my people, how I write and decide, and my rules. Do not copy the files.
+Think about what my agent needs to act as me, not about what the files hold: it needs my role, my projects and their state, my people, how I write and decide, and my standing instructions. Do not copy the files.
 
-Also draft an **About me** section: short Markdown, at most about 30 lines, under the headings Role, Projects, People and How I work, built from the same facts. My Chief of Staff reads it at the start of every conversation; the memory notes hold the detail.
+Also draft an **About me** section: short Markdown, at most about 30 lines, under the headings Role, Projects, People and How I work, built from the same facts. My agent reads it at the start of every conversation; the memory notes hold the detail.
 
-Show me the About me section first, then the notes as one numbered list, grouped as above. Mark each note as a **memory** note or a **rule**: a rule is something the Chief of Staff must always or never do ("never nudge my manager", "answer in Czech"); every other item is a memory note. Then ask which items to send (the About me section, all notes, none, or numbers) and whether to change any wording. Send nothing before I answer. When I change an item, show it again before you send it.
+Show me the About me section first, then the notes as one numbered list, grouped as above. Mark each note as a **memory** note or a **standing instruction**: a standing instruction is something my agent must always or never do ("never nudge my manager", "answer in Czech"); every other item is a memory note. Then ask which items to send (the About me section, all notes, none, or numbers) and whether to change any wording. Send nothing before I answer. When I change an item, show it again before you send it.
 
 ## Send what I approved
 
-1. Run `agnes cos show` to check that I have a Chief of Staff. When it says there is none, stop and tell me the reason it gives.
-2. When I approved the About me section: pipe it into `agnes cos about -`.
-3. For each approved memory note: `agnes cos remember "<note>"` (or pipe the note into `agnes cos remember -` when it has quotes in it).
-4. For each approved rule: `agnes cos rule "<rule>"` (or pipe it into `agnes cos rule -`).
-5. Run `agnes cos show --instructions`, `agnes cos memories` and `agnes cos rules` and show me its About section, the notes and the rules it now has. Tell me how many items you sent, which ones failed and why, and that I can remove a note on the Agents page or ask my Chief of Staff to forget it.
+1. Run `agnes my-agent show` to check that I have an agent of my own. When it says there is none, stop and tell me the reason it gives.
+2. When I approved the About me section: pipe it into `agnes my-agent about -`.
+3. For each approved memory note: `agnes memory notes add "<note>"`.
+4. For each approved standing instruction: `agnes my-agent instruction "<instruction>"` (or pipe it into `agnes my-agent instruction -` when it has quotes in it).
+5. Run `agnes my-agent show --instructions`, `agnes memory notes list` and `agnes my-agent instructions` and show me its About section, the notes and the standing instructions it now has. Tell me how many items you sent, which ones failed and why, and that I can remove a note with `agnes memory notes remove <id>` or ask my agent to forget it.

@@ -872,16 +872,12 @@ A person's saved place where changes to the Artifacts they watch go: their agent
 _Avoid_: Channel (on its own), delivery target
 
 **Personal agent**:
-The one agent profile bound to each person. It watches their own Artifact events and tells them in Agnes only when a change matters to them; where the instance gives everyone a Chief of Staff, it is that Chief of Staff, which is the person's Default agent. It is provisioned when they first follow something (or, with the Chief of Staff, when they sign in) and can never be shared or deleted by them. An admin may offer it to members of some groups only. Not a Watch, which only delivers.
+The one agent profile bound to each person. It watches their own Artifact events and tells them in Agnes only when a change matters to them; where the instance binds each person's Default agent to them (the `chief_of_staff` switch), it is that Default agent. It is provisioned when they first follow something (or, with that switch on, when they sign in) and can never be shared or deleted by them. An admin may offer it to members of some groups only. Not a Watch, which only delivers.
 _Avoid_: Assistant, bot, notifier
 
-**Chief of Staff**:
-The role a person's Default agent plays where the instance gives everyone one (the `chief_of_staff` switch): it works for that person with their own context, connections and memory, reads an About section the person writes at the start of every conversation, keeps their schedules, artifact updates and digest in one pinned home conversation, answers `agnes ask` and `agnes chat` without an agent name, and is where they land after signing in. It is shown under the product brand ("Agnes"); "Chief of Staff" names the role, not a second assistant. A separate Chief of Staff or artifact agent a person had before is merged into their Default agent once and retired. Not an agent someone builds or shares.
-
 **Default agent**:
-The one agent every person has from their first sign-in, shown under the product brand ("Agnes"): every chat that names no agent runs as it, it uses the person's own memory notebook and authority, and it cannot be deleted, shared or renamed. Where the instance turns on the Chief of Staff, the Default agent is the person's Chief of Staff. It is not listed among Agents, which are the person's AI colleagues.
-_Avoid_: Agnes (as a second assistant beside the Chief of Staff), the plain chat agent
-_Avoid_: Executive assistant, CoS (in text people read)
+The one agent every person has from their first sign-in, shown under the product brand ("Agnes"): every chat that names no agent runs as it, it uses the person's own memory notebook and authority, and it cannot be deleted, shared or renamed. Where the instance turns on one agent per person (the `chief_of_staff` switch), it works for that person with their own context, connections and memory, reads an About section the person writes at the start of every conversation, keeps their schedules, artifact updates and digest in one pinned home conversation, answers `agnes ask` and `agnes chat` without an agent name, and is where they land after signing in. A separate agent a person had before for this is merged into their Default agent once and retired. It is not listed among Agents, which are the person's AI colleagues.
+_Avoid_: Chief of Staff, CoS, executive assistant, Agnes (as a second assistant beside it), the plain chat agent
 
 **Wake**:
 One autonomous run of a Personal agent over a batch of the person's Artifact events, in a worker job with no session. It ends in a recorded disposition for every event, never in a chat transcript. Not a chat turn or a scheduled run.

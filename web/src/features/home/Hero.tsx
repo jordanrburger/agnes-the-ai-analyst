@@ -60,9 +60,9 @@ export function Hero({ name, brand, brandShort, onboarded, overviewHtml, support
             on the same gap.
           </DashboardHero.Description>
           <DashboardHero.Description>
-            Think of it as your <em>AI Chief of Staff</em> — it lives in a folder on your computer,
-            gives you access to company data and curated skills, and lets you share your own skills
-            and plugins back to the team. You run all your projects inside and it learns from it.
+            Think of it as <em>your own AI agent</em> — it lives in a folder on your computer, gives
+            you access to company data and curated skills, and lets you share your own skills and
+            plugins back to the team. You run all your projects inside and it learns from it.
           </DashboardHero.Description>
           <DashboardHero.Actions>
             {onboarded ? null : (
