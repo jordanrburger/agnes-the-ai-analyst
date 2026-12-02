@@ -298,7 +298,10 @@ def test_batched_copy_matches_a_single_frame_copy_pg(_env, monkeypatch):
         reference = _open_duckdb(":memory:")
         rows = pg.exec_driver_sql(source).mappings().all()
         reference.register("frame", pd.DataFrame(list(rows)))
-        reference.execute("CREATE TABLE copied AS SELECT * FROM frame")
+        reference.execute(
+            "CREATE TABLE copied AS SELECT * REPLACE "
+            "(CAST(empty_int AS BIGINT) AS empty_int, CAST(empty_flag AS BOOLEAN) AS empty_flag) FROM frame"
+        )
 
         table = access.INTERNAL_TABLES_BY_ID["agnes_audit"]
         local = access._local_table(table)
@@ -489,5 +492,6 @@ def test_pushed_filters_leave_the_answer_unchanged_pg(_env):
         "WHERE username IN ('a', 'b') AND started_at BETWEEN now() - INTERVAL 35 DAY AND now()": [(5,)],
         "SELECT (SELECT count(*) FROM agnes_sessions_everyone), count(*) FROM agnes_sessions_everyone "
         "WHERE username = 'b'": [(6, 4)],
+        "SELECT count(*) FROM agnes_sessions_everyone WHERE username = 'b' AND primary_model LIKE 'claude%'": [(0,)],
     }
     assert {sql: _everyone_query(sql) for sql in answers} == answers

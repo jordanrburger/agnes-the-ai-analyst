@@ -22,7 +22,7 @@ def _pushed(sql):
         f"WITH {TABLE} AS (SELECT 'b' AS username) SELECT * FROM {TABLE} WHERE username = 'a'",
         f"SELECT started_at + INTERVAL 1 DAY AS started_at FROM {TABLE} WHERE started_at > now()",
         f"SELECT * FROM {TABLE} WHERE username = '50%'",
-        f"SELECT * FROM {TABLE} WHERE started_at > now()" + " - INTERVAL 1 DAY" * 1500,
+        f"SELECT * FROM {TABLE} WHERE username IN ('x\\', ') OR TRUE --')",
     ],
 )
 def test_filters_that_are_not_provably_safe_stay_in_duckdb(sql):
@@ -37,3 +37,11 @@ def test_conjuncts_on_the_table_are_pushed():
 
     assert pushed[0] == TextIn("username", ("a", "b"))
     assert pushed[1].column == "started_at" and pushed[1].high is None
+
+
+def test_a_deeply_nested_filter_falls_back_instead_of_failing():
+    many_conditions = " AND ".join(["username = 'a'"] * 1500)
+    many_intervals = "started_at > now()" + " - INTERVAL 1 DAY" * 5000
+
+    assert _pushed(f"SELECT * FROM {TABLE} WHERE {many_conditions}") == (TextIn("username", ("a",)),)
+    assert isinstance(_pushed(f"SELECT * FROM {TABLE} WHERE {many_intervals}"), tuple)

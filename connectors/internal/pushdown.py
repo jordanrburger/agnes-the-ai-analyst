@@ -12,7 +12,7 @@ from src.sql_ident import quote_ident, quote_literal
 
 _SLACK = timedelta(days=2)
 _MAX_IN_VALUES = 1000
-_SAFE_TEXT_RE = re.compile(r"^[^\x00%]{1,500}$")
+_SAFE_TEXT_RE = re.compile(r"^[^\x00%\\]{1,500}$")
 _TIME_TYPES = frozenset({"timestamp without time zone", "timestamp with time zone", "date"})
 _TEXT_TYPES = frozenset({"text", "character varying"})
 _UNIT_SECONDS = {

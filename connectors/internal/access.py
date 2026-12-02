@@ -1258,7 +1258,7 @@ def _internal_copy_error(exc: Exception) -> Exception:
 
 def _duckdb_type_of_copied_column(pg_oid: int, non_null: int, rows: int) -> str | None:
     if not non_null:
-        return "INTEGER"
+        return _DUCKDB_TYPE_OF_EMPTY_PG_COLUMN.get(pg_oid, "VARCHAR")
     if pg_oid in _PG_INTEGER_OIDS and non_null < rows:
         return "DOUBLE"
     return _DUCKDB_TYPE_BY_PG_OID.get(pg_oid)
@@ -1359,7 +1359,8 @@ def _copy_rows_from_pg(pg, conn, table: InternalTable, query: str, give_up_at: f
     ) as result:
         col_names = list(result.keys())
         description = result.cursor.description
-        integer_cols = {column[0] for column in description if column[1] in _PG_INTEGER_OIDS}
+        pg_types = {column[0]: column[1] for column in description}
+        integer_cols = {name for name, pg_oid in pg_types.items() if pg_oid in _PG_INTEGER_OIDS}
         pending: list = []
         pending_bytes = 0
         for row in result.mappings():
@@ -1388,7 +1389,10 @@ def _copy_rows_from_pg(pg, conn, table: InternalTable, query: str, give_up_at: f
     def projected(name: str, nulls: set[str]) -> str:
         if name not in nulls:
             return quote_ident(name)
-        null_type = "DOUBLE" if name in integer_cols and name not in always_null else '"NULL"'
+        if name in always_null:
+            null_type = _DUCKDB_TYPE_OF_EMPTY_PG_COLUMN.get(pg_types[name], "VARCHAR")
+        else:
+            null_type = "DOUBLE" if name in integer_cols else '"NULL"'
         return f"CAST(NULL AS {null_type}) AS {quote_ident(name)}"
 
     selects = [
@@ -1471,6 +1475,7 @@ def _materialized_internal_duckdb(
                         _bound_pg_statements(pg, give_up_at)
                         _raise_if_over_materialisation_cap(pg, table, where)
                 for table, _, _, select_list, where in sources:
+                    _bound_pg_statements(pg, give_up_at)
                     _copy_rows_from_pg(
                         pg,
                         conn,
