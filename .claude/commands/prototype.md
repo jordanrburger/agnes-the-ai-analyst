@@ -13,7 +13,7 @@ The person is never asked a git question. Branches, commits and the launcher
 are yours; tell them only what the steps below say to tell them.
 
 Before anything else tell the person, in one sentence in their language, that
-you are building it, that it takes about an hour, and that they get one
+you are building it and that they get one
 message when it is ready to open. Then say nothing until the result.
 
 `/prototype` is a choice for this request only: do not run

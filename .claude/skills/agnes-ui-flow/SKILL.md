@@ -113,7 +113,7 @@ counts; the gate prints each exact path. The scripts are in
    with data of the person's own; then redo the `setup first:` steps of the
    inventory, so the next look starts from the same world.
    In prototype mode the person gets two messages: one sentence at the start
-   (you are building it, about an hour) and the result. Before you write the
+   (you are building it) and the result. Before you write the
    result run `python3 scripts/dev/ui_flow.py status` and write only when
    nothing is unmet.
 6. **The note of what was checked**, written after the last UI change, at
