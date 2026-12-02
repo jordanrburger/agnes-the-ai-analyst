@@ -20,6 +20,80 @@ CalVer image tags (`stable-YYYY.MM.N`, `dev-YYYY.MM.N`) are produced for every C
 
 ### Internal
 
+## [2026.49.8] - 2026-12-02
+
+### Added
+- **Change an account's email and merge a duplicate account, behind a rollout
+  switch.** With the `account_email_change_and_merge` switch on (off by
+  default, Postgres instances), an admin can change a person's email with
+  `agnes admin change-email` (everything stored under the old address follows,
+  `--relink` for an identity provider that created a new user) and fold a
+  duplicate account into the original with `agnes admin merge-accounts`
+  (dry run first; a merge cannot be undone). After a merge, the duplicate's
+  personal access tokens, the tokens of the agents that moved with it and its
+  connected MCP clients keep working as the original account, except when
+  the duplicate was already deactivated: then its credentials are revoked,
+  its group memberships, access grants, connections to outside systems and
+  phone PIN stay with it, its phone numbers are released so the person can
+  verify them again on the original, and its agents and workflows are
+  paused. An account signed in through single sign-on now follows the email
+  its identity provider asserts, and the audit log records the cases where it
+  keeps its email and why. The admin guide has the runbook.
+- **An artifact edit can change the title, summary and keywords in the same new version.** The new
+  `set_meta` operation of `artifact_edit` (REST `POST /api/artifacts/{id}/edits`, MCP `artifact_edit`, CLI
+  `agnes artifact edit --title/--summary/--keywords`) works on single HTML and composed versions, alone or with
+  text, block and data operations, under the same newest-version check, idempotency key and receipt; the
+  receipt's `metadata_changed` names what changed. Fields left out keep the newest version's values, an empty
+  summary or keyword list clears it, and an empty title is refused. Access, data, mode and design cannot be
+  changed this way. Behind the existing `artifact_content_and_design_separation` switch.
+- **Undecided definitions appear on their Brain Page.** Under Brain autopilot, a business term or metric that people asked about and nobody has settled is written on the Brain Page about its subject, in a short "Not settled yet" part, never as a fact. It appears nowhere else and nobody is notified. One with no matching page waits until a page covers its subject, and the line goes away once a stored fact settles it.
+
+### Changed
+- **Artifact search with `better_search` on stops at 30 nearest artifacts instead of 100.** A search that finds 30 readable artifacts among the nearest sections no longer widens to 1,000 or 2,000 sections and no longer runs the exact scan, which takes over a second on 46,000 sections. The candidates are what the nearest pass found, at least 30, so results deeper in the list can differ from before and paging can end earlier. A reader who can see fewer than 30 matching artifacts still gets the exact scan.
+- **One source gap per subject under Brain autopilot.** Each remark from a conversation is sorted into a definition, a brief, a data request, an open question or dropped. A brief is one gap per table, table to build or access setup, rewritten as more remarks join it; briefs that name one table differently, by a column, a symptom or a view of it, are merged into one on each run. The open backlog is sorted the same way once: remarks about the same subject merge; gaps placed as a definition, a data request or dropped close with a note naming the place, and gaps sorted as a question stay open.
+- **Conversation analysis records access problems.** When a person could not reach data the organization has, for example access was denied or a table was outside what they may see, the signals prompt now records it as a source gap instead of dropping it. With corporate memory on, analyst-upload sessions are analysed once more under the new wording.
+
+### Fixed
+- **Brain autopilot sorting no longer runs out of output room.** The calls that sort conversation remarks, join questions, write and fold briefs and place undecided definitions now answer without extended thinking and with more room for the reply, so they stop failing as truncated. A sort that fails for any other reason now counts toward the three attempts a backlog item gets, so it is never retried on every run.
+- **A large Keboola table no longer fails to refresh with an out-of-memory error on the CSV path.** An instance whose Keboola project refuses parquet export reads tables as CSV; DuckDB then reserved a 1 GiB block for every file and a table that needed a little more than the rest of the 2 GiB cap failed on each sync, so its data stayed stale. The CSV read now uses a fixed 128 MiB buffer; cells up to 64 MiB still load as before.
+- **Server errors include the request ID.** Find it in the response body and the `X-Request-ID` header, including for errors from MCP and request middleware. SCIM and upstream responses carry the Agnes ID in the header.
+- **Kept numbers of certified queries over CRM inputs keep their rows.** A
+  per-reader report reopened after a restart, or after the morning preparation,
+  showed its certified numbers empty while plain queries showed theirs; the kept
+  result now holds the rows, and the page counts those numbers as computed. A
+  certified number kept before this fix without its rows is computed again on
+  the next open; the report's other kept numbers still show at once.
+- **Kept numbers show at once even when a page reads the same query in two
+  places**, for example a chart and its provenance note. Before, the second
+  reader waited for the full refresh; now every reader of that query gets the
+  kept numbers until fresh ones arrive, a refusal drops them or their 72-hour
+  lifetime ends, after which the page asks for live data again.
+- **A chat no longer fails with a raw git error when its agent runs `agnes refresh-marketplace`.**
+  In a chat sandbox the command, and `agnes update`, `agnes onboard` and `agnes global enable`, now
+  stop at once and say that plugins come with the conversation and a plugin added during a chat
+  arrives in a new conversation; `agnes auth import-token` refuses, since the chat signs the CLI in.
+  Adding or removing a plugin from a chat (`agnes marketplace add`/`remove`, the
+  `marketplace_add`/`marketplace_remove` tools) says to start a new conversation instead of pointing
+  at `/update-agnes-plugins`.
+- **Marking an uploaded session private no longer drops its tokens.** Removing a
+  transcript that was merged into a telemetry session, by marking the session
+  private or deleting the upload, now restores the telemetry it had replaced
+  instead of deleting it, so the session keeps all its tokens. A transcript
+  uploaded after the session went on also no longer drops the newer model
+  calls telemetry recorded without request ids. Tokens already lost this way
+  do not come back.
+- **On an instance with the connector UI off, `/connect` no longer recommends the claude.ai
+  connector.** With `mcp.connector_ui_enabled` off, `/connect`, `/home` and the user docs hide
+  only the Claude connector (claude.ai, Claude desktop) and ChatGPT, which reach Agnes from their
+  vendor's cloud. Claude Code, Codex, Cursor, VS Code and the token setup on `/mcp-connect` stay.
+  See [Connecting your AI tools](/documentation/connect-your-tools).
+
+### Removed
+
+### Internal
+- `docs/DEPLOYMENT.md` and the `agnes-search-setup` skill say that resizing a VM does not raise the container CPU caps, and that RAM matters more than vCPU for the search index.
+- Migration `0708_drop_data_app_signals` now follows `0698_agent_flags`, the head of the 2026.49 patch line, and `0709_artifact_prepared_numbers` is the merge point with `0707_chat_message_copied_from`. The renumbered-revision repairs for the earlier `drop_data_app_signals` ids now also apply `0709_artifact_prepared_numbers` and stamp it. No schema or data change. A database that a main build left at exactly `0708_drop_data_app_signals` is restamped to `0707_chat_message_copied_from` and `0708_drop_data_app_signals`, with the application stopped, before this build starts on it.
+
 ## [2026.49.7] - 2026-12-01
 
 ### Added
