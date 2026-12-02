@@ -245,6 +245,7 @@ def test_done_needs_every_inventory_state_captured_a_note_and_a_review_that_walk
         os.utime(review_file, (newer + extra, newer + extra))
         flow.count_review_round(sandbox.root)
     assert sandbox.codes() == ["state-capture", "state-capture", "note-stale"]
+    assert flow.review_rounds(sandbox.root) == flow.MAX_REVIEW_ROUNDS
     assert "limit" in flow.review_round_refusal(sandbox.root)
     walked = review_file.read_text()
     review_file.write_text(walked.replace("State page:", "State pg:"))

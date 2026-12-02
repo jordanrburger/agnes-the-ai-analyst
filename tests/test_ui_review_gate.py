@@ -80,7 +80,11 @@ def test_a_session_is_held_once_per_real_change_and_released_only_by_a_review(tm
     gate._git(str(repo), *git, "commit", "-qm", "base")
     gate._git(str(repo), "checkout", "-qb", "feature")
     monkeypatch.setattr(gate, "flow_stop", lambda *args: None)
-    monkeypatch.setattr(gate, "ui_flow", lambda: types.SimpleNamespace(pre_edit_reason=lambda root, paths: None))
+    monkeypatch.setattr(
+        gate,
+        "ui_flow",
+        lambda: types.SimpleNamespace(expect_review_rounds=lambda root: None, pre_edit_reason=lambda root, paths: None),
+    )
 
     def event(name: str, **extra: object) -> dict | None:
         return gate.handle(name, {"session_id": "s1", "cwd": str(repo), **extra})
@@ -146,7 +150,13 @@ def test_a_ui_change_made_from_the_shell_is_held_to_the_same_steps_as_an_edit(tm
     gate._git(str(repo), "checkout", "-q", "main")
     monkeypatch.setattr(gate, "flow_stop", lambda *args: None)
     entry = "start local Agnes first"
-    monkeypatch.setattr(gate, "ui_flow", lambda: types.SimpleNamespace(pre_edit_reason=lambda root, paths: entry))
+    monkeypatch.setattr(
+        gate,
+        "ui_flow",
+        lambda: types.SimpleNamespace(
+            expect_review_rounds=lambda root: None, pre_edit_reason=lambda root, paths: entry
+        ),
+    )
     calls = iter(range(100))
 
     def event(name: str, session: str = "s1", **extra: object) -> dict | None:
@@ -220,7 +230,11 @@ def test_a_ui_change_made_from_the_shell_is_held_to_the_same_steps_as_an_edit(tm
     rollback = told(shell(lambda: gate._git(str(repo), "checkout", "-q", "--", gate.PATTERNS_DIR)))
     assert "ExportPanel.tsx" in rollback and "approval" not in rollback
 
-    monkeypatch.setattr(gate, "ui_flow", lambda: types.SimpleNamespace(pre_edit_reason=lambda root, paths: None))
+    monkeypatch.setattr(
+        gate,
+        "ui_flow",
+        lambda: types.SimpleNamespace(expect_review_rounds=lambda root: None, pre_edit_reason=lambda root, paths: None),
+    )
     for doc in (gate.CATALOGUE, gate.PLAYBOOK):
         event("post-read", "s2", tool_input={"file_path": str(repo / doc)})
 

@@ -704,6 +704,7 @@ def handle(event: str, payload: dict) -> dict | None:
         return None
 
     if event == "stop":
+        ui_flow().expect_review_rounds(root)
         if has_state(session_name):
             unfinished = unfinished_shell_changes(root, session_name)
             if unfinished:

@@ -738,9 +738,19 @@ def review_rounds(root: Path) -> int:
 
 def write_review_rounds(root: Path, rounds: int, seen: str) -> None:
     path = evidence(sandbox_of(root), mode_of(root), ROUNDS)
-    if path is not None and (rounds or path.is_file()):
+    if path is not None:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(f"{rounds} {seen}")
+
+
+def rounds_are_reset_by_hooks(root: Path) -> bool:
+    path = evidence(sandbox_of(root), mode_of(root), ROUNDS)
+    return path is not None and path.is_file()
+
+
+def expect_review_rounds(root: Path) -> None:
+    if not rounds_are_reset_by_hooks(root):
+        write_review_rounds(root, 0, "")
 
 
 def review_version(root: Path) -> str:
@@ -792,7 +802,8 @@ def review_todo(root: Path, sandbox: Sandbox, mode: str, stamp: str | None) -> T
     signed = REVIEW_SIGNATURE.match(text)
     if signed is None or len(text) < REVIEW_MIN_CHARS:
         return Todo("review", how + f"{where} (the file there is not a review written by the reviewer)" + after)
-    count_review_round(root)
+    if rounds_are_reset_by_hooks(root):
+        count_review_round(root)
     capped = review_rounds(root) >= MAX_REVIEW_ROUNDS
     if capped:
         how = (
