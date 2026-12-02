@@ -2383,7 +2383,7 @@ async def lifespan(app):
         try:
             from app.auth.system_users import ensure_brain_score_runner_user
 
-            ensure_brain_score_runner_user()
+            await asyncio.to_thread(ensure_brain_score_runner_user)
         except Exception as e:
             logger.warning("Could not seed brain-score-runner user: %s", e)
 

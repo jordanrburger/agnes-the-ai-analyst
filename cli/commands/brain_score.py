@@ -83,9 +83,14 @@ def _candidates(rows: list[dict]) -> str:
     return "\n".join(lines)
 
 
-def _resolve_set(ref: str, archived: bool = False) -> str:
+def _resolve_set(ref: str, archived: bool | None = False) -> str:
     wanted = ref.strip()
-    rows = _ok(api_get(f"{_BASE}/sets", params={"archived": "true" if archived else "false"}))["data"]
+    flags = (False, True) if archived is None else (archived,)
+    rows = [
+        r
+        for flag in flags
+        for r in _ok(api_get(f"{_BASE}/sets", params={"archived": "true" if flag else "false"}))["data"]
+    ]
     by_id = [r for r in rows if r["id"] == wanted]
     if by_id:
         return by_id[0]["id"]
@@ -707,7 +712,7 @@ def list_runs(
 
     Runs live only on the server, so there is no --scope; the output says source: server.
     """
-    set_id = _resolve_set(set_ref)
+    set_id = _resolve_set(set_ref, archived=None)
     body = _ok(api_get(f"{_BASE}/sets/{encode_segment(set_id)}/runs", params={"limit": limit}))
     if _emit(body, as_json):
         return

@@ -21,6 +21,12 @@ class StaleExpectation(Exception):
         self.persona_id = persona_id
 
 
+class ActiveRunExists(Exception):
+    def __init__(self, run_id: str) -> None:
+        super().__init__(run_id)
+        self.run_id = run_id
+
+
 def _new_id(prefix: str) -> str:
     return f"{prefix}_{secrets.token_hex(8)}"
 
@@ -608,6 +614,28 @@ class BrainScoreRepository:
         agnes_version: str,
     ) -> tuple[dict, bool]:
         with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("SELECT pg_advisory_xact_lock(:k)"), {"k": _advisory_key(f"brain_score_set_runs:{set_id}")}
+            )
+            earlier = _one(
+                conn.execute(
+                    sa.text("SELECT * FROM brain_score_runs WHERE set_id = :s AND idempotency_key = :k"),
+                    {"s": set_id, "k": idempotency_key},
+                )
+            )
+            if earlier is not None:
+                return earlier, False
+            active = _one(
+                conn.execute(
+                    sa.text(
+                        "SELECT id FROM brain_score_runs WHERE set_id = :s AND status IN ('queued', 'running') "
+                        "ORDER BY started_at DESC, id DESC LIMIT 1"
+                    ),
+                    {"s": set_id},
+                )
+            )
+            if active is not None:
+                raise ActiveRunExists(active["id"])
             row = conn.execute(
                 pg_insert(self._runs)
                 .values(
@@ -622,16 +650,9 @@ class BrainScoreRepository:
                     idempotency_key=idempotency_key,
                     agnes_version=agnes_version,
                 )
-                .on_conflict_do_nothing(index_elements=["set_id", "idempotency_key"])
                 .returning(*self._runs.c)
-            ).first()
-            if row is not None:
-                return _row(row), True
-            existing = conn.execute(
-                sa.text("SELECT * FROM brain_score_runs WHERE set_id = :s AND idempotency_key = :k"),
-                {"s": set_id, "k": idempotency_key},
             ).one()
-            return _row(existing), False
+            return _row(row), True
 
     def get_run(self, run_id: str) -> dict | None:
         with self._engine.connect() as conn:
