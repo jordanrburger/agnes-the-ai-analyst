@@ -2483,6 +2483,10 @@ def _bounded_number_rules() -> dict[tuple[str, ...], _BoundedNumberRule]:
     from app.instance_config import (
         AGENT_FINDINGS_FLOAT_BOUNDS,
         AGENT_FINDINGS_INT_BOUNDS,
+        BRAIN_SCORE_BUDGET_BOUNDS,
+        BRAIN_SCORE_PARALLEL_BOUNDS,
+        BRAIN_SCORE_TIMEOUT_BOUNDS,
+        BRAIN_SCORE_WEIGHT_DEFAULTS,
         COMPANY_DECISIONS_BOUNDS,
         MEMORY_CHECK_BUDGET_BOUNDS,
         MEMORY_CHECK_MARGIN_BOUNDS,
@@ -2490,10 +2494,6 @@ def _bounded_number_rules() -> dict[tuple[str, ...], _BoundedNumberRule]:
         MEMORY_CHECK_RUNS_BOUNDS,
         MEMORY_FAST_PATH_CATCH_TARGET_BOUNDS,
         MEMORY_KEEP_QUOTED_MIN_CHARS_BOUNDS,
-        BRAIN_SCORE_BUDGET_BOUNDS,
-        BRAIN_SCORE_PARALLEL_BOUNDS,
-        BRAIN_SCORE_TIMEOUT_BOUNDS,
-        BRAIN_SCORE_WEIGHT_DEFAULTS,
         MEMORY_MIN_DISTINCT_USERS_BOUNDS,
         MEMORY_RECHECK_INTERVAL_BOUNDS,
         MEMORY_STALE_AFTER_BOUNDS,
@@ -6641,7 +6641,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "sourced": {
                     "kind": "float",
                     "default": 0.75,
-                    "hint": "Points for a right answer found by a source Agnes cites but does not trust yet. Between 0 and 1. Read on every call.",
+                    "hint": "Points for a right answer found by a source the assistant cites but does not trust yet. Between 0 and 1. Read on every call.",
                 },
                 "improvised": {
                     "kind": "float",

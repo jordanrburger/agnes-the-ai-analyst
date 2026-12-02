@@ -3893,7 +3893,7 @@ FIELDS: dict[str, _Field] = {
         "area": "knowledge",
         "group": "Brain Score",
         "tier": "advanced",
-        "help": "Share of a question's points an answer earns when a source Agnes cites but does not trust yet gave it. Between 0 and 1.",
+        "help": "Share of a question's points an answer earns when a source the assistant cites but does not trust yet gave it. Between 0 and 1.",
     },
     "brain_score.weights.improvised": {
         "label": "Points for a right answer from nothing stored",

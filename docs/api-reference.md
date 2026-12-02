@@ -1728,7 +1728,7 @@ Admin only. `transcript_access`, `audit_log_access` and `full_data_access` are l
 - /api/admin/brain-score/definitions
 
 Admin only. Admins write Brain Score sets: questions, each with a plain-words
-expected answer per persona (a real person whose access a run uses). Agnes
+expected answer per persona (a real person whose access a run uses). The server
 derives the checks from an expected answer when it is saved; an answer with
 nothing to check is refused with 422 `no_checkable_claim` at the field that
 holds it, and nothing is saved.
@@ -1750,7 +1750,7 @@ holds it, and nothing is saved.
   order.
 - `POST /sets/{set_id}/personas` `{user_id, label?}` adds a persona; it needs
   a person's own credential and answers 403 `persona_not_permitted` unless the
-  caller may view Agnes as that person, 422 `persona_inactive` or
+  caller may view as that person, 422 `persona_inactive` or
   `persona_not_a_person` for a deactivated or non-person account.
   `DELETE /personas/{persona_id}` removes one.
 - `GET /people?q=` lists at most 20 active people the caller may view as (the
