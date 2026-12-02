@@ -98,10 +98,10 @@ def test_a_push_chained_after_a_commit_is_refused_until_split(tmp_path):
 def test_the_checked_tree_is_the_commit_not_the_working_tree(tmp_path):
     root = _repo(tmp_path)
     (root / "a.txt").write_text("uncommitted")
-    head = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+    head = pre_pr_guards._git(root, "rev-parse", "HEAD").strip()
     with checkout(root, head) as tree:
         assert tree != root and (tree / "a.txt").read_text() == "a"
-    subprocess.run(["git", "-C", str(root), "checkout", "a.txt"], check=True)
+    pre_pr_guards._git(root, "checkout", "a.txt")
     with checkout(root, head) as tree:
         assert tree == root
 
