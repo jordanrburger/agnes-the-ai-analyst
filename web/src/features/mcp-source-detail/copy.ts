@@ -61,6 +61,13 @@ export function subtitleText(source: MCPSourceDetail): string {
   return host ? `${source.transport} · ${host}` : (source.transport ?? '')
 }
 
+export function settingsSummary(source: MCPSourceDetail): string {
+  const target = source.transport === 'stdio' ? source.command : source.url
+  return [source.transport, target, source.enabled ? 'Enabled' : 'Disabled']
+    .filter((part): part is string => Boolean(part))
+    .join(' · ')
+}
+
 export function vaultStatus(source: MCPSourceDetail): { text: string; tone: 'ok' | 'muted' } {
   if (source.has_vault_secret) {
     const since = source.vault_secret_updated_at

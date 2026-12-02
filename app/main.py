@@ -823,6 +823,7 @@ from app.api.admin_cards import router as admin_cards_router
 from app.api.admin_push_secrets import router as admin_push_secrets_router
 from app.api.admin_reports import router as admin_reports_router
 from app.api.admin_route_compare import router as admin_route_compare_router
+from app.api.brain_score import router as brain_score_router
 from app.api.admin_service_accounts import router as admin_service_accounts_router
 from app.api.own_groups import router as own_groups_router
 from app.api.service_problems import router as service_problems_router
@@ -4462,6 +4463,7 @@ def create_app() -> FastAPI:
     app.include_router(admin_session_taxonomy_findings_router)
     app.include_router(admin_usage_router)
     app.include_router(admin_route_compare_router)
+    app.include_router(brain_score_router)
     app.include_router(admin_usage_summary_router)
     app.include_router(conversations_export_router)
     app.include_router(admin_reports_router)

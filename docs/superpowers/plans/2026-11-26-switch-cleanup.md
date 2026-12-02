@@ -109,7 +109,7 @@ so it is a real per-instance setting even though every instance has it on today.
 | `agnes_private_everywhere` | `features.agnes_private_everywhere` | `app/version.py`, `docs/ecosystem-map.md`, `docs/initial-workspace-override.md` |
 | `admin_server_resources` | `features.admin_server_resources` | `app/api/admin_dashboard.py`, `app/web/admin_signals.py`, `app/user_docs/admin-guide.md` |
 | `telemetry_session_download` | `features.telemetry_session_download` | `app/api/me_stats.py`, `app/web/server_routes.py`; grandfathered set |
-| `semantic_source_vault_token` | `features.semantic_source_vault_token_enabled` | `app/instance_config.py`, `src/semantic/git_token.py`, `app/web/spa.py`, `web/src/bootstrap.ts`, `web/src/routes/admin/semantic-sources.tsx` (+ test), `docs/semantic-layer.md` |
+| ~~`semantic_source_vault_token`~~ **removed by TEAG-3324, skip in PR 3** | `features.semantic_source_vault_token_enabled` | `app/instance_config.py`, `src/semantic/git_token.py`, `app/web/spa.py`, `web/src/bootstrap.ts`, `web/src/routes/admin/semantic-sources.tsx` (+ test), `docs/semantic-layer.md` |
 | `access_policy_native_preview` | `access_policies.native_preview_enabled` | `app/api/access_policy_native_preview.py`, `docs/table-access-policies.md` |
 | `otlp_store_first` | `features.otlp_store_first` | `src/session_telemetry/inbox.py`, `docs/c4/MODEL.md`, `docs/c4/l3/api/components.dsl`, `app/agnes_features/pages/technical.md` |
 | `otlp_grouped_drain` | `features.otlp_grouped_drain` | `src/session_telemetry/inbox.py` |
@@ -118,6 +118,10 @@ so it is a real per-instance setting even though every instance has it on today.
 | `open_counts` | `features.open_counts` | `app/api/admin_data_apps.py`, `app/api/artifacts.py`, `app/api/data_apps_usage.py`, `app/api/mcp/foundation_tools.py`, `app/web/feature_off.py`, `app/web/router.py` |
 
 Plus `chat_user_memory`, already flipped in PR #8356 (merge that first).
+
+`semantic_source_vault_token` and `chat_user_memory` were removed by TEAG-3324 (Brain domain
+clean-up, with `memory_check_early_stop`, `memory_defined_term_guard` and `memory_proposal_merge`).
+The PR 3 delete skips both.
 
 **Evidence that lets them flip** (goes in the PR description):
 

@@ -118,7 +118,7 @@ def _issue_reports(ctx: CapabilityContext) -> FeatureAvailability:
 RESOLVERS: dict[str, Resolver] = {
     "chat": _chat,
     "chat_data_overview": _chat_switch("chat_data_overview"),
-    "chat_user_memory": _chat_user_memory,
+    "user_memory": _chat_user_memory,
     "agent_profiles": _agent_profiles,
     "agent_inbound_triggers": _postgres_switch("agent_inbound_triggers"),
     "agent_run_cancel": _switch("agent_run_cancel"),

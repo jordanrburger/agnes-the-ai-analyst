@@ -59,6 +59,22 @@ _SKIP_SUBSTR = ("throw", "stream", "sse", "/events", "/openapi.json")
 # from `graph_repo()` (see src/repositories/graph_ingest_runs_pg.py) so it
 # needs its own exemption entry even though the reason reads similarly.
 _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
+    "GET /api/admin/brain-score/summary": (
+        "brain_score_repo() is Postgres-only (0726_brain_score, A3 ratchet); the route is refused with the "
+        "typed 501 on DuckDB, before the body is validated"
+    ),
+    "GET /api/admin/brain-score/sets": (
+        "brain_score_repo() is Postgres-only (0726_brain_score, A3 ratchet); the route is refused with the "
+        "typed 501 on DuckDB, before the body is validated"
+    ),
+    "GET /api/admin/brain-score/people": (
+        "brain_score_repo() is Postgres-only (0726_brain_score, A3 ratchet); the route is refused with the "
+        "typed 501 on DuckDB, before the body is validated"
+    ),
+    "GET /api/admin/brain-score/definitions": (
+        "brain_score_repo() is Postgres-only (0726_brain_score, A3 ratchet); the route is refused with the "
+        "typed 501 on DuckDB, before the body is validated"
+    ),
     "GET /api/v1/me/agent-exchange-policy": (
         "sharing_rules_repo() is Postgres-only (0463_agent_exchanges, A3 ratchet); the route is refused with the typed 501 on DuckDB"
     ),
@@ -643,6 +659,7 @@ def test_get_status_is_identical_across_backends(tmp_path, monkeypatch, pg_engin
     # the duration of this sweep, mirroring test_mutation_status_parity_sweep.py.
     monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
     monkeypatch.setattr("app.api.admin_session_taxonomy_health.hierarchy_enabled", lambda: True)
+    monkeypatch.setattr("app.chat.user_memory.chat_user_memory_available", lambda: False)
 
     from app.instance_config import reset_cache
 
@@ -650,7 +667,7 @@ def test_get_status_is_identical_across_backends(tmp_path, monkeypatch, pg_engin
         state = tmp_path / backend / "state"
         state.mkdir(parents=True, exist_ok=True)
         (state / "instance.yaml").write_text(
-            "features:\n  monitored_indicators: true\n  chat_user_memory: false\n"
+            "features:\n  monitored_indicators: true\n"
             "  telemetry_health: false\n  quiet_telemetry: false\n"
         )
     reset_cache()
