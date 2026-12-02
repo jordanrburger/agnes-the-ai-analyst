@@ -3,6 +3,7 @@ import time
 from unittest import mock
 
 from src.corporate_memory.briefs import BRIEF_KIND, BRIEF_SUBJECT, BriefText, shortlist
+from src.corporate_memory.briefs_consolidate import parse_groups
 
 from src.corporate_memory import briefs
 from src.corporate_memory.knowledge_scope import AuthorScope
@@ -111,18 +112,37 @@ def test_a_team_remark_never_shortlists_an_org_wide_brief():
     )
 
 
-def test_same_subject_comes_before_nearest_wording():
+def test_a_nearer_brief_about_another_subject_is_never_shortlisted():
     repo = FakeProposals(
         [
             gap("g1", subject="budget_changes", kind="existing_table", scope="all"),
             gap("g2", subject="plan_activities", kind="existing_table", scope="all"),
+            gap("g3", subject="Budget Changes", kind="new_table", scope="all"),
         ]
     )
-    index = FixedIndex(["g2", "g1"])
+    index = FixedIndex(["g2", "g3", "g1"])
     assert [
         c["id"]
         for c in shortlist("x", kind="existing_table", scope="all", subject="budget_changes", index=index, repo=repo)
-    ] == ["g1", "g2"]
+    ] == ["g1", "g3"]
+
+
+def test_consolidation_never_joins_two_listed_tables_or_two_kinds_of_subject():
+    briefs = [
+        gap("g1", subject="opportunity", kind="existing_table", scope="all"),
+        gap("g2", subject="account", kind="existing_table", scope="all"),
+        gap("g3", subject="knowledge-base.md", kind="document", scope="all"),
+        gap("g4", subject="Opportunity close dates", kind="existing_table", scope="all"),
+    ]
+    reply = {
+        "groups": [
+            {"ids": [1, 2], "kind": "existing_table", "subject": "crm"},
+            {"ids": [3, 4], "kind": "document", "subject": "knowledge base"},
+            {"ids": [4, 1], "kind": "existing_table", "subject": "opportunities"},
+        ]
+    }
+    groups = parse_groups(reply, briefs, {"opportunity", "account"})
+    assert [(g.ids, g.kind, g.subject) for g in groups] == [(("g4", "g1"), "existing_table", "opportunity")]
 
 
 def test_a_lost_rewrite_race_retries_once_then_keeps_the_evidence():

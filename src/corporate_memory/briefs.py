@@ -11,7 +11,7 @@ from src.anonymization import redact_contact_details
 from src.corporate_memory.improvement_decision import MAX_TITLE_CHARS, PER_CALL_LLM_ERRORS, fallback_decision
 from src.corporate_memory.improvement_prompt import STATEMENT_FINDING, collapse
 from src.corporate_memory.policy import CONFLICT_AWARE_KEY, IMPROVEMENT_AGENT_ACTOR
-from src.corporate_memory.remark_sort import Placement
+from src.corporate_memory.remark_sort import SORT_VERSION, SORT_VERSION_KEY, Placement, subject_key
 from src.corporate_memory.retrieval import REJECTED_CANDIDATE_LIMIT, Candidate, CandidateIndex
 from src.corporate_memory.scope import ALL, MemoryReader
 from src.corporate_memory.source_gaps import GAP_FIX
@@ -34,6 +34,8 @@ MAX_BRIEF_CHARS = 4000
 MAX_SHORTLIST = 5
 FOLLOWS_BRIEF_KEY = "follows_brief"
 ACCESS_SUBJECT = "access"
+DOCUMENT_SUBJECT = "document"
+ADMIN_SUBJECTS = frozenset({ACCESS_SUBJECT, DOCUMENT_SUBJECT})
 _SENTENCE_ENDS = (". ", "! ", "? ")
 _DELIMITER = re.compile(r"\b(?:BEGIN|END)\s+DATA\b", re.IGNORECASE)
 _BLANK_LINES = re.compile(r"\n{3,}")
@@ -100,23 +102,33 @@ def shortlist(
     limit: int = MAX_SHORTLIST,
     repo: Any = None,
 ) -> list[dict]:
+    if not subject:
+        return []
     proposals = repo if repo is not None else improvement_proposals_repo()
     reader = MemoryReader.organisation()
-    found: dict[str, dict] = {}
-    if subject:
-        same = proposals.open_with_payload_value(
-            target_kind=TARGET_KIND_SOURCE_GAP, key=BRIEF_SUBJECT, value=subject, reader=reader
+    wanted = subject_key(kind, subject)
+
+    def fits(proposal: Mapping[str, Any]) -> bool:
+        payload = proposal.get("payload") or {}
+        return (
+            _open_gap(proposal)
+            and _scope(payload) == scope
+            and subject_key(payload.get(BRIEF_KIND), payload.get(BRIEF_SUBJECT)) == wanted
         )
-        for proposal in sorted(same, key=lambda p: (str(p.get("created_at") or ""), str(p["id"]))):
-            payload = proposal.get("payload") or {}
-            if _open_gap(proposal) and payload.get(BRIEF_KIND) == kind and _scope(payload) == scope:
-                found[str(proposal["id"])] = proposal
+
+    found: dict[str, dict] = {}
+    same = proposals.open_with_payload_value(
+        target_kind=TARGET_KIND_SOURCE_GAP, key=BRIEF_SUBJECT, value=subject, reader=reader
+    )
+    for proposal in sorted(same, key=lambda p: (str(p.get("created_at") or ""), str(p["id"]))):
+        if fits(proposal):
+            found[str(proposal["id"])] = proposal
     ranked, _embedded = index.rank_scored(text, admits=lambda c: c.kind == "proposal" and c.scope == scope)
     nearest = [c.id for c, _ in ranked if c.id not in found]
     rows = {str(p["id"]): p for p in proposals.by_ids(nearest, reader=reader)}
     for proposal_id in nearest:
         proposal = rows.get(proposal_id)
-        if proposal is not None and _open_gap(proposal) and _scope(proposal.get("payload") or {}) == scope:
+        if proposal is not None and fits(proposal):
             found[proposal_id] = proposal
     return list(found.values())[:limit]
 
@@ -167,7 +179,7 @@ def _clip(text: str) -> str:
 
 def routed(payload: Mapping[str, Any], route: Mapping[str, Any], subject_kind: str | None) -> dict[str, Any]:
     out = {**payload, "gap_kind": GAP_FIX}
-    if subject_kind == ACCESS_SUBJECT:
+    if subject_kind in ADMIN_SUBJECTS:
         out["metric_id"] = None
     elif not out.get("metric_id"):
         out["metric_id"] = route.get("metric_id")
@@ -247,7 +259,9 @@ def _combine_brief(
             rewritten = routed({**rewritten, **adopt}, route, adopt.get(BRIEF_KIND))
         if rewritten != payload:
             findings = [f.to_dict() for f in scan_for_agent_directives(brief.statement)]
-            if not proposals.rewrite_payload(proposal_id, payload=rewritten, directive_findings=findings, conn=conn):
+            if not proposals.rewrite_payload(
+                proposal_id, payload=rewritten, directive_findings=findings, conn=conn, subject=brief.title
+            ):
                 return False
         proposals.add_evidence(proposal_id, evidence, conn=conn)
     return True
@@ -377,6 +391,7 @@ def _create(run: Any, agent: Any, signal: dict, placement: Placement, brief: Bri
         "gap_kind": GAP_FIX,
         BRIEF_SUBJECT: placement.subject,
         BRIEF_KIND: placement.subject_kind,
+        SORT_VERSION_KEY: SORT_VERSION,
         "entities": entities,
         "reason": placement.reason,
         CONFLICT_AWARE_KEY: True,
@@ -416,9 +431,8 @@ def _create(run: Any, agent: Any, signal: dict, placement: Placement, brief: Bri
 
 def _same_subject(proposal: Mapping[str, Any], placement: Placement) -> bool:
     payload = proposal.get("payload") or {}
-    return bool(placement.subject) and (payload.get(BRIEF_SUBJECT), payload.get(BRIEF_KIND)) == (
-        placement.subject,
-        placement.subject_kind,
+    return bool(placement.subject) and subject_key(payload.get(BRIEF_KIND), payload.get(BRIEF_SUBJECT)) == subject_key(
+        placement.subject_kind, placement.subject
     )
 
 

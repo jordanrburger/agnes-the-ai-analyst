@@ -13,6 +13,7 @@ STEP_SECONDS = 100.0
 PLACEMENTS = {
     "brief": Placement("brief", "existing_table", "orders", False, "the orders table lacks a column"),
     "drop": Placement("drop", None, None, False, "a detail of one conversation"),
+    "document": Placement("brief", "document", "runbook.md", False, "the runbook is out of date"),
 }
 
 
@@ -29,11 +30,11 @@ def gap(gap_id):
     }
 
 
-def evidence(gap_id):
-    signal_id = gap_id.replace("g", "s")
+def evidence(gap_id, signal_id=None):
+    signal_id = signal_id or gap_id.replace("g", "s")
     return {
         "proposal_id": gap_id,
-        "evidence_id": f"e-{gap_id}",
+        "evidence_id": f"e-{signal_id}",
         "evidence_kind": "signal",
         "evidence_source": "chat",
         "evidence_thread_id": f"t-{signal_id}",
@@ -69,9 +70,25 @@ class FakeProposals:
     def lock(self, proposal_id, *, conn):
         return self.rows.get(proposal_id)
 
-    def rewrite_payload(self, proposal_id, *, payload, directive_findings, conn):
+    def rewrite_payload(self, proposal_id, *, payload, directive_findings, conn, subject=None):
         self.rows[proposal_id]["payload"] = payload
         return True
+
+    def set_payload_value(self, proposal_id, key, value, *, conn=None):
+        self.rows[proposal_id]["payload"][key] = value
+        return True
+
+    def create(self, *, action, subject, payload, created_by, directive_findings, target_kind, conn):
+        row = {**gap(f"g-new{len(self.rows)}"), "subject": subject, "payload": payload}
+        self.rows[row["id"]] = row
+        self.evidence[row["id"]] = []
+        return row
+
+    def move_evidence_rows(self, evidence_ids, from_id, to_id, *, conn):
+        moving = [e for e in self.evidence[from_id] if e["evidence_id"] in evidence_ids]
+        self.evidence[from_id] = [e for e in self.evidence[from_id] if e not in moving]
+        self.evidence[to_id] += [{**e, "proposal_id": to_id} for e in moving]
+        return len(moving)
 
 
 class FakePlacements:
@@ -90,6 +107,9 @@ class FakePlacements:
             return False
         self.rows[signal_id] = {"signal_id": signal_id, **values}
         return True
+
+    def overwrite(self, signal_id, *, conn, **values):
+        self.rows[signal_id] = {"signal_id": signal_id, **values}
 
     def set_proposal(self, signal_id, proposal_id, conn=None):
         self.rows[signal_id]["proposal_id"] = proposal_id
@@ -168,4 +188,18 @@ def test_a_second_pass_after_an_interruption_sorts_nothing_twice(monkeypatch):
     world = FakeWorld(monkeypatch, gaps=[gap("g1"), gap("g2"), gap("g3")], sort_results=["brief", "drop", "brief"])
     regroup_backlog(world.run, budget_s=world.budget_for(calls=2))
     regroup_backlog(world.run, budget_s=999)
+    assert world.sorted_signal_ids == ["s1", "s2", "s3"]
+
+
+def test_a_brief_sorted_before_the_current_sort_is_split_so_each_gap_holds_one_subject(monkeypatch):
+    brief = gap("g1")
+    brief["payload"].update({"brief_subject": "orders", "brief_kind": "existing_table"})
+    world = FakeWorld(monkeypatch, gaps=[brief], sort_results=["brief", "document", "brief"])
+    world.proposals.evidence["g1"] = [evidence("g1", s) for s in ("s1", "s2", "s3")]
+    regroup_backlog(world.run, budget_s=999)
+    held = {
+        row["payload"]["brief_subject"]: sorted(e["id"] for e in world.proposals.evidence[gap_id])
+        for gap_id, row in world.proposals.rows.items()
+    }
+    assert held == {"orders": ["s1", "s3"], "runbook.md": ["s2"]}
     assert world.sorted_signal_ids == ["s1", "s2", "s3"]
