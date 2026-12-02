@@ -1,10 +1,10 @@
 from __future__ import annotations
 
+import bisect
 import re
 import time
 import unicodedata
 from collections.abc import Iterator, Mapping
-from dataclasses import replace
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
@@ -14,14 +14,14 @@ from connectors.llm.prompt_text import fenced
 from src.brain_score.grading.numbers import (
     CURRENCY_CODES,
     Amount,
-    column_header,
     counted,
     find_amounts,
     header_scale,
     header_words,
+    in_column,
     markdown_tables,
+    table_cells,
     scaled_by,
-    with_table_scales,
     word_scale,
 )
 from src.brain_score.types import KINDS, Checks, DerivedChecks, ExpectedValue
@@ -187,9 +187,15 @@ def _occurrences(text: str, piece: str) -> Iterator[int]:
         at = text.find(piece, at + 1)
 
 
+_NUMBER_GOES_ON = re.compile(r"[.,]\d")
+_NUMBER_GOES_ON_BEFORE = re.compile(r"\d[.,]\Z")
+
+
 def _amount_at(text: str, piece: str, at: int, unit: str) -> tuple[int, Amount] | None:
     after = at + len(piece)
     if text[at - 1 : at].isdigit() or text[after : after + 1].isdigit():
+        return None
+    if _NUMBER_GOES_ON.match(text, after) or _NUMBER_GOES_ON_BEFORE.search(text, 0, at):
         return None
     found = [
         a for a in find_amounts(piece, context=text) if not a.is_year or counted(text, at + a.start, at + a.end, unit)
@@ -210,22 +216,26 @@ class _Layout:
                 self.positions.append(index - 1)
             gap = False
             self.positions.append(index)
-        self.tables = markdown_tables(self.raw)
+        self.cells = table_cells(self.raw)
+        self.starts = [cell[0] for cell in self.cells]
 
-    def in_table(self, amount: Amount, start: int, end: int) -> tuple[Amount, str]:
-        if end > len(self.positions):
+    def in_table(self, amount: Amount, start: int) -> tuple[Amount, str]:
+        if start >= len(self.positions):
             return amount, ""
-        placed = replace(amount, start=self.positions[start], end=self.positions[end - 1] + 1)
-        header = column_header(self.raw, self.tables, placed.start)
-        return with_table_scales(self.raw, [placed])[0], header
+        at = self.positions[start]
+        index = bisect.bisect_right(self.starts, at) - 1
+        if index < 0 or not self.cells[index][0] <= at < self.cells[index][1]:
+            return amount, ""
+        _lo, _hi, header, factor, code = self.cells[index]
+        return in_column(amount, factor, code), header
 
-    def pick(self, name: str, hits: list[tuple[int, Amount]]) -> Amount | None:
-        read = [self.in_table(a, at + a.start, at + a.end) for at, a in hits]
-        if len({(a.value, a.currency_code) for a, _ in read}) == 1:
-            return read[0][0]
+    def pick(self, name: str, hits: list[tuple[int, Amount]]) -> tuple[int, Amount] | None:
+        read = [(at, *self.in_table(a, at + a.start)) for at, a in hits]
+        if len({(a.value, a.currency_code) for _, a, _ in read}) == 1:
+            return read[0][0], read[0][1]
         named = {w.casefold() for w in header_words(name)}
-        fitting = [a for a, header in read if named & {w.casefold() for w in header_words(header)}]
-        if len({(a.value, a.currency_code) for a in fitting}) == 1:
+        fitting = [(at, a) for at, a, header in read if named & {w.casefold() for w in header_words(header)}]
+        if len({(a.value, a.currency_code) for _, a in fitting}) == 1:
             return fitting[0]
         return None
 
@@ -254,8 +264,9 @@ def _figure(
         picked = layout.pick(name, hits)
         if picked is None:
             return None
-        amount = picked
-    approximate = _APPROXIMATE.search(text[max(0, start - _APPROXIMATE_REACH) : start]) is not None
+        at, amount = picked
+        start = at + amount.start
+    approximate = _APPROXIMATE.search(text[max(0, start - _APPROXIMATE_REACH) : start].rsplit("|", 1)[-1]) is not None
     try:
         value = _plain(amount.value)
     except InvalidOperation:

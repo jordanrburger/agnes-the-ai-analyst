@@ -524,6 +524,16 @@ def test_derive_checks_reads_every_figure_of_a_table_without_the_model(monkeypat
         ("revenue", Decimal("100000")),
         ("orders", Decimal("100")),
     }
+    about = (
+        "| Month | Revenue k USD | Orders |\n|---|---|---|\n| 2024-01 | about 100 | 100 |\n| 2024-02 | 50 | 40 |\n"
+        "\n| Region | Revenue USD |\n|---|---|\n| EU | 100.5 |\n| US | not reported |\n"
+    )
+    stub.replies[about] = _reply(
+        values=[("orders", "100", "", "2024-01"), ("revenue", "100", "", "2024-01"), ("revenue", "100.5", "", "")]
+    )
+    orders, january, eu = derive_checks("Orders?", about).checks.values
+    assert (orders.value, orders.tolerance) == (Decimal("100"), Decimal("0.5"))
+    assert (january.value, january.unit, eu.value, eu.unit) == (Decimal("100000"), "USD", Decimal("100.5"), "USD")
     calls = len(stub.seen)
     assert [(v.value, v.unit) for v in derive_checks("Revenue?", gap).checks.values] == [(Decimal("100000"), "USD")]
     assert len(stub.seen) == calls + 1

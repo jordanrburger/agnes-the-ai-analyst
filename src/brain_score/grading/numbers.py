@@ -4,6 +4,7 @@ import re
 import unicodedata
 from dataclasses import dataclass, replace
 from decimal import Decimal, InvalidOperation
+from functools import lru_cache
 
 _SPACES = "     "
 _MINUS = "-−–"
@@ -106,6 +107,7 @@ def _matches(norm: str):
         i = m.end()
 
 
+@lru_cache(maxsize=16)
 def decimal_style(text: str) -> str | None:
     norm = unicodedata.normalize("NFC", text)
     dot = _DOT_DECIMAL.search(norm) is not None
@@ -286,21 +288,24 @@ def scaled_by(amount: Amount, factor: Decimal) -> Amount:
     )
 
 
-def _in_column(amount: Amount, factor: Decimal, code: str | None) -> Amount:
+def in_column(amount: Amount, factor: Decimal, code: str | None) -> Amount:
     read = scaled_by(amount, factor)
     if code is None or read.percent or read.currency_code is not None:
         return read
     return replace(read, currency=True, currency_code=code)
 
 
-def column_header(text: str, tables: list[MarkdownTable], at: int) -> str:
-    for table in tables:
-        for row in table.rows[1:]:
-            for index, (lo, hi) in enumerate(row):
-                if lo <= at < hi and index < len(table.rows[0]):
-                    head_lo, head_hi = table.rows[0][index]
-                    return text[head_lo:head_hi].strip()
-    return ""
+def table_cells(text: str) -> list[tuple[int, int, str, Decimal, str | None]]:
+    cells: list[tuple[int, int, str, Decimal, str | None]] = []
+    for table in markdown_tables(text):
+        header = table.rows[0]
+        for index, (lo, hi) in enumerate(header):
+            name = text[lo:hi].strip()
+            factor, code = header_scale(name), header_currency(name)
+            cells.extend(
+                (row[index][0], row[index][1], name, factor, code) for row in table.rows[1:] if index < len(row)
+            )
+    return sorted(cells)
 
 
 def with_table_scales(text: str, amounts: list[Amount]) -> list[Amount]:
@@ -315,7 +320,7 @@ def with_table_scales(text: str, amounts: list[Amount]) -> list[Amount]:
     out = []
     for a in amounts:
         column = next(((f, c) for lo, hi, f, c in spans if lo <= a.start < hi), None)
-        out.append(a if column is None else _in_column(a, *column))
+        out.append(a if column is None else in_column(a, *column))
     return out
 
 
