@@ -8233,6 +8233,17 @@ CLI: `agnes artifact webhook add <id> --url <receiver> --events final`;
 MCP: `artifact_webhook_add(events=["final"])`. This adds no automatic
 Library or external-catalog publication.
 
+With `features.artifact_status` off (the instance does not use Draft/Final),
+artifact payloads carry `status: null` (except `trashed`), `expires_at: null`
+and `null` for every `expiry_*` field; `GET /api/artifacts/facets` answers
+`null` for the `draft` and `final` buckets and `GET /api/page-data/artifacts`
+carries `status_enabled: false`. `PATCH /api/artifacts/{id}` with `status`
+`draft`/`final`, `expires_at` (an explicit `null` too) or a reminder field,
+`GET /api/artifacts` or `/facets` with `status=draft|final`, and a webhook or
+watch with the `final` or `expiry` event answer
+`409 {"error": "artifact_status_disabled"}` with nothing saved. Queued `final`
+and `expiry` deliveries are dropped. Trash and restore are unaffected.
+
 ### `/api/admin/product-events` — Product events
 
 Every instance records what people and agents do (metadata only, never content) in its own `product_events` table and, once an admin turns reporting on, sends it in JSON batches to one HTTPS receiver. Postgres-only: on an instance still on the DuckDB app-state backend every route below answers the typed `501 requires_postgres_backend`. Admin routes (`app/api/admin_product_events.py`) are `require_admin`; the reporting route for the local MCP bridge is `app/api/me_product_events.py`. Reporting is the `product_events` switch plus the `product_events` section of `/admin/server-config`; the two credentials are the vault rows set below.
