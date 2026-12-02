@@ -33,6 +33,7 @@ import { stepTitles, summarizeSteps } from './present'
 import { LaneSwitch } from './LaneSwitch'
 import { runLanes, useLaneMode, viewerOf } from './runLanes'
 import { approvalOf, isOpen, sentBackSteps, stepState } from './runs'
+import { useServiceAppNames } from './ServiceJobPicker'
 import { drawnEdges, unrollRun } from './runUnroll'
 import type { StepEdit } from './editor/DiagramEditor'
 import { StepCard, type StepParty } from './StepCard'
@@ -248,9 +249,10 @@ export function RunOverlayDiagram({
   const pinned =
     !detail.isError && detail.data && !detail.data.reduced ? detail.data.console : undefined
   const definition = pinned?.definition as Definition | null | undefined
+  const appNames = useServiceAppNames(client, show.instance === true)
   const model = useMemo(
-    () => (definition ? diagramModel(definition, { actions }) : null),
-    [definition, actions],
+    () => (definition ? diagramModel(definition, { actions, appNames }) : null),
+    [definition, actions, appNames],
   )
   const steps = useMemo(
     () => (detail.isError ? [] : ((detail.data?.steps ?? []) as unknown as RunStep[])),
@@ -266,7 +268,7 @@ export function RunOverlayDiagram({
   const starter =
     detail.data?.run.trigger_kind === 'schedule' ? null : (pinned?.initiator_name ?? null)
   const [laneMode, pickLaneMode] = useLaneMode()
-  const shownMode = show.instance === true ? 'none' : laneMode
+  const shownMode = show.instance === true || beside ? 'none' : laneMode
   const laned = useMemo(
     () =>
       model && definition
@@ -544,7 +546,7 @@ export function RunOverlayDiagram({
               }
               laneRows={drawn ? graph?.rows === true : false}
               legendSlot={
-                drawn && show.instance !== true ? (
+                drawn && show.instance !== true && !beside ? (
                   <LaneSwitch mode={laneMode} onPick={pickLaneMode} />
                 ) : undefined
               }

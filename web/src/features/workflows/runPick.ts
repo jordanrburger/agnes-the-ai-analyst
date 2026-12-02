@@ -57,5 +57,5 @@ export function runToShow(
   runs: readonly WorkflowRun[] | undefined,
   waitingRunId?: string,
 ): string | undefined {
-  return waitingRunId ?? rememberedRun(workflowId) ?? openRun(runs)?.id ?? newestRun(runs)?.id
+  return rememberedRun(workflowId) ?? waitingRunId ?? openRun(runs)?.id ?? newestRun(runs)?.id
 }

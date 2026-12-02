@@ -929,13 +929,15 @@ function toFlow(
   const names = new Map((props.lanes ?? []).map((lane) => [lane.id, lane.label]))
   const paints = lanePaint(props.lanes)
   const byLane = new Map((props.lanes ?? []).map((lane) => [lane.id, lane]))
+  const view = props.bandWidth ?? layout.width
+  const bandSpan = Math.max(layout.width, view / laneZoom(layout, view))
   const bands: Node[] = (layout.lanes ?? []).map(
     (band) =>
       ({
         id: `~lane:${band.id}`,
         type: 'lane',
         position: { x: -BAND_OVERHANG, y: band.y },
-        width: layout.width + 2 * BAND_OVERHANG,
+        width: bandSpan + 2 * BAND_OVERHANG,
         height: band.height,
         zIndex: 1,
         style: { pointerEvents: 'none' },
@@ -1064,6 +1066,7 @@ function toFlow(
     type: 'link',
     source: edge.from,
     target: edge.to,
+    hidden: !specs.has(edge.from) || !specs.has(edge.to),
     label: edge.label,
     ariaLabel: `From ${specs.get(edge.from)?.title ?? edge.from} to ${specs.get(edge.to)?.title ?? edge.to}`,
     focusable: false,
@@ -1457,9 +1460,18 @@ function Canvas({
     let shift = right > edge ? edge - right : 0
     if (left + shift < start) shift = start - left
     if (shift === 0) return
+    beforeReveal.current ??= view
     const calm = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true
     void setViewport({ ...view, x: view.x + shift }, { duration: calm ? 0 : 200 })
   }
+  const beforeReveal = useRef<{ x: number; y: number; zoom: number } | null>(null)
+  useEffect(() => {
+    if (selectedId || !beforeReveal.current) return
+    const back = beforeReveal.current
+    beforeReveal.current = null
+    const calm = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true
+    void setViewport(back, { duration: calm ? 0 : 200 })
+  }, [selectedId, setViewport])
   const overflowing = narrow && overflowsNarrow(width, layout.width)
   const focusCurrent =
     focusSelected === true ||
@@ -1519,7 +1531,7 @@ function Canvas({
             layout.lanes
               ? [
                   [-BAND_OVERHANG, -BAND_OVERHANG],
-                  [layout.width + BAND_OVERHANG, layout.height + BAND_OVERHANG],
+                  [layout.width + BAND_OVERHANG + CONTROLS_ROOM * 2, layout.height + BAND_OVERHANG],
                 ]
               : undefined
           }
@@ -1576,7 +1588,7 @@ function Canvas({
               nodeId={selectedId}
               card={selectedCard}
               coveredRight={coveredRight}
-              onRoom={compact && !floating ? onCardRoom : undefined}
+              onRoom={compact && (!floating || !layout.lanes) ? onCardRoom : undefined}
               still={floating}
               align={
                 floating ? cardAlign(layout, selectedId, width) : layout.lanes ? 'start' : 'center'
@@ -2090,7 +2102,9 @@ function Diagram({
     const height = Math.max(
       minHeight,
       frameHeight(layout, width, narrow, compact),
-      compact && !floating && selectedCard && selectedId ? cardRoom : 0,
+      compact && (!floating || layout.lanes === undefined) && selectedCard && selectedId
+        ? cardRoom
+        : 0,
     )
     content = (
       <Frame height={height} banded={banded} floating={floating}>

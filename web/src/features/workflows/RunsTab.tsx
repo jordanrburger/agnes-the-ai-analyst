@@ -448,7 +448,7 @@ export function RunsTab({
               Pick a range of at most {MAX_RANGE_DAYS} days.
             </Note>
           )}
-          {!tooLong && summary.data && !summaryStale && summary.data.runs > 5 && (
+          {!tooLong && summary.data && !summaryStale && summary.data.runs > 0 && (
             <FactStrip label="Runs summary" facts={summaryFacts(summary.data, going)} />
           )}
           {!tooLong && summary.isError && (

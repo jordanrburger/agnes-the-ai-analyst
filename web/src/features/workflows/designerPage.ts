@@ -118,14 +118,17 @@ export function pageAbout({
 }): PageAbout | null {
   switch (tab) {
     case 'diagram':
-      return null
+      return { about: { name: 'design', title: 'the design' }, context: { tab } }
     case 'runs': {
       if (runId) {
+        const waiting =
+          run !== undefined &&
+          (run.steps as unknown as RunStep[]).some((step) => step.waits_for != null)
         const title = run
-          ? `${lower(runName(run.run, now))} (${runMark(run.run).label.toLowerCase()})`
+          ? `${lower(runName(run.run, now))} (${waiting ? 'waiting for you' : runMark(run.run).label.toLowerCase()})`
           : 'this run'
         return {
-          about: { name: `run:${runId}`, title, hint: runId },
+          about: { name: `run:${runId}`, title },
           context: { tab, run_id: runId, ...(run ? { summary: runSummary(run) } : {}) },
         }
       }

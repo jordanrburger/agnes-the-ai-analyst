@@ -7534,8 +7534,14 @@ button.resource-chip:active {
 
 .activity-list-wrap[data-parties] .activity-row__toggle,
 .activity-list-wrap[data-parties] .activity-row__toggle--static {
-  grid-template-columns: 14px minmax(0, 11rem) minmax(0, 11rem) minmax(0, 1fr);
+  grid-template-columns: 14px minmax(0, 9rem) minmax(0, 9rem) minmax(8rem, 1fr);
   gap: 0 12px;
+}
+
+.activity-list-wrap[data-layout='table'][data-parties] > .activity-list-grid {
+  grid-template-columns:
+    minmax(min(28rem, 100%), 1fr) minmax(min-content, max-content)
+    minmax(5.5rem, max-content) max-content;
 }
 
 .activity-row__party {
@@ -7564,7 +7570,13 @@ button.resource-chip:active {
   white-space: nowrap;
 }
 
-@container (max-width: 600px) {
+@container (max-width: 760px) {
+  .activity-list-wrap[data-layout='table'][data-parties] > .activity-list-grid {
+    grid-template-columns:
+      minmax(min(12rem, 100%), 1fr) minmax(min-content, max-content)
+      minmax(5.5rem, max-content) max-content;
+  }
+
   .activity-list-wrap[data-parties] .activity-row__toggle,
   .activity-list-wrap[data-parties] .activity-row__toggle--static {
     grid-template-columns: 14px minmax(0, 1fr) minmax(0, 1fr);
@@ -11616,6 +11628,11 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
 
 :root[data-look='next'] [data-variant='default'] > [data-slot='toast-action'] {
   background: var(--ds-state-hover);
+  color: var(--ds-text-primary);
+}
+
+[data-sonner-toaster] [data-slot='toast-action'] {
+  background: var(--ds-surface);
   color: var(--ds-text-primary);
 }
 

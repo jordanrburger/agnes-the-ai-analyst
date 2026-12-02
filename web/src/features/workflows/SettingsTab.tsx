@@ -157,11 +157,12 @@ export function SettingsTab({
   const names = useBoundNames(api, definition)
   const narrow = useNarrow()
   const trashed = show.artifact_status === 'trashed'
-  const changeHref =
-    canEdit && !trashed && !narrow
-      ? `${workflowPage(id, show.instance)}?tab=diagram&panel=settings&from=settings`
+  const mayChange = canEdit && !trashed && !narrow
+  const changeFor = (section: string) =>
+    mayChange
+      ? `${workflowPage(id, show.instance)}?tab=diagram&panel=settings&from=settings&section=${section}`
       : null
-  const noChange = changeHref
+  const noChange = mayChange
     ? undefined
     : trashed
       ? 'This workflow is in the trash, so it cannot be changed.'
@@ -177,14 +178,14 @@ export function SettingsTab({
             id="workflow-about"
             title="About"
             facts={aboutFacts(show, definition)}
-            changeHref={changeHref}
+            changeHref={changeFor('about')}
             noChange={noChange}
           />
           <Summary
             id="workflow-limits"
             title="Limits"
             facts={limitFacts(definition, show.instance === true)}
-            changeHref={changeHref}
+            changeHref={changeFor('limits')}
             noChange={noChange}
           />
           <Summary
@@ -192,7 +193,7 @@ export function SettingsTab({
             title="Used values"
             facts={bindingFacts(definition, names)}
             empty="This workflow uses no values."
-            changeHref={changeHref}
+            changeHref={changeFor('values')}
             noChange={noChange}
           />
         </>

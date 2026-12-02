@@ -454,12 +454,12 @@ export function DesignerBubble({
           )}
           <div className="tw:flex tw:shrink-0 tw:items-center tw:gap-2 tw:border-b tw:border-solid tw:border-border tw:py-2 tw:pr-2 tw:pl-4">
             <AgnesSparkle size={16} />
-            <div className="tw:flex tw:min-w-0 tw:flex-1 tw:items-center tw:gap-2">
+            <div className="tw:flex tw:min-w-0 tw:flex-1 tw:flex-wrap tw:items-center tw:gap-x-2 tw:gap-y-1">
               <SectionTitle id={titleId} className="tw:m-0 tw:text-base tw:font-semibold">
                 Designer
               </SectionTitle>
               {about ? (
-                <span className="tw:inline-flex tw:min-w-0 tw:items-center tw:gap-1 tw:rounded-full tw:bg-muted tw:py-0.5 tw:pr-1 tw:pl-2 tw:text-xs">
+                <span className="tw:inline-flex tw:max-w-full tw:min-w-0 tw:items-center tw:gap-1 tw:rounded-full tw:bg-muted tw:py-0.5 tw:pr-1 tw:pl-2 tw:text-xs">
                   <span
                     className="tw:max-w-48 tw:truncate"
                     title={`About: ${about.title}${about.hint ? ` · ${about.hint}` : ''}`}

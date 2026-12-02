@@ -277,6 +277,8 @@ export function openPass(rows: readonly Pass[], picked: string | null | undefine
   return rows.find(waitsForViewer)?.id ?? null
 }
 
+const MACHINE_KEY = /^(version|revision|etag|id|.*_id|.*Id)$/i
+
 export function resultLine(step: RunStep | null): string {
   if (!step) return ''
   const error = step.decision?.error
@@ -290,10 +292,11 @@ export function resultLine(step: RunStep | null): string {
     )
     if (text) return clip(plain(text), LINE_MAX)
     const scalar = Object.entries(output).find(
-      ([, value]) => typeof value === 'number' || typeof value === 'boolean',
+      ([key, value]) =>
+        (typeof value === 'number' || typeof value === 'boolean') && !MACHINE_KEY.test(key),
     )
     if (scalar) return clip(`${humanize(scalar[0])} ${String(scalar[1])}`, LINE_MAX)
-    const names = Object.keys(output)
+    const names = Object.keys(output).filter((key) => !MACHINE_KEY.test(key))
     if (names.length > 0) return clip(names.join(', '), LINE_MAX)
   }
   return stepMark(step).label

@@ -633,6 +633,12 @@ function numberControl(
       required: base.required,
       min: limits?.exclusive_minimum ? undefined : (limits?.minimum ?? undefined),
       max: limits?.maximum ?? undefined,
+      placeholder:
+        key === 'watch.max_failures'
+          ? `${DEFAULT_MAX_FAILURES} in a row (default)`
+          : key.startsWith('budget.')
+            ? 'No limit'
+            : undefined,
       problems: ctx.problems(key),
     },
     key,
@@ -1906,7 +1912,19 @@ export function stepGroups(
   return [
     { id: 'step', title: null, controls: own },
     ...(tools && used.length > 0
-      ? [{ id: 'tools', title: tools.label, description: tools.help, controls: used }]
+      ? [
+          {
+            id: 'tools',
+            title: tools.label,
+            description: tools.help,
+            controls: used.map((control) => ({
+              ...control,
+              fields: control.fields.map((field) =>
+                field.label === tools.label ? { ...field, label: 'Tools' } : field,
+              ),
+            })),
+          },
+        ]
       : []),
   ]
 }

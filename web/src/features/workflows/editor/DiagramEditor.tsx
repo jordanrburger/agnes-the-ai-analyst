@@ -495,8 +495,18 @@ export function useDiagramEditor({
     const { pathname, searchStr } = router.state.location
     const params = new URLSearchParams(searchStr)
     if (params.get('from') === 'settings') backToSettings.current = true
+    const section = params.get('section')
+    if (section) {
+      const reach = (left: number) => {
+        const group = document.querySelector(`[data-settings-group="${CSS.escape(section)}"]`)
+        if (group) group.scrollIntoView({ block: 'start' })
+        else if (left > 0) window.setTimeout(() => reach(left - 1), 120)
+      }
+      window.setTimeout(() => reach(8), 60)
+    }
     params.delete('panel')
     params.delete('from')
+    params.delete('section')
     const rest = params.toString()
     void router.navigate({ href: rest ? `${pathname}?${rest}` : pathname, replace: true })
   }, [wantsSettings, settled, router])

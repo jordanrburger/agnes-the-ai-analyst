@@ -659,6 +659,13 @@ a.flow-diagram__node:focus-visible {
   box-shadow: var(--ds-shadow-float, var(--ds-shadow-lg));
 }
 
+.flow-diagram__card [data-card-footer] {
+  bottom: -20px;
+  margin-bottom: -20px;
+  padding-bottom: 20px;
+  background: var(--ds-surface-float, var(--ds-surface));
+}
+
 .flow-diagram__chip {
   --chip-ink: var(--ds-text-secondary);
   --chip-line: var(--ds-border-strong);

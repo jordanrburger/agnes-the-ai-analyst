@@ -359,9 +359,11 @@ export function StepFields({
             return group.title === null ? (
               form
             ) : (
-              <SidePanelSection key={group.id} title={group.title} description={group.description}>
-                {form}
-              </SidePanelSection>
+              <div key={group.id} data-settings-group={group.id}>
+                <SidePanelSection title={group.title} description={group.description}>
+                  {form}
+                </SidePanelSection>
+              </div>
             )
           })}
         </>
@@ -373,12 +375,14 @@ export function StepFields({
         </ButtonInline>
       ) : null}
       {part === 'settings' && catalogueState === 'ready' ? (
-        <BindingsSection
-          definition={definition}
-          tools={readOnly ? undefined : bindings}
-          placed={placed}
-          names={boundNames}
-        />
+        <div data-settings-group="values">
+          <BindingsSection
+            definition={definition}
+            tools={readOnly ? undefined : bindings}
+            placed={placed}
+            names={boundNames}
+          />
+        </div>
       ) : null}
       {pickTable && dataSources ? (
         <ResourcePicker

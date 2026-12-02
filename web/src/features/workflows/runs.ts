@@ -302,7 +302,13 @@ const ERROR_WORDS: Record<string, string> = {
 
 const LOST_REPLY = /persisted but not delivered|\bmsg_[0-9a-f]{6,}/i
 
+const PLAIN_ERRORS: readonly [RegExp, string][] = [
+  [/concurrency_cap/i, 'Too many of your sessions were running at once. Try again in a moment.'],
+]
+
 export function plainRunError(error: string, titles?: StepTitles): string {
+  const known = PLAIN_ERRORS.find(([pattern]) => pattern.test(error))
+  if (known) return known[1]
   if (LOST_REPLY.test(error))
     return "The agent's reply was lost before it reached the step. Run it again."
   const named = error.replace(/\bstep ([A-Za-z0-9_.[\]~/-]+)/g, (match, path: string) => {
@@ -517,11 +523,22 @@ export const PATH_GROUPS: readonly { key: keyof Omit<RunPaths, 'mode'>; label: s
 export function pathFacts(
   paths: RunPaths | null | undefined,
   titles?: StepTitles,
+  order?: readonly string[],
 ): { label: string; value: string }[] {
   if (!paths) return []
+  const rank = new Map((order ?? [...(titles?.keys() ?? [])]).map((name, at) => [name, at]))
+  const inOrder = (names: readonly string[]) =>
+    names
+      .map((name, at) => ({ name, at }))
+      .sort(
+        (a, b) =>
+          (rank.get(a.name) ?? Number.MAX_SAFE_INTEGER) -
+            (rank.get(b.name) ?? Number.MAX_SAFE_INTEGER) || a.at - b.at,
+      )
+      .map(({ name }) => name)
   return PATH_GROUPS.flatMap(({ key, label }) => {
     const names = paths[key] ?? []
-    return names.length > 0 ? [{ label, value: stepListText(names, titles) }] : []
+    return names.length > 0 ? [{ label, value: stepListText(inOrder(names), titles) }] : []
   })
 }
 
@@ -547,7 +564,15 @@ export function readableSentence(text: string): string {
   return parts.map((part) => (/[.!?]$/.test(part) ? part : `${part}.`)).join(' ')
 }
 
-export function rerunProblemText(problem: { code: string; message: string }): string {
+export function rerunProblemText(
+  problem: { code: string; message: string },
+  state?: { active: boolean; paused: boolean },
+): string {
+  if (problem.code === 'version_changed' && state && !state.active) {
+    return state.paused
+      ? 'The workflow is paused, so no version is active. Resume it first.'
+      : 'No version is active now. Activate a version first.'
+  }
   return RERUN_PROBLEMS[problem.code] ?? readableSentence(problem.message)
 }
 

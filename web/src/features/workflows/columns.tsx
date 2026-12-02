@@ -92,9 +92,13 @@ export function LastRun({ row, stacked = false }: { row: WorkflowListItem; stack
   const marked = MARKED_TONES.has(mark.tone)
   if (stacked)
     return (
-      <span className="tw:inline-flex tw:flex-col tw:items-start">
+      <span className="tw:inline-flex tw:max-w-full tw:min-w-0 tw:flex-col tw:items-start">
         {marked ? <StatusMark tone={mark.tone} label={mark.label} /> : null}
-        {run.status === 'rejected' ? <span>{rejectedWord(run.reason)}</span> : null}
+        {run.status === 'rejected' ? (
+          <span className="tw:block tw:max-w-full tw:truncate" title={rejectedWord(run.reason)}>
+            {rejectedWord(run.reason)}
+          </span>
+        ) : null}
         {at ? <Timestamp value={at} /> : null}
       </span>
     )

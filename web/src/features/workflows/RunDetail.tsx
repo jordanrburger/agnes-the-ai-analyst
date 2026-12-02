@@ -48,7 +48,7 @@ import { workflowsApi } from './api'
 import { isForbidden, isNothingToSettle, workflowError } from './errors'
 import { RunActivityView, RunProgressView } from './RunConsole'
 import { stepsOf } from './editor/ops'
-import { stepTitles, type StepTitles } from './present'
+import { allStepNames, stepTitles, type StepTitles } from './present'
 import { CheckFix } from './ReadinessFix'
 import { ALL_OF, APPROVALS_KEY, READINESS_ALL, RUNS_KEY, RUN_KEY, SHOW_KEY } from './keys'
 import { readinessHref } from './readiness'
@@ -438,8 +438,16 @@ function StepDetail({
   )
 }
 
-function PathsFacts({ paths, titles }: { paths: RunPaths; titles: StepTitles }) {
-  const facts: Fact[] = pathFacts(paths, titles)
+function PathsFacts({
+  paths,
+  titles,
+  order,
+}: {
+  paths: RunPaths
+  titles: StepTitles
+  order: readonly string[]
+}) {
+  const facts: Fact[] = pathFacts(paths, titles, order)
   if (facts.length === 0) return <p className="tw:m-0 tw:text-sm">No step ran.</p>
   return <FactList facts={facts} layout="properties" label="What this run covered" />
 }
@@ -1054,7 +1062,10 @@ export function RunDetail({
       )}
       {rerunState?.problem && rerunState.run_id == null && (
         <Note tone="neutral" heading="Run again from the failed step is not offered">
-          {rerunProblemText(rerunState.problem)}
+          {rerunProblemText(rerunState.problem, {
+            active: show.active_version != null,
+            paused: show.paused != null,
+          })}
         </Note>
       )}
     </>
@@ -1154,9 +1165,13 @@ export function RunDetail({
         <SectionCard
           id="workflow-run-paths"
           title="What this test run covered"
-          description="Steps it reached and steps it did not, so you know what is still untested."
+          description="Steps it reached and steps it did not, so you know what is still untested. Writes and the approvals they need are only simulated: nothing is sent and nobody is asked."
         >
-          <PathsFacts paths={paths} titles={titles} />
+          <PathsFacts
+            paths={paths}
+            titles={titles}
+            order={allStepNames(detail.console?.definition as Definition | null | undefined)}
+          />
         </SectionCard>
       )}
       <div ref={stepsRef} style={{ scrollMarginTop: '6rem' }}>

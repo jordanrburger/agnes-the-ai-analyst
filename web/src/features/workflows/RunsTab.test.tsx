@@ -66,11 +66,11 @@ describe('Workflow runs', () => {
     expect(within(list).queryByText('Test')).toBeNull()
   })
 
-  it('leaves the summary tiles out for a handful of runs', async () => {
+  it('shows the summary row for a handful of runs too', async () => {
     renderAt(RUNS)
     await runList()
     await waitFor(() => expect(requestsTo('GET', `${RUNS_PATH}/summary`).length).toBeGreaterThan(0))
-    expect(screen.queryByText('Steps run')).toBeNull()
+    expect(await screen.findByText('Steps run')).toBeInTheDocument()
   })
 
   it('folds consecutive live failures with the same reason into one row that opens to the runs', async () => {

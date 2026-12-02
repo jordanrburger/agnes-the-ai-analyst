@@ -36,7 +36,7 @@ function Closed({ approval }: { approval: WorkflowApprovalDetail }) {
     return (
       <Note tone="neutral" heading="Rejected">
         {approval.decision_reason
-          ? `${approval.decision_reason} It was not sent.`
+          ? `${approval.decision_reason.trim()}${/[.!?…]$/.test(approval.decision_reason.trim()) ? '' : '.'} It was not sent.`
           : 'It was not sent.'}
       </Note>
     )

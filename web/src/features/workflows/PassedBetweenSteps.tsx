@@ -110,7 +110,7 @@ export function PassedBetweenSteps({
     if (mine && wait?.kind === 'question') {
       actions.push(
         found.task || !waitId
-          ? { label: 'Answer', tone: 'primary', onClick: () => onPick(row.id) }
+          ? { label: 'Answer', tone: 'primary', onClick: () => onShow(row.to.nodeId) }
           : {
               label: 'Answer',
               tone: 'primary',
@@ -145,7 +145,12 @@ export function PassedBetweenSteps({
               { label: 'To', value: sideLine(row.to) },
             ]}
           />
-          {wait && step && (
+          {wait && step && mine && wait.kind === 'question' && (
+            <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
+              The question is in this step's card in the diagram. Answer it there.
+            </p>
+          )}
+          {wait && step && !(mine && wait.kind === 'question') && (
             <StepWaits
               wait={wait}
               waitId={waitId}

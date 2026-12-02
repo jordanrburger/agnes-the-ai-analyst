@@ -338,7 +338,7 @@ function SheetPanel({
                   right: 0,
                   bottom: 0,
                   left: 'auto',
-                  zIndex: 1,
+                  zIndex: 6,
                   width: narrowPane ? '100%' : CONTAINED_WIDTH[size],
                   maxWidth: 'none',
                   height: 'auto',

@@ -266,8 +266,8 @@ export function DiagramTab({
     selectStep(stepParam)
   }, [stepKnown, stepParam, editing, selectStep, stepTaken])
   const plain = useMemo(
-    () => (definition ? diagramModel(definition, { actions }) : null),
-    [definition, actions],
+    () => (definition ? diagramModel(definition, { actions, appNames }) : null),
+    [definition, actions, appNames],
   )
   const openRunPage = useCallback(
     (runId: string) => void router.navigate({ href: workflowRunHref(id, runId, show.instance) }),
@@ -283,12 +283,13 @@ export function DiagramTab({
         ? {
             has: (key: string) => steps.some((step) => step.name === key),
             open: (key: string) => {
-              if (inRuns) toDesign({ step: key })
+              if (inRuns)
+                toDesign({ step: key, ...(head !== null ? { version: String(head) } : {}) })
               else selectStep(key)
             },
           }
         : undefined,
-    [mayEdit, editsHead, narrow, steps, inRuns, toDesign, selectStep],
+    [mayEdit, editsHead, narrow, steps, inRuns, toDesign, selectStep, head],
   )
   if (yamlStart) {
     return (

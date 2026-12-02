@@ -222,6 +222,8 @@ export function nodeSize(
   spec: Pick<FlowNodeSpec, 'shape' | 'kindLabel' | 'detail' | 'note'> & {
     tone?: FlowTone
     title?: string
+    id?: string
+    unit?: string
   },
   narrow: boolean,
   compact = false,
@@ -240,8 +242,18 @@ export function nodeSize(
   }
 }
 
-export function isDot(spec: Pick<FlowNodeSpec, 'shape'> & { tone?: FlowTone }): boolean {
-  return spec.shape === 'end' || spec.tone === 'trigger'
+export function isDot(
+  spec: Pick<FlowNodeSpec, 'shape'> & {
+    tone?: FlowTone
+    id?: string
+    unit?: string
+  },
+): boolean {
+  return (
+    spec.shape === 'end' ||
+    spec.tone === 'trigger' ||
+    (spec.shape === 'pill' && spec.unit !== undefined && spec.unit !== spec.id)
+  )
 }
 
 export function shortLabel(text: string, narrow: boolean): string {
@@ -422,6 +434,7 @@ interface LabelBox {
 }
 
 const LABEL_GAP = 2
+const BADGE_ROOM = 10
 const HEADER_BAND = 30
 const LABEL_STOPS = [0.5, 0.3, 0.7, 0.15, 0.85] as const
 
@@ -494,7 +507,70 @@ function engine(): Promise<ElkApi> {
   return elk
 }
 
+export function drawableEdges(
+  nodes: readonly FlowNodeSpec[],
+  edges: readonly FlowEdgeSpec[],
+): { kept: FlowEdgeSpec[]; keptAt: number[]; dropped: FlowEdgeSpec[] } {
+  const byId = new Map(nodes.map((node) => [node.id, node]))
+  const reachable = (node: FlowNodeSpec): boolean => {
+    const seen = new Set<string>()
+    for (let at = node.parent; at !== undefined; at = byId.get(at)?.parent) {
+      if (seen.has(at) || byId.get(at)?.shape !== 'group') return false
+      seen.add(at)
+    }
+    return true
+  }
+  const drawn = new Set(nodes.filter(reachable).map((node) => node.id))
+  const kept: FlowEdgeSpec[] = []
+  const keptAt: number[] = []
+  const dropped: FlowEdgeSpec[] = []
+  edges.forEach((edge, index) => {
+    if (drawn.has(edge.from) && drawn.has(edge.to)) {
+      kept.push(edge)
+      keptAt.push(index)
+    } else dropped.push(edge)
+  })
+  return { kept, keptAt, dropped }
+}
+
 export async function layoutFlow(
+  nodes: readonly FlowNodeSpec[],
+  edges: readonly FlowEdgeSpec[],
+  vertical: boolean,
+  narrow: boolean,
+  available?: number,
+  rows?: readonly string[],
+  compact = false,
+): Promise<FlowLayout> {
+  const { kept, keptAt, dropped } = drawableEdges(nodes, edges)
+  if (dropped.length === 0)
+    return layoutDrawable(nodes, edges, vertical, narrow, available, rows, compact)
+  console.warn(
+    'Flow diagram: dropped edges that point at nodes it does not draw',
+    dropped.map((edge) => `${edge.from} > ${edge.to}`),
+  )
+  const layout = await layoutDrawable(nodes, kept, vertical, narrow, available, rows, compact)
+  const byOriginal = new Map(keptAt.map((original, at) => [original, layout.edges[at]]))
+  return {
+    ...layout,
+    edges: edges.map((edge, index) => {
+      const placed = byOriginal.get(index)
+      return placed
+        ? { ...placed, id: `e${index}` }
+        : {
+            id: `e${index}`,
+            from: edge.from,
+            to: edge.to,
+            label: undefined,
+            title: edge.title || edge.label,
+            points: [],
+            labelAt: null,
+          }
+    }),
+  }
+}
+
+async function layoutDrawable(
   nodes: readonly FlowNodeSpec[],
   edges: readonly FlowEdgeSpec[],
   vertical: boolean,
@@ -639,13 +715,29 @@ export function laneRows(
       t,
     ]
   }
+  const cards: LabelBox[] = [...placed.values()]
+    .filter((node) => !node.group)
+    .map((node) => ({
+      left: node.x - BADGE_ROOM,
+      right: node.x + node.width + BADGE_ROOM,
+      top: node.y - BADGE_ROOM,
+      bottom: node.y + node.height + BADGE_ROOM,
+    }))
   const routed = row.edges.map((edge) => {
     const points = route(edge.from, edge.to)
-    return {
-      ...edge,
-      points,
-      labelAt: edge.label && points.length >= 2 ? labelOnPath(points) : null,
+    const first = edge.label && points.length >= 2 ? labelOnPath(points) : null
+    if (!edge.label || !first) return { ...edge, points, labelAt: first }
+    const text = edge.label
+    const clear = (at: Point) => !cards.some((card) => clashes(labelBox(at, text), card))
+    if (clear(first)) return { ...edge, points, labelAt: first }
+    const spots: Point[] = []
+    for (let i = 1; i < points.length; i++) {
+      const a = points[i - 1] as Point
+      const b = points[i] as Point
+      for (const stop of LABEL_STOPS)
+        spots.push({ x: a.x + (b.x - a.x) * stop, y: a.y + (b.y - a.y) * stop })
     }
+    return { ...edge, points, labelAt: spots.find(clear) ?? first }
   })
   const right = Math.max(
     0,
@@ -668,7 +760,8 @@ export function laneRows(
   }
 }
 
-export const LANE_MIN_ZOOM = 0.6
+export const LANE_MIN_ZOOM = 0.85
+export const LANE_MIN_FRAME = 150
 
 export const laneZoom = (layout: Pick<FlowLayout, 'width'>, width: number): number =>
   Math.max(LANE_MIN_ZOOM, Math.min(1, width / Math.max(layout.width, 1)))
@@ -696,7 +789,8 @@ export function frameHeight(
   compact = false,
 ): number {
   const fit = Math.min(1, Math.max(width - 24, 1) / Math.max(layout.width, 1))
-  if (compact && !narrow && layout.lanes) return Math.ceil(layout.height * laneZoom(layout, width))
+  if (compact && !narrow && layout.lanes)
+    return Math.max(LANE_MIN_FRAME, Math.ceil(layout.height * laneZoom(layout, width)))
   if (compact && !narrow)
     return Math.ceil(
       Math.min(

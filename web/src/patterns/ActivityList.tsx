@@ -229,7 +229,7 @@ function TableRow({ item, columns }: { item: ActivityItem; columns?: Columns }) 
             {item.when}
           </span>
         </span>
-        <span className="activity-row__cell activity-row__cell--actions">
+        <span className="activity-row__cell activity-row__cell--actions" data-avoid-pill>
           <Buttons item={item} />
         </span>
       </div>
@@ -313,7 +313,11 @@ export function ActivityList(props: ActivityListProps | ActivityFeedProps<unknow
     >
       <div className="activity-list-grid">
         {layout === 'table' && columns ? (
-          <div className="activity-row activity-row--table activity-row--head" aria-hidden>
+          <div
+            className="activity-row activity-row--table activity-row--head"
+            aria-hidden
+            data-avoid-pill
+          >
             <span className="activity-row__toggle activity-row__toggle--static">
               <span />
               {heads.lead.map((head) => (

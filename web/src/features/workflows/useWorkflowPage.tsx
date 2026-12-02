@@ -490,11 +490,12 @@ export function useWorkflowPage(id: string, underAdmin: boolean): WorkflowPage {
     latestVersion !== null
   const testRefusal = show?.versions.find((v) => v.version_number === latestVersion)?.test_refusal
   const testFromForm = show?.version?.version_number === latestVersion && show?.version?.form_fields
+  const testLabel = testFromForm ? 'Start test run' : `Test version ${latestVersion}`
   const testItems: OverflowMenuItem[] =
     testable && latestVersion !== null
       ? [
           {
-            label: testFromForm ? 'Start test run' : `Test version ${latestVersion}`,
+            label: testLabel,
             disabled: versionTest.isPending || Boolean(testRefusal),
             disabledReason: testRefusal ?? 'A test run is starting.',
             onSelect: () => versionTest.mutate(latestVersion),
@@ -505,7 +506,7 @@ export function useWorkflowPage(id: string, underAdmin: boolean): WorkflowPage {
                   label: 'Replay as test run',
                   disabled: true,
                   onSelect: () => undefined,
-                  disabledReason: `Replay runs the active version over a run's input, and no version is active yet. Test version ${latestVersion} instead.`,
+                  disabledReason: `Replay runs the active version over a run's input, and no version is active yet. Use ${testLabel} instead.`,
                 },
               ]
             : []),

@@ -60,7 +60,7 @@ describe('designer page context', () => {
     })
     expect(run?.about.title).toMatch(/^live run · .+ \(failed\)$/)
     expect(run?.about.title).not.toContain('wfr_f353')
-    expect(run?.about.hint).toBe('wfr_f353')
+    expect(run?.about.hint).toBeUndefined()
     expect(run?.context).toMatchObject({ tab: 'runs', run_id: 'wfr_f353' })
     expect(pageAbout({ ...base, tab: 'runs', runId: null, run: undefined })?.about.title).toBe(
       'runs',
@@ -68,7 +68,9 @@ describe('designer page context', () => {
     expect(
       pageAbout({ ...base, tab: 'definition', runId: null, run: undefined })?.about.title,
     ).toBe('version 5')
-    expect(pageAbout({ ...base, tab: 'diagram', runId: null, run: undefined })).toBeNull()
+    expect(pageAbout({ ...base, tab: 'diagram', runId: null, run: undefined })?.about.title).toBe(
+      'the design',
+    )
   })
 
   it('says which version the Versions tab shows, not always the newest', () => {
