@@ -117,7 +117,7 @@ the reason.
 - [x] Close 1000: no reconnect — `wsCloseAction`
 - [x] `ready` / `runner_ready` clear the status and correct the guessed turn state — `handleFrame`
 - [x] `session_plugins_changed`: read-only conversation, composer paused, warning, no reconnect — `_markSessionReadOnly`, `_requireResumableSession`
-- [x] `session_plugins_unverifiable`: conversation paused, not read-only; the notice says why and offers Continue without plugins (only when the frame's `actions` lists it; an agent paused for its deactivated owner offers only Retry) and Retry, both reconnect — `holdForPluginCheck`, `pluginCheck`; a deleted agent is refused with `agent_deleted` instead, read-only — `READ_ONLY_COPY`
+- [x] `session_plugins_unverifiable`: conversation paused, not read-only; a short notice (`PLUGINS_UNVERIFIABLE_NOTICE`) whose Details carry the server's reason and who can fix it (`pluginCheckDetail`), offering Continue without plugins (only when the frame's `actions` lists it; an agent paused for its deactivated owner offers only Retry) and Retry, both reconnect — `holdForPluginCheck`, `pluginCheck`; a deleted agent is refused with `agent_deleted` instead, read-only — `READ_ONLY_COPY`
 - [x] `agent_access` error: "You no longer have access to this agent, so it cannot answer here.", no reconnect — `handleFrame`, `_agentAccessRevoked`
 - [x] 401: "Your session expired — taking you to sign in…", then `/login?next=` — `handleExpiredSession`
 - [x] 403: view-as read-only copy, "This agent is paused.", "This agent is paused: its owner's account is deactivated.", no chat access — `handleExpiredSession`

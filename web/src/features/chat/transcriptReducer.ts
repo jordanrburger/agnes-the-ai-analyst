@@ -25,6 +25,7 @@ import {
   isReadOnlyKind,
   pluginCheckDetail,
   PLUGINS_UNVERIFIABLE,
+  PLUGINS_UNVERIFIABLE_NOTICE,
   CONTINUE_WITHOUT_PLUGINS,
   RESTARTING_NOTICE_ID,
   restartedCopy,
@@ -1252,11 +1253,14 @@ const onError = (state: TranscriptState, frame: ErrorFrame, now: number, brand: 
             ? messageItem({ ...item.message, status: 'failed' })
             : item,
         )
-  const text = chatErrorCopy(brand, raw, kind, {
-    canResume: resumable,
-    persisted: !!frame.persisted,
-    retryAfterSeconds: frame.retry_after_seconds,
-  })
+  const text =
+    kind === PLUGINS_UNVERIFIABLE
+      ? PLUGINS_UNVERIFIABLE_NOTICE
+      : chatErrorCopy(brand, raw, kind, {
+          canResume: resumable,
+          persisted: !!frame.persisted,
+          retryAfterSeconds: frame.retry_after_seconds,
+        })
   const restarting = kind === 'server_restarting'
   const withoutPlugins = !!frame.actions?.includes(CONTINUE_WITHOUT_PLUGINS)
   const base = withoutRestartNotice(delivered)
