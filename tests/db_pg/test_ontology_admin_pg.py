@@ -509,7 +509,7 @@ def _add_document(corpus_id, name, text):
 
 
 def test_auto_proposal_fills_a_draft_then_only_suggests(tmp_path, monkeypatch, pg_engine_at_head):
-    import app.switches as switches
+    import app.instance_config as ic
     import src.ontology_auto as ontology_auto
     from src.repositories import file_corpora_repo, ontology_drafts_repo, users_repo
 
@@ -527,10 +527,7 @@ def test_auto_proposal_fills_a_draft_then_only_suggests(tmp_path, monkeypatch, p
     _add_document(private, "secret.md", "Private salary notes.")
 
     assert ontology_auto.run() == {"skipped": "off"}
-    real_switch = switches.switch_value
-    monkeypatch.setattr(
-        switches, "switch_value", lambda name: True if name == "ontology_auto_proposal" else real_switch(name)
-    )
+    monkeypatch.setattr(ic, "_instance_config", {"features": {"ontology_auto_proposal": True}})
     first = _ProposingExtractor("service")
     monkeypatch.setattr(ontology_auto, "make_extractor", lambda **_: first)
     assert ontology_auto.run() == {"proposed": 1}
@@ -550,7 +547,8 @@ def test_auto_proposal_fills_a_draft_then_only_suggests(tmp_path, monkeypatch, p
 
     assert tick("team") == {"skipped": "no_new_documents"}
     _add_document(corpus_id, "contract.md", "The contract with the vendor.")
-    assert tick("service", "team", "vendor", relationships=[("owned_by", "service", "team")]) == {"suggested": 3}
+    links = [("owned_by", "service", "team"), ("sells_to", "vendor", "team")]
+    assert tick("service", "team", "vendor", relationships=links) == {"suggested": 4}
 
     body = client.get(f"/api/admin/ontology/drafts/{draft['id']}", headers=headers).json()
     ids = {item["name"]: item["id"] for item in body["suggestions"]}
@@ -569,10 +567,13 @@ def test_auto_proposal_fills_a_draft_then_only_suggests(tmp_path, monkeypatch, p
     with ontology_drafts_repo().exclusive_run() as held:
         assert held and ontology_auto.run() == {"skipped": "already_running"}
 
-    monkeypatch.setattr(
-        "connectors.sharepoint.facts_pass_limits.facts_spend_cap_state",
-        lambda **_: {"status": "reached", "blocks_extraction": True, "message": "cap"},
-    )
+    from datetime import datetime, timezone
+
+    from src.repositories import llm_calls_repo
+    from tests.db_pg.test_llm_calls_cost_since_pg import _row
+
+    now = datetime.now(timezone.utc)
+    llm_calls_repo().insert_batch([_row(workload="semantic_layer", purpose="ontology_draft", created_at=now, cost=60)])
     _add_document(corpus_id, "memo.md", "A memo.")
     assert tick("memo") == {"skipped": "spend_cap"}
     blocked = client.post(
