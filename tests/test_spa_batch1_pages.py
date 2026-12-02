@@ -63,7 +63,7 @@ def test_issue_reports_unavailable_sends_the_shell_home(seeded_app, monkeypatch)
         assert closed_guard(seeded_app["client"], path, headers=_auth(seeded_app[token_key])) == "issue_reports", path
 
 
-@pytest.mark.parametrize("path", ["/api/page-data/chat", "/api/page-data/personal-agent"])
+@pytest.mark.parametrize("path", ["/api/page-data/chat", "/api/page-data/artifact-updates"])
 @pytest.mark.parametrize(
     "profiles_enabled,conversations_enabled", [(False, True), (True, True), (True, False), (False, False)]
 )
