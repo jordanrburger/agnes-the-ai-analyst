@@ -1,6 +1,7 @@
 import { formatBytes, formatNumber } from '../../patterns/numberFormat'
 import { pluralize } from '../../patterns/pluralize'
 import { ownerNameOf, readsAs, whoCanOpen } from './accessWords'
+import type { components } from '../../api/schema'
 import type {
   AgentAccess,
   DataAppDetail,
@@ -98,3 +99,20 @@ export const filesSummary = (files: DataAppFilesList): string =>
   files.count === 0
     ? 'No files'
     : joined(pluralize(files.count, 'file'), formatBytes(files.total_bytes))
+
+type Alerts = components['schemas']['DataAppAlertsOut']
+
+export const alertsSummary = ({ settings, slack_channels, webhooks }: Alerts): string => {
+  if (settings.events.length === 0) return 'Off'
+  const activeHooks = webhooks.filter((hook) => hook.active).length
+  const destinations = joined(
+    settings.bell ? 'Agnes bell' : null,
+    settings.telegram ? 'Telegram' : null,
+    slack_channels.length > 0 ? pluralize(slack_channels.length, 'Slack channel') : null,
+    activeHooks > 0 ? pluralize(activeHooks, 'webhook') : null,
+  )
+  return destinations || 'Off'
+}
+
+export const appMenuSummary = (shown: boolean): string =>
+  shown ? 'Shown in the left menu' : 'Not in the left menu'

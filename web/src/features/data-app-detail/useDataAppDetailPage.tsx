@@ -92,7 +92,11 @@ export function useDataAppDetailPage(
     api,
     query.data,
     query.data && !query.data.trashed_at
-      ? sectionVisibility(query.data, { canManage, agentAccess })
+      ? sectionVisibility(query.data, {
+          canManage,
+          agentAccess,
+          isAdmin: bootstrap.user.is_admin,
+        })
       : undefined,
   )
   const canDiscuss = bootstrap.user.can_chat !== false && query.data?.can_author !== false

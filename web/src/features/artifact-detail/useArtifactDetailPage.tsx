@@ -54,6 +54,7 @@ import { LabelsSection } from './LabelsSection'
 import {
   accessMeta,
   atLeast,
+  isTrashed,
   spacePath,
   spaceManageHref,
   spaceReaderHref,
@@ -64,7 +65,9 @@ import {
   shareLinks,
   topicHref,
 } from './model'
-import { MIN_LINK_PASSWORD_LENGTH, serverMessage } from './access'
+import { MIN_LINK_PASSWORD_LENGTH, rulesOf, rulesSummary, serverMessage } from './access'
+import { useParentSpacesQuery, useSpaceMembersQuery } from './spaceQueries'
+import { spaceSummary } from './spaceSummary'
 import { ReachCard } from './ReachCard'
 import { useRecordOpen } from './recentlyOpened'
 import { SharingEditor } from './SharingEditor'
@@ -288,6 +291,18 @@ export function useArtifactDetailPage(
     },
   })
   const contextPending = navigationEnabled && requestedPath.length > 0 && ancestors.isPending
+  const spacesShown =
+    page.data !== undefined &&
+    Boolean(page.data.context.knowledge_spaces_enabled) &&
+    !isTrashed(page.data.artifact) &&
+    !contextPending
+  const isSpace = Boolean(page.data?.context.is_space)
+  const parentSpaces = useParentSpacesQuery(client, artifactId, spacesShown)
+  const spaceMembers = useSpaceMembersQuery(client, artifactId, spacesShown && isSpace)
+  const spacesMeta =
+    spacesShown && parentSpaces.data && (!isSpace || spaceMembers.data)
+      ? spaceSummary(parentSpaces.data, isSpace ? (spaceMembers.data ?? null) : null)
+      : undefined
   const activeAncestors = navigationEnabled ? (ancestors.data ?? []) : []
   const activePath = activeAncestors.map((parent) => parent.share_id!)
   const viewHints = spaceViewHints({ ...search })
@@ -1114,6 +1129,7 @@ export function useArtifactDetailPage(
               {
                 id: 'pd-space',
                 title: 'Spaces',
+                meta: spacesMeta,
                 collapsible:
                   context.settings_redesign_enabled && !context.is_space
                     ? ('closed' as const)
@@ -1337,6 +1353,7 @@ export function useArtifactDetailPage(
               {
                 id: 'pd-comment-settings',
                 title: 'Collaboration permissions',
+                meta: rulesSummary(rulesOf(artifact)),
                 collapsible: 'closed' as const,
                 body: (
                   <CommentRules
