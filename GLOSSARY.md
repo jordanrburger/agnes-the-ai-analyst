@@ -680,8 +680,12 @@ Where a version was published from: the credential channel (Web session, MCP, CL
 _Avoid_: Client, source, channel (alone)
 
 **Hidden artifact**:
-How an admin list shows an Artifact whose title the admin may not see: owner, kind, size and dates, no title. A title shows only where Artifact handover would show it (the admin can read the Artifact, or its owner is deactivated).
+How an admin list shows an Artifact whose title the admin may not see: owner, kind, size and dates, no title. In the Artifacts overview a title shows only where Artifact handover would show it (the admin can read the Artifact, or its owner is deactivated). The Artifact inventory shows every title to every admin, whatever the credential, except a Brain page the admin cannot read.
 _Avoid_: Private artifact (that is a sharing level), redacted artifact
+
+**Artifact inventory**:
+The admin list of every Artifact on the instance, trashed and importing ones included, with title, owner, sharing, status, last version, opens and last activity, never content. Every admin sees every title there; the one exception is a Brain page the admin cannot read, which stays a Hidden artifact. Opens are the reads recorded in the window (one reader once per 15 minutes, everyone without a sign-in on a public link as one reader); last activity is the latest of the last change to the content, the last published version and the last recorded open. An Artifact whose opens are not recorded shows "Not recorded", never 0.
+_Avoid_: Artifact catalog, artifact report
 
 **Attention condition**:
 A named check on the admin Artifacts overview that counts Artifacts or jobs needing an admin (a stalled preview queue, public links without a password, failed previews and the like). One that cannot be computed reads "could not be checked", never 0; the same conditions show in Needs fixing on the admin overview.
@@ -868,16 +872,12 @@ A person's saved place where changes to the Artifacts they watch go: their agent
 _Avoid_: Channel (on its own), delivery target
 
 **Personal agent**:
-The one agent profile bound to each person. It watches their own Artifact events and tells them in Agnes only when a change matters to them; where the instance gives everyone a Chief of Staff, it is that Chief of Staff, which is the person's Default agent. It is provisioned when they first follow something (or, with the Chief of Staff, when they sign in) and can never be shared or deleted by them. An admin may offer it to members of some groups only. Not a Watch, which only delivers.
+The one agent profile bound to each person. It watches their own Artifact events and tells them in Agnes only when a change matters to them; where the instance binds each person's Default agent to them (the `chief_of_staff` switch), it is that Default agent. It is provisioned when they first follow something (or, with that switch on, when they sign in) and can never be shared or deleted by them. An admin may offer it to members of some groups only. Not a Watch, which only delivers.
 _Avoid_: Assistant, bot, notifier
 
-**Chief of Staff**:
-The role a person's Default agent plays where the instance gives everyone one (the `chief_of_staff` switch): it works for that person with their own context, connections and memory, reads an About section the person writes at the start of every conversation, keeps their schedules, artifact updates and digest in one pinned home conversation, answers `agnes ask` and `agnes chat` without an agent name, and is where they land after signing in. It is shown under the product brand ("Agnes"); "Chief of Staff" names the role, not a second assistant. A separate Chief of Staff or artifact agent a person had before is merged into their Default agent once and retired. Not an agent someone builds or shares.
-
 **Default agent**:
-The one agent every person has from their first sign-in, shown under the product brand ("Agnes"): every chat that names no agent runs as it, it uses the person's own memory notebook and authority, and it cannot be deleted, shared or renamed. Where the instance turns on the Chief of Staff, the Default agent is the person's Chief of Staff. It is not listed among Agents, which are the person's AI colleagues.
-_Avoid_: Agnes (as a second assistant beside the Chief of Staff), the plain chat agent
-_Avoid_: Executive assistant, CoS (in text people read)
+The one agent every person has from their first sign-in, shown under the product brand ("Agnes"): every chat that names no agent runs as it, it uses the person's own memory notebook and authority, and it cannot be deleted, shared or renamed. Where the instance turns on one agent per person (the `chief_of_staff` switch), it works for that person with their own context, connections and memory, reads an About section the person writes at the start of every conversation, keeps their schedules, artifact updates and digest in one pinned home conversation, answers `agnes ask` and `agnes chat` without an agent name, and is where they land after signing in. A separate agent a person had before for this is merged into their Default agent once and retired. It is not listed among Agents, which are the person's AI colleagues.
+_Avoid_: Chief of Staff, CoS, executive assistant, Agnes (as a second assistant beside it), the plain chat agent
 
 **Wake**:
 One autonomous run of a Personal agent over a batch of the person's Artifact events, in a worker job with no session. It ends in a recorded disposition for every event, never in a chat transcript. Not a chat turn or a scheduled run.
@@ -1646,7 +1646,7 @@ How a person's machine decides which Claude Code sessions it sends: `always` sen
 _Avoid_: telemetry switch (that is the `AGNES_TELEMETRY` value a folder carries), per-folder telemetry, consent mode
 
 **Quiet Telemetry**:
-A person who holds a telemetry token and had a Claude Code or Codex session uploaded within the quiet window, but from whom no telemetry arrived in it. Shown to admins as "Telemetry gone quiet" and to the person in `agnes telemetry status`.
+A person who holds a telemetry token and had a Claude Code or Codex session that ran within the quiet window uploaded, but from whom no telemetry arrived in it. Shown to admins as "Telemetry gone quiet" and to the person in `agnes telemetry status`.
 _Avoid_: stale telemetry (that is a Required Telemetry member with no session in N days), silent telemetry, dead telemetry
 
 **Uploads Only**:

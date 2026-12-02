@@ -338,7 +338,9 @@ def _repo() -> Any:
 
 
 def _refuse_final(artifact: dict) -> None:
-    if artifact.get("status") == "final":
+    from src.artifacts.lifecycle import content_frozen
+
+    if content_frozen(artifact):
         raise Finalized("this artifact is final: it cannot be edited", hint="set status back to draft to reopen it")
 
 

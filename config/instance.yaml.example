@@ -1150,6 +1150,8 @@ ai:
 #   # opus   — ~$0.075/review, only for high-stakes deployments
 #   review_model: "haiku"
 #
+#   review_max_bytes: 262144   # bytes the LLM review reads, 65536-1968000
+#
 #   # Per-submitter daily cap on inline-blocked uploads. Bounds disk +
 #   # admin-queue spam. Set to 0 to disable. Default 50.
 #   blocked_quota_per_day: 50

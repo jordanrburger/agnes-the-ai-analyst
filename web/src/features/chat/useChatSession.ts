@@ -40,6 +40,7 @@ import {
   undeliveredCopy,
   withDetail,
 } from './errorCopy'
+import { cardMsgId } from './automaticMessage'
 import { EMPTY_CONTEXT, isEmptyContext, type ComposerContext } from './composerContext'
 import { quoteOf } from './contextSelection'
 import { historyFingerprint } from './fingerprint'
@@ -159,6 +160,7 @@ export interface ChatSession {
   loadOlder: () => void
   pluginCheck: PluginCheckActions
   send: (text: string, taken?: TakenAttachments, context?: ComposerContext, reuse?: string) => void
+  sendFromCard: (text: string) => void
   localExchange: (text: string, reply: string) => string
   localReply: (text: string) => void
   ensureChat: () => Promise<string>
@@ -1526,8 +1528,9 @@ export const useChatSession = ({
       taken: TakenAttachments = EMPTY_TAKEN,
       context: ComposerContext = EMPTY_CONTEXT,
       reuse?: string,
+      fromCard?: boolean,
     ) => {
-      const clientMsgId = reuse ?? newClientMsgId()
+      const clientMsgId = reuse ?? (fromCard ? cardMsgId() : newClientMsgId())
       live.current.journeys.start('chat_first_token')
       const begin = (body: string, extras: TakenAttachments) => {
         if (extras.uploads.length > 0 || extras.artifacts.length > 0)
@@ -1588,6 +1591,11 @@ export const useChatSession = ({
   useEffect(() => {
     sendRef.current = send
   })
+
+  const sendFromCard = useCallback(
+    (text: string) => send(text, EMPTY_TAKEN, EMPTY_CONTEXT, undefined, true),
+    [send],
+  )
 
   const resend = useCallback(
     (clientMsgId: string) => {
@@ -1918,6 +1926,7 @@ export const useChatSession = ({
     toolsNote: chatId ? (toolsNotes[chatId] ?? null) : null,
     loadOlder,
     send,
+    sendFromCard,
     ensureChat,
     reconcile,
     currentChatId,

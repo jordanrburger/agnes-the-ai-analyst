@@ -1379,8 +1379,8 @@ def required(
 def quiet(as_json: bool = typer.Option(False, "--json", help="Emit raw JSON instead of a list.")):
     """Show whose sessions arrive but whose session telemetry stopped arriving.
 
-    People with a telemetry token who had a Claude Code or Codex session uploaded
-    within the quiet window while none of their telemetry arrived in it. The window is session_telemetry.quiet_after_hours.
+    People with a telemetry token who had a Claude Code or Codex session that ran
+    within the quiet window uploaded while none of their telemetry arrived in it. The window is session_telemetry.quiet_after_hours.
     """
     resp = api_get("/api/admin/telemetry/quiet")
     if resp.status_code == 404:

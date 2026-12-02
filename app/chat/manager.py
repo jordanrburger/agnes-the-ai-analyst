@@ -2837,6 +2837,7 @@ class ChatManager:
         )
 
     def _attach_record_sources(self, live: Any, sources: dict[str, Any]) -> None:
+        from app.auth.scoring_identity import is_scoring_runner
         from src.corporate_memory.usage import CHAT_SOURCE, record_cited
 
         try:
@@ -2848,6 +2849,8 @@ class ChatManager:
             logger.warning("record sources: no reader for session %s — claims dropped", live.chat_id, exc_info=True)
             owner = reader = None
         cited = attach_record_sources(sources, reader, live.chat_id)
+        if is_scoring_runner(live.user_email):
+            return
         if cited and owner:
             record_cited(str(live.chat_id), cited, user_id=owner.get("id"), source=CHAT_SOURCE)
         decisions = [claim["ref"] for claim in sources.get("claims") or [] if claim.get("kind") == "decision"]
@@ -14952,10 +14955,13 @@ class ChatManager:
         nothing the fallback title is used, so a session with a message ends
         up titled unless persisting the title itself fails or the task is
         cancelled mid-flight (TCRD-290)."""
+        from app.chat.agent_conversations import is_home_conversation_id
         from app.chat.artifact_selection import question_of
         from app.chat.auto_title import attachment_only_title, fallback_title, generate_title
 
         try:
+            if await asyncio.to_thread(is_home_conversation_id, live.chat_id):
+                return
             first_user = await asyncio.to_thread(self._repo.get_first_user_message, live.chat_id)
             if first_user:
                 # A companion's first row starts with the server-composed

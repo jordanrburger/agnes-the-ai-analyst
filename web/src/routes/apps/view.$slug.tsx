@@ -825,6 +825,7 @@ function DataAppViewRoute() {
               composer.current?.focus()
             }}
             onSend={submit}
+            onCardSend={ask.askFromCard}
             onAskAgain={
               askAgainText
                 ? () => {
