@@ -415,11 +415,16 @@ def test_a_sent_diagnosis_waits_in_needs_review_and_one_aimed_at_the_set_is_refu
         blocked = c.patch(f"/api/memory/proposals/{proposal_id}", headers=h, json={"decision": "approve"})
         edit = {"expected_statement": statement, "statement": "Revenue is invoiced."}
         edited = c.put(f"/api/memory/proposals/{proposal_id}/statement", headers=h, json=edit)
+        searched = c.get("/api/memory/proposals?status=open&q=invoiced", headers=h).json()["proposals"]
+        rerun = c.post(f"/api/memory/proposals/{proposal_id}/evaluations", headers=h)
     assert hidden["content_hidden"] is row["content_hidden"] is True
     assert statement not in str(hidden) and statement not in str(row)
     assert (hidden["evidence"], hidden["can_decide"]) == ([], False)
-    assert (blocked.status_code, edited.status_code) == (403, 403)
-    assert blocked.json()["detail"]["error"] == edited.json()["detail"]["error"] == "content_hidden"
+    assert (blocked.status_code, edited.status_code, rerun.status_code) == (403, 403, 403)
+    assert {r.json()["detail"]["error"] for r in (blocked, edited, rerun)} == {"content_hidden"}
+    assert proposal_id not in [p["id"] for p in searched]
+    found = c.get("/api/memory/proposals?status=open&q=invoiced", headers=h).json()["proposals"]
+    assert proposal_id in [p["id"] for p in found]
     from src.corporate_memory.review import _narrowest
 
     original = {"suggested_scope": person}

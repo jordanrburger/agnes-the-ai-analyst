@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
+from typing import Any
 from dataclasses import dataclass
 
 import sqlalchemy as sa
@@ -85,6 +86,12 @@ def _parse_or_none(value: str) -> Scope | None:
         return Scope.parse(value)
     except ValueError:
         return None
+
+
+def suggested_persona(proposal: Mapping[str, Any]) -> str | None:
+    raw = (proposal.get("payload") or {}).get(SUGGESTED_SCOPE_KEY)
+    scope = _parse_or_none(raw) if isinstance(raw, str) else None
+    return str(scope.user_id) if scope is not None and scope.kind == KIND_USER and scope.user_id else None
 
 
 def widens(current: str, proposed: str) -> bool:

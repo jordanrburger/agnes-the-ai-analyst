@@ -341,13 +341,18 @@ def _removed_events(viewer: Viewer, since: datetime) -> tuple[list[dict], bool]:
 
 def _refused_events(viewer: Viewer, since: datetime) -> tuple[list[dict], bool]:
     from src.corporate_memory.autopilot import AUTOPILOT_ACTOR
+    from src.corporate_memory.review import persona_hidden
     from src.repositories import improvement_proposals_repo
 
     if not viewer.admin:
         return [], False
-    rows = improvement_proposals_repo().decided_since(
-        since, status=STATUS_REJECTED, limit=SOURCE_LIMIT, reader=org_reader()
-    )
+    rows = [
+        row
+        for row in improvement_proposals_repo().decided_since(
+            since, status=STATUS_REJECTED, limit=SOURCE_LIMIT, reader=org_reader()
+        )
+        if not persona_hidden(row, str(viewer.user["id"]))
+    ]
     sources = _sources(viewer, (str(r["id"]) for r in rows))
     events = []
     for row in rows:

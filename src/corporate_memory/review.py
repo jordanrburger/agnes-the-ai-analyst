@@ -32,7 +32,7 @@ from src.corporate_memory.policy import (
     widened_scope,
 )
 from src.corporate_memory.policy import policy_decision as decide_policy
-from src.corporate_memory.scope import KIND_GROUP, KIND_USER, SUGGESTED_SCOPE_KEY, Scope
+from src.corporate_memory.scope import KIND_GROUP, KIND_USER, SUGGESTED_SCOPE_KEY, Scope, suggested_persona
 from src.corporate_memory.proposal_dependencies import manifest_blocks_auto, proposal_files
 from src.corporate_memory.source_gaps import GAP_FIX
 from src.knowledge_directive_scan import scan_for_agent_directives
@@ -106,17 +106,6 @@ class ReviewError(Exception):
         self.code = code
         self.status = status
         self.message = message
-
-
-def suggested_persona(proposal: Mapping[str, Any]) -> str | None:
-    raw = (proposal.get("payload") or {}).get(SUGGESTED_SCOPE_KEY)
-    if not isinstance(raw, str):
-        return None
-    try:
-        scope = Scope.parse(raw)
-    except ValueError:
-        return None
-    return str(scope.user_id) if scope.kind == KIND_USER and scope.user_id else None
 
 
 def persona_hidden(proposal: Mapping[str, Any], actor_id: str | None) -> bool:

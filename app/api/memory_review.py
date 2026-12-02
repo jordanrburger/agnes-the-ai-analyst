@@ -84,9 +84,8 @@ from src.corporate_memory.review import (
     persona_hidden,
     retire_item,
     settled_by_retiring,
-    suggested_persona,
 )
-from src.corporate_memory.scope import KIND_USER, SUGGESTED_SCOPE_KEY, MemoryReader, Scope
+from src.corporate_memory.scope import KIND_USER, SUGGESTED_SCOPE_KEY, MemoryReader, Scope, suggested_persona
 from src.corporate_memory.sharing import SHARED_WITH_EVERYONE, SHARED_WITH_GROUPS, DomainSharing
 from src.corporate_memory.source_gap_promotion import (
     TO_MEMORY,
@@ -565,8 +564,9 @@ class MemoryProposalSummaryOut(BaseModel):
         False,
         description="True when Brain Score found this proposal answering as a person (`suggested_scope` is "
         "`user:<id>`) the caller may not view as: `subject`, `title` and `statement` carry placeholder text, the "
-        "evidence, checks and decision note are left out, and approving, rejecting or editing it answers "
-        "`403 content_hidden`. Only an admin who may view as that person reads and decides it.",
+        "evidence, checks and decision note are left out, a `q` search does not match its wording, and "
+        "approving, rejecting, editing it or re-running its checks answers `403 content_hidden`. Only an admin "
+        "who may view as that person reads and decides it.",
     )
 
 
@@ -2040,6 +2040,11 @@ def _hidden_ids(rows: Sequence[dict[str, Any]], reviewer: _Reviewer) -> set[str]
     return {str(r["id"]) for r in rows if hidden.get(suggested_persona(r) or "", False)}
 
 
+def _blind_scopes(reviewer: _Reviewer) -> list[str]:
+    scopes = improvement_proposals_repo().suggested_scopes(reader=MemoryReader.organisation())
+    return [s for s in scopes if persona_hidden({"payload": {SUGGESTED_SCOPE_KEY: s}}, reviewer.id)]
+
+
 def _content_hidden() -> HTTPException:
     return HTTPException(status_code=403, detail={"error": CONTENT_HIDDEN, "message": CONTENT_HIDDEN_MESSAGE})
 
@@ -2209,6 +2214,7 @@ def list_memory_proposals(
         "query": q.strip() if q and q.strip() else None,
         "facets": _requested_facets(action, domain_id, check),
         "passed_within": sorted(reviewer.decided) if passed_list else None,
+        "query_blind": _blind_scopes(reviewer) if q and q.strip() else [],
     }
     if passed_list:
         scope["domain_ids"] = None
@@ -2892,6 +2898,8 @@ def request_memory_proposal_evaluation(
     row = _proposal_or_404(proposal_id)
     if not reviewer.sees_proposal(row):
         raise _forbidden()
+    if _hidden_ids([row], reviewer):
+        raise _content_hidden()
     requeued = row["status"] in REEVALUABLE_STATUSES and improvement_proposals_repo().requeue_for_evaluation(
         proposal_id, statuses=REEVALUABLE_STATUSES, target_kinds=checked_target_kinds()
     )

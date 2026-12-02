@@ -34,6 +34,22 @@ def _refuse() -> None:
         },
     )
     decide(proposal["id"], decision="reject", actor_id="admin1", note="Personal data.")
+    held = improvement_proposals_repo().create(
+        action="create",
+        subject="held",
+        target_id=None,
+        payload={
+            "title": "held",
+            "statement": "Found answering as one person.",
+            "entities": [],
+            "scope": "all",
+            "suggested_scope": "user:reader1",
+            "admin_only": True,
+            "domain_ids": [],
+            "conflict_item_ids": [],
+        },
+    )
+    decide(held["id"], decision="reject", actor_id=None, note="Not for them.")
 
 
 def test_learned_page_shows_what_each_viewer_may_read(pages, monkeypatch):  # noqa: F811
@@ -54,6 +70,7 @@ def test_learned_page_shows_what_each_viewer_may_read(pages, monkeypatch):  # no
     assert body["sees_refused"] is False and body["week"]["refused"] is None
     assert all(e["kind"] != "refused" for e in body["events"])
 
+    monkeypatch.setattr("src.corporate_memory.review.may_use_persona", lambda actor, persona: False)
     admin = _learned(pages, "admin1").json()
     refused = [e for e in admin["events"] if e["kind"] == "refused"]
     assert [(e["fact"], e["reason"]) for e in refused] == [(REFUSED, "Personal data.")]

@@ -14,7 +14,7 @@ from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Connection, Engine
 
-from src.corporate_memory.scope import ALL, GROUP_SCOPE_SQL, MemoryReader
+from src.corporate_memory.scope import ALL, GROUP_SCOPE_SQL, SUGGESTED_SCOPE_KEY, MemoryReader
 from src.models.improvement_proposals import ImprovementProposal, ImprovementProposalEvidence
 from src.models.memory_checks import MemoryCheckEvaluation
 from src.models.memory_signals import MemorySignal
@@ -1229,6 +1229,7 @@ class ImprovementProposalsPgRepository:
         query: str | None = None,
         facets: ProposalFacets | None = None,
         passed_within: Sequence[str] | None = None,
+        query_blind: Sequence[str] = (),
     ):
         proposals = self._proposals
         stmt = stmt.where(proposals.c.target_kind == target_kind, reader.proposal_clause(proposals))
@@ -1240,7 +1241,7 @@ class ImprovementProposalsPgRepository:
                 self._domain_ids_array().contained_by(within),
             )
         if query:
-            stmt = stmt.where(self._matches(query))
+            stmt = stmt.where(self._matches(query, query_blind))
         if action is not None:
             stmt = stmt.where(proposals.c.action == action)
         if facets is not None:
@@ -1342,6 +1343,7 @@ class ImprovementProposalsPgRepository:
         query: str | None = None,
         facets: ProposalFacets | None = None,
         passed_within: Sequence[str] | None = None,
+        query_blind: Sequence[str] = (),
     ) -> ProposalFacetCounts:
         proposals = self._proposals
         kept = facets or ProposalFacets()
@@ -1359,6 +1361,7 @@ class ImprovementProposalsPgRepository:
                 query=query,
                 facets=kept.without(facet),
                 passed_within=passed_within,
+                query_blind=query_blind,
             )
             return self._with_status(stmt, status)
 
@@ -1383,7 +1386,14 @@ class ImprovementProposalsPgRepository:
                 check={str(value): int(count) for value, count in conn.execute(checks)},
             )
 
-    def _matches(self, query: str):
+    def suggested_scopes(self, *, reader: MemoryReader) -> list[str]:
+        reader.require_organisation()
+        suggested = self._proposals.c.payload[SUGGESTED_SCOPE_KEY].astext
+        stmt = sa.select(suggested).where(suggested.is_not(None)).distinct()
+        with self._engine.connect() as conn:
+            return [str(row[0]) for row in conn.execute(stmt)]
+
+    def _matches(self, query: str, blind: Sequence[str] = ()):
         proposals = self._proposals
         pattern = "%" + query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
         payload = proposals.c.payload
@@ -1395,7 +1405,11 @@ class ImprovementProposalsPgRepository:
             payload["address"].astext,
             sa.func.translate(payload["address"].astext, "_-", "  "),
         ]
-        return sa.or_(*(sa.func.coalesce(field, "").ilike(pattern, escape="\\") for field in fields))
+        matched = sa.or_(*(sa.func.coalesce(field, "").ilike(pattern, escape="\\") for field in fields))
+        if not blind:
+            return matched
+        suggested = payload[SUGGESTED_SCOPE_KEY].astext
+        return sa.and_(matched, sa.or_(suggested.is_(None), suggested.notin_(sorted(blind))))
 
     def _with_status(self, stmt, status: str | None):
         if status == STATUS_OPEN:
@@ -1420,6 +1434,7 @@ class ImprovementProposalsPgRepository:
         query: str | None = None,
         facets: ProposalFacets | None = None,
         passed_within: Sequence[str] | None = None,
+        query_blind: Sequence[str] = (),
     ) -> list[dict]:
         proposals = self._proposals
         stmt = self._scoped(
@@ -1434,6 +1449,7 @@ class ImprovementProposalsPgRepository:
             query=query,
             facets=facets,
             passed_within=passed_within,
+            query_blind=query_blind,
         )
         if after is not None:
             created, last_id = after
@@ -1460,6 +1476,7 @@ class ImprovementProposalsPgRepository:
         query: str | None = None,
         facets: ProposalFacets | None = None,
         passed_within: Sequence[str] | None = None,
+        query_blind: Sequence[str] = (),
     ) -> dict[str, int]:
         proposals = self._proposals
         stmt = self._scoped(
@@ -1474,6 +1491,7 @@ class ImprovementProposalsPgRepository:
             query=query,
             facets=facets,
             passed_within=passed_within,
+            query_blind=query_blind,
         ).group_by(proposals.c.status)
         with self._engine.connect() as conn:
             return {status: int(count) for status, count in conn.execute(stmt)}

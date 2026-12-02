@@ -108151,7 +108151,7 @@
           },
           "content_hidden": {
             "default": false,
-            "description": "True when Brain Score found this proposal answering as a person (`suggested_scope` is `user:<id>`) the caller may not view as: `subject`, `title` and `statement` carry placeholder text, the evidence, checks and decision note are left out, and approving, rejecting or editing it answers `403 content_hidden`. Only an admin who may view as that person reads and decides it.",
+            "description": "True when Brain Score found this proposal answering as a person (`suggested_scope` is `user:<id>`) the caller may not view as: `subject`, `title` and `statement` carry placeholder text, the evidence, checks and decision note are left out, a `q` search does not match its wording, and approving, rejecting, editing it or re-running its checks answers `403 content_hidden`. Only an admin who may view as that person reads and decides it.",
             "title": "Content Hidden",
             "type": "boolean"
           },
@@ -108692,7 +108692,7 @@
           },
           "content_hidden": {
             "default": false,
-            "description": "True when Brain Score found this proposal answering as a person (`suggested_scope` is `user:<id>`) the caller may not view as: `subject`, `title` and `statement` carry placeholder text, the evidence, checks and decision note are left out, and approving, rejecting or editing it answers `403 content_hidden`. Only an admin who may view as that person reads and decides it.",
+            "description": "True when Brain Score found this proposal answering as a person (`suggested_scope` is `user:<id>`) the caller may not view as: `subject`, `title` and `statement` carry placeholder text, the evidence, checks and decision note are left out, a `q` search does not match its wording, and approving, rejecting, editing it or re-running its checks answers `403 content_hidden`. Only an admin who may view as that person reads and decides it.",
             "title": "Content Hidden",
             "type": "boolean"
           },

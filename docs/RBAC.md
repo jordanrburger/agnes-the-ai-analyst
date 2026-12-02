@@ -1236,8 +1236,9 @@ run and the attempt. `app/auth/scoring_identity.py` resolves it; `app/middleware
   (`app/api/admin_chat.py`), checked on every frame.
 - **Send to review.** A memory proposal Brain Score files for a persona (`suggested_scope` `user:<id>`) is read and
   decided only by an admin allowed to view as that persona; anyone else gets it with `content_hidden` and
-  placeholder wording, no evidence or checks, and `403 content_hidden` on approve, reject or edit
-  (`persona_hidden` in `src/corporate_memory/review.py`).
+  placeholder wording, no evidence or checks, no text-search match on its wording, no place in the admin
+  Learned feed, and `403 content_hidden` on approve, reject, edit or re-running its checks (`persona_hidden`
+  in `src/corporate_memory/review.py`).
 
 ### Threat model and accepted gaps
 
