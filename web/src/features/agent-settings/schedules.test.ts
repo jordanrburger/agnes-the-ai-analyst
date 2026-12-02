@@ -4,16 +4,12 @@ import {
   askedQuestion,
   blankDraft,
   changedFields,
-  dispatchBadge,
   draftFrom,
   draftProblem,
   runNowFailure,
   scheduleErrorMessage,
-  scheduleSummary,
   skillPromptFor,
   skillSplit,
-  templateSchedule,
-  templateScheduleBodies,
   type AgentSchedule,
   type SkillEntry,
 } from './schedules'
@@ -32,22 +28,6 @@ const row = (fields: Partial<AgentSchedule> = {}): AgentSchedule => ({
   ...fields,
 })
 const failure = (status: number, detail: unknown) => new ApiError('x', status, [], detail)
-
-describe('scheduleSummary', () => {
-  const base = { failure: null, rows: [], isNew: false, suggested: false, draft: false }
-  it('says each state the way the Jinja page did', () => {
-    expect(scheduleSummary({ ...base, isNew: true, suggested: true })).toBe('1 suggested')
-    expect(scheduleSummary({ ...base, isNew: true })).toBe('None yet')
-    expect(scheduleSummary({ ...base, failure: 'disabled' })).toBe('Off for this instance')
-    expect(scheduleSummary({ ...base, failure: 'error' })).toBe('')
-    expect(scheduleSummary({ ...base, rows: null })).toBe('…')
-    expect(scheduleSummary(base)).toBe('None yet')
-    const rows = [row(), row({ id: 's2', enabled: false })]
-    expect(scheduleSummary({ ...base, rows, draft: true })).toBe('2 · none run while draft')
-    expect(scheduleSummary({ ...base, rows })).toBe('1 running · 1 paused')
-    expect(scheduleSummary({ ...base, rows: [row()] })).toBe('1 running')
-  })
-})
 
 describe('scheduleErrorMessage', () => {
   it('maps server codes, then the server message, then a fallback', () => {
@@ -131,13 +111,6 @@ describe('skills', () => {
 })
 
 describe('row words', () => {
-  it('names the dispatch state when there is no run yet', () => {
-    expect(dispatchBadge({ last_status: 'backlogged' })?.label).toBe('Still queued')
-    expect(dispatchBadge({ last_status: 'failed_enqueue' })?.label).toBe('Could not queue')
-    expect(dispatchBadge({ last_status: 'enqueued' })?.label).toBe('Queued')
-    expect(dispatchBadge({ last_status: null })).toBeNull()
-  })
-
   it('explains why Run now did not start', () => {
     expect(runNowFailure(failure(409, null), 'Digest').text).toBe('Digest is already running.')
     expect(runNowFailure(failure(501, null), 'Digest').text).toMatch(/run history/)
@@ -145,35 +118,5 @@ describe('row words', () => {
       text: 'Couldn’t start Digest — try again.',
       kind: 'error',
     })
-  })
-})
-
-describe('templateSchedule', () => {
-  it('turns a template suggestion into a schedule to create', () => {
-    const made = templateSchedule(
-      { cadence: 'daily 08:00', prompt: '', text: 'Every morning' },
-      'Revenue',
-      'Europe/Prague',
-      NOW,
-    )
-    expect(made).toMatchObject({
-      name: 'Revenue',
-      prompt: 'Run your usual check and report what you find.',
-    })
-    expect(made?.words).toMatch(/\(your time\)$/)
-    expect(made?.zoned).toEqual({ cadence: 'daily 08:00', timezone: 'Europe/Prague' })
-    expect(made && templateScheduleBodies(made).map((body) => body.timezone)).toEqual([
-      'Europe/Prague',
-      undefined,
-    ])
-    expect(
-      templateSchedule(
-        { cadence: 'every 30m', prompt: 'p', text: 'Every half hour' },
-        null,
-        '',
-        NOW,
-      ),
-    ).toMatchObject({ name: 'Scheduled run', cadence: 'every 30m', words: 'Every half hour' })
-    expect(templateSchedule(null, 'x', '', NOW)).toBeNull()
   })
 })

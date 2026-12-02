@@ -156,5 +156,3 @@ export function autonomyApi(api: ApiClient) {
       ),
   }
 }
-
-export type AutonomyApi = ReturnType<typeof autonomyApi>

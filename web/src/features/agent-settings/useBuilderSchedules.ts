@@ -314,5 +314,3 @@ export function useBuilderSchedules({ api, agentId, slug, enabled, link }: Build
     runNow,
   }
 }
-
-export type BuilderSchedules = ReturnType<typeof useBuilderSchedules>

@@ -84,14 +84,6 @@ export function RowText({ children, warn = false }: { children: ReactNode; warn?
   )
 }
 
-export function RemoveButton({ label, onClick }: { label: string; onClick: () => void }) {
-  return (
-    <Button variant="secondary" size="small" aria-label={`Remove ${label}`} onClick={onClick}>
-      Remove
-    </Button>
-  )
-}
-
 export function ToggleButton({
   on,
   onLabel,

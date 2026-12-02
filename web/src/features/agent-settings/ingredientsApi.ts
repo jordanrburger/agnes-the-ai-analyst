@@ -124,5 +124,3 @@ export function ingredientsApi(api: ApiClient) {
       unwrap(api.GET('/api/v1/agents/{slug}/tools', { params: { path: { slug: agentId } } })),
   }
 }
-
-export type IngredientsApi = ReturnType<typeof ingredientsApi>

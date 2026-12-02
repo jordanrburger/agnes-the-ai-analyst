@@ -47,5 +47,3 @@ export function agentBuilderApi(api: ApiClient) {
     saveTemplate: list.saveTemplate,
   }
 }
-
-export type AgentBuilderApi = ReturnType<typeof agentBuilderApi>

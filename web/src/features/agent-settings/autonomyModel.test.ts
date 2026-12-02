@@ -7,7 +7,6 @@ import {
   areaOf,
   blankTriggerForm,
   boundariesSummary,
-  boundaryRows,
   dailyValue,
   execFormFrom,
   execRequest,
@@ -15,7 +14,6 @@ import {
   loadFailure,
   mutationError,
   parseAgentFacts,
-  partialSaveToast,
   triggerRequest,
   type ApprovalItem,
 } from './autonomyModel'
@@ -116,28 +114,6 @@ describe('monthly token cap', () => {
     expect(parseAgentFacts({}).tokenBudgetMonthly).toBeNull()
     expect(parseAgentFacts({ token_budget_monthly: 0 }).tokenBudgetMonthly).toBe(0)
     expect(parseAgentFacts({ token_budget_monthly: 1000 }).tokenBudgetMonthly).toBe(1000)
-  })
-
-  it('tells a cap of 0 apart from no cap, also when a daily limit is set', () => {
-    const now = Date.parse('2026-10-29T12:00:00Z')
-    const daily = { daily_cap_usd: 5, spent_today_usd: 1, as_of: '2026-10-29T08:00:00Z' }
-    const monthly = (value: number | null) =>
-      boundaryRows({ model: '', tokenBudgetMonthly: value }, null, now).find(
-        (row) => row.label === 'Monthly tokens',
-      )?.value
-    expect(monthly(0)).not.toBe(monthly(null))
-    expect(monthly(0)).toMatch(/blocked/)
-    expect(boundariesSummary({ tokenBudgetMonthly: 0 }, null, now)).toMatch(/blocked/)
-    expect(boundariesSummary({ tokenBudgetMonthly: 0 }, daily, now)).toMatch(/blocked/)
-    expect(boundariesSummary({ tokenBudgetMonthly: null }, null, now)).not.toMatch(/blocked/)
-  })
-})
-
-describe('partialSaveToast', () => {
-  it('names what failed and tells a partial save from a lone failure', () => {
-    const failed = [{ key: 'execution', title: 'Execution' }]
-    expect(partialSaveToast(failed, true)).toContain('Execution')
-    expect(partialSaveToast(failed, true)).not.toBe(partialSaveToast(failed, false))
   })
 })
 

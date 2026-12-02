@@ -7,7 +7,6 @@ import {
   parseToolsHealth,
   pluginLabel,
   purchasedConnections,
-  surfaceSummary,
   toolsHealthLine,
   unknownConnection,
   unknownKnowledge,
@@ -201,10 +200,5 @@ describe('words', () => {
     expect(text).toContain('Crm and Billing')
     expect(text).toContain('Hr')
     expect(dataGapText([])).toBe('')
-  })
-
-  it('counts planned surfaces beside web chat', () => {
-    expect(surfaceSummary({ web: true })).toBe('Web chat')
-    expect(surfaceSummary({ web: true, slack: true, mcp: true })).toBe('Web chat · 2 planned')
   })
 })

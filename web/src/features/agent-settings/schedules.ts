@@ -1,8 +1,7 @@
 import type { ApiClient } from '../../api/client'
 import { ApiError, unwrap } from '../../api/errors'
 import type { components } from '../../api/schema'
-import type { StatusTone } from '../../patterns/statusWords'
-import { cadenceWords, type Cadence } from '../../patterns/cadence'
+import { type Cadence } from '../../patterns/cadence'
 import { cadenceProblem, composeCadence, parseCadence } from './cadence'
 
 export type AgentSchedule = components['schemas']['AgentScheduleRowOut']
@@ -15,7 +14,6 @@ type CreateBody = components['schemas']['CreateScheduleRequest']
 
 export const SCHEDULE_LIMIT = 20
 export const NAME_MAX = 64
-export const TEMPLATE_SCHEDULE_PROMPT = 'Run your usual check and report what you find.'
 
 function countOf(body: unknown): number | null {
   if (typeof body !== 'object' || body === null || !('count' in body)) return null
@@ -63,8 +61,6 @@ export function builderSchedulesApi(api: ApiClient) {
   }
 }
 
-export type BuilderSchedulesApi = ReturnType<typeof builderSchedulesApi>
-
 const SCHEDULE_ERRORS: Readonly<Record<string, string>> = {
   invalid_name:
     'Give the schedule a name of up to 64 characters, on one line (e.g. Morning briefing).',
@@ -98,62 +94,6 @@ export type SchedulesFailure = 'disabled' | 'error' | null
 export function schedulesFailure(failure: unknown): SchedulesFailure {
   if (!failure) return null
   return failure instanceof ApiError && failure.status === 403 ? 'disabled' : 'error'
-}
-
-export interface SummaryInput {
-  failure: SchedulesFailure
-  rows: readonly AgentSchedule[] | null
-  isNew: boolean
-  suggested: boolean
-  draft: boolean
-}
-
-export function scheduleSummary({ failure, rows, isNew, suggested, draft }: SummaryInput): string {
-  if (isNew) return suggested ? '1 suggested' : 'None yet'
-  if (failure === 'disabled') return 'Off for this instance'
-  if (failure) return ''
-  if (rows === null) return '…'
-  if (!rows.length) return 'None yet'
-  if (draft) return `${rows.length} · none run while draft`
-  const on = rows.filter((row) => row.enabled).length
-  const paused = rows.length - on
-  return `${on} running${paused ? ` · ${paused} paused` : ''}`
-}
-
-export interface DispatchBadge {
-  tone: StatusTone
-  label: string
-  title: string
-}
-
-export function dispatchBadge(row: Pick<AgentSchedule, 'last_status'>): DispatchBadge | null {
-  const status = row.last_status
-  if (!status) return null
-  if (status === 'backlogged')
-    return {
-      tone: 'stuck',
-      label: 'Still queued',
-      title:
-        'The previous run is still queued — no worker is picking up agent_response jobs. Ask an admin to check that a worker process is running.',
-    }
-  if (status === 'failed_enqueue')
-    return {
-      tone: 'failed',
-      label: 'Could not queue',
-      title: 'The last due tick could not queue a run — check the server logs.',
-    }
-  if (status === 'owner_deactivated')
-    return {
-      tone: 'stopped',
-      label: 'Owner deactivated',
-      title:
-        "The schedule is not running because the agent owner's account is deactivated. An admin can reactivate the account or transfer the agent.",
-    }
-  return {
-    tone: status === 'enqueued' ? 'running' : 'draft',
-    label: status === 'enqueued' ? 'Queued' : status.replace(/_/g, ' '),
-    title: 'The last due tick queued a run.',
-  }
 }
 
 export function withOutcome(updated: ScheduleOut, previous: AgentSchedule): AgentSchedule {
@@ -276,44 +216,6 @@ export function changedFields(draft: ScheduleDraft, original: AgentSchedule): Up
     ...(next.enabled !== original.enabled ? { enabled: next.enabled } : {}),
     ...(timezone !== (original.timezone ?? null) ? { timezone } : {}),
   }
-}
-
-export interface TemplateSchedule {
-  name: string
-  cadence: string
-  zoned: { cadence: string; timezone: string } | null
-  words: string
-  prompt: string
-}
-
-export function templateSchedule(
-  suggestion: SuggestedSchedule | null | undefined,
-  agentName: string | null | undefined,
-  zone: string,
-  now: Date,
-): TemplateSchedule | null {
-  if (!suggestion?.cadence) return null
-  const parsed = parseCadence(suggestion.cadence, true, now)
-  const custom = parsed.kind === 'custom'
-  const utc = custom ? null : composeCadence(parsed, false, now)
-  const wall = custom ? null : composeCadence(parsed, true, now)
-  return {
-    name: (agentName || 'Scheduled run').slice(0, NAME_MAX),
-    cadence: utc ?? suggestion.cadence,
-    zoned: wall && zone ? { cadence: wall, timezone: zone } : null,
-    words: utc ? `${cadenceWords(parsed)} (your time)` : suggestion.text || suggestion.cadence,
-    prompt: suggestion.prompt || TEMPLATE_SCHEDULE_PROMPT,
-  }
-}
-
-export function templateScheduleBodies(
-  suggestion: TemplateSchedule,
-): [CreateBody, ...CreateBody[]] {
-  const base = { name: suggestion.name, prompt: suggestion.prompt, enabled: true }
-  const utc = { ...base, schedule: suggestion.cadence }
-  return suggestion.zoned
-    ? [{ ...base, schedule: suggestion.zoned.cadence, timezone: suggestion.zoned.timezone }, utc]
-    : [utc]
 }
 
 export function runNowFailure(

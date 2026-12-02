@@ -88,5 +88,3 @@ export function moreApi(api: ApiClient) {
       ),
   }
 }
-
-export type MoreApi = ReturnType<typeof moreApi>

@@ -8,16 +8,9 @@ export type IndexRow = components['schemas']['AgentIndexRow']
 
 export const TONES = ['concise', 'friendly', 'formal', 'playful'] as const
 export type Tone = (typeof TONES)[number]
-export const TONE_LABEL: Record<Tone, string> = {
-  concise: 'Concise',
-  friendly: 'Friendly',
-  formal: 'Formal',
-  playful: 'Playful',
-}
 
 export const STOCK_GREETING = 'Hi! How can I help?'
 export const NAME_MAX = 40
-export const ROLE_MAX = 90
 
 export type AgentStatusWord = 'draft' | 'ready'
 
@@ -174,53 +167,10 @@ export function agentPayload(
   }
 }
 
-export function readyBlocker(
-  agent: Pick<WorkingCopy, 'name' | 'role' | 'instructions'>,
-): string | null {
-  const named = agent.name.trim() !== ''
-  const said = agent.role.trim() !== '' || agent.instructions.trim() !== ''
-  if (!named && !said) return 'Give it a name and say what it does to mark it ready.'
-  if (!named) return 'Give it a name to mark it ready.'
-  if (!said) return 'Say what it does, in the role or the instructions, to mark it ready.'
-  return null
-}
-
-export interface RefusedItem {
-  type: string
-  id: string
-}
-
-export function saveErrorText(
-  detail: unknown,
-  status: number,
-  nameOf: (item: RefusedItem) => string,
-): string {
-  if (isRecord(detail)) {
-    if (detail.code === 'scope_item_not_accessible') {
-      const name = nameOf({
-        type: text(detail.item_type),
-        id: text(detail.item_id),
-      })
-      if (name)
-        return `You don’t have access to ${name} yourself, so you can’t add it to this agent. Ask an admin to give you access, or to add it for you.`
-    }
-    if (text(detail.message).trim()) return text(detail.message).trim()
-  }
-  if (text(detail).trim()) return text(detail).trim()
-  return `HTTP ${status}`
-}
-
 export function isShared(row: Pick<IndexRow, 'sharing'> | undefined): boolean {
   const sharing = row?.sharing
   return !!sharing && (sharing.groups.length > 0 || sharing.visibility === 'workspace')
 }
-
-export function isSharedOrWaiting(row: Pick<IndexRow, 'sharing'> | undefined): boolean {
-  return isShared(row) || (row?.sharing?.pending.length ?? 0) > 0
-}
-
-export const savedToastText = (row: Pick<IndexRow, 'sharing'> | undefined): string =>
-  isShared(row) ? "Saved. Everyone it's shared with sees the change right away." : 'Saved.'
 
 const groupWords = (groups: string[]): string =>
   groups.length === 1 ? (groups[0] ?? '') : `${groups.length} groups`
@@ -269,10 +219,6 @@ export const sharingChip = (row: Pick<IndexRow, 'sharing'> | undefined): string 
   sharingChips(row)
     .map((chip) => chip.label)
     .join(', ')
-
-export function addressHint(_status: AgentStatusWord): string {
-  return 'Taken from its first name. Renaming keeps it, so scripts keep working.'
-}
 
 export const displayName = (agent: Pick<WorkingCopy, 'name'>, fallback: string): string =>
   agent.name.trim() || fallback

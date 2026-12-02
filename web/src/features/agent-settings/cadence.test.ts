@@ -1,13 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { cadenceWords, clockWords, type Cadence } from '../../patterns/cadence'
-import {
-  cadencePreview,
-  cadenceProblem,
-  composeCadence,
-  localLabel,
-  parseCadence,
-  scheduleCadenceText,
-} from './cadence'
+import { cadencePreview, cadenceProblem, composeCadence, localLabel, parseCadence } from './cadence'
 
 const WINTER = new Date('2026-01-15T12:00:00Z')
 const base: Cadence = { kind: 'daily', n: 1, time: '09:00', days: [1], dom: 1 }
@@ -135,31 +128,6 @@ describe('cadence words', () => {
     expect(cadenceWords({ ...base, kind: 'monthly', dom: 1 })).toBe(`Monthly on the 1st at ${at}`)
     expect(cadenceWords({ ...base, kind: 'monthly', dom: 12 })).toBe(`Monthly on the 12th at ${at}`)
     expect(cadenceWords({ ...base, kind: 'monthly', dom: 23 })).toBe(`Monthly on the 23rd at ${at}`)
-  })
-
-  it('appends the schedule time zone to a row, except for hourly', () => {
-    expect(
-      scheduleCadenceText({ schedule: 'daily 07:00', timezone: 'Europe/Prague' }, WINTER),
-    ).toBe(`Every day at ${clockWords('07:00')} Europe/Prague`)
-    expect(scheduleCadenceText({ schedule: 'every 2h', timezone: 'Europe/Prague' }, WINTER)).toBe(
-      'Every 2 hours',
-    )
-  })
-
-  it('falls back to the server label for a custom cadence, or nothing', () => {
-    inZone(zones.utc)
-    expect(
-      scheduleCadenceText(
-        { schedule: 'every 30m', timezone: null, schedule_label: 'Every 30 minutes' },
-        WINTER,
-      ),
-    ).toBe('Every 30 minutes')
-    expect(
-      scheduleCadenceText(
-        { schedule: 'cron */5 * * * *', timezone: null, schedule_label: 'cron */5 * * * *' },
-        WINTER,
-      ),
-    ).toBe('')
   })
 
   it('rewrites UTC times in a server label to the reader’s clock', () => {

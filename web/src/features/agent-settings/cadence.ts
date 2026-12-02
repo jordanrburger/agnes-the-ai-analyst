@@ -124,22 +124,6 @@ export function localLabel(label: string, now: Date): string {
   return label.replace(found[0], times) + day
 }
 
-export interface CadenceSource {
-  schedule: string
-  timezone?: string | null
-  schedule_label?: string | null
-}
-
-export function scheduleCadenceText(s: CadenceSource, now: Date): string {
-  const parsed = parseCadence(s.schedule, !!s.timezone, now)
-  if (parsed.kind !== 'custom')
-    return s.timezone && parsed.kind !== 'hourly'
-      ? `${cadenceWords(parsed)} ${s.timezone}`
-      : cadenceWords(parsed)
-  if (s.schedule_label && s.schedule_label !== s.schedule) return localLabel(s.schedule_label, now)
-  return ''
-}
-
 export const DST_WARNING =
   'Schedules run on UTC, so after a daylight-saving change it runs an hour earlier or later on your clock. Edit it to move it back.'
 

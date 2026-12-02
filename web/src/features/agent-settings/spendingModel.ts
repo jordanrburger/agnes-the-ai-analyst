@@ -1,12 +1,8 @@
 import type { components } from '../../api/schema'
-import { ApiError } from '../../api/errors'
-import { errorCode } from './autonomyModel'
-import { formatUsd } from '../../patterns/numberFormat'
 
 export type Mandate = components['schemas']['MandateView']
 export type MandateCreate = components['schemas']['MandateCreateBody']
 export type MandateUpdate = components['schemas']['MandateUpdateBody']
-export type Spender = components['schemas']['SpenderView']
 export type SpenderRef = components['schemas']['SpenderRef']
 export type Funding = components['schemas']['WalletFundingView']
 export type Purchase = components['schemas']['HistoryPurchase']
@@ -56,27 +52,6 @@ export const SPENDING_MESSAGES: Record<string, string> = {
 
 const message = (code: string): string => SPENDING_MESSAGES[code] ?? ''
 
-export const NO_POSTGRES =
-  'Agent spending needs the Postgres app-state backend, which this instance does not run.'
-
-export function spendingError(failure: unknown): string {
-  if (failure instanceof ApiError) {
-    const code = errorCode(failure)
-    if (failure.status === 501 || code === 'requires_postgres_backend') return NO_POSTGRES
-    if (SPENDING_MESSAGES[code]) return message(code)
-    const detail = failure.detail
-    if (typeof detail === 'string' && detail) return detail
-    if (detail && typeof detail === 'object' && 'message' in detail) {
-      const text = detail.message
-      if (typeof text === 'string' && text) return text
-    }
-  }
-  return 'Something went wrong. Try again.'
-}
-
-export const isRevisionConflict = (failure: unknown): boolean =>
-  failure instanceof ApiError && errorCode(failure) === 'mandate_revision_conflict'
-
 export const parseUsd = (raw: string): string | null => {
   const value = raw.trim()
   return /^\d+(\.\d{1,6})?$/.test(value) ? value : null
@@ -96,27 +71,12 @@ export interface BudgetForm {
   task: string
 }
 
-export const blankBudget = (now: number): BudgetForm => ({
-  amount: '',
-  period: 'none',
-  expires: isoDay(now, 30),
-  cap: '',
-  task: '',
-})
-
 export interface EditForm {
   amount: string
   cap: string
   expires: string
   task: string
 }
-
-export const editFormOf = (mandate: Mandate): EditForm => ({
-  amount: mandate.amount_usd,
-  cap: mandate.per_purchase_cap_usd ?? '',
-  expires: mandate.expires_at.slice(0, 10),
-  task: mandate.task,
-})
 
 type Checked = { amount: string; cap: string | null; error?: never } | { error: string }
 
@@ -167,102 +127,11 @@ export function updateRequest(
   return { body }
 }
 
-export const activeMandate = (rows: readonly Mandate[], agentId: string): Mandate | null =>
-  rows.find((row) => row.agent_id === agentId && !row.session_id && row.status === 'active') ?? null
-
-export function allowanceLine(allowance: NonNullable<WalletSpending['allowance']>): string {
-  const left = (cap: string, spent: string) => formatUsd(Math.max(0, Number(cap) - Number(spent)))
-  return `You pay from your own spending allowance: ${left(allowance.daily_usd, allowance.spent_today_usd)} of $${allowance.daily_usd} left today, ${left(allowance.monthly_usd, allowance.spent_month_usd)} of $${allowance.monthly_usd} left this month.${allowance.frozen ? ' Your allowance is frozen.' : ''}`
-}
-
-export const mandateHeadline = (mandate: Mandate): string =>
-  `$${mandate.amount_usd} ${mandate.period === 'monthly' ? 'per month' : 'one-off'}`
-
-export const mandateExpiry = (mandate: Mandate): string =>
-  `Expires ${mandate.expires_at.slice(0, 10)}${mandate.per_purchase_cap_usd ? ` · at most $${mandate.per_purchase_cap_usd} per purchase` : ''}`
-
-const duration = (s: number): string => {
-  if (s % 3600 === 0) return `${s / 3600} h`
-  if (s % 60 === 0) return `${s / 60} min`
-  return `${s} s`
-}
-
-export function paymentWindow(mandate: Mandate): string {
-  const seconds = mandate.authorization_ceiling_seconds
-  if (typeof seconds === 'number')
-    return `Payment window for newly signed payments: up to ${duration(seconds)}. A merchant can collect a signed payment until its window ends. Until it is collected, or confirmed unused after the window, the amount counts as outstanding. Revoking stops new payments and re-sends, not a payment the merchant already holds.`
-  if (mandate.authorization_ceiling_error)
-    return 'Payment window: misconfigured on this instance, so no new payment is signed. Ask an admin.'
-  return ''
-}
-
-export const spenderLabel = (spender: Spender): string => {
-  const name = spender.name || spender.email || spender.id
-  return `${spender.type === 'group' ? 'Group ' : ''}${name}${spender.type === 'user' && spender.email && spender.name ? ` (${spender.email})` : ''}`
-}
-
-export const spenderRefs = (mandate: Mandate): SpenderRef[] =>
-  (mandate.spenders ?? []).map(({ type, id }) => ({ type, id }))
-
-export function withSpender(
-  mandate: Mandate,
-  type: SpenderRef['type'],
-  value: string,
-): SpenderRef[] | null {
-  const lower = value.toLowerCase()
-  const listed = (mandate.spenders ?? []).some(
-    (spender) =>
-      spender.type === type &&
-      (spender.id.toLowerCase() === lower || (spender.email ?? '').toLowerCase() === lower),
-  )
-  return listed ? null : [...spenderRefs(mandate), { type, id: value }]
-}
-
-export const othersPurchases = (rows: readonly Purchase[]): Purchase[] =>
-  rows.filter((row) => row.payer.id !== row.spent_by.id)
-
-export function purchaseLine(purchase: Purchase): string {
-  const merchant = purchase.merchant?.display_name || purchase.merchant?.origin || ''
-  const amount = /^\d+(\.\d+)?$/.test(purchase.amount_usd.trim())
-    ? `$${purchase.amount_usd.trim()}`
-    : ''
-  return [
-    merchant || purchase.resource_url || 'Purchase',
-    amount,
-    purchase.payment_state,
-    purchase.reserved_at.slice(0, 10),
-  ]
-    .filter(Boolean)
-    .join(' · ')
-}
-
-export function spendingSummary(state: {
-  saved: boolean
-  loading: boolean
-  shared: boolean
-  payer: string
-  mandate: Mandate | null
-}): string {
-  if (!state.saved) return 'Save the agent first'
-  if (state.loading) return '…'
-  if (state.shared) return `Paid from ${state.payer}`
-  if (!state.mandate) return 'No budget'
-  return `$${state.mandate.amount_usd}${state.mandate.period === 'monthly' ? ' / month' : ''}`
-}
-
 export const TOKEN_DAYS = [
   { value: '30', label: '30 days' },
   { value: '90', label: '90 days' },
   { value: '365', label: '1 year' },
 ]
-
-export function desktopCommands(origin: string, dir: string): string {
-  return [
-    `export AGNES_CONFIG_DIR=~/.config/agnes-${dir}`,
-    `agnes auth import-token --server ${origin} --skip-verify`,
-    'agnes wallet status',
-  ].join('\n')
-}
 
 export interface IssuedToken {
   token: string

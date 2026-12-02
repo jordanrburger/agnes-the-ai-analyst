@@ -43,23 +43,5 @@ export const channelsHidden = (failure: unknown): boolean =>
 
 const channelWord = (n: number) => pluralWord(n, 'channel')
 
-export function channelsSummary(data: ChannelAllowance | null | undefined): string {
-  if (data === undefined) return '…'
-  if (data === null) return 'Unavailable'
-  if (!data.allowed) return 'Off'
-  const n = data.channel_count
-  return n ? `On · ${n} ${channelWord(n)}` : 'On'
-}
-
-export function otherChannelsWords(data: ChannelAllowance): string | null {
-  const mine = data.channels?.length ?? 0
-  const others = data.channel_count - mine
-  if (others > 0)
-    return mine
-      ? `And ${others} more ${channelWord(others)} you are not a member of.`
-      : `It sits in ${others} ${channelWord(others)} you are not a member of.`
-  return mine ? null : 'It is not in any channel yet.'
-}
-
 export const turnOffWarning = (count: number): string =>
   `Turning this off stops the agent in ${count} ${channelWord(count)} at once, and any answer it is working on is dropped. Continue?`

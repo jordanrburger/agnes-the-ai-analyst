@@ -329,5 +329,3 @@ export function useAutonomy(
     customized,
   }
 }
-
-export type Autonomy = ReturnType<typeof useAutonomy>

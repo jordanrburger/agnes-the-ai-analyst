@@ -9,7 +9,6 @@ export type MarketplaceItem = components['schemas']['MarketplaceItem']
 export type MyConnection = components['schemas']['MyConnectionSource']
 export type AgentCredential = components['schemas']['CredentialBindingOut']
 export type Toolset = components['schemas']['ToolsetOut']
-export type ToolsetTool = components['schemas']['ToolRowOut']
 export type WithheldTool = components['schemas']['ToolsetUnavailableTool']
 export type DataGap = components['schemas']['DataGap']
 
@@ -251,9 +250,6 @@ export function unknownConnection(id: string, mine: MyConnection[] | null | 'fai
   }
 }
 
-export const withheldFor = (withheld: WithheldTool[], sourceId: string | null): WithheldTool[] =>
-  withheld.filter((tool) => (tool.source_id || null) === sourceId)
-
 export const withheldLine = (tool: WithheldTool): string =>
   `${tool.name || 'a tool'} — ${tool.detail || tool.reason || ''}`
 
@@ -280,11 +276,6 @@ export function toolsHealthLine(health: ToolsHealth): string | null {
   if (health.tools_hidden_unavailable)
     parts.push(`${health.tools_hidden_unavailable} more unavailable`)
   return parts.length ? parts.join('; ') : null
-}
-
-export const signInModeOf = (modes: Record<string, string>, sourceId: string): SignInMode => {
-  const mode = modes[sourceId]
-  return mode === 'owner' || mode === 'owner_only' ? mode : 'each_person'
 }
 
 export function withSignInMode(
@@ -329,15 +320,6 @@ export function connectionSettingsHref(sourceId: string, pluginsNav: boolean): s
   return pluginsNav ? `/plugins?sel=${sel}` : `/library?view=connections&sel=${sel}`
 }
 
-export function credentialErrorText(detail: unknown, fallback: string): string {
-  if (typeof detail === 'string' && detail) return detail
-  if (typeof detail === 'object' && detail !== null && 'message' in detail) {
-    const message = detail.message
-    if (typeof message === 'string' && message) return message
-  }
-  return fallback
-}
-
 export const knowledgeMatches = (source: KnowledgeSource, term: string): boolean =>
   matchesAllTerms([source.name, source.description, KIND_LABEL[source.kind]], term)
 
@@ -352,33 +334,6 @@ export const connectionMatches = (connection: Connection, term: string): boolean
     [connection.name, 'connection mcp', ...connection.tools.map((tool) => tool.name)],
     term,
   )
-
-export interface SurfaceDef {
-  id: string
-  name: string
-  hint: string
-  base?: boolean
-}
-
-export const SURFACE_DEFS: SurfaceDef[] = [
-  { id: 'web', name: 'Web chat', hint: 'The chat on this site', base: true },
-  { id: 'slack', name: 'Slack', hint: 'As a Slack app in your workspace' },
-  { id: 'telegram', name: 'Telegram', hint: 'As a Telegram bot' },
-  {
-    id: 'cli',
-    name: 'Claude Code / CLI',
-    hint: 'In analyst workspaces via agnes',
-  },
-  { id: 'mcp', name: 'MCP', hint: 'As a tool server for other AI clients' },
-]
-
-export const plannedSurfaces = (surfaces: Record<string, boolean>): number =>
-  SURFACE_DEFS.filter((def) => !def.base && surfaces[def.id]).length
-
-export function surfaceSummary(surfaces: Record<string, boolean>): string {
-  const planned = plannedSurfaces(surfaces)
-  return `Web chat${planned ? ` · ${planned} planned` : ''}`
-}
 
 export const toggled = (ids: string[], id: string): string[] =>
   ids.includes(id) ? ids.filter((entry) => entry !== id) : [...ids, id]
