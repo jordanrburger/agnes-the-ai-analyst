@@ -22689,7 +22689,7 @@ def register_foundation_tools(
         if link_given and visibility != "public":
             raise ValueError("public_link_ends_at needs visibility='public' in the same call")
         if ("status" in fields or any(k in fields for k in artifact_lifecycle.LIFECYCLE_FIELDS)) and not (
-            artifact_lifecycle.status_enabled()
+            await asyncio.to_thread(artifact_lifecycle.status_enabled)
         ):
             refused = StatusDisabled(artifact_lifecycle.DISABLED_MESSAGE, hint=artifact_lifecycle.DISABLED_HINT)
             _raise_for_status_with_detail(

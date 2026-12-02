@@ -78,13 +78,5 @@ def refuse_status_events(events: Iterable[str] | None, *, enabled: bool | None =
         refuse_if_disabled(enabled=enabled)
 
 
-def stops_agent_job(payload: Mapping[str, Any]) -> bool:
-    metadata = payload.get("metadata") or {}
-    if not isinstance(metadata, Mapping):
-        return False
-    expiry = metadata.get("trigger") == "artifact_expiry" or metadata.get("event") == "expiry"
-    return expiry and not status_enabled()
-
-
 def hidden_inbox_kinds() -> tuple[str, ...]:
     return () if status_enabled() else ("artifact_expiry",)

@@ -88,17 +88,6 @@ def start_agent_run(payload: dict, claim: ClaimContext) -> HandedOff | Deferred:
             lease_token=claim.lease_token,
         )
         return HandedOff()
-    from src.artifacts.lifecycle import stops_agent_job
-
-    if stops_agent_job(payload):
-        agent_jobs.finalize_job(
-            {"id": claim.job_id, "payload_json": payload},
-            None,
-            "failed",
-            error="artifact_status_disabled",
-            lease_token=claim.lease_token,
-        )
-        return HandedOff()
     background = job_binding(claim.job_id)
     if background is not None:
         try:

@@ -378,52 +378,6 @@ def test_a_watch_cannot_gain_expiry_while_off(world, monkeypatch):
     assert changed.status_code == 200 and changed.json()["events"] == ["version", "comment"], changed.text
 
 
-def test_a_queued_expiry_agent_run_stops_while_off(world, monkeypatch):
-    from app.worker import kinds_agent_run
-    from app.worker import kinds_artifact_expiry as expiry
-    from app.worker.kinds import _run_agent_response
-    from app.worker.registry import ClaimContext, HandedOff
-    from src.artifacts.lifecycle import stops_agent_job
-    from src.repositories.agent_job_protocol_pg import NOT_STARTED
-
-    sent: list[dict] = []
-    monkeypatch.setattr(
-        "app.artifacts.watch_delivery.dispatch_agent_run",
-        lambda channel, user, prompt, *, metadata, idempotency_key=None: sent.append(metadata),
-    )
-
-    def noop(*args, **kwargs):
-        return None
-
-    watches = types.SimpleNamespace(
-        get_channel=lambda _id: {"id": "ch_1", "instruction": ""}, record_watch_status=noop, record_success=noop
-    )
-    artifact = {"id": "art_1", "title": "Policy", "expires_at": VALID_UNTIL}
-    watch = {"id": "w_1", "channel_id": "ch_1", "user_id": OWNER}
-    expiry._run_watch_agent(types.SimpleNamespace(watches=watches), artifact, "expiring", "ntc_1", watch)
-    from_watch = {"metadata": {"trigger": "artifact_watch", **sent[0]}}
-    direct = {"metadata": {"trigger": expiry.AGENT_TRIGGER, "artifact_id": "art_1", "phase": "expiring"}}
-    digest = {"metadata": {"trigger": "artifact_watch", "artifact_ids": ["art_1"]}}
-    assert not any(stops_agent_job(p) for p in (from_watch, direct, digest))
-    world.set_status(False)
-    assert stops_agent_job(from_watch) and stops_agent_job(direct) and not stops_agent_job(digest)
-
-    with pytest.raises(RuntimeError, match="artifact_status_disabled"):
-        _run_agent_response({**direct, "mode": "fresh", "owner_email": EMAIL, "prompt": "remind"})
-    finalized: list[tuple] = []
-    binding = {"state": NOT_STARTED, "generation": 1, "run_id": None}
-    monkeypatch.setattr(
-        kinds_agent_run.agent_jobs, "protocol", lambda: types.SimpleNamespace(get_binding=lambda _id: binding)
-    )
-    monkeypatch.setattr(
-        kinds_agent_run.agent_jobs,
-        "finalize_job",
-        lambda job, generation, status, *, error=None, lease_token=None: finalized.append((job["id"], status, error)),
-    )
-    outcome = kinds_agent_run.start_agent_run(from_watch, ClaimContext(job_id="job_1", lease_token="lease"))
-    assert isinstance(outcome, HandedOff) and finalized == [("job_1", "failed", "artifact_status_disabled")]
-
-
 def test_an_admin_transfer_answers_without_status_or_validity_while_off(world):
     artifact = _final(world)
     world.set_status(False)
