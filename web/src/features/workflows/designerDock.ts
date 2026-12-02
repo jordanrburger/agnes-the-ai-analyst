@@ -13,6 +13,7 @@ export interface DockLayout {
 export interface FittedDock extends DockLayout {
   canDockRight: boolean
   maxHeight: number
+  bottomHeight: number
   maxWidth: number
 }
 
@@ -32,8 +33,19 @@ export const DOCK_GAP = 16
 // narrower, and the right side leaves its full height in view.
 const DEFAULT_LAYOUT: DockLayout = { placement: 'right', height: null, width: null }
 
+export const DIAGRAM_MIN_HEIGHT = 320
+const DEFAULT_HEIGHT_SHARE = 0.4
+const DEFAULT_HEIGHT_MOST = 448
+
 export function maxHeight(viewport: number): number {
-  return Math.max(DOCK_MIN_HEIGHT, viewport - 120)
+  return Math.max(DOCK_MIN_HEIGHT, viewport - DIAGRAM_MIN_HEIGHT)
+}
+
+export function defaultHeight(viewport: number): number {
+  return clampHeight(
+    Math.min(DEFAULT_HEIGHT_MOST, Math.round(viewport * DEFAULT_HEIGHT_SHARE)),
+    viewport,
+  )
 }
 
 export function maxWidth(room: number): number {
@@ -65,6 +77,10 @@ export function fitDock(
     float: layout.float ?? null,
     canDockRight: right,
     maxHeight: maxHeight(viewportHeight),
+    bottomHeight:
+      layout.height === null
+        ? defaultHeight(viewportHeight)
+        : clampHeight(layout.height, viewportHeight),
     maxWidth: room === null ? DOCK_MIN_WIDTH : maxWidth(room),
   }
 }

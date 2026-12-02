@@ -984,7 +984,7 @@ function DataAppViewRoute() {
                           setShare(DEFAULT_SHARE)
                           saveShare(DEFAULT_SHARE)
                         }}
-                        className="tw:border-t tw:border-border tw:bg-background"
+                        className="agnes-dock-seam--overlap"
                       />
                     )}
                     {sheet(true)}
