@@ -2154,10 +2154,18 @@ def _echo_merge_report(body: dict) -> None:
             f"  {'would release' if preview else 'released'}{origin} {body['phone_numbers_released']} phone "
             "number(s) of the already deactivated duplicate; the person can verify them again on the original"
         )
-    for table, count in sorted((body.get("default_agent_disabled") or {}).items()):
+    assistant_automation = dict(body.get("default_agent_disabled") or {})
+    secrets_revoked = assistant_automation.pop("agent_trigger_secrets_revoked", 0)
+    for table, count in sorted(assistant_automation.items()):
         typer.echo(
-            f"  {table} of the duplicate's default agent: {'would switch off' if preview else 'switched off'}{origin} "
+            f"  {table} of the duplicate's assistants: {'would switch off' if preview else 'switched off'}{origin} "
             f"{count}"
+        )
+    if secrets_revoked:
+        typer.echo(
+            f"  inbound trigger signing secrets of the duplicate's assistants: "
+            f"{'would revoke' if preview else 'revoked'}{origin} {secrets_revoked}; the owner rotates them to turn "
+            "the triggers on again"
         )
     retired = body.get("assistants_retired") or []
     if retired:

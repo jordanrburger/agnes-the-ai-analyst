@@ -564,6 +564,53 @@ def test_ensure_boots_a_database_stamped_with_an_earlier_personal_agent_merged_i
     assert tuple(binding) == ("ag-default", "ag-cos")
 
 
+@pytest.mark.parametrize(
+    ("old_id", "base"),
+    [
+        ("0718_personal_agent_merged", "0717_account_merges"),
+        ("0719_personal_agent_merged", "0718_session_event_telemetry_row"),
+    ],
+)
+def test_ensure_repair_keeps_section_vectors_in_row_before_advancing_the_stamp(pg_under_app, old_id, base):
+    import sqlalchemy as sa
+    from alembic import command
+    from alembic.operations import Operations
+    from alembic.runtime.migration import MigrationContext
+    from alembic.script import ScriptDirectory
+
+    from src.db_pg import ensure_pg_at_head
+
+    with pg_under_app.connect() as conn:
+        if conn.execute(sa.text("SELECT 1 FROM pg_available_extensions WHERE name = 'vector'")).first() is None:
+            pytest.skip("pgvector is not installed on the test Postgres server, so the storage change cannot run")
+
+    storage_sql = sa.text(
+        "SELECT attstorage FROM pg_attribute "
+        "WHERE attrelid = 'artifact_search_sections'::regclass AND attname = 'embedding'"
+    )
+    cfg = _alembic_config(str(pg_under_app.url))
+    command.upgrade(cfg, base)
+    script = ScriptDirectory.from_config(cfg)
+    with pg_under_app.begin() as conn:
+        conn.execute(sa.text("CREATE EXTENSION IF NOT EXISTS vector"))
+        conn.execute(
+            sa.text("ALTER TABLE artifact_search_sections ALTER COLUMN embedding TYPE vector USING NULL::vector")
+        )
+        conn.execute(sa.text("ALTER TABLE artifact_search_sections ALTER COLUMN embedding SET STORAGE EXTERNAL"))
+        with Operations.context(MigrationContext.configure(conn)):
+            script.get_revision("0720_personal_agent_merged").module.upgrade()
+        conn.execute(sa.text("UPDATE alembic_version SET version_num = :v"), {"v": old_id})
+    with pg_under_app.connect() as conn:
+        assert conn.execute(storage_sql).scalar() == "e"
+
+    ensure_pg_at_head()
+
+    head, _prev = _head_and_prev()
+    with pg_under_app.connect() as conn:
+        assert conn.execute(storage_sql).scalar() == "m"
+        assert conn.execute(sa.text("SELECT version_num FROM alembic_version")).scalar() == head
+
+
 def test_ensure_repair_is_idempotent_against_a_half_applied_prior_attempt(pg_under_app):
     """A crash between the repair's DDL and its re-stamp (or a manual
     operator fix applying the same DDL by hand) leaves ``ontology_drafts``

@@ -1450,7 +1450,14 @@ async def merge_user_accounts(
                     "deactivated_credentials_revoked": sum(recorded.deactivated_credentials_revoked.values()),
                     "phone_numbers_released": recorded.phone_numbers_released,
                     "agents_paused": recorded.agents_paused,
-                    "default_agent_disabled": sum(recorded.default_agent_disabled.values()),
+                    "default_agent_disabled": sum(
+                        count
+                        for table, count in recorded.default_agent_disabled.items()
+                        if table != "agent_trigger_secrets_revoked"
+                    ),
+                    "agent_trigger_secrets_revoked": recorded.default_agent_disabled.get(
+                        "agent_trigger_secrets_revoked", 0
+                    ),
                     "workflows_paused": recorded.workflows_paused,
                     "assistant_merged": dict(recorded.assistant_merged),
                     "assistants_retired": list(recorded.assistants_retired),
