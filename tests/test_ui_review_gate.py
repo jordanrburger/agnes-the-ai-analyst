@@ -123,3 +123,43 @@ def test_a_changed_line_counts_whatever_it_starts_with_and_a_lost_baseline_needs
     assert not gate.cached_ref_alive(old)
     _, needs_review = gate.pending_change(tmp_path, ["new.tsx"], {"new.tsx": old})
     assert needs_review == ["new.tsx"]
+
+
+def test_a_ui_change_made_from_the_shell_is_held_to_the_same_steps_as_an_edit(tmp_path, monkeypatch):
+    repo = tmp_path / "repo"
+    route = repo / ROUTE
+    other = repo / "web/src/routes/other.tsx"
+    route.parent.mkdir(parents=True)
+    route.write_text("export const a = 1\n")
+    other.write_text("export const b = 1\n")
+    monkeypatch.setattr(gate, "STATE_DIR", tmp_path / "state")
+    monkeypatch.setattr(gate, "BLOB_DIR", tmp_path / "state" / "blobs")
+    gate._git(str(repo), "init", "-q", "-b", "main")
+    gate._git(str(repo), "add", "-A")
+    gate._git(str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "base")
+    other.write_text("export const b = 2\n")
+    monkeypatch.setattr(gate, "flow_stop", lambda *args: None)
+    entry = "start local Agnes first"
+    monkeypatch.setattr(gate, "ui_flow", lambda: types.SimpleNamespace(pre_edit_reason=lambda root, paths: entry))
+
+    def event(name: str, session: str = "s1", **extra: object) -> dict | None:
+        return gate.handle(name, {"session_id": session, "cwd": str(repo), **extra})
+
+    def shell(text: str, session: str = "s1") -> dict | None:
+        event("pre-shell", session, tool_input={"command": "python3 edit.py"})
+        route.write_text(text)
+        return event("post-shell", session, tool_input={"command": "python3 edit.py"})
+
+    noticed = shell("export const a = 2\n" + "// line\n" * 25)
+    told = noticed["hookSpecificOutput"]["additionalContext"]
+    assert ROUTE in told and "other.tsx" not in told
+    assert gate.CATALOGUE in told and gate.PLAYBOOK in told and entry in told
+    assert gate.session_edited_ui("session-s1")
+    assert event("stop")["decision"] == "block"
+    assert event("post-shell", tool_input={"command": "git status"}) is None
+
+    monkeypatch.setattr(gate, "ui_flow", lambda: types.SimpleNamespace(pre_edit_reason=lambda root, paths: None))
+    for doc in (gate.CATALOGUE, gate.PLAYBOOK):
+        event("post-read", "s2", tool_input={"file_path": str(repo / doc)})
+    assert event("pre-edit", "s2", tool_input={"file_path": str(route)}) is None
+    assert shell("export const a = 3\n", "s2") is None

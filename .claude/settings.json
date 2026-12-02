@@ -70,6 +70,10 @@
             "type": "command",
             "command": "S=\"$CLAUDE_PROJECT_DIR/scripts/dev/pre_pr_guards.py\"; [ -f \"$S\" ] || exit 0; PY=\"$CLAUDE_PROJECT_DIR/.venv/bin/python\"; [ -x \"$PY\" ] || PY=python3; \"$PY\" \"$S\"; rc=$?; [ \"$rc\" = 2 ] && exit 2; exit 0",
             "timeout": 600
+          },
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/scripts/dev/ui_review_gate.py\" pre-shell; true"
           }
         ]
       },

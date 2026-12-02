@@ -345,8 +345,8 @@ def main(argv: list[str]) -> int:
         sys.stdout.write(ui_gate(root, argv[1], payload))
         return 0
     if argv[1] == "post-tool-use" and payload.get("tool_name") == "Bash":
-        ui_gate(root, "post-shell", payload)
-        sys.stdout.write(pr_next_step_output(payload, root))
+        noticed = ui_gate(root, "post-shell", payload)
+        sys.stdout.write(noticed if '"additionalContext"' in noticed else pr_next_step_output(payload, root))
         return 0
     if argv[1] == "post-tool-use":
         code, message = post_tool_use(payload, root)
@@ -357,6 +357,7 @@ def main(argv: list[str]) -> int:
             sys.stderr.write(message + "\n")
         return code
     if payload.get("tool_name") == "Bash":
+        ui_gate(root, "pre-shell", payload)
         sys.stdout.write(pr_release_gate(root, payload))
         return 0
     denied = ui_gate(root, "codex-pre-edit", payload)

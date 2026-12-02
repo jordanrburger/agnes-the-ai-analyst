@@ -203,6 +203,22 @@ def is_new_pattern_component(rel: str) -> bool:
     )
 
 
+def dirty_ui(root: Path) -> dict[str, str | None]:
+    tracked = _git(str(root), "diff", "--name-only", "HEAD", "--", *UI_ROOTS) or ""
+    untracked = _git(str(root), "ls-files", "--others", "--exclude-standard", "--", *UI_ROOTS) or ""
+    paths = sorted({line for line in (tracked + "\n" + untracked).splitlines() if is_ui_path(line)})
+    return {rel: blob_of_file(root, rel) for rel in paths}
+
+
+def shell_changes(session: dict, now: dict[str, str | None]) -> list[str]:
+    seen = session.get("shell_seen")
+    session["shell_seen"] = now
+    if not isinstance(seen, dict):
+        return []
+    by_tool = _list(session, "tool_edited")
+    return [rel for rel, blob in now.items() if (rel not in seen or seen[rel] != blob) and rel not in by_tool]
+
+
 def reads_in_command(command: str) -> list[str]:
     return [doc for doc in (CATALOGUE, PLAYBOOK, JINJA_PLAYBOOK) if doc in command]
 
@@ -312,6 +328,25 @@ def reading_decision(rel: str, reads: list[str]) -> dict | None:
         + " in full (the Read tool, or cat/sed on that path), build the change from the patterns they name, "
         "then retry this edit."
     )
+
+
+def shell_edit_steps(root: Path, changed: list[str], reads: list[str]) -> list[str]:
+    missing = sorted({doc for rel in changed for doc in required_reading(rel) if doc not in reads})
+    steps = ["Read " + " and ".join(f"`{doc}`" for doc in missing) + " in full."] if missing else []
+    entry = ui_flow().pre_edit_reason(root, changed)
+    return steps + [entry] if entry else steps
+
+
+def shell_edit_notice(changed: list[str], steps: list[str]) -> dict:
+    listed = ", ".join(changed[:LISTED_PATHS])
+    text = (
+        f"This command changed UI source outside the edit tool: {listed}. A UI change made from the shell is held "
+        "to the same steps as an edit, and this session is now checked as UI work when it stops. Change UI files "
+        "with the edit tool, so the gate can check a change before it lands."
+    )
+    if steps:
+        text += " Do these before any further UI change: " + " ".join(steps)
+    return {"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": text}}
 
 
 def approval_decision(paths: list[str], asked: list[str], codex: bool, what: str) -> dict | None:
@@ -450,6 +485,12 @@ def handle(event: str, payload: dict) -> dict | None:
     session_name = f"session-{session_id}"
     branch_name = f"branch-{branch_key(root)}"
 
+    if event == "pre-shell":
+        with locked_state(session_name) as session:
+            if not isinstance(session.get("shell_seen"), dict):
+                session["shell_seen"] = dirty_ui(root)
+        return None
+
     if event in ("post-read", "post-shell"):
         if event == "post-shell":
             command = tool_input.get("command")
@@ -467,7 +508,19 @@ def handle(event: str, payload: dict) -> dict | None:
                 snapshots = _dict(branch, "review_snapshots")
                 if actor not in snapshots:
                     snapshots[actor] = {rel: blob_of_file(root, rel) for rel in _list(branch, "pending")}
-        return None
+        if event != "post-shell":
+            return None
+        with locked_state(session_name) as session:
+            changed = shell_changes(session, dirty_ui(root))
+            if not changed:
+                return None
+            session["turn_touched"] = True
+            session["ui_edited"] = True
+            steps = shell_edit_steps(root, changed, reads_of(session, actor))
+        with locked_state(branch_name) as branch:
+            pending = _list(branch, "pending")
+            pending.extend(p for p in changed if p not in pending)
+        return shell_edit_notice(changed, steps)
 
     if event in ("pre-edit", "codex-pre-edit"):
         codex = event == "codex-pre-edit"
@@ -495,6 +548,8 @@ def handle(event: str, payload: dict) -> dict | None:
                 return decision
             session["turn_touched"] = True
             session["ui_edited"] = True
+            by_tool = _list(session, "tool_edited")
+            by_tool.extend(p for p in ui_paths if p not in by_tool)
         with locked_state(branch_name) as branch:
             pending = _list(branch, "pending")
             pending.extend(p for p in ui_paths if p not in pending)

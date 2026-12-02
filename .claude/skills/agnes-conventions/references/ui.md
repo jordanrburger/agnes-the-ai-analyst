@@ -14,6 +14,10 @@ for Codex, `.codex/hooks.json`) make this the default rather than a choice:
   document or a static file, `web-page.md`, in this session (the Read tool or `cat`/`sed` on
   the path both count). Vendored files, images, `web/src/api/`, tests and
   stories are not gated.
+- **A UI change made from the shell.** A command that rewrites a UI file
+  (`sed -i`, a script) cannot be refused beforehand, so it is caught right
+  after: the agent is told the steps it skipped and the session is checked as
+  UI work when it stops. Use the edit tool for UI files.
 - **Before finishing a turn.** When the turn edited UI files and the UI files
   edited on this branch since the last `agnes-reviewer-ui` review add up to 20
   changed lines or a new file, the turn is held once: the agent runs the
