@@ -31699,8 +31699,8 @@ export interface components {
             title: string;
         };
         ArtifactFacetStatus: {
-            draft: number;
-            final: number;
+            draft: number | null;
+            final: number | null;
             trashed: number;
         };
         ArtifactFacetTopic: {
@@ -32000,7 +32000,7 @@ export interface components {
             id: string;
             kind: string;
             source_version?: number | null;
-            status: string;
+            status: string | null;
             title: string;
         };
         ArtifactLinksResponse: {
@@ -32521,7 +32521,7 @@ export interface components {
         ArtifactRelatedCreated: {
             created: boolean;
             id: string;
-            status: string;
+            status: string | null;
             title: string;
         };
         ArtifactReviewLinkedFrom: {
@@ -32977,6 +32977,7 @@ export interface components {
         ArtifactViewerStatusBars: {
             draft_mode: "badge" | "full";
             expiry_warning_days: number;
+            status_enabled: boolean;
         };
         ArtifactVisit: {
             active_seconds: number;
@@ -33070,6 +33071,7 @@ export interface components {
             sheets: boolean;
             space_reader_enabled: boolean;
             static_previews: boolean;
+            status_enabled: boolean;
             viewer: boolean;
             web_editor: boolean;
         };

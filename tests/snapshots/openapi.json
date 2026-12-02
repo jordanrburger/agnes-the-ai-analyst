@@ -20028,12 +20028,28 @@
       "ArtifactFacetStatus": {
         "properties": {
           "draft": {
-            "title": "Draft",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null while the instance does not use Draft/Final.",
+            "title": "Draft"
           },
           "final": {
-            "title": "Final",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null while the instance does not use Draft/Final.",
+            "title": "Final"
           },
           "trashed": {
             "title": "Trashed",
@@ -22288,8 +22304,15 @@
             "title": "Source Version"
           },
           "status": {
-            "title": "Status",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
           },
           "title": {
             "title": "Title",
@@ -26785,8 +26808,15 @@
             "type": "string"
           },
           "status": {
-            "title": "Status",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
           },
           "title": {
             "title": "Title",
@@ -30242,11 +30272,17 @@
             "description": "How many days before an artifact expires readers are warned (artifacts.status_bars.expiry_warning_days).",
             "title": "Expiry Warning Days",
             "type": "integer"
+          },
+          "status_enabled": {
+            "description": "Whether this instance uses Draft/Final status and valid-until dates (features.artifact_status).",
+            "title": "Status Enabled",
+            "type": "boolean"
           }
         },
         "required": [
           "draft_mode",
-          "expiry_warning_days"
+          "expiry_warning_days",
+          "status_enabled"
         ],
         "title": "ArtifactViewerStatusBars",
         "type": "object"
@@ -30984,6 +31020,10 @@
             "title": "Static Previews",
             "type": "boolean"
           },
+          "status_enabled": {
+            "title": "Status Enabled",
+            "type": "boolean"
+          },
           "viewer": {
             "title": "Viewer",
             "type": "boolean"
@@ -31004,7 +31044,8 @@
           "origin",
           "apps",
           "viewer",
-          "metric_governance"
+          "metric_governance",
+          "status_enabled"
         ],
         "title": "ArtifactsPageData",
         "type": "object"
