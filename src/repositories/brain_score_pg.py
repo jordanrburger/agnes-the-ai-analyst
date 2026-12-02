@@ -3,6 +3,8 @@ from __future__ import annotations
 import hashlib
 import json
 import secrets
+from collections.abc import Iterator
+from contextlib import contextmanager
 from decimal import Decimal
 from typing import Any, cast
 
@@ -17,6 +19,12 @@ class StaleExpectation(Exception):
     def __init__(self, persona_id: str) -> None:
         super().__init__(persona_id)
         self.persona_id = persona_id
+
+
+class ActiveRunExists(Exception):
+    def __init__(self, run_id: str) -> None:
+        super().__init__(run_id)
+        self.run_id = run_id
 
 
 def _new_id(prefix: str) -> str:
@@ -41,6 +49,9 @@ def _advisory_key(name: str) -> int:
 
 
 _PIN_LOCK_KEY = _advisory_key("brain_score_pin")
+RESERVED = "reserved"
+OVER_BUDGET = "over_budget"
+CLAIM_LOST = "claim_lost"
 _SET_FIELDS = frozenset({"title", "description"})
 _QUESTION_FIELDS = frozenset({"question", "repeats", "trusted_path"})
 _RUN_FIELDS = frozenset(
@@ -55,6 +66,7 @@ _RUN_FIELDS = frozenset(
         "plan",
         "estimate_usd",
         "budget_usd",
+        "cost_usd",
     }
 )
 _ATTEMPT_FIELDS = frozenset(
@@ -78,6 +90,27 @@ _ATTEMPT_FIELDS = frozenset(
         "started_at",
         "finished_at",
     }
+)
+
+
+def _recent_costs(statuses: str) -> str:
+    return (
+        "SELECT a.cost_usd FROM brain_score_attempts a JOIN brain_score_runs r ON r.id = a.run_id "
+        f"WHERE r.set_id = :s AND a.status IN ({statuses}) AND a.cost_usd > 0 "
+        "ORDER BY a.finished_at DESC NULLS LAST, a.id DESC LIMIT :limit"
+    )
+
+
+_MEDIAN_COST_SQL = (
+    "SELECT CAST(percentile_cont(0.5) WITHIN GROUP (ORDER BY cost_usd) AS numeric(12, 6)) FROM ("
+    + _recent_costs("'done'")
+    + ") recent"
+)
+_HIGHEST_COST_SQL = "SELECT max(cost_usd) FROM (" + _recent_costs("'done', 'error'") + ") recent"
+
+_SETTLE_SQL = sa.text(
+    "UPDATE brain_score_runs SET reserved_usd = GREATEST(reserved_usd - :reserved, 0), "
+    "cost_usd = cost_usd + :actual WHERE id = :id"
 )
 
 
@@ -579,6 +612,15 @@ class BrainScoreRepository:
                 )
             )
 
+    def get_expectation(self, question_id: str, persona_id: str) -> dict | None:
+        with self._engine.connect() as conn:
+            return _one(
+                conn.execute(
+                    sa.text("SELECT * FROM brain_score_expectations WHERE question_id = :q AND persona_id = :p"),
+                    {"q": question_id, "p": persona_id},
+                )
+            )
+
     def expectation_history(self, expectation_id: str) -> list[dict]:
         with self._engine.connect() as conn:
             return _rows(
@@ -601,6 +643,28 @@ class BrainScoreRepository:
         agnes_version: str,
     ) -> tuple[dict, bool]:
         with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("SELECT pg_advisory_xact_lock(:k)"), {"k": _advisory_key(f"brain_score_set_runs:{set_id}")}
+            )
+            earlier = _one(
+                conn.execute(
+                    sa.text("SELECT * FROM brain_score_runs WHERE set_id = :s AND idempotency_key = :k"),
+                    {"s": set_id, "k": idempotency_key},
+                )
+            )
+            if earlier is not None:
+                return earlier, False
+            active = _one(
+                conn.execute(
+                    sa.text(
+                        "SELECT id FROM brain_score_runs WHERE set_id = :s AND status IN ('queued', 'running') "
+                        "ORDER BY started_at DESC, id DESC LIMIT 1"
+                    ),
+                    {"s": set_id},
+                )
+            )
+            if active is not None:
+                raise ActiveRunExists(active["id"])
             row = conn.execute(
                 pg_insert(self._runs)
                 .values(
@@ -615,20 +679,22 @@ class BrainScoreRepository:
                     idempotency_key=idempotency_key,
                     agnes_version=agnes_version,
                 )
-                .on_conflict_do_nothing(index_elements=["set_id", "idempotency_key"])
                 .returning(*self._runs.c)
-            ).first()
-            if row is not None:
-                return _row(row), True
-            existing = conn.execute(
-                sa.text("SELECT * FROM brain_score_runs WHERE set_id = :s AND idempotency_key = :k"),
-                {"s": set_id, "k": idempotency_key},
             ).one()
-            return _row(existing), False
+            return _row(row), True
 
     def get_run(self, run_id: str) -> dict | None:
         with self._engine.connect() as conn:
             return _one(conn.execute(sa.text("SELECT * FROM brain_score_runs WHERE id = :id"), {"id": run_id}))
+
+    def run_by_idempotency_key(self, set_id: str, idempotency_key: str) -> dict | None:
+        with self._engine.connect() as conn:
+            return _one(
+                conn.execute(
+                    sa.text("SELECT * FROM brain_score_runs WHERE set_id = :s AND idempotency_key = :k"),
+                    {"s": set_id, "k": idempotency_key},
+                )
+            )
 
     def list_runs(self, set_id: str, limit: int = 20, cursor: str | None = None) -> list[dict]:
         with self._engine.connect() as conn:
@@ -663,6 +729,27 @@ class BrainScoreRepository:
         with self._engine.begin() as conn:
             conn.execute(sa.update(self._runs).where(self._runs.c.id == run_id).values(status=status, **values))
 
+    def transition_run(self, run_id: str, from_statuses: tuple[str, ...], to_status: str, **fields: Any) -> bool:
+        values = _checked(fields, _RUN_FIELDS)
+        with self._engine.begin() as conn:
+            row = conn.execute(
+                sa.update(self._runs)
+                .where(self._runs.c.id == run_id, self._runs.c.status.in_(list(from_statuses)))
+                .values(status=to_status, **values)
+                .returning(self._runs.c.id)
+            ).first()
+        return row is not None
+
+    def median_attempt_cost_usd(self, set_id: str, limit: int = 200) -> Decimal | None:
+        with self._engine.connect() as conn:
+            value = conn.execute(sa.text(_MEDIAN_COST_SQL), {"s": set_id, "limit": limit}).scalar_one()
+        return None if value is None else Decimal(value)
+
+    def highest_attempt_cost_usd(self, set_id: str, limit: int = 200) -> Decimal | None:
+        with self._engine.connect() as conn:
+            value = conn.execute(sa.text(_HIGHEST_COST_SQL), {"s": set_id, "limit": limit}).scalar_one()
+        return None if value is None else Decimal(value)
+
     def reserve(self, run_id: str, usd: Decimal) -> bool:
         with self._engine.begin() as conn:
             row = conn.execute(
@@ -674,13 +761,44 @@ class BrainScoreRepository:
             ).first()
             return row is not None
 
+    def reserve_for_attempt(self, attempt_id: str, *, claimed_at: Any, usd: Decimal) -> str:
+        with self._engine.connect() as conn, conn.begin() as tx:
+            held = self._claimed(conn, attempt_id, claimed_at)
+            if held is None:
+                return CLAIM_LOST
+            reserved = conn.execute(
+                sa.text(
+                    "UPDATE brain_score_runs SET reserved_usd = reserved_usd + :usd "
+                    "WHERE id = :id AND cost_usd + reserved_usd + :usd <= budget_usd RETURNING id"
+                ),
+                {"id": held["run_id"], "usd": usd},
+            ).first()
+            if reserved is None:
+                tx.rollback()
+                return OVER_BUDGET
+            conn.execute(
+                sa.text("UPDATE brain_score_attempts SET reserved_usd = reserved_usd + :usd WHERE id = :id"),
+                {"id": attempt_id, "usd": usd},
+            )
+        return RESERVED
+
+    @staticmethod
+    def _claimed(conn: Connection, attempt_id: str, claimed_at: Any) -> dict | None:
+        return _one(
+            conn.execute(
+                sa.text(
+                    "SELECT id, run_id, reserved_usd FROM brain_score_attempts "
+                    "WHERE id = :id AND status = 'running' AND answer_grade IS NULL AND started_at = :claimed "
+                    "FOR UPDATE"
+                ),
+                {"id": attempt_id, "claimed": claimed_at},
+            )
+        )
+
     def settle(self, run_id: str, reserved: Decimal, actual: Decimal) -> None:
         with self._engine.begin() as conn:
             conn.execute(
-                sa.text(
-                    "UPDATE brain_score_runs SET reserved_usd = reserved_usd - :reserved, "
-                    "cost_usd = cost_usd + :actual WHERE id = :id"
-                ),
+                _SETTLE_SQL,
                 {"id": run_id, "reserved": reserved, "actual": actual},
             )
 
@@ -725,12 +843,74 @@ class BrainScoreRepository:
                 )
             )
 
+    def finish_attempt(self, attempt_id: str, *, claimed_at: Any, actual: Decimal, **fields: Any) -> bool:
+        values = _checked(fields, _ATTEMPT_FIELDS)
+        with self._engine.begin() as conn:
+            held = self._claimed(conn, attempt_id, claimed_at)
+            if held is None:
+                return False
+            conn.execute(
+                sa.update(self._attempts)
+                .where(self._attempts.c.id == attempt_id)
+                .values(cost_usd=actual, reserved_usd=0, **values)
+            )
+            conn.execute(_SETTLE_SQL, {"id": held["run_id"], "reserved": held["reserved_usd"], "actual": actual})
+        return True
+
+    def release_slot(self, attempt_id: str, *, claimed_at: Any, spent: Decimal = Decimal(0)) -> bool:
+        with self._engine.begin() as conn:
+            held = self._claimed(conn, attempt_id, claimed_at)
+            if held is None:
+                return False
+            conn.execute(
+                sa.text(
+                    "UPDATE brain_score_attempts SET status = 'pending', started_at = NULL, chat_id = NULL, "
+                    "reserved_usd = 0 WHERE id = :id"
+                ),
+                {"id": attempt_id},
+            )
+            conn.execute(_SETTLE_SQL, {"id": held["run_id"], "reserved": held["reserved_usd"], "actual": spent})
+        return True
+
+    def scrub_sessions(self, chat_ids: list[str]) -> int:
+        if not chat_ids:
+            return 0
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text(
+                    "UPDATE brain_score_attempts SET answer = NULL, answer_detail = NULL, tools = NULL, "
+                    "drift = NULL, diagnosis = NULL WHERE chat_id = ANY(:ids)"
+                ),
+                {"ids": list(chat_ids)},
+            )
+            return int(result.rowcount or 0)
+
     def record_attempt(self, attempt_id: str, **fields: Any) -> None:
         values = _checked(fields, _ATTEMPT_FIELDS)
         if not values:
             return
         with self._engine.begin() as conn:
             conn.execute(sa.update(self._attempts).where(self._attempts.c.id == attempt_id).values(**values))
+
+    @contextmanager
+    def transaction(self) -> Iterator[Connection]:
+        with self._engine.begin() as conn:
+            yield conn
+
+    def claim_review(self, attempt_id: str, *, conn: Connection) -> bool:
+        result = conn.execute(
+            sa.text(
+                "UPDATE brain_score_attempts SET review_proposal_id = '' WHERE id = :id AND review_proposal_id IS NULL"
+            ),
+            {"id": attempt_id},
+        )
+        return bool(result.rowcount)
+
+    def set_review_proposal(self, attempt_id: str, proposal_id: str, *, conn: Connection) -> None:
+        conn.execute(
+            sa.text("UPDATE brain_score_attempts SET review_proposal_id = :p WHERE id = :id"),
+            {"id": attempt_id, "p": proposal_id},
+        )
 
     def get_attempt(self, attempt_id: str) -> dict | None:
         with self._engine.connect() as conn:
@@ -743,6 +923,75 @@ class BrainScoreRepository:
                     sa.text("SELECT * FROM brain_score_attempts WHERE run_id = :r ORDER BY slot_order, id"),
                     {"r": run_id},
                 )
+            )
+
+    def decide_drift(
+        self, attempt_id: str, *, state: str, decided_by: str, answer_grade: str, points: float | None
+    ) -> bool:
+        with self._engine.begin() as conn:
+            row = conn.execute(
+                sa.text(
+                    "UPDATE brain_score_attempts SET drift_state = :state, drift_decided_by = :by, "
+                    "drift_decided_at = now(), answer_grade = :grade, points = :points "
+                    "WHERE id = :id AND drift_state = 'open' RETURNING id"
+                ),
+                {"id": attempt_id, "state": state, "by": decided_by, "grade": answer_grade, "points": points},
+            ).first()
+        return row is not None
+
+    def confirm_drift(
+        self,
+        attempt_id: str,
+        *,
+        decided_by: str,
+        points: float | None,
+        question_id: str,
+        persona_id: str,
+        text: str,
+        checks: dict,
+        summary: str,
+        expected_version: int,
+        evidence_attempt_id: str,
+    ) -> bool:
+        with self._engine.begin() as conn:
+            row = conn.execute(
+                sa.text(
+                    "UPDATE brain_score_attempts SET drift_state = 'confirmed', drift_decided_by = :by, "
+                    "drift_decided_at = now(), answer_grade = 'right', points = :points "
+                    "WHERE id = :id AND drift_state = 'open' RETURNING id"
+                ),
+                {"id": attempt_id, "by": decided_by, "points": points},
+            ).first()
+            if row is None:
+                return False
+            self._upsert_expectation(
+                conn,
+                question_id,
+                persona_id,
+                text,
+                checks,
+                summary,
+                decided_by,
+                "confirmed_drift",
+                expected_version,
+                evidence_attempt_id,
+            )
+        return True
+
+    @contextmanager
+    def run_lock(self, run_id: str) -> Iterator[None]:
+        with self._engine.begin() as conn:
+            conn.execute(sa.text("SELECT pg_advisory_xact_lock(:k)"), {"k": _advisory_key(f"brain_score_run:{run_id}")})
+            yield
+
+    def reopen_drift(self, attempt_id: str) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "UPDATE brain_score_attempts SET drift_state = 'open', answer_grade = 'changed', points = NULL, "
+                    "drift_decided_by = NULL, drift_decided_at = NULL WHERE id = :id AND drift IS NOT NULL"
+                ),
+                {"id": attempt_id},
             )
 
     def last_right_attempt(self, question_id: str, persona_id: str) -> dict | None:

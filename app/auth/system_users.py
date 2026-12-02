@@ -165,6 +165,35 @@ def ensure_memory_check_runner_user(conn: Optional[object] = None) -> dict:
     return user
 
 
+BRAIN_SCORE_RUNNER_USER_EMAIL = "brain-score-runner@system.local"
+BRAIN_SCORE_RUNNER_USER_NAME = "Brain Score Runner"
+
+
+def ensure_brain_score_runner_user() -> dict:
+    from src.repositories import users_repo
+    from src.service_accounts import SYSTEM_IDENTITY_KIND
+
+    users = users_repo()
+    user = users.get_by_email(BRAIN_SCORE_RUNNER_USER_EMAIL)
+    if not user:
+        try:
+            users.create(
+                id=str(uuid.uuid4()),
+                email=BRAIN_SCORE_RUNNER_USER_EMAIL,
+                name=BRAIN_SCORE_RUNNER_USER_NAME,
+                password_hash=None,
+            )
+        except Exception:
+            if users.get_by_email(BRAIN_SCORE_RUNNER_USER_EMAIL) is None:
+                raise
+        user = users.get_by_email(BRAIN_SCORE_RUNNER_USER_EMAIL)
+        logger.info("Seeded the Brain Score runner identity: %s", BRAIN_SCORE_RUNNER_USER_EMAIL)
+    if user.get("kind") != SYSTEM_IDENTITY_KIND:
+        users.mark_system_identity(user["id"])
+        user = users.get_by_email(BRAIN_SCORE_RUNNER_USER_EMAIL)
+    return user
+
+
 BRAIN_USER_EMAIL = "brain@system.local"
 BRAIN_USER_NAME = "Agnes Brain"
 BRAIN_ORIGIN = "brain"

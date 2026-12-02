@@ -1210,6 +1210,29 @@ stops on the next request and the caller is themselves again. The banner and
 the read-only guard stay until the viewer exits, and a reader-host session that
 was handed off can outlive the change by up to the 30-minute ticket life.
 
+### Running as a persona (Brain Score)
+
+A Brain Score attempt answers as one person, the persona. The chat session belongs to the system user
+`brain-score-runner@system.local` (no groups); the session row names the persona, the admin who started the
+run and the attempt. `app/auth/scoring_identity.py` resolves it; `app/middleware/scoring_readonly.py` guards it.
+
+- **Authority.** The token's `sub` is the persona, with a `brain_score` claim and the admin gate closed. The
+  persona's grants and row policies apply (`$user_email`, `$user_id`, `$user_groups` bind to the persona).
+  Delivered: data overview, agent profile, standing instructions. Not delivered: personal notes.
+- **Every request** rechecks the claim against the row, that the session is open and runner-owned, that the
+  initiator is an active admin allowed to view as the persona, and that the persona is active; else `401`.
+  The session is archived when the attempt ends, so its tokens stop at once.
+- **Read-only.** Writes get `403 brain_score_read_only`; only the read POSTs pass, and link or credential
+  minting is refused. Outside connection tools need a stored read-only attestation. Presigned manifest URLs,
+  artifact harvest, memory writes and delegation are off.
+- **View-as parity.** Personal credentials are refused, even when the initiator is the persona. View-as of
+  the runner is refused; owner and agent-session routes answer `404` for these sessions.
+- **Workspace.** A fresh directory per attempt, purged at the end; mounts stay inside it; no computer runtime.
+- **Audit and quota.** Rows go to the initiator with `viewed_as`, `brain_score_run`, `brain_score_attempt`;
+  refusals log `brain_score.request_refused`, lost authority `brain_score.authority_lost`. Quota is the runner's.
+- **Live tail.** An admin follows a runner session only while allowed to view as its persona
+  (`app/api/admin_chat.py`), checked on every frame.
+
 ### Threat model and accepted gaps
 
 The boundary is against an admin acting in bad faith **through Agnes itself**:

@@ -22,7 +22,7 @@ from src.computers.runner_client import (
     ComputersRunnerUnavailable,
     runner_client,
 )
-from src.repositories import computers_repo, users_repo
+from src.repositories import chat_session_repo, computers_repo, users_repo
 
 logger = logging.getLogger(__name__)
 
@@ -538,6 +538,16 @@ class ComputerSandboxProvider:
         session_id = (env.get("AGNES_SESSION_ID") or "").strip()
         if not session_id:
             raise RuntimeError("AGNES_SESSION_ID missing from sandbox env — refusing to spawn in a computer")
+        from app.auth.scoring_identity import session_is_scoring
+        from app.chat.manager import SessionRuntimeUnavailable
+
+        try:
+            stored = await asyncio.to_thread(lambda: chat_session_repo().get_session(session_id))
+        except Exception as exc:
+            logger.warning("computer %s: session %s could not be read before spawn", computer.get("id"), session_id)
+            raise SessionRuntimeUnavailable("computer_session_unreadable") from exc
+        if session_is_scoring(stored):
+            raise SessionRuntimeUnavailable("brain_score_runtime_unsupported")
         if computer.get("status") != "running":
             computer = await asyncio.to_thread(computers_service.start, computer)
         self._stage_runner(workdir)

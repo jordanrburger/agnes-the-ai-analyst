@@ -122,24 +122,60 @@ def resource_from_scope(scope) -> str:
 
 
 def _log_for_request(scope, **row) -> None:
+    from app.auth.scoring_identity import binding_from_scope, reset_active_binding, set_active_binding
     from app.auth.view_as import reset_for_request, set_active_for_request, ticket_from_scope
 
     ticket = ticket_from_scope(scope)
-    if ticket is None:
+    if ticket is not None:
+        token = set_active_for_request(ticket)
+        try:
+            log_safe(**row)
+        finally:
+            reset_for_request(token)
+        return
+    binding = binding_from_scope(scope)
+    if binding is None:
         log_safe(**row)
         return
-    token = set_active_for_request(ticket)
+    binding_token = set_active_binding(binding)
     try:
         log_safe(**row)
     finally:
-        reset_for_request(token)
+        reset_active_binding(binding_token)
+
+
+def _log_scoring_read(scope, template: str, status) -> None:
+    from app.auth.scoring_identity import binding_from_scope
+
+    binding = binding_from_scope(scope)
+    if binding is None or AuditFallbackMiddleware._resolve_user_id(scope) != binding.acting_user_id:
+        return
+    resource = resource_from_scope(scope)
+    gate_key = (binding.initiator_user_id, binding.acting_user_id, binding.attempt_id, resource, status)
+    if not _VIEW_AS_READ_GATE.should_log(gate_key):
+        return
+    log_safe(
+        user_id=binding.initiator_user_id,
+        action="view_as.read",
+        resource=resource,
+        params={
+            "viewed_as": binding.acting_user_id,
+            "brain_score_run": binding.run_id,
+            "brain_score_attempt": binding.attempt_id,
+            "route": template,
+            "status": status,
+        },
+    )
 
 
 def _log_view_as_read(scope, template: str, status) -> None:
     from app.auth.view_as import ticket_from_scope
 
     ticket = ticket_from_scope(scope)
-    if ticket is None or AuditFallbackMiddleware._resolve_user_id(scope) != ticket.target_user_id:
+    if ticket is None:
+        _log_scoring_read(scope, template, status)
+        return
+    if AuditFallbackMiddleware._resolve_user_id(scope) != ticket.target_user_id:
         return
     resource = resource_from_scope(scope)
     if not _VIEW_AS_READ_GATE.should_log((ticket.viewer_user_id, ticket.target_user_id, resource, status)):

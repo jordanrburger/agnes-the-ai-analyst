@@ -94,6 +94,13 @@ def is_home_conversation(session: Any) -> bool:
     return is_home(str(agent_id))
 
 
+def is_home_conversation_id(session_id: str) -> bool:
+    from src.repositories import chat_session_repo
+
+    session = chat_session_repo().get_session(session_id)
+    return session is not None and is_home_conversation(session)
+
+
 def shown_title(session: Any) -> str | None:
     if is_home_conversation(session):
         from app.instance_config import get_instance_brand_short

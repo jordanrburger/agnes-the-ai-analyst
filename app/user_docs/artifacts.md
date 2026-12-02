@@ -1292,6 +1292,31 @@ same status again does not repeat it; choose **New version** too if the receiver
 should react to later updates. This is an integration hook, not automatic
 publication to the Library or an external catalog.
 
+### When your instance does not use Draft/Final
+
+An administrator can turn off **Draft/Final status and valid-until dates**
+for the whole instance (Instance settings, Integrations, Artifacts). While it is off:
+
+- Readers see no Draft badge or bar, no expiry notice and no status or
+  **Valid until** line in the reader menu or on guest pages.
+- Authors see no status, **Valid until** or reminder settings, no **Mark as
+  final** or **Reopen** actions and no status filter in the artifacts list.
+  A Final artifact can be edited like any other.
+- Setting a status, a valid-until date or a reminder from the API, the CLI,
+  an agent or an older page is refused with `409 artifact_status_disabled`
+  and nothing is saved. The same answer comes back for a list filter on
+  Draft or Final and for a webhook or watch on **Final** or **Expiry**.
+- No expiry reminders are sent, existing expiry items in your Inbox are
+  hidden and webhooks or watches already set to **Final** or **Expiry** stay
+  silent. Reminders and messages sent before the change are not recalled.
+
+Nothing stored is deleted. When an administrator turns it back on, every
+artifact shows its saved status, date and reminders again, and an artifact
+whose date passed in the meantime gets one "expired" reminder. Moving an
+artifact to the bin and restoring it still works and, as before, brings it
+back as Draft without a date. Access end dates for people, groups or a
+public link are a separate setting and keep working.
+
 ## Changing an HTML artifact from the command line
 
 An Editor can publish a new version of an HTML artifact, not only of a Markdown

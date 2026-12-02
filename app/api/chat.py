@@ -20,7 +20,6 @@ import anyio
 import duckdb
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError, model_validator
-from sqlalchemy import exc as sa_exc
 from starlette.types import Message
 from starlette.websockets import WebSocketState
 
@@ -84,6 +83,7 @@ from app.chat.artifact_sources import (
 )
 from app.chat.audit import write_audit
 from app.chat.cant_help import attach_cant_help
+from app.chat.default_agent import default_agent_id as _default_agent_id
 from app.chat.client_surface import CLIENT_HEADER, UNKNOWN_SURFACE, client_surface
 from app.chat.context_clear import ContextClearRefused, builtin_commands
 from app.chat.conversation_link import conversation_url
@@ -465,21 +465,6 @@ def _get_repo(request: Request) -> ChatRepository:
     return request.app.state.chat_repo
 
 
-def _default_agent_id(owner_user_id: str) -> str:
-    """Resolve the caller's default agent id, attributing every web session
-    to it (behavior otherwise unchanged — same profile, same rails).
-
-    Seeding a default takes an advisory lock, but nothing in the database
-    enforces one default per person; what can still fire on a first-touch
-    race is the slug constraint (``uq_agents_owner_slug``). Retry once — the
-    winner's row now exists, so the retried SELECT finds it.
-    """
-    try:
-        return agents_repo().get_or_create_default(owner_user_id)["id"]
-    except (duckdb.ConstraintException, sa_exc.IntegrityError):
-        return agents_repo().get_or_create_default(owner_user_id)["id"]
-
-
 def _routed_ask_agent(context: dict[str, Any], user: dict[str, Any]) -> str | None:
     from app.api.data_apps import _get_row_or_404
     from app.chat.ask_agent_router import route_ask_agent
@@ -795,11 +780,12 @@ async def create_session(
 
     artifact_chat = {"bound": bound is not None} if is_artifact_profile(body.profile) else None
     toolset = None if bound is not None else await asyncio.to_thread(_run_start_toolset, s, user)
+    title = await asyncio.to_thread(shown_title, s)
     return {
         **(toolset or {}),
         "id": s.id,
         "surface": s.surface.value,
-        "title": shown_title(s),
+        "title": title,
         # Which agent this session runs AS. Always set (an unnamed web session
         # is attributed to the caller's default agent, see _resolve_agent_id),
         # so a client tells "named agent" from "default" by comparing against
@@ -873,11 +859,12 @@ def _live_conversation(rows: list[Any]) -> Any | None:
 
 async def _conversation_payload(s: Any, user: dict) -> dict:
     toolset = await asyncio.to_thread(_run_start_toolset, s, user)
+    title = await asyncio.to_thread(shown_title, s)
     return {
         **(toolset or {}),
         "id": s.id,
         "surface": s.surface.value,
-        "title": shown_title(s),
+        "title": title,
         "agent_id": s.agent_id,
         "memory_off": bool(getattr(s, "memory_off", False) or False),
         "attached_upload_ids": [],
@@ -1042,7 +1029,8 @@ async def list_agent_conversations(
     live_id = live.id if live is not None else None
     earlier = await asyncio.to_thread(_earlier_web_conversations, repo, user, str(agent["id"]))
     asked = await asyncio.to_thread(_app_ask_conversations, repo, user, str(agent["id"]))
-    return {"live_session_id": live_id, "items": _conversation_items([*rows, *earlier, *asked], live_id)}
+    items = await asyncio.to_thread(_conversation_items, [*rows, *earlier, *asked], live_id)
+    return {"live_session_id": live_id, "items": items}
 
 
 def _owned_agent_runs(agent: dict, user: dict) -> bool:

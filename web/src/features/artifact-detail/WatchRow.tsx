@@ -9,11 +9,18 @@ export interface WatchRowProps {
   removeLabel: string
   onRemove: () => void
   onTest?: (channelId: string) => Promise<DeliveryTestResult>
+  statusEvents?: boolean
 }
 
 const kindLabel = (watch: ArtifactWatch) => (watch.target_kind === 'url' ? 'My URL' : 'My agent')
 
-export function WatchRow({ watch, removeLabel, onRemove, onTest }: WatchRowProps) {
+export function WatchRow({
+  watch,
+  removeLabel,
+  onRemove,
+  onTest,
+  statusEvents = true,
+}: WatchRowProps) {
   const [result, setResult] = useState<Line | null>(null)
   const delivery = deliveryLine({
     last_status: watch.channel_last_status ?? watch.last_status,
@@ -37,7 +44,7 @@ export function WatchRow({ watch, removeLabel, onRemove, onTest }: WatchRowProps
         <span>{watch.channel_name || 'Your default channel'}</span>
         {watch.channel_active === false && <StatusMark tone="paused" compact />}
       </div>
-      <span className="tw:text-muted-foreground">{eventList(watch.events)}</span>
+      <span className="tw:text-muted-foreground">{eventList(watch.events, statusEvents)}</span>
       <span className={delivery.failed ? 'tw:text-destructive' : 'tw:text-muted-foreground'}>
         {delivery.text}
       </span>

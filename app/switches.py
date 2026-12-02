@@ -1016,8 +1016,9 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "The Home page at /dashboard (what needs you, your agents' results, recent chats, "
-            "a calendar card) and its rail item. On, Home comes first in the sidebar, and one 'Ask or "
-            "search' field replaces New chat and Search (⌘K and ⇧⌘O open it). The sidebar groups its rows "
+            "a calendar card) and its rail item. On, the sidebar leads with one 'Ask or "
+            "search' field, then Home; the field replaces New chat and Search (⌘K and "
+            "⇧⌘O open it). The sidebar groups its rows "
             "and moves Wallet into the account menu. Unset, it follows new_look: whoever "
             "sees the new look gets Home. Off: /dashboard keeps "
             "redirecting to Chat, or to the Library without a chat grant. Hides UI only."
@@ -4717,6 +4718,24 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="artifact_status",
+        purpose="config",
+        config_keys=("features", "artifact_status"),
+        env_var="",
+        kind="bool",
+        default=True,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Artifact Draft/Final status and valid-until dates. On: authors mark an artifact Draft or Final, set a "
+            "valid-until date with reminders, and readers see the draft and expiry notices. Off: no status or "
+            "valid-until appears anywhere, setting them is refused with artifact_status_disabled, Final no longer "
+            "freezes content, expiry reminders and Final or Expiry webhooks stay silent. Stored values are kept and "
+            "return when it is turned back on. Trash and access end dates are unaffected. Read on every request."
+        ),
+    ),
+    Switch(
         name="artifact_space_reader",
         purpose="rollout",
         issue=2982,
@@ -4863,7 +4882,7 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "Quiet telemetry: a person who holds a telemetry token older than "
             "`session_telemetry.quiet_after_hours` (24 by default), had a Claude Code or Codex session "
-            "uploaded in that time and from whom no session telemetry arrived in it is "
+            "that ran in that time uploaded and from whom no session telemetry arrived in it is "
             "listed on the Telemetry admin page, by `agnes admin telemetry quiet` and the MCP tool "
             "`admin_telemetry_quiet`; the person sees when their telemetry last arrived in "
             "`agnes telemetry status` and the MCP tool `telemetry_status`. Off: `GET /api/admin/telemetry/quiet` "

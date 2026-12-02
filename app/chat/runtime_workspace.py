@@ -43,9 +43,12 @@ def _relative(name: str) -> str:
 
 
 def workspace_dir(session) -> Path:
-    from app.chat.workdir import session_dir_for
+    from app.auth.scoring_identity import session_is_scoring
+    from app.chat.workdir import scoring_root, session_dir_for
     from app.utils import get_data_dir
 
+    if session_is_scoring(session):
+        return scoring_root(session.id) / "sessions" / session.id
     if getattr(session, "channel_thread_id", None):
         return get_data_dir() / "channel_sessions" / session.id
     from app.chat.action_mode import is_action_mode_session

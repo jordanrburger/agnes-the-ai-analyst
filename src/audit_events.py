@@ -5314,6 +5314,13 @@ CATALOG: dict[str, AuditEvent] = {
         "read",
         "An admin read one section of the instance-wide artifacts overview (counts, owners, states; no content).",
     ),
+    "artifact.admin.inventory": AuditEvent(
+        "artifact.admin.inventory",
+        "read",
+        "An admin read or downloaded the artifact inventory, the instance-wide list of artifacts with their "
+        "titles, owners, sharing and opens (no content); params carry the format, window, sort, the names of "
+        "the filters used, the search's length, the row counts and whether every title was shown.",
+    ),
     "artifact.public_link.admin_off": AuditEvent(
         "artifact.public_link.admin_off",
         "mutation",
@@ -6612,6 +6619,19 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "An admin removed the extra AI budget given to one person for the current UTC day.",
     ),
+    "brain_score.request_refused": AuditEvent(
+        "brain_score.request_refused",
+        "system",
+        "A Brain Score attempt asked for something that changes state or mints a credential, and was refused "
+        "because an attempt is read-only.",
+    ),
+    "brain_score.authority_lost": AuditEvent(
+        "brain_score.authority_lost",
+        "auth",
+        "A Brain Score attempt stopped acting as its person: the admin who started it is no longer an active "
+        "admin allowed to view as that person, the person is gone or deactivated, the attempt's conversation "
+        "is closed, or the credential no longer matches the attempt it was issued for.",
+    ),
     "brain_score_set.create": AuditEvent(
         "brain_score_set.create",
         "mutation",
@@ -6671,6 +6691,47 @@ CATALOG: dict[str, AuditEvent] = {
         "brain_score_persona.remove",
         "mutation",
         "An admin removed a persona from a Brain Score set.",
+    ),
+    "artifact.data.viewer_refresh_timed": AuditEvent(
+        "artifact.data.viewer_refresh_timed",
+        "system",
+        "Where the time of one per-reader live-data refresh went, written once when the run ends (params carry "
+        "milliseconds per phase, counts, a mode, a status and a bounded error code, never SQL, rows or error text).",
+    ),
+    "brain_score.run.start": AuditEvent(
+        "brain_score.run.start",
+        "mutation",
+        "An admin priced a Brain Score run, or confirmed it as a paid run.",
+    ),
+    "brain_score.run.cancel": AuditEvent(
+        "brain_score.run.cancel",
+        "mutation",
+        "An admin cancelled a Brain Score run.",
+    ),
+    "brain_score.run.read": AuditEvent(
+        "brain_score.run.read",
+        "read",
+        "An admin read a finished Brain Score run and its grid.",
+    ),
+    "brain_score.attempt.read": AuditEvent(
+        "brain_score.attempt.read",
+        "read",
+        "An admin read one Brain Score answer, with its content when allowed to view as that person.",
+    ),
+    "brain_score.run.compare": AuditEvent(
+        "brain_score.run.compare",
+        "read",
+        "An admin compared two Brain Score runs.",
+    ),
+    "brain_score.drift.decide": AuditEvent(
+        "brain_score.drift.decide",
+        "mutation",
+        "An admin confirmed or rejected a changed Brain Score answer.",
+    ),
+    "brain_score.review.send": AuditEvent(
+        "brain_score.review.send",
+        "mutation",
+        "An admin sent a Brain Score diagnosis to Brain review as an improvement proposal.",
     ),
 }
 

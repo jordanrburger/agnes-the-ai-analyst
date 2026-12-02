@@ -713,7 +713,7 @@ def test_build_bootstrap_shape(monkeypatch: pytest.MonkeyPatch) -> None:
     from app import switches
 
     real = switches.switch_value
-    off = {"quiet_telemetry", "telemetry_health", "diagram_full_screen"}
+    off = {"quiet_telemetry", "telemetry_health", "diagram_full_screen", "brain_score"}
     monkeypatch.setattr(switches, "switch_value", lambda name: False if name in off else real(name))
     monkeypatch.setenv("AGNES_GRAPH_ENABLED", "0")
     monkeypatch.setattr(spa, "get_instance_name", lambda: "Acme Analyst")
@@ -922,6 +922,7 @@ def test_artifacts_page_data_reads_the_instance_settings(
         "apps": False,
         "viewer": False,
         "metric_governance": False,
+        "status_enabled": True,
     }
     response = TestClient(shared_app).get("/api/page-data/artifacts")
     assert response.status_code == 200

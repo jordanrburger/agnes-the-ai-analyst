@@ -543,7 +543,10 @@ def knowledge_search(
     bearer = request.headers.get("authorization", "").lower().startswith("bearer ")
     analyst_thread = client_session_id if bearer else None
     usage_thread = (CHAT_SOURCE, chat_session_id) if chat_session_id else (ANALYST_SOURCE, analyst_thread)
-    if memory_hits and usage_thread[1] and not check_runner:
+    from app.auth.scoring_identity import is_scoring_caller
+
+    usage_counted = not check_runner and not is_scoring_caller(user)
+    if memory_hits and usage_thread[1] and usage_counted:
         from src.audit_helpers import identity_for_audit
         from src.corporate_memory.usage import record_retrieved
 
@@ -551,7 +554,7 @@ def knowledge_search(
         source, thread_id = usage_thread
         record_retrieved(thread_id, list(results), user_id=caller_id, source=source)
     decision_ids = [hit["id"] for hit in results if hit.get("type") == "decision"]
-    if decision_ids:
+    if decision_ids and usage_counted:
         from src.audit_helpers import identity_for_audit
         from src.company_decisions.usage import record_retrieved as record_decisions_retrieved
         from src.repositories.company_decision_usage_pg import SOURCE_API

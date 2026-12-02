@@ -87,6 +87,10 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
         "brain_score_repo() is Postgres-only (0726_brain_score, A3 ratchet); the route is refused with the "
         "typed 501 on DuckDB, before the body is validated"
     ),
+    "GET /api/admin/brain-score/compare": (
+        "brain_score_repo() is Postgres-only (0726_brain_score, A3 ratchet); the route is refused with the "
+        "typed 501 on DuckDB, before the required `run` query parameter is validated"
+    ),
     "GET /api/v1/me/agent-exchange-policy": (
         "sharing_rules_repo() is Postgres-only (0463_agent_exchanges, A3 ratchet); the route is refused with the typed 501 on DuckDB"
     ),
@@ -507,6 +511,10 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
         "artifacts_repo() is PG-only (A3 ratchet); see src/repositories/artifacts_pg.py"
     ),
     "GET /api/admin/artifacts/overview": (
+        "artifacts_overview_repo() is PG-only (A3 ratchet) and resolves as a route dependency, so DuckDB answers "
+        "the typed 501; see src/repositories/artifacts_overview_pg.py"
+    ),
+    "GET /api/admin/artifacts/inventory": (
         "artifacts_overview_repo() is PG-only (A3 ratchet) and resolves as a route dependency, so DuckDB answers "
         "the typed 501; see src/repositories/artifacts_overview_pg.py"
     ),
