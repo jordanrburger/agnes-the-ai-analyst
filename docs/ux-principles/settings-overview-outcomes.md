@@ -20,4 +20,5 @@
 - A summary must not invent facts or expose information the caller cannot read; that stays a role-aware review.
 - The guard sees that a summary is computed, not that it states the saved value; a computed sentence about the section's purpose passes and stays a review.
 - A summary computed in a helper, or one that is empty only until its data loads (two saved states against an empty branch), can still be blank while loading or after a failed read; the guard sees only the expression.
+- The data app page's Alerts and Left menu fall back to their purpose sentence while their read loads or after it fails, until a loading and failed summary is decided; Spaces shows no summary then.
 - A section that starts open, and a problem hidden inside an open section, are not checked.
