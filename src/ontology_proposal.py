@@ -277,7 +277,7 @@ def make_extractor(default_tier: str | None = None):
     ai_config = (instance_config or {}).get("ai")
     section = ai_config or {}
     single_model = section.get("provider") not in (None, "anthropic", "vertex") or section.get("base_url")
-    if single_model and not (routing_enabled() and (section.get("tiers") or {}).get(default_tier)):
+    if default_tier and single_model and not (routing_enabled() and (section.get("tiers") or {}).get(default_tier)):
         default_tier = None
     return create_routed_extractor(
         "semantic_layer", purpose="ontology_draft", default_tier=default_tier, ai_config=ai_config
