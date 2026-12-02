@@ -351,7 +351,9 @@ instance on `none`. The way back is `references/main-build.md` step 6, in
 full: the upgrade test from the pinned build, the check for a lifted head,
 then the `stable` stage's release and platform pair (Kofola and Cuesta: their
 own release steps), verification and `post_steps`. A
-test instance already on `none` just changes its `follow_tag` or `release`. The fleet procedures are keboola/agnes-fleet's
+test instance already on `none` pins a release by setting `release` and
+clearing `follow_tag` in one pull request, and follows a tag only with
+`auto_upgrade = true`. The fleet procedures are keboola/agnes-fleet's
 `agnes-release` skill: `references/main-build.md` for A and B,
 `references/hotfix.md` for D.
 
@@ -719,25 +721,27 @@ from an environment that can push branches but can't dispatch a workflow:
   repo=keboola/agnes-the-ai-analyst
   [ "$(gh repo view "$(git remote get-url origin)" --json nameWithOwner --jq .nameWithOwner)" = "$repo" ]   # origin must be the canonical repository, not a fork
   body=/path/to/body.md   # the PR template, its Ticket section filled in
-  git fetch origin --tags
+  git fetch origin '+refs/heads/main:refs/remotes/origin/main' '+refs/heads/release/*:refs/remotes/origin/release/*' --tags
   scripts/ci/release_branch_absent.sh "$version"   # stops while release/2026.42 exists
   scripts/ci/unreconciled_release_cuts.sh origin/main >/dev/null   # stops while a branch cut is not merged back
-  [ -z "$(gh pr list --repo "$repo" --label release-cut --state open --json number --jq '.[].number')" ]   # stops while a cut PR is open
-  git worktree add -b "release-cut/v$version" "../cut-$version" origin/main
+  open="$(gh pr list --repo "$repo" --label release-cut --state open --json number --jq '.[].number')"
+  [ -z "$open" ]   # stops while a cut PR is open
+  git worktree add --detach "../cut-$version" origin/main
   cd "../cut-$version"
+  python3 scripts/release_cut.py --version "$version" --dry-run --json | python3 -c 'import json,sys; sys.exit(json.load(sys.stdin).get("noop", False))'   # stops on a refused version or nothing to cut
+  git switch -c "release-cut/v$version"
   python3 scripts/release_cut.py --version "$version"
   git add CHANGELOG.md pyproject.toml server.json uv.lock
   git add -A changelog.d   # the cut deleted the shipped fragments — stage the deletions
   git commit -m "release: $version"
-  git push -u origin HEAD
+  git push "https://github.com/$repo.git" "HEAD:refs/heads/release-cut/v$version"
   gh pr create --repo "$repo" --base main --head "release-cut/v$version" \
     --label release-cut --title "release: $version" --body-file "$body"
 )
 ```
 
-Run it only while no `daily-cut.yml` or `release-branch-cut.yml` run is in
-progress (`gh run list --workflow <file> --status in_progress`): those share a
-concurrency group, a shell does not.
+This path is for when Actions cannot run; while they can, a shell does not
+share the cut workflows' concurrency group, so use `daily-cut.yml` instead.
 
 `--dry-run --json` prints the computed plan (next version, the bullets it
 would ship) without writing anything — use it to sanity-check before

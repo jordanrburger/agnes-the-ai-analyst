@@ -3,7 +3,7 @@ set -euo pipefail
 
 version="${1:?usage: release_branch_absent.sh YYYY.W.P [remote]}"
 remote="${2:-origin}"
-[[ "$version" =~ ^([1-9][0-9]{3}\.[1-9][0-9]?)\.[0-9]+$ ]] || { echo "$version is not YYYY.W.P" >&2; exit 1; }
+[[ "$version" =~ ^([1-9][0-9]{3}\.([1-9]|[1-4][0-9]|5[0-3]))\.(0|[1-9][0-9]{0,2})$ ]] || { echo "$version is not YYYY.W.P" >&2; exit 1; }
 ref="refs/heads/release/${BASH_REMATCH[1]}"
 if ! heads="$(git ls-remote --heads "$remote" "$ref")"; then
   echo "could not read whether ${ref#refs/heads/} exists on $remote" >&2
