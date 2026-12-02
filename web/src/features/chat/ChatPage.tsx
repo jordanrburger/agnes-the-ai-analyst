@@ -962,7 +962,12 @@ export const ChatPage = ({
   const replyTo = useCallback(
     (target: BubbleTarget) => {
       flushSync(() =>
-        setReply({ turnId: target.turnId, text: clipExcerpt(target.text), author: agent.label }),
+        setReply({
+          turnId: target.turnId,
+          text: clipExcerpt(target.text),
+          author: target.own ? 'yourself' : agent.label,
+          ...(target.own ? { own: true } : {}),
+        }),
       )
       textareaRef.current?.focus()
     },
@@ -1979,6 +1984,8 @@ export const ChatPage = ({
       history={history}
       api={api}
       canMentionPeople={admin}
+      canMentionAgents={discuss.subject === null && !isArtifactBound(row)}
+      selfAgentId={agentId ?? landingAgent?.id ?? embeddedIdentity?.id ?? null}
       brand={brand}
       chatId={chatId}
       sessions={sessions.data ?? []}

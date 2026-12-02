@@ -1512,7 +1512,13 @@ export const useChatSession = ({
         ...(context.about ? { about: context.about.about } : {}),
         ...(copy ? { workingCopy: copy } : {}),
         ...(context.reply
-          ? { replyTo: { turnId: context.reply.turnId, text: context.reply.text } }
+          ? {
+              replyTo: {
+                turnId: context.reply.turnId,
+                text: context.reply.text,
+                ...(context.reply.own ? { own: true } : {}),
+              },
+            }
           : {}),
       })
     },

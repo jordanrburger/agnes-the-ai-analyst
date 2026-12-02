@@ -24,6 +24,7 @@ from services.session_processors.usage_lib import (
     WINDOW_30D_REFRESH_SECONDS,
     _aggregate_events,
 )
+from src.brain_testing.visibility import visible_sql, with_run
 from src.db_pg import bounded_statements, exceeded_statement_bound
 from src.marketplace_item_index import BareNameIndex, load_bare_name_index
 from src.repositories.session_facets_pg import category_filter_sql
@@ -1161,7 +1162,12 @@ class UsagePgRepository:
                     terms.append("f.task_succeeded = :facet_succeeded")
                     params["facet_succeeded"] = outcome == "succeeded"
                 terms.append(not_private_sql("f"))
-                exists = "EXISTS (SELECT 1 FROM session_facets f WHERE " + " AND ".join(terms) + ")"
+                exists = (
+                    f"EXISTS (SELECT 1 FROM session_facets f WHERE {visible_sql('f')} AND "
+                    + " AND ".join(terms)
+                    + ")"
+                )
+                params.update(with_run())
                 where.append(f"NOT {exists}" if outcome == "unknown" else exists)
         # A human's own reading of the session: tag, review state, thumb.
         # Same shape as the verdict filter above and for the same reasons —
@@ -1209,7 +1215,7 @@ class UsagePgRepository:
 
                 corpus = "CASE WHEN " + _CHAT_FILE_PREDICATE + " THEN 'chat' ELSE 'analyst' END"
                 flagged = (
-                    "EXISTS (SELECT 1 FROM session_facets WHERE "
+                    f"EXISTS (SELECT 1 FROM session_facets WHERE {visible_sql('session_facets')} AND "
                     "session_facets.thread_id = usage_session_summary.session_id AND "
                     f"session_facets.source = {corpus} AND ({any_flag_sql()}) "
                     f"AND {not_private_sql('session_facets')})"
@@ -1217,6 +1223,7 @@ class UsagePgRepository:
                 signed_off = f"EXISTS ({ann} AND a.review_state = 'reviewed')"
                 asked_for = f"EXISTS ({ann} AND a.review_state = 'needs_review')"
                 where.append(f"({asked_for} OR ({flagged} AND NOT {signed_off}))")
+                params.update(with_run())
         if filters.get("identity_id"):
             where.append(
                 "EXISTS (SELECT 1 FROM client_sessions c WHERE c.legacy_key = usage_session_summary.session_file "

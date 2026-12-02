@@ -1383,7 +1383,7 @@ Both are **operator-owned**. No environment variable overrides them and no API
 writes them: the `access` section is not an editable server-config section, so
 `POST /api/admin/server-config` and `agnes admin config apply` refuse it
 (`422 switch_locked`), and the switch is listed as locked in the feature
-switches of Instance settings and in [`feature-flags.md`](feature-flags.md). An
+switches of Instance settings and in the registry, `app/switches.py`. An
 admin can therefore neither turn super admin mode on after preparing the role
 nor turn it off. Edit the file on
 disk: on a fleet VM that is `/data/state/instance.yaml`, the file on the data
@@ -1473,6 +1473,7 @@ that touches one of them when it comes from a chat credential.
 | Knob | `instance.yaml` path | Default | Resolver |
 |------|----------------------|---------|----------|
 | What a chat does for one category of admin change: `allow`, `ask` or `deny` | `chat_admin_policy.<category>` | `allow` for `data_apps`, `tables`, `jobs_routine`, `knowledge`, `semantic`; `ask` for the other nine | `src.chat_admin_policy.policy_for()` |
+| Whether a chat's reads from untrusted sources are recorded and hold its admin changes (the trust lists below apply only while this is on) | `chat_admin_trust.enabled` | `false` | `app.chat.outside_observer.outside_content_checks_on()` (switch `chat_admin_outside_content`) |
 | MCP sources whose results a chat may read without the conversation becoming untrusted | `chat_admin_trust.trusted_connectors` | `[]` | `app.instance_config.chat_admin_trust()` |
 | MCP sources that read mail | `chat_admin_trust.mail_connectors` | `[]` | same |
 | Sender domains whose mail is trusted | `chat_admin_trust.trusted_email_domains` | the sign-in domains (`auth.allowed_domain`) | same |

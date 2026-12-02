@@ -147526,6 +147526,11 @@
       },
       "ScheduleToolOut": {
         "properties": {
+          "implied": {
+            "default": false,
+            "title": "Implied",
+            "type": "boolean"
+          },
           "key": {
             "title": "Key",
             "type": "string"
@@ -196559,7 +196564,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "2026.49.9"
+    "version": "2026.49.8"
   },
   "openapi": "3.1.0",
   "paths": {

@@ -7,6 +7,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Engine
 
+from src.brain_testing.visibility import visible
 from src.models.company_decisions import CompanyDecision, CompanyDecisionUsage
 
 DELIVERED = "delivered"
@@ -33,7 +34,10 @@ class CompanyDecisionUsagePgRepository:
         usage = self._usage
         with self._engine.begin() as conn:
             known = {
-                row[0] for row in conn.execute(sa.select(self._decisions.c.id).where(self._decisions.c.id.in_(wanted)))
+                row[0]
+                for row in conn.execute(
+                    sa.select(self._decisions.c.id).where(self._decisions.c.id.in_(wanted), visible(self._decisions))
+                )
             }
             rows = [
                 {
@@ -86,7 +90,12 @@ class CompanyDecisionUsagePgRepository:
         usage = self._usage
         stmt = (
             sa.select(usage.c.decision_id, sa.func.count())
-            .where(usage.c.decision_id.in_(wanted), usage.c.kind == RETRIEVED, usage.c.last_seen_at >= since)
+            .where(
+                usage.c.decision_id.in_(wanted),
+                usage.c.kind == RETRIEVED,
+                usage.c.last_seen_at >= since,
+                visible(usage),
+            )
             .group_by(usage.c.decision_id)
         )
         with self._engine.connect() as conn:

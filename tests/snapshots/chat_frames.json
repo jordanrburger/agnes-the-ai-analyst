@@ -2347,6 +2347,18 @@
             "default": null,
             "title": "Seq"
           },
+          "turn_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Turn Id"
+          },
           "type": {
             "const": "user_msg",
             "title": "Type",

@@ -12736,6 +12736,10 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
   background: var(--ds-message-user);
 }
 
+[data-own-bubble] [data-testid='chat-message-user'] > div > [class~='tw:bg-muted'] {
+  max-width: 100%;
+}
+
 .chat-stage__probe {
   position: absolute;
   top: 0;
