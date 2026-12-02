@@ -20,6 +20,7 @@ READY_POLL_MS = 100
 CAPTURE_RESERVE_S = 1.5
 READY_MARKER_JS = "() => window.__agnesReady === true || document.querySelector('meta[name=\"agnes-ready\"]') !== null"
 NETWORK_IDLE_MS = 3000
+UNMARKED_IDLE_RESERVE_S = 8.0
 SCREENSHOT_MS = 10000
 MIN_SCREENSHOT_MS = 500
 DATA_POLL_MS = 250
@@ -344,7 +345,9 @@ async def render_one(browser, target: dict, spec: dict, deadline: float, remaini
             if spec.get("ready_marker"):
                 marker_until = min(_now() + wait_ms / 1000, deadline - CAPTURE_RESERVE_S)
                 marker = "seen" if await _wait_for_ready_marker(page, marker_until) else "absent"
-            idle_cap = _left_ms(deadline, CAPTURE_RESERVE_S) if marker == "absent" else min(NETWORK_IDLE_MS, budget_ms)
+            idle_cap = (
+                _left_ms(deadline, UNMARKED_IDLE_RESERVE_S) if marker == "absent" else min(NETWORK_IDLE_MS, budget_ms)
+            )
             idle_ms = min(idle_cap, _left_ms(deadline, CAPTURE_RESERVE_S))
             if marker != "seen" and idle_ms > 0:
                 try:
