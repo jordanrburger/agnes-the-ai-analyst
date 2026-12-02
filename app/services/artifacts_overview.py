@@ -767,12 +767,19 @@ def _hidden_brain_ids(actor: Any, rows: tuple[dict[str, Any], ...]) -> frozenset
     return frozenset(brain - readable_brain_ids(actor))
 
 
-def _visible(row: dict[str, Any], all_titles: bool, hidden_brain: frozenset[str]) -> dict[str, Any]:
-    hidden = not all_titles or row["artifact_id"] in hidden_brain
-    return {**row, "title": HIDDEN_TITLE if hidden else row["title"], "title_hidden": hidden}
+@dataclass(frozen=True)
+class _TitleRule:
+    all_titles: bool
+    hidden_brain: frozenset[str]
+
+    def hidden(self, row: dict[str, Any]) -> bool:
+        return not self.all_titles or row["artifact_id"] in self.hidden_brain
+
+    def title(self, row: dict[str, Any]) -> str:
+        return HIDDEN_TITLE if self.hidden(row) else row["title"]
 
 
-def _matches(row: dict[str, Any], f: InventoryFilters, as_of: datetime) -> bool:
+def _matches(row: dict[str, Any], f: InventoryFilters, as_of: datetime, titles: _TitleRule) -> bool:
     if f.sharing is not None and not any(
         row["sharing"] == level if level == "private" else row[level] for level in f.sharing
     ):
@@ -808,7 +815,7 @@ def _matches(row: dict[str, Any], f: InventoryFilters, as_of: datetime) -> bool:
                     owner["name"],
                     owner["email"],
                     row["artifact_id"],
-                    None if row["title_hidden"] else row["title"],
+                    None if titles.hidden(row) else row["title"],
                 )
                 if part
             )
@@ -818,9 +825,9 @@ def _matches(row: dict[str, Any], f: InventoryFilters, as_of: datetime) -> bool:
     return True
 
 
-def _sort_key(row: dict[str, Any], sort: str) -> Any:
+def _sort_key(row: dict[str, Any], sort: str, titles: _TitleRule) -> Any:
     if sort == "title":
-        return _fold(row["title"])
+        return _fold(titles.title(row))
     if sort == "owner":
         owner = row["owner"]
         return _fold(owner["name"] or owner["email"] or owner["user_id"])
@@ -839,34 +846,28 @@ def _sort_key(row: dict[str, Any], sort: str) -> Any:
     return row["last_activity_at"]
 
 
-def _ordered(rows: list[dict[str, Any]], sort: str, direction: str) -> list[dict[str, Any]]:
-    by_id = sorted(rows, key=lambda row: row["artifact_id"])
-    present = [row for row in by_id if _sort_key(row, sort) is not None]
-    missing = [row for row in by_id if _sort_key(row, sort) is None]
-    present.sort(key=lambda row: _sort_key(row, sort), reverse=direction == "desc")
-    return present + missing
+def _ordered(rows: list[dict[str, Any]], sort: str, direction: str, titles: _TitleRule) -> list[dict[str, Any]]:
+    keyed = [(row, _sort_key(row, sort, titles)) for row in sorted(rows, key=lambda row: row["artifact_id"])]
+    present = [(row, key) for row, key in keyed if key is not None]
+    present.sort(key=lambda pair: pair[1], reverse=direction == "desc")
+    return [row for row, _key in present] + [row for row, key in keyed if key is None]
 
 
 @dataclass(frozen=True)
 class InventoryView:
     snapshot: dict[str, Any]
     rows: list[dict[str, Any]]
-    titles_for_all: bool
+    titles: _TitleRule
     open_counts_on: bool
 
 
 def _inventory_view(actor: Any, f: InventoryFilters) -> InventoryView:
     snapshot = cached_section(INVENTORY_SECTION, f.window)
     all_titles = titles_for_all(actor)
-    hidden_brain = _hidden_brain_ids(actor, snapshot["rows"]) if all_titles else frozenset()
+    titles = _TitleRule(all_titles, _hidden_brain_ids(actor, snapshot["rows"]) if all_titles else frozenset())
     as_of = datetime.fromisoformat(snapshot["as_of"])
-    counting = open_counts_on()
-    rows = [
-        {**visible, "opens_recorded": bool(visible["readership_enabled"] or counting)}
-        for visible in (_visible(row, all_titles, hidden_brain) for row in snapshot["rows"])
-        if _matches(visible, f, as_of)
-    ]
-    return InventoryView(snapshot, _ordered(rows, f.sort, f.direction), all_titles, counting)
+    rows = [row for row in snapshot["rows"] if _matches(row, f, as_of, titles)]
+    return InventoryView(snapshot, _ordered(rows, f.sort, f.direction, titles), titles, open_counts_on())
 
 
 def _encode_cursor(offset: int, fingerprint: str, snapshot_id: str) -> str:
@@ -891,15 +892,25 @@ def _decode_cursor(cursor: str) -> tuple[int, str, str]:
     return offset, fingerprint, snapshot_id
 
 
-def _with_handover_titles(actor: Any, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    out: list[dict[str, Any]] = []
-    for start in range(0, len(rows), 1000):
-        out.extend(_with_titles(actor, rows[start : start + 1000]))
-    return out
+TITLE_BATCH = 1000
 
 
 def _shown(actor: Any, view: InventoryView, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    return rows if view.titles_for_all else _with_handover_titles(actor, rows)
+    out = [
+        {
+            **row,
+            "title": view.titles.title(row),
+            "title_hidden": view.titles.hidden(row),
+            "opens_recorded": bool(row["readership_enabled"] or view.open_counts_on),
+        }
+        for row in rows
+    ]
+    return out if view.titles.all_titles else _with_titles(actor, out)
+
+
+def _shown_batches(actor: Any, view: InventoryView) -> Iterator[dict[str, Any]]:
+    for start in range(0, len(view.rows), TITLE_BATCH):
+        yield from _shown(actor, view, view.rows[start : start + TITLE_BATCH])
 
 
 def _iso_or_none(value: Any) -> str | None:
@@ -941,7 +952,7 @@ def _public_row(row: dict[str, Any]) -> dict[str, Any]:
 def inventory_page(actor: Any, f: InventoryFilters, limit: int, cursor: str | None) -> dict[str, Any]:
     view = _inventory_view(actor, f)
     snapshot_id = str(view.snapshot["snapshot_id"])
-    fingerprint = f.fingerprint(view.titles_for_all)
+    fingerprint = f.fingerprint(view.titles.all_titles)
     offset = 0
     if cursor:
         offset, cursor_fingerprint, cursor_snapshot = _decode_cursor(cursor)
@@ -971,7 +982,7 @@ def inventory_page(actor: Any, f: InventoryFilters, limit: int, cursor: str | No
         "window_days": f.window,
         "opens_recorded_from": _iso_or_none(view.snapshot["opens_recorded_from"]),
         "open_counts_on": view.open_counts_on,
-        "titles_shown": view.titles_for_all,
+        "titles_shown": view.titles.all_titles,
         "definitions": view.snapshot["definitions"],
     }
 
@@ -981,6 +992,8 @@ def _csv_cell(value: Any) -> str:
         return ""
     if isinstance(value, bool):
         return "true" if value else "false"
+    if isinstance(value, int):
+        return str(value)
     text = value.isoformat() if isinstance(value, datetime) else str(value)
     return f"'{text}" if text.startswith(_FORMULA_PREFIXES) else text
 
@@ -1034,7 +1047,7 @@ class InventoryCsv:
     lines: Iterator[str]
 
 
-def _csv_lines(rows: list[dict[str, Any]], window: int, as_of: str) -> Iterator[str]:
+def _csv_lines(rows: Iterator[dict[str, Any]], window: int, as_of: str) -> Iterator[str]:
     out = io.StringIO()
     writer = csv.writer(out, lineterminator="\r\n")
     writer.writerow(INVENTORY_CSV_COLUMNS)
@@ -1055,6 +1068,8 @@ def inventory_csv(actor: Any, f: InventoryFilters) -> InventoryCsv:
             f"{len(view.rows)} artifacts match; a download holds at most {INVENTORY_CSV_CAP}",
             "Narrow the list with a search or filters and download again.",
         )
-    rows = _shown(actor, view, view.rows)
     as_of = str(view.snapshot["as_of"])
-    return InventoryCsv(len(rows), len(view.rows), view.titles_for_all, as_of, _csv_lines(rows, f.window, as_of))
+    shown = _shown_batches(actor, view)
+    rows = shown if view.titles.all_titles else iter(list(shown))
+    lines = _csv_lines(rows, f.window, as_of)
+    return InventoryCsv(len(view.rows), len(view.rows), view.titles.all_titles, as_of, lines)
