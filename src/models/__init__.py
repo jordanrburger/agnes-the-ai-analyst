@@ -211,7 +211,14 @@ from src.models.source_access import (
 from src.models.group_sync_state import GroupSyncState
 from src.models.home_layouts import HomeLayout
 from src.models.data_package_quality_reports import DataPackageQualityReport
-from src.models.brain_pages import BrainArea, BrainAssignment, BrainCommentLink, BrainPageState, BrainRestructure, BrainTopic
+from src.models.brain_pages import (
+    BrainArea,
+    BrainAssignment,
+    BrainCommentLink,
+    BrainPageState,
+    BrainRestructure,
+    BrainTopic,
+)
 from src.models.home_pins import HomePin
 from src.models.nav_pins import NavPin
 from src.models.app_menu_sections import AppMenuSection
@@ -377,6 +384,7 @@ from src.models.package_access_requests import PackageAccessRequest
 from src.models.embedding_serving import (
     CorpusChunkReuse,
     CorpusChunkVector,
+    EmbeddingFill,
     EmbeddingServing,
     KnowledgeRepositoryChunkVector,
 )
@@ -871,6 +879,7 @@ __all__ = [
     "PackageAccessRequest",
     "CorpusChunkReuse",
     "CorpusChunkVector",
+    "EmbeddingFill",
     "EmbeddingServing",
     "KnowledgeRepositoryChunkVector",
     "SharepointConnectionState",
