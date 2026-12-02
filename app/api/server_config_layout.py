@@ -4,6 +4,7 @@ import re
 from typing import TypedDict
 
 from app.switches import switch_value
+from src.ingest.document_source_config import REVIEWED_MANIFESTS_HELP
 
 
 class _Field(TypedDict, total=False):
@@ -1276,6 +1277,29 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "unit": "seconds",
         "help": "Seconds an unused allowance is kept before it is forgotten, 60 to 86400.",
+    },
+    "artifacts.prepared_numbers.window_start": {
+        "label": "Morning window for prepared numbers",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Start of the two-hour window, HH:MM, in which readers' numbers are prepared on working days.",
+    },
+    "artifacts.prepared_numbers.timezone": {
+        "label": "Time zone of the morning window",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "IANA time zone of the morning window and of the working days, for example Europe/Prague.",
+    },
+    "artifacts.prepared_numbers.inactive_working_days": {
+        "label": "Pause preparation after days without an open",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "unit": "days",
+        "help": "Working days without an open of the report after which a reader's preparation pauses, 1 to 30. "
+        "Weekends do not count.",
     },
     "artifacts.handover.request_budget_s": {
         "label": "Time one bulk reassign request may run",
@@ -3392,11 +3416,12 @@ FIELDS: dict[str, _Field] = {
         "backend: on DuckDB an unset amount leaves scan OCR uncapped and an amount set stops it.",
     },
     "extraction.facts.enabled": {
-        "label": "Extract facts from documents",
+        "label": "Extract facts from documents (deprecated)",
         "area": "knowledge",
         "group": "Fact extraction",
         "tier": "basic",
-        "help": "Extracts facts from documents using AI. Off by default because this "
+        "help": "Deprecated: kept until the ontology search map replaces it. Extracts facts from "
+        "documents using AI under your ontology. Off by default because this "
         "is the one step that spends AI tokens on every document.",
         "control": "toggle",
         "essential": 23,
@@ -4240,13 +4265,13 @@ FIELDS: dict[str, _Field] = {
         "way.",
     },
     "mcp.connector_ui_enabled": {
-        "label": "Show MCP connector pages",
+        "label": "Show cloud AI tool connectors",
         "area": "integrations",
         "group": "MCP access",
         "tier": "advanced",
-        "help": "Shows the pages where people connect AI tools via MCP. On by default. "
-        "Turn off if your instance is intranet-only and cloud tools cannot "
-        "reach it.",
+        "help": "Shows setup for Claude (claude.ai, Claude desktop) and ChatGPT, which "
+        "connect from their vendor's cloud. On by default. Turn off if your instance "
+        "is intranet-only; Claude Code, Cursor, VS Code and Codex setups stay.",
     },
     "features.mcp_edge_identity": {
         "label": "Trust an edge proxy's identity",
@@ -4814,6 +4839,30 @@ FIELDS: dict[str, _Field] = {
         "Only the person who owns a session can download it.",
         "control": "toggle",
     },
+    "document_sources.available_types": {
+        "label": "Available document sources",
+        "area": "data",
+        "group": "Data source",
+        "tier": "advanced",
+        "help": "Choose which document sources administrators can set up on this instance.",
+        "control": "checks",
+        "option_labels": {
+            "sharepoint_documents": ["SharePoint with reader access", "Verified access to an approved folder"],
+            "google_drive_documents": [
+                "Google Drive with reader access",
+                "Verified access to folders and shared drives",
+            ],
+            "confluence": ["Confluence Cloud", "Pages and attachments in selected spaces"],
+            "domino": ["HCL Domino", "Documents from a Domino REST view"],
+        },
+    },
+    "document_sources.reviewed_manifests": {
+        "label": "Reviewed evidence manifests",
+        "area": "data",
+        "group": "Data source",
+        "tier": "advanced",
+        "help": REVIEWED_MANIFESTS_HELP,
+    },
     "data_source.type": {
         "label": "Main data source",
         "area": "data",
@@ -5301,6 +5350,16 @@ FIELDS: dict[str, _Field] = {
         "Brain pages. No memory checks run and memory domains no longer limit who receives a fact. Off by default.",
         "control": "toggle",
     },
+    "features.brain_learned_page": {
+        "label": "What the Brain learned",
+        "area": "knowledge",
+        "group": "Company memory",
+        "tier": "advanced",
+        "help": "A page in the Brain Space that shows what changed in company memory and why: facts learned, changed "
+        "and removed, contradictions to settle, each with the reason it was decided. People who may retire memory can undo a "
+        "fact there. Needs Brain pages. Off by default.",
+        "control": "toggle",
+    },
     "features.memory_team_hint_scope": {
         "label": "Keep one team's knowledge with that team",
         "area": "knowledge",
@@ -5456,6 +5515,15 @@ FIELDS: dict[str, _Field] = {
         "help": "With Okta reading memberships per group, every group the prefix finds is created right away, "
         "with no members yet, so it can be given access before anyone from it signs in. Members join on their "
         "next group sync. Off: a group appears when its first member is synced.",
+        "control": "toggle",
+    },
+    "features.agent_builder_retired": {
+        "label": "Retire the agent builder",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "+ on the Agents page creates an agent that asks for its job and names itself after it; the agent "
+        "panel sets it up and the rest is changed by asking it in its chat; the agent builder is gone. Off by default.",
         "control": "toggle",
     },
     "features.simple_agents_list": {
@@ -6709,6 +6777,15 @@ FIELDS: dict[str, _Field] = {
         "after the last check. Turning this off deletes the copies on a phone the next time it connects.",
         "control": "toggle",
     },
+    "features.artifact_prepared_numbers": {
+        "label": "Keep my numbers ready",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Readers of a report where everyone sees their own numbers can have them kept encrypted and "
+        "prepared each working-day morning with their own sign-in. Turning this off deletes every kept number.",
+        "control": "toggle",
+    },
     "features.artifact_live_cursors": {
         "label": "Live cursors on artifact documents",
         "area": "integrations",
@@ -6854,12 +6931,28 @@ FIELDS: dict[str, _Field] = {
         "help": "Off: an instance that sets no built-in search model keeps BGE-small and embeds no stored text again. On: it moves to BGE-M3 and embeds its stored texts again in the background. Off by default.",
         "control": "toggle",
     },
-    "search.embeddings.builtin_model": {
-        "label": "Built-in search model",
+    "search.keboola_gpu_applied": {
+        "label": "Keboola GPU copied values",
         "area": "integrations",
         "group": "Artifact search",
         "tier": "advanced",
-        "help": "The model built into the image. It reads document collections and artifacts when no model address is set below, and always reads notes, corporate memory and session analysis. Changing it re-embeds the stored texts in the background; until then a text matches by words only.",
+        "help": "What choosing Keboola GPU copied into the model settings. The server writes it.",
+        "hidden": "internal",
+    },
+    "features.keboola_gpu_search": {
+        "label": "Keboola GPU search model",
+        "area": "integrations",
+        "group": "Artifact search",
+        "tier": "advanced",
+        "help": "Lets the search model Keboola GPU be chosen. Whoever runs the server switches it on. Off by default.",
+        "hidden": "internal",
+    },
+    "search.embeddings.builtin_model": {
+        "label": "Search model",
+        "area": "integrations",
+        "group": "Artifact search",
+        "tier": "advanced",
+        "help": "A built-in model reads document collections and artifacts when no model address is set below, and always reads notes, corporate memory and session analysis. Keboola GPU fills in the embedding and re-ranking model settings below from this server's setup. Changing the model re-embeds stored texts in the background; until then a text matches by words only.",
         "control": "radio",
         "option_labels": {
             "bge-small": [
@@ -6870,6 +6963,10 @@ FIELDS: dict[str, _Field] = {
                 "BGE-M3",
                 "Many languages, 1024 numbers per text. About 10 times slower on a CPU: set it on one instance and watch the CPU.",
             ],
+            "keboola-gpu": [
+                "Keboola GPU",
+                "A model service from Keboola. You add only its access key (agnes admin search-key set). Text of documents and artifacts is sent to it.",
+            ],
         },
     },
     "search.embeddings.background_cpu_percent": {
@@ -6878,6 +6975,15 @@ FIELDS: dict[str, _Field] = {
         "group": "Artifact search",
         "tier": "advanced",
         "help": "How much of a CPU the built-in model may use to embed stored texts in the background. A smaller number leaves more room for the app and takes longer. Not used with a model address below.",
+        "unit": "percent",
+        "control": "number",
+    },
+    "search.embeddings.background_cpu_percent_max": {
+        "label": "Background embedding CPU ceiling",
+        "area": "integrations",
+        "group": "Artifact search",
+        "tier": "advanced",
+        "help": "The most of a CPU that each background embedding job may use while the app is idle (two jobs can run at once). It starts at the share above, rises while nothing waits for CPU and falls back to it as soon as something does. Set it equal to the share above to keep it fixed. Not used with a model address below.",
         "unit": "percent",
         "control": "number",
     },
@@ -6926,6 +7032,21 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "How many sections indexing sends to the model at once.",
         "control": "number",
+    },
+    "search.reranker.builtin_model": {
+        "label": "Built-in re-ranking model",
+        "area": "integrations",
+        "group": "Artifact search",
+        "tier": "advanced",
+        "help": "A re-ranking model that runs on the instance CPU, for instances without a model server. Used when the re-ranking address and model below are empty. A model server is faster and more accurate when there is one.",
+        "control": "radio",
+        "option_labels": {
+            "none": ["None", "No re-ranking: results are ranked by meaning and words only. The default."],
+            "minilm-multilingual": [
+                "MiniLM, many languages",
+                "About 0.75 s for 10 passages on 4 cores. Raise the search time limit above 3000 ms.",
+            ],
+        },
     },
     "search.reranker.url": {
         "label": "Re-ranking model address",
@@ -7102,6 +7223,16 @@ FIELDS: dict[str, _Field] = {
         "instead of its owner's.",
         "control": "toggle",
     },
+    "features.account_email_change_and_merge": {
+        "label": "Change account emails and merge duplicate accounts",
+        "area": "access",
+        "group": "Sign-in",
+        "tier": "advanced",
+        "help": "An admin can change an account's email and merge a duplicate account into the original, and an "
+        "account linked through the External SSO Sign-in takes the new email its identity provider asserts when "
+        "that is safe. Postgres only.",
+        "control": "toggle",
+    },
     "features.data_app_screenshots": {
         "label": "App screenshots",
         "area": "integrations",
@@ -7259,6 +7390,14 @@ FIELDS: dict[str, _Field] = {
         "group": "Knowledge Graph",
         "tier": "advanced",
         "help": 'With either setting above on, a name of three or more words also matches one that differs only in which word it starts from, such as "Grade-B Ripstop Polyester" and "Ripstop Polyester Grade-B". Never for a type whose ontology marks a person\'s name.',
+        "control": "toggle",
+    },
+    "features.ontology_query_map": {
+        "label": "Search Collections with the ontology's synonyms",
+        "area": "knowledge",
+        "group": "Knowledge Graph",
+        "tier": "advanced",
+        "help": "A question that names an ontology term or one of its synonyms is also searched with the term's other names, and the answer lists the terms used. Nothing is stored per passage and no document is read again when the ontology changes.",
         "control": "toggle",
     },
     "features.session_topic_name_fit_check": {
@@ -8885,6 +9024,26 @@ for _key, (_label, _help) in _CHAT_ADMIN_TRUST_FIELDS.items():
         "tier": "advanced",
         "help": _help,
         "control": "chips",
+    }
+
+
+_KEBOOLA_GPU_FIELDS = {
+    "embeddings_url": "Keboola GPU embeddings address",
+    "embeddings_model": "Keboola GPU embedding model",
+    "dimensions": "Keboola GPU embedding size",
+    "reranker_url": "Keboola GPU re-ranking address",
+    "reranker_model": "Keboola GPU re-ranking model",
+    "reranker_prompt_template": "Keboola GPU re-ranking prompt",
+    "timeout_ms": "Keboola GPU wait",
+}
+for _key, _label in _KEBOOLA_GPU_FIELDS.items():
+    FIELDS[f"search.keboola_gpu.{_key}"] = {
+        "label": _label,
+        "area": "integrations",
+        "group": "Artifact search",
+        "tier": "advanced",
+        "help": "Part of the Keboola GPU preset. Whoever runs the server writes it into the instance configuration.",
+        "hidden": "internal",
     }
 
 

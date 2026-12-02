@@ -116,16 +116,85 @@ import { responseWarnings } from '../admin-tables/register'
 import { toast } from '../../patterns/toast'
 import { pluralWord, pluralize } from '../../patterns/pluralize'
 
+import {
+  DOCUMENT_SOURCES,
+  draftSettings,
+  documentDraftDestinationOptions,
+  documentDraftErrors,
+  emptyDocumentDraft,
+  isDocumentSource,
+  type DocumentSourceType,
+} from './documentSources'
+import { DocumentSourceFields, useSharePointFolders } from './DocumentSourceFields'
+import { providerLogo, providerSeed } from './providers'
+
 type Family =
+  | Exclude<DocumentSourceType, 'google_drive_documents' | 'sharepoint_documents'>
   | 'keboola'
   | 'bigquery'
   | 'snowflake'
   | 'databricks'
   | 'sharepoint'
   | 'claude_enterprise'
+  | 'google_drive'
   | 'csv'
   | 'jira'
 type Choice = Family | `project:${string}`
+type ConnectionMethod = 'native' | 'reader'
+
+const CONNECTION_METHODS = {
+  confluence: {
+    documentKind: 'confluence',
+    items: [
+      {
+        value: 'native',
+        title: 'Use a service account',
+        description:
+          'Reads one space as an Atlassian service account. Everyone with access to the destination Collection sees the synced pages.',
+      },
+      {
+        value: 'reader',
+        title: 'Use each reader’s Atlassian account',
+        description:
+          'Reads as each reader’s own Atlassian account. Each reader sees only the pages their account can open.',
+      },
+    ],
+  },
+  google_drive: {
+    documentKind: 'google_drive_documents',
+    items: [
+      {
+        value: 'native',
+        title: 'Use a service account',
+        description:
+          'Reads one folder as a Google service account. Everyone with access to the destination Collection sees the synced Google Docs.',
+      },
+      {
+        value: 'reader',
+        title: 'Use each reader’s Google account',
+        description:
+          'Reads as each reader’s own Google account. Each reader sees only the files their account can open.',
+      },
+    ],
+  },
+  sharepoint: {
+    documentKind: 'sharepoint_documents',
+    items: [
+      {
+        value: 'native',
+        title: 'Connect a SharePoint tenant',
+        description:
+          'Reads selected sites, libraries or folders as a Microsoft Entra app. Choose Collection sharing or keep SharePoint document permissions.',
+      },
+      {
+        value: 'reader',
+        title: 'Use an existing SharePoint folder',
+        description:
+          'Reads a confirmed folder of an existing connection as each reader’s own Microsoft account. Each reader sees only what their account can open.',
+      },
+    ],
+  },
+} as const
 
 const FAMILIES: readonly Family[] = [
   'keboola',
@@ -134,9 +203,15 @@ const FAMILIES: readonly Family[] = [
   'databricks',
   'sharepoint',
   'claude_enterprise',
+  'google_drive',
+  'confluence',
   'csv',
   'jira',
 ]
+
+const WAIT_FOR_DOCUMENT_DESTINATIONS = 'Wait for the destination collections to load.'
+const RELOAD_DOCUMENT_DESTINATIONS = 'Reload the destination collections before saving.'
+const CHOOSE_CONNECTION_METHOD = 'Choose a connection method.'
 
 export function initialChoice(add: string | undefined): Choice {
   if (add?.startsWith('project:') && add.length > 'project:'.length) return add as Choice
@@ -178,12 +253,18 @@ export interface AddSourcePanelProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   client: AdminDataSourcesClient
+  availableDocumentSources?: readonly string[]
   sources: readonly DataSource[]
   initial: Choice
   brand: string
   fromPackageBuilder: boolean
   onSharePoint: () => void
+  sharePoint: boolean
   onClaudeEnterprise: () => void
+  onGoogleDrive: () => void
+  googleDrive: boolean
+  onConfluence: () => void
+  confluenceService: boolean
 }
 
 interface RegisterItem {
@@ -235,6 +316,10 @@ function bundleLabel(plan: Plan | null): string {
     added > 0 ? `${made > 0 ? 'add' : 'Add'} to ${added} existing` : '',
   ].filter(Boolean)
   return `${parts.join(' · ')} & continue`
+}
+
+function ProviderMark({ name, type }: { name: string; type: string }) {
+  return <LogoOrMonogram name={name} src={providerLogo(type)} seed={providerSeed(type)} size={32} />
 }
 
 function tablesCount(source: DataSource | undefined): string {
@@ -372,14 +457,59 @@ export function AddSourcePanel({
   onOpenChange,
   client,
   sources,
+  availableDocumentSources = [],
   initial,
   brand,
   fromPackageBuilder,
   onSharePoint,
+  sharePoint,
   onClaudeEnterprise,
+  onGoogleDrive,
+  googleDrive,
+  onConfluence,
+  confluenceService,
 }: AddSourcePanelProps) {
   const queryClient = useQueryClient()
   const [choice, setChoice] = useState<Choice>(initial)
+  const [connectionMethod, setConnectionMethod] = useState<ConnectionMethod | ''>('')
+  const [documentDraft, setDocumentDraft] = useState(emptyDocumentDraft)
+  const [validateDraft, setValidateDraft] = useState(false)
+  const [savedDocument, setSavedDocument] = useState<string | null>(null)
+  const documentKinds = fromPackageBuilder ? [] : availableDocumentSources.filter(isDocumentSource)
+  const driveReaders = documentKinds.includes(CONNECTION_METHODS.google_drive.documentKind)
+  const sharePointReaders = documentKinds.includes(CONNECTION_METHODS.sharepoint.documentKind)
+  const confluenceReaders = documentKinds.includes(CONNECTION_METHODS.confluence.documentKind)
+  const nativeConfluence = !fromPackageBuilder && confluenceService
+  const providerMethods =
+    choice === 'google_drive' || choice === 'sharepoint' || choice === 'confluence'
+      ? CONNECTION_METHODS[choice]
+      : undefined
+  const nativeProvider =
+    (choice === 'sharepoint' && sharePoint) ||
+    (choice === 'google_drive' && googleDrive) ||
+    (choice === 'confluence' && nativeConfluence)
+  const readerKind =
+    providerMethods && documentKinds.includes(providerMethods.documentKind)
+      ? providerMethods.documentKind
+      : undefined
+  const methodPicker = nativeProvider && readerKind ? providerMethods : undefined
+  const documentKind =
+    readerKind && (!methodPicker || connectionMethod === 'reader')
+      ? readerKind
+      : !providerMethods && isDocumentSource(choice) && documentKinds.includes(choice)
+        ? choice
+        : undefined
+  const destinations = useQuery({
+    queryKey: ['admin-data-sources', 'document-destinations'],
+    queryFn: client.documentDestinations,
+    select: documentDraftDestinationOptions,
+    enabled: open && !!documentKind,
+  })
+  const sharePointFolders = useSharePointFolders(
+    client,
+    documentDraft.fields.sharepoint_connection_id ?? '',
+    open && documentKind === 'sharepoint_documents',
+  )
   const [form, setForm] = useState<KeboolaForm>(EMPTY_KEBOOLA_FORM)
   const [savedId, setSavedId] = useState<string | null>(null)
   const [failure, setFailure] = useState<ConnectError | null>(null)
@@ -432,7 +562,11 @@ export function AddSourcePanel({
     setWasOpen(open)
     if (open) {
       setChoice(initial)
+      setConnectionMethod('')
       setForm(EMPTY_KEBOOLA_FORM)
+      setDocumentDraft(emptyDocumentDraft)
+      setValidateDraft(false)
+      setSavedDocument(null)
       setSavedId(null)
       setFailure(null)
       setConnected(null)
@@ -1086,50 +1220,74 @@ export function AddSourcePanel({
       value: 'keboola' as Choice,
       title: browsable.length > 0 ? 'Connect a new Keboola project' : 'Keboola project',
       description: 'Buckets & tables, synced copies or live',
-      leading: <LogoOrMonogram name="Keboola" seed="keboola" size={24} />,
+      leading: <ProviderMark name="Keboola" type="keboola" />,
     },
     ...browsable.map((c) => ({
       value: projectChoice(c.id),
       title: `Add tables from ${c.name}`,
       description: `Keboola · ${tablesCount(sources.find((s) => s.id === c.id))}`,
-      leading: <LogoOrMonogram name={c.name} seed="keboola" size={24} />,
+      leading: <ProviderMark name={c.name} type="keboola" />,
       searchText: c.name,
     })),
     {
       value: 'bigquery' as Choice,
       title: 'BigQuery',
       description: 'Live queries, no copy',
-      leading: <LogoOrMonogram name="BigQuery" seed="bigquery" size={24} />,
+      leading: <ProviderMark name="BigQuery" type="bigquery" />,
     },
     {
       value: 'snowflake' as Choice,
       title: 'Snowflake',
       description: 'Live or saved queries, SQL warehouse',
-      leading: <LogoOrMonogram name="Snowflake" seed="snowflake" size={24} />,
+      leading: <ProviderMark name="Snowflake" type="snowflake" />,
     },
     {
       value: 'databricks' as Choice,
       title: 'Databricks',
       description: 'Saved queries · Unity Catalog',
-      leading: <LogoOrMonogram name="Databricks" seed="databricks" size={24} />,
+      leading: <ProviderMark name="Databricks" type="databricks" />,
     },
-    {
-      value: 'sharepoint' as Choice,
-      title: 'SharePoint',
-      description: 'Files → collections, per-folder scope',
-      leading: <LogoOrMonogram name="SharePoint" seed="sharepoint" size={24} />,
-      detail: (
-        <p>
-          SharePoint files are indexed into collections, one per site, library or folder you pick.
-          Continue to connect a tenant, choose what's in scope and share it.
-        </p>
-      ),
-    },
+    ...(sharePoint || sharePointReaders
+      ? [
+          {
+            value: 'sharepoint' as Choice,
+            title: 'SharePoint',
+            description: sharePointReaders
+              ? sharePoint
+                ? 'Files from sites, libraries or folders, as a Microsoft Entra app or as each reader’s Microsoft account'
+                : CONNECTION_METHODS.sharepoint.items[1].description
+              : CONNECTION_METHODS.sharepoint.items[0].description,
+            leading: <ProviderMark name="SharePoint" type="sharepoint" />,
+          },
+        ]
+      : []),
+    ...(nativeConfluence || confluenceReaders
+      ? [
+          {
+            value: 'confluence' as Choice,
+            title: 'Confluence Cloud',
+            description: confluenceReaders
+              ? nativeConfluence
+                ? 'Pages from selected spaces, as a service account or as each reader’s Atlassian account'
+                : CONNECTION_METHODS.confluence.items[1].description
+              : CONNECTION_METHODS.confluence.items[0].description,
+            leading: <ProviderMark name="Confluence Cloud" type="confluence" />,
+          },
+        ]
+      : []),
+    ...documentKinds
+      .filter((kind) => kind === 'domino')
+      .map((kind) => ({
+        value: kind,
+        title: DOCUMENT_SOURCES[kind].name,
+        description: DOCUMENT_SOURCES[kind].description,
+        leading: <ProviderMark name={DOCUMENT_SOURCES[kind].name} type={kind} />,
+      })),
     {
       value: 'claude_enterprise' as Choice,
       title: 'Claude Enterprise',
       description: 'Token usage and activity per person',
-      leading: <LogoOrMonogram name="Claude Enterprise" seed="claude_enterprise" size={24} />,
+      leading: <ProviderMark name="Claude Enterprise" type="claude_enterprise" />,
       detail: (
         <p>
           Reads usage from the Claude Enterprise Analytics API, never prompt content. Continue to
@@ -1137,18 +1295,32 @@ export function AddSourcePanel({
         </p>
       ),
     },
+    ...(googleDrive || driveReaders
+      ? [
+          {
+            value: 'google_drive' as Choice,
+            title: 'Google Drive',
+            description: driveReaders
+              ? googleDrive
+                ? 'Documents from Drive, as a service account or as each reader’s Google account'
+                : CONNECTION_METHODS.google_drive.items[1].description
+              : CONNECTION_METHODS.google_drive.items[0].description,
+            leading: <ProviderMark name="Google Drive" type="google_drive" />,
+          },
+        ]
+      : []),
     {
       value: 'csv' as Choice,
       title: 'CSV / files',
       description: 'Upload a file, nothing to connect',
-      leading: <LogoOrMonogram name="Files" seed="local" size={24} />,
+      leading: <ProviderMark name="Files" type="local" />,
       detail: <GuideCsv brand={brand} />,
     },
     {
       value: 'jira' as Choice,
       title: 'Jira',
       description: 'Real-time via webhooks',
-      leading: <LogoOrMonogram name="Jira" seed="jira" size={24} />,
+      leading: <ProviderMark name="Jira" type="jira" />,
       detail: <GuideJira />,
     },
   ]
@@ -1160,8 +1332,15 @@ export function AddSourcePanel({
         <ChoiceList
           label="Source"
           items={sourceItems}
+          describe="always"
           value={choice}
           onChange={(next) => {
+            if (next !== choice) {
+              setConnectionMethod('')
+              setDocumentDraft(emptyDocumentDraft)
+              setValidateDraft(false)
+              setSavedDocument(null)
+            }
             setChoice(next)
             setPicks(new Map())
             setEarlier(NOTHING_REGISTERED)
@@ -1182,9 +1361,7 @@ export function AddSourcePanel({
       </>
     ),
     ...(choice === 'csv' ? { submitLabel: 'Upload a file' } : {}),
-    ...(choice === 'sharepoint' || choice === 'claude_enterprise'
-      ? { submitLabel: 'Continue' }
-      : {}),
+    ...(nativeProvider || choice === 'claude_enterprise' ? { submitLabel: 'Continue' } : {}),
   }
 
   const connectStep: PanelStep = {
@@ -1491,39 +1668,128 @@ export function AddSourcePanel({
     choice === 'databricks' ||
     chosenProject !== null
   const packageSteps = fromPackageBuilder ? [] : [bundleStep, shareStep]
+  const discardingReaderDraft =
+    connectionMethod === 'native' &&
+    (documentDraft.name !== '' ||
+      documentDraft.collection_id !== '' ||
+      Object.values(documentDraft.fields).some(Boolean))
+  const methodStep: PanelStep | undefined = methodPicker
+    ? {
+        label: 'Connection method',
+        submitLabel: discardingReaderDraft ? 'Discard draft and continue' : 'Continue',
+        validate: () => (connectionMethod ? null : CHOOSE_CONNECTION_METHOD),
+        clearsError: (message) => message === CHOOSE_CONNECTION_METHOD && connectionMethod !== '',
+        body: (
+          <ChoiceList
+            label="Connection method"
+            items={methodPicker.items}
+            describe="always"
+            value={connectionMethod}
+            onChange={(next) => {
+              if (next !== connectionMethod) setValidateDraft(false)
+              setConnectionMethod(next)
+            }}
+          />
+        ),
+      }
+    : undefined
+  const draftErrors = documentKind
+    ? documentDraftErrors(
+        documentKind,
+        documentDraft,
+        destinations.isSuccess ? destinations.data : undefined,
+      )
+    : {}
+  const hasDraftErrors = Object.keys(draftErrors).length > 0
+  const documentStep: PanelStep | undefined = documentKind
+    ? {
+        label: 'Scope and destination',
+        clearsError: (message) =>
+          (message === 'Check the highlighted fields.' && !hasDraftErrors) ||
+          (message === WAIT_FOR_DOCUMENT_DESTINATIONS && !destinations.isPending) ||
+          (message === RELOAD_DOCUMENT_DESTINATIONS && !destinations.isError),
+        body: (
+          <DocumentSourceFields
+            catalog={sharePointFolders}
+            kind={documentKind}
+            value={documentDraft}
+            onChange={setDocumentDraft}
+            collections={destinations.data ?? []}
+            loading={destinations.isPending}
+            failed={destinations.isError}
+            errors={validateDraft ? draftErrors : {}}
+            retry={() => void destinations.refetch()}
+          />
+        ),
+      }
+    : undefined
   const steps: PanelStep[] =
-    choice === 'keboola'
-      ? [sourceStep, connectStep, tablesStep, ...packageSteps]
-      : choice === 'bigquery'
-        ? [sourceStep, bqConnectStep, tablesStep, ...packageSteps]
-        : choice === 'snowflake'
-          ? [sourceStep, sfConnectStep, tablesStep, ...packageSteps]
-          : choice === 'databricks'
-            ? [sourceStep, dbxConnectStep, tablesStep, ...packageSteps]
-            : chosenProject
-              ? [
-                  {
-                    ...sourceStep,
-                    validate: () => (projectName ? null : 'Pick a project to add tables from.'),
-                  },
-                  tablesStep,
-                  ...packageSteps,
-                ]
-              : [sourceStep]
+    methodStep || documentStep
+      ? [sourceStep, ...(methodStep ? [methodStep] : []), ...(documentStep ? [documentStep] : [])]
+      : choice === 'keboola'
+        ? [sourceStep, connectStep, tablesStep, ...packageSteps]
+        : choice === 'bigquery'
+          ? [sourceStep, bqConnectStep, tablesStep, ...packageSteps]
+          : choice === 'snowflake'
+            ? [sourceStep, sfConnectStep, tablesStep, ...packageSteps]
+            : choice === 'databricks'
+              ? [sourceStep, dbxConnectStep, tablesStep, ...packageSteps]
+              : chosenProject
+                ? [
+                    {
+                      ...sourceStep,
+                      validate: () => (projectName ? null : 'Pick a project to add tables from.'),
+                    },
+                    tablesStep,
+                    ...packageSteps,
+                  ]
+                : [sourceStep]
 
-  const finishLabel = tableFlow
-    ? fromPackageBuilder
-      ? 'Register & back to the package'
-      : created > 0
-        ? 'Share & finish'
-        : 'Finish'
-    : choice === 'csv'
-      ? 'Upload a file'
-      : choice === 'sharepoint' || choice === 'claude_enterprise'
-        ? 'Continue'
-        : 'Close'
+  const finishLabel = documentKind
+    ? 'Save draft'
+    : tableFlow
+      ? fromPackageBuilder
+        ? 'Register & back to the package'
+        : created > 0
+          ? 'Share & finish'
+          : 'Finish'
+      : choice === 'csv'
+        ? 'Upload a file'
+        : nativeProvider || choice === 'claude_enterprise'
+          ? 'Continue'
+          : 'Close'
 
   const onFinish = (): Promise<string | null> | null => {
+    if (documentKind) {
+      if (destinations.isError) return Promise.resolve(RELOAD_DOCUMENT_DESTINATIONS)
+      if (destinations.isPending) return Promise.resolve(WAIT_FOR_DOCUMENT_DESTINATIONS)
+      setValidateDraft(true)
+      if (hasDraftErrors) return Promise.resolve('Check the highlighted fields.')
+      if (documentKind === 'sharepoint_documents') {
+        const { connections, scopes, folders } = sharePointFolders
+        if (connections.isError)
+          return Promise.resolve('Reload the SharePoint connection before saving.')
+        if (connections.isPending)
+          return Promise.resolve('Wait for the SharePoint connections to load.')
+        if (
+          !connections.data.some((row) => row.id === documentDraft.fields.sharepoint_connection_id)
+        )
+          return Promise.resolve('Choose an available SharePoint connection.')
+        if (scopes.isError) return Promise.resolve('Reload the SharePoint folders before saving.')
+        if (scopes.isPending) return Promise.resolve('Wait for the SharePoint folders to load.')
+        const folder = folders.find((item) => item.value === documentDraft.fields.source_scope_id)
+        if (!folder) return Promise.resolve('Choose an available SharePoint folder.')
+        if (folder.collectionId === documentDraft.collection_id)
+          return Promise.resolve('Choose a separate empty collection for reader access.')
+      }
+      return client
+        .createDocumentDraft(draftSettings(documentKind, documentDraft))
+        .then((connection) => {
+          setSavedDocument(connection.id)
+          void queryClient.invalidateQueries({ queryKey: ['admin-data-sources'] })
+          return null
+        })
+    }
     if (tableFlow && fromPackageBuilder)
       return register().then((error) => {
         if (!error) window.location.assign(PACKAGE_BUILDER_HREF)
@@ -1531,8 +1797,10 @@ export function AddSourcePanel({
       })
     if (tableFlow) return share()
     if (choice === 'csv') window.location.assign('/library?upload=1')
-    if (choice === 'sharepoint') onSharePoint()
+    if (choice === 'sharepoint' && sharePoint) onSharePoint()
     if (choice === 'claude_enterprise') onClaudeEnterprise()
+    if (choice === 'google_drive' && googleDrive) onGoogleDrive()
+    if (choice === 'confluence' && nativeConfluence) onConfluence()
     return null
   }
 
@@ -1621,16 +1889,43 @@ export function AddSourcePanel({
       onOpenChange={onOpenChange}
       title="Add source"
       subtitle={
-        fromPackageBuilder
-          ? 'Connect a project and choose its tables for your package.'
-          : 'Connect a project, choose its tables, bundle them, share them — stop after any step.'
+        documentKind
+          ? 'Save the connection settings before configuring reader access.'
+          : documentKinds.length > 0
+            ? 'Choose a table or document source.'
+            : fromPackageBuilder
+              ? 'Connect a project and choose its tables for your package.'
+              : 'Connect a project, choose its tables, bundle them, share them — stop after any step.'
       }
       label="Add source steps"
       steps={steps}
       finishLabel={finishLabel}
-      busyLabel={fromPackageBuilder ? 'Registering…' : 'Sharing…'}
+      busyLabel={documentKind ? 'Saving draft…' : fromPackageBuilder ? 'Registering…' : 'Sharing…'}
       onFinish={onFinish}
-      {...(tableFlow ? { result: { label: 'Done', body: result } } : {})}
+      {...(documentKind
+        ? {
+            result: {
+              label: 'Saved',
+              body: (
+                <>
+                  <p>
+                    Draft saved. Open the connection and add a credential for each team member who
+                    needs access.
+                  </p>
+                  {savedDocument && (
+                    <AppLink
+                      href={`/admin/data-sources?source=${encodeURIComponent(savedDocument)}`}
+                    >
+                      Open connection settings
+                    </AppLink>
+                  )}
+                </>
+              ),
+            },
+          }
+        : tableFlow
+          ? { result: { label: 'Done', body: result } }
+          : {})}
     />
   )
 }

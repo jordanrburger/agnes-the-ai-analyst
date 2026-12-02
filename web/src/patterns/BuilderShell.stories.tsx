@@ -259,3 +259,35 @@ function ChatDemo() {
 }
 
 export const PageSuppliedChat: StoryObj<typeof ChatDemo> = { render: () => <ChatDemo /> }
+
+function SettingsOnlyDemo() {
+  return (
+    <BuilderShell
+      header={{
+        title: 'Brain',
+        subtitle: 'Advanced settings',
+        back: { href: '/agents?open=a1', label: 'Back to Brain’s chat' },
+      }}
+      settingsOnly
+      configLabel="Advanced settings"
+      configHint="changes save as you make them"
+      config={
+        <>
+          <BuilderSection number={1} title="Identity" summary="Brain · concise">
+            <p>Tone, greeting and the address scripts use.</p>
+          </BuilderSection>
+          <BuilderSection number={2} title="Schedules" summary="0 running · 2 paused">
+            <p>When it runs on its own.</p>
+          </BuilderSection>
+          <BuilderSection number={3} title="Triggers" summary="None yet">
+            <p>When something happens.</p>
+          </BuilderSection>
+        </>
+      }
+    />
+  )
+}
+
+export const SettingsOnly: StoryObj<typeof SettingsOnlyDemo> = {
+  render: () => <SettingsOnlyDemo />,
+}

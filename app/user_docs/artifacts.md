@@ -1388,6 +1388,16 @@ Markdown companion exactly.
 - If the answer was lost, repeat the command with the same idempotency key. You get the first receipt
   instead of a second version.
 
+The same edit can also change the title, summary or keywords, in the same new version, with or without a text
+change. What you leave out keeps the newest version's value, also when `--from-version` names an older page.
+An empty summary or keyword list clears it; a title cannot be empty. Where automatic summaries are on, {{ brand }} may write a new summary for a version whose summary you cleared, and keywords with it if the version has none; keywords you clear while the version keeps its summary stay cleared. Changing the title needs Editor access.
+The receipt names what changed, for example `v14 from v13: 0 text changes, markup unchanged, metadata changed:
+title, keywords; the look was not checked.` Access, data, mode and design are never changed this way.
+
+```bash
+agnes artifact edit <id> --base-version 13 --title "Q4 revenue review" --keywords "revenue, emea"
+```
+
 ### Editing into a working copy
 
 When your administrator has turned on the Agnes panel, `agnes artifact edit <id> --base-version 12 --old "Q3"
@@ -1678,6 +1688,11 @@ published anyway and the publish answer warns that the query was not checked
 data nothing is checked at publish, because every reader's rows differ. When
 a later refresh of shared data turns a query into this error, the report's
 owner gets one notification in the inbox.
+
+A report with shared data can only use tables that are in the catalog.
+Publishing one whose query reads a table that is not, such as a local copy
+nobody registered, is refused with the table named and marked "not in the
+table catalog". Ask an admin to register the table, then publish again.
 
 Per-reader data is the recommended mode, and a new report uses it unless you
 name an account for shared data that covers everyone the report is shared
@@ -1993,6 +2008,37 @@ Asking a tool page by page is not an exact snapshot: an item that changes
 while the report reads can be repeated or missed. Use these reports
 for an up-to-date view, not as a record you need to reconcile to the last
 item.
+
+### Keep my numbers ready
+
+A report where everyone sees their own numbers computes them for you when you
+open it, which can take half a minute when {{ brand }} has nothing kept for
+you, for example after it restarted. Where your administrator turned this on,
+the report's data menu offers **Keep my numbers ready**, and after a slow open
+it asks *These numbers took 34 s. Keep them ready?*
+
+When you switch it on, {{ brand }} keeps your numbers for this report encrypted
+and computes them again each working-day morning with your own sign-in, also
+while you are away. It hands them only to you, in your own browser: no
+colleague, author, admin or agent can read them. When you open the report you
+see them at once, labelled *Prepared for you today 6:12 · only you can see
+this*, and the usual refresh then replaces them with fresh numbers.
+
+- Kept numbers are valid for at most 72 hours after they were computed.
+- Morning preparation pauses when you have not opened the report for three
+  working days (weekends do not count), after three failures in a row, or when
+  the report's daily limit is used up; your next open resumes it.
+- When the author changes the report's queries, its data mode, or you sign in
+  to the tool again, nothing is prepared until you confirm: the report says
+  *This report changed. Keep your numbers ready?*
+- When your sign-in to the tool expires, the report asks you to reconnect.
+- **Stop keeping my numbers ready** deletes your kept numbers at once.
+  Disconnecting the tool on the connections page does the same for every
+  report.
+
+**Reports kept ready with this sign-in** (`/me/prepared-numbers`) lists the
+reports {{ brand }} keeps ready for you, with **Stop keeping ready** for one and **Stop for all
+reports**.
 
 ### Actions in a report
 

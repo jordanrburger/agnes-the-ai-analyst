@@ -164,6 +164,17 @@ def detail(
         typer.echo(f"\n  Add to stack: agnes marketplace add {item_id}")
 
 
+def _apply_hint(verb: str) -> str:
+    from cli.chat_sandbox import in_chat_sandbox
+
+    if in_chat_sandbox():
+        return (
+            "Plugins in a chat are installed when the conversation starts: the change applies in a new "
+            "conversation, and this one may stop taking messages. There is nothing to run here."
+        )
+    return f"Run /update-agnes-plugins in Claude Code to {verb}."
+
+
 @marketplace_app.command("add")
 def add(
     item_id: str = typer.Argument(..., help="Item ID: marketplace_id/plugin_name or UUID"),
@@ -178,7 +189,7 @@ def add(
     except V2ClientError as e:
         _handle_install_error(e)
         raise typer.Exit(1) from e
-    typer.echo("Added to your stack. Run /update-agnes-plugins in Claude Code to activate.")
+    typer.echo(f"Added to your stack. {_apply_hint('activate')}")
 
 
 @marketplace_app.command("remove")
@@ -195,7 +206,7 @@ def remove(
     except V2ClientError as e:
         _handle_install_error(e)
         raise typer.Exit(1) from e
-    typer.echo("Removed from your stack. Run /update-agnes-plugins in Claude Code to apply.")
+    typer.echo(f"Removed from your stack. {_apply_hint('apply')}")
 
 
 skill_app = typer.Typer(help="Read the skills in the marketplace plugins you can use.")

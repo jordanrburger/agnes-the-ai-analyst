@@ -3,7 +3,11 @@ import type { ConversationList, TopicItem } from './model'
 import type { RunCardItem } from './runCardModel'
 import { sessionFetch } from '../../api/sessionExpiry'
 
-async function call<T>(method: 'GET' | 'POST' | 'PATCH', path: string, body?: unknown): Promise<T> {
+async function call<T>(
+  method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
+  path: string,
+  body?: unknown,
+): Promise<T> {
   const res = await sessionFetch(path, {
     method,
     credentials: 'include',
@@ -17,6 +21,7 @@ async function call<T>(method: 'GET' | 'POST' | 'PATCH', path: string, body?: un
     const body = (await res.json().catch(() => null)) as { detail?: unknown } | null
     throw new ApiError(`${res.status}`, res.status, [], body?.detail, body ?? '')
   }
+  if (res.status === 204) return undefined as T
   return (await res.json()) as T
 }
 
@@ -74,8 +79,17 @@ export const conversationApi = {
     body: { closed?: boolean; title?: string },
   ): Promise<TopicItem> =>
     call('PATCH', `/api/v1/agent-threads/${encodeURIComponent(sessionId)}`, body),
-  newTopic: (agentId: string, title: string): Promise<TopicItem> =>
-    call('POST', `/api/v1/agents/${encodeURIComponent(agentId)}/topics`, { title }),
+  newTopic: (agentId: string, title?: string | null): Promise<TopicItem> =>
+    call('POST', `/api/v1/agents/${encodeURIComponent(agentId)}/topics`, title ? { title } : {}),
+  deleteTopic: (sessionId: string): Promise<void> =>
+    call('DELETE', `/api/v1/agent-threads/${encodeURIComponent(sessionId)}`),
+  continueTopic: (
+    sessionId: string,
+    throughTurnId: string,
+  ): Promise<TopicItem & { copied: number }> =>
+    call('POST', `/api/v1/agent-threads/${encodeURIComponent(sessionId)}/continue`, {
+      through_turn_id: throughTurnId,
+    }),
   instructions: async (agentId: string): Promise<string> => {
     const agent = await call<{ instructions?: string | null }>(
       'GET',

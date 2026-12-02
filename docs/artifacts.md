@@ -2461,7 +2461,21 @@ check the refresh makes). Otherwise the write is refused with `409
 identity_cannot_read` and `tables` naming what the account cannot read,
 instead of being accepted and every refresh then failing on access. The
 fix is an admin's: grant the account a data package carrying those tables
-through one of its groups.
+through one of its groups. A query naming a table that matches no row of the
+table registry is refused the same way, the table marked `(not in the table
+catalog)`, whoever the account is, admins included: an unregistered table has
+no grant anyone can check. CTE names, table functions (`range`, `unnest`) and
+`VALUES` lists are not tables and pass. `information_schema` and `pg_catalog`
+names are skipped by this registry check only; the SQL gate still refuses
+system relations, so an artifact query cannot read them. When DuckDB cannot
+parse a statement (BigQuery SQL with a backtick path), a full three-part
+backtick path and a `bq.`, `sf.` or `kbc.` path must still match a registry
+row, as before, and the added check covers only its bare one-part table names.
+A two-part BigQuery path such as `dataset.table` is not checked at publish; the
+BigQuery execution gate resolves it when the query runs.
+The check runs on create, publish, head moves and data-settings changes, before
+the publish row check; it does not touch artifacts already published, whose
+readers get a per-query error from the refresh instead.
 
 **What an `audience_exceeded` refusal says.** Every refusal a person can act
 on — the sharing PUT, `PUT …/data-settings`, `PATCH` of `instance_audience`,
@@ -2877,6 +2891,103 @@ Failures during a run surface as the result's `last_error` and
 manifest's `fetches` (name, source, tool, rows_path, columns, paging,
 max_pages, and `missing_rows_are_empty` and `key_column` when set) while the switch is on; the Data panel lists each fetch with its source, tool, columns, `rows_path`, `key_column` and paging.
 
+### Prepared numbers (Keep my numbers ready)
+
+Behind the rollout switch `artifact_prepared_numbers` (Postgres only). A reader
+of a report in viewer data mode may switch on *Keep my numbers ready*. Agnes then
+keeps that reader's last numbers so the report opens with them after a restart or
+in the morning, and prepares them each working-day morning with the reader's own
+sign-in. Spec: the TEAG-3249 PRD (decisions D1 to D5, 2026-12-01).
+
+**Consent.** Only the reader, in their own browser, switches it on: the artifact
+viewer through `PUT /api/me/prepared-numbers/{id}` (main origin, session cookie,
+CSRF origin check) or the reader host's trusted page `/p/{s}/prepared/consent`
+(rendered outside the author's sandbox, reader-host session and CSRF token). A
+data token can neither switch it on nor off, because author code in the document
+holds the same token; it can only read the state. A personal access token,
+an agent, a chat session and an admin's view-as are refused everywhere. A consent
+binds the reader, the report, a consent generation, a computation digest (the
+query manifest hash and, for each certified entry, the definition hash it follows
+now), the data mode and the reader's sign-in identity of every MCP source the
+report reads (`fetch_live.credential_identity`). A change of any of these moves
+the consent to `needs_reconsent`: kept numbers are deleted, no preparation runs,
+and the reader confirms again with one click (D5). Reconnecting a source gives a
+new identity, so it asks for a confirmation too. A change of looks only does not.
+
+**Store.** `artifact_prepared_consents` and `artifact_prepared_results`, owned by
+`src/repositories/artifact_prepared_numbers_pg.py` alone
+(`tests/test_prepared_numbers.py` fails when any other module names the tables).
+A result is the reader's query results with their rows, never pages fetched from
+an MCP source, JSON compressed and sealed with AES-256-GCM under a random 32-byte
+key per reader, report and consent generation; the key is wrapped by the vault
+key, and the additional data is `artifact|user|generation|binding digest` (share
+generation, data generation, data mode, data account, manifest hash, sign-in
+identity). Switching on is refused (`409 vault_key_unstable`) unless
+`AGNES_VAULT_KEY` is set, since an ephemeral key loses every result at restart. A
+result is valid for at most 72 hours from its computation, whatever
+`viewer_result_retention_s` says; reading never extends it, and the 15-minute
+sweep of the `artifacts-prepare` job deletes it physically. Switching off deletes
+the consent row, and with it the ciphertext and the wrapped key. Database backups
+keep it until the installation's backup retention ends.
+
+**Write.** A reader with consent whose refresh completes (inline or progressive)
+also stores the new result, after the same consent, generation and digest checks,
+fenced in the write transaction (`SELECT ... FOR UPDATE` on the consent row). The
+morning preparation stores only through the same function.
+
+**Read.** `GET /p/{s}/prepared` answers only a data token minted under the
+reader's own reader-host session cookie, or under the artifact viewer's own
+`purpose=view` frame code minted for that reader, with a person's main-origin
+session behind it (never an ask or plain embed code, a view-as, a chat session
+or a personal access token). Before any number leaves, every check a kept result takes runs: the
+held version (author approval and security check), the reader's level and
+audience (in the token check), the binding, the consent state, the 72-hour cap,
+and `LiveDataService._served_results` (table access, access-policy revision,
+certification, certified-input binding, verification). Results go to the
+browser only, never into the coordination cache, the result records or the
+monitoring path. The helper shows them first, labelled "Prepared for you
+today 6:12 · only you can see this", then runs the usual refresh.
+
+**Preparation.** The scheduler enqueues `artifacts-prepare` every 15 minutes.
+Inside the morning window (`artifacts.prepared_numbers.window_start`, default
+`05:00`, two hours, in `artifacts.prepared_numbers.timezone`, Monday to Friday)
+it enqueues one `artifacts-prepare-pair` job per eligible pair, keyed by pair and
+local date and never twice a day; the pair jobs run one at a time (a coordination
+lease). Eligible: an `active` (or yesterday's `paused_capacity`) consent whose
+reader opened the report within `artifacts.prepared_numbers.inactive_working_days`
+(default 3) whole working days; a preparation is not an open. All preparations
+of one report together may use half of `max_fetch_calls_per_day`, each reserving
+its last measured call count; past it, the readers who opened most recently go
+first and the rest get `paused_capacity`. A preparation runs
+`LiveDataService.refresh_viewer` as the reader, with the same admission, sign-in,
+budget, audit and checks as an open, through a service whose coordination cache
+keeps result keys (`artdata:`, `artvr-*`, `artcert:`, `artfetch:`) in a private
+in-memory store dropped after the run, and a preparation authority (reader,
+report, consent generation, digest) checked before every MCP call and again on
+write. The job result is an allowlist of counts, error codes and durations. Each
+preparation writes `artifact.prepared_numbers.prepare`.
+
+**Stop, pause, resume.**
+
+| Event | State | Kept numbers | Resumes |
+|---|---|---|---|
+| Reader switches off, disconnects the source | consent deleted | deleted | switching on |
+| Access lost, account deactivated, report trashed | consent deleted by the job | deleted | switching on |
+| Switch turned off | everything deleted by the next sweep | deleted | switching on |
+| Data mode, data account, sign-in identity or computation changes | `needs_reconsent` | deleted | the reader confirms |
+| Share generation moves | unchanged | not released (binding) | on its own |
+| Sign-in cannot be refreshed | `paused_signin` | released until 72 h if the checks pass | reconnecting, then confirming |
+| Three failures in a row | `paused_failures` | until 72 h | the reader's next open |
+| Budget exhausted | `paused_budget` | until 72 h | the reader's next open |
+| Over capacity | `paused_capacity` | until 72 h | the next morning or open |
+| Inactive | `paused_inactive` | until 72 h | the reader's next open |
+
+**Who sees what.** The reader sees their numbers and state. The person's list of
+reports kept ready is `GET /api/me/prepared-numbers` and `/me/prepared-numbers`.
+Authors and admins see no numbers and cannot switch it on for anyone; turning
+the switch off is the admin's control. The audit trail carries the consent,
+read and preparation rows without values.
+
 ### Ownership: handing over a deactivated person's artifacts
 
 Deactivating a person leaves their artifacts with them. `GET /api/admin/
@@ -3285,6 +3396,24 @@ deletes the section rows (they are derived data) and changes the column to `vect
 the same sweep starts filling it again. Until the extension exists the search keeps
 using the in-memory path.
 
+**The vector column is stored in the row.** pgvector's default storage for the column,
+`EXTERNAL`, keeps every vector in the side table, which costs 4 to 5 extra page reads per row
+(reading 46,000 vectors took 1.0 s against 50 ms for counting them). Storage `MAIN` keeps a
+vector in its row and moves it out of line only when the row would not fit a page, so a model with
+more than about 2,000 dimensions still works, which `PLAIN` would refuse. Migration
+`0719_section_vectors_in_row` sets `MAIN` where the column is already `vector`, and
+`enable_vector` sets it when the column is converted (the conversion resets it). The rewrite of the
+vectors that are already stored is data work and runs in the artifact index job
+(`ensure_inline_vectors`, from `repair_vector_column`): while the table has at most 100,000 rows it
+updates the vectors in batches of at most 200 artifacts and about 3,000 rows, each batch its own
+transaction, under a session advisory lock. A run works for about 60 seconds (a batch gets a
+statement timeout of the time left, at least 30 seconds, and no batch starts when the time left is
+shorter than one and a half times the last one) and queues a continuation 30 seconds later; the
+position and the end are kept in the comment of the column (`inline vectors: after <artifact id>`,
+`inline vectors: done`). A bigger table is only switched, so rows written later are in the row. The
+rewrite casts through `real[]`, because an update that keeps the same value would keep the
+side-table pointer.
+
 **The vector index.** Once the column is `vector`, every sweep makes sure a partial HNSW
 expression index exists for the configured `search.embeddings.dimensions` (up to 2,000):
 `ix_artifact_search_sections_hnsw_<dims>` on
@@ -3305,17 +3434,23 @@ ms: wall clock, and thread CPU as `<stage>_cpu`. The stages are `before`, `setup
 `GET /api/artifacts?q=` (and MCP `artifact_list`, CLI `agnes artifact list`) ranked by
 relevance then: embeds the query (`search.embeddings.timeout_ms`) while the 100 best word
 matches of the query are fetched (ids, titles and summaries only, under the list's own
-visibility predicate and filters), takes the 100 artifacts whose best section is closest
+visibility predicate and filters), takes up to 100 artifacts whose best section is closest
 to the query among the artifacts the caller may list, under the same predicate
 (`_list_view_where`, restricted agent and shared-session scope included), and fuses both
 lists by reciprocal rank (k 60, weight 1.0 for meaning, 0.3 for words). When the HNSW
 index for the configured dimensions is valid, the closest artifacts come from the 400
 nearest sections of the index (`hnsw.ef_search` set for the transaction), the caller's
 access predicate is applied to that small set, and every section of the surviving
-artifacts is scored exactly; when fewer than 100 readable artifacts survive, it retries
-with the 1,000 nearest sections and then falls back to the exact scan under the access
-predicate, so no unreadable artifact ever reaches re-ranking or the answer. Without the
-index the exact scan runs directly. With `search.reranker.*` set, the best `top_n` are
+artifacts is scored exactly; when fewer than 30 readable artifacts survive, it retries
+with the 1,000 nearest sections (2,000 with `features.artifact_search_index`, where
+`hnsw.ef_search` stays at 1,000) and then falls back to the exact scan under the access
+predicate, so no unreadable artifact ever reaches re-ranking or the answer. The
+candidates are what the nearest pass found, at least 30 when it stops there, so
+paging can end before 200 results. When the nearest passes found readable artifacts (word matches alone do not count), the exact scan gets half of the time left; if the
+deadline cuts it, those artifacts answer with `partial: true`. Without the index the exact
+scan runs directly. The one search index only picks the nearest sections: every score comes
+from the section table. The nearest pass of Nearby and Similar sections still leaves out an
+outdated copy. With `search.reranker.*` set, the best `top_n` are
 re-ranked on their title and best section, plus the second-best section only when both
 together fit in `search.reranker.passage_chars` (default 1,200 characters, also the cap of
 each passage), all of them from artifacts the caller may read. Only the returned page is
@@ -8939,6 +9074,30 @@ runs every example and a set of edge payloads through both and requires the same
 that refuses NUL characters and lone surrogates, which the server cannot store; dataset values (`value`, `json`) are
 any JSON and are checked by the server alone.
 
+- **Metadata in the same edit.** `{"op": "set_meta", "title"?, "summary"?, "keywords"?}` (at most one per edit,
+  single HTML and composed alike) sets the published version's title, summary and keywords in the same version as
+  the other operations, through the same `submit_version` call, `base_version` precondition, idempotency key and
+  receipt; alone it publishes a version whose page is the `from_version` page. Only these three fields exist:
+  access, data identity, data mode and design system have no field, and an unknown field is `422 invalid_edit`.
+  The values come from the newest version (the base), never from `from_version`: a left-out field keeps the
+  newest version's value and its provenance (a generated summary stays generated, `summary_source` `llm`), an
+  empty `summary` (or an empty `keywords` list or string) clears it, and an empty or blank `title` is
+  `422 invalid_edit`. Where automatic summaries are on, the summarizer may write a new summary for a version whose
+  summary was cleared, and keywords with it when the version has none (`set_llm_summary` fills only an empty
+  summary and an empty keyword list); keywords cleared while the version keeps a summary stay cleared, because
+  the summarizer skips a version that has one. `keywords` is a list of at most 20
+  words or phrases of at most 40 characters each, without commas (the CLI splits `--keywords` on commas); the
+  title's whitespace is collapsed before it is compiled into a composed page, so the page and the stored title
+  agree. A text replacement that changes nothing is accepted when the same edit changes metadata. A sent title is
+  always applied to the new version and renames the
+  artifact when that version becomes the head. It needs Editor access like any title change: checked before the
+  upload and again under the artifact row lock at commit with the caller's current authority, so a downgrade
+  during the upload publishes nothing; a content-grant agent may set the summary and keywords only. The
+  receipt's `metadata_changed` lists the fields whose value differs from the newest version's title, summary and
+  keywords; a `set_meta` that changes nothing with no other operation is `422 invalid_edit`.
+  `to: working_copy` refuses it. Like every edit it needs the `artifact_content_and_design_separation` switch;
+  versions already published keep their metadata when the switch is turned off.
+
 - **Outline.** `GET /api/artifacts/{id}/versions/{n}/outline` (CLI `agnes artifact outline`, MCP `artifact_outline`,
   any reader, paged in the standard `data`/`has_more`/`next_cursor` envelope) lists the editable text spans of a
   version: the trimmed decoded text of each text node the scanner
@@ -9795,6 +9954,13 @@ in `src/artifacts/viewer_authors.py`.
   caller fails the test until its author reads this rule. Which actor such a
   caller passes is still a review item, since no structural check can tell a
   target owner from a source author.
+  The one exception is an account merge: the merged account and the
+  survivor are one person, so the merge re-attributes the merged account's
+  versions, page versions, admin review overrides (`admin:<id>`) and data
+  identity to the survivor in `ArtifactsService.reattribute_merged_author`,
+  which only the account merge calls (`src/accounts/merge.py`, through the
+  `artifact_authorship` handler). Its repository write is in the same guard:
+  no other function may call `reattribute_author`.
 - **ART-3 — Viewer data is served only while the version's author is
   approved.** Checked against current group membership on every read
   (`version_author_approved`); removing someone from the group holds the data

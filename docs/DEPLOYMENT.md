@@ -65,6 +65,28 @@ matches a bigger or smaller `machine_type`. Re-derived on EVERY boot
 | Postgres `shm_size` (Docker's `/dev/shm`) | `maintenance_work_mem + 2% of RAM`, floored at `256 MiB`: room for one parallel index build (HNSW included) on top of the earlier 2% allowance for parallel queries |
 | Postgres `max_connections` | `max(100, 15 + 15 + extraction_worker_replicas × 16 + 40)` — see *Sizing an extraction instance* below |
 
+**A bigger VM does not raise the CPU caps.** The table covers memory and
+Postgres only. The container CPU caps are fixed defaults and are not derived
+from `nproc`: `app_cpus` (`AGNES_APP_CPUS`) 2.0, `scheduler_cpus` 1.0 and
+`extraction_worker_cpus` 2.0. After a resize to more vCPU the app still runs on
+two cores, and the extra cores stay idle. Measured on a 16 vCPU instance that was
+about 87 % idle: the app container, capped at 2 cores, was throttled in 7.3 % of
+the periods and in 90 % of them during a burst of 240 requests; with the cap at 6
+the burst was not throttled and p50 and p95 fell by about a quarter. Raise
+`app_cpus` per VM and keep the sum of the CPU caps below the vCPU count, and
+check `nr_throttled` in the container's `cpu.stat` afterwards. A live change is
+`docker update --cpus <n> --memory <size> --memory-swap <size> agnes-app-1` plus
+the same value in `/opt/agnes/.env`.
+
+RAM matters more than vCPU for search. The vector index of the one search
+index (`search_vectors`, half precision) needs about 2.6 KB per vector at 1,024
+dimensions. The older artifact section index, which answers while
+`artifact_search_index` is off, is full precision and measured about 8 KB per
+vector (375 MB for 46,400 sections). The index must stay in the Postgres cache.
+A resize re-derives only the limits set to `"auto"`; an explicit value, such as
+`postgres_mem_limit` or an `app_mem_limit` set by hand, stays where it was. Raise
+those before you build the index.
+
 Set an explicit value (e.g. `app_mem_limit = "8g"`) to override `"auto"`
 outright — a hand-set value always wins, same precedence as every other
 per-VM field. **Live finding (TCRD-296):** a fixed 4 GiB `app_mem_limit` and
@@ -1114,10 +1136,10 @@ supported responses, pick one:
    are the only ones you support and you don't want to run a tunnel either,
    set `mcp.connector_ui_enabled: false` in `instance.yaml` (or
    `AGNES_MCP_CONNECTOR_UI_ENABLED=0`) — see [`CONFIGURATION.md`](CONFIGURATION.md).
-   This hides the user-facing install instructions (`/me/ai-connector`,
-   `/mcp-connect`, the MCP tab of `/home#connect`, and their nav
-   entries) so users on a private-network-only instance are never shown a
-   setup path that cannot work for them. **UI only** — the MCP endpoints
+   This hides the setup for clients that reach Agnes from their vendor's
+   cloud (the Claude connector for claude.ai and Claude desktop, and
+   ChatGPT); the in-network setups (Claude Code, Codex, Cursor, VS Code,
+   `/mcp-connect`, the CLI) stay. **UI only** — the MCP endpoints
    themselves keep serving in-network clients exactly as before; this does
    not disable the MCP protocol.
 

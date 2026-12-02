@@ -13,10 +13,12 @@ from typing import TYPE_CHECKING, Any
 
 import duckdb
 
+from src.search.chunk_window import CHUNK_WINDOW_SQL
 from src.search.words import words
 
 if TYPE_CHECKING:
     from src.search.scope import RetrievalScope
+    from src.sharepoint_access.scope import ReadScope
 
 _COLS = [
     "id",
@@ -215,6 +217,17 @@ class CorpusChunksRepository:
         ).fetchall()
         return [dict(zip(_COLS, r)) for r in rows]
 
+    def chunk_window(
+        self, scope: ReadScope, corpus_id: str, file_id: str, revision: str, chunk_id: str
+    ) -> list[dict[str, Any]]:
+        if not scope.can_read_corpus(corpus_id):
+            return []
+        sql = CHUNK_WINDOW_SQL.format(bind="$", files="corpus_files f", chunks="corpus_chunks c")
+        rows = self.conn.execute(
+            sql, {"corpus_id": corpus_id, "file_id": file_id, "revision": revision, "chunk_id": chunk_id}
+        ).fetchall()
+        return [dict(zip(("chunk_id", "ordinal", "section_path", "text"), row)) for row in rows]
+
     def list_text_for_file(self, file_id: str) -> list[str]:
         """Chunk texts for one file in ordinal order — nothing else.
 
@@ -227,6 +240,18 @@ class CorpusChunksRepository:
             [file_id],
         ).fetchall()
         return [r[0] for r in rows]
+
+    def file_ids_with_text(self, scope: ReadScope, file_ids: list[str]) -> set[str]:
+        if not file_ids:
+            return set()
+        placeholders = ", ".join("?" for _ in file_ids)
+        collection_sql, collection_params = _collection_clause(scope, "corpus_id")
+        rows = self.conn.execute(
+            f"SELECT DISTINCT file_id FROM corpus_chunks WHERE file_id IN ({placeholders}) "
+            f"AND regexp_matches(text, '[^[:space:]]') AND {collection_sql}",
+            list(file_ids) + collection_params,
+        ).fetchall()
+        return {r[0] for r in rows}
 
     def list_for_corpus(self, corpus_id: str) -> list[dict[str, Any]]:
         """All chunks for an entire corpus, ordered by file_id then ordinal."""

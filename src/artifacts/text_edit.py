@@ -305,7 +305,9 @@ def outline(
     }
 
 
-def plan(document: str, companion: str | None, replacements: list[Replacement]) -> Planned:
+def plan(
+    document: str, companion: str | None, replacements: list[Replacement], *, allow_unchanged: bool = False
+) -> Planned:
     scan = _scan(document)
     matches: list[_Match] = []
     pairs: list[tuple[str, str]] = []
@@ -330,6 +332,8 @@ def plan(document: str, companion: str | None, replacements: list[Replacement]) 
             )
     edited = splice(document, [(match.start, match.end, escape_text(pairs[match.index][1])) for match in matches])
     if edited == document:
+        if allow_unchanged:
+            return Planned(document, companion, "none", True, 0)
         raise _invalid("The replacements change nothing")
     markup_unchanged = _verify(document, scan, edited, matches, pairs)
     if companion is None:

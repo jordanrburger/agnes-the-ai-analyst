@@ -173,6 +173,7 @@ class ChatMessage:
     client_msg_id: Optional[str] = None
     sender_agent_id: Optional[str] = None
     sender_session_id: Optional[str] = None
+    copied_from_message_id: Optional[str] = None
 
     #: The turn's LLM latency, summed over its completions by the secret
     #: broker (app/chat/turn_usage.py): how many completions the turn made,

@@ -269,7 +269,7 @@ def _current_caller_id() -> str | None:
     except Exception:
         logger.exception("Streamable MCP: caller id resolution failed")
         return None
-    sub = payload.get("sub")
+    sub = getattr(access, "subject", None) or payload.get("sub")
     return str(sub) if sub else None
 
 
@@ -308,7 +308,9 @@ def _current_caller_agent_id() -> str | None:
     ``chat_session_id`` claim: the broker mints one for a passthrough agent's owner. Resolution goes through the one
     shared helper (``app.api.mcp_policy.credential_agent_id``) the REST
     passthrough uses, which also requires the token's subject to own the
-    session's agent.
+    session's agent. The subject is the verified access token's, like
+    ``_current_caller_id``: after an account merge the stored token row names
+    the surviving account while the JWT still names the merged one.
     """
     access = get_access_token()
     if access is None or not access.token:
@@ -321,8 +323,10 @@ def _current_caller_agent_id() -> str | None:
         logger.exception("Streamable MCP: caller agent resolution failed")
         return None
     session_id = payload.get("chat_session_id")
-    sub = payload.get("sub")
-    if not session_id or not sub or payload.get("typ") == "agent_session":
+    if not session_id or payload.get("typ") == "agent_session":
+        return None
+    sub = getattr(access, "subject", None) or payload.get("sub")
+    if not sub:
         return None
     from app.api.mcp_policy import credential_agent_id
 
@@ -338,7 +342,7 @@ def _current_passthrough_caller() -> object | None:
 
         payload = verify_token(access.token) or {}
         if payload.get("typ") != "agent_session" and not payload.get("chat_session_id"):
-            sub = payload.get("sub")
+            sub = getattr(access, "subject", None) or payload.get("sub")
             return str(sub) if sub else None
         from app.auth.pat_resolver import resolve_token_to_user
         from app.auth.session_principal import AgentPrincipal, PRINCIPAL_TYPES
@@ -355,7 +359,7 @@ def _current_passthrough_caller() -> object | None:
 
     if isinstance(principal, dict) and read_actor(principal) is not None:
         return principal
-    sub = payload.get("sub")
+    sub = getattr(access, "subject", None) or payload.get("sub")
     return str(sub) if principal is not None and sub else None
 
 

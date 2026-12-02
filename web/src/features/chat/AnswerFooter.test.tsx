@@ -313,4 +313,65 @@ describe('scheduled result actions', () => {
       }
     },
   )
+  it('offers Continue from here (new topic) on a finished answer, bound to its turn', async () => {
+    const user = userEvent.setup()
+    const onContinueTopic = vi.fn()
+    const client = {} as TranscriptProps['notes']['client']
+    render(
+      <TooltipProvider>
+        <BubbleActionsProvider value={null}>
+          <Transcript
+            chatKey="chat-1"
+            state={{
+              ...emptyTranscript,
+              items: [
+                {
+                  kind: 'message',
+                  message: { id: 'q', role: 'user', parts: [{ type: 'text', text: 'Why?' }] },
+                },
+                {
+                  kind: 'message',
+                  message: {
+                    id: 'a',
+                    persistedId: 'a',
+                    role: 'assistant',
+                    turnId: 't1',
+                    parts: [{ type: 'text', text: 'Because.' }],
+                  },
+                },
+              ],
+            }}
+            identity={{ seed: 'agent-1', isDefault: false, name: 'Agnes' }}
+            viewer={{ name: 'Person', email: 'person@example.test' }}
+            topNotice={null}
+            revalidating={false}
+            hasOlder={false}
+            onOlder={vi.fn()}
+            onRetry={vi.fn()}
+            onDiscard={vi.fn()}
+            onContinue={null}
+            onFeedback={async () => {}}
+            onAskAgain={null}
+            onContinueTopic={onContinueTopic}
+            decisionHandlers={{
+              brand: 'Agnes',
+              client,
+              memory: false,
+              onApproval: vi.fn(),
+              onAnswer: vi.fn(),
+              onDismiss: vi.fn(),
+            }}
+            notes={{ client, chatId: 'chat-1', agentId: 'agent-1' }}
+            suggest={null}
+            artifactCards={null}
+            fileChips={null}
+            citations={null}
+            paneErrored={new Set()}
+          />
+        </BubbleActionsProvider>
+      </TooltipProvider>,
+    )
+    await user.click(screen.getByRole('button', { name: 'Continue from here (new topic)' }))
+    expect(onContinueTopic).toHaveBeenCalledWith('t1')
+  })
 })

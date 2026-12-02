@@ -510,7 +510,7 @@ def progress_for(live: Any, artifact: dict, manifest: Any, viewer: dict) -> dict
 
 
 def _execute(ctx: Context, lease: str | None = None) -> dict[str, dict]:
-    from src.artifacts.mcp_fetch import run_fetches, while_proceeding
+    from src.artifacts.mcp_fetch import call_gate, run_fetches, while_proceeding
     from src.run_async import run_async
 
     ctx.progress = _recorder(ctx, lease)
@@ -523,7 +523,7 @@ def _execute(ctx: Context, lease: str | None = None) -> dict[str, dict]:
                 run_date=ctx.plan.run_date,
                 deadline=ctx.deadline,
                 attribution=_attribution(ctx.artifact, ctx.run_id),
-                admit=while_proceeding(_admit_fn(ctx.manifest), ctx.watch.proceed if ctx.watch else None),
+                admit=while_proceeding(_admit_fn(ctx.manifest), call_gate(ctx.watch)),
                 limits=ctx.live.limits,
                 clock=_clock,
                 progress=recorder.update if recorder is not None else None,

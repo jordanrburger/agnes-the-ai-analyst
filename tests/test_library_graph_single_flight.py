@@ -17,7 +17,7 @@ import pytest
 from app.web import library_state
 from types import SimpleNamespace
 
-_SCOPE = SimpleNamespace(cache_key=(), sp_enforced=False, source_anchors_exist=False)
+_SCOPE = SimpleNamespace(cache_key=(), sp_enforced=False, source_anchors_exist=False, results_cacheable=True)
 
 
 class _SlowFactsRepo:
