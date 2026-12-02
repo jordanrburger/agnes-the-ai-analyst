@@ -47,6 +47,10 @@ def within_read_scope(repo: Any) -> Any:
     return repo if memo is None else _MemoizedRegistry(repo, memo)
 
 
+def unscoped(repo: Any) -> Any:
+    return repo._repo if isinstance(repo, _MemoizedRegistry) else repo
+
+
 def _copied(value: Any) -> Any:
     if isinstance(value, dict):
         return dict(value)

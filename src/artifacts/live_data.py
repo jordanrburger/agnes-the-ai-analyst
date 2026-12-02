@@ -67,6 +67,7 @@ from src.artifacts import (
     certified_input_live,
     error_text,
     fetch_live,
+    manifest_cache,
     provenance,
     query_timing,
     reader_params,
@@ -376,7 +377,32 @@ class LiveDataService:
         bundle — immutable by design — keeps saying what it said.
         """
         key = ("artifact_manifest", artifact["id"], artifact.get("head_version"), bool(artifact.get("remote_allowed")))
-        return memoized(key, lambda: self._load_manifest(artifact), on=self.repo)
+        return memoized(key, lambda: self._current_manifest(artifact), on=self.repo)
+
+    def _current_manifest(self, artifact: dict) -> Manifest:
+        if not manifest_cache.enabled():
+            return self._load_manifest(artifact)
+        remote_allowed = bool(artifact.get("remote_allowed"))
+        try:
+            catalog = self.catalog
+            namespace = manifest_cache.identity(catalog)
+            rows, fingerprint = (
+                ([], None) if remote_allowed else manifest_cache.remote_snapshot(namespace, catalog.list_all)
+            )
+            key = (
+                manifest_cache.identity(self.repo),
+                manifest_cache.identity(self.store),
+                namespace,
+                artifact["id"],
+                artifact.get("head_version"),
+                remote_allowed,
+                fingerprint,
+                manifest_cache.settings_key(),
+            )
+        except Exception:
+            log.warning("artifacts: no kept manifest for %s; validating it now", artifact.get("id"), exc_info=True)
+            return self._load_manifest(artifact)
+        return manifest_cache.lookup(key, lambda: self._load_manifest(artifact, catalog=rows))
 
     @contextlib.contextmanager
     def prefetch_manifests(self, artifacts: Sequence[dict]) -> Iterator[None]:
@@ -401,14 +427,17 @@ class LiveDataService:
                 pending.pop(key, None)
                 future.cancel()
 
-    def _load_manifest(self, artifact: dict) -> Manifest:
+    def _load_manifest(self, artifact: dict, *, catalog: Any = None) -> Manifest:
         raw = self._stored_manifest(artifact)
         if raw is None:
             from src.artifacts.queries import EMPTY
 
             return EMPTY
         return validate_manifest(
-            raw, remote_allowed=bool(artifact.get("remote_allowed")), catalog=self.catalog, trusted=True
+            raw,
+            remote_allowed=bool(artifact.get("remote_allowed")),
+            catalog=self.catalog if catalog is None else catalog,
+            trusted=True,
         ).bound_to(artifact["id"])
 
     def _reader_capability(self, query: Any) -> dict[str, Any]:
@@ -959,6 +988,8 @@ class LiveDataService:
                     registry_rows = self.catalog.list_all()
                     before = provenance.read_versions(tables, registry_rows)
                 read = tables if tables is not None else self._sql_tables(sql)
+                if query.certified is None:
+                    self.assert_remote_at_run(artifact, query, sql, read)
                 with bq_references.collect_source_bases() as bases:
                     result = self._run(query, identity, shared_identity=True, sql=sql)
                 result_id = uuid4().hex
@@ -1674,8 +1705,7 @@ class LiveDataService:
                 **({"evidence": attempted} if attempted else {}),
             }
         try:
-            if query.certified is not None:
-                self._assert_remote_allowed(artifact, sql, dependencies["tables"])
+            self.assert_remote_at_run(artifact, query, sql, dependencies["tables"])
             versions_before = self._read_versions(dependencies) if resolution is not None else None
             run_date = reader_params.today().isoformat()
             with bq_references.collect_source_bases() as bases, refresh_timing.runner():
@@ -2453,6 +2483,11 @@ class LiveDataService:
                 provenance.PROVENANCE_UNKNOWN, "the tables this query reads could not be verified"
             )
         return None
+
+    def assert_remote_at_run(self, artifact: dict, query: Any, sql: str, tables: Sequence[str] | None) -> None:
+        if query.certified is None and not manifest_cache.enabled():
+            return
+        self._assert_remote_allowed(artifact, sql, list(tables or ()))
 
     def _assert_remote_allowed(
         self, artifact: dict, sql: str, tables: Sequence[str], input_names: frozenset[str] = frozenset()

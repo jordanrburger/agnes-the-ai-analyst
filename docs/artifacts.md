@@ -927,7 +927,20 @@ is refused unless the artifact's `remote_allowed` is set (a remote query
 costs money on somebody else's warehouse and a document can re-run it on
 every reader's visit). Re-validated at every run, never trusted from
 publish time — a table can turn remote, or `remote_allowed` can be switched
-off, while the (immutable) bundle keeps saying what it said.
+off, while the (immutable) bundle keeps saying what it said. With the
+rollout switch `artifact_live_direct` on, each process keeps the validated
+query set of a version in memory (`src/artifacts/manifest_cache.py`, at most
+256 versions) instead of downloading and validating it on every request. The
+key is the backing repository, object store and catalog, the artifact id, its
+head version, `remote_allowed`, a fingerprint of the catalog's complete remote
+rows (read at most every 30 s, and the same rows the validation runs against),
+the SQL size limits, the parameter cap and the UTC date; a validation error is
+never kept, concurrent first opens validate once, and each caller gets its own
+copy. To close the 30-second window, every query kind is then also refused at
+run time when it reads a table that is remote in the current catalog and the
+artifact does not allow remote tables; with the switch off only certified
+entries get that run-time check, as before. Turning the switch off and on
+again empties the kept query sets.
 
 **Two modes, two different products:**
 

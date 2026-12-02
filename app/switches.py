@@ -4461,6 +4461,28 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="artifact_live_direct",
+        purpose="rollout",
+        issue=2982,
+        introduced="2026-12-03",
+        config_keys=("features", "artifact_live_direct"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Faster opening of live-data artifacts: each server keeps an artifact version's checked query set "
+            "in memory instead of reading and checking it again on every request, and checks it again when a "
+            "new version is published, a data setting or query limit changes, or a remote table in the catalog "
+            "changes (seen within 30 seconds). While on, every query is also refused at run time when it reads a "
+            "remote table and the artifact does not allow remote tables. Off: every request reads and checks "
+            "the query set, as before. Live, read on every request; turning it off and on again empties the "
+            "kept query sets."
+        ),
+    ),
+    Switch(
         name="artifact_recently_opened",
         purpose="rollout",
         issue=2982,
