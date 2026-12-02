@@ -34,7 +34,6 @@ from .prompts import (
     GATES_JSON_SCHEMA,
     GATES_SYSTEM_PROMPT,
     _ranked_text_files,
-    _utf8_size,
     build_review_payload,
 )
 
@@ -90,20 +89,14 @@ def _named_tools(texts: Iterable[str]) -> set[str]:
     return {word for word in words if "_" in word} | referenced
 
 
-def platform_tools_named(plugin_dir: Path, *, budget: int) -> list[tuple[str, str]]:
+def platform_tools_named(plugin_dir: Path, *, budget: int, omitted: Iterable[str]) -> list[tuple[str, str]]:
     try:
         from app.api import mcp_http
         from app.api.mcp.foundation_tools import FOUNDATION_TOOL_NAMES
 
+        skipped = set(omitted)
         files, _ = _ranked_text_files(plugin_dir, max_file_bytes=budget)
-        read: list[str] = []
-        used = 0
-        for _, body in files:
-            size = _utf8_size(body)
-            if used + size <= budget:
-                read.append(body)
-                used += size
-        named = _named_tools(read)
+        named = _named_tools(body for rel, body in files if rel not in skipped)
         manager = mcp_http.mcp._tool_manager
         tools: list[tuple[str, str]] = []
         for tool_name in FOUNDATION_TOOL_NAMES:
@@ -190,15 +183,10 @@ def _routed_payload(
     ).model
     second_model = _second_review_model(first_model, model, ai_config, enabled=enabled)
     budget = review_budget(first_model, second_model)
-    user_payload, coverage = build_review_payload(
-        plugin_dir,
-        type_=type_,
-        name=name,
-        version=version,
-        description=description,
-        platform_tools=platform_tools_named(plugin_dir, budget=budget),
-        budget=budget,
-    )
+    build = partial(build_review_payload, plugin_dir, type_=type_, name=name, version=version, description=description)
+    _, untooled = build(budget=budget)
+    tools = platform_tools_named(plugin_dir, budget=budget, omitted=untooled["omitted_files"])
+    user_payload, coverage = build(platform_tools=tools, budget=budget)
     return user_payload, coverage, first_model, second_model
 
 
