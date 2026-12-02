@@ -52,6 +52,7 @@ WEB_TOOLS = ("oxfmt", "oxlint")
 WEB_LOCK = Path("web") / "pnpm-lock.yaml"
 WEB_PACKAGE = Path("web") / "package.json"
 WEB_MODULES = Path("web") / "node_modules"
+PNPM_NO_DEPS_CHECK = "--config.verify-deps-before-run=false"
 RUFF_INPUTS = frozenset({PYPROJECT})
 SUITE_INPUTS = frozenset({".test_durations", "tests/suite_cpu_exceptions.json"})
 SUITE_EXCEPTIONS_PREFIX = "tests/suite_cpu_exceptions/"
@@ -591,7 +592,7 @@ def plan(
             if mismatch:
                 skipped.append(Result("web precheck", NOT_RUN, reason=mismatch))
             else:
-                checks.append(Check("web precheck", [pnpm, "--dir", "web", "precheck:check"]))
+                checks.append(Check("web precheck", [pnpm, "--dir", "web", PNPM_NO_DEPS_CHECK, "precheck:check"]))
     return checks, skipped
 
 
