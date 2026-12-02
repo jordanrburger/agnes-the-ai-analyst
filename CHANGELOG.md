@@ -20,6 +20,145 @@ CalVer image tags (`stable-YYYY.MM.N`, `dev-YYYY.MM.N`) are produced for every C
 
 ### Internal
 
+## [2026.49.9] - 2026-12-02
+
+### Added
+- An admin can switch Collections search to the one search index (`features.collections_search_index`, off by default).
+- **An Issue Connector can attach files.** `POST /api/issue-connector/v1/comments/{comment_id}/uploads`
+  attaches a file to a comment the connector added, with the caps and delivery of a comment upload in the web
+  app, and `PUT /api/issue-connector/v1/reports/{report_id}/screenshot` attaches the screenshot of a report it
+  filed. `POST /comments` takes `attachment_count` and `POST /reports` takes `expect_screenshot`, so the comment
+  or report waits for its files before it goes on to the support tracker.
+- **A hosted app's own numbers can be pinned to Home.** **Add numbers to Home** lists the numbers apps declare as metrics in a new group, **Apps**. Home keeps the last value it read and asks the app again only after a refresh window (`data_apps.home_number_refresh_minutes`, default 30, 5 to 1440), so a sleeping or stopped app shows its last value faded with the reason instead of an error. A metric names a catalog `view` or a read-only `action` and answers one row with `value` and, optionally, `previous`, `target`, `period` and `unit`; the app decides which row is the headline number. Agnes checks these numbers like the other pinned ones, with the same refresh window, and a number it can't read from the app at the time is reported as unavailable. See [Home](/documentation/home) and [Data apps](/documentation/data-apps).
+- **Agents and scripts can check whether an artifact's live data loaded.**
+  `agnes artifact data-status ARTIFACT` and the MCP tool `artifact_data_status`
+  list each query's state (ready, withheld, failed, refused, not run), row count,
+  refresh time and how long it took, without running anything. They need only
+  the Artifacts switch. The answer says whose numbers it reports (shared,
+  personal or none) and why it may be empty: nothing ran yet, or the numbers are
+  per reader and only that person's own browser sees them.
+- **Each live-data query reports how long it took.** `artifact_data`,
+  `artifact_query`, filtered and parameterized runs and the data status carry
+  `result_duration_ms` (the run behind the numbers shown) and
+  `last_attempt_duration_ms` with `last_attempt_status` (the latest attempt,
+  failed ones included), so a failed retry never relabels the duration of the
+  result still shown. Results computed before this report no timing.
+- **Brain autopilot settles by agreement.** One fact can have several competing versions; when more people
+  independently say one version than stood behind the stored fact (at least two, and more than any other
+  version), the Brain applies it and closes the others, unless a person already settled that fact.
+- **Brain autopilot can share company knowledge with everyone.** A new setting,
+  `corporate_memory_v2.autopilot_reach`, decides who knowledge reaches under
+  Brain autopilot. Set to `everyone`, new and changed knowledge is proposed for
+  everyone and Agnes may widen a fact kept for one group, except facts in a
+  domain listed under `corporate_memory_v2.sensitive_domains` (for example HR or
+  Legal), facts from a private conversation, and facts holding a secret, which
+  Agnes rejects. `agnes admin memory autopilot widen` (`--dry-run` first)
+  widens the facts already kept for a group, with a new revision and an audit
+  entry for each, and the next Brain pages run puts them on the company
+  Brain's pages. The default, `groups`, keeps today's behaviour.
+
+### Changed
+- **Setting an embeddings endpoint no longer replaces Collections vectors in place.** On an instance
+  with built-in vectors, search and uploads keep the built-in model while the
+  `corpus-chunks-embed` job fills the endpoint's vectors beside them from a saved position, then
+  switch. Clearing the endpoint returns to the built-in vectors at once. Large instances: see
+  Deployment, *Moving Collections to a model server*, before setting the endpoint.
+- **The vector column of the artifact section index is kept in its row (storage `MAIN`) instead of the side table.** Migration `0719_section_vectors_in_row` sets it on an instance whose column is already `vector`; a column converted later is set at the conversion. The artifact index job then rewrites the stored vectors once, in batches of at most 200 artifacts, for at most 60 seconds per run, and continues in the next run (at most 100,000 rows; a bigger table is only switched). On test data, scoring 46,000 sections took about half as long. Only instances with `better_search` on have vectors to rewrite.
+- **A proposal Brain autopilot holds for people now says why.** Its page reads
+  **Held for people** instead of a stale check status and gives the reason under
+  **Held because**. A proposal held because it names an agreed definition lists
+  each word that matched and, for an admin, the metric or glossary term it
+  matched, so an admin can tell a real overlap from an accidental one. The proposal API returns
+  `held_for_people`, and `agnes admin memory proposals show` prints the reason.
+  See [Brain](/documentation/brain).
+- **The Chief of Staff is your default agent.** Where the `chief_of_staff` switch is on, every person has one personal assistant instead of two: their default agent, shown as the product brand, plays the Chief of Staff role. A separate Chief of Staff or artifact agent is merged into it once, at the next sign-in or CLI call: its conversations, notes, schedules, open tasks, saved credentials and standing instructions move over, its approval level is not carried over, its agent keys are revoked, its webhooks are turned off and the old agent leaves the Agents list. People land in chat on one pinned home conversation that collects schedule results, artifact updates, the digest and handed-over questions. Scheduled and API runs of the default agent now run without its owner's admin rights. `agnes ask`, `agnes chat` and `agent_ask` without an agent name ask the default agent when the switch is off. The merge is one-way. With the switch on, merging two accounts (`agnes admin merge-accounts`) merges their personal assistants the same way: the duplicate's default agent and any older separate assistant of either account fold into the original's default agent, the original keeps its About section and the duplicate's becomes a standing instruction, and the report and its dry run name the assistant kept and the ones retired and count what moved (`assistant_kept`, `assistants_retired`, `assistant_merged`). With the switch off a merge leaves the assistants as before.
+- **The People Org chart opens as a team, three rows deep.** It shows one person's manager, the
+  person and their direct reports, wrapped into rows instead of one wide line; a click on a card
+  moves down, the manager card and the line of names above move back up. A person's agents sit as
+  small chips inside their card, and agents whose accountable person is not in the directory wait
+  in **Agents with no owner** beside the chart instead of floating at the top. **Whole tree** keeps
+  the previous canvas, which a Highlight or a picked unit still opens.
+- A report with live data opens faster: the page asks for its data as soon as it starts loading instead of after its own scripts, a reader's prepared numbers are asked for together with the data, a read of a query the report does not publish is answered in the browser, and the viewer's data status waits until the report has its data.
+
+### Fixed
+- **The Collections embedding job no longer fails every run on a large table that uses an endpoint.**
+  After the fill it looks only for chunks without a vector instead of reading the length of every
+  stored one.
+- **The nightly Postgres backup no longer reports a healthy dump as failed once Collections
+  vectors exist.** The quick restore check skips the rows of `corpus_chunks`, but it loaded the
+  rows of `corpus_chunk_vectors`, which reference them, so restoring the foreign key failed and
+  `PG_STATUS` read `FAILED`. The check now also skips every table that references a skipped table
+  through a foreign key or is a partition of one, directly or through other tables; this also
+  covers an instance whose *Tables skipped by the quick check* names only `corpus_chunks`. The
+  weekly full restore still loads every table. The new behaviour comes with the VM's backup script from the
+  `customer-instance` module; until a VM runs that version, keep listing the referencing tables there.
+- **Every company fact now shows on a Brain page, including facts whose subject
+  has fewer than three.** Such facts were left off every page (counted as
+  `too_few` in the `brain-pages-sync` result), and under Brain autopilot that
+  was every small subject. They now show on one **General** page in each
+  Brain, and a subject moves to its own page once it has three facts.
+- **A brief on the Improvement list is about one subject again.** Under Brain
+  autopilot, the regrouped backlog joined unrelated remarks into a few large
+  briefs, because the sort filed remarks about documents, runbooks and the
+  platform itself under an invented table name, and consolidation joined
+  different tables. Remarks about a document now get their own brief, named by
+  the document, and go to admins like access briefs. Consolidation never joins
+  two different tables or two kinds of subject, and a new remark joins only a
+  brief with the same subject. The next improvement run sorts each remark of
+  an older brief again and moves the ones about another subject to their own
+  brief; a brief's subject line now follows its title.
+- An instance that was on a build at migration 0701_app_menu_sections upgrades again. The lifted migration chain replays 0693 to 0696 on such a database, and those two steps now accept the view and table they already made.
+- **Signed links to session files download on a macOS host.** The outputs
+  check that re-reads an opened file's real path used only `/proc/self/fd`,
+  which macOS lacks, so every signed link answered 404 there; it now also
+  asks the kernel through `F_GETPATH` and still refuses when neither exists.
+- **A render no longer reports "no errors" while a live-data card shows
+  Unavailable.** An artifact render (`artifact_render`, `agnes render`) now opens
+  the page with a read-only data credential bound to the render job and the
+  caller's own access, waits for the numbers the page shows within the render's
+  time limit, and reports `live_data` per query (loaded, refused, failed, still
+  running or not asked for). Data that did not load makes the render
+  `errors_found`. An agent's render reads shared data it may see and reports
+  each reader's own (viewer) data as refused. New setting
+  `render.capture_reserve_seconds` keeps time for the remaining viewports.
+- **A render's live data follows the credential that asked for it.** Signing out
+  or revoking the PAT ends the render's data on the next call; a render keeps
+  the asking conversation's audience, reads only the query set of the version it
+  shows (`version_not_current` otherwise), may run filtered reads, waits within
+  the job's own deadline, and reports `unstable` when the data kept changing.
+  Chat sessions, agent sessions and MCP connector tokens are followed through
+  the same check normal sign-in uses; `live_data` is the page's own account of
+  itself and never proves the numbers are right.
+- A schedule card from the default agent now names it by the instance's name (for example "Agnes created a schedule") instead of "Default".
+- **The admin Source gaps list keeps every row a few lines tall.** A gap that is a subject
+  brief no longer prints its whole write-up in the table: the Gap title leads the row, one line
+  under it shows the brief's first point (the full line on hover), and the count of similar gaps
+  follows the title. Cells line up at the top, so kind, domain, people and conversations stay
+  beside the title. The full brief is on the gap's own page.
+- **A per-reader report with certified CRM inputs opens faster after the server was idle.**
+  Checking each input's arguments against its tool schema is now remembered for a day
+  instead of ten minutes, and the checks one open still needs run side by side on
+  the bounded checker instead of one after another.
+- **The Brain no longer learns from agent text in Claude Code telemetry sessions.**
+  Task notifications, messages from other agent sessions, CI-monitor and
+  side-session events, compaction summaries and skill bodies arrived as the
+  person's own messages, so session analysis and the fast path could turn them
+  into company memory. Messages from other sessions are now shown as another
+  session's words, the rest is dropped, and system blocks are removed from the
+  person's messages. Uploaded transcripts follow the same rules.
+
+### Removed
+- **BREAKING** The `customer-instance` Terraform module no longer declares the deprecated `kai_agent_image`, `kai_sandbox_image`, `kai_agent_model`, `kai_agent_utility_model` and `kai_agent_env` inputs, which have been ignored since the Kai engine was removed. A root module that still passes one fails `terraform plan` with an unsupported argument; delete the line. `kai_agent_jwt_secret` stays and still keeps a VM's read access to its secret until that VM is replaced.
+
+### Internal
+- Tests that went red on a developer Mac run there: the hooks tests no longer
+  read the developer's own Agnes CLI config, the audit-log migration test
+  opens DuckDB pinned to UTC like the app, and the fetch tests run the real
+  SQL child without OS resource limits where the host cannot set them.
+- The E2E fake echo runner now ends each echoed turn with `done`, so a
+  conversation's second message no longer hangs on "Thinking…" on the
+  fake-agent test harness.
+
 ## [2026.49.8] - 2026-12-02
 
 ### Added
