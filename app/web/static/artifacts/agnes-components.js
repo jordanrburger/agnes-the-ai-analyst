@@ -440,7 +440,7 @@
 
   function markBinding(el, query, result, extra) {
     if (!query) { return; }
-    el.setAttribute("data-agnes-query", query.slice(0, 64));
+    el.setAttribute(result.dataset ? "data-agnes-dataset" : "data-agnes-query", query.slice(0, 64));
     el.setAttribute("data-agnes-source", result.dataset ? "static" : "component");
     if (!result.dataset && typeof result.traceId === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(result.traceId)) {
       el.setAttribute("data-agnes-result", result.traceId);
@@ -1091,7 +1091,7 @@
     var valueNode = node("div", "agnes-value", measured.value === null ? "—" : displayValue(measured.value, format, unit));
     if (measured.value !== null && attr(el, "value").length <= 200) {
       markBinding(valueNode, valueResult.dataset || attr(el, "query"), valueResult, {
-        "data-agnes-field": attr(el, "value"),
+        "data-agnes-column": attr(el, "value"),
         "data-agnes-format": format === "percent" || format === "currency" ? format : "number"
       });
     }
@@ -1122,7 +1122,7 @@
   }
 
   function traceCell(cell, column, numeric) {
-    cell.setAttribute("data-agnes-field", column);
+    cell.setAttribute("data-agnes-column", column);
     cell.setAttribute("data-agnes-format", numeric ? "number" : "text");
   }
 
@@ -1168,8 +1168,9 @@
     var marks = [];
     shown.forEach(function (row) {
       var tr = node("tr");
-      var rowKey = keyIndex >= 0 && row[keyIndex] !== null && row[keyIndex] !== undefined ? String(row[keyIndex]) : "";
-      if (rowKey && rowKey.length <= 200) {
+      var hasKey = keyIndex >= 0 && row[keyIndex] !== null && row[keyIndex] !== undefined;
+      var rowKey = hasKey ? String(row[keyIndex]) : "";
+      if (hasKey && rowKey.length <= 200) {
         tr.setAttribute("data-agnes-key", rowKey);
         if (typeof row[keyIndex] === "number" || typeof row[keyIndex] === "boolean") { tr.setAttribute("data-agnes-key-type", typeof row[keyIndex]); }
       }
@@ -1177,7 +1178,7 @@
       indexes.forEach(function (index, i) {
         var raw = index >= 0 ? row[index] : null;
         var text = raw === null || raw === undefined ? "" : numeric[i] ? formatNumber(toNumber(raw), "number", "") : String(raw);
-        var traced = index >= 0 && columns[i].length <= 200 && (!rowKey || rowKey.length <= 200);
+        var traced = index >= 0 && columns[i].length <= 200 && rowKey.length <= 200;
         if (!mark || i !== buttonAt) {
           var plain = node("td", numeric[i] ? "agnes-num" : "", text);
           if (traced) { traceCell(plain, columns[i], numeric[i]); }

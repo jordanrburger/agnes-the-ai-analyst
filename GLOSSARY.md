@@ -748,7 +748,7 @@ A bar chart or table in an Artifact that sets a Reader parameter from the bar or
 _Avoid_: Drill-down, cross-filter, slicer
 
 **Number trace**:
-The list of numbers an Artifact page shows that say which result cell they come from (query, result, key column, key, column), taken from the page by `Agnes.trace()`, a render with a trace, or a Pick. Agnes reads each cell again itself, as the person asking and at the time they ask, and calls the number *verified* only when the text on screen matches that cell; *mismatch* when it does not; *unverified* when it cannot read the cell for them. The page's own list is never evidence on its own.
+The list of numbers an Artifact page shows that say which result cell they come from (query, result, key column, key, column), read from the screen by the render browser itself in a render with a trace, or reported by the page for a Pick or `Agnes.trace()`. Agnes reads each cell again itself, as the person asking and at the time they ask, and calls the number *verified* only when the text matches that cell; *mismatch* when it does not; *unverified* when it cannot read the cell for them. Only a render's own reading checks the screen; what the page reports is the author's claim.
 _Avoid_: Lineage, provenance (a query's sources), number check
 
 **Execution scope**:

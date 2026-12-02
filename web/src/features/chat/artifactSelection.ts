@@ -131,6 +131,7 @@ const CELL_KEYS: readonly string[] = [
   'format',
   'source',
   'text',
+  'separators',
 ]
 const CELL_FORMATS: readonly string[] = ['number', 'percent', 'currency', 'text']
 const CELL_SOURCES: readonly string[] = ['component', 'author', 'static']
@@ -166,6 +167,11 @@ const readCell = (value: unknown, query: unknown): { ok: boolean; value: Raw | n
   if (value.selector !== undefined && !isText(value.selector, CAPS.cellSelector, true))
     return { ok: false, value: null }
   if (value.text !== undefined && !isText(value.text, CAPS.cellText, true))
+    return { ok: false, value: null }
+  if (
+    value.separators !== undefined &&
+    (typeof value.separators !== 'string' || value.separators.length !== 2)
+  )
     return { ok: false, value: null }
   const out: Raw = {}
   for (const key of CELL_KEYS) if (value[key] !== undefined) out[key] = value[key]

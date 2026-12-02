@@ -38,6 +38,24 @@ class _Page:
         self.started = clock.now
         self.trace = None
         self.trace_args: list = []
+        self.scripts: list = []
+        self.worlds: list = []
+        self.context = SimpleNamespace(new_cdp_session=self._cdp)
+
+    async def _cdp(self, page):
+        async def send(method, params=None):
+            if method == "Page.getFrameTree":
+                return {"frameTree": {"frame": {"id": "main"}}}
+            if method == "Page.createIsolatedWorld":
+                self.worlds.append(params["worldName"])
+                return {"executionContextId": 7}
+            self.trace_args.append(params)
+            return {"result": {"value": self.trace() if self.trace else None}}
+
+        async def detach():
+            return None
+
+        return SimpleNamespace(send=send, detach=detach)
 
     def on(self, name, handler) -> None:
         self.handlers[name] = handler
@@ -61,15 +79,13 @@ class _Page:
         self.clock.now += timeout / 1000
         raise TimeoutError("waiting for function")
 
-    async def evaluate(self, script, arg=None):
+    async def evaluate(self, script):
         self.clock.now += self.evaluate_cost
+        self.scripts.append(script)
         if self.frozen:
             await asyncio.Event().wait()
         if script == driver.SETTLED_JS:
             return self.observe(self.clock.now - self.started)
-        if script == driver.TRACE_JS:
-            self.trace_args.append(arg)
-            return self.trace() if self.trace else None
         return {"horizontal_overflow": False, "text_chars": 10, "document_height": 800}
 
     async def screenshot(self, *, timeout, **_kwargs) -> bytes:
@@ -489,6 +505,7 @@ _CELL = {
     "format": "number",
     "text": "5",
     "source": "component",
+    "separators": ",.",
 }
 
 
@@ -496,7 +513,7 @@ def _traced_spec() -> dict:
     return {**_spec(1), "trace": True, "trace_max_elements": 50, "trace_selector": "#main"}
 
 
-def test_r6_a_trace_read_while_the_data_moved_is_read_again_with_the_next_screenshot(clock):
+def test_f2_the_trace_is_read_in_an_isolated_world_and_again_with_the_next_screenshot(clock):
     calls: list[int] = []
     query = [{"name": "a", "state": "ready", "rows": 1, "generation": 1}]
 
@@ -505,27 +522,35 @@ def test_r6_a_trace_read_while_the_data_moved_is_read_again_with_the_next_screen
         return _state(settled=True, generation=1 if len(calls) <= 2 else 2, queries=query)
 
     browser = _Browser(clock, [observe])
-    browser.trace = lambda: {"generation": 1 if len(calls) <= 2 else 2, "elements": [_CELL], "total": 1}
+    browser.trace = lambda: {"scope_found": True, "elements": [_CELL], "total": 1}
 
     (result,) = asyncio.run(driver.render_all(browser, _traced_spec(), clock.now + 60, []))
 
-    assert browser.pages[0].shots == 2
-    assert browser.pages[0].trace_args[-1] == {"max_elements": 50, "selector": "#main"}
+    page = browser.pages[0]
+    assert page.shots == 2 and page.worlds == [driver.TRACE_WORLD, driver.TRACE_WORLD]
+    assert page.trace_args[-1]["contextId"] == 7 and '"selector": "#main"' in page.trace_args[-1]["expression"]
+    assert not any("Agnes.trace" in str(script) for script in page.scripts)
     assert result["trace"]["state"] == "collected"
     assert (result["trace"]["generation_at_trace"], result["trace"]["generation_at_screenshot"]) == (2, 2)
     assert "unstable" not in result["live_data"] and "trace" not in result["live_data"]
 
 
-def test_r6_a_trace_that_never_matches_its_screenshot_is_unstable(clock):
+def test_a_missing_screenshot_generation_leaves_the_trace_unstable_and_live_data_alone(clock):
+    calls: list[int] = []
     query = [{"name": "a", "state": "ready", "rows": 1, "generation": 1}]
-    browser = _Browser(clock, [lambda elapsed: _state(settled=True, generation=1, queries=query)])
-    browser.trace = lambda: {"generation": 9, "elements": [_CELL], "total": 1}
+
+    def observe(elapsed: float) -> dict | None:
+        calls.append(1)
+        return None if len(calls) in (4, 8) else _state(settled=True, generation=1, queries=query)
+
+    browser = _Browser(clock, [observe])
+    browser.trace = lambda: {"scope_found": True, "elements": [_CELL], "total": 1}
 
     (result,) = asyncio.run(driver.render_all(browser, _traced_spec(), clock.now + 60, []))
 
     assert browser.pages[0].shots == 2
     assert result["trace"]["state"] == "unstable"
-    assert result["live_data"]["unstable"] is True
+    assert "unstable" not in result["live_data"]
 
 
 def test_a_trace_on_a_page_without_the_runtime_is_unobservable(clock):
@@ -534,3 +559,59 @@ def test_a_trace_on_a_page_without_the_runtime_is_unobservable(clock):
     (result,) = asyncio.run(driver.render_all(browser, _traced_spec(), clock.now + 60, []))
 
     assert result["trace"] == {"state": "unobservable", "reason": "no_live_data_runtime"}
+
+
+_DOM_HARNESS = r"""
+const TRACE = __TRACE__;
+class Node {
+  constructor(tag, attrs, text, style, rect) {
+    this.tagName = tag.toUpperCase(); this.attrs = attrs || {}; this.children = []; this.parentElement = null;
+    this.nodeType = 1; this.innerText = text || ''; this.style = Object.assign({display: 'block', visibility: 'visible', opacity: '1'}, style || {});
+    this.rect = rect || {left: 10, top: 10, width: 50, height: 20}; this.id = this.attrs.id || '';
+  }
+  add(child) { child.parentElement = this; this.children.push(child); return child; }
+  get previousElementSibling() { const s = this.parentElement ? this.parentElement.children : []; return s[s.indexOf(this) - 1] || null; }
+  getAttribute(k) { return k in this.attrs ? String(this.attrs[k]) : null; }
+  hasAttribute(k) { return k in this.attrs; }
+  matches(sel) { return sel.split(',').some(one => { const k = one.trim().slice(1, -1); return k in this.attrs; }); }
+  closest(sel) { for (let n = this; n; n = n.parentElement) { if (n.matches(sel)) { return n; } } return null; }
+  contains(o) { for (let n = o; n; n = n.parentElement) { if (n === this) { return true; } } return false; }
+  querySelectorAll(sel) { const out = []; const walk = n => n.children.forEach(c => { if (c.matches(sel)) { out.push(c); } walk(c); }); walk(this); return out; }
+  querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
+  getClientRects() { for (let n = this; n; n = n.parentElement) { if (n.style.display === 'none') { return []; } } return [this.rect]; }
+  getBoundingClientRect() { return {left: this.rect.left, top: this.rect.top, width: this.rect.width, height: this.rect.height}; }
+}
+const body = new Node('body');
+const root = body.add(new Node('div', {id: 'k', 'data-agnes-query': 'q', 'data-agnes-source': 'component', 'data-agnes-result': 'r1'}));
+root.add(new Node('div', {'data-agnes-column': 'value', 'data-agnes-format': 'number'}, '120'));
+const faded = body.add(new Node('div', {}, '', {opacity: '0'}));
+faded.add(new Node('span', {'data-agnes-query': 'q', 'data-agnes-column': 'value'}, '999'));
+body.add(new Node('span', {'data-agnes-query': 'q', 'data-agnes-column': 'value'}, '777', {}, {left: 10, top: 5000, width: 50, height: 20}));
+const still = body.add(new Node('div', {'data-agnes-dataset': 'plan', 'data-agnes-source': 'static'}));
+still.add(new Node('b', {'data-agnes-column': 'target'}, '50'));
+global.document = {querySelectorAll: s => body.querySelectorAll(s), querySelector: s => body.querySelector(s)};
+global.window = {scrollX: 0, scrollY: 0, innerWidth: 1280, innerHeight: 800};
+global.getComputedStyle = n => n.style;
+global.CSS = {escape: v => v};
+const out = TRACE({max_elements: 10, clip: null, selector: null});
+console.log(JSON.stringify(out));
+"""
+
+
+def test_hidden_ancestors_and_cells_outside_the_screenshot_are_never_traced():
+    import json
+    import shutil
+    import subprocess
+
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node is needed to run the trace script")
+    script = _DOM_HARNESS.replace("__TRACE__", driver.TRACE_DOM_JS.replace("function (o)", "(function (o)", 1) + ")")
+    run = subprocess.run([node, "-"], input=script, capture_output=True, text=True, timeout=20, check=False)
+    assert run.returncode == 0, run.stderr
+    out = json.loads(run.stdout.strip().splitlines()[-1])
+    assert [(e["query"], e["text"], e["source"], e["result"]) for e in out["elements"]] == [
+        ("q", "120", "component", "r1"),
+        ("plan", "50", "static", None),
+    ]
+    assert out["hidden"] == 2 and out["elements"][0]["selector"] == "#k > div:nth-of-type(1)"

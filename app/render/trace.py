@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+from datetime import datetime
 from typing import Any
 
 from src.artifacts.number_trace import BindingInvalid, answer, parse_binding
@@ -11,6 +12,7 @@ logger = logging.getLogger(__name__)
 
 STATES = frozenset({"collected", "unstable", "unobservable"})
 RUNNER_WITHOUT_TRACE = "runner_without_trace"
+RENDER = "render"
 MAX_SELECTOR = 300
 MAX_REASON = 64
 _CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
@@ -49,6 +51,10 @@ def _empty(state: str, reason: str | None) -> dict[str, Any]:
     }
 
 
+def _bytes(value: Any) -> int:
+    return len(json.dumps(value, ensure_ascii=False).encode("utf-8"))
+
+
 def stored(raw: Any, *, reported: bool, max_elements: int, max_bytes: int) -> dict[str, Any]:
     if not reported:
         return _empty("unobservable", RUNNER_WITHOUT_TRACE)
@@ -60,26 +66,15 @@ def stored(raw: Any, *, reported: bool, max_elements: int, max_bytes: int) -> di
         return _empty("unobservable", "selector_not_found")
     listed = raw.get("elements")
     items: list[Any] = listed if isinstance(listed, list) else []
-    kept: list[dict[str, Any]] = []
+    parsed: list[dict[str, Any]] = []
     dropped = 0
-    size = 2
-    cut = False
     for item in items:
-        if len(kept) >= max_elements:
-            cut = True
-            break
         try:
-            piece = parse_binding(item).descriptor()
-        except BindingInvalid:
+            parsed.append(parse_binding(item).descriptor())
+        except (BindingInvalid, TypeError, ValueError):
             dropped += 1
-            continue
-        size += len(json.dumps(piece, ensure_ascii=False)) + 1
-        if size > max_bytes:
-            cut = True
-            break
-        kept.append(piece)
-    total = max(_count(raw.get("total")), len(kept) + dropped)
-    return {
+    total = max(_count(raw.get("total")), len(parsed) + dropped)
+    envelope: dict[str, Any] = {
         "state": raw["state"],
         "reason": None,
         "generation_at_trace": _generation(raw.get("generation_at_trace")),
@@ -88,33 +83,80 @@ def stored(raw: Any, *, reported: bool, max_elements: int, max_bytes: int) -> di
         "hidden": _count(raw.get("hidden")),
         "untraced": _count(raw.get("untraced")),
         "dropped": dropped,
-        "truncated": cut or raw.get("truncated") is True or total > len(kept) + dropped,
-        "elements": kept,
+        "truncated": True,
+        "elements": [],
     }
+    size = _bytes(envelope)
+    kept: list[dict[str, Any]] = []
+    for piece in parsed[:max_elements]:
+        extra = _bytes(piece) + (1 if kept else 0)
+        if size + extra > max_bytes:
+            break
+        kept.append(piece)
+        size += extra
+    envelope["elements"] = kept
+    envelope["truncated"] = raw.get("truncated") is True or len(kept) < len(parsed) or total > len(parsed) + dropped
+    return envelope
 
 
-def for_reader(entry: dict[str, Any], artifact: dict | None, viewer: Any) -> dict[str, Any]:
+def resolve_report(
+    report: list[dict[str, Any]],
+    artifact: dict | None,
+    reader: Any,
+    *,
+    version: int | None,
+    observed_at: datetime | None,
+) -> list[dict[str, Any]]:
     from src.artifacts import number_trace
 
+    places: list[tuple[int, int]] = []
     bindings = []
-    for item in entry.get("elements") or []:
-        try:
-            bindings.append(parse_binding(item))
-        except BindingInvalid:
-            continue
-    if artifact is None:
-        answers = [answer(b, "not_found", "artifact_unavailable") for b in bindings]
+    for at, item in enumerate(report):
+        trace = item.get("trace")
+        for index, raw in enumerate(trace.get("elements") or [] if isinstance(trace, dict) else []):
+            try:
+                bindings.append(parse_binding(raw))
+            except (BindingInvalid, TypeError, ValueError):
+                continue
+            places.append((at, index))
+    if artifact is None or reader is None:
+        answers = [answer(b, "refused", "access_changed", observed_by=RENDER) for b in bindings]
     else:
         try:
-            answers = number_trace.resolve(artifact, bindings, viewer) if bindings else []
+            answers = number_trace.resolve(
+                artifact, bindings, reader, version=version, observed_at=observed_at, observed_by=RENDER
+            )
         except Exception:
             logger.warning("render: a trace could not be resolved", exc_info=True)
-            answers = [answer(b, "refused", "unavailable") for b in bindings]
-    verdicts = [a["verdict"] for a in answers]
-    return {
-        **entry,
-        "elements": answers,
-        "verified": verdicts.count("verified"),
-        "mismatch": verdicts.count("mismatch"),
-        "unverified": verdicts.count("unverified"),
-    }
+            answers = [answer(b, "refused", "unavailable", observed_by=RENDER) for b in bindings]
+    resolved: dict[int, list[dict[str, Any]]] = {}
+    for (at, _index), item in zip(places, answers, strict=True):
+        resolved.setdefault(at, []).append(item)
+    out = []
+    for at, item in enumerate(report):
+        trace = item.get("trace")
+        if not isinstance(trace, dict):
+            out.append(item)
+            continue
+        cells = resolved.get(at, [])
+        verdicts = [c["verdict"] for c in cells]
+        out.append(
+            {
+                **item,
+                "trace": {
+                    **trace,
+                    "elements": cells,
+                    "verified": verdicts.count("verified"),
+                    "mismatch": verdicts.count("mismatch"),
+                    "unverified": verdicts.count("unverified"),
+                },
+            }
+        )
+    return out
+
+
+def summary(report: list[dict[str, Any]]) -> dict[str, int] | None:
+    traces = [item["trace"] for item in report if isinstance(item.get("trace"), dict)]
+    if not traces:
+        return None
+    return {key: sum(int(t.get(key) or 0) for t in traces) for key in ("verified", "mismatch", "unverified")}

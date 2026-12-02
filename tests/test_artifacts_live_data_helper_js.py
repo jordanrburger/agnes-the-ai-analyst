@@ -1333,7 +1333,7 @@ Object.assign(scenarios, {
     const marks = kpi => {
       const value = find(kpi, 'agnes-value');
       return {query: value.attrs['data-agnes-query'], result: value.attrs['data-agnes-result'] || null,
-        field: value.attrs['data-agnes-field'], format: value.attrs['data-agnes-format'],
+        field: value.attrs['data-agnes-column'], format: value.attrs['data-agnes-format'],
         source: value.attrs['data-agnes-source'], keyField: value.attrs['data-agnes-key-field'] || null};
     };
     return {plain: marks(plain), august: marks(august), september: marks(september)};
@@ -1358,7 +1358,9 @@ Object.assign(scenarios, {
       hasAttribute(k) { return k in this.attrs; }
       setAttribute(k, v) { this.attrs[k] = String(v); }
       removeAttribute(k) { delete this.attrs[k]; }
-      matches(sel) { return sel[0] === '#' ? this.id === sel.slice(1) : sel.slice(1, -1) in this.attrs; }
+      matches(sel) {
+        return sel.split(',').some(one => one[0] === '#' ? this.id === one.slice(1) : one.trim().slice(1, -1) in this.attrs);
+      }
       closest(sel) { for (let n = this; n; n = n.parentElement) { if (n.matches(sel)) { return n; } } return null; }
       contains(other) { for (let n = other; n; n = n.parentElement) { if (n === this) { return true; } } return false; }
       querySelectorAll(sel) {
@@ -1375,9 +1377,11 @@ Object.assign(scenarios, {
       'data-agnes-key-field': 'region', 'data-agnes-source': 'component'}));
     const table = root.add(new Node('table'));
     const first = table.add(new Node('tr', {'data-agnes-key': '42', 'data-agnes-key-type': 'number'}));
-    first.add(new Node('td', {'data-agnes-field': 'amount', 'data-agnes-format': 'number'}, '1,200'));
+    const priced = first.add(new Node('td', {'data-agnes-column': 'amount', 'data-agnes-format': 'number'}, '1,200'));
     const second = table.add(new Node('tr', {'data-agnes-key': 'EU'}, '', false));
-    second.add(new Node('td', {'data-agnes-field': 'amount', 'data-agnes-format': 'number'}, '800'));
+    second.add(new Node('td', {'data-agnes-column': 'amount', 'data-agnes-format': 'number'}, '800'));
+    const blank = table.add(new Node('tr', {'data-agnes-key': ''}, '', false));
+    const unnamed = blank.add(new Node('td', {'data-agnes-column': 'amount'}, '5'));
     body.add(new Node('div', {'data-agnes-query': 'revenue'}, 'chart'));
     const card = body.add(new Node('p', {}, ''));
     Agnes.bind(card, 'revenue', null, {field: 'amount', format: 'currency', result: 'not a result id'});
@@ -1388,8 +1392,26 @@ Object.assign(scenarios, {
     const all = Agnes.trace();
     const scoped = Agnes.trace({selector: '#rev'});
     const capped = Agnes.trace({max_elements: 1});
+    const picked = Agnes.trace({element: priced}).elements[0];
+    const empty = Agnes.trace({element: unnamed}).elements[0];
     return {all, scoped: scoped.elements.length, capped: [capped.elements.length, capped.total, capped.truncated],
-      generation: all.generation === Agnes.settled().generation};
+      generation: all.generation === Agnes.settled().generation, picked: picked.selector, emptyKey: empty.key};
+  },
+
+  async a_table_keeps_an_empty_key_apart_from_a_missing_one() {
+    routes = {'GET /': [[200, {mode: 'shared', queries: [{name: 'a'}]}]],
+      'GET /a': [[200, {columns: ['id', 'value'], rows: [['', 10], [null, 20]], result_id: 's1'}]]};
+    const defined = loadComponents();
+    await settle();
+    const table = new defined['agnes-table']();
+    table.setAttribute('query', 'a');
+    table.setAttribute('key', 'id');
+    table.connectedCallback();
+    await settle();
+    const rows = [];
+    const walk = el => { if (el.tagName === 'TR' && el.children.some(c => c.tagName === 'TD')) { rows.push(el.attrs); } el.children.forEach(walk); };
+    walk(table);
+    return rows.map(attrs => ('data-agnes-key' in attrs ? attrs['data-agnes-key'] : null));
   },
 
   async returned_rows_are_copies_of_the_retained_result() {
@@ -1401,7 +1423,9 @@ Object.assign(scenarios, {
     first.rows[0][0] = 999;
     first.verification.status = 'verified';
     const kept = await Agnes.verification('a');
-    return {verification: kept.status, reads: count('GET /a')};
+    kept.status = 'verified';
+    const again = await Agnes.verification('a');
+    return {verification: kept.status === 'verified' && again.status, reads: count('GET /a')};
   },
 });
 
@@ -3609,6 +3633,7 @@ def test_trace_lists_each_visible_bound_cell_with_its_typed_key_and_never_a_valu
             "format": "number",
             "text": "1,200",
             "source": "component",
+            "separators": ",.",
         },
         {
             "selector": "body > p:nth-of-type(1)",
@@ -3620,9 +3645,11 @@ def test_trace_lists_each_visible_bound_cell_with_its_typed_key_and_never_a_valu
             "format": "currency",
             "text": "$ 1,200.00",
             "source": "author",
+            "separators": ",.",
         },
     ]
-    assert (trace["hidden"], trace["untraced"], trace["total"], trace["truncated"]) == (1, 1, 2, False)
+    assert (trace["hidden"], trace["untraced"], trace["total"], trace["truncated"]) == (2, 1, 2, False)
+    assert result["picked"] == trace["elements"][0]["selector"] and result["emptyKey"] == ""
     assert result["scoped"] == 1
     assert result["capped"] == [1, 2, True]
     assert result["generation"] is True
@@ -3631,3 +3658,7 @@ def test_trace_lists_each_visible_bound_cell_with_its_typed_key_and_never_a_valu
 def test_r5_author_changes_to_returned_rows_never_reach_the_retained_result():
     result = _run("returned_rows_are_copies_of_the_retained_result")
     assert result == {"verification": "unverified", "reads": 1}
+
+
+def test_an_empty_table_key_stays_apart_from_a_missing_one():
+    assert _run("a_table_keeps_an_empty_key_apart_from_a_missing_one") == ["", None]

@@ -635,6 +635,10 @@ def _resolve_queries(
     return resolved, dropped
 
 
+READER_BROWSER = "reader_browser"
+_ABSENT = frozenset({"no_snapshot", "refresh_required"})
+
+
 def _resolve_cell(
     user: Any,
     pub: dict,
@@ -643,6 +647,7 @@ def _resolve_cell(
     dropped: list[dict[str, str]],
     *,
     session_id: str | None,
+    version: int,
 ) -> dict[str, Any] | None:
     from app.auth.session_binding import session_context
     from src.artifacts import number_trace
@@ -653,7 +658,8 @@ def _resolve_cell(
         return None
     if not any(d.name == binding.query for d in data):
         reason = next((d["reason"] for d in dropped if d["name"] == binding.query), "unavailable")
-        return answer(binding, "refused", reason)
+        if not (binding.result and reason in _ABSENT):
+            return answer(binding, "refused", reason, observed_by=READER_BROWSER)
     reader = (user, SessionReaders(session_id)) if session_id else user
     try:
         return number_trace.resolve(
@@ -662,10 +668,12 @@ def _resolve_cell(
             user,
             disclosed_to=reader,
             http_request=session_context(session_id) if session_id else None,
+            version=version,
+            observed_by=READER_BROWSER,
         )[0]
     except Exception:
         logger.warning("selection grounding: a picked cell could not be resolved", exc_info=True)
-        return answer(binding, "refused", "unavailable")
+        return answer(binding, "refused", "unavailable", observed_by=READER_BROWSER)
 
 
 def ground_rich(user: Any, binding: Any, sel: RichSelection, *, session_id: str | None = None) -> GroundedRich:
@@ -679,7 +687,7 @@ def ground_rich(user: Any, binding: Any, sel: RichSelection, *, session_id: str 
     verified = sel.has_text and squash(sel.text) in text
     data, dropped = _resolve_queries(user, pub, target, sel, session_id=session_id)
     head = pub.get("head_version")
-    cell = _resolve_cell(user, pub, sel, data, dropped, session_id=session_id)
+    cell = _resolve_cell(user, pub, sel, data, dropped, session_id=session_id, version=int(target.version))
     return GroundedRich(
         cell=cell,
         selection=sel,
@@ -765,11 +773,11 @@ def render_rich(grounded: GroundedRich, question: str) -> str:
     if grounded.cell is not None:
         lines.append(
             "Its cell entry names the one number the document says the picked element shows (query, result, "
-            "key column, key, field and format are the document's own declarations, and text is what the "
-            "screen showed) with the server's resolution of it for this reader: state, value (the raw value "
-            "the server read from that result) and verdict, which is verified only when the text on screen "
-            "matches that value and mismatch when it does not. An unverified or mismatched number is the "
-            "document's claim, not a fact."
+            "key column, key, field, format and the text are the document's own claims, reported by the "
+            "reader's browser where author code runs) with the server's resolution of it for this reader: "
+            "state and value (the raw value the server read from that result). Its verdict only compares "
+            "that value with the text the page reported: verified means the claim is consistent, never that "
+            "the screen was checked; mismatch means the page's claim disagrees with the source."
         )
     if grounded.images or grounded.image_errors:
         lines.append(

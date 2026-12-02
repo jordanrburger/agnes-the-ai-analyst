@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import UTC, datetime
+
 import pytest
 
 from src.artifacts.errors import ArtifactError
@@ -16,6 +18,7 @@ class _Live:
     def __init__(self, mode_rows):
         self.snapshot_rows = mode_rows
         self.viewer_results: dict[str, dict] = {}
+        self.gated_versions: list = []
 
     def manifest(self, artifact):
         return _Manifest()
@@ -23,10 +26,11 @@ class _Live:
     def snapshot(self, artifact, name, *, viewer=None):
         return self.snapshot_rows
 
-    def viewer_inspection_gate(self, artifact, user, http_request=None):
+    def viewer_inspection_gate(self, artifact, user, http_request=None, rendered_version=None):
+        self.gated_versions.append(rendered_version)
         return None
 
-    def get_viewer_result(self, artifact, result_id, user, *, http_request=None):
+    def get_viewer_result(self, artifact, result_id, user, *, http_request=None, rendered_version=None):
         found = self.viewer_results.get(result_id)
         if found is None:
             raise ArtifactError("result_unavailable", 404, "no such result")
@@ -42,20 +46,20 @@ class _Runs:
 
 
 def _run(result_id, value):
-    return {
-        "state": "ready",
-        "query": "revenue",
-        "columns": ["value"],
-        "rows": [[value]],
-        "result_id": result_id,
-        "verification": UNVERIFIED,
-    }
+    return {"state": "ready", "query": "revenue", "columns": ["value"], "rows": [[value]], "result_id": result_id}
 
 
 @pytest.fixture
 def world(monkeypatch):
+    snapshot = {
+        "columns": ["value"],
+        "rows": [[5]],
+        "result_id": "s1",
+        "refreshed_at": "2026-12-02T08:00:00+00:00",
+        "verification": UNVERIFIED,
+    }
     state = {
-        "live": _Live({"columns": ["value"], "rows": [[5]], "result_id": "s1", "verification": UNVERIFIED}),
+        "live": _Live(snapshot),
         "runs": _Runs({"r1": _run("r1", 7), "r2": _run("r2", 9)}),
         "audience": None,
     }
@@ -76,50 +80,58 @@ def _cell(**over):
     return CellBinding(**base)
 
 
-def test_r3_key_matches_only_the_key_column():
+def test_r3_a_typed_key_matches_only_its_own_type_in_the_key_column():
     columns = ["customer_id", "revenue"]
-    rows = [["7", 42], ["42", 10]]
     keyed = _cell(field="revenue", key_field="customer_id", key="42")
-    assert locate(columns, rows, False, keyed) == ("resolved", None, 10)
-    assert locate(columns, [[42, 5], [7, 42]], False, _cell(field="revenue", key_field="customer_id", key=42)) == (
+    assert locate(columns, [["7", 42], ["42", 10]], False, keyed) == ("resolved", None, 10)
+    assert locate(columns, [["42", 1], [42, 2]], False, keyed) == ("resolved", None, 1)
+    assert locate(columns, [[42, 2]], False, keyed) == ("not_found", "key_not_in_result", None)
+    by_number = _cell(field="revenue", key_field="customer_id", key=42)
+    assert locate(columns, [["42", 1], [42, 2]], False, by_number) == ("resolved", None, 2)
+    blank = _cell(field="revenue", key_field="customer_id", key="")
+    assert locate(columns, [["", 10], [None, 20]], False, blank) == ("resolved", None, 10)
+    assert locate(columns, [["", 10], [None, 20]], False, _cell(field="revenue", key_field="customer_id")) == (
         "resolved",
         None,
-        5,
+        20,
     )
     assert locate(["value"], [[5]], False, _cell()) == ("resolved", None, 5)
-    assert locate(columns, rows, False, _cell(field="revenue")) == ("ambiguous", "several_rows_without_key", None)
-    assert locate(columns, rows, False, _cell(field="revenue", key="42")) == (
-        "ambiguous",
-        "key_without_key_field",
-        None,
-    )
-    assert locate(columns, [*rows, ["42", 3]], False, keyed)[0] == "ambiguous"
+    assert locate(columns, [["7", 1], ["8", 2]], False, _cell(field="revenue"))[0] == "ambiguous"
     assert locate(columns, [["7", 42]], True, keyed) == ("incomplete", "result_truncated", None)
-    assert locate(columns, [["7", 42]], False, keyed) == ("not_found", "key_not_in_result", None)
 
 
-def test_r5_only_the_server_value_verifies_what_the_screen_shows():
-    assert answer(_cell(text="999"), "resolved", None, 120)["verdict"] == "mismatch"
-    assert answer(_cell(text="120"), "resolved", None, 120)["verdict"] == "verified"
-    assert answer(_cell(text="12.3%", format="percent"), "resolved", None, 0.1234)["verdict"] == "verified"
-    assert answer(_cell(text="1 234,57", format="number"), "resolved", None, 1234.567)["verdict"] == "verified"
-    assert answer(_cell(text="€1,234.50", format="currency"), "resolved", None, 1234.5)["verdict"] == "verified"
-    assert answer(_cell(text="1,234", format="number"), "resolved", None, 1234)["verdict"] == "verified"
-    assert answer(_cell(text="1,235", format="number"), "resolved", None, 1234)["verdict"] == "mismatch"
-    assert answer(_cell(text="EU", format="text"), "resolved", None, "EU")["verdict"] == "verified"
-    refused = answer(_cell(text="120"), "refused", "withheld")
-    assert refused["verdict"] == "unverified" and "value" not in refused
+@pytest.mark.parametrize(
+    ("text", "raw", "fmt", "separators", "verdict"),
+    [
+        ("120", 120, "number", ",.", "verified"),
+        ("1,234.57", 1234.567, "number", ",.", "verified"),
+        ("12.3%", 0.1234, "percent", ",.", "verified"),
+        ("-€1,234.50", -1234.5, "currency", ",.", "verified"),
+        ("1 234,57", 1234.567, "number", " ,", "verified"),
+        ("1,234 kg", 1234, "number", ",.", "verified"),
+        ("(empty)", None, "number", ",.", "verified"),
+        ("12,500", 12.5, "number", ",.", "mismatch"),
+        ("1,235", 1.2345, "number", ",.", "mismatch"),
+        ("120e9", 120, "number", ",.", "mismatch"),
+        ("120 or 999", 120, "number", ",.", "mismatch"),
+        ("12.3", 0.1234, "percent", ",.", "mismatch"),
+    ],
+)
+def test_number_text_must_parse_completely_in_the_page_locale(text, raw, fmt, separators, verdict):
+    assert answer(_cell(text=text, format=fmt, separators=separators), "resolved", None, raw)["verdict"] == verdict
 
 
 def test_a_browser_descriptor_is_typed_and_capped():
-    parsed = parse_binding({"query": "revenue", "field": "value", "key_field": "id", "key": 42, "source": "component"})
-    assert (parsed.key, parsed.result, parsed.format) == (42, None, None)
+    parsed = parse_binding({"query": "revenue", "field": "value", "key_field": "id", "key": "", "source": "component"})
+    assert (parsed.key, parsed.result, parsed.separators) == ("", None, ",.")
     for bad in (
         {"query": "revenue", "field": "value", "key": float("nan")},
         {"query": "revenue", "field": "value", "value": 5},
         {"query": "revenue", "field": "value", "result": "not an id"},
         {"query": "revenue", "field": "value", "source": "static", "result": "r1"},
-        {"query": "revenue", "field": "value", "format": "regex"},
+        {"query": "revenue", "field": "value", "source": []},
+        {"query": "revenue", "field": "value", "format": []},
+        {"query": "revenue", "field": "value", "separators": ".."},
         {"query": "revenue"},
     ):
         with pytest.raises(BindingInvalid):
@@ -150,11 +162,20 @@ def test_r2_two_cards_of_one_query_resolve_their_own_result(world):
     ]
 
 
+def test_a_binding_without_a_result_is_expired_once_the_snapshot_was_refreshed_after_the_render(world):
+    before = datetime(2026, 12, 2, 7, 0, tzinfo=UTC)
+    after = datetime(2026, 12, 2, 9, 0, tzinfo=UTC)
+    artifact = {"id": "a1", "data_mode": "shared"}
+    assert resolve(artifact, [_cell(text="5")], {"id": "u1"}, observed_at=before)[0]["state"] == "expired"
+    assert resolve(artifact, [_cell(text="5")], {"id": "u1"}, observed_at=after)[0]["state"] == "resolved"
+
+
 def test_r4_revoked_access_after_render_leaves_no_raw_value(world):
     viewer_artifact = {"id": "a1", "data_mode": "viewer"}
-    world["live"].viewer_results["v1"] = {**_run("v1", 7)}
-    before = resolve(viewer_artifact, [_cell(result="v1", text="7")], {"id": "u1"})[0]
+    world["live"].viewer_results["v1"] = _run("v1", 7)
+    before = resolve(viewer_artifact, [_cell(result="v1", text="7")], {"id": "u1"}, version=3)[0]
     assert (before["state"], before["value"]) == ("resolved", 7)
+    assert world["live"].gated_versions == [3]
     world["live"].viewer_results["v1"] = {"result_id": "v1", "query": "revenue", "state": "withheld", "reason": "x"}
     after = resolve(viewer_artifact, [_cell(result="v1", text="7")], {"id": "u1"})[0]
     assert after["state"] == "refused" and "value" not in after

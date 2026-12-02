@@ -1252,7 +1252,6 @@
 
   var bindingSignature = "";
   var TRACE_FORMATS = { number: true, percent: true, currency: true, text: true };
-  var TRACE_SOURCES = { component: true, "static": true };
   var TRACE_RESULT = /^[A-Za-z0-9_-]{1,64}$/;
   var TRACE_TEXT = 200;
   var TRACE_SELECTOR = 300;
@@ -1296,11 +1295,25 @@
 
   function shownOnScreen(el) {
     if (typeof el.getClientRects === "function" && el.getClientRects().length === 0) { return false; }
-    var style = typeof window.getComputedStyle === "function" ? window.getComputedStyle(el) : null;
-    if (style && (style.display === "none" || style.visibility === "hidden" || style.visibility === "collapse" || style.opacity === "0")) {
-      return false;
+    if (typeof window.getComputedStyle !== "function") { return true; }
+    var own = window.getComputedStyle(el);
+    if (own.visibility === "hidden" || own.visibility === "collapse") { return false; }
+    for (var node = el; node && node.nodeType === 1; node = node.parentElement) {
+      var style = window.getComputedStyle(node);
+      if (style.display === "none" || parseFloat(style.opacity) === 0) { return false; }
     }
     return true;
+  }
+
+  function numberSeparators() {
+    var found = ",.";
+    try {
+      new Intl.NumberFormat().formatToParts(12345.6).forEach(function (part) {
+        if (part.type === "group") { found = part.value + found.charAt(1); }
+        if (part.type === "decimal") { found = found.charAt(0) + part.value; }
+      });
+    } catch (err) { return ",."; }
+    return found;
   }
 
   function nearAttr(el, root, name) {
@@ -1312,10 +1325,10 @@
   function typedKey(found) {
     if (!found) { return null; }
     var type = found.el.getAttribute("data-agnes-key-type");
-    var text = found.value;
+    var text = String(found.value);
     if (type === "number" && text.trim() !== "" && isFinite(Number(text))) { return Number(text); }
     if (type === "boolean" && (text === "true" || text === "false")) { return text === "true"; }
-    return text;
+    return text.slice(0, 200);
   }
 
   function shownText(el) {
@@ -1324,16 +1337,17 @@
   }
 
   function traceEntry(el) {
-    var root = typeof el.closest === "function" ? el.closest("[data-agnes-query]") : null;
+    var root = typeof el.closest === "function" ? el.closest("[data-agnes-query],[data-agnes-dataset]") : null;
     if (!root) { return null; }
-    var query = String(root.getAttribute("data-agnes-query") || "").trim().slice(0, 64);
-    var field = boundName(el.getAttribute("data-agnes-field"));
+    var dataset = root.getAttribute("data-agnes-dataset");
+    var query = String((dataset !== null ? dataset : root.getAttribute("data-agnes-query")) || "").trim().slice(0, 64);
+    var field = boundName(el.getAttribute("data-agnes-column"));
     if (!query || !field) { return null; }
     var keyField = nearAttr(el, root, "data-agnes-key-field");
     var format = nearAttr(el, root, "data-agnes-format");
     var source = nearAttr(el, root, "data-agnes-source");
     var result = nearAttr(el, root, "data-agnes-result");
-    var sourceName = source && TRACE_SOURCES[source.value] === true ? source.value : "author";
+    var sourceName = dataset !== null ? "static" : source && source.value === "component" ? "component" : "author";
     return {
       selector: selectorOf(el),
       query: query,
@@ -1343,20 +1357,25 @@
       field: field,
       format: format && TRACE_FORMATS[format.value] === true ? format.value : null,
       text: shownText(el),
-      source: sourceName
+      source: sourceName,
+      separators: numberSeparators()
     };
   }
 
   function traceElements(options) {
     var limit = Math.floor(Number(options.max_elements));
     limit = limit > 0 ? Math.min(limit, TRACE_MAX_ELEMENTS) : TRACE_DEFAULT_ELEMENTS;
+    if (options.element) {
+      var single = options.element.nodeType === 1 ? traceEntry(options.element) : null;
+      return { generation: requestLog.generation, scope_found: !!single, elements: single ? [single] : [], hidden: 0, untraced: 0, total: single ? 1 : 0, truncated: false };
+    }
     var scope = document;
     if (typeof options.selector === "string" && options.selector) {
       try { scope = document.querySelector(options.selector); } catch (err) { scope = null; }
       if (!scope) { return { generation: requestLog.generation, scope_found: false, elements: [], hidden: 0, untraced: 0, total: 0, truncated: false }; }
     }
-    var cells = Array.prototype.slice.call(scope.querySelectorAll("[data-agnes-field]"));
-    if (scope !== document && typeof scope.matches === "function" && scope.matches("[data-agnes-field]")) { cells.unshift(scope); }
+    var cells = Array.prototype.slice.call(scope.querySelectorAll("[data-agnes-column]"));
+    if (scope !== document && typeof scope.matches === "function" && scope.matches("[data-agnes-column]")) { cells.unshift(scope); }
     var elements = [];
     var hidden = 0;
     var total = 0;
@@ -1369,7 +1388,7 @@
     });
     var untraced = 0;
     Array.prototype.slice.call(scope.querySelectorAll("[data-agnes-query]")).forEach(function (el) {
-      if (!el.querySelector("[data-agnes-field]") && !el.hasAttribute("data-agnes-field") && shownOnScreen(el)) { untraced += 1; }
+      if (!el.querySelector("[data-agnes-column]") && !el.hasAttribute("data-agnes-column") && shownOnScreen(el)) { untraced += 1; }
     });
     return {
       generation: requestLog.generation,
@@ -1526,7 +1545,7 @@
           forgetSeed(name);
           return Agnes.data(name).then(function (fresh) { return (fresh && fresh.verification) || null; });
         }
-        return current;
+        return copyBody(current);
       });
     },
 
@@ -1720,7 +1739,9 @@
       /* The key is the ROW the element shows: binding without one means
          "no row" — a stale key from an earlier bind must not survive a
          rebind to another query. */
-      if (key !== undefined && key !== null && String(key).trim()) {
+      if (typeof key === "string") {
+        el.setAttribute("data-agnes-key", key.slice(0, 200));
+      } else if (key !== undefined && key !== null && String(key).trim()) {
         el.setAttribute("data-agnes-key", String(key).trim().slice(0, 200));
       } else {
         el.removeAttribute("data-agnes-key");
@@ -1728,7 +1749,7 @@
       var keyType = query && (typeof key === "number" && isFinite(key) || typeof key === "boolean") ? typeof key : "";
       var options = query && opts && typeof opts === "object" ? opts : {};
       markAttr(el, "data-agnes-key-type", keyType);
-      markAttr(el, "data-agnes-field", boundName(options.field));
+      markAttr(el, "data-agnes-column", boundName(options.field));
       markAttr(el, "data-agnes-key-field", boundName(options.key_field));
       markAttr(el, "data-agnes-format", TRACE_FORMATS[options.format] === true ? options.format : "");
       markAttr(el, "data-agnes-result", typeof options.result === "string" && TRACE_RESULT.test(options.result) ? options.result : "");

@@ -64,7 +64,9 @@ class RenderTraceCellOut(BaseModel):
     field: str
     format: Literal["number", "percent", "currency", "text"] | None = None
     source: Literal["component", "author", "static"]
-    text: str = Field(default="", description="What the screen showed, as the page reported it.")
+    text: str = Field(default="", description="What the render browser read from the screen, outside page code.")
+    separators: str = Field(default=",.", description="The group and decimal separators the page formats with.")
+    observed_by: str | None = Field(default=None, description="render: read by the render browser itself.")
     state: Literal["resolved", "ambiguous", "incomplete", "expired", "refused", "not_found"]
     reason: str | None = None
     value: Any = Field(
@@ -87,6 +89,12 @@ class RenderTraceOut(BaseModel):
     mismatch: int = 0
     unverified: int = 0
     elements: list[RenderTraceCellOut] = Field(default_factory=list)
+
+
+class RenderTraceSummaryOut(BaseModel):
+    verified: int = 0
+    mismatch: int = 0
+    unverified: int = 0
 
 
 class RenderViewportOut(BaseModel):
@@ -140,6 +148,7 @@ class RenderJobOut(BaseModel):
     config: RenderConfigOut
     viewports: list[RenderViewportOut] = Field(default_factory=list)
     live_data: RenderLiveDataOut | None = None
+    trace_summary: RenderTraceSummaryOut | None = None
     created_at: str | None = None
     started_at: str | None = None
     finished_at: str | None = None

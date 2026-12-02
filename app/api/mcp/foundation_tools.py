@@ -21156,8 +21156,10 @@ def register_foundation_tools(
         trace (artifact only) also lists, per viewport, each visible number
         bound to live data as the page showed it just before the screenshot:
         selector, query, result id, key column, key, field, format, the text
-        on screen and source (component, author or static); selector limits
-        it to one CSS selector. The server then reads each number's raw value
+        on screen (read by the render browser itself, outside the page's own
+        scripts, only for elements visible in the screenshot) and source
+        (component, author or static); selector limits it to one CSS
+        selector, and trace_summary counts the verdicts. The server then reads each number's raw value
         for you, now, under your current access: state resolved, ambiguous,
         incomplete, expired, refused or not_found, value, and verdict
         verified (the screen text matches that value), mismatch or

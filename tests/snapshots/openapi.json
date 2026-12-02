@@ -139455,6 +139455,16 @@
           "target": {
             "$ref": "#/components/schemas/RenderTargetOut"
           },
+          "trace_summary": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RenderTraceSummaryOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "viewports": {
             "items": {
               "$ref": "#/components/schemas/RenderViewportOut"
@@ -139743,6 +139753,18 @@
             ],
             "title": "Key Field"
           },
+          "observed_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "render: read by the render browser itself.",
+            "title": "Observed By"
+          },
           "query": {
             "title": "Query",
             "type": "string"
@@ -139774,6 +139796,12 @@
             "title": "Selector",
             "type": "string"
           },
+          "separators": {
+            "default": ",.",
+            "description": "The group and decimal separators the page formats with.",
+            "title": "Separators",
+            "type": "string"
+          },
           "source": {
             "enum": [
               "component",
@@ -139797,7 +139825,7 @@
           },
           "text": {
             "default": "",
-            "description": "What the screen showed, as the page reported it.",
+            "description": "What the render browser read from the screen, outside page code.",
             "title": "Text",
             "type": "string"
           },
@@ -139921,6 +139949,27 @@
           "state"
         ],
         "title": "RenderTraceOut",
+        "type": "object"
+      },
+      "RenderTraceSummaryOut": {
+        "properties": {
+          "mismatch": {
+            "default": 0,
+            "title": "Mismatch",
+            "type": "integer"
+          },
+          "unverified": {
+            "default": 0,
+            "title": "Unverified",
+            "type": "integer"
+          },
+          "verified": {
+            "default": 0,
+            "title": "Verified",
+            "type": "integer"
+          }
+        },
+        "title": "RenderTraceSummaryOut",
         "type": "object"
       },
       "RenderViewportOut": {

@@ -238,6 +238,21 @@ def binding_authority(job_id: str, subject: str, artifact: dict) -> tuple[Any, s
     return (current, level, job) if current is not None else None
 
 
+def trace_authority(job: dict[str, Any], artifact: dict) -> Any:
+    from app.render import principal as render_principal
+
+    try:
+        access = job_level(job, artifact, for_data=True)
+        if access is None:
+            return None
+        user, _level = access
+        if job.get("principal") is None:
+            return _with_context(user, job)
+        return render_principal.current(job["principal"])
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def binding_holds(job_id: str, subject: str) -> bool:
     from src.repositories import artifacts_repo, render_jobs_repo
 

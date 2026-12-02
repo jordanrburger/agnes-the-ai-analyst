@@ -426,23 +426,49 @@ def job_for_caller(user: Any, job_id: str) -> dict[str, Any]:
     return job
 
 
-def _traced_artifact(job: dict[str, Any]) -> dict | None:
-    from src.repositories import artifacts_repo
+def _traced_artifact(job: dict[str, Any], viewer: Any) -> tuple[dict | None, Any]:
+    from app.artifacts.access import human_id
 
-    if job.get("target_kind") != "artifact":
+    if job.get("target_kind") != "artifact" or viewer is None:
+        return None, None
+    if str(human_id(viewer) or "") != str(job.get("user_id") or ""):
+        return None, None
+    ref = str((job.get("config") or {}).get("ref") or job.get("artifact_id") or "")
+    try:
+        artifact, _level = _readable_artifact(viewer, ref)
+    except RenderRefused:
+        return None, None
+    if str(artifact["id"]) != str(job.get("artifact_id")):
+        return None, None
+    return artifact, grants.trace_authority(job, artifact)
+
+
+def _finished_at(job: dict[str, Any]) -> datetime | None:
+    raw = job.get("finished_at")
+    if not raw:
         return None
-    return artifacts_repo().get(str(job.get("artifact_id") or ""))
+    try:
+        stamp = datetime.fromisoformat(str(raw))
+    except ValueError:
+        return None
+    return stamp if stamp.tzinfo is not None else stamp.replace(tzinfo=UTC)
 
 
 def public_view(job: dict[str, Any], viewer: Any = None) -> dict[str, Any]:
     index = {int(e["idx"]): e for e in _repo().evidence_index(str(job["id"]))}
     viewports = []
-    traced = any(isinstance(item.get("trace"), dict) for item in job.get("report") or [])
-    artifact = _traced_artifact(job) if traced else None
-    for item in job.get("report") or []:
-        entry = dict(item)
-        if isinstance(entry.get("trace"), dict):
-            entry["trace"] = render_trace.for_reader(entry["trace"], artifact, viewer)
+    report = [dict(item) for item in job.get("report") or []]
+    if any(isinstance(item.get("trace"), dict) for item in report):
+        artifact, reader = _traced_artifact(job, viewer)
+        version = job.get("version_number")
+        report = render_trace.resolve_report(
+            report,
+            artifact,
+            reader,
+            version=int(version) if version is not None else None,
+            observed_at=_finished_at(job),
+        )
+    for entry in report:
         idx = entry.pop("screenshot_idx", None)
         shot = index.get(int(idx)) if isinstance(idx, int) else None
         entry["screenshot"] = (
@@ -475,6 +501,7 @@ def public_view(job: dict[str, Any], viewer: Any = None) -> dict[str, Any]:
         "config": {k: v for k, v in (job.get("config") or {}).items() if k not in _CALLER_KEYS},
         "viewports": viewports,
         "live_data": live_data.overall(viewports),
+        "trace_summary": render_trace.summary(viewports),
         "created_at": job.get("created_at"),
         "started_at": job.get("started_at"),
         "finished_at": job.get("finished_at"),

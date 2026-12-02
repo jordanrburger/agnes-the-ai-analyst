@@ -3,6 +3,7 @@ from __future__ import annotations
 import math
 import re
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
 from src.artifacts.errors import ArtifactError
@@ -18,11 +19,15 @@ FORMATS = frozenset({"number", "percent", "currency", "text"})
 STATES = ("resolved", "ambiguous", "incomplete", "expired", "refused", "not_found")
 VERDICTS = ("verified", "mismatch", "unverified")
 RESULT_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
-_FIELDS = frozenset({"selector", "query", "result", "key_field", "key", "field", "format", "source", "text"})
-_NUMBER_TOKEN = re.compile(r"\d[\d.,'’   ]*\d|\d")
-_GROUP_SPACES = re.compile(r"[\s  '’]")
-_NUMERIC_TEXT = re.compile(r"^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$")
-_NULL_TEXT = frozenset({"", "—", "-", "null"})
+_FIELDS = frozenset(
+    {"selector", "query", "result", "key_field", "key", "field", "format", "source", "text", "separators"}
+)
+DEFAULT_SEPARATORS = ",."
+_GROUPS = frozenset({",", ".", " ", "\u00a0", "\u202f", "'", "\u2019"})
+_SPACES = frozenset({" ", "\u00a0", "\u202f"})
+_MINUS = ("-", "\u2212")
+_DIGITS = re.compile(r"\d")
+_NULL_TEXT = frozenset({"", "\u2014", "(empty)"})
 
 
 class BindingInvalid(ValueError):
@@ -43,6 +48,7 @@ class CellBinding:
     key: Key = None
     format: str | None = None
     text: str = ""
+    separators: str = DEFAULT_SEPARATORS
 
     def descriptor(self) -> dict[str, Any]:
         return {
@@ -55,6 +61,7 @@ class CellBinding:
             "format": self.format,
             "source": self.source,
             "text": self.text,
+            "separators": self.separators,
         }
 
 
@@ -104,7 +111,7 @@ def parse_binding(raw: Any) -> CellBinding:
     field = _name(raw.get("field"), MAX_FIELD, required=True)
     assert query is not None and field is not None
     source = raw.get("source", "author")
-    if source not in SOURCES:
+    if not isinstance(source, str) or source not in SOURCES:
         raise BindingInvalid("source")
     result = raw.get("result")
     if result is not None and (not isinstance(result, str) or not RESULT_ID.match(result)):
@@ -112,8 +119,17 @@ def parse_binding(raw: Any) -> CellBinding:
     if source == "static" and result is not None:
         raise BindingInvalid("result")
     fmt = raw.get("format")
-    if fmt is not None and fmt not in FORMATS:
+    if fmt is not None and (not isinstance(fmt, str) or fmt not in FORMATS):
         raise BindingInvalid("format")
+    separators = raw.get("separators", DEFAULT_SEPARATORS)
+    if (
+        not isinstance(separators, str)
+        or len(separators) != 2
+        or separators[0] not in _GROUPS
+        or separators[1] not in (",", ".")
+        or separators[0] == separators[1]
+    ):
+        raise BindingInvalid("separators")
     return CellBinding(
         query=query,
         field=field,
@@ -124,6 +140,7 @@ def parse_binding(raw: Any) -> CellBinding:
         key=_key(raw.get("key")),
         format=fmt,
         text=_short_text(raw.get("text"), MAX_TEXT),
+        separators=separators,
     )
 
 
@@ -138,14 +155,9 @@ def _cell(row: Any, index: int) -> Any:
 
 
 def _as_number(value: Any) -> float | None:
-    if isinstance(value, bool):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    if isinstance(value, (int, float)):
-        return float(value) if math.isfinite(value) else None
-    if isinstance(value, str) and _NUMERIC_TEXT.match(value.strip()):
-        parsed = float(value.strip())
-        return parsed if math.isfinite(parsed) else None
-    return None
+    return float(value) if math.isfinite(value) else None
 
 
 def same_key(cell: Any, key: Key) -> bool:
@@ -153,14 +165,10 @@ def same_key(cell: Any, key: Key) -> bool:
         return cell is None
     if isinstance(key, bool) or isinstance(cell, bool):
         return isinstance(key, bool) and isinstance(cell, bool) and key == cell
-    if isinstance(key, (int, float)):
-        number = None if isinstance(cell, str) else _as_number(cell)
-        return number is not None and number == float(key)
-    if isinstance(cell, str):
-        return cell == key
+    if isinstance(key, str):
+        return isinstance(cell, str) and cell == key
     number = _as_number(cell)
-    wanted = _as_number(key)
-    return number is not None and wanted is not None and number == wanted
+    return number is not None and number == float(key)
 
 
 def locate(columns: Any, rows: list[Any], truncated: bool, binding: CellBinding) -> tuple[str, str | None, Any]:
@@ -189,27 +197,38 @@ def locate(columns: Any, rows: list[Any], truncated: bool, binding: CellBinding)
     return "not_found", "key_not_in_result", None
 
 
-def _readings(text: str) -> list[tuple[float, int]]:
-    match = _NUMBER_TOKEN.search(text)
-    if match is None:
-        return []
-    negative = any(mark in text[: match.start()] for mark in ("-", "−")) or text.strip().startswith("(")
-    body = _GROUP_SPACES.sub("", match.group(0))
-    seps = [ch for ch in body if ch in ".,"]
-    sign = -1.0 if negative else 1.0
-    if not seps:
-        return [(sign * float(body), 0)]
-    out: list[tuple[float, int]] = []
-    last = max(body.rfind("."), body.rfind(","))
-    decimal = body[last]
-    group = "," if decimal == "." else "."
-    head, tail = body[:last], body[last + 1 :]
-    if body.count(decimal) == 1 and all(ch == group for ch in seps[:-1]) and tail.isdigit():
-        out.append((sign * float(head.replace(group, "") + "." + tail), len(tail)))
-    parts = re.split(r"[.,]", body)
-    if len(set(seps)) == 1 and all(len(part) == 3 for part in parts[1:]) and 1 <= len(parts[0]) <= 3:
-        out.append((sign * float("".join(parts)), 0))
-    return out
+def _grouped(head: str, group: str) -> str | None:
+    if group in _SPACES:
+        for space in _SPACES:
+            head = head.replace(space, group)
+    if group not in head:
+        return head if head.isdigit() else None
+    parts = head.split(group)
+    if not (1 <= len(parts[0]) <= 3) or not all(p.isdigit() for p in parts):
+        return None
+    return "".join(parts) if all(len(p) == 3 for p in parts[1:]) else None
+
+
+def reading(text: str, separators: str) -> tuple[float, int, str] | None:
+    group, decimal = separators[0], separators[1]
+    first = _DIGITS.search(text)
+    if first is None:
+        return None
+    allowed = set("0123456789") | {decimal, group} | (set(_SPACES) if group in _SPACES else set())
+    end = first.start()
+    while end < len(text) and text[end] in allowed:
+        end += 1
+    body = text[first.start() : end].rstrip("".join(_SPACES) + group)
+    prefix, suffix = text[: first.start()], text[first.start() + len(body) :]
+    if _DIGITS.search(prefix) or _DIGITS.search(suffix) or body.count(decimal) > 1:
+        return None
+    head, _, tail = body.partition(decimal)
+    digits = _grouped(head, group)
+    if digits is None or (decimal in body and not tail.isdigit()):
+        return None
+    value = float(digits + "." + tail) if tail else float(digits)
+    sign = -1.0 if any(mark in prefix for mark in _MINUS) else 1.0
+    return sign * value, len(tail), prefix + suffix
 
 
 def _text_of(raw: Any) -> str:
@@ -218,20 +237,23 @@ def _text_of(raw: Any) -> str:
     return str(raw)
 
 
-def consistent(displayed: str, raw: Any, fmt: str | None) -> bool:
+def consistent(displayed: str, raw: Any, fmt: str | None, separators: str = DEFAULT_SEPARATORS) -> bool:
     shown = " ".join(displayed.split())
     if raw is None:
         return shown in _NULL_TEXT
     if isinstance(raw, bool):
         return shown.lower() == ("true" if raw else "false")
-    if fmt == "text" or (fmt is None and isinstance(raw, str)):
-        return shown == " ".join(_text_of(raw).split())
     number = _as_number(raw)
-    if number is None:
+    if fmt == "text" or number is None:
         return shown == " ".join(_text_of(raw).split())
+    found = reading(displayed.strip(), separators)
+    if found is None:
+        return False
+    value, places, rest = found
+    if fmt == "percent" and "%" not in rest:
+        return False
     expected = number * 100 if fmt == "percent" else number
-    slack = 1e-9 * max(1.0, abs(expected))
-    return any(abs(value - expected) <= 0.5 * 10 ** (-digits) + slack for value, digits in _readings(shown))
+    return abs(value - expected) <= 0.5 * 10 ** (-places) + 1e-9 * max(1.0, abs(expected))
 
 
 def _bounded_value(raw: Any) -> Any:
@@ -244,11 +266,16 @@ def _bounded_value(raw: Any) -> Any:
     return _bounded_value(str(raw))
 
 
-def answer(binding: CellBinding, state: str, reason: str | None, raw: Any = None) -> dict[str, Any]:
+def answer(
+    binding: CellBinding, state: str, reason: str | None, raw: Any = None, observed_by: str | None = None
+) -> dict[str, Any]:
     out: dict[str, Any] = {**binding.descriptor(), "state": state, "reason": reason}
+    if observed_by is not None:
+        out["observed_by"] = observed_by
     if state == "resolved":
         out["value"] = _bounded_value(raw)
-        out["verdict"] = "verified" if consistent(binding.text, raw, binding.format) else "mismatch"
+        matches = consistent(binding.text, raw, binding.format, binding.separators)
+        out["verdict"] = "verified" if matches else "mismatch"
     else:
         out["verdict"] = "unverified"
     return out
@@ -262,10 +289,27 @@ def _refusal_state(exc: ArtifactError) -> str:
     return "refused"
 
 
+def _after(stamp: Any, moment: datetime) -> bool:
+    try:
+        parsed = datetime.fromisoformat(str(stamp))
+    except ValueError:
+        return False
+    if parsed.tzinfo is None or moment.tzinfo is None:
+        return False
+    return parsed > moment
+
+
 def _fetch(
-    artifact: dict, binding: CellBinding, viewer: Any, disclosed_to: Any, http_request: Any, live: Any
+    artifact: dict,
+    binding: CellBinding,
+    viewer: Any,
+    disclosed_to: Any,
+    http_request: Any,
+    live: Any,
+    version: int | None,
+    observed_at: datetime | None,
 ) -> _Fetched:
-    from src.artifacts.action_inputs import _from_result_id, _from_snapshot
+    from src.artifacts.action_inputs import _from_snapshot
     from src.artifacts.audience import require_audience
     from src.artifacts.filtered_runs import filtered_runs
     from src.source_access.refusals import SourceAccessRefusal
@@ -282,12 +326,21 @@ def _fetch(
         if mode == "viewer":
             if not isinstance(viewer, dict):
                 return failed("refused", "sign_in_required")
-            if live.viewer_inspection_gate(artifact, viewer, http_request) is not None:
+            if live.viewer_inspection_gate(artifact, viewer, http_request, rendered_version=version) is not None:
                 return failed("refused", "held_for_review")
         else:
             require_audience(artifact, reader=disclosed_to, status_code=403)
+        found: dict[str, Any] | None = None
         if binding.result:
-            found = _from_result_id(artifact, binding.result, viewer, http_request, live, filtered_runs(), disclosed_to)
+            if mode == "viewer":
+                try:
+                    found = live.get_viewer_result(
+                        artifact, binding.result, viewer, http_request=http_request, rendered_version=version
+                    )
+                except ArtifactError:
+                    found = None
+            if found is None:
+                found = filtered_runs().action_result(artifact, binding.result, viewer, disclosed_to=disclosed_to)
             if found is None and mode == "shared":
                 current = _from_snapshot(artifact, binding.query, viewer, live)
                 found = current if (current or {}).get("result_id") == binding.result else None
@@ -297,6 +350,8 @@ def _fetch(
             found = _from_snapshot(artifact, binding.query, viewer, live)
             if found is None:
                 return failed("not_found", "no_result")
+            if observed_at is not None and _after(found.get("computed_at"), observed_at):
+                return failed("expired", "refreshed_since")
     except SourceAccessRefusal as exc:
         return failed("refused", str(exc.reason))
     except ArtifactError as exc:
@@ -324,6 +379,9 @@ def resolve(
     *,
     disclosed_to: Any = None,
     http_request: Any = None,
+    version: int | None = None,
+    observed_at: datetime | None = None,
+    observed_by: str | None = None,
 ) -> list[dict[str, Any]]:
     from src.artifacts.live_data import live_data_service
 
@@ -333,15 +391,15 @@ def resolve(
     out: list[dict[str, Any]] = []
     for binding in bindings:
         if binding.source == "static":
-            out.append(answer(binding, "not_found", "static_data"))
+            out.append(answer(binding, "not_found", "static_data", observed_by=observed_by))
             continue
         slot = (binding.query, binding.result)
         if slot not in fetched:
-            fetched[slot] = _fetch(artifact, binding, viewer, audience, http_request, live)
+            fetched[slot] = _fetch(artifact, binding, viewer, audience, http_request, live, version, observed_at)
         result = fetched[slot]
         if result.state != "resolved":
-            out.append(answer(binding, result.state, result.reason))
+            out.append(answer(binding, result.state, result.reason, observed_by=observed_by))
             continue
         state, reason, raw = locate(result.columns, result.rows, result.truncated, binding)
-        out.append(answer(binding, state, reason, raw))
+        out.append(answer(binding, state, reason, raw, observed_by=observed_by))
     return out

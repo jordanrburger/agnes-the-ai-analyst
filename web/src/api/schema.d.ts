@@ -49542,6 +49542,7 @@ export interface components {
             started_at?: string | null;
             status: "queued" | "running" | "done" | "failed" | "cancelled";
             target: components["schemas"]["RenderTargetOut"];
+            trace_summary?: components["schemas"]["RenderTraceSummaryOut"] | null;
             viewports?: components["schemas"]["RenderViewportOut"][];
         };
         RenderJobs: {
@@ -49580,10 +49581,12 @@ export interface components {
             format?: ("number" | "percent" | "currency" | "text") | null;
             key?: string | number | boolean | null;
             key_field?: string | null;
+            observed_by?: string | null;
             query: string;
             reason?: string | null;
             result?: string | null;
             selector: string;
+            separators: string;
             source: "component" | "author" | "static";
             state: "resolved" | "ambiguous" | "incomplete" | "expired" | "refused" | "not_found";
             text: string;
@@ -49602,6 +49605,11 @@ export interface components {
             total: number;
             truncated: boolean;
             untraced: number;
+            unverified: number;
+            verified: number;
+        };
+        RenderTraceSummaryOut: {
+            mismatch: number;
             unverified: number;
             verified: number;
         };

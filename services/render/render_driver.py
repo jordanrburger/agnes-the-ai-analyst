@@ -28,7 +28,92 @@ EVALUATE_LIMIT_S = 2.0
 SAFETY_S = 1.0
 DEFAULT_CAPTURE_RESERVE_S = 10.0
 SETTLED_JS = "() => (window.Agnes && typeof window.Agnes.settled === 'function') ? window.Agnes.settled() : null"
-TRACE_JS = "(o) => (window.Agnes && typeof window.Agnes.trace === 'function') ? window.Agnes.trace(o) : null"
+TRACE_DOM_JS = """function (o) {
+  var FORMATS = {number: 1, percent: 1, currency: 1, text: 1};
+  var RESULT = /^[A-Za-z0-9_-]{1,64}$/;
+  var view = o.clip || {x: window.scrollX, y: window.scrollY, width: window.innerWidth, height: window.innerHeight};
+  function name(v) { v = typeof v === "string" ? v.trim() : ""; return v && v.length <= 200 ? v : null; }
+  function selectorOf(el) {
+    var parts = [];
+    for (var n = el; n && n.nodeType === 1; n = n.parentElement) {
+      if (n.id) { parts.unshift("#" + CSS.escape(n.id)); break; }
+      var i = 1;
+      for (var s = n.previousElementSibling; s; s = s.previousElementSibling) { if (s.tagName === n.tagName) { i += 1; } }
+      parts.unshift(n.tagName.toLowerCase() + (n.parentElement ? ":nth-of-type(" + i + ")" : ""));
+    }
+    var joined = parts.join(" > ");
+    return joined.length <= 300 ? joined : "";
+  }
+  function near(el, root, attr) { var h = el.closest("[" + attr + "]"); return h && root.contains(h) ? h : null; }
+  function shown(el) {
+    if (!el.getClientRects().length || getComputedStyle(el).visibility !== "visible") { return false; }
+    for (var n = el; n; n = n.parentElement) {
+      var style = getComputedStyle(n);
+      if (style.display === "none" || parseFloat(style.opacity) === 0) { return false; }
+    }
+    var r = el.getBoundingClientRect();
+    var x = r.left + window.scrollX, y = r.top + window.scrollY;
+    return r.width > 0 && r.height > 0 && x < view.x + view.width && x + r.width > view.x &&
+      y < view.y + view.height && y + r.height > view.y;
+  }
+  var seps = ",.";
+  new Intl.NumberFormat().formatToParts(12345.6).forEach(function (p) {
+    if (p.type === "group") { seps = p.value + seps.charAt(1); }
+    if (p.type === "decimal") { seps = seps.charAt(0) + p.value; }
+  });
+  function typedKey(holder) {
+    if (!holder) { return null; }
+    var key = holder.getAttribute("data-agnes-key");
+    var type = holder.getAttribute("data-agnes-key-type");
+    if (type === "number" && key.trim() !== "" && isFinite(Number(key))) { return Number(key); }
+    if (type === "boolean" && (key === "true" || key === "false")) { return key === "true"; }
+    return key.slice(0, 200);
+  }
+  function entry(el) {
+    var root = el.closest("[data-agnes-query],[data-agnes-dataset]");
+    if (!root) { return null; }
+    var dataset = root.getAttribute("data-agnes-dataset");
+    var query = name(dataset !== null ? dataset : root.getAttribute("data-agnes-query"));
+    var column = name(el.getAttribute("data-agnes-column"));
+    if (!query || query.length > 64 || !column) { return null; }
+    var keyField = near(el, root, "data-agnes-key-field");
+    var format = near(el, root, "data-agnes-format");
+    var source = near(el, root, "data-agnes-source");
+    var result = near(el, root, "data-agnes-result");
+    var origin = dataset !== null ? "static" : source && source.getAttribute("data-agnes-source") === "component" ? "component" : "author";
+    var resultId = result ? result.getAttribute("data-agnes-result") : "";
+    var formatName = format ? format.getAttribute("data-agnes-format") : "";
+    return {
+      selector: selectorOf(el), query: query,
+      result: origin !== "static" && RESULT.test(resultId) ? resultId : null,
+      key_field: keyField ? name(keyField.getAttribute("data-agnes-key-field")) : null,
+      key: typedKey(near(el, root, "data-agnes-key")), field: column,
+      format: FORMATS[formatName] === 1 ? formatName : null, source: origin,
+      text: String(el.innerText || "").replace(/\\s+/g, " ").trim().slice(0, 200), separators: seps
+    };
+  }
+  var scope = document;
+  if (o.selector) {
+    try { scope = document.querySelector(o.selector); } catch (err) { scope = null; }
+    if (!scope) { return {scope_found: false, elements: [], hidden: 0, untraced: 0, total: 0, truncated: false}; }
+  }
+  var cells = Array.prototype.slice.call(scope.querySelectorAll("[data-agnes-column]"));
+  if (scope !== document && scope.matches("[data-agnes-column]")) { cells.unshift(scope); }
+  var elements = [], hidden = 0, total = 0;
+  cells.forEach(function (el) {
+    var item = entry(el);
+    if (!item) { return; }
+    if (!shown(el)) { hidden += 1; return; }
+    total += 1;
+    if (elements.length < o.max_elements) { elements.push(item); }
+  });
+  var untraced = 0;
+  Array.prototype.slice.call(scope.querySelectorAll("[data-agnes-query]")).forEach(function (el) {
+    if (!el.hasAttribute("data-agnes-column") && !el.querySelector("[data-agnes-column]") && shown(el)) { untraced += 1; }
+  });
+  return {scope_found: true, elements: elements, hidden: hidden, untraced: untraced, total: total, truncated: total > elements.length};
+}"""
+TRACE_WORLD = "agnes-render-trace"
 METRICS_JS = (
     "() => ({horizontal_overflow: document.documentElement.scrollWidth > window.innerWidth + 1,"
     " text_chars: (document.body ? document.body.innerText.length : 0),"
@@ -164,13 +249,12 @@ class _Unanswered(Exception):
     pass
 
 
-async def _evaluate(page, script: str, deadline: float, page_errors: list, arg: object = None) -> object:
+async def _evaluate(page, script: str, deadline: float, page_errors: list) -> object:
     limit = min(EVALUATE_LIMIT_S, deadline - SAFETY_S - CAPTURE_RESERVE_S - _now())
     if limit <= 0:
         raise _Unanswered
     try:
-        call = page.evaluate(script) if arg is None else page.evaluate(script, arg)
-        return await asyncio.wait_for(call, timeout=limit)
+        return await asyncio.wait_for(page.evaluate(script), timeout=limit)
     except asyncio.TimeoutError:
         _push(page_errors, "page did not answer: script evaluation timed out")
         raise _Unanswered from None
@@ -227,51 +311,94 @@ async def _generation(page, deadline: float, page_errors: list) -> object:
     return None if observed is None else observed.get("generation")
 
 
-async def collect_trace(page, options: dict, deadline: float, page_errors: list) -> dict:
+async def _isolated(page, script: str, arg: dict) -> object:
+    session = await page.context.new_cdp_session(page)
     try:
-        value = await _evaluate(page, TRACE_JS, deadline, page_errors, options)
-    except Exception:  # noqa: BLE001
+        tree = await session.send("Page.getFrameTree")
+        world = await session.send(
+            "Page.createIsolatedWorld", {"frameId": tree["frameTree"]["frame"]["id"], "worldName": TRACE_WORLD}
+        )
+        answer = await session.send(
+            "Runtime.evaluate",
+            {
+                "expression": f"({script})({json.dumps(arg)})",
+                "contextId": world["executionContextId"],
+                "returnByValue": True,
+            },
+        )
+    finally:
+        try:
+            await session.detach()
+        except Exception:  # noqa: BLE001
+            pass
+    if answer.get("exceptionDetails"):
+        raise RuntimeError("trace script failed")
+    return (answer.get("result") or {}).get("value")
+
+
+async def observe_dom(page, options: dict, deadline: float, page_errors: list) -> dict:
+    limit = min(EVALUATE_LIMIT_S, deadline - SAFETY_S - CAPTURE_RESERVE_S - _now())
+    if limit <= 0:
+        return {"state": "unobservable", "reason": "no_time_to_check"}
+    try:
+        value = await asyncio.wait_for(_isolated(page, TRACE_DOM_JS, options), timeout=limit)
+    except asyncio.TimeoutError:
+        _push(page_errors, "page did not answer: trace timed out")
         return {"state": "unobservable", "reason": "page_did_not_answer"}
+    except Exception:  # noqa: BLE001
+        return {"state": "unobservable", "reason": "trace_failed"}
     if not isinstance(value, dict):
-        return {"state": "unobservable", "reason": "no_trace_runtime"}
+        return {"state": "unobservable", "reason": "trace_failed"}
     elements = value.get("elements")
-    return {**value, "elements": elements if isinstance(elements, list) else [], "state": "collected"}
+    return {**value, "elements": elements if isinstance(elements, list) else [], "state": "observed"}
 
 
-def _traced(trace: dict | None, before: object, after: object) -> dict | None:
-    if trace is None or trace.get("state") != "collected":
-        return trace
-    return {**trace, "generation_at_trace": trace.get("generation"), "generation_at_screenshot": after}
+def _with_trace(live: dict, taken: dict | None, state: str, before: object, after: object) -> dict:
+    if taken is None:
+        return live
+    if taken.get("state") == "unobservable":
+        return {**live, "trace": taken}
+    return {
+        **live,
+        "trace": {**taken, "state": state, "generation_at_trace": before, "generation_at_screenshot": after},
+    }
 
 
 async def capture(
     page, shot_args: dict, deadline: float, until: float, live: dict, page_errors: list, trace: dict | None = None
 ) -> tuple[bytes, dict]:
     if not live.get("runtime"):
-        out = {**live, "trace": {"state": "unobservable", "reason": "no_live_data_runtime"}} if trace else live
-        return await _shoot(page, shot_args, deadline, page_errors), out
+        png = await _shoot(page, shot_args, deadline, page_errors)
+        if trace is None:
+            return png, live
+        return png, {**live, "trace": {"state": "unobservable", "reason": "no_live_data_runtime"}}
     png = b""
-    traced: dict | None = None
+    taken: dict | None = None
+    before: object = None
+    after: object = None
+    measured = False
     for attempt in range(2):
         before = await _generation(page, deadline, page_errors)
-        taken = await collect_trace(page, trace, deadline, page_errors) if trace is not None else None
+        taken = await observe_dom(page, trace, deadline, page_errors) if trace is not None else None
         png = await _shoot(page, shot_args, deadline, page_errors)
         after = await _generation(page, deadline, page_errors)
         expected = (live.get("observed") or {}).get("generation")
-        traced = _traced(taken, before, after)
-        extra = {"trace": traced} if traced is not None else {}
-        if not png or before is None or after is None:
-            return png, {**live, **extra}
-        seen = before if taken is None or taken.get("state") != "collected" else taken.get("generation")
-        if before == after == expected == seen:
-            return png, {**{k: v for k, v in live.items() if k != "unstable"}, **extra}
+        measured = before is not None and after is not None
+        if not png:
+            lost = {"state": "unobservable", "reason": "no_screenshot"} if taken is not None else None
+            return png, _with_trace(live, lost, "", before, after)
+        if not measured and trace is None:
+            return png, live
+        if measured and before == after == expected:
+            return png, _with_trace(
+                {k: v for k, v in live.items() if k != "unstable"}, taken, "collected", before, after
+            )
         if attempt == 0:
             live = await wait_for_data(page, until, deadline, page_errors)
             if not live.get("runtime"):
-                return png, {**live, **extra}
-    if traced is not None and traced.get("state") == "collected":
-        traced = {**traced, "state": "unstable"}
-    return png, {**live, "unstable": True, **({"trace": traced} if traced is not None else {})}
+                lost = {"state": "unobservable", "reason": "no_live_data_runtime"} if taken is not None else None
+                return png, _with_trace(live, lost, "", before, after)
+    return png, _with_trace({**live, "unstable": True} if measured else live, taken, "unstable", before, after)
 
 
 async def render_one(browser, target: dict, spec: dict, deadline: float, remaining: int = 1) -> dict:
@@ -403,7 +530,7 @@ async def render_one(browser, target: dict, spec: dict, deadline: float, remaini
             shot_args.update({"full_page": True, "clip": {"x": 0, "y": 0, "width": target["width"], "height": height}})
         trace_options = None
         if spec.get("trace") is True:
-            trace_options = {"max_elements": int(spec.get("trace_max_elements") or 500)}
+            trace_options = {"max_elements": int(spec.get("trace_max_elements") or 500), "clip": shot_args.get("clip")}
             if isinstance(spec.get("trace_selector"), str) and spec["trace_selector"]:
                 trace_options["selector"] = spec["trace_selector"]
         png, live = await capture(page, shot_args, deadline, until, live, page_errors, trace_options)

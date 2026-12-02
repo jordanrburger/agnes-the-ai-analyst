@@ -725,3 +725,26 @@ def test_r3_a_picked_cell_is_matched_on_its_key_column_and_resolved_by_the_serve
 
     with pytest.raises(SelectionRefused):
         parse_rich_selection(_pick(binding={**cell, "query": "kpis"}))
+
+
+def test_a_picked_run_result_resolves_without_an_ordinary_snapshot(world, monkeypatch):
+    from app.chat.artifact_selection_rich import ground_rich, parse_rich_selection
+
+    run = {"state": "ready", "query": "lazy", "columns": ["value"], "rows": [[7]], "result_id": "r1"}
+    runs = type("Runs", (), {"action_result": lambda self, artifact, rid, reader, **kw: run if rid == "r1" else None})
+    monkeypatch.setattr(_Manifest, "names", frozenset({*ROWS, "lazy"}), raising=False)
+    monkeypatch.setattr(_Manifest, "get", lambda self, name: _Query(name))
+    monkeypatch.setattr("src.artifacts.filtered_runs.filtered_runs", lambda: runs())
+    cell = {"query": "lazy", "field": "value", "result": "r1", "source": "component", "text": "7"}
+
+    picked = ground_rich(
+        USER, BINDING, parse_rich_selection(_pick(text="7", query="lazy", chart=None, keys=[], binding=cell))
+    )
+    assert picked.dropped == [{"name": "lazy", "reason": "no_snapshot"}]
+    assert (picked.cell["state"], picked.cell["value"], picked.cell["observed_by"]) == ("resolved", 7, "reader_browser")
+
+    plain = {key: value for key, value in cell.items() if key != "result"}
+    unbound = ground_rich(
+        USER, BINDING, parse_rich_selection(_pick(text="7", query="lazy", chart=None, keys=[], binding=plain))
+    )
+    assert (unbound.cell["state"], unbound.cell["reason"]) == ("refused", "no_snapshot")

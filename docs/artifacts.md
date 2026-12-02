@@ -1335,59 +1335,81 @@ then refused, and a render claimed but not yet started is cancelled
 
 **Number trace.** A number on a page can say which result cell it shows.
 `Agnes.bind(el, name, key, {field, key_field, format, result})` writes
-`data-agnes-field` (the column), `data-agnes-key-field` (the key column the
-key belongs to), `data-agnes-format` (`number`, `percent`, `currency` or
-`text`), `data-agnes-result` (the result id of the rows drawn) and, for a
-number or boolean key, `data-agnes-key-type`; a rebind without them clears
-them. `<agnes-kpi>` marks its value and `<agnes-table>` its table and cells
-the same way, with `data-agnes-source="component"` and the result id of the
-run they drew, a filtered `Agnes.run()` result included; a component over a
-static `Agnes.dataset()` says `static` and names no result. Every snapshot and
-run answer carries its `result_id` (a shared snapshot's too), and
-`Agnes.data()` and `Agnes.run()` hand author code a copy, so changing the
-returned rows never changes what the page keeps. A KPI binds no key: one row
-means "the only row"; a result with several rows and no key is ambiguous.
+`data-agnes-column` (the column; forms keep their own `data-agnes-field`),
+`data-agnes-key-field` (the key column the key belongs to),
+`data-agnes-format` (`number`, `percent`, `currency` or `text`),
+`data-agnes-result` (the result id of the rows drawn) and, for a number or
+boolean key, `data-agnes-key-type`; a rebind without them clears them. A key
+is typed and kept as given: `"42"` never matches `42`, and an empty string is
+a key of its own, not a missing one. `<agnes-kpi>` marks its value and
+`<agnes-table>` its table and cells the same way, with
+`data-agnes-source="component"` and the result id of the run they drew, a
+filtered `Agnes.run()` result included. A component over a static
+`Agnes.dataset()` marks `data-agnes-dataset` instead of `data-agnes-query`, so
+Pick never treats a dataset name as a query; it names no result and resolves
+as `not_found` with reason `static_data`. Every snapshot and run answer
+carries its `result_id` (a shared snapshot's too), and `Agnes.data()`,
+`Agnes.run()` and `Agnes.verification()` hand author code a copy, so changing
+what they return never changes what the page keeps. A KPI binds no key: one
+row means "the only row"; a result with several rows and no key is ambiguous.
 
-`Agnes.trace({selector?, max_elements?})` lists, for each visible element
-with `data-agnes-field` inside a `data-agnes-query` element, its selector,
-query, result id, key column, typed key, field, format, the text on screen (at
-most 200 characters) and source (`component`, `author` or `static`), plus the
+`Agnes.trace({selector?, max_elements?, element?})` lists, for each visible
+element with `data-agnes-column` inside a bound element (an ancestor with
+`opacity: 0` hides it too), its selector, query, result id, key column, typed
+key, field, format, the text on screen (at most 200 characters), the page's
+number separators and source (`component`, `author` or `static`), plus the
 data generation, how many bound cells were hidden, how many query-bound
-elements name no field (`untraced`, a chart), the total and whether the list
-was cut. It reports what the page says; it never returns a raw value, and
-author code can change it.
+elements name no column (`untraced`, a chart), the total and whether the list
+was cut; `element` describes that one element. It reports what the page says;
+it never returns a raw value, and author code can change it, so nothing that
+needs evidence reads it.
 
 The server resolves a traced cell, never the browser: from (artifact,
-query, result id, key column, key, field), at read time, under the caller's
-current access, the same reads an action input takes (the reader's own viewer
-result or filtered run, or the shared snapshot whose `result_id` it is). A
-key matches only its key column, by type. The answer is `resolved`,
+version, query, result id, key column, key, field), at read time, under the
+caller's current access, with the version's own review hold, the same reads an
+action input takes (the reader's own viewer result or filtered run, or the
+shared snapshot whose `result_id` it is). A key matches only its key column,
+by type. A number bound without a result id that is read against a snapshot
+refreshed after it was seen is `expired`. The answer is `resolved`,
 `ambiguous` (several rows, or no key over several rows), `incomplete` (the
 result was cut before the row), `expired` (the result is no longer kept),
 `refused` (access or the audience no longer allows it) or `not_found`. Only a
-resolved cell carries its raw `value`, and its `verdict` is `verified` when the
-text on screen is that value under its format (numbers within the precision
-shown, either decimal separator, percent times 100) and `mismatch` otherwise;
-anything else is `unverified`.
+resolved cell carries its raw `value`, and its `verdict` is `verified` when
+the whole on-screen text reads as that value under its format and the page's
+own separators (numbers within the precision shown, percent times 100, a unit
+or currency sign without digits around it; `12,500` is never `12.5`,
+`120e9` and `120 or 999` are never `120`; a null cell shows as empty, `—` or
+`(empty)`) and `mismatch` otherwise; anything else is `unverified`.
 
 `artifact_render` (`trace: true`, optional `selector`), `agnes render --trace
-[--selector]` and `POST /api/render-jobs` collect the trace after live data
-settles and right before each screenshot, and check that the data generation
-was the same when the trace was read and when the screenshot was taken; when
-it moved, the render waits and captures once more, then reports the trace
-`unstable`. A page without the helper reports `unobservable`. The job stores
-only the trace (no raw value), at most `render.trace_max_elements` numbers and
-`render.trace_max_bytes` per viewport, reported as `truncated` past either;
-elements the page reported in any other shape are dropped and counted. Every
-read of the job (`GET /api/render-jobs/{id}`) resolves the numbers again for
-that caller, so access lost after the render removes the values. A trace is for
-an artifact version; a URL render with `trace` is refused. Like the rest of the
+[--selector]` and `POST /api/render-jobs` read the trace in the render
+browser itself, in an isolated script world the page's own code cannot reach,
+right before each screenshot: only elements visible inside the captured area,
+their text as the browser renders it. They check the data generation before
+and after the screenshot; when it moved or could not be read, the render waits
+and captures once more, then reports the trace `unstable` (live data is
+marked `unstable` only for its own reasons). A page without the helper reports
+`unobservable`. The job stores only that observation (no raw value), at most
+`render.trace_max_elements` numbers and `render.trace_max_bytes` UTF-8 bytes
+per viewport, reported as `truncated` past either; elements in any other
+shape are dropped and counted. Every read of the job (`GET
+/api/render-jobs/{id}`) resolves the numbers again, in one read per distinct
+result, for the person who asked for the render: with the authority the render
+itself read with (the person, narrowed to the credential surface recorded for
+the job), checked again now against their current access to the artifact and
+its sources, so a viewer-mode result the render kept is found for the PAT, MCP
+or CLI caller that reads it back, and lost access removes the values.
+`trace_summary` counts the verdicts of the whole render. A trace is for an
+artifact version; a URL render with `trace` is refused. Like the rest of the
 report, a finished trace stays readable after the switch is turned off.
 
-A Pick in Ask Agnes on a bound cell sends the same descriptor; the server
-resolves it the same way as the reader and adds a `cell` entry (state, value,
-verdict) next to the document's own declarations, and orders the query's rows
-by the key column only.
+A Pick in Ask Agnes on a bound cell sends the descriptor the page's own
+`Agnes.trace` gives for it, so its text is what the reader's browser reported
+(`observed_by: reader_browser`), an author claim, never a check of the screen.
+The server resolves it as the reader against the bound version, also when the
+cell shows a filtered run whose query has no ordinary snapshot, and adds a
+`cell` entry (state, value, verdict) next to the document's own declarations,
+and orders the query's rows by the key column only.
 
 **Reader-filtered runs of verified-metric entries.** A metric entry in
 `queries.json` can opt in with `"reader_filters": ["region", ...]` and
