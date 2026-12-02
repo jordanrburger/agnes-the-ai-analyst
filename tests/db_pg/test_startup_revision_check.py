@@ -544,7 +544,7 @@ def test_ensure_boots_a_database_stamped_with_an_earlier_personal_agent_merged_i
     script = ScriptDirectory.from_config(cfg)
     with pg_under_app.begin() as conn:
         with Operations.context(MigrationContext.configure(conn)):
-            script.get_revision("0719_personal_agent_merged").module.upgrade()
+            script.get_revision("0720_personal_agent_merged").module.upgrade()
         conn.execute(sa.text("SET LOCAL session_replication_role = replica"))
         conn.execute(
             sa.text(
