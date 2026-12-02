@@ -101,7 +101,7 @@ from app.auth.super_admin import super_admin_refusal
 from app.cursor import MAX_INT4, MAX_OFFSET, decode_cursor, encode_cursor, raise_invalid_cursor
 from app.observability.metrics import record_artifact_search
 from app import instance_config
-from src.artifacts import covers, page_tree, previews, semantic_search
+from src.artifacts import covers, lifecycle, page_tree, previews, semantic_search
 from src.artifacts.access_ends import UNSET
 from src.artifacts.data_reads import read_once_per_request
 from src.artifacts.embeds import publish_notices
@@ -156,6 +156,13 @@ def _service() -> Any:
 
 def _translate(exc: ArtifactError) -> HTTPException:
     return HTTPException(status_code=exc.status, detail=exc.as_dict())
+
+
+def _refuse_status_filter(status: str | None) -> None:
+    try:
+        lifecycle.refuse_status_filter(status)
+    except ArtifactError as exc:
+        raise _translate(exc) from exc
 
 
 def _actor(user: Any, *, level: str | None = None) -> dict:
@@ -799,6 +806,7 @@ def list_artifacts(
     """
     route_wall = time.perf_counter()
     route_cpu = time.thread_time()
+    _refuse_status_filter(status)
     uid = human_id(user)
     scope = pub_access.restricted_principal_scope(user)
     searching = bool(q and q.strip())
@@ -1061,6 +1069,7 @@ def list_facets(
     ``space``: rows per space the caller can read, as ``{space, title, count}``,
     absent while Spaces are off.
     """
+    _refuse_status_filter(status)
     uid = human_id(user)
     filters = _list_filters(
         user, view=view, tag=tag, keyword=keyword, watching=watching, made_by_agents=made_by_agents, origin=origin
@@ -1083,6 +1092,8 @@ def list_facets(
     )
     if not page_tree.enabled():
         facets.pop("origins", None)
+    if not lifecycle.status_enabled():
+        facets["status"] = {**facets["status"], "draft": None, "final": None}
     space_counts = facets.pop("spaces", [])
     if _spaces_on():
         facets["spaces"] = _readable_space_counts(user, svc, _with_chosen_space(space_counts, space))
@@ -1753,6 +1764,7 @@ def _viewer_status_bars() -> dict:
     return {
         "draft_mode": config.get("status_bars_draft_mode", "badge"),
         "expiry_warning_days": config.get("status_bars_expiry_warning_days", 14),
+        "status_enabled": lifecycle.status_enabled(),
     }
 
 

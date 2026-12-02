@@ -125,6 +125,32 @@ def test_any_later_version_makes_it_a_conflict_and_is_left_alone(state_backend, 
     assert head["head_version"] == 2
 
 
+def test_a_final_example_updates_only_while_the_instance_does_not_use_draft_final(
+    state_backend, seeded_app_both, monkeypatch
+):
+    _skip_unless_pg(state_backend)
+    import sqlalchemy as sa
+
+    from app import switches
+    from src.repositories import artifacts_repo
+
+    real = switches.switch_value
+    state = {"on": True}
+    monkeypatch.setattr(switches, "switch_value", lambda name: state["on"] if name == "artifact_status" else real(name))
+    c, admin = seeded_app_both["client"], _auth(seeded_app_both["admin_token"])
+    c.post(ENDPOINT, headers=admin)
+    with artifacts_repo().engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE artifacts SET status = 'final' WHERE id = :id"), {"id": _row("runbook")["artifact_id"]}
+        )
+    _changed(monkeypatch, "runbook")
+
+    assert c.post(ENDPOINT, headers=admin).json()["conflicts"] == ["runbook"]
+    state["on"] = False
+    assert c.post(ENDPOINT, headers=admin).json()["updated"] == ["runbook"]
+    assert _row("runbook")["imported_version_number"] == 2
+
+
 def test_a_deleted_artifact_is_imported_again(state_backend, seeded_app_both):
     _skip_unless_pg(state_backend)
     from src.repositories import artifacts_repo

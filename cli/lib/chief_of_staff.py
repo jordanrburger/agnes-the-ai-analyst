@@ -56,12 +56,22 @@ def _default_slug() -> str | None:
     return None
 
 
+def _needs_postgres(resp: Any) -> bool:
+    if resp.status_code != 501:
+        return False
+    try:
+        body = resp.json()
+    except ValueError:
+        return False
+    return isinstance(body, dict) and body.get("error") == "requires_postgres_backend"
+
+
 def chief_of_staff_slug() -> str:
     resp = api_get("/api/v1/me/chief-of-staff")
     if resp.status_code == 200:
         body = resp.json()
         return str(body.get("slug") or body["id"])
-    if str(_detail(resp).get("code") or "") in _NO_COS:
+    if str(_detail(resp).get("code") or "") in _NO_COS or _needs_postgres(resp):
         slug = _default_slug()
         if slug:
             return slug

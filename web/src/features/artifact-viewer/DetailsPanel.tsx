@@ -29,7 +29,7 @@ import {
   mapNodes,
   nodeCaption,
 } from '../artifact-detail/knowledge'
-import { validUntilDate } from '../artifact-detail/settings'
+import { artifactStatusWord, validUntilDate } from '../artifact-detail/settings'
 import { joinValues } from '../artifacts-filters/state'
 import type { ArtifactView, ViewerContext } from './api'
 import { AiOff } from './DecisionsPanel'
@@ -73,6 +73,7 @@ export interface DetailsContext {
   viewer: ViewerContext | null | undefined
   manage: boolean
   head: number | null
+  statusOn?: boolean
   onShowDecisions?: () => void
 }
 
@@ -320,7 +321,7 @@ export function Related({ ctx }: { ctx: DetailsContext }) {
         id: r.id,
         kind: 'artifact',
         name: r.title || 'Untitled artifact',
-        meta: r.status === 'final' ? 'Final' : 'Draft',
+        meta: artifactStatusWord(r.status) ?? undefined,
       }))
   }
   return (
@@ -379,7 +380,7 @@ export function Related({ ctx }: { ctx: DetailsContext }) {
                     href={`/artifacts/${encodeURIComponent(r.id)}`}
                     title={r.title || 'Untitled artifact'}
                     sub={[
-                      r.status === 'final' ? 'Final' : 'Draft',
+                      artifactStatusWord(r.status),
                       g.label !== 'Related' && r.source_version ? `v${r.source_version}` : null,
                     ]
                       .filter(Boolean)
@@ -520,7 +521,9 @@ export function About({ ctx }: { ctx: DetailsContext }) {
             label: 'Created',
             value: <Timestamp value={a.created_at ? String(a.created_at) : null} />,
           },
-          ...(a.expires_at ? [{ label: 'Valid until', value: validUntilDate(a.expires_at) }] : []),
+          ...(ctx.statusOn !== false && a.expires_at
+            ? [{ label: 'Valid until', value: validUntilDate(a.expires_at) }]
+            : []),
           ...systemFact('Content system', ctx.viewer?.content_system),
           ...systemFact('Design system', ctx.viewer?.design_system),
           {

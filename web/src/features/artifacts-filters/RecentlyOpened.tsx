@@ -22,6 +22,7 @@ import { KindSketch } from '../../patterns/KindSketch'
 import { PersonAvatar } from '../../patterns/PersonAvatar'
 import { StatusMark } from '../../patterns/StatusMark'
 import { sketchKind } from './ArtifactPreview'
+import { artifactStatusWord } from '../artifact-detail/settings'
 import { matchesAllTerms } from '../../patterns/quickFilter'
 import { Timestamp } from '../../patterns/Timestamp'
 import { formatAbsolute, isRecent } from '../../patterns/timeFormat'
@@ -99,10 +100,12 @@ function RecentByline({
   row,
   me,
   opened,
+  statusOn,
 }: {
   row: RecentArtifact
   me: string | null
   opened?: ReactNode
+  statusOn: boolean
 }) {
   const short = opened != null
   const mine = Boolean(me) && row.owner_user_id === me
@@ -122,7 +125,9 @@ function RecentByline({
           </span>,
         ]
       : []),
-    ...(row.status === 'final' ? [<StatusMark key="final" tone="ready" label="Final" />] : []),
+    ...(statusOn && artifactStatusWord(row.status) === 'Final'
+      ? [<StatusMark key="final" tone="ready" label="Final" />]
+      : []),
     ...(updated && !short ? [updatedMark('Updated since you opened')] : []),
   ]
   const line = parts.length > 0 && (
@@ -232,12 +237,14 @@ function RecentRow({
   row,
   me,
   narrow,
+  statusOn,
   removing,
   onRemove,
 }: {
   row: RecentArtifact
   me: string | null
   narrow: boolean
+  statusOn: boolean
   removing: boolean
   onRemove: (row: RecentArtifact) => void
 }) {
@@ -296,7 +303,14 @@ function RecentRow({
         mark={<RecentThumb row={row} narrow={narrow} />}
         title={title}
         tooltip={title}
-        sub={<RecentByline row={row} me={me} opened={narrow ? opened : undefined} />}
+        sub={
+          <RecentByline
+            row={row}
+            me={me}
+            opened={narrow ? opened : undefined}
+            statusOn={statusOn}
+          />
+        }
         meta={meta}
         action={action}
         actionReveal="hover"
@@ -310,7 +324,9 @@ function RecentRow({
       mark={<RecentThumb row={row} narrow={narrow} />}
       title={title}
       tooltip={title}
-      sub={<RecentByline row={row} me={me} opened={narrow ? opened : undefined} />}
+      sub={
+        <RecentByline row={row} me={me} opened={narrow ? opened : undefined} statusOn={statusOn} />
+      }
       meta={meta}
       action={action}
       actionReveal="hover"
@@ -421,6 +437,7 @@ export function useRecentlyOpened(
   setQuery: (next: string) => void,
   me: string | null = null,
   narrow = false,
+  statusOn = true,
 ): RecentlyOpenedParts {
   const queryClient = useQueryClient()
   const history = useInfiniteQuery({
@@ -614,6 +631,7 @@ export function useRecentlyOpened(
                     row={row}
                     me={me}
                     narrow={narrow}
+                    statusOn={statusOn}
                     removing={removing.has(row.artifact_id)}
                     onRemove={(target) => {
                       if (removing.has(target.artifact_id)) return

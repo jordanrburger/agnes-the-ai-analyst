@@ -101,6 +101,7 @@ def _require_autopilot(_on: None = Depends(_require_brain_pages)) -> None:
 
 
 def _record_read(request: Request, user: Any, refs: list[tuple[str, int]]) -> None:
+    from app.auth.scoring_identity import is_scoring_caller
     from app.auth.session_binding import request_chat_session_id
     from src.audit_helpers import identity_for_audit
     from src.corporate_memory.usage import CHAT_SOURCE, record_cited
@@ -108,7 +109,7 @@ def _record_read(request: Request, user: Any, refs: list[tuple[str, int]]) -> No
 
     turn_marks.note_memory_items({"id": item_id, "revision": revision} for item_id, revision in refs)
     chat_session_id = request_chat_session_id(request, user)
-    if chat_session_id and refs:
+    if chat_session_id and refs and not is_scoring_caller(user):
         caller_id, _email = identity_for_audit(user)
         record_cited(str(chat_session_id), refs, user_id=caller_id, source=CHAT_SOURCE)
 

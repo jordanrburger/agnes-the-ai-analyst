@@ -41,8 +41,13 @@ def enabled() -> bool:
 def require_enabled() -> None:
     from fastapi import HTTPException
 
-    if not enabled():
+    from app.switches import switch_value
+    from src.repositories import RequiresPostgresBackend, use_pg
+
+    if not switch_value(SWITCH):
         raise HTTPException(status_code=404, detail={"code": DISABLED_CODE})
+    if not use_pg():
+        raise RequiresPostgresBackend("the default agent's own setup")
 
 
 def instructions() -> str:
@@ -181,7 +186,7 @@ def ensure_chief_of_staff(user_id: str) -> dict[str, Any] | None:
     with bindings.engine.begin() as conn:
         bindings.lock_user(conn, user_id)
         binding = bindings.get_in(conn, user_id)
-        previous = agents.get_by_id(str(binding["agent_id"])) if binding else None
+        previous = bindings.bound_agent_in(conn, str(binding["agent_id"])) if binding else None
         if binding is None:
             bindings.insert(conn, user_id, str(default["id"]))
             action = "chief_of_staff.bound"
@@ -226,10 +231,23 @@ def home_route(user_id: str) -> str | None:
     agent = ensure_if_enabled(user_id)
     if agent is None or _operator_home_route():
         return None
+    if not _chat_runtime_on():
+        return None
     from src.personal_agent.conversation import link, resolve_main
 
     session_id = resolve_main(str(user_id))
-    return link(session_id) if session_id else "/chat"
+    return link(session_id) if session_id else None
+
+
+def _chat_runtime_on() -> bool:
+    try:
+        from app.chat.config import load_chat_config
+        from app.secrets import _state_dir
+
+        return bool(load_chat_config(_state_dir() / "instance.yaml").enabled)
+    except Exception:
+        log.warning("default agent: could not read whether chat is on", exc_info=True)
+        return False
 
 
 def is_chief_of_staff(agent: dict[str, Any]) -> bool:

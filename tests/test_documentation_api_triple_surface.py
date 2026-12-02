@@ -27,6 +27,9 @@ from pathlib import Path
 # entries when they land, do NOT retroactively backfill old endpoints
 # (the policy is a ratchet, not a sweep). Tuple of (cli_cmd, mcp_tool).
 _COHORT: dict[str, tuple[str, str]] = {
+    "/api/admin/brain-score/sets": ("brain-score sets list", "brain_score_sets_list"),
+    "/api/admin/brain-score/runs/{run_id}": ("brain-score runs show", "brain_score_run_show"),
+    "/api/admin/brain-score/compare": ("brain-score compare", "brain_score_compare"),
     "/api/v1/monitoring/sets": ("monitoring sets list", "monitoring_sets"),
     "/api/v1/agent-flags": ("agent flag list", "flags_list"),
     "/api/v1/agent-flags/{flag_id}": ("agent flag show", "flag_get"),
@@ -827,6 +830,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/artifacts/tags": ("artifact tags", "artifact_tag_list"),
     "/api/admin/artifacts/usage": ("admin artifacts usage", "admin_artifacts_usage"),
     "/api/admin/artifacts/overview": ("admin artifacts overview", "admin_artifacts_overview"),
+    "/api/admin/artifacts/inventory": ("admin artifacts inventory", "admin_artifacts_inventory"),
     "/api/admin/artifacts/{artifact_id}/public-link/off": (
         "admin artifacts public-link-off",
         "admin_artifacts_public_link_off",
@@ -6332,15 +6336,10 @@ _EXEMPT: dict[str, str] = {
         "Brain Score authoring: the Brain menu line; the CLI shows the same score in `agnes brain-score sets "
         "list`. No MCP tool: authoring and persona choice stay with people (spec §7)."
     ),
-    "/api/admin/brain-score/sets": (
-        "Brain Score authoring; CLI surface `agnes brain-score sets list` and `agnes brain-score sets create`. No"
-        " MCP tool: authoring and persona choice stay with people (spec §7). The read-only MCP tool "
-        "brain_score_sets_list arrives with the run surfaces."
-    ),
     "/api/admin/brain-score/sets/{set_id}": (
         "Brain Score authoring; CLI surface `agnes brain-score sets show` and `agnes brain-score sets rename`. No"
-        " MCP tool: authoring and persona choice stay with people (spec §7). The read-only MCP tool "
-        "brain_score_sets_list arrives with the run surfaces."
+        " MCP tool: authoring and persona choice stay with people (spec §7). The read-only list is "
+        "the MCP tool brain_score_sets_list."
     ),
     "/api/admin/brain-score/sets/{set_id}/archive": (
         "Brain Score authoring; CLI surface `agnes brain-score sets archive`. No MCP tool: authoring and persona "
@@ -6381,6 +6380,25 @@ _EXEMPT: dict[str, str] = {
     "/api/admin/brain-score/definitions": (
         "Brain Score authoring: the Should use picker; the CLI resolves `agnes brain-score questions add "
         "--should-use` through it. No MCP tool: authoring and persona choice stay with people (spec §7)."
+    ),
+    "/api/admin/brain-score/sets/{set_id}/runs": (
+        "POST starts a paid run as other people; CLI `agnes brain-score run`; no MCP tool under the "
+        "spending-authority exemption (CONTRIBUTING.md → API coverage). GET: CLI `agnes brain-score runs list`; "
+        "MCP reads runs through `brain_score_run_show`."
+    ),
+    "/api/admin/brain-score/runs/{run_id}/cancel": (
+        "stops a paid run started as other people; CLI `agnes brain-score runs cancel`; no MCP tool under the "
+        "spending-authority exemption (CONTRIBUTING.md → API coverage)."
+    ),
+    "/api/admin/brain-score/attempts/{attempt_id}": (
+        "one person's answer; CLI `runs show --attempt`; MCP stays at grades, spec §7"
+    ),
+    "/api/admin/brain-score/attempts/{attempt_id}/drift": (
+        "changes a person's expected answer; CLI `drift confirm|reject`; human-only like the spending-authority "
+        "exemption"
+    ),
+    "/api/admin/brain-score/attempts/{attempt_id}/review": (
+        "turns another person's graded answer into a proposal; web only, decided per answer by a person"
     ),
 }
 

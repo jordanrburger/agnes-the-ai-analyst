@@ -183,6 +183,7 @@ _ACCESS_REFS: tuple[Ref, ...] = (
 _CHAT_REFS: tuple[Ref, ...] = (
     *_email_keys("chat_sessions", "user_email"),
     *_not_refs("chat_sessions", "thread_created_by"),
+    *_keeps("chat_sessions", "user_id", AUDIT_TRAIL, "acting_user_id", "initiator_user_id"),
     _handler("chat_sessions", "shared_reads", "chat_shared_reads_owners"),
     *_email_keys("chat_messages", "sender_email"),
     *_moves("chat_admin_changes", "decided_by_user_id", "user_id"),

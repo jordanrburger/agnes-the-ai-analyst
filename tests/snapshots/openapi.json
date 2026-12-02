@@ -5256,6 +5256,357 @@
         "title": "AdminAppRow",
         "type": "object"
       },
+      "AdminArtifactInventoryOwner": {
+        "properties": {
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "kind": {
+            "enum": [
+              "person",
+              "service_account"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "state": {
+            "description": "unknown when the owner's account no longer exists.",
+            "enum": [
+              "active",
+              "deactivated",
+              "unknown"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "kind",
+          "state"
+        ],
+        "title": "AdminArtifactInventoryOwner",
+        "type": "object"
+      },
+      "AdminArtifactInventoryPage": {
+        "properties": {
+          "as_of": {
+            "title": "As Of",
+            "type": "string"
+          },
+          "csv_row_cap": {
+            "description": "The most rows one CSV download holds.",
+            "title": "Csv Row Cap",
+            "type": "integer"
+          },
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/AdminArtifactInventoryRow"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "definitions": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "default": {},
+            "title": "Definitions",
+            "type": "object"
+          },
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "open_counts_on": {
+            "title": "Open Counts On",
+            "type": "boolean"
+          },
+          "opens_recorded_from": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Opens Recorded From"
+          },
+          "titles_shown": {
+            "title": "Titles Shown",
+            "type": "boolean"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "window_days": {
+            "title": "Window Days",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "data",
+          "has_more",
+          "total",
+          "as_of",
+          "window_days",
+          "open_counts_on",
+          "titles_shown",
+          "csv_row_cap"
+        ],
+        "title": "AdminArtifactInventoryPage",
+        "type": "object"
+      },
+      "AdminArtifactInventoryRow": {
+        "properties": {
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "data_mode": {
+            "title": "Data Mode",
+            "type": "string"
+          },
+          "everyone": {
+            "title": "Everyone",
+            "type": "boolean"
+          },
+          "groups": {
+            "title": "Groups",
+            "type": "boolean"
+          },
+          "guests": {
+            "title": "Guests",
+            "type": "boolean"
+          },
+          "import_state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Import State"
+          },
+          "kind": {
+            "enum": [
+              "document",
+              "sheet",
+              "space"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "last_activity_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Activity At"
+          },
+          "last_changed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Changed At"
+          },
+          "last_opened_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Opened At"
+          },
+          "last_version": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AdminArtifactInventoryVersion"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "live_data": {
+            "title": "Live Data",
+            "type": "boolean"
+          },
+          "opens": {
+            "title": "Opens",
+            "type": "integer"
+          },
+          "opens_recorded": {
+            "title": "Opens Recorded",
+            "type": "boolean"
+          },
+          "origin": {
+            "title": "Origin",
+            "type": "string"
+          },
+          "original_created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Original Created At"
+          },
+          "owner": {
+            "$ref": "#/components/schemas/AdminArtifactInventoryOwner"
+          },
+          "people": {
+            "title": "People",
+            "type": "boolean"
+          },
+          "public_link": {
+            "title": "Public Link",
+            "type": "boolean"
+          },
+          "public_link_password": {
+            "title": "Public Link Password",
+            "type": "boolean"
+          },
+          "readers": {
+            "title": "Readers",
+            "type": "integer"
+          },
+          "sharing": {
+            "enum": [
+              "private",
+              "people",
+              "groups",
+              "everyone",
+              "public_link"
+            ],
+            "title": "Sharing",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "title_hidden": {
+            "title": "Title Hidden",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "artifact_id",
+          "title",
+          "title_hidden",
+          "kind",
+          "status",
+          "origin",
+          "owner",
+          "sharing",
+          "public_link",
+          "public_link_password",
+          "everyone",
+          "groups",
+          "people",
+          "guests",
+          "live_data",
+          "data_mode",
+          "opens",
+          "readers",
+          "opens_recorded"
+        ],
+        "title": "AdminArtifactInventoryRow",
+        "type": "object"
+      },
+      "AdminArtifactInventoryVersion": {
+        "properties": {
+          "at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "At"
+          },
+          "number": {
+            "title": "Number",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "number"
+        ],
+        "title": "AdminArtifactInventoryVersion",
+        "type": "object"
+      },
       "AdminArtifactReasonBody": {
         "properties": {
           "reason": {
@@ -20034,12 +20385,28 @@
       "ArtifactFacetStatus": {
         "properties": {
           "draft": {
-            "title": "Draft",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null while the instance does not use Draft/Final.",
+            "title": "Draft"
           },
           "final": {
-            "title": "Final",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null while the instance does not use Draft/Final.",
+            "title": "Final"
           },
           "trashed": {
             "title": "Trashed",
@@ -22294,8 +22661,15 @@
             "title": "Source Version"
           },
           "status": {
-            "title": "Status",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
           },
           "title": {
             "title": "Title",
@@ -26791,8 +27165,15 @@
             "type": "string"
           },
           "status": {
-            "title": "Status",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
           },
           "title": {
             "title": "Title",
@@ -30248,11 +30629,17 @@
             "description": "How many days before an artifact expires readers are warned (artifacts.status_bars.expiry_warning_days).",
             "title": "Expiry Warning Days",
             "type": "integer"
+          },
+          "status_enabled": {
+            "description": "Whether this instance uses Draft/Final status and valid-until dates (features.artifact_status).",
+            "title": "Status Enabled",
+            "type": "boolean"
           }
         },
         "required": [
           "draft_mode",
-          "expiry_warning_days"
+          "expiry_warning_days",
+          "status_enabled"
         ],
         "title": "ArtifactViewerStatusBars",
         "type": "object"
@@ -30990,6 +31377,10 @@
             "title": "Static Previews",
             "type": "boolean"
           },
+          "status_enabled": {
+            "title": "Status Enabled",
+            "type": "boolean"
+          },
           "viewer": {
             "title": "Viewer",
             "type": "boolean"
@@ -31010,7 +31401,8 @@
           "origin",
           "apps",
           "viewer",
-          "metric_governance"
+          "metric_governance",
+          "status_enabled"
         ],
         "title": "ArtifactsPageData",
         "type": "object"
@@ -35241,6 +35633,324 @@
         "title": "BrainPageSuggestionsOut",
         "type": "object"
       },
+      "BrainScoreAttemptOut": {
+        "properties": {
+          "answer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Answer"
+          },
+          "answer_grade": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Answer Grade"
+          },
+          "content_hidden": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content Hidden"
+          },
+          "cost_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Usd"
+          },
+          "diagnosis": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BrainScoreDiagnosisOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "drift": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Drift"
+          },
+          "drift_decided_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Drift Decided At"
+          },
+          "drift_decided_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Drift Decided By"
+          },
+          "drift_state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "open",
+                  "confirmed",
+                  "rejected"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Drift State"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "expectation_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expectation Version"
+          },
+          "expected_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Text"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "leak": {
+            "title": "Leak",
+            "type": "boolean"
+          },
+          "leaked": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Leaked"
+          },
+          "original_answer_grade": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Original Answer Grade"
+          },
+          "path_grade": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Path Grade"
+          },
+          "persona_id": {
+            "title": "Persona Id",
+            "type": "string"
+          },
+          "points": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Points"
+          },
+          "question_id": {
+            "title": "Question Id",
+            "type": "string"
+          },
+          "repeat_index": {
+            "title": "Repeat Index",
+            "type": "integer"
+          },
+          "review_proposal_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Review Proposal Id"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "steps": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Steps"
+          },
+          "tools": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tools"
+          },
+          "transcript": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Transcript"
+          }
+        },
+        "required": [
+          "id",
+          "run_id",
+          "question_id",
+          "persona_id",
+          "repeat_index",
+          "status",
+          "answer_grade",
+          "original_answer_grade",
+          "path_grade",
+          "points",
+          "leak",
+          "steps",
+          "cost_usd",
+          "drift_state",
+          "drift_decided_by",
+          "drift_decided_at",
+          "expectation_version",
+          "review_proposal_id",
+          "error",
+          "started_at",
+          "finished_at"
+        ],
+        "title": "BrainScoreAttemptOut",
+        "type": "object"
+      },
       "BrainScoreAttentionOut": {
         "properties": {
           "leaks": {
@@ -35257,6 +35967,273 @@
           "open_drifts"
         ],
         "title": "BrainScoreAttentionOut",
+        "type": "object"
+      },
+      "BrainScoreBlockedPersonaOut": {
+        "properties": {
+          "code": {
+            "enum": [
+              "may_not_view",
+              "agent_narrowed",
+              "persona_inactive"
+            ],
+            "title": "Code",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "persona_id": {
+            "title": "Persona Id",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "persona_id",
+          "label",
+          "code",
+          "reason"
+        ],
+        "title": "BrainScoreBlockedPersonaOut",
+        "type": "object"
+      },
+      "BrainScoreBreakdownOut": {
+        "properties": {
+          "access": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Access",
+            "type": "array"
+          },
+          "change": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Change"
+          },
+          "comparable_to": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Comparable To"
+          },
+          "complete": {
+            "title": "Complete",
+            "type": "boolean"
+          },
+          "cost_per_answer_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Per Answer Usd"
+          },
+          "cost_usd": {
+            "title": "Cost Usd",
+            "type": "number"
+          },
+          "coverage": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Coverage",
+            "type": "array"
+          },
+          "fixes": {
+            "items": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "title": "Fixes",
+            "type": "array"
+          },
+          "leaks": {
+            "title": "Leaks",
+            "type": "integer"
+          },
+          "median_steps": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Median Steps"
+          },
+          "regressions": {
+            "items": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "title": "Regressions",
+            "type": "array"
+          },
+          "right": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Right",
+            "type": "array"
+          },
+          "score": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Score"
+          },
+          "trusted": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Trusted",
+            "type": "array"
+          }
+        },
+        "required": [
+          "score",
+          "complete",
+          "coverage",
+          "right",
+          "trusted",
+          "access",
+          "leaks",
+          "median_steps",
+          "cost_usd",
+          "cost_per_answer_usd",
+          "comparable_to",
+          "change",
+          "regressions",
+          "fixes"
+        ],
+        "title": "BrainScoreBreakdownOut",
+        "type": "object"
+      },
+      "BrainScoreCompareChangeOut": {
+        "properties": {
+          "content_hidden": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content Hidden"
+          },
+          "from": {
+            "title": "From",
+            "type": "string"
+          },
+          "from_answer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "From Answer"
+          },
+          "persona_id": {
+            "title": "Persona Id",
+            "type": "string"
+          },
+          "question_id": {
+            "title": "Question Id",
+            "type": "string"
+          },
+          "to": {
+            "title": "To",
+            "type": "string"
+          },
+          "to_answer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "To Answer"
+          }
+        },
+        "required": [
+          "question_id",
+          "persona_id",
+          "from",
+          "to"
+        ],
+        "title": "BrainScoreCompareChangeOut",
+        "type": "object"
+      },
+      "BrainScoreCompareOut": {
+        "properties": {
+          "against": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BrainScoreRunOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "changes": {
+            "items": {
+              "$ref": "#/components/schemas/BrainScoreCompareChangeOut"
+            },
+            "title": "Changes",
+            "type": "array"
+          },
+          "comparable": {
+            "title": "Comparable",
+            "type": "boolean"
+          },
+          "run": {
+            "$ref": "#/components/schemas/BrainScoreRunOut"
+          }
+        },
+        "required": [
+          "comparable",
+          "run",
+          "against",
+          "changes"
+        ],
+        "title": "BrainScoreCompareOut",
         "type": "object"
       },
       "BrainScoreCostOut": {
@@ -35410,6 +36387,93 @@
         "title": "BrainScoreDefinitionOut",
         "type": "object"
       },
+      "BrainScoreDiagnosisOut": {
+        "properties": {
+          "confidence": {
+            "title": "Confidence",
+            "type": "string"
+          },
+          "explanation": {
+            "title": "Explanation",
+            "type": "string"
+          },
+          "gap_kind": {
+            "title": "Gap Kind",
+            "type": "string"
+          },
+          "suggested_fix": {
+            "title": "Suggested Fix",
+            "type": "string"
+          }
+        },
+        "required": [
+          "gap_kind",
+          "explanation",
+          "suggested_fix",
+          "confidence"
+        ],
+        "title": "BrainScoreDiagnosisOut",
+        "type": "object"
+      },
+      "BrainScoreDriftDecisionIn": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "enum": [
+              "confirm",
+              "reject"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "expectation_version": {
+            "minimum": 1.0,
+            "title": "Expectation Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "action",
+          "expectation_version"
+        ],
+        "title": "BrainScoreDriftDecisionIn",
+        "type": "object"
+      },
+      "BrainScoreDriftDecisionOut": {
+        "properties": {
+          "answer_grade": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Answer Grade"
+          },
+          "attempt_id": {
+            "title": "Attempt Id",
+            "type": "string"
+          },
+          "drift_state": {
+            "enum": [
+              "open",
+              "confirmed",
+              "rejected"
+            ],
+            "title": "Drift State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "attempt_id",
+          "drift_state",
+          "answer_grade"
+        ],
+        "title": "BrainScoreDriftDecisionOut",
+        "type": "object"
+      },
       "BrainScoreExpectationOut": {
         "properties": {
           "checks_summary": {
@@ -35459,6 +36523,93 @@
           "version"
         ],
         "title": "BrainScoreExpectationOut",
+        "type": "object"
+      },
+      "BrainScoreGridCellOut": {
+        "properties": {
+          "attempt_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attempt Id"
+          },
+          "change": {
+            "anyOf": [
+              {
+                "enum": [
+                  "worse",
+                  "better"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Change"
+          },
+          "grade": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Grade"
+          },
+          "leak": {
+            "title": "Leak",
+            "type": "boolean"
+          },
+          "path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Path"
+          },
+          "persona_id": {
+            "title": "Persona Id",
+            "type": "string"
+          },
+          "question_id": {
+            "title": "Question Id",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "waiting",
+              "running",
+              "done",
+              "error",
+              "skipped"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "question_id",
+          "persona_id",
+          "attempt_id",
+          "grade",
+          "path",
+          "leak",
+          "change",
+          "status"
+        ],
+        "title": "BrainScoreGridCellOut",
         "type": "object"
       },
       "BrainScorePeopleListOut": {
@@ -35848,6 +36999,122 @@
         "title": "BrainScoreReorderIn",
         "type": "object"
       },
+      "BrainScoreReviewOut": {
+        "properties": {
+          "proposal_id": {
+            "title": "Proposal Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "proposal_id"
+        ],
+        "title": "BrainScoreReviewOut",
+        "type": "object"
+      },
+      "BrainScoreRunCancelOut": {
+        "properties": {
+          "cancelled": {
+            "title": "Cancelled",
+            "type": "boolean"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id",
+          "status",
+          "cancelled"
+        ],
+        "title": "BrainScoreRunCancelOut",
+        "type": "object"
+      },
+      "BrainScoreRunDetailOut": {
+        "properties": {
+          "breakdown": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BrainScoreBreakdownOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "grid": {
+            "items": {
+              "$ref": "#/components/schemas/BrainScoreGridCellOut"
+            },
+            "title": "Grid",
+            "type": "array"
+          },
+          "personas": {
+            "items": {
+              "$ref": "#/components/schemas/BrainScoreRunPersonaOut"
+            },
+            "title": "Personas",
+            "type": "array"
+          },
+          "questions": {
+            "items": {
+              "$ref": "#/components/schemas/BrainScoreRunQuestionOut"
+            },
+            "title": "Questions",
+            "type": "array"
+          },
+          "run": {
+            "$ref": "#/components/schemas/BrainScoreRunOut"
+          }
+        },
+        "required": [
+          "run",
+          "breakdown",
+          "grid",
+          "questions",
+          "personas"
+        ],
+        "title": "BrainScoreRunDetailOut",
+        "type": "object"
+      },
+      "BrainScoreRunListOut": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/BrainScoreRunOut"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "data",
+          "has_more",
+          "next_cursor"
+        ],
+        "title": "BrainScoreRunListOut",
+        "type": "object"
+      },
       "BrainScoreRunOut": {
         "properties": {
           "budget_usd": {
@@ -36003,6 +37270,128 @@
           "started_by_name"
         ],
         "title": "BrainScoreRunOut",
+        "type": "object"
+      },
+      "BrainScoreRunPersonaOut": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "removed": {
+            "title": "Removed",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "removed"
+        ],
+        "title": "BrainScoreRunPersonaOut",
+        "type": "object"
+      },
+      "BrainScoreRunPlanOut": {
+        "properties": {
+          "answers": {
+            "title": "Answers",
+            "type": "integer"
+          },
+          "blocked_personas": {
+            "items": {
+              "$ref": "#/components/schemas/BrainScoreBlockedPersonaOut"
+            },
+            "title": "Blocked Personas",
+            "type": "array"
+          },
+          "budget_usd": {
+            "title": "Budget Usd",
+            "type": "number"
+          },
+          "estimate_usd": {
+            "title": "Estimate Usd",
+            "type": "number"
+          },
+          "people": {
+            "title": "People",
+            "type": "integer"
+          },
+          "per_answer_usd": {
+            "title": "Per Answer Usd",
+            "type": "number"
+          },
+          "questions": {
+            "title": "Questions",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "answers",
+          "questions",
+          "people",
+          "estimate_usd",
+          "per_answer_usd",
+          "budget_usd",
+          "blocked_personas"
+        ],
+        "title": "BrainScoreRunPlanOut",
+        "type": "object"
+      },
+      "BrainScoreRunQuestionOut": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "question": {
+            "title": "Question",
+            "type": "string"
+          },
+          "removed": {
+            "title": "Removed",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "question",
+          "removed"
+        ],
+        "title": "BrainScoreRunQuestionOut",
+        "type": "object"
+      },
+      "BrainScoreRunStartedOut": {
+        "properties": {
+          "deduped": {
+            "title": "Deduped",
+            "type": "boolean"
+          },
+          "job_id": {
+            "title": "Job Id",
+            "type": "string"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id",
+          "job_id",
+          "deduped"
+        ],
+        "title": "BrainScoreRunStartedOut",
         "type": "object"
       },
       "BrainScoreSetAttentionOut": {
@@ -144525,6 +145914,60 @@
         "title": "RunStart",
         "type": "object"
       },
+      "RunStartBody": {
+        "additionalProperties": false,
+        "properties": {
+          "budget_usd": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 10000.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Budget Usd"
+          },
+          "confirm": {
+            "default": false,
+            "title": "Confirm",
+            "type": "boolean"
+          },
+          "idempotency_key": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Idempotency Key"
+          },
+          "persona_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "maxLength": 256,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "maxItems": 20,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Persona Ids"
+          }
+        },
+        "title": "RunStartBody",
+        "type": "object"
+      },
       "RunTranscriptMessageOut": {
         "properties": {
           "created_at": {
@@ -199725,6 +201168,365 @@
         ]
       }
     },
+    "/api/admin/artifacts/inventory": {
+      "get": {
+        "description": "Every artifact on the instance as one filterable list (admin): title,\nowner, sharing, status, versions, opens and last activity, never content.\nEvery admin sees every title, from the web, the CLI or an agent token,\nexcept a Brain page they cannot read, which stays \"Hidden artifact\". Built\nonce per window from Postgres and reused for\n``artifacts.admin_overview.cache_seconds``. The cursor is sealed and\ncarries the last row's sort position, so the next page continues after it on any process,\neven when the list was read again in between; a row whose sort value\nchanged between pages can move, and the CSV is the one consistent copy.\n``422 invalid_cursor`` or ``cursor_mismatch`` for a cursor of another\nlist, ``422 too_many_rows``\nwhen a CSV would exceed ``csv_row_cap`` (50,000) rows. Audit read\n``artifact.admin.inventory``.",
+        "operationId": "artifacts_inventory_api_admin_artifacts_inventory_get",
+        "parameters": [
+          {
+            "description": "Search titles you can see, owner names and emails and artifact ids. Every word must match.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "default": "",
+              "description": "Search titles you can see, owner names and emails and artifact ids. Every word must match.",
+              "maxLength": 200,
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "description": "private, people, groups, everyone or public_link; repeat for several.",
+            "in": "query",
+            "name": "sharing",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "private, people, groups, everyone or public_link; repeat for several.",
+              "title": "Sharing"
+            }
+          },
+          {
+            "description": "Only artifacts with (true) or without (false) active guests.",
+            "in": "query",
+            "name": "guests",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only artifacts with (true) or without (false) active guests.",
+              "title": "Guests"
+            }
+          },
+          {
+            "description": "active, deactivated or unknown; repeatable.",
+            "in": "query",
+            "name": "owner_state",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "active, deactivated or unknown; repeatable.",
+              "title": "Owner State"
+            }
+          },
+          {
+            "description": "Only artifacts this owner has: a user id or an exact email.",
+            "in": "query",
+            "name": "owner",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only artifacts this owner has: a user id or an exact email.",
+              "title": "Owner"
+            }
+          },
+          {
+            "description": "draft, final or trashed; repeatable. Default all.",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "draft, final or trashed; repeatable. Default all.",
+              "title": "Status"
+            }
+          },
+          {
+            "description": "document, sheet or space; repeatable.",
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "document, sheet or space; repeatable.",
+              "title": "Kind"
+            }
+          },
+          {
+            "description": "Only artifacts with (true) or without (false) live data.",
+            "in": "query",
+            "name": "live_data",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only artifacts with (true) or without (false) live data.",
+              "title": "Live Data"
+            }
+          },
+          {
+            "description": "At most this many opens in window.",
+            "in": "query",
+            "name": "max_opens",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 1000000000,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "At most this many opens in window.",
+              "title": "Max Opens"
+            }
+          },
+          {
+            "description": "Last activity is older than this many days.",
+            "in": "query",
+            "name": "inactive_days",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 36500,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Last activity is older than this many days.",
+              "title": "Inactive Days"
+            }
+          },
+          {
+            "description": "Created in this instance at least this many days ago.",
+            "in": "query",
+            "name": "min_age_days",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 36500,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Created in this instance at least this many days ago.",
+              "title": "Min Age Days"
+            }
+          },
+          {
+            "description": "Days counted for opens and readers: 7, 30 or 90.",
+            "in": "query",
+            "name": "window",
+            "required": false,
+            "schema": {
+              "default": 30,
+              "description": "Days counted for opens and readers: 7, 30 or 90.",
+              "title": "Window",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "title, owner, sharing, status, created, last_version, opens, last_opened or last_activity.",
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "default": "last_activity",
+              "description": "title, owner, sharing, status, created, last_version, opens, last_opened or last_activity.",
+              "title": "Sort",
+              "type": "string"
+            }
+          },
+          {
+            "description": "asc or desc; empty values sort last either way.",
+            "in": "query",
+            "name": "direction",
+            "required": false,
+            "schema": {
+              "default": "desc",
+              "description": "asc or desc; empty values sort last either way.",
+              "title": "Direction",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Rows a page, default 50, at most 200.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 200,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Rows a page, default 50, at most 200.",
+              "title": "Limit"
+            }
+          },
+          {
+            "description": "The next_cursor of the previous page.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 8192,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The next_cursor of the previous page.",
+              "title": "Cursor"
+            }
+          },
+          {
+            "description": "csv downloads every matching row, no paging.",
+            "in": "query",
+            "name": "format",
+            "required": false,
+            "schema": {
+              "default": "json",
+              "description": "csv downloads every matching row, no paging.",
+              "enum": [
+                "json",
+                "csv"
+              ],
+              "title": "Format",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminArtifactInventoryPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Artifacts Inventory",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
     "/api/admin/artifacts/overview": {
       "get": {
         "description": "One section of the instance-wide artifacts overview (Admin > Activity >\nArtifacts): counts, sizes, owners and states, never content. Titles follow\nthe Artifact handover rule; anything else is \"Hidden artifact\". Each\nsection and window is reused for ``artifacts.admin_overview.cache_seconds``\n(default 60). The exposure list is paged with ``page``, 20 a page. A condition that\ncould not be checked has ``count: null`` and ``status: could_not_check``.",
@@ -201284,6 +203086,296 @@
         ]
       }
     },
+    "/api/admin/brain-score/attempts/{attempt_id}": {
+      "get": {
+        "description": "One answer of a run: its grades, cost and drift state, and its content when the caller may view as the persona.\n\nContent is the expected answer at the version the answer was graded against, the answer, the leaked figures,\nthe transcript (at most 200 messages, null once chat retention removed it), the tool summary, the changed\nfigure and the diagnosis. Without the view-as right those fields are left out and `content_hidden` is true.",
+        "operationId": "get_attempt_api_admin_brain_score_attempts__attempt_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "attempt_id",
+            "required": true,
+            "schema": {
+              "title": "Attempt Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrainScoreAttemptOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Attempt",
+        "tags": [
+          "brain-score"
+        ]
+      }
+    },
+    "/api/admin/brain-score/attempts/{attempt_id}/drift": {
+      "post": {
+        "description": "Confirm or reject a changed figure.\n\nReject grades the answer wrong. Confirm grades it right and writes the new figure into that persona's expected\nanswer, checked against `expectation_version`. `404 no_drift`, `409 drift_already_decided`, `403 content_hidden`\nwithout the view-as right, `409 stale_expectation` when the expected answer changed since, and\n`409 cannot_rewrite_expected` when the old figure is not in it exactly once; the last two leave the drift open.\nNeeds a person's own credential.",
+        "operationId": "decide_drift_api_admin_brain_score_attempts__attempt_id__drift_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "attempt_id",
+            "required": true,
+            "schema": {
+              "title": "Attempt Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BrainScoreDriftDecisionIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrainScoreDriftDecisionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Decide Drift",
+        "tags": [
+          "brain-score"
+        ]
+      }
+    },
+    "/api/admin/brain-score/attempts/{attempt_id}/review": {
+      "post": {
+        "description": "Send a miss's diagnosis to Brain review as an improvement proposal, without the answer's figures.\n\nThe proposal is held at the persona's own scope for a person to widen, is decided by admins only, and points at\nthe attempt through a reviewer evidence row. A second call returns the same `proposal_id`. `404 no_diagnosis`,\n`403 content_hidden` without the view-as right, `409 review_in_progress` while another call is sending it.\nNeeds a person's own credential.",
+        "operationId": "send_to_review_api_admin_brain_score_attempts__attempt_id__review_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "attempt_id",
+            "required": true,
+            "schema": {
+              "title": "Attempt Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrainScoreReviewOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Send To Review",
+        "tags": [
+          "brain-score"
+        ]
+      }
+    },
+    "/api/admin/brain-score/compare": {
+      "get": {
+        "description": "The questions and personas whose grade changed between two runs.\n\n`against` defaults to the previous finished run of the set. Two runs compare only when both finished with a\nscore on the same plan; otherwise `comparable` is false and `changes` is empty. The answers on each side are\nleft out, with `content_hidden`, when the caller may not view as that persona.",
+        "operationId": "compare_runs_api_admin_brain_score_compare_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "run",
+            "required": true,
+            "schema": {
+              "maxLength": 256,
+              "minLength": 1,
+              "title": "Run",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "against",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 256,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Against"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrainScoreCompareOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Compare Runs",
+        "tags": [
+          "brain-score"
+        ]
+      }
+    },
     "/api/admin/brain-score/definitions": {
       "get": {
         "description": "Readable approved metrics and certified queries matching `q` (the Should use picker), at most 20.\n\nWith `exact=true` only definitions named exactly `q` (ignoring case) are listed, filtered before the cut.",
@@ -201612,6 +203704,136 @@
           }
         },
         "summary": "Edit Question",
+        "tags": [
+          "brain-score"
+        ]
+      }
+    },
+    "/api/admin/brain-score/runs/{run_id}": {
+      "get": {
+        "description": "One run with its breakdown and a grid cell per question and persona.\n\nA cell's `grade` and `path` stay null until one of its answers is graded; `change` compares the pair's points\nwith the previous finished run when that run asked the same plan. `questions` and `personas` list every question\nand persona the run asked, with `removed` set for those no longer in the set, and the question as the run asked\nit. The grid carries no answer content. Only a read of a run that has ended is audited, so following a running\none leaves no trail.",
+        "operationId": "get_run_api_admin_brain_score_runs__run_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrainScoreRunDetailOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Run",
+        "tags": [
+          "brain-score"
+        ]
+      }
+    },
+    "/api/admin/brain-score/runs/{run_id}/cancel": {
+      "post": {
+        "description": "Cancel a queued or running run; a run that already ended answers `cancelled: false` with its status.",
+        "operationId": "cancel_run_api_admin_brain_score_runs__run_id__cancel_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrainScoreRunCancelOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Cancel Run",
         "tags": [
           "brain-score"
         ]
@@ -202228,6 +204450,191 @@
           }
         },
         "summary": "Reorder Questions",
+        "tags": [
+          "brain-score"
+        ]
+      }
+    },
+    "/api/admin/brain-score/sets/{set_id}/runs": {
+      "get": {
+        "description": "The set's runs, newest first, as `{data, has_more, next_cursor}`.",
+        "operationId": "list_runs_api_admin_brain_score_sets__set_id__runs_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "set_id",
+            "required": true,
+            "schema": {
+              "title": "Set Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 256,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrainScoreRunListOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Runs",
+        "tags": [
+          "brain-score"
+        ]
+      },
+      "post": {
+        "description": "Price a run of a set, or with `confirm: true` start it as a paid background run.\n\nWithout `confirm` it answers 200 with the answers it would ask, the estimate and the personas left out.\nWith `confirm` it answers 202 `{run_id, job_id, deduped}`; the same `idempotency_key` returns the same run.\nThe run stops at `budget_usd` even when the estimate is higher. `422 nothing_to_run` when no persona remains,\n`409 run_in_progress` (with `run_id`) while another run of the set is queued or running.",
+        "operationId": "start_run_api_admin_brain_score_sets__set_id__runs_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "set_id",
+            "required": true,
+            "schema": {
+              "title": "Set Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunStartBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/BrainScoreRunPlanOut"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BrainScoreRunStartedOut"
+                    }
+                  ],
+                  "title": "Response Start Run Api Admin Brain Score Sets  Set Id  Runs Post"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrainScoreRunStartedOut"
+                }
+              }
+            },
+            "description": "Accepted"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Start Run",
         "tags": [
           "brain-score"
         ]
@@ -243662,7 +246069,7 @@
     },
     "/api/admin/telemetry/quiet": {
       "get": {
-        "description": "People whose session telemetry went quiet: they hold a telemetry token minted more than `quiet_after_hours` ago (`session_telemetry.quiet_after_hours`, 24 by default), had a Claude Code or Codex session uploaded within that window (`last_upload_at`, by `agnes push` or the session-start `agnes update`) and no telemetry for any of their sessions arrived in it (`last_received_at`, `null` when none of their retained sessions carries telemetry). `token_holders` counts every active person with a telemetry token. Answers 404 while the quiet telemetry switch is off.",
+        "description": "People whose session telemetry went quiet: they hold a telemetry token minted more than `quiet_after_hours` ago (`session_telemetry.quiet_after_hours`, 24 by default), had a Claude Code or Codex session whose last event falls within that window uploaded (`last_upload_at`, by `agnes push` or the session-start `agnes update`; uploading a finished session again does not count) and no telemetry for any of their sessions arrived in it (`last_received_at`, `null` when none of their retained sessions carries telemetry). `token_holders` counts every active person with a telemetry token. Answers 404 while the quiet telemetry switch is off.",
         "operationId": "quiet_telemetry_api_admin_telemetry_quiet_get",
         "parameters": [
           {
@@ -298402,7 +300809,7 @@
     },
     "/api/me/telemetry": {
       "get": {
-        "description": "When session telemetry from your account last reached this server (`last_received_at`, `null` when none of your retained sessions carries telemetry) and whether it went quiet: you hold a telemetry token minted more than `quiet_after_hours` ago, a Claude Code or Codex session of yours was uploaded in that time and none of your telemetry arrived in it. Using the CLI, this check included, does not count. `agnes telemetry status` prints it. Answers 404 while the quiet telemetry switch is off.",
+        "description": "When session telemetry from your account last reached this server (`last_received_at`, `null` when none of your retained sessions carries telemetry) and whether it went quiet: you hold a telemetry token minted more than `quiet_after_hours` ago, a Claude Code or Codex session of yours that ran in that time was uploaded and none of your telemetry arrived in it. Using the CLI, this check included, does not count. `agnes telemetry status` prints it. Answers 404 while the quiet telemetry switch is off.",
         "operationId": "get_my_telemetry_api_me_telemetry_get",
         "parameters": [
           {

@@ -195,11 +195,18 @@ def _opens_under_a_banner(user: Any, pub: dict, level: str) -> bool:
     from app.artifacts.access import at_least
     from app.instance_config import artifacts_config
 
+    from src.artifacts.lifecycle import status_enabled
+
     config = artifacts_config() or {}
     manage = at_least(level, "manage")
-    if not manage and pub.get("status") == "draft" and config.get("status_bars_draft_mode") == "full":
+    status_on = status_enabled()
+    if status_on and not manage and pub.get("status") == "draft" and config.get("status_bars_draft_mode") == "full":
         return True
-    return _expiry_is_close(pub, config) or _offered_ownership(user, pub, level) or (manage and _unpublished(user, pub))
+    return (
+        (status_on and _expiry_is_close(pub, config))
+        or _offered_ownership(user, pub, level)
+        or (manage and _unpublished(user, pub))
+    )
 
 
 def _expiry_is_close(pub: dict, config: dict) -> bool:

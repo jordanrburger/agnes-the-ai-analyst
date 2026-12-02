@@ -1,6 +1,7 @@
 import { formatTimestamp } from '../../patterns'
 import type { WatchChannel } from '../artifacts-filters/watchChannelApi'
 import type { DeliveryTestResult } from './api'
+import { STATUS_EVENTS } from '../artifact-detail/settings'
 
 const EVENT_LABELS: Record<string, string> = {
   version: 'New version',
@@ -41,8 +42,11 @@ interface Delivery {
   last_event_at?: string | null
 }
 
-export function eventList(events: readonly string[] | null | undefined): string {
-  return (events ?? []).map((e) => EVENT_LABELS[e] ?? e).join(', ')
+export function eventList(events: readonly string[] | null | undefined, statusOn = true): string {
+  return (events ?? [])
+    .filter((e) => statusOn || !STATUS_EVENTS.has(e))
+    .map((e) => EVENT_LABELS[e] ?? e)
+    .join(', ')
 }
 
 export function deliveryLine(row: Delivery): Line {
