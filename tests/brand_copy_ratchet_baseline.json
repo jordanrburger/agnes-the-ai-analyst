@@ -31,7 +31,6 @@
  "app/api/admin_sessions.py": 1,
  "app/api/admin_sharepoint.py": 12,
  "app/api/admin_source_connections.py": 5,
- "app/api/agent_builder.py": 1,
  "app/api/agent_flags.py": 3,
  "app/api/agent_runtime.py": 2,
  "app/api/agent_sessions.py": 2,

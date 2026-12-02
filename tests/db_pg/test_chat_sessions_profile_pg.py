@@ -24,7 +24,7 @@ from app.chat.types import Surface
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
-AGENT = "agent-builder"
+AGENT = "workflow-designer"
 
 
 @pytest.fixture

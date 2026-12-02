@@ -28,7 +28,6 @@ ROOT = Path(__file__).resolve().parents[1]
 #: label -> the file that renders that builder's conversation pane.
 TURN_ENDPOINTS = {
     "entity": ROOT / "app" / "api" / "entity_builder.py",
-    "agent": ROOT / "app" / "api" / "agent_builder.py",
     "package": ROOT / "app" / "api" / "package_builder.py",
     "mcp": ROOT / "app" / "api" / "mcp_builder.py",
     "semantic_model": ROOT / "app" / "api" / "semantic_model_builder.py",

@@ -812,8 +812,8 @@ see *Dual-backend discipline* in `CLAUDE.md`) is the single place "an LLM
 call happened" is recorded. The chat broker writes one row per forwarded
 completion, and `trace_generation` (`src/observability/llm_tracing.py`)
 writes one per server-side generation — the same call sites the OTel spans
-above come from, wrapped at every one of: the five builder endpoints
-(`entity_builder`, `agent_builder`, `mcp_builder`, `package_builder`,
+above come from, wrapped at every one of: the four builder endpoints
+(`entity_builder`, `mcp_builder`, `package_builder`,
 `semantic_model_builder`), document fact extraction (including one row per
 document result fetched back from a batch job), OCR, vision captioning, the
 NER anonymizer, auto-title, chat readiness probes, corporate memory,

@@ -862,7 +862,6 @@ from app.api.admin_search_key import router as admin_search_key_router
 from app.api.admin_voice_secrets import router as admin_voice_secrets_router
 from app.api.admin_wallet_secrets import router as admin_wallet_secrets_router
 from app.api.admin_workflow_reply_mailbox import router as admin_workflow_reply_mailbox_router
-from app.api.agent_builder import router as agent_builder_router
 from app.api.agent_builder_page import router as agent_builder_page_router
 from app.api.agent_computer import router as agent_computer_router
 from app.api.agent_conversations import router as agent_conversations_router
@@ -4269,7 +4268,6 @@ def create_app() -> FastAPI:
     app.include_router(document_queries_router)
     app.include_router(collections_router)
     app.include_router(collection_folder_reindex_router)
-    app.include_router(agent_builder_router)
     app.include_router(entity_builder_router)
     app.include_router(package_builder_router)
     app.include_router(mcp_builder_router)

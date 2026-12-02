@@ -1650,21 +1650,6 @@ _ENTITY_BUILDER_TURN_REASON = (
     "POST /api/store/entities, which has its own coverage."
 )
 
-_AGENTS_BUILDER_TURN_REASON = (
-    "one turn of the /agents builder's CONVERSATION — web-UI-only by nature. "
-    "It is not an operation on an agent; it is the page asking a model to "
-    "translate a sentence into a patch for the panel the owner is looking at, "
-    "and it only makes sense with that panel in front of you. Its inputs are "
-    "the page's own transient state (the transcript so far, the candidate "
-    "lists the picker is offering, the unsaved working copy), which a CLI "
-    "invocation would have to invent, and its output is a patch the caller is "
-    "expected to review before saving — `apply=false` is what the page sends. "
-    "Everything it can write is already writable through "
-    "`PATCH /api/agents/{id}`, which carries the same exemption above, so no "
-    "capability is reachable here and nowhere else. Retired with the rest of "
-    "`/api/agents` by the agent-core consolidation (remediation Track C)."
-)
-
 _SHARE_REQUESTS_ADMIN_REASON = (
     "Track C6 agent-sharing approval queue — web-only. The underlying write "
     "is the exact same `resource_grants` row `PUT /api/sharing/{resource_type}/"
@@ -3521,11 +3506,6 @@ _EXEMPT: dict[str, str] = {
         "as the caller (`oid`/`tid`) — auth-linkage reconnaissance a "
         "prompt-injected chat session has no analyst-tooling reason to hold"
     ),
-    # `/api/agents/{agent_id}/builder/turn` is NOT here: it sits with the other
-    # four builder-turn routes further down, as `_AGENTS_BUILDER_TURN_REASON`.
-    # It used to be in both places — an inline prose entry here and the
-    # constant there — and a dict keeps the LAST value, so this one was dead
-    # text that read like the live justification.
     "/api/me/profile": (
         "web-page-only read backing the /me/profile SPA migration — every "
         "field is already CLI-reachable on its own (`agnes whoami` for the "
@@ -3945,10 +3925,6 @@ _EXEMPT: dict[str, str] = {
         "tool surface"
     ),
     "/api/collections/{collection_id}/files/{file_id}/move": _LIBRARY_MOVE_REASON,
-    "/api/agents/{agent_id}/builder/turn": _AGENTS_BUILDER_TURN_REASON,
-    # The engine-backed half of the same builder: parses the session reply the
-    # page already holds, writes nothing — web-page-only for the same reason.
-    "/api/agents/{agent_id}/builder/engine-reply": _AGENTS_BUILDER_TURN_REASON,
     "/api/store/entities/builder/turn": _ENTITY_BUILDER_TURN_REASON,
     "/api/store/entities/builder/preview-agent": _ENTITY_PREVIEW_AGENT_REASON,
     "/api/admin/data-packages/builder/turn": _PACKAGE_BUILDER_TURN_REASON,

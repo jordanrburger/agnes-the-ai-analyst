@@ -1186,7 +1186,6 @@ Creates a ready, selected-scope agent and its lasting conversation from the orig
 - Used by:
   - ← `clientApp` Client application — Signed trigger webhooks [HTTPS + HMAC]
   - ← `apiConversationalAgents` Conversational agent creation — Reuses canonical creation and scope validation without granting template credentials or schedules [in-process]
-  - ← `apiBuilders` Builder assistants — Applies an agent patch through the agent validators [in-process]
   - ← `apiChatClient` Chat browser client — Runnable agents and agent memories [HTTPS]
   - ← `cliAgents` Agents, chat and wallet commands — Agent profiles, triggers, memories and schedules [HTTPS]
   - ← `spaAdminData` Admin pages for data, sources, agents and tokens — Agent inventory, token revocation and deletion [HTTPS]
@@ -1211,11 +1210,10 @@ A person's lasting preferences for one agent, behind the standing_instructions s
 
 *Component · FastAPI*
 
-One LLM turn per request for the agent, skill, data-package, MCP-source and semantic-model builders on a shared core: conversation in, config patch out. Model output is untrusted and passes each builder's own sanitizer before anything is applied; only the agent builder writes, through update_agent, and the others return the patch to the page.
+One LLM turn per request for the skill, data-package, MCP-source and semantic-model builders on a shared core: conversation in, config patch out. Model output is untrusted and passes each builder's own sanitizer before anything is applied, and each builder returns the patch to the page.
 
 - Uses:
   - → `wkLlmClient` LLM extraction client — Builder turn on the configured provider [in-process]
-  - → `apiAgentsApi` Agent profiles API — Applies an agent patch through the agent validators [in-process]
   - → `apiStackApi` Stack and library API — Clamps proposed example questions to the package API's limits [in-process]
   - → `apiCatalog` Catalog and table metadata API — Reads a candidate table's RBAC-checked columns for the semantic-model builder [in-process]
   - → `apiProductEvents` Product events — Records product events [in-process]

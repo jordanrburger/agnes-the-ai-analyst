@@ -51,7 +51,6 @@ def recording_extractor(monkeypatch):
     )
     for module in (
         "app.api.entity_builder",
-        "app.api.agent_builder",
         "app.api.mcp_builder",
         "app.api.package_builder",
         "app.api.semantic_model_builder",
@@ -87,33 +86,6 @@ def test_the_entity_builder_labels_its_turn(e2e_env, shared_app, recording_extra
     assert ctx.user_id == "author1"
     # A Library entity has no row until Save — nothing to attribute to yet.
     assert ctx.subject_id is None
-
-
-def test_the_agent_builder_labels_its_turn_with_the_agent_as_subject(e2e_env, shared_app, recording_extractor):
-    from src.db import get_system_db
-    from src.repositories.users import UserRepository
-
-    conn = get_system_db()
-    UserRepository(conn).create(id="owner1", email="owner@test.com", name="Owner")
-    conn.close()
-    client = TestClient(shared_app)
-    token = create_access_token("owner1", "owner@test.com")
-
-    created = client.post("/api/v1/agents", json={"name": "Untitled", "status": "draft"}, headers=_auth(token))
-    assert created.status_code == 201, created.text
-    agent_id = created.json()["id"]
-
-    r = client.post(
-        f"/api/agents/{agent_id}/builder/turn",
-        json={"message": "an agent that answers revenue questions"},
-        headers=_auth(token),
-    )
-    assert r.status_code == 200, r.text
-
-    ctx = _only(recording_extractor)
-    assert (ctx.workload, ctx.purpose) == ("builder", "agent_builder_turn")
-    assert ctx.user_id == "owner1"
-    assert ctx.subject_id == agent_id
 
 
 @pytest.mark.parametrize(

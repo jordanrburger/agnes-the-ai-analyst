@@ -12,7 +12,6 @@ BUILDERS = [
     "app.api.package_builder",
     "app.api.mcp_builder",
     "app.api.semantic_model_builder",
-    "app.api.agent_builder",
     "app.api.entity_builder",
 ]
 
