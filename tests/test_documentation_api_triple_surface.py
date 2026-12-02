@@ -3319,6 +3319,8 @@ _EXEMPT: dict[str, str] = {
     "/api/me/home/tile-candidates": "lists what the caller can pin to their Home - feeds the Home customise picker only",
     "/api/me/home/pins/metric": "pins a semantic-layer metric to the caller's own Home from the Add numbers dialog - Home page only",
     "/api/me/home/metrics/{metric_id}": "one metric value for a Home tile - the CLI and MCP already read metrics and run their SQL through the query surfaces",
+    "/api/me/home/pins/app": "pins a number a hosted app declares as a metric to the caller's own Home from the Add numbers dialog - Home page only",
+    "/api/me/home/apps/{slug}/numbers/{metric}": "one hosted-app number for a Home tile - the CLI and MCP already read the same data through the app's own views and read-only actions",
     "/api/me/home/pins/usage": "pins a counted usage number to the caller's own Home from the Add numbers dialog - Home page only",
     "/api/me/home/usage/{key}": "one usage number for a Home tile - the same counts are on the admin Adoption page and /me/activity, which the CLI already reads",
     "/api/me/preferences/language": (
@@ -5188,6 +5190,10 @@ _EXEMPT: dict[str, str] = {
         "an admin lets Agnes judge the open memory proposals now; CLI only (agnes admin memory autopilot run), "
         "never MCP: an agent never curates (spec §7)"
     ),
+    "/api/memory/autopilot/widenings": (
+        "an admin widens company memory kept for a group to everyone; CLI only "
+        "(agnes admin memory autopilot widen), never MCP: an agent never curates (spec §7)"
+    ),
     "/api/memory/proposals/{proposal_id}/retargeting": (
         "an admin moves a semantic-layer proposal to memory; CLI only (agnes admin memory proposals retarget), "
         "never MCP: an agent never curates (spec §7)"
@@ -6321,6 +6327,60 @@ _EXEMPT: dict[str, str] = {
     "/api/artifacts/{artifact_id}/sheet/rebase": (
         "recovery after base_not_head, from the editor and `agnes artifact sheet rebase`; the publish tool "
         "tells the agent to hand it to the person, so no MCP tool"
+    ),
+    "/api/admin/brain-score/summary": (
+        "Brain Score authoring: the Brain menu line; the CLI shows the same score in `agnes brain-score sets "
+        "list`. No MCP tool: authoring and persona choice stay with people (spec §7)."
+    ),
+    "/api/admin/brain-score/sets": (
+        "Brain Score authoring; CLI surface `agnes brain-score sets list` and `agnes brain-score sets create`. No"
+        " MCP tool: authoring and persona choice stay with people (spec §7). The read-only MCP tool "
+        "brain_score_sets_list arrives with the run surfaces."
+    ),
+    "/api/admin/brain-score/sets/{set_id}": (
+        "Brain Score authoring; CLI surface `agnes brain-score sets show` and `agnes brain-score sets rename`. No"
+        " MCP tool: authoring and persona choice stay with people (spec §7). The read-only MCP tool "
+        "brain_score_sets_list arrives with the run surfaces."
+    ),
+    "/api/admin/brain-score/sets/{set_id}/archive": (
+        "Brain Score authoring; CLI surface `agnes brain-score sets archive`. No MCP tool: authoring and persona "
+        "choice stay with people (spec §7)."
+    ),
+    "/api/admin/brain-score/sets/{set_id}/unarchive": (
+        "Brain Score authoring; CLI surface `agnes brain-score sets unarchive`. No MCP tool: authoring and "
+        "persona choice stay with people (spec §7)."
+    ),
+    "/api/admin/brain-score/sets/{set_id}/pin": (
+        "Brain Score authoring; CLI surface `agnes brain-score sets pin`. No MCP tool: authoring and persona "
+        "choice stay with people (spec §7)."
+    ),
+    "/api/admin/brain-score/sets/{set_id}/questions": (
+        "Brain Score authoring; CLI surface `agnes brain-score questions add`. No MCP tool: authoring and persona"
+        " choice stay with people (spec §7)."
+    ),
+    "/api/admin/brain-score/sets/{set_id}/questions/reorder": (
+        "Brain Score authoring; CLI surface `agnes brain-score questions reorder`. No MCP tool: authoring and "
+        "persona choice stay with people (spec §7)."
+    ),
+    "/api/admin/brain-score/questions/{question_id}": (
+        "Brain Score authoring; CLI surface `agnes brain-score questions edit` and `agnes brain-score questions "
+        "remove`. No MCP tool: authoring and persona choice stay with people (spec §7)."
+    ),
+    "/api/admin/brain-score/sets/{set_id}/personas": (
+        "Brain Score authoring; CLI surface `agnes brain-score personas add`. No MCP tool: authoring and persona "
+        "choice stay with people (spec §7)."
+    ),
+    "/api/admin/brain-score/personas/{persona_id}": (
+        "Brain Score authoring; CLI surface `agnes brain-score personas remove`. No MCP tool: authoring and "
+        "persona choice stay with people (spec §7)."
+    ),
+    "/api/admin/brain-score/people": (
+        "Brain Score authoring: the web persona picker; the CLI `agnes brain-score personas add` takes an email "
+        "or id. No MCP tool: authoring and persona choice stay with people (spec §7)."
+    ),
+    "/api/admin/brain-score/definitions": (
+        "Brain Score authoring: the Should use picker; the CLI resolves `agnes brain-score questions add "
+        "--should-use` through it. No MCP tool: authoring and persona choice stay with people (spec §7)."
     ),
 }
 

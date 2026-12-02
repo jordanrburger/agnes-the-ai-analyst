@@ -419,7 +419,11 @@ def drain_capture(
     unrouted = unrouted_signals(user)
     if unrouted:
         raise CaptureFailed(f"personal routing left {len(unrouted)} captured signals without a note or a decision")
-    return {"mode": "jobs", "jobs": len(job_ids), "cost_usd": round(sum(admin.job_cost(job_id) for job_id in job_ids), 6)}
+    return {
+        "mode": "jobs",
+        "jobs": len(job_ids),
+        "cost_usd": round(sum(admin.job_cost(job_id) for job_id in job_ids), 6),
+    }
 
 
 def backdate_conversation(session_id: str, moment: datetime) -> int:
@@ -586,8 +590,8 @@ def read_notebook(user: BenchUser) -> Notebook:
     selection = select_session_memory(session, {"id": user.user_id, "email": user.email})
     if selection.personal is None:
         raise NotebookNotDelivered(
-            f"{user.email}'s notebook does not reach a new conversation: check the chat_user_memory switch, "
-            "agent profiles, the memory setting and Postgres app state on the bench instance"
+            f"{user.email}'s notebook does not reach a new conversation: check agent profiles, "
+            "the memory setting and Postgres app state on the bench instance"
         )
     rendered = note_files(selection).get(USER_NOTES_PATH)
     if rendered is None:

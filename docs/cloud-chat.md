@@ -1182,8 +1182,7 @@ archive and the prompt are byte-for-byte what they were.
 
 ### User memory
 
-On by default (`features.chat_user_memory`, `/admin/server-config`);
-needs a Postgres-backed instance and agent profiles.
+Needs a Postgres-backed instance and agent profiles.
 
 The note store is the user's own Memory Notes: memory items in the
 `user:<id>` scope, served as the notebook of the user's default agent. With

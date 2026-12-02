@@ -368,6 +368,8 @@ def test_wait_is_measured_from_the_decision_not_the_comment(pages):  # noqa: F81
 
 
 def test_applied_change_now_on_another_audience_page_is_not_quoted(pages):  # noqa: F811
+    from src.brain_pages.naming import GENERAL_PAGE_SLUG
+
     narrowed = "Revenue is booked monthly, Finance only."
     _keep_revenue_page_after_one_leaves(pages)
     thread = _comment(pages, exact="booked monthly")
@@ -376,7 +378,7 @@ def test_applied_change_now_on_another_audience_page_is_not_quoted(pages):  # no
     _consume(thread["id"], pid)
 
     sync_tests._sync(sync_tests.FakeExtractor())
-    finance = sync_tests._topic_by_slug("payroll", everyone=False)["artifact_id"]
+    finance = sync_tests._topic_by_slug(GENERAL_PAGE_SLUG, everyone=False)["artifact_id"]
     assert narrowed in sync_tests._artifact_html(finance)
     assert sync_tests._status(pages.everyone) == "trashed"
     assert _settle()["replied_applied"] == 1

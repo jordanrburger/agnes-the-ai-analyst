@@ -366,7 +366,6 @@ Set the env var in `.env`/Terraform, or the YAML path in `instance.yaml`.
 | Show the Plugins page for skills, plugins and connections, with the Library keeping data and knowledge; old Library and `/marketplace` links open Plugins. Ignored while `named_browse_destinations` is on. Off: `/plugins` opens the Library. See [`feature-flags.md`](feature-flags.md) | — | `features.plugins_destination_enabled` | `false` | `get_plugins_destination_enabled()` |
 | Show Knowledge in the menu, with definitions, decisions and company memory in one place and the Library slimmed to data and files; old Decisions, Memory and Semantic layer links open the matching tab. Off: `/knowledge` is not reachable. See [`feature-flags.md`](feature-flags.md) | — | `features.knowledge_enabled` | `false` | `get_knowledge_enabled()` |
 | Open artifacts in the in-app viewer (a slim bar, the page on a full canvas, Comments and Details beside it, a settings sheet) and offer the web editor's entry from it. Off: an artifact opens on the classic detail page. See [`feature-flags.md`](feature-flags.md) | — | `features.artifact_viewer` | `false` | `get_artifact_viewer_enabled()` |
-| Store the git access token of a private-repository semantic source in the vault, on the source or with `agnes admin semantic source set-secret`, instead of naming a server environment variable. Off: only `config.token_env` gives a source a credential. See [`feature-flags.md`](feature-flags.md) | — | `features.semantic_source_vault_token_enabled` | `true` | `app.instance_config.get_semantic_source_vault_token_enabled()` |
 | Ask before a dialog or side panel with typed input is dismissed (Escape, a click outside, its close button) or the browser tab closes. Off: they close at once. See [`feature-flags.md`](feature-flags.md) | — | `features.unsaved_changes_guard` | `false` | `get_unsaved_changes_guard_enabled()` |
 | Show an app's state in Admin → Apps with the shared status marks; a running app stays unmarked. Off: the coloured state badges. See [`feature-flags.md`](feature-flags.md) | — | `features.admin_apps_status_marks` | `false` | `get_admin_apps_status_marks_enabled()` |
 | Show each waiting proposal's check result on Brain › Learned and offer Approve there only on verified ones; Review stops leading with Approve on failed or unchecked proposals. Off: one-click Approve on every waiting proposal. See [`feature-flags.md`](feature-flags.md) | — | `features.learned_check_results` | `false` | `get_learned_check_results_enabled()` |
@@ -422,7 +421,7 @@ Set the env var in `.env`/Terraform, or the YAML path in `instance.yaml`.
 | Longest elevation the server grants, in minutes, clamped to 5-1440. Read on every call | — | `auth.cli_elevation_max_minutes` | `1440` | `app.api.cli_auth.max_elevation_minutes()` |
 | Full auth block | — | `auth` | `{}` | `get_auth_config()` |
 | SSRF allowlist — hostnames exempt from the private/reserved-network guard on **all** admin URLs routed through the shared validator (marketplace + initial-workspace clone URLs, Keboola `stack_url`, server-config URL fields), not just clone URLs; use for an internal git host on a private network (e.g. on-prem GitHub Enterprise). List or comma-string. Empty = guard fail-closed. | `AGNES_SSRF_ALLOWED_HOSTS` | `security.ssrf_allowed_hosts` | `""` (fail-closed) | `get_ssrf_allowed_hosts()` |
-| Hosted data apps block (`enabled`, `runtime_image`, `subdomain_base`, `default_idle_timeout_s`, `default_sleep_mode`, `default_mem_limit`, `default_cpus`, `max_apps_per_user`, `container_pids_limit`, `container_read_only`, `credential_refresh_days`, `credential_expiry_warning_days`) — see [`DEPLOYMENT.md`](DEPLOYMENT.md#data-apps) | — | `data_apps` | `{}` (feature off) | `get_data_apps_config()` |
+| Hosted data apps block (`enabled`, `runtime_image`, `subdomain_base`, `default_idle_timeout_s`, `home_number_refresh_minutes`, `default_sleep_mode`, `default_mem_limit`, `default_cpus`, `max_apps_per_user`, `container_pids_limit`, `container_read_only`, `credential_refresh_days`, `credential_expiry_warning_days`) — see [`DEPLOYMENT.md`](DEPLOYMENT.md#data-apps) | — | `data_apps` | `{}` (feature off) | `get_data_apps_config()` |
 
 Hosted-app credentials expire after 365 days. `data_apps.credential_refresh_days` (default 30) sets the renewal window; `data_apps.credential_expiry_warning_days` (default 14) sets the audit-only warning window for credentials that were not rotated. Both are integers clamped to 1–364 days, read on every call and editable in `/admin/server-config`. Automatic redeploy renews only internal non-draft apps whose `agnes-live` branch still points at the deployed commit; drafts, external-repo and linked apps are excluded.
 
@@ -725,7 +724,7 @@ and `agent_scope_snapshots` is pruned while the `agents` rows are not.
 | Daily state-backup retention (number of dated backups kept, the new one included, at least `1`; unlike the trails above `0` never means forever) — the nightly `agnes-db-backup.sh` job on a VM deployed with the Terraform module; covers the `system.duckdb` copy and the Postgres side-car `pg_dump`. See [`DEPLOYMENT.md`](DEPLOYMENT.md) → *Ops tooling* | `retention.daily_backups_days` | `8` | read by the host script on every run |
 | When the nightly backup and its quick restore check run, as a systemd calendar expression — see [`DEPLOYMENT.md`](DEPLOYMENT.md) → *Ops tooling* | `backup.daily_schedule` | `*-*-* 03:17:00` | re-read by the host every 5 minutes |
 | When and how often the newest Postgres dump is restored in full, as a systemd calendar expression | `backup.full_restore_schedule` | `Sun 19:00:00` | re-read by the host every 5 minutes |
-| Tables, comma-separated, whose rows the daily quick check does not load; also list any table that references one of them through a foreign key, or the check fails on a healthy dump | `backup.quick_check_skip_table_data` | `corpus_chunks` | read by the host script on every run |
+| Tables, comma-separated, whose rows the daily quick check does not load; tables that reference one of them through a foreign key or are partitions of one, directly or through other tables, are skipped too (until a VM runs the current backup script, keep listing them, such as `corpus_chunk_vectors`) | `backup.quick_check_skip_table_data` | `corpus_chunks` | read by the host script on every run |
 | Session transcript retention (days since last activity, `0` = keep forever) — uploaded Claude Code sessions and exported chat transcripts, each removed with the rows derived from it; see `docs/observability.md` | `retention.session_transcripts_days` | `0` | `get_session_transcripts_retention_days()` |
 
 **Unsent form answer retention.** `artifacts.limits.draft_retention_days` (Server config, 1 to 365, default 30) is how many days a reader's unsent answers to an artifact form stay on the server after their last change; the daily `artifacts-reserved-expire` job deletes older ones. Read on every run.
@@ -1093,6 +1092,8 @@ share are privacy floors: a setting can make them stricter, never looser. See
 | Shortest evidence quote a re-read keeps | `corporate_memory_v2.keep_quoted_min_chars` | `20` (characters after collapsing spaces, clamped `1`-`500`) | `memory_keep_quoted_min_chars()`, every capture |
 | Audience hints `auto` may apply (`org-wide`, `team`; `personal` and unknown values never) | `corporate_memory_v2.auto_audience_hints` | `[org-wide]` (empty or no known value = default; `POST /api/admin/server-config` refuses other values) | `get_memory_config()` |
 | Groups that keep their own knowledge | `corporate_memory_v2.knowledge_groups` | `[]` | the improvement agent, at the start of each run |
+| Under Brain autopilot, who company knowledge reaches: `groups` keeps an item with the group it was kept for (widening waits for a person); `everyone` proposes new and changed knowledge for everyone and lets Agnes widen a group's item, except sensitive domains, secrets and private conversations | `corporate_memory_v2.autopilot_reach` | `groups` | `src/corporate_memory/reach.py::reaches_everyone()`, every proposal and every autopilot decision |
+| Memory Domains (id, slug or name) whose knowledge keeps its group reach under `autopilot_reach: everyone` | `corporate_memory_v2.sensitive_domains` | `[]` | `src/corporate_memory/reach.py::sensitive_domain_ids()`, every improvement run, autopilot decision and reach widening |
 | Memory check budget, USD per UTC day | `corporate_memory_v2.check_daily_budget_usd` | `5.0` (clamped `0`-`1000`) | `get_memory_config()` |
 | Runs per arm of a memory check | `corporate_memory_v2.check_runs_per_arm` | `3` (clamped `1`-`10`) | `get_memory_config()` |
 | Pass-rate lift a proposal must show | `corporate_memory_v2.check_margin` | `0.5` (clamped `0.1`-`1.0`) | `get_memory_config()` |
@@ -1129,6 +1130,23 @@ re-analyzes the history once more, on instances with the switch on only.
 Turning it off again returns to version 1 and re-analyzes nothing: rows
 already at a signals version count as current. An instance that never turns it on
 keeps the version 1 prompt and pays for no re-analysis.
+
+### Brain Score
+
+| Knob | `instance.yaml` path | Default | Resolver |
+|------|----------------------|---------|----------|
+| Points for a right answer by a trusted path | `brain_score.weights.trusted` | `1.0` (clamped `0`-`1`) | `get_brain_score_settings()` |
+| Points for a right answer by a cited source | `brain_score.weights.sourced` | `0.75` (clamped `0`-`1`) | `get_brain_score_settings()` |
+| Points for a right answer from nothing stored | `brain_score.weights.improvised` | `0.5` (clamped `0`-`1`) | `get_brain_score_settings()` |
+| Points for a wrong answer | `brain_score.weights.wrong` | `0.0` (clamped `0`-`1`) | `get_brain_score_settings()` |
+| Run budget, USD | `brain_score.default_budget_usd` | `15.0` (clamped `0`-`1000`) | `get_brain_score_settings()` |
+| People asked at once | `brain_score.parallel_attempts` | `2` (clamped `1`-`4`) | `get_brain_score_settings()` |
+| Time limit per question, seconds | `brain_score.attempt_timeout_s` | `600` (clamped `60`-`3600`) | `get_brain_score_settings()` |
+
+The `brain_score` switch (`features.brain_score`, on by default) turns the
+feature off for every route and command; stored sets are kept. A weight that
+is not a number falls back to its default. All of it is read on every call, so
+a save needs no restart.
 
 ### Voice calls to agents
 

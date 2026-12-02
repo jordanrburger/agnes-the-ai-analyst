@@ -2337,7 +2337,10 @@ channel that has one, enter the header again or remove it. After a URL change,
 
 When a watch hands a change to your agent, the run works from titles and text other people wrote. It can read with your access and tell you about the change, but it cannot use your approvals in advance, change settings, write memory, use web access or tools of outside servers, or hand work to another agent.
 
-On your own artifact's page, the **Webhooks** section sends a signed notice to a
+On your own artifact's page, the **Webhooks** section says while closed how
+many webhooks and watches it holds ("2 webhooks", "0 webhooks"); on an
+artifact someone shared with you, **Watch this artifact** says "Watching" or
+"Not watching". The **Webhooks** section sends a signed notice to a
 URL of yours when a version is published, someone comments or reads, the
 artifact is about to expire, a measured visit ends, or a certified query it uses
 is certified again (off unless you pick **Certified query certified again**). Enter the receiver URL, pick the events and select

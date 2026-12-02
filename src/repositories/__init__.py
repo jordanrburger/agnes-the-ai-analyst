@@ -259,6 +259,7 @@ __all__ = [
     "user_memory_settings_repo",
     "memory_item_usage_repo",
     "memory_checks_repo",
+    "brain_score_repo",
     "memory_open_questions_repo",
     "memory_question_asks_repo",
     "decision_offers_repo",
@@ -1168,6 +1169,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "memory_checks": {
         PG: ("src.repositories.memory_checks_pg", "MemoryChecksPgRepository"),
+    },
+    "brain_score": {
+        PG: ("src.repositories.brain_score_pg", "BrainScoreRepository"),
     },
     "memory_open_questions": {
         PG: ("src.repositories.memory_open_questions_pg", "MemoryOpenQuestionsPgRepository"),
@@ -2459,6 +2463,10 @@ def memory_item_usage_repo() -> Any:
 
 def memory_checks_repo() -> Any:
     return _build("memory_checks")
+
+
+def brain_score_repo() -> Any:
+    return _build("brain_score")
 
 
 def memory_open_questions_repo() -> Any:
