@@ -86,8 +86,7 @@ export function DismissForm({
             onCancel()
           }
         }}
-        className="tw:flex tw:flex-col tw:gap-2"
-        style={{ width: '100%', maxWidth: 420, textAlign: 'left' }}
+        className="tw:flex tw:w-full tw:max-w-md tw:flex-col tw:gap-2 tw:text-left"
         onSubmit={(event) => {
           event.preventDefault()
           if (reason) onDismiss(reason)
@@ -118,7 +117,7 @@ export function DismissForm({
             autoFocus
           />
         ) : null}
-        <p className="tw:m-0" style={{ fontSize: 13, color: 'var(--ds-text-secondary)' }}>
+        <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
           The agent sees your reason. It stays dismissed until what the agent reports changes.
         </p>
         <div className="tw:flex tw:gap-2">
@@ -322,11 +321,7 @@ export function AgentFlagPanel({
         </p>
       ) : null}
       {failed ? (
-        <p
-          className="flag-detail__text"
-          role="alert"
-          style={{ color: 'var(--ds-accent-danger-ink)' }}
-        >
+        <p className="flag-detail__text tw:text-destructive" role="alert">
           {failed instanceof ApiError && failed.status === 409
             ? 'This flag changed meanwhile. Reload to see where it stands.'
             : 'That didn’t work. Try again.'}

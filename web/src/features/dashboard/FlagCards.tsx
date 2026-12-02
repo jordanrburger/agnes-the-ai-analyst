@@ -42,21 +42,31 @@ const STATE_WORD: Record<(typeof STATES)[number], string> = {
   blocked: 'Blocked',
 }
 
+function segments(progress: Progress, total: number) {
+  let x = 0
+  return STATES.filter((state) => progress.counts[state] > 0).map((state) => {
+    const width = (progress.counts[state] / total) * 100
+    const segment = { state, x, width }
+    x += width
+    return segment
+  })
+}
+
 function ProgressBar({ progress }: { progress: Progress }) {
   const total = Math.max(progress.total, 1)
   return (
     <div className="flag-card__progress">
-      <div className="flag-card__bar" role="img" aria-label={progressSummary(progress)}>
-        {STATES.map((state) =>
-          progress.counts[state] > 0 ? (
-            <span
-              key={state}
-              data-state={state}
-              style={{ width: `${(progress.counts[state] / total) * 100}%` }}
-            />
-          ) : null,
-        )}
-      </div>
+      <svg
+        className="flag-card__bar"
+        role="img"
+        aria-label={progressSummary(progress)}
+        viewBox="0 0 100 4"
+        preserveAspectRatio="none"
+      >
+        {segments(progress, total).map(({ state, x, width }) => (
+          <rect key={state} data-state={state} x={x} y={0} width={width} height={4} />
+        ))}
+      </svg>
       <ul className="flag-card__legend" aria-hidden>
         {STATES.filter((state) => progress.counts[state] > 0).map((state) => (
           <li key={state} data-state={state}>

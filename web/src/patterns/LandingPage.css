@@ -3458,32 +3458,45 @@ div + .flag-card {
 }
 
 .flag-card__bar {
-  display: flex;
+  display: block;
+  width: 100%;
   height: 4px;
   overflow: hidden;
   border-radius: 999px;
   background: var(--ds-surface);
 }
 
-.flag-card__bar > span[data-state='done'],
 .flag-card__legend > li[data-state='done']::before {
   background: var(--ds-accent-success-ink);
 }
 
-.flag-card__bar > span[data-state='ready'],
 .flag-card__legend > li[data-state='ready']::before {
   /* Half of the certified green, so it reads in both themes. */
   background: color-mix(in srgb, var(--ds-accent-success-ink) 50%, transparent);
 }
 
-.flag-card__bar > span[data-state='open'],
 .flag-card__legend > li[data-state='open']::before {
   background: var(--ds-accent-warn-icon);
 }
 
-.flag-card__bar > span[data-state='blocked'],
 .flag-card__legend > li[data-state='blocked']::before {
   background: var(--ds-accent-danger-ink);
+}
+
+.flag-card__bar > rect[data-state='done'] {
+  fill: var(--ds-accent-success-ink);
+}
+
+.flag-card__bar > rect[data-state='ready'] {
+  fill: color-mix(in srgb, var(--ds-accent-success-ink) 50%, transparent);
+}
+
+.flag-card__bar > rect[data-state='open'] {
+  fill: var(--ds-accent-warn-icon);
+}
+
+.flag-card__bar > rect[data-state='blocked'] {
+  fill: var(--ds-accent-danger-ink);
 }
 
 .flag-card__legend {
