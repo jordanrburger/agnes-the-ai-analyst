@@ -1,0 +1,540 @@
+"""Publish a prototype branch as one self-contained Agnes artifact.
+
+``record`` drives the local demo instance (the ``verify-agnes-app`` launch,
+seeded from ``demo/world.json``) through its main screens and keeps every
+answer the app asked for; ``build`` turns the branch's real React build and
+that recording into one HTML document that runs inside the artifact reader's
+sandbox; ``check`` refuses a document whose recording did not come from the
+demo world or that carries a token, a cookie or an address outside it;
+``publish`` runs all three and creates a private artifact with the agnes CLI.
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+from urllib.parse import urljoin, urlsplit
+from urllib.request import Request, urlopen
+
+ROOT = Path(__file__).resolve().parents[2]
+WEB = ROOT / "web"
+VERIFY = ROOT / ".claude" / "skills" / "verify-agnes-app"
+WORLD = VERIFY / "demo" / "world.json"
+VITE_CONFIG = "src/prototype-artifact/vite.config.ts"
+RECORDING_ID = "agnes-prototype-recording"
+MAX_HTML_BYTES = 30 * 1024 * 1024
+BUDGET_BYTES = 27 * 1024 * 1024
+MAX_ANSWER_BYTES = 512 * 1024
+LOOPBACK = {"127.0.0.1", "localhost"}
+DEMO_ACCOUNTS = {"dev@localhost", "admin@verify.localhost"}
+REFUSED_PROFILES = {"default", "prod", "production"}
+DEFAULT_PAGES = (
+    "/home",
+    "/dashboard",
+    "/chats",
+    "/artifacts",
+    "/agents",
+    "/agents?view=scheduled",
+    "/inbox",
+    "/library",
+    "/knowledge/memory",
+    "/knowledge/definitions",
+    "/people",
+    "/admin/users",
+    "/admin/access",
+    "/admin/data-packages",
+)
+SKIPPED_PREFIXES = ("/api/", "/static/", "/auth/", "/login", "/logout", "/p/", "/_", "/setup")
+RECORDED_TYPES = {"fetch", "xhr", "image", "font", "other", "media"}
+EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*")
+SECRETS = (
+    ("JSON web token", re.compile(r"eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}")),
+    ("bearer credential", re.compile(r"\bBearer\s+[A-Za-z0-9._~+/-]{16,}")),
+    ("Agnes personal access token", re.compile(r"\bagnes_(?:pat|tok)_[A-Za-z0-9]{8,}")),
+    (
+        "API key",
+        re.compile(
+            r"\b(?:sk-(?:ant-)?[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{30,}|xox[abposr]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16})"
+        ),
+    ),
+    ("cookie header", re.compile(r"(?i)\b(?:set-)?cookie\s*:\s*[^\s;]+=")),
+    ("session cookie", re.compile(r"(?<![?&\w])(?:session|pub_session|agnes_session|access_token)=[A-Za-z0-9._-]{16,}")),
+)
+
+
+class Refused(Exception):
+    pass
+
+
+@dataclass
+class Recording:
+    start: str
+    recorded_at: str
+    branch: str
+    commit: str
+    origin: str
+    pages: list[dict[str, str]] = field(default_factory=list)
+    answers: list[dict[str, Any]] = field(default_factory=list)
+    document: str = ""
+
+    def manifest(self) -> dict[str, Any]:
+        return {
+            "version": 1,
+            "start": self.start,
+            "recordedAt": self.recorded_at,
+            "branch": self.branch,
+            "commit": self.commit,
+            "source": {"origin": self.origin, "world": world_name()},
+            "pages": self.pages,
+            "answers": self.answers,
+        }
+
+
+def world_name() -> str:
+    world = json.loads(WORLD.read_text(encoding="utf-8"))
+    company = world.get("company")
+    if isinstance(company, dict):
+        return str(company.get("name") or "demo world")
+    return str(company or "demo world")
+
+
+def world_emails() -> set[str]:
+    return {email.lower() for email in EMAIL.findall(WORLD.read_text(encoding="utf-8"))} | DEMO_ACCOUNTS
+
+
+def git(*args: str) -> str:
+    return subprocess.run(["git", *args], cwd=ROOT, check=True, capture_output=True, text=True).stdout.strip()
+
+
+def verify_script(name: str) -> str:
+    done = subprocess.run([str(VERIFY / "scripts" / name)], cwd=ROOT, capture_output=True, text=True)
+    return (done.stdout + done.stderr).strip()
+
+
+def local_get(base: str, path: str) -> bytes:
+    with urlopen(Request(urljoin(base, path), headers={"Accept": "*/*"}), timeout=30) as response:
+        return response.read()
+
+
+def local_json(base: str, path: str) -> Any:
+    return json.loads(local_get(base, path))
+
+
+def guard_source(base: str) -> None:
+    parts = urlsplit(base)
+    if parts.scheme != "http" or parts.hostname not in LOOPBACK:
+        raise Refused(f"{base} is not the local demo instance: recordings come only from http://127.0.0.1:<port>")
+    port = verify_script("port.sh").splitlines()[-1].strip()
+    if str(parts.port) != port:
+        raise Refused(f"{base} is not this checkout's verify instance (its port is {port})")
+    doctor = verify_script("doctor.sh")
+    if not doctor.startswith("doctor: OK") or "isolated" not in doctor:
+        raise Refused(
+            f"the verify instance is not healthy and isolated: {doctor.splitlines()[0] if doctor else 'no output'}"
+        )
+    run_dir = Path(os.environ.get("TMPDIR", "/tmp")) / f"agnes-verify-{port}"
+    if not (run_dir / "seeded").exists():
+        raise Refused(f"the instance on {base} was not seeded with the demo world ({run_dir / 'seeded'} is missing)")
+    me = str(local_json(base, "/api/me/profile").get("account", {}).get("email", "")).lower()
+    if me not in DEMO_ACCOUNTS:
+        raise Refused(f"the instance answers as {me!r}, not a demo account")
+    allowed = world_emails()
+    strangers = sorted({str(u.get("email", "")).lower() for u in local_json(base, "/api/users")} - allowed)
+    if strangers:
+        raise Refused(f"the instance holds accounts outside the demo world: {', '.join(strangers)}")
+
+
+def scan_text(text: str, where: str) -> list[str]:
+    problems = [f"{where}: {name}" for name, pattern in SECRETS if pattern.search(text)]
+    allowed = world_emails()
+    for email in sorted({e.lower() for e in EMAIL.findall(text)}):
+        domain = email.rsplit("@", 1)[1]
+        if email in allowed or domain.endswith((".example", ".localhost", ".invalid", ".test", ".local")):
+            continue
+        if re.fullmatch(r"[0-9.]+", domain) or "." not in domain:
+            continue
+        problems.append(f"{where}: address outside the demo world ({email})")
+    return problems
+
+
+def scrub_bootstrap(html: str) -> str:
+    def scrub(match: re.Match[str]) -> str:
+        data = json.loads(match.group(2))
+        data["csrf_token"] = "prototype"
+        data["version"] = "prototype"
+        text = json.dumps(data, ensure_ascii=False).replace("</", "<\\/")
+        return f"{match.group(1)}{text}{match.group(3)}"
+
+    return re.sub(
+        r'(<script id="agnes-bootstrap" type="application/json">)(.*?)(</script>)', scrub, html, count=1, flags=re.S
+    )
+
+
+def page_paths(states: Path | None, extra: list[str]) -> list[str]:
+    paths = list(DEFAULT_PAGES)
+    if states and states.exists():
+        for line in states.read_text(encoding="utf-8").splitlines():
+            _, sep, rest = line.partition(":")
+            words = rest.split("#")[0].split()
+            if sep and words and words[0].startswith("/"):
+                paths.append(words[0])
+    paths.extend(extra)
+    return list(dict.fromkeys(paths))
+
+
+def in_app_link(href: str, base: str) -> str | None:
+    url = urlsplit(urljoin(base, href))
+    if f"{url.scheme}://{url.netloc}" != base.rstrip("/"):
+        return None
+    if url.path.startswith(SKIPPED_PREFIXES) or url.path == "/":
+        return None
+    return url.path + (f"?{url.query}" if url.query else "")
+
+
+def launch_browser(playwright: Any) -> Any:
+    from playwright.sync_api import Error as PlaywrightError
+
+    try:
+        return playwright.chromium.launch()
+    except PlaywrightError:
+        return playwright.chromium.launch(channel="chrome")
+
+
+def settle(page: Any) -> None:
+    from playwright.sync_api import TimeoutError as PlaywrightTimeout
+
+    try:
+        page.wait_for_load_state("networkidle", timeout=8_000)
+    except PlaywrightTimeout:
+        pass
+    page.wait_for_timeout(700)
+
+
+def record(base: str, start: str, paths: list[str], depth: int, limit: int) -> Recording:
+    from playwright.sync_api import sync_playwright
+
+    guard_source(base)
+    recording = Recording(
+        start=start,
+        recorded_at=time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime()),
+        branch=git("rev-parse", "--abbrev-ref", "HEAD"),
+        commit=git("rev-parse", "HEAD"),
+        origin=base,
+    )
+    seen: dict[tuple[str, str, str, str], dict[str, Any]] = {}
+    dropped: list[str] = []
+    queue = [(p, 0) for p in dict.fromkeys([start, *paths])]
+    visited: set[str] = set()
+    with sync_playwright() as playwright:
+        browser = launch_browser(playwright)
+        context = browser.new_context(viewport={"width": 1440, "height": 900})
+        page = context.new_page()
+
+        def keep(response: Any) -> None:
+            request = response.request
+            url = urlsplit(response.url)
+            if f"{url.scheme}://{url.netloc}" != base.rstrip("/") or request.resource_type not in RECORDED_TYPES:
+                return
+            if url.path.startswith("/static/spa/") or 300 <= response.status < 400:
+                return
+            try:
+                body = response.body()
+            except Exception:
+                return
+            if len(body) > MAX_ANSWER_BYTES:
+                return
+            kind = (response.headers.get("content-type") or "application/octet-stream").split(";")[0].strip()
+            answer: dict[str, Any] = {
+                "method": request.method,
+                "path": url.path,
+                "query": url.query,
+                "body": request.post_data or "",
+                "status": response.status,
+                "type": kind,
+            }
+            if kind.startswith(("text/", "application/json")) or kind.endswith(("+json", "+xml", "javascript")):
+                answer["text"] = body.decode("utf-8", "replace")
+                if any(pattern.search(answer["text"]) for _, pattern in SECRETS):
+                    dropped.append(f"{request.method} {url.path}")
+                    return
+            else:
+                answer["base64"] = base64.b64encode(body).decode("ascii")
+            seen[(request.method, url.path, url.query, answer["body"])] = answer
+
+        page.on("response", keep)
+        while queue and len(visited) < limit:
+            path, level = queue.pop(0)
+            if path in visited:
+                continue
+            visited.add(path)
+            response = page.goto(urljoin(base, path), wait_until="load", timeout=60_000)
+            settle(page)
+            landed = urlsplit(page.url)
+            if landed.path.startswith(("/login", "/auth")):
+                continue
+            if path == start and response is not None:
+                recording.document = scrub_bootstrap(response.text())
+            recording.pages.append({"path": path, "title": page.title().split(" — ")[0]})
+            if level >= depth:
+                continue
+            for href in page.eval_on_selector_all("a[href]", "els => els.map(e => e.getAttribute('href'))"):
+                link = in_app_link(str(href), base)
+                if link and link not in visited:
+                    queue.append((link, level + 1))
+        browser.close()
+    if not recording.document:
+        raise Refused(f"the start page {start} did not load")
+    recording.answers = list(seen.values())
+    for item in sorted(set(dropped)):
+        print(f"prototype: not recorded, it carries a credential: {item}")
+    return recording
+
+
+def data_url(base: str, path: str) -> str:
+    kind = guess_type(path)
+    return f"data:{kind};base64,{base64.b64encode(local_get(base, path)).decode('ascii')}"
+
+
+def guess_type(path: str) -> str:
+    suffix = Path(urlsplit(path).path).suffix.lower()
+    return {
+        ".png": "image/png",
+        ".svg": "image/svg+xml",
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+        ".gif": "image/gif",
+        ".webp": "image/webp",
+        ".ico": "image/x-icon",
+        ".woff2": "font/woff2",
+        ".woff": "font/woff",
+        ".ttf": "font/ttf",
+    }.get(suffix, "application/octet-stream")
+
+
+def inline_css_urls(css: str, base: str, css_path: str) -> str:
+    def replace(match: re.Match[str]) -> str:
+        raw = match.group(2).strip()
+        if raw.startswith(("data:", "#", "blob:")):
+            return match.group(0)
+        target = urlsplit(urljoin(urljoin(base, css_path), raw))
+        if f"{target.scheme}://{target.netloc}" != base.rstrip("/"):
+            return "url(data:,)"
+        try:
+            return f"url({data_url(base, target.path)})"
+        except Exception:
+            return "url(data:,)"
+
+    return re.sub(r"url\((['\"]?)([^'\")]+)\1\)", replace, css)
+
+
+def script_text(text: str) -> str:
+    return text.replace("</script", "<\\/script").replace("<!--", "<\\!--")
+
+
+def style_text(text: str) -> str:
+    return text.replace("</style", "<\\/style")
+
+
+def build_bundle(out: Path) -> tuple[str, str, str]:
+    env = {**os.environ, "PROTOTYPE_ARTIFACT_OUT": str(out)}
+    for mode in ("replay", "production"):
+        subprocess.run(
+            ["pnpm", "exec", "vite", "build", "-c", VITE_CONFIG, "--mode", mode, "--logLevel", "warn"],
+            cwd=WEB,
+            env=env,
+            check=True,
+        )
+    replay = next((out / "replay").glob("*.js")).read_text(encoding="utf-8")
+    app = (out / "app" / "app.js").read_text(encoding="utf-8")
+    css = (out / "app" / "style.css").read_text(encoding="utf-8")
+    return replay, app, css
+
+
+def assemble(recording: dict[str, Any], document: str, base: str, out: Path) -> str:
+    replay, app, app_css = build_bundle(out)
+    deferred: list[str] = []
+
+    def link(match: re.Match[str]) -> str:
+        tag = match.group(0)
+        rel = re.search(r'rel="([^"]+)"', tag)
+        href = re.search(r'href="([^"]+)"', tag)
+        if not rel or not href:
+            return ""
+        path = urlsplit(href.group(1)).path
+        if rel.group(1) == "stylesheet":
+            if path.startswith("/static/spa/"):
+                return ""
+            css = inline_css_urls(local_get(base, path).decode("utf-8"), base, path)
+            return f'<style data-from="{path}">{style_text(css)}</style>'
+        if rel.group(1) == "icon":
+            return f'<link rel="icon" href="{data_url(base, path)}">'
+        return ""
+
+    def script(match: re.Match[str]) -> str:
+        attrs = match.group(1)
+        src = re.search(r'src="([^"]+)"', attrs)
+        if not src:
+            return match.group(0)
+        path = urlsplit(src.group(1)).path
+        if path.startswith("/static/spa/"):
+            deferred.append(f'<script type="module">{script_text(app)}</script>')
+            return ""
+        code = f"<script>{script_text(local_get(base, path).decode('utf-8'))}</script>"
+        if " defer" in attrs or 'type="module"' in attrs:
+            deferred.append(code)
+            return ""
+        return code
+
+    def image(match: re.Match[str]) -> str:
+        path = urlsplit(match.group(2)).path
+        try:
+            return f"{match.group(1)}{data_url(base, path)}{match.group(3)}"
+        except Exception:
+            return f"{match.group(1)}data:,{match.group(3)}"
+
+    html = re.sub(r"<link\b[^>]*>", link, document)
+    html = re.sub(r"<script\b([^>]*)>\s*</script>", script, html)
+    html = re.sub(r'(<img\b[^>]*\bsrc=")(/[^"]+)(")', image, html)
+    html = re.sub(r"url\((['\"]?)(/static/[^'\")]+)\1\)", lambda m: f"url({data_url(base, m.group(2))})", html)
+    payload = (
+        json.dumps(recording, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/").replace("<!--", "<\\u0021--")
+    )
+    head = (
+        f'<script type="application/json" id="{RECORDING_ID}">{payload}</script>'
+        f"<script>{script_text(replay)}</script>"
+        f'<style data-from="prototype-app">{style_text(inline_css_urls(app_css, base, "/static/spa/"))}</style>'
+    )
+    html = re.sub(r"(<head[^>]*>)", lambda m: m.group(1) + head, html, count=1)
+    return html.replace("</body>", "".join(deferred) + "</body>", 1)
+
+
+def read_recording(html: str) -> dict[str, Any]:
+    match = re.search(rf'<script type="application/json" id="{RECORDING_ID}">(.*?)</script>', html, re.S)
+    if not match:
+        raise Refused("the document carries no prototype recording")
+    data: dict[str, Any] = json.loads(match.group(1))
+    return data
+
+
+def check(html: str) -> list[str]:
+    size = len(html.encode("utf-8"))
+    problems: list[str] = []
+    if size > BUDGET_BYTES:
+        problems.append(
+            f"size: {size / 1048576:.1f} MiB is over the {BUDGET_BYTES / 1048576:.0f} MiB budget (limit {MAX_HTML_BYTES / 1048576:.0f} MiB)"
+        )
+    recording = read_recording(html)
+    source = recording.get("source", {})
+    origin = urlsplit(str(source.get("origin", "")))
+    if origin.hostname not in LOOPBACK or source.get("world") != world_name():
+        problems.append(
+            f"source: recorded from {source.get('origin')!r} ({source.get('world')!r}), not the local demo world"
+        )
+    for answer in recording.get("answers", []):
+        where = f"{answer.get('method')} {answer.get('path')}"
+        problems.extend(
+            scan_text(str(answer.get("text", "")) + str(answer.get("query", "")) + str(answer.get("body", "")), where)
+        )
+    bootstrap = re.search(r'<script id="agnes-bootstrap" type="application/json">(.*?)</script>', html, re.S)
+    if bootstrap:
+        problems.extend(scan_text(bootstrap.group(1), "bootstrap"))
+        if json.loads(bootstrap.group(1).replace("<\\/", "</")).get("csrf_token") != "prototype":
+            problems.append("bootstrap: the CSRF token was not removed")
+    return problems
+
+
+def publish(html_path: Path, title: str, profile: str) -> str:
+    if profile.lower() in REFUSED_PROFILES:
+        raise Refused(f"profile {profile!r} is refused: publish prototypes to a test instance (--profile dev)")
+    done = subprocess.run(
+        [
+            "agnes",
+            "--profile",
+            profile,
+            "artifact",
+            "create",
+            "--html",
+            str(html_path),
+            "--title",
+            title,
+            "--visibility",
+            "instance",
+            "--audience",
+            "shared",
+            "--summary",
+            "A clickable prototype on recorded demo data. Nothing done in it is saved.",
+            "--json",
+        ],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    if done.returncode != 0:
+        raise Refused(f"agnes artifact create failed: {(done.stderr or done.stdout).strip()}")
+    data = json.loads(done.stdout)
+    return str(data.get("url") or data.get("reader_url") or data)
+
+
+def default_base() -> str:
+    return f"http://127.0.0.1:{verify_script('port.sh').splitlines()[-1].strip()}"
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("command", choices=("record", "build", "check", "publish"))
+    parser.add_argument("--base", help="the local verify instance (default: this checkout's)")
+    parser.add_argument("--start", default="/home", help="the screen the prototype opens on")
+    parser.add_argument("--path", action="append", default=[], help="another screen to record (repeatable)")
+    parser.add_argument("--states", type=Path, help="a UI-flow states.md whose paths are recorded too")
+    parser.add_argument("--depth", type=int, default=1, help="how many clicks deep to follow in-app links")
+    parser.add_argument("--limit", type=int, default=70, help="at most this many screens")
+    parser.add_argument("--out", type=Path, default=WEB / ".prototype-artifact")
+    parser.add_argument("--title", help="artifact title (default: Prototype: <branch>)")
+    parser.add_argument("--profile", default="dev", help="agnes CLI profile to publish with (never the production one)")
+    args = parser.parse_args(argv)
+    out: Path = args.out
+    out.mkdir(parents=True, exist_ok=True)
+    recording_path, document_path, html_path = out / "recording.json", out / "document.html", out / "prototype.html"
+    try:
+        if args.command in ("record", "publish"):
+            base = args.base or default_base()
+            recording = record(base, args.start, page_paths(args.states, args.path), args.depth, args.limit)
+            recording_path.write_text(json.dumps(recording.manifest(), ensure_ascii=False), encoding="utf-8")
+            document_path.write_text(recording.document, encoding="utf-8")
+            print(
+                f"prototype: recorded {len(recording.pages)} screens and {len(recording.answers)} answers from {base}"
+            )
+        if args.command in ("build", "publish"):
+            base = args.base or default_base()
+            guard_source(base)
+            manifest = json.loads(recording_path.read_text(encoding="utf-8"))
+            html = assemble(manifest, document_path.read_text(encoding="utf-8"), base, out)
+            html_path.write_text(html, encoding="utf-8")
+            print(f"prototype: built {html_path} ({len(html.encode('utf-8')) / 1048576:.1f} MiB)")
+        if args.command == "record":
+            return 0
+        problems = check(html_path.read_text(encoding="utf-8"))
+        if problems:
+            raise Refused("the document cannot be published:\n  " + "\n  ".join(problems))
+        size = html_path.stat().st_size
+        print(f"prototype: check OK, {size / 1048576:.1f} MiB of {MAX_HTML_BYTES / 1048576:.0f} MiB")
+        if args.command == "publish":
+            title = args.title or f"Prototype: {git('rev-parse', '--abbrev-ref', 'HEAD')}"
+            print(f"prototype: published (private) {publish(html_path, title, args.profile)}")
+    except Refused as refusal:
+        print(f"prototype: REFUSED {refusal}", file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

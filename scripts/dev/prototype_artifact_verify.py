@@ -1,0 +1,178 @@
+"""Open a published prototype artifact in a real browser and walk it.
+
+Loads the reader link at each width and theme, finds the prototype document
+inside the reader's sandbox, reaches every recorded screen by clicking (an
+in-app link when the screen shows one, else the prototype's own Recorded
+screens menu), sends a chat message to see the Simulated mark, and writes
+screenshots and ``summary.json`` with every console error, uncaught error and
+Content-Security-Policy violation seen.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+RECORDING_ID = "agnes-prototype-recording"
+WIDTHS = {1440: 900, 768: 1024, 375: 812}
+WATCH_VIOLATIONS = """
+(() => {
+  window.__prototypeViolations = [];
+  document.addEventListener('securitypolicyviolation', (e) => {
+    window.__prototypeViolations.push(`${e.violatedDirective} ${e.blockedURI} ${e.sourceFile}:${e.lineNumber}:${e.columnNumber} ${e.sample}`);
+  });
+})();
+"""
+SCREEN_TEXT = "() => (document.getElementById('agnes-spa')?.innerText || '').trim().length"
+MARKS_TEXT = "() => document.querySelector('agnes-prototype-marks')?.shadowRoot?.textContent || ''"
+CRASH_WORDS = ("Something went wrong", "Unexpected Application Error")
+
+
+def prototype_frame(page: Any) -> Any:
+    for _ in range(120):
+        for frame in page.frames:
+            try:
+                if frame.evaluate(f"() => !!document.getElementById('{RECORDING_ID}')"):
+                    return frame
+            except Exception:
+                continue
+        page.wait_for_timeout(500)
+    raise RuntimeError("no prototype document found in the reader")
+
+
+def open_menu(frame: Any) -> None:
+    frame.locator("agnes-prototype-marks button", has_text="Prototype on recorded data").click()
+
+
+def reach(frame: Any, path: str, title: str) -> str:
+    link = frame.locator(f'#agnes-spa a[href="{path}"]:visible, #agnes-rail a[href="{path}"]:visible').first
+    if link.count():
+        try:
+            link.click(timeout=3000)
+            return "link"
+        except Exception:
+            pass
+    open_menu(frame)
+    frame.locator("agnes-prototype-marks .panel button", has_text=title or path).first.click()
+    return "menu"
+
+
+def walk(page: Any, frame: Any, out: Path, label: str, pages: list[dict[str, str]]) -> list[dict[str, Any]]:
+    screens = []
+    for index, screen in enumerate(pages):
+        how = reach(frame, screen["path"], screen["title"])
+        page.wait_for_timeout(1500)
+        text = frame.evaluate(SCREEN_TEXT)
+        body = frame.evaluate("() => document.body.innerText")
+        shot = out / f"{label}-{index:02d}.png"
+        page.screenshot(path=str(shot))
+        screens.append(
+            {
+                "path": screen["path"],
+                "reached_by": how,
+                "text_chars": text,
+                "crashed": any(word in body for word in CRASH_WORDS),
+                "shot": shot.name,
+            }
+        )
+    return screens
+
+
+def simulate_write(page: Any, frame: Any, out: Path, label: str) -> dict[str, Any]:
+    reach(frame, "/chat?session=demo-chat-returns", "")
+    page.wait_for_timeout(1500)
+    box = frame.locator("textarea, [contenteditable='true']").first
+    if not box.count():
+        return {"sent": False, "marks": frame.evaluate(MARKS_TEXT)}
+    box.click()
+    box.type("Prototype write check")
+    box.press("Enter")
+    page.wait_for_timeout(1500)
+    page.screenshot(path=str(out / f"{label}-simulated.png"))
+    return {"sent": True, "marks": frame.evaluate(MARKS_TEXT)}
+
+
+def run(url: str, token: str | None, out: Path, widths: list[int], themes: list[str], full: str) -> dict[str, Any]:
+    from playwright.sync_api import Error as PlaywrightError
+    from playwright.sync_api import sync_playwright
+
+    out.mkdir(parents=True, exist_ok=True)
+    summary: dict[str, Any] = {"url": url, "runs": []}
+    with sync_playwright() as playwright:
+        try:
+            browser = playwright.chromium.launch()
+        except PlaywrightError:
+            browser = playwright.chromium.launch(channel="chrome")
+        for width in widths:
+            for theme in themes:
+                label = f"{width}-{theme}"
+                headers = {"Authorization": f"Bearer {token}"} if token else {}
+                context = browser.new_context(
+                    viewport={"width": width, "height": WIDTHS.get(width, 900)},
+                    color_scheme="dark" if theme == "dark" else "light",
+                    extra_http_headers=headers,
+                )
+                context.add_init_script(WATCH_VIOLATIONS)
+                page = context.new_page()
+                console: list[str] = []
+                errors: list[str] = []
+                page.on("console", lambda m, c=console: c.append(f"{m.type}: {m.text}") if m.type == "error" else None)
+                page.on("pageerror", lambda e, c=errors: c.append(str(e)))
+                page.goto(url, wait_until="load", timeout=120_000)
+                frame = prototype_frame(page)
+                page.wait_for_timeout(3000)
+                page.screenshot(path=str(out / f"{label}-start.png"))
+                pages = json.loads(frame.evaluate(f"() => document.getElementById('{RECORDING_ID}').textContent"))[
+                    "pages"
+                ]
+                chosen = pages if label == full else pages[:14]
+                screens = walk(page, frame, out, label, chosen)
+                write = simulate_write(page, frame, out, label)
+                violations = frame.evaluate("() => window.__prototypeViolations || []")
+                summary["runs"].append(
+                    {
+                        "label": label,
+                        "screens": screens,
+                        "simulated_write": write,
+                        "console_errors": console,
+                        "uncaught_errors": errors,
+                        "csp_violations": violations,
+                    }
+                )
+                context.close()
+        browser.close()
+    (out / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
+    return summary
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("url")
+    parser.add_argument("--token-file", type=Path, help="a JSON file with a 'token' for a Bearer header")
+    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--widths", default="1440,768,375")
+    parser.add_argument("--themes", default="light,dark")
+    parser.add_argument("--full", default="1440-light", help="the run that walks every recorded screen")
+    args = parser.parse_args(argv)
+    token = json.loads(args.token_file.read_text())["token"] if args.token_file else None
+    summary = run(
+        args.url, token, args.out, [int(w) for w in args.widths.split(",")], args.themes.split(","), args.full
+    )
+    bad = 0
+    for item in summary["runs"]:
+        crashed = [s["path"] for s in item["screens"] if s["crashed"] or s["text_chars"] < 40]
+        bad += len(item["console_errors"]) + len(item["uncaught_errors"]) + len(item["csp_violations"]) + len(crashed)
+        print(
+            f"{item['label']}: {len(item['screens'])} screens, empty or crashed {crashed or 'none'}, "
+            f"console errors {len(item['console_errors'])}, uncaught {len(item['uncaught_errors'])}, "
+            f"CSP violations {len(item['csp_violations'])}, simulated write marked "
+            f"{'Simulated' in item['simulated_write'].get('marks', '')}"
+        )
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
