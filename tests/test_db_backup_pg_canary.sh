@@ -116,8 +116,8 @@ case "$cmd" in
                         [ "${FAKE_SKIP_OIDS_FAIL:-0}" = "1" ] && exit 1
                         skip=""
                         for arg in "$@"; do case "$arg" in skip=*) skip=" ${arg#skip=} " ;; esac; done
-                        case "$skip" in *" corpus_files "*) echo 16391; echo 16399; echo 16411 ;; *" corpus_chunks "*) echo 16399; echo 16411 ;; esac
-                        case "$skip" in *" users "*) echo 16385 ;; esac
+                        case "$skip" in *" corpus_files "*) echo '16391|public.corpus_files'; echo '16399|public.corpus_chunks'; echo '16411|public.corpus_chunk_vectors' ;; *" corpus_chunks "*) echo '16399|public.corpus_chunks'; echo '16411|public.corpus_chunk_vectors' ;; esac
+                        case "$skip" in *" users "*) echo '16385|public.users' ;; esac
                         exit 0
                         ;;
                 esac
@@ -679,7 +679,7 @@ quick_check_run() {
 printf 'database:\n  backend: side_car\nbackup:\n  quick_check_skip_table_data: corpus_chunks\n' > "$instance_yaml"
 quick_check_run || fail "W: an override that names only the parent table must still pass"
 grep -qF 'TABLE DATA public corpus_chunk_vectors' "$transcript.list" && fail "W: the override must also skip the rows of tables that reference it"
-grep -q '^quick check skips the rows of: public.corpus_chunk_vectors, public.corpus_chunks$' "$tmp"/data/backups/system-duckdb/*/pg-verify.log \
+[ "$(grep -A2 '^quick check skips the rows of:$' "$tmp"/data/backups/system-duckdb/*/pg-verify.log | tail -n +2)" = $'public.corpus_chunk_vectors\npublic.corpus_chunks' ] \
     || fail "W: pg-verify.log must name every table whose rows were skipped"
 printf 'database:\n  backend: side_car\nbackup:\n  quick_check_skip_table_data: corpus_files\n' > "$instance_yaml"
 quick_check_run || fail "W: skipping a grandparent table must pass"

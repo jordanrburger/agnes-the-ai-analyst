@@ -193,14 +193,14 @@ agnes_quick_check_skip_oids() {
 WITH RECURSIVE edges(child, parent) AS (
     SELECT conrelid, confrelid FROM pg_constraint WHERE contype = 'f'
     UNION ALL
-    SELECT inhrelid, inhparent FROM pg_inherits
+    SELECT i.inhrelid, i.inhparent FROM pg_inherits i JOIN pg_class c ON c.oid = i.inhrelid WHERE c.relispartition
 ), skipped(oid) AS (
     SELECT c.oid FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
     WHERE n.nspname = 'public' AND c.relname = ANY (string_to_array(:'skip', ' '))
     UNION
     SELECT edges.child FROM edges JOIN skipped ON edges.parent = skipped.oid
 )
-SELECT oid FROM skipped;
+SELECT s.oid, format('%I.%I', n.nspname, c.relname) FROM skipped s JOIN pg_class c ON c.oid = s.oid JOIN pg_namespace n ON n.oid = c.relnamespace;
 SQL
 }
 
@@ -300,12 +300,13 @@ pg_quick_check() {
     work=$(mktemp -d) || return 1
     if ! pg_restore_from_dump "$dump_file" --list > "$work/toc" \
         || ! agnes_quick_check_skip_oids "$(agnes_quick_check_skip_tables)" > "$work/skip-oids" \
-        || ! QUICK_CHECK_SKIP_OIDS="$(cat "$work/skip-oids")" awk -v skipped_out="$work/skipped" 'BEGIN { n = split(ENVIRON["QUICK_CHECK_SKIP_OIDS"], oids, "\n"); for (i = 1; i <= n; i++) if (oids[i] ~ /^[0-9]+$/) skipped[oids[i]] = 1; printf "" > skipped_out } $4 == "TABLE" && $5 == "DATA" && ($3 in skipped) { name = $6 "." $7; for (i = 8; i < NF; i++) name = name " " $i; print name > skipped_out; next } { print }' "$work/toc" > "$work/filtered" \
+        || ! QUICK_CHECK_WORK="$work" awk 'BEGIN { work = ENVIRON["QUICK_CHECK_WORK"]; out = work "/skipped"; printf "" > out; while ((getline line < (work "/skip-oids")) > 0) { split(line, field, "|"); if (field[1] ~ /^[0-9]+$/) skipped[field[1]] = substr(line, length(field[1]) + 2) } } $4 == "TABLE" && $5 == "DATA" && ($3 in skipped) { print skipped[$3] > out; next } { print }' "$work/toc" > "$work/filtered" \
         || ! docker exec -i "$POSTGRES_CONTAINER" sh -c "cat > $list_container" < "$work/filtered"; then
         rm -rf "$work"
         return 1
     fi
-    echo "quick check skips the rows of: $(LC_ALL=C sort "$work/skipped" | paste -sd, - | sed 's/,/, /g')"
+    echo "quick check skips the rows of:"
+    LC_ALL=C sort "$work/skipped"
     rm -rf "$work"
 
     pg_restore_canary "$dump_file" "$QUICK_CHECK_DB" -L "$list_container" || rc=1
