@@ -14,7 +14,8 @@ are yours; tell them only what the steps below say to tell them.
 
 Before anything else tell the person, in one sentence in their language, that
 you are building it and that they get one
-message when it is ready to open. Then say nothing until the result.
+message when it is ready to open. A one-line status in between is fine; the
+result is written once.
 
 `/prototype` is a choice for this request only: do not run
 `prototype_mode.py remember`. That records the person's answer to the

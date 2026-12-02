@@ -112,8 +112,9 @@ counts; the gate prints each exact path. The scripts are in
    flow launched from the stock seed, never on one that was already running
    with data of the person's own; then redo the `setup first:` steps of the
    inventory, so the next look starts from the same world.
-   In prototype mode the person gets two messages: one sentence at the start
-   (you are building it) and the result. Before you write the
+   In prototype mode the person gets one sentence at the start (you are
+   building it), at most one-line status notes in between, and the result
+   once, never a second summary. Before you write the
    result run `python3 scripts/dev/ui_flow.py status` and write only when
    nothing is unmet.
 6. **The note of what was checked**, written after the last UI change, at
