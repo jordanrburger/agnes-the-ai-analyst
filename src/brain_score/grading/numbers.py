@@ -261,6 +261,7 @@ def header_currency(name: str) -> str | None:
 
 
 def header_scale(name: str) -> Decimal:
+    name = name.strip()
     words = header_words(name)
     for index, word in enumerate(words):
         scale = word_scale(word)
@@ -290,6 +291,16 @@ def _in_column(amount: Amount, factor: Decimal, code: str | None) -> Amount:
     if code is None or read.percent or read.currency_code is not None:
         return read
     return replace(read, currency=True, currency_code=code)
+
+
+def column_header(text: str, tables: list[MarkdownTable], at: int) -> str:
+    for table in tables:
+        for row in table.rows[1:]:
+            for index, (lo, hi) in enumerate(row):
+                if lo <= at < hi and index < len(table.rows[0]):
+                    head_lo, head_hi = table.rows[0][index]
+                    return text[head_lo:head_hi].strip()
+    return ""
 
 
 def with_table_scales(text: str, amounts: list[Amount]) -> list[Amount]:

@@ -498,7 +498,7 @@ def test_derive_checks_reads_every_figure_of_a_table_without_the_model(monkeypat
     five = [ExpectedValue("revenue", Decimal("5"), "USD", None, Decimal("0.5"))]
     thousands = "| metric | amount_k_usd |\n|---|---|\n| revenue | 5 |\n"
     assert grade_answer(thousands, _checks(values=five), "", judge=_Judge()).grade == "wrong"
-    millions = "| region | revenue_m |\n|---|---|\n| EMEA | 5.25 |\n| APAC | 1.5 |\n"
+    millions = "| region |  revenue_m  |\n|---|---|\n| EMEA | 5.25 |\n| APAC | 1.5 |\n"
     assert [v.value for v in derive_checks("Revenue?", millions).checks.values] == [
         Decimal("5250000"),
         Decimal("1500000"),
@@ -518,6 +518,12 @@ def test_derive_checks_reads_every_figure_of_a_table_without_the_model(monkeypat
     ]
     gap = "| Month | revenue_k_usd | Orders |\n|---|---|---|\n| 2024-01 | 100 | 25 |\n| 2024-02 | not reported | 30 |\n"
     stub.replies[gap] = _reply(values=[("revenue", "100", "", "2024-01")])
+    twice = "| Month | revenue_k_usd | Orders |\n|---|---|---|\n| 2024-01 | 100 | 100 |\n| 2024-02 | n.r. | 30 |\n"
+    stub.replies[twice] = _reply(values=[("revenue", "100", "", "2024-01"), ("orders", "100", "", "2024-01")])
+    assert {(v.label, v.value) for v in derive_checks("Revenue?", twice).checks.values} == {
+        ("revenue", Decimal("100000")),
+        ("orders", Decimal("100")),
+    }
     calls = len(stub.seen)
     assert [(v.value, v.unit) for v in derive_checks("Revenue?", gap).checks.values] == [(Decimal("100000"), "USD")]
     assert len(stub.seen) == calls + 1

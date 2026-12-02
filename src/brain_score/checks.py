@@ -14,6 +14,7 @@ from connectors.llm.prompt_text import fenced
 from src.brain_score.grading.numbers import (
     CURRENCY_CODES,
     Amount,
+    column_header,
     counted,
     find_amounts,
     header_scale,
@@ -209,12 +210,24 @@ class _Layout:
                 self.positions.append(index - 1)
             gap = False
             self.positions.append(index)
+        self.tables = markdown_tables(self.raw)
 
-    def in_table(self, amount: Amount, start: int, end: int) -> Amount:
+    def in_table(self, amount: Amount, start: int, end: int) -> tuple[Amount, str]:
         if end > len(self.positions):
-            return amount
+            return amount, ""
         placed = replace(amount, start=self.positions[start], end=self.positions[end - 1] + 1)
-        return with_table_scales(self.raw, [placed])[0]
+        header = column_header(self.raw, self.tables, placed.start)
+        return with_table_scales(self.raw, [placed])[0], header
+
+    def pick(self, name: str, hits: list[tuple[int, Amount]]) -> Amount | None:
+        read = [self.in_table(a, at + a.start, at + a.end) for at, a in hits]
+        if len({(a.value, a.currency_code) for a, _ in read}) == 1:
+            return read[0][0]
+        named = {w.casefold() for w in header_words(name)}
+        fitting = [a for a, header in read if named & {w.casefold() for w in header_words(header)}]
+        if len({(a.value, a.currency_code) for a in fitting}) == 1:
+            return fitting[0]
+        return None
 
 
 def _figure(
@@ -230,15 +243,18 @@ def _figure(
     name = _collapse(label)
     if not piece or not name:
         return None
-    hit = next((h for h in (_amount_at(text, piece, at, unit) for at in _occurrences(text, piece)) if h), None)
-    if hit is None:
+    hits = [h for h in (_amount_at(text, piece, at, unit) for at in _occurrences(text, piece)) if h]
+    if not hits:
         return None
-    at, amount = hit
+    at, amount = hits[0]
     if amount.alt_value is not None and not amount.scaled:
         raise AmbiguousFigure(amount)
     start = at + amount.start
     if layout is not None:
-        amount = layout.in_table(amount, start, at + amount.end)
+        picked = layout.pick(name, hits)
+        if picked is None:
+            return None
+        amount = picked
     approximate = _APPROXIMATE.search(text[max(0, start - _APPROXIMATE_REACH) : start]) is not None
     try:
         value = _plain(amount.value)
