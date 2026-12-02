@@ -76,7 +76,7 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
         "typed 501 on DuckDB, before the body is validated"
     ),
     "GET /api/admin/brain-score/compare": (
-        "brain_score_repo() is Postgres-only (0707_brain_score, A3 ratchet); the route is refused with the "
+        "brain_score_repo() is Postgres-only (0721_brain_score, A3 ratchet); the route is refused with the "
         "typed 501 on DuckDB, before the required `run` query parameter is validated"
     ),
     "GET /api/v1/me/agent-exchange-policy": (
