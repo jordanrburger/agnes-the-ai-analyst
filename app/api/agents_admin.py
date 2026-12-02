@@ -2931,7 +2931,7 @@ def refuse_undeletable(row: dict[str, Any]) -> None:
     from src.chief_of_staff.provisioning import UNDELETABLE_CODE, is_chief_of_staff
 
     if is_chief_of_staff(row):
-        raise _err(409, UNDELETABLE_CODE, "your Chief of Staff is your personal agent and cannot be deleted")
+        raise _err(409, UNDELETABLE_CODE, "your own agent cannot be deleted")
     from src.personal_agent.provisioning import is_personal_agent
 
     if is_personal_agent(str(row.get("id") or "")):

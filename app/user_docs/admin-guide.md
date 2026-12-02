@@ -411,7 +411,7 @@ What to know before you run them:
   account's default agent is its personal assistant. When only the duplicate
   has one, it moves to the original whole. When both have one, the
   duplicate's is merged into the original's, and so is an older separate
-  Chief of Staff or artifact assistant still bound to either account: their
+  personal agent or artifact assistant still bound to either account: their
   conversations, notes, schedules and runs, standing instructions, priorities,
   artifact follows and saved credentials move over, their agent keys are
   revoked, their webhooks are turned off, their open tasks that clash are

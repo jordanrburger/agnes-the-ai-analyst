@@ -14687,8 +14687,10 @@ class ChatManager:
         if getattr(live, "channel_seat", False):
             live.auto_title_started = True
             return
+        from app.chat.agent_conversations import is_home_conversation
+
         session = self._repo.get_session(live.chat_id)
-        if session is None or session.title:
+        if session is None or session.title or is_home_conversation(session):
             # Either it already has a title (user-supplied at create
             # time, or a previous auto-title already landed and the
             # flag was reset by a respawn) or the session vanished.

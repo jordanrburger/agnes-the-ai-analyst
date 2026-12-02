@@ -5413,18 +5413,18 @@ CATALOG: dict[str, AuditEvent] = {
     "chief_of_staff.bound": AuditEvent(
         "chief_of_staff.bound",
         "mutation",
-        "The server made a person's default agent their Chief of Staff and bound it to them as their personal agent.",
+        "The server bound a person's Default agent to them as the one agent that works for them.",
     ),
     "chief_of_staff.merged": AuditEvent(
         "chief_of_staff.merged",
         "mutation",
-        "The server merged a person's separate Chief of Staff (or artifact agent) into their default agent; params hold "
+        "The server merged a person's separate personal agent (or artifact agent) into their Default agent; params hold "
         "the retired agent id and the counts of what moved, never any content.",
     ),
     "chief_of_staff.about.update": AuditEvent(
         "chief_of_staff.about.update",
         "mutation",
-        "A person replaced the About section of their Chief of Staff (the text is not recorded).",
+        "A person replaced the About section of their Default agent (the text is not recorded).",
     ),
     "personal_agent.settings.update": AuditEvent(
         "personal_agent.settings.update",

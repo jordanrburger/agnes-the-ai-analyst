@@ -450,7 +450,7 @@ def _with_share_markdown(row: Any) -> Any:
     return with_share_markdown(row)
 
 
-_NO_CHIEF_OF_STAFF_CODES = frozenset({"chief_of_staff_disabled", "chief_of_staff_not_available"})
+_NO_CHIEF_OF_STAFF_CODES = frozenset({"agent_setup_disabled", "agent_not_available"})
 
 
 def _no_chief_of_staff(r: httpx.Response) -> bool:
@@ -14840,8 +14840,7 @@ def register_foundation_tools(
         Args:
             prompt:    The input to send to the agent.
             slug:      Agent slug (from ``agent_list``); empty asks your
-                       default agent, your Chief of Staff when that switch is on
-                       (``GET /api/v1/me/chief-of-staff``).
+                       Default agent (``GET /api/me/agent``).
             timeout_s: Max seconds to wait for a synchronous answer
                        (default 120, clamped to [1, 600] server-side).
 
@@ -14855,7 +14854,7 @@ def register_foundation_tools(
         """
         async with _self_call_client() as c:
             if not slug.strip():
-                own = await c.get(f"{base_url}/api/v1/me/chief-of-staff", headers=headers_fn(), timeout=30)
+                own = await c.get(f"{base_url}/api/me/agent", headers=headers_fn(), timeout=30)
                 if _no_chief_of_staff(own):
                     listed = await c.get(f"{base_url}/api/v1/agents", headers=headers_fn(), timeout=30)
                     _raise_for_status_with_detail(listed)

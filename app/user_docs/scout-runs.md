@@ -6,7 +6,7 @@ order: 18
 requires: scout_runtime
 ---
 
-Where your organization has turned on Scout Runs, a conversation or run of an agent you own, such as your Chief of Staff, can clone and push your repository from its sandbox. The sandbox holds no password or token: {{ brand }} serves the repository to it directly, and only to an agent you own.
+Where your organization has turned on Scout Runs, a conversation or run of an agent you own, such as your Default agent, can clone and push your repository from its sandbox. The sandbox holds no password or token: {{ brand }} serves the repository to it directly, and only to an agent you own.
 
 - **Not in a Slack direct message.** A Slack DM reads only your notes that are not private, and a copy of the repository cannot leave notes out, so it cannot clone.
 - **Only your own agent.** A conversation on someone else's agent, even one shared with you, cannot reach your repository, and neither can your agent in a conversation someone else started.

@@ -61,6 +61,7 @@ from app.chat.agent_conversations import (
     is_topic,
     main_conversation_runnable,
     refuse_agent_thread,
+    shown_title,
 )
 from app.chat.agent_display import (
     AgentDisplay,
@@ -798,7 +799,7 @@ async def create_session(
         **(toolset or {}),
         "id": s.id,
         "surface": s.surface.value,
-        "title": s.title,
+        "title": shown_title(s),
         # Which agent this session runs AS. Always set (an unnamed web session
         # is attributed to the caller's default agent, see _resolve_agent_id),
         # so a client tells "named agent" from "default" by comparing against
@@ -876,7 +877,7 @@ async def _conversation_payload(s: Any, user: dict) -> dict:
         **(toolset or {}),
         "id": s.id,
         "surface": s.surface.value,
-        "title": s.title,
+        "title": shown_title(s),
         "agent_id": s.agent_id,
         "memory_off": bool(getattr(s, "memory_off", False) or False),
         "attached_upload_ids": [],
@@ -894,7 +895,7 @@ def _conversation_items(rows: list[Any], live_id: str | None) -> list[dict]:
     return [
         {
             "id": s.id,
-            "title": s.title,
+            "title": shown_title(s),
             "started_at": s.started_at,
             "last_message_at": s.last_message_at,
             "message_count": s.message_count,
@@ -1587,7 +1588,7 @@ def _session_row(
     row = {
         "id": s.id,
         "surface": s.surface.value,
-        "title": s.title,
+        "title": shown_title(s),
         # Raw datetimes, not .isoformat(): DuckDB reads come back naive
         # (clock value UTC), and pre-stringifying bypasses the app's
         # datetime encoder (app/serialization.py) that labels them

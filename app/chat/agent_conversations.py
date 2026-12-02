@@ -85,6 +85,23 @@ def is_topic(session: Any) -> bool:
     return getattr(session, "agent_thread", None) == TOPIC_THREAD
 
 
+def is_home_conversation(session: Any) -> bool:
+    agent_id = getattr(session, "agent_id", None)
+    if not is_main_conversation(session) or not agent_id:
+        return False
+    from src.personal_agent.conversation import is_home
+
+    return is_home(str(agent_id))
+
+
+def shown_title(session: Any) -> str | None:
+    if is_home_conversation(session):
+        from app.instance_config import get_instance_brand_short
+
+        return get_instance_brand_short()
+    return getattr(session, "title", None)
+
+
 def is_agent_thread(session: Any) -> bool:
     return getattr(session, "agent_thread", None) in (MAIN_THREAD, TOPIC_THREAD)
 
@@ -135,7 +152,7 @@ def thread_view(session: ChatSession) -> dict:
     return {
         "session_id": session.id,
         "kind": session.agent_thread,
-        "title": session.title,
+        "title": shown_title(session),
         "agent_id": session.agent_id,
         "message_count": session.message_count,
         "last_message_at": session.last_message_at,
