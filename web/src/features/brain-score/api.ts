@@ -180,7 +180,7 @@ export function useDefinitions(api: ApiClient, term: string) {
     queryKey: brainScoreKeys.definitions(q),
     queryFn: () =>
       unwrap(api.GET('/api/admin/brain-score/definitions', { params: { query: { q } } })).then(
-        (body) => body.data,
+        (body) => ({ options: body.data, approvedOnly: body.approved_only }),
       ),
     enabled: q.length >= 2,
     placeholderData: keepPreviousData,
