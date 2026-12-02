@@ -1343,9 +1343,7 @@ export const ChatPage = ({
   const mode = landingMode({ workflow, embeddedAgent, started: started || handingOff })
   const showLanding = mode !== 'none'
   const firstPromptsAgent =
-    embeddedAgent !== null && !started && !handingOff && !showLanding
-      ? embeddedProfile
-      : null
+    embeddedAgent !== null && !started && !handingOff && !showLanding ? embeddedProfile : null
 
   const lookingForMain = usePaneMainConversation({
     client,
