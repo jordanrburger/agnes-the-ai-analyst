@@ -145,7 +145,7 @@ def get_agent_panel(
         "owner_name": owner_name,
         "can_manage": can_manage,
         "builder_path": None,
-        "personal_settings_path": "/me/personal-agent" if owner and kind == "personal" else None,
+        "personal_settings_path": "/me/artifact-updates" if owner and kind == "personal" else None,
         "reach": reach,
         "channels": channels,
         "other_channel_count": other,

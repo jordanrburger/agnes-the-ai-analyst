@@ -159,8 +159,8 @@ export const PAGE_LOADERS: Record<string, PageLoader> = {
   },
   personal_agent: {
     fields: ['agent_conversations', 'standing_instructions'],
-    applies: (_b, pathname) => pathname === '/me/personal-agent',
-    load: async (api) => (await data(api.GET('/api/page-data/personal-agent'))) ?? {},
+    applies: (_b, pathname) => pathname === '/me/artifact-updates',
+    load: async (api) => (await data(api.GET('/api/page-data/artifact-updates'))) ?? {},
   },
   home: {
     fields: ['home'],
