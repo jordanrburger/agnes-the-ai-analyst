@@ -285,6 +285,7 @@ _TRACED_CELL = {
     "text": "1,200",
     "separators": ",.",
     "unverifiable": None,
+    "row": None,
 }
 _PERSON_ROW = {"id": "person1", "email": "person@test.com", "role": "analyst"}
 _ORIGIN = {"k": "claims", "claims": {}, "digest": "d" * 64}
