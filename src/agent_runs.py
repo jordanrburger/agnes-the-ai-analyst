@@ -176,8 +176,6 @@ _FIX_REQUESTS = {
 #: beside every failure on the Schedules tab. Each entry is
 #: ``(kind, label, section)``:
 #:
-#: - ``section``: a link that opens the agent's chat with a ready request for
-#:   that section (the owner can change what caused it);
 #: - ``retry``: usually temporary — the way out is to try again, via Run now;
 #: - ``admin``: not the owner's to fix — say who can, with no link.
 #:
@@ -237,8 +235,8 @@ def fix_for(row: Mapping[str, Any], agent_id: str | None = None) -> dict[str, An
         href += f"&section={section}"
         if tool:
             href += "&tool=" + quote(tool, safe="")
-        key = "approvals_any" if section == "approvals" and not tool else section
-        return href + "&ask=" + quote(_FIX_REQUESTS[key].format(tool=tool), safe="")
+        request = _FIX_REQUESTS.get("approvals_any" if section == "approvals" and not tool else section)
+        return href + "&ask=" + quote(request.format(tool=tool), safe="") if request else href
 
     if status == "needs_input" and session:
         return {"kind": "conversation", "label": "Answer it", "href": f"/chat?session={quote(str(session), safe='')}"}
