@@ -73,6 +73,8 @@ INTERACTIVE = re.compile(
 NONE_VALUE = re.compile(r"^\s*(none|nothing)\b", re.IGNORECASE)
 NO_DEFECTS = re.compile(r"^\s*none\.?\s*$", re.IGNORECASE)
 SETUP_SEPARATOR = " # "
+FINDING_ID = re.compile(r"^[ \t]*(?:[-*|][ \t]*)?\**(F\d+)\b", re.MULTILINE)
+NO_FINDINGS = re.compile(r"^Findings:\s*none\b", re.IGNORECASE | re.MULTILINE)
 ACCEPTED = re.compile(r"\baccepted by \S+", re.IGNORECASE)
 OWNER_CHANGED = re.compile(r"^\s*owner changed\b", re.IGNORECASE)
 NO_DECISION = re.compile(r"^\s*(?:\(|\[|<|$)|\b(?:waiting|pending|tbd|todo|undecided)\b", re.IGNORECASE)
@@ -437,6 +439,15 @@ def open_defects(text: str) -> list[str]:
     return [item for item in items if item and not ACCEPTED.search(item)]
 
 
+def finding_ids(review: str) -> list[str]:
+    return list(dict.fromkeys(FINDING_ID.findall(review)))
+
+
+def unlisted_findings(review: str, note: str) -> list[str]:
+    listed_text = "\n".join(field_block(note, "Known defects:") + field_block(note, "Existing defects:"))
+    return [found for found in finding_ids(review) if not re.search(rf"\b{found}\b", listed_text)]
+
+
 def is_none(value: str | None) -> bool:
     return value is not None and bool(NONE_VALUE.match(value))
 
@@ -693,7 +704,31 @@ def review_todo(root: Path, sandbox: Sandbox, mode: str, stamp: str | None) -> T
     unwalked = [state.id for state in states if f"State {state.id}:" not in text]
     if unwalked:
         return Todo("review-states", how + f"{where} (it did not walk the states {', '.join(unwalked)})" + after)
+    if not finding_ids(text) and not NO_FINDINGS.search(text):
+        return Todo(
+            "review-unnumbered",
+            how
+            + f"{where} (its findings carry no ids: each starts with `F1`, `F2`, …, or it says `Findings: none`)"
+            + after,
+        )
     return None
+
+
+def findings_todo(sandbox: Sandbox, mode: str) -> Todo | None:
+    review = read_text(evidence(sandbox, mode, "review.md"))
+    note_path = evidence(sandbox, mode, NOTES[mode])
+    note = read_text(note_path)
+    if review is None or note is None:
+        return None
+    unlisted = unlisted_findings(review[0], note[0])
+    if not unlisted:
+        return None
+    return Todo(
+        "findings-unlisted",
+        f"the review has findings the note `{note_path}` does not name ({', '.join(unlisted)}): fix each one and run "
+        "the reviewer again, or name each by its id under `Known defects:` (under `Existing defects:` when it was "
+        "there before the change)",
+    )
 
 
 def stop_todos(root: Path) -> list[Todo]:
@@ -724,6 +759,10 @@ def stop_todos(root: Path) -> list[Todo]:
     unreviewed = review_todo(root, sandbox, mode, change_stamp(root))
     if unreviewed is not None:
         todos.append(unreviewed)
+    else:
+        unlisted = findings_todo(sandbox, mode)
+        if unlisted is not None:
+            todos.append(unlisted)
     if mode == PROTOTYPE and not screenshots_enough and not instance_is_up(sandbox):
         todos.append(
             Todo(

@@ -119,7 +119,7 @@ if [[ ! -x .venv/bin/uvicorn ]]; then
   command -v uv >/dev/null || die "the Python environment .venv is missing and uv is not installed to create it; $SCRIPTS/prereqs.sh --install installs it, then launch again"
   [[ ! -L .venv ]] || rm .venv
   echo "launch: creating the Python environment in $ROOT/.venv with uv sync (a few minutes on a cold cache)"
-  uv sync --frozen --extra dev --extra server --extra extraction --extra session-analysis >"$RUN_DIR/uv-sync.log" 2>&1 9>&- \
+  env -u VIRTUAL_ENV -u UV_PROJECT_ENVIRONMENT uv sync --frozen --extra dev --extra server --extra extraction --extra session-analysis >"$RUN_DIR/uv-sync.log" 2>&1 9>&- \
     || die "uv sync failed: $(tail -1 "$RUN_DIR/uv-sync.log"); full log in $RUN_DIR/uv-sync.log"
   [[ -x .venv/bin/uvicorn ]] || die "uv sync finished but .venv/bin/uvicorn is still missing; read $RUN_DIR/uv-sync.log"
 fi

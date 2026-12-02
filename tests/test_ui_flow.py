@@ -82,9 +82,9 @@ class Sandbox:
         self.capture("before")
         self.evidence("fit.md", FIT)
 
-    def review(self, walked: tuple[str, ...] = ("page", "popover")) -> None:
+    def review(self, walked: tuple[str, ...] = ("page", "popover"), findings: str = "Findings: none\n") -> None:
         signature = f"reviewer: {flow.REVIEWER} stamp={flow.change_stamp(self.root)}\n"
-        body = "".join(f"State {state}: fine\n" for state in walked)
+        body = "".join(f"State {state}: fine\n" for state in walked) + findings
         self.evidence("review.md", signature + body + "Escape closes the first item. " * 8)
 
     def prototype(self) -> None:
@@ -189,6 +189,19 @@ def test_done_needs_every_inventory_state_captured_a_note_and_a_review_that_walk
     sandbox.capture_state("popover", later)
     sandbox.review(walked=("page",))
     assert sandbox.codes() == ["review-states"]
+    sandbox.review(findings="The title runs under Open.\n")
+    assert sandbox.codes() == ["review-unnumbered"]
+    sandbox.review(findings="F1 (gets in the way): the title runs under Open.\n- F2 (polish): no focus ring.\n")
+    assert sandbox.codes() == ["findings-unlisted"]
+    sandbox.evidence(
+        "checked.md",
+        NOTE.replace("Known defects: none", "Known defects: F1 title under Open").replace(
+            "Existing defects: none", "Existing defects: F2 no focus ring, TEAG-1"
+        ),
+        later,
+    )
+    assert sandbox.codes() == []
+    sandbox.evidence("checked.md", NOTE, later)
     sandbox.review()
     assert sandbox.codes() == []
     sandbox.evidence("checked.md", NOTE.replace("Simulated: nothing", "Simulated: the comment counts"), later)

@@ -121,6 +121,11 @@ the same screen before the change (the builder's "before" capture).
 3. **One `State <id>:` line per inventory state**, with its findings.
 4. **Findings from the safety net** that the first three did not already name.
 
+Start each finding on its own line with its id, `F1`, `F2`, … in the order you
+write them (`F1 (gets in the way): …`), so the builder's note can name each
+one; the UI flow gate refuses a note that leaves an id out. With no findings
+at all, write the line `Findings: none`.
+
 Each finding: what a person sees, where (path, width, theme), the screenshot
 file, severity (blocks the person / gets in the way / polish), and the rule or
 principle when one applies. Say plainly what you could not check.

@@ -7,7 +7,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"$(git rev-parse --show-toplevel)/scripts/dev/worktree-link-shared.sh\" \"$(git rev-parse --show-toplevel)\" >/dev/null 2>&1; python3 \"$(git rev-parse --show-toplevel)/scripts/dev/prototype_mode.py\" hook session-start; true"
+            "command": "python3 \"$(git rev-parse --show-toplevel)/scripts/dev/prototype_mode.py\" hook session-start; \"$(git rev-parse --show-toplevel)/scripts/dev/worktree-link-shared.sh\" \"$(git rev-parse --show-toplevel)\" >/dev/null 2>&1; true"
           }
         ]
       }

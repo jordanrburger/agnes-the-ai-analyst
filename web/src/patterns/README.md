@@ -18,7 +18,7 @@ every pattern has a story in the published Storybook
    hooks plus that one archetype (`archetype-guard.test.ts`).
 3. Fill its slots with the patterns below. Look for the need in the tables
    before writing any markup of your own; a common composition already has a
-   tested recipe (_Recipes_ below), so start from it instead of laying one out.
+   recipe (_Recipes_ below), so start from it instead of laying one out.
 4. Nothing fits? Compose it in the feature from these patterns, or extend the
    pattern nearest to the job. A new pattern comes last, only with the
    person's approval (`.claude/rules/frontend-patterns.md` → _When nothing
@@ -31,7 +31,7 @@ every pattern has a story in the published Storybook
 ## Recipes
 
 Whole compositions built only from the patterns below (and, for chat, the Ask
-thread parts in `features/ask-dock`), each a tested story
+thread parts in `features/ask-dock`), each a story with scripted `play` steps
 under `Recipes/` in Storybook (`web/src/patterns/recipes/`). Copy the recipe's
 wiring into the feature; never hand-build the layout. The defects these
 recipes exist to prevent: a fixed height from `100vh` minus a magic number, a

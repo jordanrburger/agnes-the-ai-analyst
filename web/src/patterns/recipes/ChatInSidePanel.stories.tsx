@@ -6,9 +6,8 @@ import { AskThreadView } from '../../features/ask-dock/AskAnswerCard'
 import { AskComposer } from '../../features/ask-dock/AskComposer'
 import { useAskThread } from '../../features/ask-dock/useAskThread'
 import { Info } from '@keboola/design/icons'
-import { AskAgnesButton, IndexBody, KindTile, ViewerPage } from '..'
+import { ArtifactCover, AskAgnesButton, KindTile, StateView, ViewerPage } from '..'
 import { loaded } from '../fixtures/archetypes'
-import { DATASETS, formatRows, type Dataset } from '../fixtures/catalog'
 import { RECIPE_CHAT_ID, recipeApi, recipeSocket } from '../fixtures/recipes'
 
 const BRAND = 'Agnes'
@@ -27,7 +26,6 @@ function useRecipeChat() {
 
 function ChatInSidePanel({ initialOpen = true }: { initialOpen?: boolean }) {
   const [panel, setPanel] = useState<string | null>(initialOpen ? AGNES_PANEL : null)
-  const [picked, setPicked] = useState<string | null>(null)
   const thread = useRecipeChat()
   return (
     <ViewerPage
@@ -50,36 +48,19 @@ function ChatInSidePanel({ initialOpen = true }: { initialOpen?: boolean }) {
           />
         ),
       })}
-      canvas={() => (
-        <IndexBody<Dataset>
-          columns={[
-            { id: 'name', header: 'Name', cell: (d) => d.name },
-            { id: 'domain', header: 'Domain', cell: (d) => d.domain },
-            {
-              id: 'rows',
-              header: 'Rows',
-              className: 'num',
-              headClassName: 'num',
-              cell: (d) => formatRows(d.rows),
-              compact: 'hide',
-            },
-          ]}
-          rows={DATASETS}
-          rowKey={(d) => d.id}
-          state="ready"
-          selectedKey={picked}
-          onRowActivate={(d) => setPicked(d.id)}
-          messages={{ loading: 'Loading datasets', empty: 'No datasets yet.' }}
-        />
-      )}
+      canvas={(record) => <ArtifactCover title={record.title} kind="page" seed={record.title} />}
       panels={() => [
         {
           value: AGNES_PANEL,
           label: BRAND,
-          body: (
+          body: thread.resuming ? (
+            <StateView state="loading" size="inline" message="Loading your conversation" />
+          ) : (
             <>
               <AskThreadView thread={thread} brand={BRAND} />
-              <ThreadEnd follow={`${thread.history.length}:${thread.answer?.question ?? ''}`} />
+              <ThreadEnd
+                follow={`${thread.history.length}:${thread.answer?.text.length ?? 0}:${thread.answer?.status ?? ''}`}
+              />
             </>
           ),
           footer: (
@@ -130,13 +111,8 @@ const panelOf = async (canvasElement: HTMLElement) =>
 
 export const Open: Story = {
   play: async ({ canvasElement }) => {
-    const canvas = within(canvasElement)
     const panel = await panelOf(canvasElement)
     await within(panel).findByText(/John Smith owns it/)
-    if (panel.getAttribute('role') === 'region') {
-      await userEvent.click(canvas.getByRole('row', { name: /Sales orders/ }))
-      await waitFor(() => expect(panel).toBeVisible())
-    }
     const box = within(panel).getByRole('textbox', { name: /Ask Agnes about/ })
     await userEvent.type(box, 'Where should a new analyst start?{Enter}')
     const reply = await within(panel).findByText(

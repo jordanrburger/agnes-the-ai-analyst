@@ -92,7 +92,13 @@ counts; the gate prints each exact path. The scripts are in
    the inventory, and saves its own reply to
    `<run dir>/evidence/<mode>/<branch>/review.md`, signed with the state of the files
    it saw; never write or edit that file. Every change after a review needs a
-   new one.
+   new one. The reviewer numbers its findings (`F1`, `F2`, …); a finding you
+   did not fix is named by its id under `Known defects:` (or `Existing
+   defects:` when it was there before), and the gate refuses a note that
+   leaves one out. At most three rounds of review and fixing: when the third review
+   still has findings, stop fixing, list what is left under `Known defects:`
+   and ask the person what to do with it. In prototype mode say nothing to the
+   person between rounds: they get one message, the result.
 6. **The note of what was checked**, written after the last UI change, at
    `<run dir>/evidence/prototype/<branch>/handoff.md` (prototype) or
    `<run dir>/evidence/implementation/<branch>/checked.md` (implementation):
