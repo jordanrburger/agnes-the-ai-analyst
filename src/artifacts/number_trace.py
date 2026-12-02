@@ -5,7 +5,7 @@ import re
 import unicodedata
 from dataclasses import dataclass
 from datetime import datetime
-from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+from decimal import ROUND_HALF_UP, Context, Decimal, InvalidOperation
 from typing import Any
 
 from src.artifacts.errors import ArtifactError
@@ -322,25 +322,25 @@ def consistent(displayed: str, raw: Any, fmt: str | None, separators: str = DEFA
     value, places, rest = found
     if any(mark in rest for mark in _PERCENT) != (fmt == "percent"):
         return False
-    step = Decimal(1).scaleb(-places)
-    for source in _decimals(raw, number):
-        expected = source * 100 if fmt == "percent" else source
-        try:
-            if expected.quantize(step, rounding=ROUND_HALF_UP) == value:
-                return True
-        except InvalidOperation:
-            continue
-    return False
+    source = _exact_decimal(raw)
+    if source is None:
+        return False
+    context = Context(prec=max(len(source.as_tuple().digits) + places + 4, 28))
+    step = Decimal(1).scaleb(-places, context)
+    expected = context.multiply(source, Decimal(100)) if fmt == "percent" else source
+    try:
+        return expected.quantize(step, rounding=ROUND_HALF_UP, context=context) == value
+    except InvalidOperation:
+        return False
 
 
-def _decimals(raw: Any, number: float) -> list[Decimal]:
-    out = []
-    for candidate in (raw.strip() if isinstance(raw, str) else repr(raw), number):
-        try:
-            out.append(Decimal(candidate))
-        except (InvalidOperation, TypeError, ValueError):
-            continue
-    return out
+def _exact_decimal(raw: Any) -> Decimal | None:
+    candidate = raw.strip() if isinstance(raw, str) else repr(raw)
+    try:
+        exact = Decimal(candidate)
+    except (InvalidOperation, TypeError, ValueError):
+        return None
+    return exact if exact.is_finite() else None
 
 
 def _bounded_value(raw: Any) -> Any:
