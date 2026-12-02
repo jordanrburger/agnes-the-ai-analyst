@@ -439,3 +439,12 @@ def test_an_app_whose_network_never_goes_quiet_still_leaves_time_to_take_the_scr
     assert page.steps[-1] == "networkidle"
     assert result["png_b64"]
     assert page.shot_timeouts and page.shot_timeouts[0] >= 5000
+
+
+def test_an_unmarked_app_close_to_its_deadline_still_gets_the_short_network_wait():
+    page = _Page(["absent"])
+
+    _shoot(page, deadline_s=8, ready_marker=True)
+
+    assert page.steps == ["marker", "networkidle"]
+    assert page.idle_timeouts[0] >= 3000
