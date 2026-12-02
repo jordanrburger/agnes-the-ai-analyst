@@ -90,7 +90,9 @@ export const ReactableBubble = ({
   const [menu, setMenu] = useState(false)
   const [picker, setPicker] = useState(false)
   if (!api || !target) return <>{children}</>
-  const reactable = canReactTo(api, target)
+  const own = target.own === true
+  const replyable = canReactTo(api, target)
+  const reactable = replyable && !own
   const chosen = reactable ? api.reactionOf(target.turnId, target.anchor) : null
   const pick = (emoji: string) => api.react(target, emoji === chosen ? null : emoji)
   const openMenu = (event: MouseEvent<HTMLDivElement>) => {
@@ -107,7 +109,9 @@ export const ReactableBubble = ({
     label: 'Copy',
     icon: <CopyIcon />,
     onSelect: () =>
-      void copyText(plainAnswerText(target.copy) || target.copy, { copied: 'Message copied' }),
+      void copyText(own ? target.copy : plainAnswerText(target.copy) || target.copy, {
+        copied: 'Message copied',
+      }),
   }
   const reply: OverflowMenuItem = {
     label: 'Reply',
@@ -118,11 +122,12 @@ export const ReactableBubble = ({
   const answerItems = extra.map((item, at) => (at === 0 ? { ...item, separator: true } : item))
   return (
     <div
-      className="tw:group tw:flex tw:max-w-full tw:items-center tw:gap-1"
+      className={`tw:group tw:flex tw:max-w-full tw:items-center tw:gap-1${own ? ' tw:flex-row-reverse' : ''}`}
+      data-own-bubble={own ? '' : undefined}
       onContextMenu={openMenu}
     >
       <div
-        className={`tw:relative tw:flex tw:min-w-0 tw:flex-col tw:items-start${chosen ? ' tw:pb-6' : ''}`}
+        className={`tw:relative tw:flex tw:min-w-0 tw:flex-col${own ? ' tw:max-w-[min(85%,40rem)] tw:items-end' : ' tw:items-start'}${chosen ? ' tw:pb-6' : ''}`}
       >
         {children}
         {chosen && (
@@ -158,7 +163,7 @@ export const ReactableBubble = ({
             }
           />
         )}
-        {reactable && !touch && (
+        {replyable && !touch && (
           <IconButton
             label="Reply"
             variant="invisible"
@@ -179,7 +184,7 @@ export const ReactableBubble = ({
               <EllipsisIcon aria-hidden size={16} />
             </IconButton>
           }
-          items={[...(reactable ? [reply] : []), copy, ...answerItems]}
+          items={[...(replyable ? [reply] : []), copy, ...answerItems]}
         />
       </div>
     </div>

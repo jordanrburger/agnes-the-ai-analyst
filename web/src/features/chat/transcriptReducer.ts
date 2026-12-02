@@ -1741,6 +1741,7 @@ const onFrame = (
             parts: [{ type: 'text', text: frame.content }],
             senderEmail: frame.sender_email ?? undefined,
             senderAgent: frame.sender_agent ?? undefined,
+            turnId: frame.turn_id ?? undefined,
             createdAt: new Date(now).toISOString(),
           }),
         ],

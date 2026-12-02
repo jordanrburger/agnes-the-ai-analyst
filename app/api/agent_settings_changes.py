@@ -28,6 +28,7 @@ from app.api.agent_settings_fields import (
     SpendingPatch,
     TriggerPatch,
     VoicePatch,
+    refuse_retired_action,
 )
 from app.api.agent_settings_policy import action_tool_choices, grant_key_name, policy_row
 from app.api.agent_topics import require_posting_session, require_reporting_session
@@ -1718,6 +1719,7 @@ def _confirm_locked(row: dict[str, Any], user_id: str, ctx: Ctx) -> dict:
     agent = _target_agent(row["agent_id"], user_id)
     current = current_settings(agent, user_id)
     before, proposed, _ = _rebased_lists(row["before"], row["patch"].get("values", {}), current)
+    refuse_retired_action(proposed.get("lifecycle"))
     row = {**row, "before": before, "patch": {**row["patch"], "values": proposed}}
     if not _unchanged_since(row, current, before):
         raise _err(409, "changed_since")

@@ -618,9 +618,13 @@ def _no_read(agent: dict[str, Any]) -> None:
     return None
 
 
-def _action_plan(requested: Any, current: Any, agent: dict[str, Any]) -> str:
+def refuse_retired_action(requested: Any) -> None:
     if requested == "save_as_template":
         raise _refused("templates_retired", "Agent templates are no longer available.")
+
+
+def _action_plan(requested: Any, current: Any, agent: dict[str, Any]) -> str:
+    refuse_retired_action(requested)
     return str(requested)
 
 

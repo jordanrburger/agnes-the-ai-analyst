@@ -23,6 +23,8 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
 from app.chat.types import ChatSession, Surface, validate_chat_session_id
+from src.brain_testing.context import stamp_value
+from src.brain_testing.visibility import visible_sql, with_run
 
 
 class RunnerOwnerClaim:
@@ -192,6 +194,7 @@ def _row_to_session(row) -> ChatSession:
         brain_score_run_id=row.get("brain_score_run_id"),
         brain_score_attempt_id=row.get("brain_score_attempt_id"),
         initiator_user_id=row.get("initiator_user_id"),
+        test_run_id=row.get("test_run_id"),
     )
 
 
@@ -301,13 +304,13 @@ class ChatSessionPgRepository:
                     "title, started_at, last_message_at, message_count, archived, agent_id, "
                     "profile, profile_subject_id, delegation_depth, profile_context, origin, memory_off, "
                     "delegated_from, private_since, knowledge_repository_touched_at, "
-                    "acting_user_id, brain_score_run_id, brain_score_attempt_id, initiator_user_id) "
+                    "acting_user_id, brain_score_run_id, brain_score_attempt_id, initiator_user_id, test_run_id) "
                     "VALUES (:id, :user_email, :surface, :slack_channel_id, "
                     ":slack_thread_ts, :title, :started_at, NULL, 0, FALSE, :agent_id, "
                     ":profile, :profile_subject_id, :delegation_depth, CAST(:profile_context AS jsonb), :origin, :memory_off, "
                     ":delegated_from, :private_since, "
                     "(SELECT par.knowledge_repository_touched_at FROM chat_sessions par WHERE par.id = :parent_id), "
-                    ":acting_user_id, :brain_score_run_id, :brain_score_attempt_id, :initiator_user_id)"
+                    ":acting_user_id, :brain_score_run_id, :brain_score_attempt_id, :initiator_user_id, :test_run_id)"
                 ),
                 {
                     "id": chat_id,
@@ -331,6 +334,7 @@ class ChatSessionPgRepository:
                     "brain_score_run_id": brain_score_run_id,
                     "brain_score_attempt_id": brain_score_attempt_id,
                     "initiator_user_id": initiator_user_id,
+                    "test_run_id": stamp_value(),
                 },
             )
         fetched = self.get_session(chat_id)
@@ -1589,14 +1593,17 @@ class ChatSessionPgRepository:
             "private_since IS NULL",
             "lower(user_email) <> ALL(:system_emails)",
             "NOT EXISTS (SELECT 1 FROM users u WHERE u.email = chat_sessions.user_email AND u.kind = :system_kind)",
+            visible_sql("chat_sessions"),
         ]
-        params: dict = {
-            "since": since,
-            "until": until,
-            "limit": limit,
-            "system_emails": list(SYSTEM_IDENTITY_EMAILS),
-            "system_kind": SYSTEM_IDENTITY_KIND,
-        }
+        params: dict = with_run(
+            {
+                "since": since,
+                "until": until,
+                "limit": limit,
+                "system_emails": list(SYSTEM_IDENTITY_EMAILS),
+                "system_kind": SYSTEM_IDENTITY_KIND,
+            }
+        )
         if surfaces:
             clauses.append("surface = ANY(:surfaces)")
             params["surfaces"] = list(surfaces)

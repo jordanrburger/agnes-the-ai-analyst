@@ -27,7 +27,7 @@ export const scheduleFails = (s: ScheduleRow) =>
     !s.last_run.acknowledged_at)
 
 function editPromptHref(s: ScheduleRow): string {
-  return `/agents?open=${encodeURIComponent(s.agent_id)}&section=schedules&schedule=${encodeURIComponent(s.id)}&focus=prompt`
+  return `/agents?open=${encodeURIComponent(s.agent_id)}&edit=${encodeURIComponent(s.id)}&focus=prompt`
 }
 
 export function fixActions(

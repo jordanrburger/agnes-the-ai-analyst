@@ -10,12 +10,13 @@ from typing import Any, cast
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
+from src.brain_testing.visibility import visible_sql, with_run
 from src.models.agents import Agent
 from src.models.session_taxonomy import SessionTaxonomyNode
 from src.models.session_topic_findings import SessionTopicFinding
 from src.repositories.improvement_proposals_pg import OPEN_STATUSES as OPEN_PROPOSAL_STATUSES
 from src.repositories.memory_signals_pg import KNOWLEDGE_MISSING_KIND
-from src.repositories.session_taxonomy_pg import CURRENT_SIGNAL_SQL, HEALTH_LEVELS, not_private_sql
+from src.repositories.session_taxonomy_pg import HEALTH_LEVELS, current_signal_sql, not_private_sql
 from src.session_analysis.agent_findings import (
     AGENT_LEVEL,
     BEHAVIOURAL_FAILURE_TYPES,
@@ -48,8 +49,8 @@ def _conv_sql(path_column: str) -> str:
         "SELECT f.source, f.thread_id, f.user_id, f.task_succeeded, f.is_technical_failure, f.conversation_end, "
         f"p.{path_column} AS node_id FROM session_conversation_paths p "
         "JOIN session_facets f ON f.source = p.source AND f.thread_id = p.thread_id "
-        f"WHERE p.placement = 'placed' AND p.{path_column} IS NOT NULL AND f.is_probe IS FALSE "
-        "AND f.correct_refusal IS NOT TRUE "
+        f"WHERE {visible_sql('f')} AND p.placement = 'placed' AND p.{path_column} IS NOT NULL "
+        "AND f.is_probe IS FALSE AND f.correct_refusal IS NOT TRUE "
         "AND f.conversation_end >= :since AND f.conversation_end < :until "
         f"AND {not_private_sql('f')}"
     )
@@ -62,13 +63,14 @@ def _signal_family_sql() -> str:
 def _baseline():
     return sa.text(
         "WITH conv AS (SELECT f.source, f.thread_id, f.task_succeeded FROM session_facets f "
-        "WHERE f.is_probe IS FALSE AND f.correct_refusal IS NOT TRUE "
+        f"WHERE {visible_sql('f')} AND f.is_probe IS FALSE AND f.correct_refusal IS NOT TRUE "
         "AND f.conversation_end >= :since AND f.conversation_end < :until "
         f"AND {not_private_sql('f')}) "
         "SELECT (SELECT count(*) FROM conv) AS conversations, "
         "(SELECT count(*) FROM conv WHERE task_succeeded) AS succeeded, "
         "(SELECT count(*) FROM conv c JOIN memory_signals ms ON ms.source = c.source AND ms.thread_id = c.thread_id "
-        f"WHERE {CURRENT_SIGNAL_SQL} AND ms.signal_kind = ANY(:teaching)) AS teaching_signals"
+        f"WHERE {visible_sql('ms')} AND {current_signal_sql()} AND ms.signal_kind = ANY(:teaching)) "
+        "AS teaching_signals"
     )
 
 
@@ -77,8 +79,8 @@ def _signal_stats_sql(path_column: str) -> sa.TextClause:
         f"WITH conv AS ({_conv_sql(path_column)}) "
         f"SELECT c.node_id, {_signal_family_sql()} AS family, count(*) AS signals, "
         "count(DISTINCT c.user_id) AS users FROM conv c JOIN memory_signals ms ON ms.source = c.source "
-        f"AND ms.thread_id = c.thread_id WHERE {CURRENT_SIGNAL_SQL} AND ms.signal_kind = ANY(:kinds) "
-        "GROUP BY c.node_id, family"
+        f"AND ms.thread_id = c.thread_id WHERE {visible_sql('ms')} AND {current_signal_sql()} "
+        "AND ms.signal_kind = ANY(:kinds) GROUP BY c.node_id, family"
     )
 
 
@@ -91,8 +93,9 @@ def _evidence_sql(path_column: str, kind: str) -> sa.TextClause:
         )
     return sa.text(
         f"WITH conv AS ({_conv_sql(path_column)}) SELECT c.source, c.thread_id FROM conv c "
-        "WHERE c.node_id = :node_id AND EXISTS (SELECT 1 FROM memory_signals ms WHERE ms.source = c.source "
-        f"AND ms.thread_id = c.thread_id AND {CURRENT_SIGNAL_SQL} AND ms.signal_kind = ANY(:kinds)) "
+        "WHERE c.node_id = :node_id AND EXISTS (SELECT 1 FROM memory_signals ms "
+        f"WHERE {visible_sql('ms')} AND ms.source = c.source "
+        f"AND ms.thread_id = c.thread_id AND {current_signal_sql()} AND ms.signal_kind = ANY(:kinds)) "
         "ORDER BY c.conversation_end DESC, c.source, c.thread_id LIMIT :limit"
     )
 
@@ -102,7 +105,8 @@ def _agent_conv():
         "SELECT f.source, f.thread_id, f.user_id, f.agent_id, f.task_succeeded, f.conversation_end, p.topic_id, "
         "(NOT f.task_succeeded AND f.failure_type = ANY(:behavioural)) AS behavioural "
         "FROM session_conversation_paths p JOIN session_facets f ON f.source = p.source AND f.thread_id = p.thread_id "
-        "WHERE p.placement = 'placed' AND p.topic_id IS NOT NULL AND f.is_probe IS FALSE AND f.correct_refusal IS NOT TRUE "
+        f"WHERE {visible_sql('f')} AND p.placement = 'placed' AND p.topic_id IS NOT NULL AND f.is_probe IS FALSE "
+        "AND f.correct_refusal IS NOT TRUE "
         "AND f.conversation_end >= :since AND f.conversation_end < :until "
         f"AND {not_private_sql('f')} "
         "AND (f.source <> 'chat' OR EXISTS (SELECT 1 FROM chat_sessions cs WHERE cs.id = f.thread_id "
@@ -138,10 +142,11 @@ def _agent_explained_by():
         "WHERE c.agent_id = :agent_id AND c.behavioural AND c.topic_id = ANY(:topic_ids)), "
         "ev_nodes AS (SELECT DISTINCT topic_id AS node_id FROM ev UNION SELECT n.parent_id FROM session_taxonomy_nodes n "
         "JOIN (SELECT DISTINCT topic_id FROM ev) t ON t.topic_id = n.id WHERE n.parent_id IS NOT NULL), "
-        "live AS (SELECT pr.id FROM improvement_proposals pr WHERE pr.target_kind <> 'prompt' "
+        f"live AS (SELECT pr.id FROM improvement_proposals pr WHERE {visible_sql('pr')} AND pr.target_kind <> 'prompt' "
         "AND (pr.status = ANY(:open) OR pr.decided_at >= :recent)) "
         "SELECT DISTINCT e.proposal_id AS id FROM improvement_proposal_evidence e JOIN live ON live.id = e.proposal_id "
-        "JOIN ev ON ev.source = e.source AND ev.thread_id = e.thread_id WHERE e.withdrawn_at IS NULL "
+        f"JOIN ev ON ev.source = e.source AND ev.thread_id = e.thread_id WHERE {visible_sql('e')} "
+        "AND e.withdrawn_at IS NULL "
         "UNION SELECT tf.proposal_id FROM session_topic_findings tf JOIN live ON live.id = tf.proposal_id "
         "JOIN ev_nodes ON ev_nodes.node_id = tf.node_id"
     )
@@ -189,7 +194,7 @@ class SessionTopicFindingsPgRepository:
     def baseline(self, *, since: datetime, until: datetime) -> dict[str, int]:
         params = {"since": since, "until": until, "teaching": list(TEACHING_KINDS)}
         with self._engine.connect() as conn:
-            row = conn.execute(_baseline(), params).mappings().one()
+            row = conn.execute(_baseline(), with_run(params)).mappings().one()
         return {key: int(row[key] or 0) for key in ("conversations", "succeeded", "teaching_signals")}
 
     def signal_stats(self, *, level: str, since: datetime, until: datetime) -> dict[str, dict[str, int]]:
@@ -200,7 +205,7 @@ class SessionTopicFindingsPgRepository:
         }
         stats: dict[str, dict[str, int]] = {}
         with self._engine.connect() as conn:
-            for row in conn.execute(_signal_stats_sql(HEALTH_LEVELS[level]), params).mappings():
+            for row in conn.execute(_signal_stats_sql(HEALTH_LEVELS[level]), with_run(params)).mappings():
                 entry = stats.setdefault(row["node_id"], {})
                 entry[f"{row['family']}_signals"] = int(row["signals"])
                 entry[f"{row['family']}_users"] = int(row["users"])
@@ -211,13 +216,13 @@ class SessionTopicFindingsPgRepository:
     ) -> list[str]:
         params = {"since": since, "until": until, "node_id": node_id, "limit": limit, "kinds": _signal_kinds(kind)}
         with self._engine.connect() as conn:
-            rows = conn.execute(_evidence_sql(HEALTH_LEVELS[level], kind), params).all()
+            rows = conn.execute(_evidence_sql(HEALTH_LEVELS[level], kind), with_run(params)).all()
         return [f"{row.source}/{row.thread_id}" for row in rows]
 
     def agent_cells(self, *, since: datetime, until: datetime) -> list[Cell]:
         params = {"since": since, "until": until, "behavioural": list(BEHAVIOURAL_FAILURE_TYPES)}
         with self._engine.connect() as conn:
-            rows = conn.execute(_agent_cells(), params).mappings().all()
+            rows = conn.execute(_agent_cells(), with_run(params)).mappings().all()
         return [
             Cell(
                 agent_id=row["agent_id"],
@@ -248,7 +253,7 @@ class SessionTopicFindingsPgRepository:
             "behavioural": list(BEHAVIOURAL_FAILURE_TYPES),
         }
         with self._engine.connect() as conn:
-            rows = conn.execute(_agent_evidence(), params).all()
+            rows = conn.execute(_agent_evidence(), with_run(params)).all()
         return [f"{row.source}/{row.thread_id}" for row in rows]
 
     def agent_explained_by(
@@ -264,7 +269,7 @@ class SessionTopicFindingsPgRepository:
             "behavioural": list(BEHAVIOURAL_FAILURE_TYPES),
         }
         with self._engine.connect() as conn:
-            return sorted({row.id for row in conn.execute(_agent_explained_by(), params) if row.id})
+            return sorted({row.id for row in conn.execute(_agent_explained_by(), with_run(params)) if row.id})
 
     def latest_agent(self) -> dict[tuple[str, str], dict[str, Any]]:
         t = self._table
@@ -501,18 +506,18 @@ class SessionTopicFindingsPgRepository:
             "WITH k AS (SELECT * FROM unnest(CAST(:sources AS text[]), CAST(:threads AS text[])) AS x(source, thread_id)) "
             "SELECT f.task_label, f.task_summary, f.improvement_suggestion, f.failure_type FROM k "
             "JOIN session_facets f ON f.source = k.source AND f.thread_id = k.thread_id "
-            f"WHERE {not_private_sql('f')} "
+            f"WHERE {visible_sql('f')} AND {not_private_sql('f')} "
             "ORDER BY f.conversation_end DESC, f.source, f.thread_id"
         )
         params = {"sources": [p[0] for p in pairs], "threads": [p[1] for p in pairs]}
         with self._engine.connect() as conn:
-            return [dict(row) for row in conn.execute(stmt, params).mappings()]
+            return [dict(row) for row in conn.execute(stmt, with_run(params)).mappings()]
 
     def succeeded_samples(self, *, node_id: str, since: datetime, until: datetime, limit: int) -> list[dict[str, Any]]:
         stmt = sa.text(
             "SELECT f.task_label, f.task_summary, f.improvement_suggestion FROM session_conversation_paths p "
             "JOIN session_facets f ON f.source = p.source AND f.thread_id = p.thread_id "
-            "WHERE p.placement = 'placed' AND p.topic_id = :node_id AND f.is_probe IS FALSE "
+            f"WHERE {visible_sql('f')} AND p.placement = 'placed' AND p.topic_id = :node_id AND f.is_probe IS FALSE "
             "AND f.correct_refusal IS NOT TRUE AND f.task_succeeded "
             "AND f.conversation_end >= :since AND f.conversation_end < :until "
             f"AND {not_private_sql('p')} "
@@ -520,23 +525,24 @@ class SessionTopicFindingsPgRepository:
         )
         params = {"node_id": node_id, "since": since, "until": until, "limit": limit}
         with self._engine.connect() as conn:
-            return [dict(row) for row in conn.execute(stmt, params).mappings()]
+            return [dict(row) for row in conn.execute(stmt, with_run(params)).mappings()]
 
     def missing_knowledge(self, *, node_id: str, since: datetime, until: datetime, limit: int) -> list[str]:
         stmt = sa.text(
             "SELECT ms.statement FROM session_conversation_paths p "
             "JOIN session_facets f ON f.source = p.source AND f.thread_id = p.thread_id "
             "JOIN memory_signals ms ON ms.source = p.source AND ms.thread_id = p.thread_id "
-            "WHERE p.placement = 'placed' AND p.topic_id = :node_id AND f.is_probe IS FALSE "
+            f"WHERE {visible_sql('f')} AND {visible_sql('ms')} AND p.placement = 'placed' "
+            "AND p.topic_id = :node_id AND f.is_probe IS FALSE "
             "AND f.correct_refusal IS NOT TRUE "
             "AND f.conversation_end >= :since AND f.conversation_end < :until "
-            f"AND {CURRENT_SIGNAL_SQL} AND ms.signal_kind = :kind AND coalesce(ms.statement, '') <> '' "
+            f"AND {current_signal_sql()} AND ms.signal_kind = :kind AND coalesce(ms.statement, '') <> '' "
             f"AND {not_private_sql('p')} "
             "GROUP BY ms.statement ORDER BY max(f.conversation_end) DESC, ms.statement LIMIT :limit"
         )
         params = {"node_id": node_id, "since": since, "until": until, "limit": limit, "kind": KNOWLEDGE_MISSING_KIND}
         with self._engine.connect() as conn:
-            return [str(row.statement) for row in conn.execute(stmt, params)]
+            return [str(row.statement) for row in conn.execute(stmt, with_run(params))]
 
     def set_routing(
         self, finding_id: str, *, routing: dict[str, Any], proposal_id: str | None, now: datetime, conn: Connection

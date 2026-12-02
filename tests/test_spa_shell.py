@@ -1672,9 +1672,8 @@ def test_support_parts_drop_malformed_links(monkeypatch: pytest.MonkeyPatch, hre
     [
         ("/agents/b93e4027", "/agents?open=b93e4027"),
         ("/agents/close-checker?view=attention", "/agents?open=close-checker&view=attention"),
-        ("/agents/templates", "/agents?view=templates"),
-        ("/agents/templates/tpl_42", "/agents?view=templates&tpl=tpl_42"),
-        ("/agents/templates?category=finance", "/agents?view=templates&category=finance"),
+        ("/agents/templates", "/agents"),
+        ("/agents/templates/tpl_42", "/agents"),
     ],
 )
 def test_an_agent_address_opens_it_beside_the_list(shared_app, path: str, target: str) -> None:
@@ -1741,7 +1740,7 @@ def test_builder_links_open_the_agent_chat(seeded_app) -> None:
         return r.headers.get("location") if r.status_code in (302, 303, 307) else None
 
     old = "/agents/build?open=retired-agent&section=schedules&schedule=s1"
-    assert location(old) == "/agents?open=retired-agent&schedule=s1"
+    assert location(old) == "/agents?open=retired-agent&edit=s1"
     assert location("/agents/build?open=retired-agent&ask=Raise%20my%20budget") == (
         "/agents?open=retired-agent&ask=Raise+my+budget"
     )
