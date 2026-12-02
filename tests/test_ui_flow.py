@@ -213,7 +213,12 @@ def test_done_needs_every_inventory_state_captured_a_note_and_a_review_that_walk
     os.utime(sandbox.root / UI_FILE, (newer, newer))
     assert sandbox.codes() == ["state-capture", "state-capture", "note-stale", "review-stale"]
     assert flow.review_round_refusal(sandbox.root) is None
-    for _ in range(flow.MAX_REVIEW_ROUNDS):
+    flow.count_review_round(sandbox.root)
+    flow.count_review_round(sandbox.root)
+    assert flow.review_rounds(sandbox.root) == 1
+    for extra in range(1, flow.MAX_REVIEW_ROUNDS):
+        review_file = flow.evidence(flow.sandbox_of(sandbox.root), sandbox.mode, "review.md")
+        os.utime(review_file, (newer + extra, newer + extra))
         flow.count_review_round(sandbox.root)
     assert sandbox.codes() == ["state-capture", "state-capture", "note-stale"]
     assert "limit" in flow.review_round_refusal(sandbox.root)

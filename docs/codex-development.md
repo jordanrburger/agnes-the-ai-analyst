@@ -81,6 +81,9 @@ hook in `.claude/settings.json` needs a matching entry in `.codex/hooks.json`.
 - **The UI review gate counts a shell read.** Codex reads files through shell
   commands, so `scripts/dev/ui_review_gate.py` counts the catalogue or the UI
   playbook as read once a shell command names its path (`cat`, `sed -n`).
+- **The review-round limit is not refused in Codex.** Codex has no hook before
+  a subagent starts, so a fourth app review in one request is not blocked
+  there; the count still stops the gate from asking for another review.
 - **Network in the sandbox.** Reviewers call `gh`; your Codex sandbox may need
   to approve that network access.
 - **Claude Code may learn to read `.agents/skills/`.** If it does, the thin

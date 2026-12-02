@@ -106,7 +106,8 @@ counts; the gate prints each exact path. The scripts are in
    holds the turn once you have written the result.
    The reviewer may change data while it walks (a sent message, a created
    record). Take `seed-demo.sh --fingerprint` before each review and again
-   after it; when they differ, run `reset-demo.sh` and redo the `setup first:`
+   after it; when they differ, or the review has a `Data changed:` line, run
+   `reset-demo.sh` and redo the `setup first:`
    steps of the inventory, so the next look starts from the same world.
    In prototype mode the person gets two messages: one sentence at the start
    (you are building it, about an hour) and the result. Before you write the

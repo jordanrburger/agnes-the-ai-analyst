@@ -684,24 +684,40 @@ def change_stamp(root: Path) -> str | None:
     return f"{len(watched)}:{newest if newest is not None else 0:.3f}:{inventory}"
 
 
-def review_rounds(root: Path) -> int:
+def counted_reviews(root: Path) -> tuple[int, str]:
     found = read_text(evidence(sandbox_of(root), mode_of(root), ROUNDS))
-    return int(found[0]) if found and found[0].strip().isdigit() else 0
+    count, _, seen = found[0].strip().partition(" ") if found else ("", "", "")
+    return (int(count) if count.isdigit() else 0), seen
 
 
-def write_review_rounds(root: Path, rounds: int) -> None:
+def review_rounds(root: Path) -> int:
+    return counted_reviews(root)[0]
+
+
+def write_review_rounds(root: Path, rounds: int, seen: str) -> None:
     path = evidence(sandbox_of(root), mode_of(root), ROUNDS)
     if path is not None and (rounds or path.is_file()):
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(str(rounds))
+        path.write_text(f"{rounds} {seen}")
+
+
+def review_version(root: Path) -> str:
+    path = evidence(sandbox_of(root), mode_of(root), "review.md")
+    try:
+        return str(path.stat().st_mtime_ns) if path is not None else ""
+    except OSError:
+        return ""
 
 
 def count_review_round(root: Path) -> None:
-    write_review_rounds(root, review_rounds(root) + 1)
+    rounds, seen = counted_reviews(root)
+    version = review_version(root)
+    if version and version != seen:
+        write_review_rounds(root, rounds + 1, version)
 
 
 def reset_review_rounds(root: Path) -> None:
-    write_review_rounds(root, 0)
+    write_review_rounds(root, 0, review_version(root))
 
 
 def signed_review(root: Path) -> bool:
@@ -734,7 +750,7 @@ def review_todo(root: Path, sandbox: Sandbox, mode: str, stamp: str | None) -> T
     signed = REVIEW_SIGNATURE.match(text)
     if signed is None or len(text) < REVIEW_MIN_CHARS:
         return Todo("review", how + f"{where} (the file there is not a review written by the reviewer)" + after)
-    if signed.group(1) != stamp and review_rounds(root) >= MAX_REVIEW_ROUNDS:
+    if review_rounds(root) >= MAX_REVIEW_ROUNDS:
         return None
     if signed.group(1) != stamp:
         return Todo("review-stale", how + f"{where} (files changed after the last review)" + after)

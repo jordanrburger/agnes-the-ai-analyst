@@ -176,10 +176,7 @@ def test_a_ui_change_made_from_the_shell_is_held_to_the_same_steps_as_an_edit(tm
     assert shell(lambda: gate._git(str(repo), *git, "commit", "-qam", "the person's work")) is None
 
     def commit_from_the_index_only() -> None:
-        patch = (
-            f"--- a/{ROUTE}\n+++ b/{ROUTE}\n@@ -1 +1 @@\n"
-            f"-{route.read_text().splitlines()[0]}\n+export const staged = 1\n"
-        )
+        patch = f"--- a/{ROUTE}\n+++ b/{ROUTE}\n@@ -1 +1 @@\n-export const a = 2\n+export const staged = 1\n"
         assert gate._git(str(repo), "apply", "--cached", "--unidiff-zero", "-", stdin=patch) is not None
         gate._git(str(repo), *git, "commit", "-qm", "index only")
 
@@ -199,6 +196,12 @@ def test_a_ui_change_made_from_the_shell_is_held_to_the_same_steps_as_an_edit(tm
     assert "creates a new shared pattern" in shared and "changes the shared status words" in shared
     gate._git(str(repo), "add", "-A")
     gate._git(str(repo), *git, "commit", "-qm", "shared parts")
+
+    def reword_and_commit() -> None:
+        (repo / gate.STATUS_VOCABULARY).write_text("export const words = ['complete']\n")
+        gate._git(str(repo), *git, "commit", "-qam", "reword")
+
+    assert "changes the shared status words" in told(shell(reword_and_commit))
     (repo / gate.STATUS_VOCABULARY).write_text("export const words = ['finished']\n")
     (repo / gate.PATTERNS_DIR / "ExportPanel.tsx").unlink()
     rollback = told(shell(lambda: gate._git(str(repo), "checkout", "-q", "--", gate.PATTERNS_DIR)))

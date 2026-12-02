@@ -265,7 +265,7 @@ def shell_changes(root: Path, before: dict, now: dict, by_tool: dict) -> dict[st
             continue
         committed = digest_at(root, new, rel) if committed_here and rel in moved else None
         if committed_here and rel in moved and (rel not in was or was[rel] != committed):
-            changed[rel] = digest_at(root, old, rel) is None
+            changed[rel] = digest_at(root, old, rel) is None or rel == STATUS_VOCABULARY
         elif rel in was or rel in has:
             earlier = was[rel] if rel in was else digest_at(root, old, rel)
             later = has[rel] if rel in has else digest_at(root, new, rel)
@@ -589,7 +589,10 @@ def handle(event: str, payload: dict) -> dict | None:
     branch_name = f"branch-{branch_key(root)}"
 
     if event == "prompt":
-        ui_flow().reset_review_rounds(root)
+        prompt = payload.get("prompt")
+        typed = isinstance(prompt, str) and not prompt.lstrip().startswith("<")
+        if typed and not payload.get("wakeupSource"):
+            ui_flow().reset_review_rounds(root)
         return None
 
     if event == "pre-agent":
@@ -707,7 +710,9 @@ def failure(event: str, payload: dict, error: BaseException) -> dict | None:
     if event in ("pre-shell", "prompt"):
         return None
     if event == "pre-agent":
-        return deny(message)
+        raw = payload.get("tool_input")
+        agent = str(raw.get("subagent_type", "")) if isinstance(raw, dict) else ""
+        return deny(message) if agent.endswith(APP_REVIEWERS) else {"systemMessage": message}
     if event == "stop":
         if payload.get("stop_hook_active"):
             return {"systemMessage": message}
