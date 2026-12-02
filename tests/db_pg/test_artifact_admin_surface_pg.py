@@ -332,7 +332,7 @@ def _csv(env, headers=None, **params) -> list[dict]:
     return list(csv.DictReader(io.StringIO(text[1:])))
 
 
-def test_inventory_counts_each_artifact_once_and_shares_only_what_is_live(env):
+def test_inventory_counts_each_artifact_once_and_shares_only_what_is_live(env, monkeypatch):
     from app.services.artifacts_overview import reset_cache
     from src.artifacts.transfer_import import new_artifact_id
     from src.grant_scopes import EVERYONE, carrier_group_id
@@ -393,7 +393,13 @@ def test_inventory_counts_each_artifact_once_and_shares_only_what_is_live(env):
         id=uuid.uuid4().hex,
         a=ended,
     )
-    trashed = _create(env, "Binned")["id"]
+    trashed = _create(env, "Binned", visibility="public")["id"]
+    brain = _create(env, "Company page")["id"]
+    _sql("UPDATE artifacts SET origin = 'brain' WHERE id = :a", a=brain)
+    monkeypatch.setattr(
+        "src.brain_pages.access.brain_sharings", lambda ids: {str(i): {"level": "everyone"} for i in ids}
+    )
+    monkeypatch.setattr("src.brain_pages.access.readable_brain_ids", lambda subject: frozenset())
     importing = new_artifact_id()
     with artifacts_repo().engine.begin() as conn:
         artifacts_repo().create_import_operation(
@@ -420,7 +426,7 @@ def test_inventory_counts_each_artifact_once_and_shares_only_what_is_live(env):
     assert client.get(INVENTORY, headers=env["owner"]).status_code == 403
     body = _inventory(env)
     rows = _rows(body)
-    assert body["total"] == len(rows) == 7 and body["has_more"] is False and body["next_cursor"] is None
+    assert body["total"] == len(rows) == 8 and body["has_more"] is False and body["next_cursor"] is None
     row = rows[shared]
     assert (row["opens"], row["readers"]) == (3, 2)
     assert (row["groups"], row["people"], row["sharing"]) == (True, True, "groups")
@@ -429,6 +435,21 @@ def test_inventory_counts_each_artifact_once_and_shares_only_what_is_live(env):
     assert both in _rows(_inventory(env, sharing="everyone"))
     assert (rows[ended]["public_link"], rows[ended]["guests"], rows[ended]["sharing"]) == (False, False, "private")
     assert rows[trashed]["status"] == "trashed" and rows[importing]["import_state"] == "importing"
+    assert (rows[trashed]["public_link"], rows[trashed]["public_link_password"], rows[trashed]["sharing"]) == (
+        False,
+        False,
+        "private",
+    )
+    assert trashed not in _rows(_inventory(env, sharing="public_link"))
+    assert (rows[brain]["sharing"], rows[brain]["everyone"], rows[brain]["title_hidden"]) == ("everyone", True, True)
+    assert brain in _rows(_inventory(env, sharing="everyone"))
+    assert set(_rows(_inventory(env, owner="GONE@test.com"))) == {leaver}
+    assert set(_rows(_inventory(env, owner="gone1"))) == {leaver}
+    monkeypatch.setenv("AGNES_ARTIFACTS_EXTERNAL_ACCESS", "deny")
+    denied = _rows(_inventory(env))[both]
+    assert (denied["public_link"], denied["public_link_password"], denied["sharing"]) == (False, False, "everyone")
+    assert both not in _rows(_inventory(env, sharing="public_link"))
+    monkeypatch.setenv("AGNES_ARTIFACTS_EXTERNAL_ACCESS", "allow")
     assert rows[leaver]["owner"]["state"] == "deactivated" and rows[shared]["owner"]["state"] == "active"
     assert _inventory(env, q="ZEBRAWORD")["total"] == 0
     assert set(_rows(_inventory(env, min_age_days=30))) == {importing}
@@ -439,12 +460,13 @@ def test_inventory_counts_each_artifact_once_and_shares_only_what_is_live(env):
     seen: list[str] = []
     cursor = None
     while True:
-        page = _inventory(env, limit=3, **({"cursor": cursor} if cursor else {}))
+        reset_cache()
+        page = _inventory(env, limit=2, **({"cursor": cursor} if cursor else {}))
         seen.extend(r["artifact_id"] for r in page["data"])
         cursor = page["next_cursor"]
         if not page["has_more"]:
             break
-    assert sorted(seen) == sorted(rows)
+    assert len(seen) == len(set(seen)) and sorted(seen) == sorted(rows)
 
 
 def test_inventory_shows_every_title_to_an_admin_but_never_content(env, super_admin_on):
@@ -539,14 +561,12 @@ def test_inventory_csv_guards_formulas_caps_rows_and_cursors_cannot_be_reused(en
     )
     assert off.status_code == 200, off.text
     assert _rows(_inventory(env))[public]["public_link"] is False
-    stale = client.get(
-        INVENTORY, params={"cursor": first["next_cursor"], "sort": "title", "limit": 1}, headers=env["session"]
-    )
-    assert stale.status_code == 409 and stale.json()["detail"]["error"] == "snapshot_changed"
+    later = _inventory(env, cursor=first["next_cursor"], sort="title", limit=1)
+    assert later["data"] and later["data"][0]["artifact_id"] != first["data"][0]["artifact_id"]
     monkeypatch.setattr(artifacts_overview, "cache_seconds", lambda: 0)
     paged = _inventory(env, limit=1, sort="title")
     second = _inventory(env, limit=1, sort="title", cursor=paged["next_cursor"])
-    assert second["data"] and second["as_of"] == paged["as_of"]
+    assert second["data"] and second["data"][0]["artifact_id"] != paged["data"][0]["artifact_id"]
     assert paged["csv_row_cap"] == artifacts_overview.INVENTORY_CSV_CAP
     logged = _audit_params("artifact.admin.inventory", "titles_shown")
     assert logged and all("q" not in p and formula not in str(p) and MARKER not in str(p) for p in logged)

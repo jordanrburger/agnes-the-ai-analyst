@@ -10,7 +10,6 @@ import logging
 import re
 import threading
 import time
-import uuid
 from collections.abc import Iterator
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
@@ -60,7 +59,6 @@ INVENTORY_SECTION = "inventory"
 INVENTORY_SNAPSHOT_CAP = 100_000
 INVENTORY_CSV_CAP = 50_000
 INVENTORY_PAGE_SIZE = 50
-INVENTORY_MIN_CACHE_SECONDS = 60
 INVENTORY_PAGE_MAX = 200
 SHARING_LEVELS: tuple[str, ...] = ("private", "people", "groups", "everyone", "public_link")
 INVENTORY_STATUSES: tuple[str, ...] = ("draft", "final", "trashed")
@@ -437,8 +435,8 @@ def _services(window: int, page: int, q: str, titles: bool) -> dict[str, Any]:
     }
 
 
-def _sharing_level(row: dict[str, Any]) -> str:
-    if row["public_link"]:
+def _sharing_level(row: dict[str, Any], public_link: bool) -> str:
+    if public_link:
         return "public_link"
     if row["everyone"]:
         return "everyone"
@@ -455,7 +453,11 @@ def _owner_state(row: dict[str, Any]) -> str:
     return "deactivated" if row["owner_active"] is False else "active"
 
 
-def _inventory_entry(raw: dict[str, Any], imported_dates: bool) -> dict[str, Any]:
+def _brain_reach(level: str | None) -> dict[str, bool]:
+    return {"everyone": level == "everyone", "groups": level == "groups", "people": False}
+
+
+def _inventory_entry(raw: dict[str, Any], imported_dates: bool, brain_level: str | None = None) -> dict[str, Any]:
     from src.artifacts import original_dates
 
     changed = original_dates.effective_updated(raw, on=imported_dates)
@@ -477,12 +479,13 @@ def _inventory_entry(raw: dict[str, Any], imported_dates: bool) -> dict[str, Any
             "kind": "service_account" if raw["owner_kind"] == "service_account" else "person",
             "state": _owner_state(raw),
         },
-        "sharing": _sharing_level(raw),
-        "public_link": raw["public_link"],
-        "public_link_password": raw["public_link"] and raw["password"],
-        "everyone": raw["everyone"],
-        "groups": raw["groups"],
-        "people": raw["people"],
+        "link_live": raw["public_link"] and raw["status"] != "trashed",
+        "password": raw["password"],
+        **(
+            _brain_reach(brain_level)
+            if raw["origin"] == "brain"
+            else {"everyone": raw["everyone"], "groups": raw["groups"], "people": raw["people"]}
+        ),
         "guests": raw["guests"],
         "live_data": raw["data_mode"] != "none",
         "data_mode": raw["data_mode"],
@@ -507,11 +510,19 @@ def _inventory(window: int, page: int, q: str, titles: bool) -> dict[str, Any]:
 
     raw = _repo().inventory(_now() - timedelta(days=window), INVENTORY_SNAPSHOT_CAP)
     imported_dates = original_dates.enabled()
+    brain = _brain_levels([row["artifact_id"] for row in raw["rows"] if row["origin"] == "brain"])
     return {
-        "snapshot_id": uuid.uuid4().hex,
-        "rows": tuple(_inventory_entry(row, imported_dates) for row in raw["rows"]),
+        "rows": tuple(_inventory_entry(row, imported_dates, brain.get(row["artifact_id"])) for row in raw["rows"]),
         "opens_recorded_from": raw["reads_from"],
     }
+
+
+def _brain_levels(artifact_ids: list[str]) -> dict[str, str]:
+    if not artifact_ids:
+        return {}
+    from src.brain_pages.access import brain_sharings
+
+    return {artifact_id: str(sharing["level"]) for artifact_id, sharing in brain_sharings(artifact_ids).items()}
 
 
 _BUILDERS = {
@@ -537,16 +548,12 @@ def _compute(key: SectionKey) -> dict[str, Any]:
     }
 
 
-def _ttl(key: SectionKey, base: float) -> float:
-    return max(base, float(INVENTORY_MIN_CACHE_SECONDS)) if key[0] == INVENTORY_SECTION else base
-
-
 def _settled(key: SectionKey, ttl: float) -> _Outcome | None:
     outcome = _latest.get(key)
     if outcome is None or outcome.generation != _generation:
         return None
     age = time.monotonic() - outcome.at
-    if outcome.error is None and age < _ttl(key, ttl):
+    if outcome.error is None and age < ttl:
         return outcome
     if outcome.error is not None and age < FAILURE_TTL_S:
         return outcome
@@ -556,9 +563,7 @@ def _settled(key: SectionKey, ttl: float) -> _Outcome | None:
 def _evict(ttl: float) -> None:
     now = time.monotonic()
     for key in [
-        key
-        for key, outcome in _latest.items()
-        if now - outcome.at >= (_ttl(key, ttl) if outcome.error is None else FAILURE_TTL_S)
+        key for key, outcome in _latest.items() if now - outcome.at >= (ttl if outcome.error is None else FAILURE_TTL_S)
     ]:
         del _latest[key]
     if len(_latest) > MAX_CACHED_SECTIONS:
@@ -731,7 +736,7 @@ def inventory_filters(
         sharing=_closed_set("sharing", sharing, SHARING_LEVELS),
         guests=guests,
         owner_state=_closed_set("owner_state", owner_state, OWNER_STATES),
-        owner=owner.strip() if owner is not None else None,
+        owner=_owner_key(owner),
         status=_closed_set("status", status, INVENTORY_STATUSES),
         kind=_closed_set("kind", kind, INVENTORY_KINDS),
         live_data=live_data,
@@ -741,6 +746,13 @@ def inventory_filters(
         sort=sort,
         direction=direction,
     )
+
+
+def _owner_key(owner: str | None) -> str | None:
+    if owner is None:
+        return None
+    value = owner.strip()
+    return value.casefold() if "@" in value else value
 
 
 def titles_for_all(actor: Any) -> bool:
@@ -767,6 +779,12 @@ def _fold(text: str | None) -> str:
     return fold(text)
 
 
+def _external_denied() -> bool:
+    from app.instance_config import artifacts_config
+
+    return artifacts_config().get("external_access") == "deny"
+
+
 def _hidden_brain_ids(actor: Any, rows: tuple[dict[str, Any], ...]) -> frozenset[str]:
     brain = {row["artifact_id"] for row in rows if row["origin"] == "brain"}
     if not brain:
@@ -777,9 +795,23 @@ def _hidden_brain_ids(actor: Any, rows: tuple[dict[str, Any], ...]) -> frozenset
 
 
 @dataclass(frozen=True)
-class _TitleRule:
+class _Policy:
     all_titles: bool
     hidden_brain: frozenset[str]
+    external_denied: bool
+
+    def public_link(self, row: dict[str, Any]) -> bool:
+        return bool(row["link_live"]) and not self.external_denied
+
+    def sharing(self, row: dict[str, Any]) -> str:
+        return _sharing_level(row, self.public_link(row))
+
+    def reaches(self, row: dict[str, Any], level: str) -> bool:
+        if level == "private":
+            return self.sharing(row) == "private"
+        if level == "public_link":
+            return self.public_link(row)
+        return bool(row[level])
 
     def hidden(self, row: dict[str, Any]) -> bool:
         return not self.all_titles or row["artifact_id"] in self.hidden_brain
@@ -788,16 +820,14 @@ class _TitleRule:
         return HIDDEN_TITLE if self.hidden(row) else row["title"]
 
 
-def _matches(row: dict[str, Any], f: InventoryFilters, as_of: datetime, titles: _TitleRule) -> bool:
-    if f.sharing is not None and not any(
-        row["sharing"] == level if level == "private" else row[level] for level in f.sharing
-    ):
+def _matches(row: dict[str, Any], f: InventoryFilters, as_of: datetime, titles: _Policy) -> bool:
+    if f.sharing is not None and not any(titles.reaches(row, level) for level in f.sharing):
         return False
     if f.guests is not None and row["guests"] is not f.guests:
         return False
     if f.owner_state is not None and row["owner"]["state"] not in f.owner_state:
         return False
-    if f.owner is not None and row["owner"]["user_id"] != f.owner:
+    if f.owner is not None and f.owner not in (row["owner"]["user_id"], (row["owner"]["email"] or "").casefold()):
         return False
     if f.status is not None and row["status"] not in f.status:
         return False
@@ -834,14 +864,14 @@ def _matches(row: dict[str, Any], f: InventoryFilters, as_of: datetime, titles: 
     return True
 
 
-def _sort_key(row: dict[str, Any], sort: str, titles: _TitleRule) -> Any:
+def _sort_key(row: dict[str, Any], sort: str, titles: _Policy) -> Any:
     if sort == "title":
         return _fold(titles.title(row))
     if sort == "owner":
         owner = row["owner"]
         return _fold(owner["name"] or owner["email"] or owner["user_id"])
     if sort == "sharing":
-        return SHARING_LEVELS.index(row["sharing"])
+        return SHARING_LEVELS.index(titles.sharing(row))
     if sort == "status":
         return row["status"]
     if sort == "created":
@@ -855,57 +885,94 @@ def _sort_key(row: dict[str, Any], sort: str, titles: _TitleRule) -> Any:
     return row["last_activity_at"]
 
 
-def _ordered(rows: list[dict[str, Any]], sort: str, direction: str, titles: _TitleRule) -> list[dict[str, Any]]:
+Keyed = tuple[dict[str, Any], Any]
+
+
+def _ordered(rows: list[dict[str, Any]], sort: str, direction: str, titles: _Policy) -> list[Keyed]:
     keyed = [(row, _sort_key(row, sort, titles)) for row in sorted(rows, key=lambda row: row["artifact_id"])]
     present = [(row, key) for row, key in keyed if key is not None]
     present.sort(key=lambda pair: pair[1], reverse=direction == "desc")
-    return [row for row, _key in present] + [row for row, key in keyed if key is None]
+    return present + [(row, key) for row, key in keyed if key is None]
+
+
+def _after(key: Any, artifact_id: str, cursor_key: Any, cursor_id: str, descending: bool) -> bool:
+    if (key is None) != (cursor_key is None):
+        return key is None
+    if key is None or key == cursor_key:
+        return artifact_id > cursor_id
+    return bool(key < cursor_key) if descending else bool(key > cursor_key)
 
 
 @dataclass(frozen=True)
 class InventoryView:
     snapshot: dict[str, Any]
-    rows: list[dict[str, Any]]
-    titles: _TitleRule
+    keyed: list[Keyed]
+    titles: _Policy
     open_counts_on: bool
 
 
 def _inventory_view(actor: Any, f: InventoryFilters) -> InventoryView:
     snapshot = cached_section(INVENTORY_SECTION, f.window)
     all_titles = titles_for_all(actor)
-    titles = _TitleRule(all_titles, _hidden_brain_ids(actor, snapshot["rows"]) if all_titles else frozenset())
+    titles = _Policy(
+        all_titles,
+        _hidden_brain_ids(actor, snapshot["rows"]) if all_titles else frozenset(),
+        _external_denied(),
+    )
     as_of = datetime.fromisoformat(snapshot["as_of"])
     rows = [row for row in snapshot["rows"] if _matches(row, f, as_of, titles)]
     return InventoryView(snapshot, _ordered(rows, f.sort, f.direction, titles), titles, open_counts_on())
 
 
-def _encode_cursor(offset: int, fingerprint: str, snapshot_id: str) -> str:
-    raw = json.dumps({"o": offset, "f": fingerprint, "s": snapshot_id}, separators=(",", ":"))
+_DATE_SORTS = frozenset({"created", "last_version", "last_opened", "last_activity"})
+_INT_SORTS = frozenset({"sharing", "opens"})
+
+
+def _key_text(key: Any) -> Any:
+    return key.isoformat() if isinstance(key, datetime) else key
+
+
+def _key_value(sort: str, raw: Any) -> Any:
+    if raw is None:
+        return None
+    if sort in _DATE_SORTS and isinstance(raw, str):
+        return datetime.fromisoformat(raw)
+    if sort in _INT_SORTS and isinstance(raw, int) and not isinstance(raw, bool):
+        return raw
+    if sort not in _DATE_SORTS | _INT_SORTS and isinstance(raw, str):
+        return raw
+    raise ValueError("cursor key does not fit the sort")
+
+
+def _encode_cursor(fingerprint: str, key: Any, artifact_id: str) -> str:
+    raw = json.dumps({"f": fingerprint, "k": _key_text(key), "i": artifact_id}, separators=(",", ":"))
     return base64.urlsafe_b64encode(raw.encode()).decode().rstrip("=")
 
 
-def _decode_cursor(cursor: str) -> tuple[int, str, str]:
+def _invalid_cursor() -> InventoryRequestError:
+    return InventoryRequestError(422, "invalid_cursor", "the cursor is not one this list issued")
+
+
+def _decode_cursor(cursor: str) -> tuple[str, Any, str]:
     if not _CURSOR_TEXT.fullmatch(cursor):
-        raise InventoryRequestError(422, "invalid_cursor", "the cursor is not one this list issued")
+        raise _invalid_cursor()
     try:
         raw = json.loads(base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4)).decode())
-        offset, fingerprint, snapshot_id = raw["o"], raw["f"], raw["s"]
+        fingerprint, key, artifact_id = raw["f"], raw["k"], raw["i"]
     except (binascii.Error, UnicodeDecodeError, ValueError, KeyError, TypeError) as exc:
-        raise InventoryRequestError(422, "invalid_cursor", "the cursor is not one this list issued") from exc
-    if (
-        not isinstance(offset, int)
-        or isinstance(offset, bool)
-        or offset < 0
-        or not isinstance(fingerprint, str)
-        or not isinstance(snapshot_id, str)
-    ):
-        raise InventoryRequestError(422, "invalid_cursor", "the cursor is not one this list issued")
-    return offset, fingerprint, snapshot_id
+        raise _invalid_cursor() from exc
+    if not isinstance(fingerprint, str) or not isinstance(artifact_id, str):
+        raise _invalid_cursor()
+    return fingerprint, key, artifact_id
 
 
 def _shown(view: InventoryView, row: dict[str, Any]) -> dict[str, Any]:
+    public_link = view.titles.public_link(row)
     return {
         **row,
+        "sharing": view.titles.sharing(row),
+        "public_link": public_link,
+        "public_link_password": public_link and bool(row["password"]),
         "title": view.titles.title(row),
         "title_hidden": view.titles.hidden(row),
         "opens_recorded": bool(row["readership_enabled"] or view.open_counts_on),
@@ -950,11 +1017,10 @@ def _public_row(row: dict[str, Any]) -> dict[str, Any]:
 
 def inventory_page(actor: Any, f: InventoryFilters, limit: int, cursor: str | None) -> dict[str, Any]:
     view = _inventory_view(actor, f)
-    snapshot_id = str(view.snapshot["snapshot_id"])
     fingerprint = f.fingerprint(view.titles.all_titles)
-    offset = 0
+    keyed = view.keyed
     if cursor:
-        offset, cursor_fingerprint, cursor_snapshot = _decode_cursor(cursor)
+        cursor_fingerprint, raw_key, cursor_id = _decode_cursor(cursor)
         if cursor_fingerprint != fingerprint:
             raise InventoryRequestError(
                 422,
@@ -962,21 +1028,31 @@ def inventory_page(actor: Any, f: InventoryFilters, limit: int, cursor: str | No
                 "the cursor belongs to a different search, filter, sort or window",
                 "Start again from the first page.",
             )
-        if cursor_snapshot != snapshot_id:
-            raise InventoryRequestError(
-                409,
-                "snapshot_changed",
-                "the inventory was recomputed since this cursor was issued",
-                "Start again from the first page.",
-            )
-    end = offset + limit
-    page = [_shown(view, row) for row in view.rows[offset:end]]
-    has_more = end < len(view.rows)
+        try:
+            cursor_key = _key_value(f.sort, raw_key)
+        except ValueError as exc:
+            raise _invalid_cursor() from exc
+        descending = f.direction == "desc"
+        start = next(
+            (
+                index
+                for index, (row, key) in enumerate(keyed)
+                if _after(key, row["artifact_id"], cursor_key, cursor_id, descending)
+            ),
+            len(keyed),
+        )
+        keyed = keyed[start:]
+    chunk = keyed[:limit]
+    has_more = len(keyed) > limit
+    page = [_shown(view, row) for row, _key in chunk]
+    last_row, last_key = chunk[-1] if chunk else (None, None)
     return {
         "data": [_public_row(row) for row in page],
         "has_more": has_more,
-        "next_cursor": _encode_cursor(end, fingerprint, snapshot_id) if has_more else None,
-        "total": len(view.rows),
+        "next_cursor": (
+            _encode_cursor(fingerprint, last_key, last_row["artifact_id"]) if has_more and last_row else None
+        ),
+        "total": len(view.keyed),
         "as_of": view.snapshot["as_of"],
         "window_days": f.window,
         "opens_recorded_from": _iso_or_none(view.snapshot["opens_recorded_from"]),
@@ -1061,13 +1137,13 @@ def _csv_lines(rows: Iterator[dict[str, Any]], window: int, as_of: str) -> Itera
 
 def inventory_csv(actor: Any, f: InventoryFilters) -> InventoryCsv:
     view = _inventory_view(actor, f)
-    if len(view.rows) > INVENTORY_CSV_CAP:
+    if len(view.keyed) > INVENTORY_CSV_CAP:
         raise InventoryRequestError(
             422,
             "too_many_rows",
-            f"{len(view.rows)} artifacts match; a download holds at most {INVENTORY_CSV_CAP}",
+            f"{len(view.keyed)} artifacts match; a download holds at most {INVENTORY_CSV_CAP}",
             "Narrow the list with a search or filters and download again.",
         )
     as_of = str(view.snapshot["as_of"])
-    lines = _csv_lines((_shown(view, row) for row in view.rows), f.window, as_of)
-    return InventoryCsv(len(view.rows), len(view.rows), view.titles.all_titles, as_of, lines)
+    lines = _csv_lines((_shown(view, row) for row, _key in view.keyed), f.window, as_of)
+    return InventoryCsv(len(view.keyed), len(view.keyed), view.titles.all_titles, as_of, lines)

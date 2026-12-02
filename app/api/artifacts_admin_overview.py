@@ -400,7 +400,9 @@ def artifacts_inventory(
     ),
     guests: bool | None = Query(None, description="Only artifacts with (true) or without (false) active guests."),
     owner_state: list[str] | None = Query(None, description="active, deactivated or unknown; repeatable."),
-    owner: str | None = Query(None, max_length=200, description="Only artifacts this user id owns."),
+    owner: str | None = Query(
+        None, max_length=200, description="Only artifacts this owner has: a user id or an exact email."
+    ),
     status: list[str] | None = Query(None, description="draft, final or trashed; repeatable. Default all."),
     kind: list[str] | None = Query(None, description="document, sheet or space; repeatable."),
     live_data: bool | None = Query(None, description="Only artifacts with (true) or without (false) live data."),
@@ -425,11 +427,12 @@ def artifacts_inventory(
     Every admin sees every title, from the web, the CLI or an agent token,
     except a Brain page they cannot read, which stays "Hidden artifact". Built
     once per window from Postgres and reused for
-    ``artifacts.admin_overview.cache_seconds``, at least 60 seconds so a
-    cursor outlives the next page; every page and the CSV come
-    from the same ``as_of``. ``409 snapshot_changed`` when the list was
-    recomputed since the cursor was issued, ``422 invalid_cursor`` or
-    ``cursor_mismatch`` for a cursor of another list, ``422 too_many_rows``
+    ``artifacts.admin_overview.cache_seconds``. The cursor carries the last
+    row's sort position, so the next page continues after it on any process,
+    even when the list was read again in between; a row whose sort value
+    changed between pages can move, and the CSV is the one consistent copy.
+    ``422 invalid_cursor`` or ``cursor_mismatch`` for a cursor of another
+    list, ``422 too_many_rows``
     when a CSV would exceed ``csv_row_cap`` (50,000) rows. Audit read
     ``artifact.admin.inventory``."""
     from app.services.artifacts_overview import (

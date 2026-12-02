@@ -24719,7 +24719,7 @@ def register_foundation_tools(
                 empty list matches nothing; leave out for all.
             guests:        True: only with active guests; False: only without.
             owner_state:   ``active``, ``deactivated`` or ``unknown`` owners.
-            owner:         Only artifacts this user id owns.
+            owner:         Only artifacts this owner has: a user id or an exact email.
             status:        ``draft``, ``final`` or ``trashed``; default all.
             kind:          ``document``, ``sheet`` or ``space``.
             live_data:     True: only with live data; False: only without.
@@ -24730,8 +24730,7 @@ def register_foundation_tools(
             sort:          Ordering field; empty values sort last.
             direction:     ``asc`` or ``desc``.
             limit:         Rows a page, 1 to 200 (default 50).
-            cursor:        The ``next_cursor`` of the previous page; a
-                ``snapshot_changed`` error means start again without it.
+            cursor:        The ``next_cursor`` of the previous page.
 
         Returns ``{data, has_more, next_cursor, total, as_of, window_days,
         opens_recorded_from, open_counts_on, titles_shown, csv_row_cap,

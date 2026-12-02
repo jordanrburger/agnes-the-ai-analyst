@@ -490,32 +490,25 @@ def _choices(option: str, values: list[str] | None) -> list[str] | None:
     return values
 
 
-def _inventory_page(params: dict, cursor: str | None) -> tuple[int, dict]:
+def _inventory_page(params: dict, cursor: str | None) -> dict:
     resp = api_get(f"{_BASE}/inventory", params={**params, **({"cursor": cursor} if cursor else {})}, timeout=60.0)
-    if resp.status_code == 409:
-        return 409, {}
     if resp.status_code != 200:
         _fail(resp)
-    return 200, resp.json()
+    return resp.json()
 
 
 def _inventory_all(params: dict) -> dict:
-    for _attempt in range(2):
-        rows: list[dict] = []
-        first: dict | None = None
-        cursor = None
-        while True:
-            status, body = _inventory_page(params, cursor)
-            if status == 409:
-                break
-            first = first or body
-            rows.extend(body.get("data") or [])
-            cursor = body.get("next_cursor")
-            if not body.get("has_more") or not cursor:
-                return {**(first or {}), "data": rows, "has_more": False, "next_cursor": None}
-        typer.echo("The inventory was recomputed while paging; starting again from the first page.", err=True)
-    typer.echo("Error: the inventory kept changing while it was read; try again.", err=True)
-    raise typer.Exit(1)
+    rows: dict[str, dict] = {}
+    first: dict | None = None
+    cursor = None
+    while True:
+        body = _inventory_page(params, cursor)
+        first = first or body
+        for row in body.get("data") or []:
+            rows.setdefault(row.get("artifact_id"), row)
+        cursor = body.get("next_cursor")
+        if not body.get("has_more") or not cursor:
+            return {**first, "data": list(rows.values()), "has_more": False, "next_cursor": None}
 
 
 def _echo_inventory(body: dict) -> None:
@@ -549,6 +542,8 @@ def _echo_inventory(body: dict) -> None:
     )
     if not body.get("titles_shown", True):
         typer.echo("Titles are hidden: this credential is not allowed to see them.", err=True)
+    elif hidden_count := sum(bool(row.get("title_hidden")) for row in rows):
+        typer.echo(f"{hidden_count} artifact title(s) hidden in these results.", err=True)
     recorded_from = body.get("opens_recorded_from")
     typer.echo(
         f"Opens recorded from {recorded_from or 'no read kept'}; open counts are "
@@ -568,7 +563,7 @@ def inventory(
     owner_state: list[str] | None = typer.Option(
         None, "--owner-state", help="active, deactivated or unknown; repeatable"
     ),
-    owner: str | None = typer.Option(None, "--owner", help="Only artifacts this person owns (user id or email)"),
+    owner: str | None = typer.Option(None, "--owner", help="Only artifacts this owner has (user id or exact email)"),
     status: list[str] | None = typer.Option(None, "--status", help="draft, final or trashed; repeatable"),
     kind: list[str] | None = typer.Option(None, "--kind", help="document, sheet or space; repeatable"),
     live_data: bool | None = typer.Option(
@@ -638,7 +633,7 @@ def inventory(
         if value is not None:
             params[name] = value
     if owner:
-        params["owner"] = resolve_user_id(owner)
+        params["owner"] = owner
     if as_csv:
         with api_get_stream(f"{_BASE}/inventory", params={**params, "format": "csv"}, timeout=300.0) as resp:
             if resp.status_code != 200:
@@ -657,13 +652,7 @@ def inventory(
     if every:
         body = _inventory_all(params)
     else:
-        status_code, body = _inventory_page(params, cursor)
-        if status_code == 409:
-            typer.echo(
-                "Error: the inventory was recomputed since this cursor was issued; run it again without --cursor.",
-                err=True,
-            )
-            raise typer.Exit(1)
+        body = _inventory_page(params, cursor)
     if as_json:
         typer.echo(json.dumps(body, indent=2, default=str))
         return
