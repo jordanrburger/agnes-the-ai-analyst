@@ -81,7 +81,8 @@ Cases that need an operator; the log names each:
 - An import Incus refuses, for example because of a damaged `backup.yaml`. Nothing is imported partly on purpose, and the sidecar stays down, because it would create an empty home for a computer whose volume is missing.
 - A recovery whose disk was detached or swapped, or a pool `agnes` made elsewhere meanwhile.
 - Snapshots on the disk that Incus did not import, because a reset cut the import off at the wrong moment. Replace the VM again: a new Incus imports everything from the start.
-- A home whose files belong to an id range neither its machine nor the host knows, or size limits that cannot be read. The next tick tries again.
+- Size limits that cannot be read. The next tick tries again.
+- A container's home whose files belong to an id range neither its machine nor the host knows. Only that home is skipped, and the log names it. When its container starts, Incus shifts the file owners again, so that person may see their files as `nobody` or the start may fail. The files are kept, and other computers are not affected. A virtual machine's home needs no mapping.
 - A pool that stays unusable for about a minute and a half, for example because its disk was removed. The sidecar is stopped, and no pool or image is created in its place.
 - The bridge `incusbr0` not starting within a few minutes. The script first removes a `dnsmasq.pid` that a reset left empty, which stops Incus from starting the bridge.
 

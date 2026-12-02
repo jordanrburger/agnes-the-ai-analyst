@@ -448,7 +448,7 @@ volume_repairs() {
   python3 -c "$INCUS_PY"'
 import os
 
-pool = sys.argv[1]
+pool, uuid = sys.argv[1:]
 
 
 def read_range(path):
@@ -486,46 +486,55 @@ homes = [
 ]
 if not homes:
     sys.exit(0)
-maps = {}
+maps, virtual = {}, set()
 for machine in query("/1.0/instances?recursion=1"):
-    if machine["type"] == "container":
-        for device in machine["devices"].values():
-            if device.get("type") == "disk" and device.get("pool") == "agnes" and device.get("source"):
-                maps[device["source"]] = machine_map(machine["config"])
-shown = subprocess.run(
-    ["btrfs", "qgroup", "show", "-r", "--raw", pool],
-    stdin=subprocess.DEVNULL, capture_output=True, text=True, env={**os.environ, "LC_ALL": "C"},
-)
-limits = {}
-if shown.returncode == 0:
-    for line in shown.stdout.splitlines():
-        fields = line.split()
-        if len(fields) >= 4 and fields[0].startswith("0/"):
-            limits[fields[0]] = fields[3]
-elif "quotas not enabled" in shown.stderr:
+    for device in machine["devices"].values():
+        if device.get("type") != "disk" or device.get("pool") != "agnes" or not device.get("source"):
+            continue
+        if machine["type"] == "virtual-machine":
+            virtual.add(device["source"])
+        else:
+            maps[device["source"]] = machine_map(machine["config"])
+groups = f"/sys/fs/btrfs/{uuid}/qgroups"
+limited = os.path.isdir(groups)
+if not limited:
+    shown = subprocess.run(
+        ["btrfs", "qgroup", "show", pool], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+        env={**os.environ, "LC_ALL": "C"},
+    )
+    if shown.returncode == 0 or b"quotas not enabled" not in shown.stderr:
+        stop("cannot read the size limits of the pool agnes")
     warn("the pool has no btrfs quotas, so its volumes keep no size limit")
-else:
-    stop("cannot read the size limits of the pool agnes: " + shown.stderr.strip())
+
+
+def size_limit(path):
+    root = subprocess.run(
+        ["btrfs", "inspect-internal", "rootid", path], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, check=True
+    ).stdout.decode().strip()
+    group = f"{groups}/0_{root}"
+    if not os.path.isdir(group):
+        return 0
+    flags, limit = (int(open(os.path.join(group, name)).read()) for name in ("limit_flags", "max_referenced"))
+    return limit if flags & 1 else 0
+
+
 for home in homes:
     name, config = home["name"], home["config"]
     path = os.path.join(pool, "custom", "default_" + name)
-    owner = os.stat(path).st_uid
-    if not config.get("volatile.idmap.last"):
+    owner = os.lstat(path).st_uid
+    if name not in virtual and not config.get("volatile.idmap.last"):
         known = next((m for m in (maps.get(name), host_map()) if m and covers(m, owner)), None)
         if known:
             print(name, "volatile.idmap.last", known, sep="\t")
         elif owner >= 65536:
-            stop(f"the volume {name} belongs to uid {owner}, which no known id range covers")
+            warn(f"the volume {name} belongs to uid {owner}, which no known id range covers; its owner mapping is not restored")
     if not config.get("size"):
-        root = subprocess.run(
-            ["btrfs", "inspect-internal", "rootid", path], stdin=subprocess.DEVNULL, capture_output=True, text=True, check=True
-        ).stdout.strip()
-        limit = limits.get("0/" + root, "none")
-        if limit == "none":
+        limit = size_limit(path) if limited else 0
+        if not limit:
             warn(f"the volume {name} has no size limit on the disk, so it gets none")
         else:
-            print(name, "size", limit + "B", sep="\t")
-' "$POOL_DIR"
+            print(name, "size", f"{limit}B", sep="\t")
+' "$POOL_DIR" "$(cat "$RECOVERY_MARKER")"
 }
 
 repair_volumes() {
