@@ -48736,6 +48736,8 @@ export interface components {
         RenderConfigOut: {
             color_scheme: string;
             full_page: boolean;
+            trace: boolean;
+            trace_selector?: string | null;
             viewports?: components["schemas"]["RenderViewportShapeOut"][];
             wait_ms: number;
         };
@@ -48756,6 +48758,8 @@ export interface components {
             artifact_id?: string | null;
             color_scheme?: ("light" | "dark") | null;
             full_page: boolean;
+            selector?: string | null;
+            trace: boolean;
             url?: string | null;
             version?: number | null;
             viewports?: string[] | null;
@@ -48807,6 +48811,36 @@ export interface components {
             version?: number | null;
             version_sha256?: string | null;
         };
+        RenderTraceCellOut: {
+            field: string;
+            format?: ("number" | "percent" | "currency" | "text") | null;
+            key?: string | number | boolean | null;
+            key_field?: string | null;
+            query: string;
+            reason?: string | null;
+            result?: string | null;
+            selector: string;
+            source: "component" | "author" | "static";
+            state: "resolved" | "ambiguous" | "incomplete" | "expired" | "refused" | "not_found";
+            text: string;
+            value?: unknown;
+            verdict: "verified" | "mismatch" | "unverified";
+        };
+        RenderTraceOut: {
+            dropped: number;
+            elements?: components["schemas"]["RenderTraceCellOut"][];
+            generation_at_screenshot?: number | null;
+            generation_at_trace?: number | null;
+            hidden: number;
+            mismatch: number;
+            reason?: string | null;
+            state: "collected" | "unstable" | "unobservable";
+            total: number;
+            truncated: boolean;
+            untraced: number;
+            unverified: number;
+            verified: number;
+        };
         RenderViewportOut: {
             console_errors?: string[];
             failed_requests?: components["schemas"]["RenderFailedRequestOut"][];
@@ -48822,6 +48856,7 @@ export interface components {
             skipped?: string | null;
             text_chars: number;
             timed_out: boolean;
+            trace?: components["schemas"]["RenderTraceOut"] | null;
             width: number;
         };
         RenderViewportShapeOut: {

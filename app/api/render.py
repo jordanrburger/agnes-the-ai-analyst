@@ -19,6 +19,13 @@ class RenderJobCreate(BaseModel):
     wait_ms: int | None = Field(default=None, ge=0, le=30000)
     color_scheme: Literal["light", "dark"] | None = None
     full_page: bool = False
+    trace: bool = Field(
+        default=False,
+        description="Also list each visible number bound to live data, read just before the screenshot; an artifact only.",
+    )
+    selector: str | None = Field(
+        default=None, max_length=300, description="With trace: list only the numbers inside this CSS selector."
+    )
 
 
 class RenderScreenshotOut(BaseModel):
@@ -48,6 +55,40 @@ class RenderLiveDataOut(BaseModel):
     queries: list[RenderLiveQueryOut] = Field(default_factory=list)
 
 
+class RenderTraceCellOut(BaseModel):
+    selector: str = ""
+    query: str
+    result: str | None = None
+    key_field: str | None = None
+    key: str | int | float | bool | None = None
+    field: str
+    format: Literal["number", "percent", "currency", "text"] | None = None
+    source: Literal["component", "author", "static"]
+    text: str = Field(default="", description="What the screen showed, as the page reported it.")
+    state: Literal["resolved", "ambiguous", "incomplete", "expired", "refused", "not_found"]
+    reason: str | None = None
+    value: Any = Field(
+        default=None, description="The raw value the server read for you now; null unless state is resolved."
+    )
+    verdict: Literal["verified", "mismatch", "unverified"]
+
+
+class RenderTraceOut(BaseModel):
+    state: Literal["collected", "unstable", "unobservable"]
+    reason: str | None = None
+    generation_at_trace: int | None = None
+    generation_at_screenshot: int | None = None
+    total: int = 0
+    hidden: int = 0
+    untraced: int = 0
+    dropped: int = 0
+    truncated: bool = False
+    verified: int = 0
+    mismatch: int = 0
+    unverified: int = 0
+    elements: list[RenderTraceCellOut] = Field(default_factory=list)
+
+
 class RenderViewportOut(BaseModel):
     label: str = ""
     width: int = 0
@@ -63,6 +104,7 @@ class RenderViewportOut(BaseModel):
     horizontal_overflow: bool = False
     text_chars: int = 0
     live_data: RenderLiveDataOut | None = None
+    trace: RenderTraceOut | None = None
     screenshot: RenderScreenshotOut | None = None
 
 
@@ -85,6 +127,8 @@ class RenderConfigOut(BaseModel):
     wait_ms: int = 0
     color_scheme: str = "light"
     full_page: bool = False
+    trace: bool = False
+    trace_selector: str | None = None
 
 
 class RenderJobOut(BaseModel):
@@ -132,10 +176,12 @@ def create_render_job(body: RenderJobCreate, request: Request, user: Any = Depen
             wait_ms=body.wait_ms,
             color_scheme=body.color_scheme,
             full_page=body.full_page,
+            trace=body.trace,
+            selector=body.selector,
         )
     except RenderRefused as exc:
         raise _refused(exc) from exc
-    return service.public_view(job)
+    return service.public_view(job, user)
 
 
 @router.get("/{job_id}", response_model=RenderJobOut)
@@ -144,6 +190,8 @@ def get_render_job(job_id: str, user: Any = Depends(get_current_user)) -> dict:
 
     ``live_data`` other than ready or not_applicable makes the outcome errors_found, except unobservable with
     reason runner_without_live_data (a render runner older than the server), which is reported but not counted.
+    A ``trace`` keeps no raw values: each number's value and verdict are read again for you on every request,
+    so access you lost since the render removes them.
     """
     from app.render import service
 
@@ -151,7 +199,7 @@ def get_render_job(job_id: str, user: Any = Depends(get_current_user)) -> dict:
         job = service.job_for_caller(user, job_id)
     except RenderRefused as exc:
         raise _refused(exc) from exc
-    return service.public_view(job)
+    return service.public_view(job, user)
 
 
 @router.get(

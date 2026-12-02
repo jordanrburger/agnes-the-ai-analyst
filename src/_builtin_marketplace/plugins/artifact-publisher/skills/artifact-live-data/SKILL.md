@@ -136,6 +136,16 @@ table row, an SVG bar's `<g>`). A Chart.js or cartesian ECharts chart also
 gets its clicked bar's dataset, label and value without a key; a hand-rolled
 SVG chart needs `data-agnes-key` on each bar's group to be that precise.
 
+Say which CELL a number shows, so Pick and a render trace can check it
+against the source: `Agnes.bind(el, "revenue_by_region", "DE", {field:
+"revenue", key_field: "region", format: "number"})`. `field` is the column,
+`key_field` the column the key belongs to (never leave it out when you give
+a key over several rows), `format` one of `number`, `percent`, `currency`,
+`text`, and `result` the `result_id` of the answer you drew (every
+`Agnes.data` and `Agnes.run` answer carries one). `<agnes-kpi>` and
+`<agnes-table>` do all of this themselves. `Agnes.trace()` lists what the page
+says it shows; only the server's reading of the cell proves it.
+
 ## Write the queries
 
 Each query is `{"name", "sql", "description"?, "max_rows"?}`:

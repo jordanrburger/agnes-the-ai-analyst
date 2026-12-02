@@ -271,3 +271,98 @@ def test_the_runner_gets_the_jobs_absolute_deadline_and_the_capture_reserve(jobs
     assert sent[0]["deadline_at"] == datetime(2026, 12, 1, 12, tzinfo=UTC).timestamp()
     assert sent[0]["capture_reserve_s"] == 10
     assert sent[0]["live_data"] is False
+
+
+_TRACED_CELL = {
+    "selector": "#kpi",
+    "query": "revenue",
+    "result": "r1",
+    "key_field": None,
+    "key": None,
+    "field": "value",
+    "format": "number",
+    "text": "1,200",
+    "source": "component",
+}
+
+
+def test_r4_a_render_trace_keeps_no_raw_values_and_reads_them_again_for_the_caller(jobs, monkeypatch):
+    import json
+
+    from src.artifacts import number_trace
+
+    base = {"label": "desktop", "width": 1280, "height": 800, "ready": True, "http_status": 200, "png_b64": _shot()}
+    raw_trace = {
+        "state": "collected",
+        "generation_at_trace": 3,
+        "generation_at_screenshot": 3,
+        "total": 2,
+        "hidden": 1,
+        "untraced": 0,
+        "elements": [_TRACED_CELL, {**_TRACED_CELL, "selector": "#other", "value": 1200}],
+    }
+    service._finish("j1", status="done", results=[{**base, "trace": raw_trace}], data_applicable=True, traced=True)
+    (finished,) = jobs.finished
+    stored = finished["report"][0]["trace"]
+    assert stored["elements"] == [_TRACED_CELL] and stored["dropped"] == 1
+    assert "1200" not in json.dumps(stored)
+
+    revoked = {"now": False}
+    seen: list = []
+
+    def resolve(artifact, bindings, viewer, **_kw):
+        seen.append(viewer)
+        if revoked["now"]:
+            return [number_trace.answer(b, "refused", "audience_exceeded") for b in bindings]
+        return [number_trace.answer(b, "resolved", None, 1200) for b in bindings]
+
+    monkeypatch.setattr(number_trace, "resolve", resolve)
+    monkeypatch.setattr(jobs, "evidence_index", lambda job_id: [], raising=False)
+    monkeypatch.setattr(service, "_traced_artifact", lambda job: {"id": "art1", "data_mode": "shared"})
+    job = {"id": "j1", "status": "done", "target_kind": "artifact", "artifact_id": "art1", "report": finished["report"]}
+
+    first = service.public_view(job, PERSON)["viewports"][0]["trace"]
+    assert (first["elements"][0]["value"], first["elements"][0]["verdict"], first["verified"]) == (1200, "verified", 1)
+    revoked["now"] = True
+    later = service.public_view(job, PERSON)["viewports"][0]["trace"]
+    assert later["elements"][0]["state"] == "refused" and "value" not in later["elements"][0]
+    assert seen == [PERSON, PERSON]
+
+
+def test_r13_a_trace_needs_the_switch_and_an_artifact_and_a_finished_trace_stays_readable(jobs, monkeypatch):
+    def submit(**over):
+        args = {"url": None, "artifact_id": "art1", "version": None, "viewports": None, "wait_ms": None}
+        return service.submit(PERSON, color_scheme=None, full_page=False, trace=True, **{**args, **over})
+
+    with pytest.raises(RenderRefused) as by_url:
+        submit(url="https://example.com", artifact_id=None)
+    assert (by_url.value.status, by_url.value.code) == (422, "invalid_render_target")
+    with pytest.raises(RenderRefused) as bad_selector:
+        submit(selector="x" * 301)
+    assert bad_selector.value.code == "invalid_trace_selector"
+
+    sent: list[dict] = []
+    monkeypatch.setattr(service, "_targets", lambda job, cfg: ([], service.plan_for_reader("https://hub.example.com")))
+    monkeypatch.setattr(service, "_data_applicable", lambda job: True)
+    monkeypatch.setattr(
+        "app.render.runner_client.run", lambda spec, timeout: sent.append(spec) or {"ok": True, "results": []}
+    )
+    service.execute({"id": "j1", "config": {"trace": True, "trace_selector": "#main"}})
+    assert (sent[0]["trace"], sent[0]["trace_selector"], sent[0]["trace_max_elements"]) == (True, "#main", 500)
+
+    monkeypatch.setattr(service, "enabled", lambda: False)
+    with pytest.raises(RenderRefused) as off:
+        submit()
+    assert (off.value.status, off.value.code) == (404, "render_disabled")
+    monkeypatch.setattr(jobs, "evidence_index", lambda job_id: [], raising=False)
+    monkeypatch.setattr(service, "_traced_artifact", lambda job: None)
+    stored = {"state": "collected", "elements": [_TRACED_CELL], "total": 1}
+    job = {
+        "id": "j1",
+        "status": "done",
+        "target_kind": "artifact",
+        "artifact_id": "art1",
+        "report": [{"trace": stored}],
+    }
+    readable = service.public_view(job, PERSON)["viewports"][0]["trace"]
+    assert readable["elements"][0]["state"] == "not_found" and readable["unverified"] == 1

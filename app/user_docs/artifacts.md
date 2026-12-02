@@ -1967,6 +1967,16 @@ that shows one row — or call `Agnes.bind(element, name, key)` from the
 document's script. A Chart.js or ECharts chart names the clicked bar by
 itself; a hand-drawn SVG needs the key on each bar's group.
 
+**Checking a number on screen.** KPI cards and tables built from the
+report components also say which result, row and column each number comes
+from. When you **Pick** such a number, {{ brand }} reads that cell again
+itself, as you, and says whether the number on screen matches it
+(*verified*) or not (*mismatch*); a number whose source it cannot read for
+you stays unverified. In your own markup, add the column with
+`Agnes.bind(element, name, key, {field: "revenue", key_field: "region"})`.
+An agent checking a report can do the same for every number on the page with
+a render that asks for a trace.
+
 ### Numbers from your connected tools
 
 When your admin has turned this on, a report can also take its numbers from

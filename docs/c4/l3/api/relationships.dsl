@@ -347,6 +347,7 @@ apiArtifacts -> apiAccess "Owner and admin checks under the Reader, Commenter an
 apiRender -> appsRunner "Builds the render image and runs one render job" "HTTP"
 apiRender -> appState "Render jobs, findings and screenshots" "SQL"
 apiRender -> coordination "Stores single-use render grants" "in-process or Redis"
+apiRender -> apiArtifactsLiveData "Reads each traced number's stored result again under the caller's current access whenever a render job with a trace is read" "in-process"
 apiArtifactsReader -> apiRender "Redeems a render grant and holds a render-bound asset token only while the job runs" "in-process"
 apiRender -> appsRunner "Takes one artifact preview screenshot at a time and asks for a recycle after a problem" "HTTP"
 apiArtifactsReader -> apiRender "Redeems an identity-less preview grant; preview-bound data and asset tokens hold only while the preview lease does" "in-process"

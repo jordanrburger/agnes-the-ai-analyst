@@ -27,6 +27,7 @@ EVALUATE_LIMIT_S = 2.0
 SAFETY_S = 1.0
 DEFAULT_CAPTURE_RESERVE_S = 10.0
 SETTLED_JS = "() => (window.Agnes && typeof window.Agnes.settled === 'function') ? window.Agnes.settled() : null"
+TRACE_JS = "(o) => (window.Agnes && typeof window.Agnes.trace === 'function') ? window.Agnes.trace(o) : null"
 METRICS_JS = (
     "() => ({horizontal_overflow: document.documentElement.scrollWidth > window.innerWidth + 1,"
     " text_chars: (document.body ? document.body.innerText.length : 0),"
@@ -162,12 +163,13 @@ class _Unanswered(Exception):
     pass
 
 
-async def _evaluate(page, script: str, deadline: float, page_errors: list) -> object:
+async def _evaluate(page, script: str, deadline: float, page_errors: list, arg: object = None) -> object:
     limit = min(EVALUATE_LIMIT_S, deadline - SAFETY_S - CAPTURE_RESERVE_S - _now())
     if limit <= 0:
         raise _Unanswered
     try:
-        return await asyncio.wait_for(page.evaluate(script), timeout=limit)
+        call = page.evaluate(script) if arg is None else page.evaluate(script, arg)
+        return await asyncio.wait_for(call, timeout=limit)
     except asyncio.TimeoutError:
         _push(page_errors, "page did not answer: script evaluation timed out")
         raise _Unanswered from None
@@ -224,26 +226,51 @@ async def _generation(page, deadline: float, page_errors: list) -> object:
     return None if observed is None else observed.get("generation")
 
 
+async def collect_trace(page, options: dict, deadline: float, page_errors: list) -> dict:
+    try:
+        value = await _evaluate(page, TRACE_JS, deadline, page_errors, options)
+    except Exception:  # noqa: BLE001
+        return {"state": "unobservable", "reason": "page_did_not_answer"}
+    if not isinstance(value, dict):
+        return {"state": "unobservable", "reason": "no_trace_runtime"}
+    elements = value.get("elements")
+    return {**value, "elements": elements if isinstance(elements, list) else [], "state": "collected"}
+
+
+def _traced(trace: dict | None, before: object, after: object) -> dict | None:
+    if trace is None or trace.get("state") != "collected":
+        return trace
+    return {**trace, "generation_at_trace": trace.get("generation"), "generation_at_screenshot": after}
+
+
 async def capture(
-    page, shot_args: dict, deadline: float, until: float, live: dict, page_errors: list
+    page, shot_args: dict, deadline: float, until: float, live: dict, page_errors: list, trace: dict | None = None
 ) -> tuple[bytes, dict]:
     if not live.get("runtime"):
-        return await _shoot(page, shot_args, deadline, page_errors), live
+        out = {**live, "trace": {"state": "unobservable", "reason": "no_live_data_runtime"}} if trace else live
+        return await _shoot(page, shot_args, deadline, page_errors), out
     png = b""
+    traced: dict | None = None
     for attempt in range(2):
         before = await _generation(page, deadline, page_errors)
+        taken = await collect_trace(page, trace, deadline, page_errors) if trace is not None else None
         png = await _shoot(page, shot_args, deadline, page_errors)
         after = await _generation(page, deadline, page_errors)
         expected = (live.get("observed") or {}).get("generation")
+        traced = _traced(taken, before, after)
+        extra = {"trace": traced} if traced is not None else {}
         if not png or before is None or after is None:
-            return png, live
-        if before == after == expected:
-            return png, {k: v for k, v in live.items() if k != "unstable"}
+            return png, {**live, **extra}
+        seen = before if taken is None or taken.get("state") != "collected" else taken.get("generation")
+        if before == after == expected == seen:
+            return png, {**{k: v for k, v in live.items() if k != "unstable"}, **extra}
         if attempt == 0:
             live = await wait_for_data(page, until, deadline, page_errors)
             if not live.get("runtime"):
-                return png, live
-    return png, {**live, "unstable": True}
+                return png, {**live, **extra}
+    if traced is not None and traced.get("state") == "collected":
+        traced = {**traced, "state": "unstable"}
+    return png, {**live, "unstable": True, **({"trace": traced} if traced is not None else {})}
 
 
 async def render_one(browser, target: dict, spec: dict, deadline: float, remaining: int = 1) -> dict:
@@ -370,7 +397,13 @@ async def render_one(browser, target: dict, spec: dict, deadline: float, remaini
         if spec.get("full_page"):
             height = min(int(metrics.get("document_height") or target["height"]), MAX_FULL_PAGE_HEIGHT)
             shot_args.update({"full_page": True, "clip": {"x": 0, "y": 0, "width": target["width"], "height": height}})
-        png, live = await capture(page, shot_args, deadline, until, live, page_errors)
+        trace_options = None
+        if spec.get("trace") is True:
+            trace_options = {"max_elements": int(spec.get("trace_max_elements") or 500)}
+            if isinstance(spec.get("trace_selector"), str) and spec["trace_selector"]:
+                trace_options["selector"] = spec["trace_selector"]
+        png, live = await capture(page, shot_args, deadline, until, live, page_errors, trace_options)
+        traced = live.pop("trace", None) if isinstance(live, dict) else None
         for url, text in held_console:
             if url not in runtime_urls or url in other_urls:
                 _push(console_errors, text)
@@ -390,6 +423,7 @@ async def render_one(browser, target: dict, spec: dict, deadline: float, remaini
             "horizontal_overflow": bool(metrics.get("horizontal_overflow")),
             "text_chars": int(metrics.get("text_chars") or 0),
             "live_data": live,
+            **({"trace": traced} if trace_options is not None else {}),
             "png_b64": base64.b64encode(png).decode() if png else "",
         }
     finally:

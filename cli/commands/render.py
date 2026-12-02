@@ -46,6 +46,26 @@ def _echo_live_data(live: Any, indent: str) -> None:
             typer.echo(f"{indent}  - {_plain(query.get('name'))} {_plain(query.get('state'))}{why}")
 
 
+def _echo_trace(trace: Any, indent: str) -> None:
+    if not isinstance(trace, dict):
+        return
+    reason = f": {_plain(trace['reason'])}" if trace.get("reason") else ""
+    cut = ", truncated" if trace.get("truncated") else ""
+    typer.echo(
+        f"{indent}trace: {_plain(trace.get('state'))}{reason}, {len(trace.get('elements') or [])} number(s): "
+        f"{trace.get('verified') or 0} verified, {trace.get('mismatch') or 0} mismatch, "
+        f"{trace.get('unverified') or 0} unverified{cut}"
+    )
+    for cell in trace.get("elements") or []:
+        if cell.get("verdict") == "verified":
+            continue
+        why = f" ({_plain(cell['reason'])})" if cell.get("reason") else ""
+        typer.echo(
+            f"{indent}  - {_plain(cell.get('query'))}.{_plain(cell.get('field'))} "
+            f"shows {_plain(cell.get('text'))!r}: {_plain(cell.get('verdict'))}, {_plain(cell.get('state'))}{why}"
+        )
+
+
 def render_command(
     target: str = typer.Argument(..., help="An http(s) URL, or an artifact id, share id or reader link"),
     version: int | None = typer.Option(None, "--version", min=1, help="Artifact version (default: newest live)"),
@@ -59,6 +79,10 @@ def render_command(
     as_url: bool = typer.Option(
         False, "--url", help="Treat TARGET as a plain URL even when it looks like a reader link"
     ),
+    trace: bool = typer.Option(
+        False, "--trace", help="Also check each number bound to live data against its source (artifacts only)"
+    ),
+    selector: str | None = typer.Option(None, "--selector", help="With --trace: only numbers inside this CSS selector"),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Render an artifact version or a URL and save its screenshots.
@@ -70,6 +94,9 @@ def render_command(
 
     Live data that did not load is a finding, except "unobservable: runner_without_live_data" (a render runner older
     than the server), which is shown but not counted.
+
+    --trace lists each visible number bound to live data and has the server check it against its source for you,
+    now: only "verified" means the number on screen matches the value it reads.
     """
     body: dict[str, Any] = {"full_page": full_page}
     from src.artifacts.refs import ArtifactRefError, parse_argument_ref
@@ -94,6 +121,10 @@ def render_command(
         body["wait_ms"] = wait_ms
     if scheme:
         body["color_scheme"] = scheme
+    if trace:
+        body["trace"] = True
+    if selector:
+        body["selector"] = selector
     resp = api_post("/api/render-jobs", json=body)
     if resp.status_code >= 400:
         typer.echo(f"Render refused: {_detail(resp)}", err=True)
@@ -146,6 +177,7 @@ def render_command(
         for line in (item.get("page_errors") or [])[:5] + (item.get("console_errors") or [])[:5]:
             typer.echo(f"    - {line}")
         _echo_live_data(item.get("live_data"), "    ")
+        _echo_trace(item.get("trace"), "    ")
     live = job.get("live_data") if isinstance(job.get("live_data"), dict) else None
     if live and live.get("state") != "not_applicable":
         summary = f" ({_plain(live['summary'])})" if live.get("summary") else ""

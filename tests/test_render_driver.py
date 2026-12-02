@@ -36,6 +36,8 @@ class _Page:
         self.handlers: dict = {}
         self.url = "https://hub.agnes.example.com/p/s/v/1/embed"
         self.started = clock.now
+        self.trace = None
+        self.trace_args: list = []
 
     def on(self, name, handler) -> None:
         self.handlers[name] = handler
@@ -59,12 +61,15 @@ class _Page:
         self.clock.now += timeout / 1000
         raise TimeoutError("waiting for function")
 
-    async def evaluate(self, script):
+    async def evaluate(self, script, arg=None):
         self.clock.now += self.evaluate_cost
         if self.frozen:
             await asyncio.Event().wait()
         if script == driver.SETTLED_JS:
             return self.observe(self.clock.now - self.started)
+        if script == driver.TRACE_JS:
+            self.trace_args.append(arg)
+            return self.trace() if self.trace else None
         return {"horizontal_overflow": False, "text_chars": 10, "document_height": 800}
 
     async def screenshot(self, *, timeout, **_kwargs) -> bytes:
@@ -91,6 +96,7 @@ class _Browser:
         page = _Page(self.clock, self.observers.pop(0), hang=self.hang)
         page.frozen = self.frozen
         page.evaluate_cost = self.evaluate_cost
+        page.trace = getattr(self, "trace", None)
         page.emit = list(self.emit)
         self.pages.append(page)
 
@@ -471,3 +477,60 @@ def test_a_console_line_stays_when_an_unmarked_failure_shares_the_url_of_a_marke
 
     assert [item["url"] for item in result["failed_requests"]] == [url]
     assert len(result["console_errors"]) == 1
+
+
+_CELL = {
+    "selector": "#kpi",
+    "query": "a",
+    "result": "r1",
+    "key_field": None,
+    "key": None,
+    "field": "value",
+    "format": "number",
+    "text": "5",
+    "source": "component",
+}
+
+
+def _traced_spec() -> dict:
+    return {**_spec(1), "trace": True, "trace_max_elements": 50, "trace_selector": "#main"}
+
+
+def test_r6_a_trace_read_while_the_data_moved_is_read_again_with_the_next_screenshot(clock):
+    calls: list[int] = []
+    query = [{"name": "a", "state": "ready", "rows": 1, "generation": 1}]
+
+    def observe(elapsed: float) -> dict:
+        calls.append(1)
+        return _state(settled=True, generation=1 if len(calls) <= 2 else 2, queries=query)
+
+    browser = _Browser(clock, [observe])
+    browser.trace = lambda: {"generation": 1 if len(calls) <= 2 else 2, "elements": [_CELL], "total": 1}
+
+    (result,) = asyncio.run(driver.render_all(browser, _traced_spec(), clock.now + 60, []))
+
+    assert browser.pages[0].shots == 2
+    assert browser.pages[0].trace_args[-1] == {"max_elements": 50, "selector": "#main"}
+    assert result["trace"]["state"] == "collected"
+    assert (result["trace"]["generation_at_trace"], result["trace"]["generation_at_screenshot"]) == (2, 2)
+    assert "unstable" not in result["live_data"] and "trace" not in result["live_data"]
+
+
+def test_r6_a_trace_that_never_matches_its_screenshot_is_unstable(clock):
+    query = [{"name": "a", "state": "ready", "rows": 1, "generation": 1}]
+    browser = _Browser(clock, [lambda elapsed: _state(settled=True, generation=1, queries=query)])
+    browser.trace = lambda: {"generation": 9, "elements": [_CELL], "total": 1}
+
+    (result,) = asyncio.run(driver.render_all(browser, _traced_spec(), clock.now + 60, []))
+
+    assert browser.pages[0].shots == 2
+    assert result["trace"]["state"] == "unstable"
+    assert result["live_data"]["unstable"] is True
+
+
+def test_a_trace_on_a_page_without_the_runtime_is_unobservable(clock):
+    browser = _Browser(clock, [lambda elapsed: None])
+
+    (result,) = asyncio.run(driver.render_all(browser, _traced_spec(), clock.now + 60, []))
+
+    assert result["trace"] == {"state": "unobservable", "reason": "no_live_data_runtime"}

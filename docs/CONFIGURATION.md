@@ -819,6 +819,8 @@ which carries Chromium; URL renders follow `chat.docker_egress_mode` and
 | `render.timeout_seconds` | `60` | Hard limit for one render, browser start included (10 to 110). |
 | `render.capture_reserve_seconds` | `10` | Seconds of that limit kept for each viewport still to capture while an artifact's live data loads (3 to 30). The wait for live data ends early enough to leave them; queries still running then report `timed_out`. |
 | `render.retention_minutes` | `60` | How long results and screenshots stay readable to their caller. |
+| `render.trace_max_elements` | `500` | Most bound numbers a render's trace lists per viewport (1 to 2000); the rest are counted and the trace is `truncated`. |
+| `render.trace_max_bytes` | `262144` | Largest stored trace of one viewport, in bytes (16 384 to 1 048 576); numbers past it are left out and the trace is `truncated`. |
 | `render.browser_memory_mb` | `1024` | Memory limit of one browser container, in MiB (256 to 8192). |
 | `render.browser_cpus` | `1.0` | CPUs of one browser container (0.25 to 8). |
 | `render.browser_pids` | `512` | Process limit of one browser container (64 to 4096). |

@@ -24,7 +24,7 @@ have not made before.
 | `artifact_working_copy_publish` | `agnes artifact working-copy publish ID --expected-revision N [--overwrite] [--working-copy-id ID]` | `POST /api/artifacts/{id}/working-copy/publish` | only on the person's request; `working_copy_stale` means a newer version exists |
 | `artifact_working_copy_discard` | `agnes artifact working-copy discard ID` | `DELETE /api/artifacts/{id}/working-copy` | only on the person's request |
 | `artifact_working_copy_restore` | `agnes artifact working-copy restore ID --revision R --expected-revision N` | `POST /api/artifacts/{id}/working-copy/restore` | the person who holds the copy |
-| `artifact_render` | `agnes render ID [--version N] [--viewport desktop --viewport phone] [--out DIR]` or `agnes render URL --url` | `POST /api/render-jobs` then `GET /api/render-jobs/{id}` | readers of the artifact; a URL only within the instance's sandbox egress rules; only while rendering is turned on |
+| `artifact_render` | `agnes render ID [--version N] [--viewport desktop --viewport phone] [--trace [--selector CSS]] [--out DIR]` or `agnes render URL --url` | `POST /api/render-jobs` then `GET /api/render-jobs/{id}` | readers of the artifact; a URL only within the instance's sandbox egress rules; only while rendering is turned on |
 | `artifact_list` | `agnes artifact list [QUERY]` | `GET /api/artifacts` | anyone |
 | `artifact_versions` | `agnes artifact versions ID` / `show ID --version N` | `GET /api/artifacts/{id}/versions[/{n}]` | readers |
 | `artifact_diff` | `agnes artifact diff ID A..B [--format unified\|json\|html]` | `GET /api/artifacts/{id}/diff/{a}..{b}?fmt=` | readers |

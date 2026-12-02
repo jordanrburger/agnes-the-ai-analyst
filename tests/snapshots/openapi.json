@@ -136199,6 +136199,22 @@
             "title": "Full Page",
             "type": "boolean"
           },
+          "trace": {
+            "default": false,
+            "title": "Trace",
+            "type": "boolean"
+          },
+          "trace_selector": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trace Selector"
+          },
           "viewports": {
             "items": {
               "$ref": "#/components/schemas/RenderViewportShapeOut"
@@ -136329,6 +136345,25 @@
           "full_page": {
             "default": false,
             "title": "Full Page",
+            "type": "boolean"
+          },
+          "selector": {
+            "anyOf": [
+              {
+                "maxLength": 300,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With trace: list only the numbers inside this CSS selector.",
+            "title": "Selector"
+          },
+          "trace": {
+            "default": false,
+            "description": "Also list each visible number bound to live data, read just before the screenshot; an artifact only.",
+            "title": "Trace",
             "type": "boolean"
           },
           "url": {
@@ -136728,6 +136763,240 @@
         "title": "RenderTargetOut",
         "type": "object"
       },
+      "RenderTraceCellOut": {
+        "properties": {
+          "field": {
+            "title": "Field",
+            "type": "string"
+          },
+          "format": {
+            "anyOf": [
+              {
+                "enum": [
+                  "number",
+                  "percent",
+                  "currency",
+                  "text"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Format"
+          },
+          "key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key"
+          },
+          "key_field": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key Field"
+          },
+          "query": {
+            "title": "Query",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "result": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result"
+          },
+          "selector": {
+            "default": "",
+            "title": "Selector",
+            "type": "string"
+          },
+          "source": {
+            "enum": [
+              "component",
+              "author",
+              "static"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "resolved",
+              "ambiguous",
+              "incomplete",
+              "expired",
+              "refused",
+              "not_found"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "text": {
+            "default": "",
+            "description": "What the screen showed, as the page reported it.",
+            "title": "Text",
+            "type": "string"
+          },
+          "value": {
+            "description": "The raw value the server read for you now; null unless state is resolved.",
+            "title": "Value"
+          },
+          "verdict": {
+            "enum": [
+              "verified",
+              "mismatch",
+              "unverified"
+            ],
+            "title": "Verdict",
+            "type": "string"
+          }
+        },
+        "required": [
+          "query",
+          "field",
+          "source",
+          "state",
+          "verdict"
+        ],
+        "title": "RenderTraceCellOut",
+        "type": "object"
+      },
+      "RenderTraceOut": {
+        "properties": {
+          "dropped": {
+            "default": 0,
+            "title": "Dropped",
+            "type": "integer"
+          },
+          "elements": {
+            "items": {
+              "$ref": "#/components/schemas/RenderTraceCellOut"
+            },
+            "title": "Elements",
+            "type": "array"
+          },
+          "generation_at_screenshot": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Generation At Screenshot"
+          },
+          "generation_at_trace": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Generation At Trace"
+          },
+          "hidden": {
+            "default": 0,
+            "title": "Hidden",
+            "type": "integer"
+          },
+          "mismatch": {
+            "default": 0,
+            "title": "Mismatch",
+            "type": "integer"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "state": {
+            "enum": [
+              "collected",
+              "unstable",
+              "unobservable"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "total": {
+            "default": 0,
+            "title": "Total",
+            "type": "integer"
+          },
+          "truncated": {
+            "default": false,
+            "title": "Truncated",
+            "type": "boolean"
+          },
+          "untraced": {
+            "default": 0,
+            "title": "Untraced",
+            "type": "integer"
+          },
+          "unverified": {
+            "default": 0,
+            "title": "Unverified",
+            "type": "integer"
+          },
+          "verified": {
+            "default": 0,
+            "title": "Verified",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "title": "RenderTraceOut",
+        "type": "object"
+      },
       "RenderViewportOut": {
         "properties": {
           "console_errors": {
@@ -136833,6 +137102,16 @@
             "default": false,
             "title": "Timed Out",
             "type": "boolean"
+          },
+          "trace": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RenderTraceOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "width": {
             "default": 0,
@@ -193636,7 +193915,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "2026.46.0"
+    "version": "1.3.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -303813,7 +304092,7 @@
     },
     "/api/render-jobs/{job_id}": {
       "get": {
-        "description": "One render job of the caller: status, findings per viewport, screenshot links.\n\n``live_data`` other than ready or not_applicable makes the outcome errors_found, except unobservable with\nreason runner_without_live_data (a render runner older than the server), which is reported but not counted.",
+        "description": "One render job of the caller: status, findings per viewport, screenshot links.\n\n``live_data`` other than ready or not_applicable makes the outcome errors_found, except unobservable with\nreason runner_without_live_data (a render runner older than the server), which is reported but not counted.\nA ``trace`` keeps no raw values: each number's value and verdict are read again for you on every request,\nso access you lost since the render removes them.",
         "operationId": "get_render_job_api_render_jobs__job_id__get",
         "parameters": [
           {
