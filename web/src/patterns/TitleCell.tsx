@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 import { AppLink } from './AppLink'
 
 export interface TitleCellProps {
-  href: string
+  href?: string
   title: ReactNode
   badge?: ReactNode
   after?: ReactNode
@@ -16,9 +16,13 @@ export function TitleCell({ href, title, badge, after, description }: TitleCellP
       <span className="title-cell__head">
         {badge}
         <span className="title-cell__title">
-          <AppLink href={href} className="title-cell__link">
-            {title}
-          </AppLink>
+          {href ? (
+            <AppLink href={href} className="title-cell__link">
+              {title}
+            </AppLink>
+          ) : (
+            <span className="title-cell__plain">{title}</span>
+          )}
           {after && (
             <>
               {' '}

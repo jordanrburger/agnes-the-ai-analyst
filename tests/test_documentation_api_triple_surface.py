@@ -830,6 +830,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/artifacts/tags": ("artifact tags", "artifact_tag_list"),
     "/api/admin/artifacts/usage": ("admin artifacts usage", "admin_artifacts_usage"),
     "/api/admin/artifacts/overview": ("admin artifacts overview", "admin_artifacts_overview"),
+    "/api/admin/artifacts/inventory": ("admin artifacts inventory", "admin_artifacts_inventory"),
     "/api/admin/artifacts/{artifact_id}/public-link/off": (
         "admin artifacts public-link-off",
         "admin_artifacts_public_link_off",
