@@ -118,6 +118,18 @@ It prints the lane in the pytest header and a kept/deselected line in the
 summary. Quote that line, not just "green": a lane passing is a different claim
 from the suite passing, and the difference is the whole point of the gate.
 
+Your `git push`, `gh pr create` and `gh pr ready` then pass the pre-push gate
+(`scripts/dev/pre_pr_guards.py`): the guards lane plus the inline-style ratchet,
+the suite CPU budget, ruff and the web precheck, each only when the diff
+touches its area, each within `check_timeout_seconds` in `pyproject.toml`, on
+the commit the command sends. Commit and push in separate commands: `git commit
+&& git push` is refused, since the gate cannot check a commit that does not
+exist yet. A failing check refuses the command; fix it and run the command again rather
+than reaching for `AGNES_SKIP_PRE_PR_GUARDS=1`, which is logged. A check
+reported NOT RUN (time limit, no `.venv`, `web/node_modules` not on the
+branch's pinned versions) did not run: fix the environment if you can, since
+CI will run it. `CONTRIBUTING.md` → *Verification loop* has the table.
+
 Failures in code you touched: fix before pushing. Failures unrelated to your
 diff: confirm they reproduce on a clean branch (a detached worktree at
 `origin/main`, never a bare `git stash`), note them in the PR body, do not

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { passParams, withPass } from './view.$slug'
+import { passParams, withPass } from '../../features/data-app-view/model'
 
 describe('extra link parameters for the app page', () => {
   it('keeps short plain parameters and drops the ones Agnes reads itself', () => {

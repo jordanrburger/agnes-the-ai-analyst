@@ -64,8 +64,12 @@ import {
   FRAME_MENU_TYPE,
   FRAME_NAVIGATE_WAIT_MS,
   FRAME_THEME_TYPE,
+  agnesSearch,
   locationFromFrame,
   locationLabel,
+  passKey,
+  passParams,
+  withPass,
   type FrameLocation,
   frameAskAllowed,
   askFromFrame,
@@ -102,36 +106,8 @@ interface ViewSearch {
   [key: string]: string | undefined
 }
 
-const KNOWN_SEARCH = new Set(['tab', 'chat', 'settings', 'ops', 'ask', 'flag'])
 const FLAG_ID = /^[A-Za-z0-9_-]{1,64}$/
 const ASK_MAX = 600
-const PASS_KEY = /^[a-z][a-z0-9_]{0,31}$/
-const PASS_VALUE = /^[A-Za-z0-9 ._:+-]{1,128}$/
-const PASS_MAX = 5
-
-/** Extra search parameters a link carries for the app itself, kept only when they are short and plain. */
-export function passParams(raw: Record<string, unknown>): Record<string, string> | undefined {
-  const entries = Object.entries(raw).filter(
-    ([key, value]) =>
-      !KNOWN_SEARCH.has(key) && PASS_KEY.test(key) && typeof value === 'string' && PASS_VALUE.test(value),
-  ) as [string, string][]
-  return entries.length ? Object.fromEntries(entries.slice(0, PASS_MAX)) : undefined
-}
-
-/** The tab's own path with the passed parameters added, the tab's own ones winning. */
-export function withPass(path: string, pass: Record<string, string> | undefined): string {
-  if (!pass) return path
-  const hashAt = path.indexOf('#')
-  const hash = hashAt >= 0 ? path.slice(hashAt) : ''
-  const bare = hashAt >= 0 ? path.slice(0, hashAt) : path
-  const [base, query = ''] = bare.split('?', 2) as [string, string?]
-  const params = new URLSearchParams(query)
-  Object.entries(pass).forEach(([key, value]) => {
-    if (!params.has(key)) params.set(key, value)
-  })
-  const text = params.toString()
-  return `${text ? `${base}?${text}` : base}${hash}`
-}
 
 export const Route = createFileRoute('/apps/view/$slug')({
   validateSearch: (raw: Record<string, unknown>): ViewSearch => ({
@@ -217,10 +193,15 @@ function DataAppViewRoute() {
   const needsGrant = running && !!app && !isIsolatedOrigin(app.url) && app.my_role === 'owner'
   const grant = usePreviewGrant(api, slug, needsGrant, attempt)
 
+  const urlPass = passParams(search)
+  const urlPassKey = passKey(urlPass)
+  const urlPassRef = useRef(urlPass)
+  urlPassRef.current = urlPass
   const sheetHref = (section: AppSheetSection) => {
     const params = new URLSearchParams()
     if (search.tab) params.set('tab', search.tab)
     if (search.chat) params.set('chat', search.chat)
+    Object.entries(urlPass ?? {}).forEach(([key, value]) => params.set(key, value))
     params.set('settings', section)
     return `/apps/view/${encodeURIComponent(slug)}?${params.toString()}`
   }
@@ -237,25 +218,20 @@ function DataAppViewRoute() {
         path: item.path,
       }))
     : undefined
-  // Extra parameters belong to the tab the link opened, so in-app navigation to another tab
-  // neither carries them along nor reloads the first tab without them.
-  const arrival = useRef<{ tab: string | undefined; pass: Record<string, string> | undefined } | null>(null)
-  const linkPass = passParams(search)
-  if (
-    arrival.current === null ||
-    // A new link with other parameters (another company, for example) opens its own tab with them.
-    (linkPass && JSON.stringify(linkPass) !== JSON.stringify(arrival.current.pass))
-  )
-    arrival.current = { tab: search.tab, pass: linkPass }
-  const pass = arrival.current.pass
-  const passTab = arrival.current.tab
   const declared = tabsOf(
     access.data?.tabs && access.data.tabs.length > 0 ? access.data.tabs : menuTabs,
     app?.name ?? 'App',
-  ).map((tab) => (pass && tab.id === passTab ? { ...tab, path: withPass(tab.path, pass) } : tab))
+  )
   const startTab = search.tab ? null : (declared.find((tab) => tab.id !== ROOT_TAB) ?? null)
   const activeTab = declared.find((tab) => tab.id === search.tab && tab.id !== ROOT_TAB) ?? startTab
   const waitingForTabs = running && agentAccessOn && access.isPending
+  const rootOnly = useRef(false)
+  rootOnly.current = declared.length === 0 && !waitingForTabs
+  const requestedTab = useRef(search.tab)
+  requestedTab.current = search.tab
+  const passFor = useRef((tab: string | null) =>
+    tab === null && requestedTab.current && !rootOnly.current ? undefined : urlPassRef.current,
+  )
   const navigate = Route.useNavigate()
   const startTabId = startTab?.id ?? null
   useEffect(() => {
@@ -268,6 +244,11 @@ function DataAppViewRoute() {
   const activeTabId = activeTab?.id ?? null
   const [frameTabId, setFrameTabId] = useState<string | null>(activeTabId)
   const [frameVisit, setFrameVisit] = useState(0)
+  const [framePass, setFramePass] = useState(
+    search.tab && activeTabId === null ? undefined : urlPass,
+  )
+  const seenPass = useRef({ tab: activeTabId, key: urlPassKey })
+  const mirrored = useRef(new Set<string>())
   const frameTabRef = useRef(activeTabId)
   const frameShows = useRef<string | null>(activeTabId)
   const navigatesInPlace = useRef(false)
@@ -296,9 +277,11 @@ function DataAppViewRoute() {
         setFrameVisit((visit) => visit + 1)
       frameTabRef.current = tab
       frameShows.current = tab
+      setFramePass(passFor.current(tab))
       setFrameTabId(tab)
     }
-    const path = activeTabId === null ? undefined : tabPaths.current.get(activeTabId)
+    const declaredPath = activeTabId === null ? undefined : tabPaths.current.get(activeTabId)
+    const path = declaredPath === undefined ? undefined : withPass(declaredPath, urlPassRef.current)
     const frame = canvasWindow()
     const origin = frameTargetOrigin.current
     if (
@@ -320,6 +303,46 @@ function DataAppViewRoute() {
     reload(activeTabId)
   }, [activeTabId])
   useEffect(() => () => window.clearTimeout(arrivalTimer.current), [])
+  useEffect(() => {
+    const before = seenPass.current
+    seenPass.current = { tab: activeTabId, key: urlPassKey }
+    const own = mirrored.current.delete(`${activeTabId ?? ''}|${urlPassKey}`)
+    if (own || before.tab !== activeTabId || before.key === urlPassKey) return
+    if (activeTabId === null && !rootOnly.current) return
+    mirrored.current.clear()
+    const tab = activeTabId
+    const pass = urlPassRef.current
+    window.clearTimeout(arrivalTimer.current)
+    setLocation(null)
+    const reopen = () => {
+      arriving.current = null
+      navigatesInPlace.current = false
+      frameTabRef.current = tab
+      frameShows.current = tab
+      setFrameTabId(tab)
+      setFramePass(pass)
+      setFrameVisit((visit) => visit + 1)
+    }
+    const declaredPath = tab === null ? undefined : tabPaths.current.get(tab)
+    const frame = canvasWindow()
+    const origin = frameTargetOrigin.current
+    if (
+      navigatesInPlace.current &&
+      tab !== null &&
+      declaredPath !== undefined &&
+      frameShows.current === tab &&
+      frame !== null &&
+      origin !== null
+    ) {
+      arriving.current = tab
+      frame.postMessage(navigateMessage(tab, withPass(declaredPath, pass)), origin)
+      arrivalTimer.current = window.setTimeout(() => {
+        if (arriving.current === tab) reopen()
+      }, FRAME_NAVIGATE_WAIT_MS)
+      return
+    }
+    reopen()
+  }, [activeTabId, urlPassKey])
   const opsOpen = search.ops !== undefined
   useEffect(() => {
     if (!opsOpen) return
@@ -328,6 +351,7 @@ function DataAppViewRoute() {
     navigatesInPlace.current = false
     frameTabRef.current = activeTabId
     frameShows.current = activeTabId
+    setFramePass(passFor.current(activeTabId))
     setFrameTabId(activeTabId)
   }, [opsOpen, activeTabId])
   const frameTab = declared.find((tab) => tab.id === frameTabId && tab.id !== ROOT_TAB) ?? activeTab
@@ -346,6 +370,7 @@ function DataAppViewRoute() {
   const appParams = new URLSearchParams()
   if (search.tab) appParams.set('tab', search.tab)
   if (search.chat) appParams.set('chat', search.chat)
+  Object.entries(urlPass ?? {}).forEach(([key, value]) => appParams.set(key, value))
   const appQuery = appParams.toString()
   const appHref = `/apps/view/${encodeURIComponent(slug)}${appQuery ? `?${appQuery}` : ''}`
   const setOps = (tab: AppOpsTab) =>
@@ -416,7 +441,8 @@ function DataAppViewRoute() {
   const [flagsOpen, setFlagsOpen] = useState(false)
   const flagTab = activeTab && activeTab.id !== ROOT_TAB ? activeTab.id : null
   // A close link names its company as `focus`; a statement link as `entity`.
-  const flagEntity = passTab === activeTab?.id ? (pass?.entity ?? pass?.focus ?? null) : null
+  // The company on screen: the address's (the app mirrors it there), or the one a close link focused.
+  const flagEntity = urlPass?.entity ?? (frameTabId === activeTabId ? (framePass?.focus ?? null) : null)
   const pageFlagCount = usePageFlagCount(api, slug, flagTab, flagEntity)
   const floating = askMode === 'float' && !narrow
   const switchAskMode = (mode: AskMode) => {
@@ -601,9 +627,22 @@ function DataAppViewRoute() {
     }
     setLocation(next)
     frameShows.current = tab
-    if (tab === null || !knownTabs.current.has(tab) || tab === currentTab.current) return
-    reportedTab.current = tab
-    void navigate({ search: (prev) => ({ ...prev, tab }), replace: true })
+    const root = rootOnly.current
+    if (!root && (tab === null || !knownTabs.current.has(tab))) return
+    const sameTab = root || tab === currentTab.current
+    const have = urlPassRef.current
+    const reported = next.params ?? (sameTab ? (have ?? {}) : {})
+    const want = Object.keys(reported).length > 0 ? reported : undefined
+    if (sameTab && passKey(want) === passKey(have)) return
+    if (!sameTab) reportedTab.current = tab
+    const page = root ? null : tab
+    seenPass.current = { tab: page, key: passKey(want) }
+    if (mirrored.current.size > 20) mirrored.current.clear()
+    mirrored.current.add(`${page ?? ''}|${passKey(want)}`)
+    void navigate({
+      search: (prev) => ({ ...agnesSearch(prev), ...(page ? { tab: page } : {}), ...want }),
+      replace: true,
+    })
   }
   menuShownRef.current = menuShown
   const menuTold = useRef(false)
@@ -1040,6 +1079,7 @@ function DataAppViewRoute() {
             onRetry={() => {
               frameTabRef.current = currentTab.current
               frameShows.current = currentTab.current
+              setFramePass(passFor.current(currentTab.current))
               setFrameTabId(currentTab.current)
               setAttempt((n) => n + 1)
             }}
@@ -1064,8 +1104,8 @@ function DataAppViewRoute() {
             </AppLink>
           ) : null
         const canvas = frameTab
-          ? open(frameTab.path, `${entity.name} — ${frameTab.label}`)
-          : open('', entity.name)
+          ? open(withPass(frameTab.path, framePass), `${entity.name} — ${frameTab.label}`)
+          : open(withPass('', framePass), entity.name)
         return withAsk(
           <>
             {search.flag ? (
