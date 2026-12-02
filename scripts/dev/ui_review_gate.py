@@ -23,6 +23,7 @@ CATALOGUE = "web/src/patterns/README.md"
 PLAYBOOK = ".claude/skills/agnes-conventions/references/ui.md"
 JINJA_PLAYBOOK = ".claude/skills/agnes-conventions/references/web-page.md"
 REVIEWER = "agnes-reviewer-ui"
+JOURNEY_BRIEF = "Journey walkthrough"
 APP_REVIEWERS = ("agnes-app-reviewer", "agnes-prototype-reviewer")
 STATE_DIR = Path(tempfile.gettempdir()) / "agnes-ui-review-gate"
 BLOB_DIR = STATE_DIR / "blobs"
@@ -223,8 +224,20 @@ def head_of(root: Path) -> str:
     return (_git(str(root), "rev-parse", "HEAD") or "").strip()
 
 
+def staged_ui(root: Path) -> dict[str, str]:
+    raw = _git(str(root), "diff", "--cached", "--raw", "--no-abbrev", "HEAD", "--", *UI_ROOTS) or ""
+    rows = (line.split("\t", 1) for line in raw.splitlines() if "\t" in line)
+    return {rel: f"{IN_GIT}{meta.split()[3]}" for meta, rel in rows if len(meta.split()) >= 4 and is_ui_path(rel)}
+
+
 def shell_snapshot(root: Path) -> dict:
-    return {"root": str(root), "head": head_of(root), "files": dirty_ui(root), "at": time.time()}
+    return {
+        "root": str(root),
+        "head": head_of(root),
+        "files": dirty_ui(root),
+        "staged": staged_ui(root),
+        "at": time.time(),
+    }
 
 
 def digest_at(root: Path, rev: str, rel: str) -> str | None:
@@ -258,13 +271,16 @@ def shell_changes(root: Path, before: dict, now: dict, by_tool: dict) -> dict[st
     started = since if isinstance(since, (int, float)) else 0.0
     moved = moved_ui(root, old, new) if old and new and old != new else []
     committed_here = bool(moved) and own_commit(root, old, new, started)
+    kept = before.get("staged")
+    staged: dict = kept if isinstance(kept, dict) else {}
     changed: dict[str, bool] = {}
     for rel in sorted({*was, *has, *moved}):
         edited_at = by_tool.get(rel)
         if isinstance(edited_at, (int, float)) and edited_at >= started:
             continue
-        committed = digest_at(root, new, rel) if committed_here and rel in moved else None
-        if committed_here and rel in moved and (rel not in was or was[rel] != committed):
+        saved_here = committed_here and rel in moved and staged.get(rel) != blob_at(root, new, rel)
+        committed = digest_at(root, new, rel) if saved_here else None
+        if saved_here and (rel not in was or was[rel] != committed):
             changed[rel] = digest_at(root, old, rel) is None or rel == STATUS_VOCABULARY
         elif rel in was or rel in has:
             earlier = was[rel] if rel in was else digest_at(root, old, rel)
@@ -597,7 +613,8 @@ def handle(event: str, payload: dict) -> dict | None:
 
     if event == "pre-agent":
         agent = str(tool_input.get("subagent_type", ""))
-        refusal = ui_flow().review_round_refusal(root) if agent.endswith(APP_REVIEWERS) else None
+        reviews_a_change = agent.endswith(APP_REVIEWERS) and JOURNEY_BRIEF not in str(tool_input.get("prompt", ""))
+        refusal = ui_flow().review_round_refusal(root) if reviews_a_change else None
         return deny(refusal) if refusal else None
 
     if event == "pre-shell":

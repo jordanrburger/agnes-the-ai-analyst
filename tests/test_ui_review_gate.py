@@ -202,6 +202,13 @@ def test_a_ui_change_made_from_the_shell_is_held_to_the_same_steps_as_an_edit(tm
         gate._git(str(repo), *git, "commit", "-qam", "reword")
 
     assert "changes the shared status words" in told(shell(reword_and_commit))
+
+    (repo / gate.STATUS_VOCABULARY).write_text("export const words = ['finished']\n")
+    gate._git(str(repo), "add", "-A")
+    (repo / gate.STATUS_VOCABULARY).write_text("export const words = ['finished', 'late']\n")
+    assert shell(lambda: gate._git(str(repo), *git, "commit", "-qm", "staged part")) is None
+    (repo / gate.STATUS_VOCABULARY).write_text("export const words = ['complete']\n")
+    gate._git(str(repo), *git, "commit", "-qam", "back")
     (repo / gate.STATUS_VOCABULARY).write_text("export const words = ['finished']\n")
     (repo / gate.PATTERNS_DIR / "ExportPanel.tsx").unlink()
     rollback = told(shell(lambda: gate._git(str(repo), "checkout", "-q", "--", gate.PATTERNS_DIR)))

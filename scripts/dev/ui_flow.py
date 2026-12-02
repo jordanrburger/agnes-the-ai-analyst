@@ -750,9 +750,15 @@ def review_todo(root: Path, sandbox: Sandbox, mode: str, stamp: str | None) -> T
     signed = REVIEW_SIGNATURE.match(text)
     if signed is None or len(text) < REVIEW_MIN_CHARS:
         return Todo("review", how + f"{where} (the file there is not a review written by the reviewer)" + after)
-    if review_rounds(root) >= MAX_REVIEW_ROUNDS:
-        return None
-    if signed.group(1) != stamp:
+    capped = review_rounds(root) >= MAX_REVIEW_ROUNDS
+    if capped:
+        how = (
+            f"the reviewer has run {MAX_REVIEW_ROUNDS} times, which is the limit, and its last review is incomplete: "
+            "do not run it again, tell the person what the review left out and that their next message allows a new "
+            "one; the review is at "
+        )
+        after = ""
+    if signed.group(1) != stamp and not capped:
         return Todo("review-stale", how + f"{where} (files changed after the last review)" + after)
     states_found = read_text(evidence(sandbox, mode, "states.md"))
     states, _problems = parse_states(states_found[0]) if states_found else ([], [])

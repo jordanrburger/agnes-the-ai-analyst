@@ -106,9 +106,12 @@ counts; the gate prints each exact path. The scripts are in
    holds the turn once you have written the result.
    The reviewer may change data while it walks (a sent message, a created
    record). Take `seed-demo.sh --fingerprint` before each review and again
-   after it; when they differ, or the review has a `Data changed:` line, run
-   `reset-demo.sh` and redo the `setup first:`
-   steps of the inventory, so the next look starts from the same world.
+   after it; when they differ, or the review has a `Data changed:` line, undo
+   the writes that line names (delete the record, restore the setting). Run
+   `reset-demo.sh`, which wipes the whole instance, only on an instance this
+   flow launched from the stock seed, never on one that was already running
+   with data of the person's own; then redo the `setup first:` steps of the
+   inventory, so the next look starts from the same world.
    In prototype mode the person gets two messages: one sentence at the start
    (you are building it, about an hour) and the result. Before you write the
    result run `python3 scripts/dev/ui_flow.py status` and write only when

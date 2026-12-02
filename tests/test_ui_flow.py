@@ -222,6 +222,12 @@ def test_done_needs_every_inventory_state_captured_a_note_and_a_review_that_walk
         flow.count_review_round(sandbox.root)
     assert sandbox.codes() == ["state-capture", "state-capture", "note-stale"]
     assert "limit" in flow.review_round_refusal(sandbox.root)
+    walked = review_file.read_text()
+    review_file.write_text(walked.replace("State page:", "State pg:"))
+    os.utime(review_file, (newer + extra, newer + extra))
+    assert "review-states" in sandbox.codes()
+    review_file.write_text(walked)
+    os.utime(review_file, (newer + extra, newer + extra))
     flow.reset_review_rounds(sandbox.root)
     assert flow.review_round_refusal(sandbox.root) is None
     assert sandbox.codes() == ["state-capture", "state-capture", "note-stale", "review-stale"]
