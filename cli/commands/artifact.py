@@ -38,6 +38,7 @@ from cli.lib.properties_file import read_properties_file
 from cli.lib.terminal_text import terminal_plain
 from cli.lib.user_input import read_user_text
 from cli.query_hints import artifact_not_found_hint
+from src.artifacts import lifecycle as lifecycle_rules
 from src.artifacts.missing_columns import qualified
 from src.artifacts.reader_menu import READER_MENU_ITEMS
 from src.artifacts.share_markdown import with_share_markdown
@@ -248,6 +249,17 @@ def _fail(resp, *, ref: str | None = None, as_json: bool = False) -> None:
         typer.echo(f"Error (HTTP {resp.status_code}): {resp.text or ''}", err=True)
     if resp.status_code == 404 and ref is not None and names_artifact:
         typer.echo(artifact_not_found_hint(ref), err=True)
+    raise typer.Exit(1)
+
+
+def _refuse_while_status_off() -> None:
+    resp = api_get("/api/page-data/artifacts")
+    if resp.status_code != 200:
+        _fail(resp)
+    if resp.json().get("status_enabled", True):
+        return
+    typer.echo(f"Error: {lifecycle_rules.DISABLED_MESSAGE}", err=True)
+    typer.echo(f"  hint: {lifecycle_rules.DISABLED_HINT}", err=True)
     raise typer.Exit(1)
 
 
@@ -3105,17 +3117,19 @@ def settings(
         fields["chat_suggested_questions"] = []
     elif chat_question:
         fields["chat_suggested_questions"] = list(chat_question)
+    if _LIFECYCLE_KEYS.intersection(fields):
+        _refuse_while_status_off()
     row: dict | None = None
-    if fields:
-        resp = api_patch(f"{_BASE}/{artifact_id}", json=fields)
-        if resp.status_code != 200:
-            _fail(resp, ref=artifact_id)
-        row = resp.json()
     if visibility is not None:
         visibility_body: dict[str, Any] = {"visibility": visibility}
         if link_given:
             visibility_body["ends_at"] = link_iso
         resp = api_put(f"{_BASE}/{artifact_id}/visibility", json=visibility_body)
+        if resp.status_code != 200:
+            _fail(resp, ref=artifact_id)
+        row = resp.json()
+    if fields:
+        resp = api_patch(f"{_BASE}/{artifact_id}", json=fields)
         if resp.status_code != 200:
             _fail(resp, ref=artifact_id)
         row = resp.json()

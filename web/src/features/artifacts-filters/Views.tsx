@@ -58,10 +58,9 @@ export function keepingHiddenStatus(
 ): ViewContent {
   if (statusOn) return next
   const values = splitValues(next.search.state)
-  const hidden = splitValues(stored.search.state).filter(
-    (v) => (v === DRAFT || v === FINAL) && !values.includes(v),
-  )
-  const state = joinValues([...values, ...hidden])
+  const storedValues = splitValues(stored.search.state)
+  const kept = storedValues.filter((v) => values.includes(v) || v === DRAFT || v === FINAL)
+  const state = joinValues([...kept, ...values.filter((v) => !storedValues.includes(v))])
   const search = { ...next.search }
   if (state) search.state = state
   else delete search.state

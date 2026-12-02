@@ -44,6 +44,8 @@ from app.api.mcp.monitoring_tools import MONITORING_TOOL_NAMES, register_monitor
 from app.roles import gateway_origin, is_gateway_path
 from app.switches import get_switch
 from src.artifacts import edit_ops
+from src.artifacts import lifecycle as artifact_lifecycle
+from src.artifacts.errors import StatusDisabled
 from src.artifacts.recent_opens import PRIVATE_HISTORY_TOOL_NAMES
 from src.data_apps import tables as data_app_tables
 from src.data_apps.files import MCP_UPLOAD_MAX_BYTES
@@ -22686,9 +22688,18 @@ def register_foundation_tools(
             fields["everyone_ends_at"] = everyone_value
         if link_given and visibility != "public":
             raise ValueError("public_link_ends_at needs visibility='public' in the same call")
+        if ("status" in fields or any(k in fields for k in artifact_lifecycle.LIFECYCLE_FIELDS)) and not (
+            artifact_lifecycle.status_enabled()
+        ):
+            refused = StatusDisabled(artifact_lifecycle.DISABLED_MESSAGE, hint=artifact_lifecycle.DISABLED_HINT)
+            _raise_for_status_with_detail(
+                httpx.Response(
+                    refused.status,
+                    json={"detail": refused.as_dict()},
+                    request=httpx.Request("PATCH", f"{base_url}/api/artifacts/{_path_segment(artifact_id)}"),
+                )
+            )
         result: dict | None = None
-        if fields:
-            result = await _artifact_call("patch", f"/api/artifacts/{_path_segment(artifact_id)}", json=fields)
         if visibility is not None:
             visibility_body: dict[str, Any] = {"visibility": visibility}
             if link_given:
@@ -22696,6 +22707,8 @@ def register_foundation_tools(
             result = await _artifact_call(
                 "put", f"/api/artifacts/{_path_segment(artifact_id)}/visibility", json=visibility_body
             )
+        if fields:
+            result = await _artifact_call("patch", f"/api/artifacts/{_path_segment(artifact_id)}", json=fields)
         if result is None:
             result = await _artifact_call("get", f"/api/artifacts/{_path_segment(artifact_id)}")
         return result
