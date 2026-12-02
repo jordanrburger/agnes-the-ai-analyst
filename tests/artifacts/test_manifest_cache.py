@@ -245,7 +245,14 @@ def test_r5_a_failed_validation_reaches_the_waiters_and_is_not_kept(switch, cloc
     assert validations.count == 2
 
 
-def test_a_manifest_that_cannot_be_copied_is_served_and_never_strands_a_waiter(switch, clock, validations, monkeypatch):
+def test_a_manifest_that_cannot_be_copied_is_served_and_never_strands_a_waiter(
+    switch, clock, validations, monkeypatch, request
+):
+    import sys
+
+    limit = sys.getrecursionlimit()
+    request.addfinalizer(lambda: sys.setrecursionlimit(limit))
+    sys.setrecursionlimit(1000)
     live = _service()
     deep = '{"d":' * 700 + "1" + "}" * 700
     document = json.dumps(QUERIES).replace('"min": "2020-01-01"', '"min": "2020-01-01", "extra": ' + deep)
