@@ -521,9 +521,13 @@ def deliver_one(repo: Any, svc: Any, notice: dict, *, now: datetime) -> str:
 
 
 def deliver_pending(repo: Any, svc: Any, *, now: datetime | None = None) -> dict:
+    from src.artifacts.lifecycle import status_enabled
+
     now = now or datetime.now(UTC)
     counts = {"delivered": 0, "stale": 0, "skipped": 0}
     for notice in repo.pending_expiry_notices(limit=DELIVERY_BATCH):
+        if not status_enabled():
+            break
         try:
             counts[deliver_one(repo, svc, notice, now=now)] += 1
         except Exception:

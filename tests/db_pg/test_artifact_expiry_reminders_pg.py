@@ -821,6 +821,20 @@ def test_while_status_is_off_the_job_holds_claimed_notices_until_it_is_back(
     assert len(sent["email"]) == 1
 
 
+def test_a_tick_already_running_stops_delivering_once_status_is_off(repo, svc, sent, status_setting):
+    from app.worker.kinds_artifact_expiry import deliver_pending, scan
+
+    assert scan(repo, svc, now=DEADLINE - timedelta(days=2)) == 1
+    status_setting["on"] = False
+
+    assert deliver_pending(repo, svc, now=DEADLINE - timedelta(days=2))["delivered"] == 0
+    (notice,) = _notices(repo)
+    assert notice["delivered_at"] is None and sent["email"] == []
+
+    status_setting["on"] = True
+    assert deliver_pending(repo, svc, now=DEADLINE - timedelta(days=2))["delivered"] == 1
+
+
 def test_expiry_reminders_leave_the_inbox_while_status_is_off(repo, svc, sent, inbox, status_setting):
     from app.notifications import NEEDS_YOU_KINDS
 
