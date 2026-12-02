@@ -89,18 +89,21 @@ def test_search_widens_candidates_and_reports_terms(e2e_env, monkeypatch):
     )
     scope = collection_scope([cid])
 
-    monkeypatch.setattr(retrieval, "active_expansions", lambda query, scope: [])
+    monkeypatch.setattr(retrieval, "active_expansions", lambda query, scope: ([], []))
     plain = retrieval.search_with_meta(scope, "service")
     assert plain["results"] == []
     assert "ontology_terms" not in plain
 
-    monkeypatch.setattr(retrieval, "active_expansions", lambda query, scope: ["payments app"])
+    monkeypatch.setattr(retrieval, "active_expansions", lambda query, scope: (["payments app"], []))
     mapped = retrieval.search_with_meta(scope, "service")
     assert mapped["ontology_terms"] == ["payments app"]
     assert [r["text"] for r in mapped["results"]] == ["restart procedure for the payments app"]
 
 
-@pytest.mark.parametrize(("may_read", "expected"), [(True, ["microservice", "app"]), (False, [])])
+@pytest.mark.parametrize(
+    ("may_read", "expected"),
+    [(True, (["microservice", "app"], [frozenset({"service", "microservice", "app"})])), (False, ([], []))],
+)
 def test_terms_come_only_from_models_the_caller_can_read(monkeypatch, may_read, expected):
     from types import SimpleNamespace
 
@@ -114,4 +117,18 @@ def test_terms_come_only_from_models_the_caller_can_read(monkeypatch, may_read, 
     monkeypatch.setattr(switches, "switch_value", lambda name: True)
     scope = SimpleNamespace(principal={"id": "u"}, conn=None)
     assert ontology_map.active_expansions("which service is down", scope) == expected
-    assert ontology_map.active_expansions("weather report", scope) == []
+    assert ontology_map.active_expansions("weather report", scope) == ([], [])
+
+
+def test_names_of_one_term_count_once_so_the_specific_word_decides():
+    from src.ingest.retrieval import rank_chunks
+
+    chunks = [
+        {"id": "digest", "file_id": "a", "text": "outage digest: each outage, disruption and degradation"},
+        {"id": "specific", "file_id": "b", "text": "one incident concerned the frankfurt region"},
+    ]
+    query = "outage frankfurt incident disruption degradation"
+    terms = [Term("incident", "", ("outage", "disruption", "degradation"))]
+    groups = ontology_map.synonym_groups("outage frankfurt", terms)
+    top, _ = rank_chunks(chunks, query, q_vec=None, groups=groups)
+    assert [chunk["id"] for _, chunk in top] == ["specific", "digest"]

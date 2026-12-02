@@ -81,6 +81,7 @@ import math
 import re
 import time
 from collections import Counter
+from collections.abc import Sequence
 from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any
 
@@ -338,7 +339,7 @@ def _idf(doc_freq: int, n_candidates: int) -> float:
 _TF_SATURATION = 1.0
 
 
-def _lexical_scores(q_terms: set[str], texts: list[str]) -> list[float]:
+def _lexical_scores(q_terms: set[str], texts: list[str], groups: Sequence[frozenset[str]] = ()) -> list[float]:
     """IDF-weighted, TF-saturated lexical overlap for each candidate text,
     normalized to the query's total IDF mass (so the result stays in
     ``[0, 1)``).
@@ -372,16 +373,26 @@ def _lexical_scores(q_terms: set[str], texts: list[str]) -> list[float]:
     entries = [_tokens(t) for t in texts]
     token_lists = [tl for tl, _ts in entries]
     tokensets = [ts for _tl, ts in entries]
-    idf = {term: _idf(sum(1 for toks in tokensets if term in toks), n) for term in q_terms}
+    units: list[frozenset[str]] = []
+    grouped: set[str] = set()
+    for group in groups:
+        members = frozenset(group & q_terms) - _QUERY_STOP_TOKENS - grouped
+        if members:
+            units.append(members)
+            grouped |= members
+    units += [frozenset({term}) for term in q_terms - grouped]
+    idf = {unit: _idf(sum(1 for toks in tokensets if unit & toks), n) for unit in units}
     total_mass = sum(idf.values()) or 1.0
     out: list[float] = []
     for tokens, toks in zip(token_lists, tokensets):
-        matched = q_terms & toks
-        if not matched:
+        if not q_terms & toks:
             out.append(0.0)
             continue
-        counts = Counter(t for t in tokens if t in matched)
-        score = sum(idf[t] * (counts[t] / (counts[t] + _TF_SATURATION)) for t in matched)
+        counts = Counter(t for t in tokens if t in q_terms)
+        score = 0.0
+        for unit in units:
+            count = sum(counts[t] for t in unit)
+            score += idf[unit] * (count / (count + _TF_SATURATION))
         out.append(score / total_mass)
     return out
 
@@ -443,6 +454,7 @@ def rank_chunks(
     q_vec: Any = _Q_VEC_UNSET,
     relevance_floor: bool = True,
     builtin_vectors: bool = False,
+    groups: Sequence[frozenset[str]] = (),
 ) -> tuple[list[tuple[float, dict[str, Any]]], str]:
     """Score+rank a candidate chunk set (the #756 hybrid pipeline).
 
@@ -470,7 +482,7 @@ def rank_chunks(
     # judge how rare/common each query term is, and the confidence
     # calibration needs the full distinct-file count for the corpus.
     texts = [ch.get("text", "") for ch in chunks]
-    lex_raw = _lexical_scores(q_terms, texts)
+    lex_raw = _lexical_scores(q_terms, texts, groups)
     vec_raw = [0.0] * len(chunks)
     if q_vec is not None:
         for i, ch in enumerate(chunks):
@@ -492,7 +504,7 @@ def rank_chunks(
     # never resurrect a chunk with no actual lexical or vector match).
     if relevance_floor:
         content_terms = q_terms - _QUERY_STOP_TOKENS
-        lex_content = _lexical_scores(content_terms, texts)
+        lex_content = _lexical_scores(content_terms, texts, groups)
         min_lexical = _float_setting("min_lexical", _DEFAULT_MIN_LEXICAL)
         min_cosine = _float_setting("min_cosine", builtin_min_cosine() if builtin_vectors else default_min_cosine())
         relevant = [
@@ -782,7 +794,9 @@ def apply_filename_fallback(
     return (name_hits + rest)[:k], confidence, filename_ids
 
 
-def _lexical_shortlist_ids(chunks: list[dict[str, Any]], query: str, *, limit: int) -> set:
+def _lexical_shortlist_ids(
+    chunks: list[dict[str, Any]], query: str, *, limit: int, groups: Sequence[frozenset[str]] = ()
+) -> set:
     """The ``limit`` highest-lexical-score chunk ids from ``chunks`` (#2151).
 
     Used ONLY to decide which candidates are worth a second DB round-trip
@@ -800,7 +814,7 @@ def _lexical_shortlist_ids(chunks: list[dict[str, Any]], query: str, *, limit: i
     if len(chunks) <= limit:
         return {ch.get("id") for ch in chunks}
     q_terms = set(_tokenize(query))
-    scores = _lexical_scores(q_terms, [ch.get("text", "") for ch in chunks])
+    scores = _lexical_scores(q_terms, [ch.get("text", "") for ch in chunks], groups)
     ranked = sorted(range(len(chunks)), key=lambda i: (-scores[i], str(chunks[i].get("id") or "")))
     return {chunks[i].get("id") for i in ranked[:limit]}
 
@@ -1010,7 +1024,7 @@ def _search_with_meta(
 
     chunks_repo = corpus_chunks_repo()
     pilot = _document_pilot_scope(scope, document_pilot)
-    ontology_terms = active_expansions(query, scope)
+    ontology_terms, ontology_groups = active_expansions(query, scope)
     rank_query = " ".join([query, *ontology_terms]) if ontology_terms else query
     q_vec = embed_query(rank_query) if pilot else None
     dense: list[dict[str, Any]] = []
@@ -1102,7 +1116,9 @@ def _search_with_meta(
     if not pilot:
         q_vec = embed_query(query)
     if q_vec is not None and body_chunks:
-        shortlist_ids = _lexical_shortlist_ids(body_chunks, rank_query, limit=_VECTOR_SHORTLIST_SIZE)
+        shortlist_ids = _lexical_shortlist_ids(
+            body_chunks, rank_query, limit=_VECTOR_SHORTLIST_SIZE, groups=ontology_groups
+        )
         embeddings = chunks_repo.list_embeddings_for_ids(scope, list(shortlist_ids))
         body_chunks = [
             dict(ch, embedding=embeddings.get(ch.get("id"))) for ch in body_chunks if ch.get("id") in shortlist_ids
@@ -1113,13 +1129,21 @@ def _search_with_meta(
         body_chunks = [ch for ch in body_chunks if ch["id"] not in dense_ids] + dense
 
     if pilot:
-        top, confidence = rank_chunks(body_chunks, rank_query, k=max(k, _PILOT_DENSE_TOP), q_vec=q_vec)
+        top, confidence = rank_chunks(
+            body_chunks, rank_query, k=max(k, _PILOT_DENSE_TOP), q_vec=q_vec, groups=ontology_groups
+        )
         top = _rerank_document_passages(query, top, k)
     else:
         from app.switches import switch_value
 
         reranker = reranker_config() if switch_value("collections_rerank") and not _is_lookup_query(query) else None
-        top, confidence = rank_chunks(body_chunks, rank_query, k=max(k, reranker.top_n) if reranker else k, q_vec=q_vec)
+        top, confidence = rank_chunks(
+            body_chunks,
+            rank_query,
+            k=max(k, reranker.top_n) if reranker else k,
+            q_vec=q_vec,
+            groups=ontology_groups,
+        )
         if reranker is not None and not body_timed_out:
             top = _rerank_top(top, rank_query, reranker)
     top = top[:k]

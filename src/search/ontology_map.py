@@ -3,9 +3,9 @@ from __future__ import annotations
 import json
 import logging
 import time
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, TypeVar
 
 from src.search.words import words
 
@@ -18,6 +18,8 @@ TTL_S = 10.0
 MAX_EXPANSIONS = 8
 
 _cache: dict[str, Any] = {"at": 0.0, "value": None}
+
+T = TypeVar("T")
 
 
 @dataclass(frozen=True)
@@ -126,16 +128,24 @@ def _contains(tokens: Sequence[str], name: Sequence[str]) -> bool:
     return any(list(tokens[i : i + width]) == list(name) for i in range(len(tokens) - width + 1))
 
 
-def expansions(query: str, terms: Iterable[Term]) -> list[str]:
+def _named(query: str, terms: Iterable[Term]) -> Iterator[list[list[str]]]:
     tokens = words(query)
     if not tokens:
-        return []
-    present = set(tokens)
-    out: list[str] = []
+        return
     for term in terms:
         names = [n for n in (words(name) for name in term.names) if n]
-        if len(names) < 2 or not any(_contains(tokens, n) for n in names):
-            continue
+        if len(names) >= 2 and any(_contains(tokens, n) for n in names):
+            yield names
+
+
+def synonym_groups(query: str, terms: Iterable[Term]) -> list[frozenset[str]]:
+    return [frozenset(word for name in names for word in name) for names in _named(query, terms)]
+
+
+def expansions(query: str, terms: Iterable[Term]) -> list[str]:
+    present = set(words(query))
+    out: list[str] = []
+    for names in _named(query, terms):
         for name in names:
             phrase = " ".join(name)
             if not set(name) <= present and phrase not in out:
@@ -143,27 +153,28 @@ def expansions(query: str, terms: Iterable[Term]) -> list[str]:
     return out[:MAX_EXPANSIONS]
 
 
-def _when_on(compute: Callable[[], list]) -> list:
+def _when_on(compute: Callable[[], T], off: T) -> T:
     from app.switches import switch_value
 
     if not switch_value(SWITCH):
-        return []
+        return off
     try:
         return compute()
     except Exception:
         logger.warning("ontology query map: terms unavailable, going on without them", exc_info=True)
-        return []
+        return off
 
 
 def visible_terms(principal: Any, conn: Any) -> list[Term]:
-    return _when_on(lambda: readable_terms(_ontology_state()[0], principal, conn))
+    return _when_on(lambda: readable_terms(_ontology_state()[0], principal, conn), [])
 
 
-def active_expansions(query: str, scope: Any) -> list[str]:
-    def compute() -> list[str]:
+def active_expansions(query: str, scope: Any) -> tuple[list[str], list[frozenset[str]]]:
+    def compute() -> tuple[list[str], list[frozenset[str]]]:
         rows, all_terms = _ontology_state()
         if not expansions(query, all_terms):
-            return []
-        return expansions(query, readable_terms(rows, scope.principal, scope.conn))
+            return [], []
+        readable = readable_terms(rows, scope.principal, scope.conn)
+        return expansions(query, readable), synonym_groups(query, readable)
 
-    return _when_on(compute)
+    return _when_on(compute, ([], []))
