@@ -64,7 +64,3 @@ export const signInMessage = (
   const onCard = cardName(message, sourceId, chatId)
   return onCard ? `I signed in to ${knownName || onCard}. Please continue.` : null
 }
-
-const SIGNED_IN = /^I signed in to [^\n]+\. Please continue\.$/
-
-export const isSignInMessage = (text: string): boolean => SIGNED_IN.test(text)

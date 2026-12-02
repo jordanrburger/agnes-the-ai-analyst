@@ -33,10 +33,6 @@ export const fixRequest = (detail: Pick<BadAnswer, 'reasons' | 'comment'>) => {
     : 'Your last answer was wrong. Please fix it.'
 }
 
-const FIX_REQUEST = /^Your last answer was wrong(?:: [\s\S]+)?\. Please fix it\.$/
-
-export const isFixRequest = (text: string): boolean => FIX_REQUEST.test(text)
-
 export const COMMENT_MAX = 2000
 
 const QUESTION_MAX = 4000
