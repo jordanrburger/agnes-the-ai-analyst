@@ -306,7 +306,7 @@ export function DesignerBubble({
         }
       }
       for (const control of document.querySelectorAll(
-        '.react-flow__controls, #voice-mode-button',
+        '.react-flow__controls, .flow-diagram__zoom, #voice-mode-button',
       )) {
         const r = control.getBoundingClientRect()
         if (

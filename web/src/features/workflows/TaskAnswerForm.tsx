@@ -102,6 +102,11 @@ function FieldInput({
   )
 }
 
+function noteLabelOf(decision: TaskDecision): string {
+  const own = decision.noteLabel?.trim()
+  return own ? `${own} (optional)` : 'Note (optional)'
+}
+
 function DecisionForm({
   decision,
   onAnswer,
@@ -140,7 +145,7 @@ function DecisionForm({
     <>
       {takesNote(decision) && noting && (
         <FormGroup>
-          <Label htmlFor={noteId}>Note (optional)</Label>
+          <Label htmlFor={noteId}>{noteLabelOf(decision)}</Label>
           <Textarea
             id={noteId}
             value={note}

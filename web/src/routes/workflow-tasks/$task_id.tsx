@@ -33,19 +33,19 @@ function WorkflowTaskRoute() {
         return {
           eyebrow: 'Workflow question',
           title: `${step ?? workflow ?? 'Workflow question'}${task.test_run ? ' (test run)' : ''}`,
-          facts: [
-            {
-              label: 'Workflow',
-              value: task.artifact_id ? (
+          subtitle: (
+            <>
+              {'In the workflow '}
+              {task.artifact_id ? (
                 <AppLink href={workflowPage(task.artifact_id)}>
                   {workflow ?? 'Untitled workflow'}
                 </AppLink>
               ) : (
                 (workflow ?? 'Untitled workflow')
-              ),
-            },
-            ...(step ? [] : [{ label: 'Step', value: task.step }]),
-          ],
+              )}
+            </>
+          ),
+          facts: step ? [] : [{ label: 'Step', value: task.step }],
           secondaryAction: task.run_url ? <OpenRunButton href={task.run_url} /> : undefined,
         }
       }}
@@ -59,6 +59,7 @@ function WorkflowTaskRoute() {
                 task={task}
                 busy={busyTaskId === task.id}
                 problem={problems[task.id] || undefined}
+                final={task.final_step}
                 onAnswer={(body) => answer(task, body)}
               />
             ) : task.state === 'answered' ? (

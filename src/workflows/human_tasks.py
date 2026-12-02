@@ -230,13 +230,17 @@ def install_human_executor() -> None:
 
 
 def item_view(
-    row: Mapping[str, Any], workflow_title: str | None = None, step_title: str | None = None
+    row: Mapping[str, Any],
+    workflow_title: str | None = None,
+    step_title: str | None = None,
+    final_step: bool = False,
 ) -> dict[str, Any]:
     return {
         "id": row["id"],
         "artifact_id": row.get("artifact_id"),
         "workflow_title": workflow_title,
         "step_title": step_title,
+        "final_step": final_step,
         "state": row["state"],
         "run_id": row["run_id"],
         "step": row["step_name"],
@@ -261,10 +265,34 @@ def list_pending(
     rows = rows[:limit]
     artifacts = artifacts_repo().get_many(sorted({str(r["artifact_id"]) for r in rows if r.get("artifact_id")}))
     titles = step_titles(rows)
+    finals = final_steps(rows)
     return [
-        item_view(r, (artifacts.get(str(r.get("artifact_id"))) or {}).get("title"), titles.get(str(r["id"])))
+        item_view(
+            r,
+            (artifacts.get(str(r.get("artifact_id"))) or {}).get("title"),
+            titles.get(str(r["id"])),
+            finals.get(str(r["id"]), False),
+        )
         for r in rows
     ]
+
+
+def final_steps(rows: list[Mapping[str, Any]]) -> dict[str, bool]:
+    from src.repositories import workflow_engine_repo, workflow_runs_repo
+
+    definitions: dict[str, dict[str, Any]] = {}
+    found: dict[str, bool] = {}
+    for row in rows:
+        run_id = str(row["run_id"])
+        if run_id not in definitions:
+            run = workflow_runs_repo().get(run_id) or {}
+            pinned = workflow_engine_repo().definition_for(run["activation_id"]) if run.get("activation_id") else None
+            definitions[run_id] = (pinned or {}).get("definition") or {}
+        steps = definitions[run_id].get("do")
+        leaf = str(row["step_name"]).rsplit("/", 1)[-1]
+        last = steps[-1] if isinstance(steps, list) and steps else None
+        found[str(row["id"])] = isinstance(last, dict) and list(last.keys()) == [leaf]
+    return found
 
 
 def step_titles(rows: list[Mapping[str, Any]]) -> dict[str, str | None]:
@@ -318,7 +346,12 @@ def view_task(task_id: str, user_id: str, user: Any = None) -> dict[str, Any]:
         raise NotEligible("no such task")
     context = repo.context_for(task_id) or {}
     artifact = artifacts_repo().get(context["artifact_id"]) if context.get("artifact_id") else None
-    view = item_view({**row, **context}, (artifact or {}).get("title"), step_titles([row]).get(str(row["id"])))
+    view = item_view(
+        {**row, **context},
+        (artifact or {}).get("title"),
+        step_titles([row]).get(str(row["id"])),
+        final_steps([row]).get(str(row["id"]), False),
+    )
     view["run_url"] = run_url(user, user_id, row) if user is not None else None
     return view
 

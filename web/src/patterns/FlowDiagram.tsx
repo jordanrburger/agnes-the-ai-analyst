@@ -865,6 +865,7 @@ interface Overlay {
   movable?: ReadonlyMap<string, readonly string[]>
   compact?: boolean
   bandWidth?: number
+  frameHeight?: number
 }
 
 function filled(
@@ -933,14 +934,19 @@ function toFlow(
   const byLane = new Map((props.lanes ?? []).map((lane) => [lane.id, lane]))
   const view = props.bandWidth ?? layout.width
   const bandSpan = Math.max(layout.width, view / laneZoom(layout, view)) + CARD_WIDTH
+  const lastLane = (layout.lanes ?? []).length - 1
+  const fill =
+    props.compact && props.frameHeight !== undefined
+      ? props.frameHeight / laneZoom(layout, view)
+      : 0
   const bands: Node[] = (layout.lanes ?? []).map(
-    (band) =>
+    (band, index) =>
       ({
         id: `~lane:${band.id}`,
         type: 'lane',
         position: { x: -BAND_OVERHANG, y: band.y },
         width: bandSpan + 2 * BAND_OVERHANG,
-        height: band.height,
+        height: index === lastLane ? Math.max(band.height, fill - band.y) : band.height,
         zIndex: 1,
         style: { pointerEvents: 'none' },
         draggable: false,
@@ -1420,10 +1426,12 @@ function Canvas({
         movable,
         compact,
         bandWidth: width,
+        frameHeight: height,
       }),
     [
       compact,
       width,
+      height,
       layout,
       specs,
       edges,

@@ -78,8 +78,18 @@ describe('valueGroups', () => {
     ])
     expect(groups[0]!.items).toEqual([
       { label: 'Draft summary, all of it', reference: '$draft.output', separator: false },
-      { label: 'Draft summary: text', reference: '$draft.output.text' },
-      { label: 'Draft summary: severity', reference: '$draft.output.severity' },
+      {
+        label: 'Draft summary: text',
+        reference: '$draft.output.text',
+        source: 'Draft summary',
+        part: 'text',
+      },
+      {
+        label: 'Draft summary: severity',
+        reference: '$draft.output.severity',
+        source: 'Draft summary',
+        part: 'severity',
+      },
     ])
     expect(groups[3]!.items).toEqual([{ label: 'Writer (agent)', reference: '$bindings.writer' }])
     expect(groups[4]!.items.map((item) => item.reference)).toEqual([

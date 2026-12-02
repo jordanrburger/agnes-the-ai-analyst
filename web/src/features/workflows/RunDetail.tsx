@@ -461,12 +461,14 @@ function PathsFacts({
   paths,
   titles,
   order,
+  unanswered,
 }: {
   paths: RunPaths
   titles: StepTitles
   order: readonly string[]
+  unanswered: readonly string[]
 }) {
-  const facts: Fact[] = pathFacts(paths, titles, order)
+  const facts: Fact[] = pathFacts(paths, titles, order, unanswered)
   if (facts.length === 0) return <p className="tw:m-0 tw:text-sm">No step ran.</p>
   return <FactList facts={facts} layout="properties" label="What this run covered" />
 }
@@ -1201,6 +1203,9 @@ export function RunDetail({
             paths={paths}
             titles={titles}
             order={allStepNames(detail.console?.definition as Definition | null | undefined)}
+            unanswered={steps
+              .filter((step) => step.waits_for != null && stepState(step) === 'cancelled')
+              .map((step) => step.step_path)}
           />
         </SectionCard>
       )}

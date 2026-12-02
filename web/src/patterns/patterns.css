@@ -8638,6 +8638,9 @@ button.resource-chip:active {
 }
 
 .side-panel--docked__footer {
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
   flex: none;
   margin-top: var(--space-4);
   padding: var(--space-3) 0 var(--space-4);

@@ -2,11 +2,12 @@ import { Button } from '@keboola/design'
 import { useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import type { FlowLane } from '../../patterns/flowLayout'
-import { ActivityList, FactList, momentText, StateView, type ActivityItem } from '../../patterns'
+import { ActivityList, FactList, StateView, type ActivityItem } from '../../patterns'
 import type { RowAction } from '../../patterns/RowActions'
 import { SectionCard } from '../../patterns/SectionCard'
 import { ApprovalConfirm } from './ApprovalDecision'
 import { RUN_KEY } from './keys'
+import { momentWhen } from './RunStrip'
 import { PartyMark } from './PartyMark'
 import {
   openPass,
@@ -26,7 +27,8 @@ import { useNow } from './useNow'
 
 export const PASSED_TITLE = 'Handoffs'
 export const PASSED_META = 'Who passed what to whom, newest first'
-export const PASSED_EMPTY = 'Nothing has changed hands in this run yet.'
+export const PASSED_EMPTY_OPEN = 'Nothing has changed hands in this run yet.'
+export const PASSED_EMPTY_DONE = 'Nothing changed hands in this run.'
 export const PASSED_COLUMNS = ['From', 'To', 'What changed hands', 'State', 'At'] as const
 
 function sideLine(side: PassSide): string {
@@ -49,6 +51,7 @@ export function PassedBetweenSteps({
   onPick,
   onShow,
   laneOf,
+  finished = false,
 }: {
   api: ApiClient
   workflowId: string
@@ -61,6 +64,7 @@ export function PassedBetweenSteps({
   onPick: (id: string | null) => void
   onShow: (nodeId: string) => void
   laneOf?: (nodeId: string) => FlowLane | undefined
+  finished?: boolean
 }) {
   const party = (side: PassSide) => {
     const lane = laneOf?.(side.nodeId)
@@ -129,7 +133,7 @@ export function PassedBetweenSteps({
       parties: { from: party(row.from), to: party(row.to) },
       outcome: row.state.label || undefined,
       outcomeTone: row.state.tone,
-      when: row.at ? momentText(row.at, now, { withDay: true }) : '',
+      when: row.at ? momentWhen(row.at, now) : '',
       current: isOpen,
       open: isOpen,
       onToggle: () => onPick(isOpen ? null : row.id),
@@ -182,7 +186,7 @@ export function PassedBetweenSteps({
   return (
     <SectionCard id="workflow-passed" title={PASSED_TITLE} meta={PASSED_META}>
       {items.length === 0 ? (
-        <StateView state="empty" message={PASSED_EMPTY} />
+        <StateView state="empty" message={finished ? PASSED_EMPTY_DONE : PASSED_EMPTY_OPEN} />
       ) : (
         <ActivityList label={PASSED_TITLE} layout="table" columns={PASSED_COLUMNS} items={items} />
       )}

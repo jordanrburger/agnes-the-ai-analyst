@@ -133,6 +133,8 @@ function leftSpace(trigger: HTMLElement | null): number | undefined {
 }
 
 const EDGE = 16
+const FOOTER_ROOM = '4.5rem'
+const LIST_MAX = `calc(min(var(--radix-dropdown-menu-content-available-height), 24rem) - ${FOOTER_ROOM})`
 const PAGE_HEAD = 72
 
 interface Overlap {
@@ -426,7 +428,7 @@ export function OverflowMenu({
         {header}
         {header && items.length > 0 && <DropdownMenu.Separator />}
         <div
-          style={footer ? { minHeight: 0, overflowY: 'auto' } : undefined}
+          style={footer ? { minHeight: 0, overflowY: 'auto', maxHeight: LIST_MAX } : undefined}
           data-menu-list={footer ? '' : undefined}
         >
           <Entries

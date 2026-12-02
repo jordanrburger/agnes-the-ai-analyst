@@ -605,6 +605,8 @@ export function stepListText(names: readonly string[], titles?: StepTitles): str
   return [...new Set(names.map((name) => titles?.get(name) ?? humanize(name)))].join(', ')
 }
 
+export const NOT_ANSWERED = 'Not answered'
+
 export const PATH_GROUPS: readonly { key: keyof Omit<RunPaths, 'mode'>; label: string }[] = [
   { key: 'exercised', label: 'Ran' },
   { key: 'not_exercised', label: 'Did not run' },
@@ -617,8 +619,10 @@ export function pathFacts(
   paths: RunPaths | null | undefined,
   titles?: StepTitles,
   order?: readonly string[],
+  unanswered: readonly string[] = [],
 ): { label: string; value: string }[] {
   if (!paths) return []
+  const open = new Set(unanswered)
   const rank = new Map((order ?? [...(titles?.keys() ?? [])]).map((name, at) => [name, at]))
   const inOrder = (names: readonly string[]) =>
     names
@@ -630,8 +634,13 @@ export function pathFacts(
       )
       .map(({ name }) => name)
   return PATH_GROUPS.flatMap(({ key, label }) => {
-    const names = paths[key] ?? []
-    return names.length > 0 ? [{ label, value: stepListText(inOrder(names), titles) }] : []
+    const all = paths[key] ?? []
+    const names = key === 'exercised' ? all.filter((name) => !open.has(name)) : all
+    const facts = names.length > 0 ? [{ label, value: stepListText(inOrder(names), titles) }] : []
+    const waiting = key === 'exercised' ? all.filter((name) => open.has(name)) : []
+    return waiting.length > 0
+      ? [...facts, { label: NOT_ANSWERED, value: stepListText(inOrder(waiting), titles) }]
+      : facts
   })
 }
 

@@ -28,7 +28,7 @@ import { StepActivity } from './StepActivity'
 import { StepCardHead } from './StepCardHead'
 import { StepSettingsTab } from './StepSettingsTab'
 import { StepWaitPanel } from './StepWaitPanel'
-import { answerRows, personAnswer } from './taskAnswer'
+import { answerRows, personDecisionAnswer } from './taskAnswer'
 import type { AgentRunRef, FieldOrigin, RunStep } from './types'
 import { useNow } from './useNow'
 
@@ -215,7 +215,7 @@ function InThisRun({
   const now = useNow()
   const last = steps[steps.length - 1]
   const goesOn = last !== undefined && stepState(last) === 'succeeded'
-  const answered = person && goesOn ? personAnswer(last.output) : null
+  const answered = person && goesOn ? personDecisionAnswer(last.output) : null
   const simulated =
     goesOn &&
     (simulatedReceipt(last) !== null ||

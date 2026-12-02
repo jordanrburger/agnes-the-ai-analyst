@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useMemo, type ReactNode } from 'react'
 import { SidePanel, type OverflowMenuItem } from '../../../patterns'
 import type { FormSections } from '../../../patterns/FormPage'
 import { stepKind, str, type Obj } from '../present'
@@ -62,6 +62,7 @@ export function StepPanel({
   agentAnswers,
   dataSources,
   boundNames,
+  footer,
 }: {
   target: PanelTarget
   editor: StepPanelEditor
@@ -87,6 +88,7 @@ export function StepPanel({
   agentAnswers?: ReadonlyMap<string, AgentAnswer>
   dataSources?: DataSourceChoices
   boundNames?: ReadonlyMap<string, string>
+  footer?: ReactNode
 }) {
   const definition = useMemo(() => editor.preview?.definition ?? {}, [editor.preview])
   const stepName = target.kind === 'step' ? target.name : null
@@ -112,6 +114,7 @@ export function StepPanel({
       title={heading}
       subtitle={subtitle}
       bar={menu && menu.length > 0 ? { menu } : undefined}
+      footer={footer}
       closeLabel={
         words?.close ??
         (stepName === null ? 'Close the workflow’s settings' : 'Close the step’s settings')

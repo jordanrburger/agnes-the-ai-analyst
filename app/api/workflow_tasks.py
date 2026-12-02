@@ -30,6 +30,7 @@ class WorkflowTaskItem(BaseModel):
         default=None, description="The step's title from the workflow, as the diagram shows it; null without one."
     )
     workflow_title: str | None = None
+    final_step: bool = Field(default=False, description="True when answering this step ends the run.")
     run_url: str | None = Field(
         default=None,
         description="Where you open the run this task belongs to; null when you may not open that run. "

@@ -18,10 +18,11 @@ import { LastRun, NextRun, ownerOf, workflowTitle } from './columns'
 import { ALL_OF, RUNS_KEY } from './keys'
 import { rowAbilities, startsText, stepLabel, workflowMenu, type RowActions } from './listCards'
 import { workflowPage, workflowRunHref, workflowRunsHref } from './paths'
-import { workflowState } from './present'
+import { stepTitles, workflowState } from './present'
+import { useServiceAppNames } from './ServiceJobPicker'
 import { isOpen, rejectedWord, runMark } from './runs'
 import { useWaitingRunIds } from './waitingRuns'
-import type { Viewer, WorkflowListItem, WorkflowRun } from './types'
+import type { Definition, Viewer, WorkflowListItem, WorkflowRun } from './types'
 
 const RECENT_RUNS = 5
 
@@ -87,6 +88,11 @@ export function WorkflowDetailsPanel({
     retry: false,
     queryFn: () => client.runs(id),
   })
+  const appNames = useServiceAppNames(client, row?.instance === true)
+  const titles = useMemo(
+    () => stepTitles(show.data?.version?.definition as Definition | undefined, appNames),
+    [show.data, appNames],
+  )
   const can = row ? rowAbilities(row, actions.viewer) : null
   const busy = actions.busy ? 'Another action is still running.' : undefined
   const operate = (label: string, word: string, onClick: () => void) => (
@@ -144,6 +150,7 @@ export function WorkflowDetailsPanel({
           showFailed={show.isError}
           onRetryShow={() => void show.refetch()}
           runs={runs}
+          titles={titles}
         />
       ) : null}
     </SidePanel>
@@ -172,6 +179,7 @@ function PanelBody({
   showFailed,
   onRetryShow,
   runs,
+  titles,
 }: {
   row: WorkflowListItem
   viewer: Viewer
@@ -179,6 +187,7 @@ function PanelBody({
   showFailed: boolean
   onRetryShow: () => void
   runs: RunsRead
+  titles: ReadonlyMap<string, string>
 }) {
   const waitingIds = useWaitingRunIds()
   const page = workflowPage(row.artifact_id, row.instance)
@@ -231,7 +240,7 @@ function PanelBody({
         <Section title="Steps">
           <ol className="tw:m-0 tw:flex tw:list-decimal tw:flex-col tw:gap-2 tw:pl-5 tw:text-sm">
             {(row.steps ?? []).map((step, index) => (
-              <li key={`${step.name}-${index}`}>{stepLabel(step)}</li>
+              <li key={`${step.name}-${index}`}>{titles.get(step.name) ?? stepLabel(step)}</li>
             ))}
           </ol>
           {row.step_count > (row.steps ?? []).length ? (

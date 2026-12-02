@@ -883,6 +883,19 @@ export function useDiagramEditor({
           overlay={!stacked}
           {...fieldsOf(target)}
           menu={live && target.kind === 'step' ? structure.stepActions(target.name) : undefined}
+          footer={
+            live && editor.dirty && target.kind === 'settings' ? (
+              <CardSave
+                dirty
+                saving={save.isPending}
+                blocked={saveBlocked}
+                activator={canActivate ? 'you' : 'the owner'}
+                runVersion={null}
+                onSave={requestSave}
+                onCancel={cancel}
+              />
+            ) : undefined
+          }
           onClose={() => setTarget(null)}
         />
       ) : null
@@ -923,7 +936,7 @@ export function useDiagramEditor({
       onCancel={cancel}
       onSettings={() => select({ kind: 'settings' })}
       onSave={requestSave}
-      commit={!inCard}
+      commit={!inCard && !(live && editor.dirty && target?.kind === 'settings')}
     />
   )
 
@@ -941,8 +954,8 @@ export function useDiagramEditor({
           </span>
         ),
         description: startsOlder
-          ? `Saving adds a version after version ${editor.base}. Select a step to change it.`
-          : `Select a step or the start to change it. Saving adds a new version; nothing runs until ${canActivate ? 'you activate' : 'the owner activates'} it.`,
+          ? `Saving adds a version after version ${editor.base}. ${target?.kind === 'settings' ? 'Change the settings.' : 'Select a step to change it.'}`
+          : `${target?.kind === 'settings' ? 'Change the settings.' : 'Select a step or the start to change it.'} Saving adds a new version; nothing runs until ${canActivate ? 'you activate' : 'the owner activates'} it.`,
         actions: stacked ? undefined : bar,
       }
     : null

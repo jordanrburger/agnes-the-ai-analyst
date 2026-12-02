@@ -16,13 +16,16 @@ const MENU_RUNS = 10
 
 const startOf = (run: WorkflowRun): string => run.started_at ?? run.created_at
 
-const WEEK_MS = 7 * 24 * 60 * 60 * 1000
+const WEEKDAY_MS = 6 * 24 * 60 * 60 * 1000
 
-export function runWhen(run: WorkflowRun, now: Date): string {
-  const at = startOf(run)
-  return now.getTime() - new Date(at).getTime() >= WEEK_MS
+export function momentWhen(at: string, now: Date): string {
+  return now.getTime() - new Date(at).getTime() >= WEEKDAY_MS
     ? dateTime(at, now)
     : momentText(at, now, { withDay: true })
+}
+
+export function runWhen(run: WorkflowRun, now: Date): string {
+  return momentWhen(startOf(run), now)
 }
 
 export function runName(run: WorkflowRun, now: Date, among?: readonly WorkflowRun[]): string {
@@ -86,7 +89,7 @@ export function answeredNotOk(
             titles,
           )
         : null
-    return `Answered ${answer.verdict === 'Reject' || answer.verdict === 'Rejected' ? 'Not OK' : answer.verdict}${where ? ` at ${where}` : ''}`
+    return `Answered ${answer.verdict}${where ? ` at ${where}` : ''}`
   }
   return null
 }

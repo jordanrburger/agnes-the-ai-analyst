@@ -184305,6 +184305,12 @@
             "title": "Expires At",
             "type": "string"
           },
+          "final_step": {
+            "default": false,
+            "description": "True when answering this step ends the run.",
+            "title": "Final Step",
+            "type": "boolean"
+          },
           "id": {
             "title": "Id",
             "type": "string"

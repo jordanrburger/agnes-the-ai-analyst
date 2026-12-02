@@ -325,7 +325,7 @@ export function WorkflowDesigner({
     (element: HTMLDivElement | null) => element?.style.setProperty('height', dockRoom),
     [dockRoom],
   )
-  const about = surface ? (surface.about ?? null) : (shown?.about ?? null)
+  const about = surface?.about ?? shown?.about ?? null
   const surfaceCleared = surface?.onAboutCleared
   const pageName = page?.about.name ?? null
   const onAboutCleared = useCallback(() => {

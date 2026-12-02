@@ -127,7 +127,7 @@ export function workflowMenu(row: WorkflowListItem, actions: RowActions): Overfl
       ? [{ label: 'Quick look', onSelect: () => actions.onQuickLook?.(row) }]
       : []),
     { label: 'Open runs', href: workflowRunsHref(row.artifact_id, row.instance) },
-    { label: 'Open versions', href: `${page}?tab=definition` },
+    { label: 'Version history', href: `${page}?tab=definition` },
     { label: 'Open settings', href: `${page}?tab=settings` },
     ...(actions.onAddToSpace
       ? [{ label: 'Add to space…', onSelect: () => actions.onAddToSpace?.(row) }]

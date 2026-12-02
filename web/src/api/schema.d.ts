@@ -55574,6 +55574,11 @@ export interface components {
             artifact_id?: string | null;
             created_at: string;
             expires_at: string;
+            /**
+             * @description True when answering this step ends the run.
+             * @default false
+             */
+            final_step?: boolean;
             id: string;
             run_id: string;
             run_url?: string | null;

@@ -290,8 +290,12 @@ export function bindingOptions(definition: Definition, kinds: readonly string[])
     const kind = bindingKindOf(entry)
     if (!kind || (kinds.length > 0 && !kinds.includes(kind))) return []
     const value = isObj(entry) ? entry[kind] : undefined
-    const shown = typeof value === 'string' && value ? ` (${clip(value, 48)})` : ''
-    return [{ value: `$bindings.${name}`, label: `${humanize(name)}${shown}` }]
+    const text = typeof value === 'string' && value ? value : ''
+    const label =
+      kind === 'agent' && text
+        ? `${humanize(clip(text, 48))} (${humanize(name).toLowerCase()})`
+        : `${humanize(name)}${text ? ` (${clip(text, 48)})` : ''}`
+    return [{ value: `$bindings.${name}`, label }]
   })
 }
 

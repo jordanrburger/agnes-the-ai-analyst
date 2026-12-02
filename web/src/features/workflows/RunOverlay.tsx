@@ -155,6 +155,26 @@ export function overlayStatuses(
     if (newest && stepState(newest) !== 'failed' && later(node.id))
       statuses[node.id] = { tone: 'ready', label: DONE_WORD, finished: true }
   }
+  if (finished)
+    for (const node of model.nodes) {
+      if (node.shape !== 'end' || statuses[node.id]) continue
+      const fed = flow.some((edge) => edge.to === node.id && statuses[edge.from]?.tone === 'ready')
+      const into = node.parent ? flow.find((edge) => edge.to === node.parent) : undefined
+      const decider = into ? model.info.get(into.from) : undefined
+      const newest = decider?.stepKey ? last.get(decider.stepKey) : undefined
+      const chosen = decidedCase(newest)
+      const taken =
+        chosen === undefined
+          ? undefined
+          : chosen === 'none'
+            ? 'otherwise'
+            : decider?.outcomeWords?.[String(chosen)]
+      if (fed || (taken !== undefined && taken === into?.label)) {
+        statuses[node.id] = { tone: 'ready', label: DONE_WORD, finished: true }
+        if (node.parent && !statuses[node.parent])
+          statuses[node.parent] = { tone: 'ready', label: DONE_WORD, finished: true }
+      }
+    }
   return statuses
 }
 
@@ -624,6 +644,7 @@ export function RunOverlayDiagram({
           onPick={setPicked}
           onShow={showInDiagram}
           laneOf={laneOf}
+          finished={finished}
         />
       )}
       <ConfirmAction

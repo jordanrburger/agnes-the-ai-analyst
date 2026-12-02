@@ -196,14 +196,15 @@ export function useWorkflowPage(id: string, underAdmin: boolean): WorkflowPage {
     missingRunId !== null ? (openRun(otherRuns)?.id ?? newestRun(otherRuns)?.id ?? null) : null
   const fallbackIsOpen = missingRunId !== null && openRun(otherRuns) !== undefined
   const fallbackName = otherRuns?.find((run) => run.id === fallbackRunId)
+  const fallbackMode = fallbackName?.mode === 'test' ? 'test' : 'live'
   const fallbackLabel = fallbackName ? runName(fallbackName, new Date(), otherRuns) : null
   useEffect(() => {
     if (missingRunId === null || fallbackRunId === null) return
     toast.info(
-      `That run no longer exists. Showing ${fallbackLabel ?? 'another run'} instead, ${fallbackIsOpen ? 'the run that is still open' : 'the newest run'}.`,
+      `That run no longer exists. Showing ${fallbackLabel ?? 'another run'} instead, ${fallbackIsOpen ? 'the run that is still open' : `the newest ${fallbackMode} run`}.`,
     )
     goSearch((next) => next.set('run', fallbackRunId), true)
-  }, [missingRunId, fallbackRunId, fallbackIsOpen, fallbackLabel, goSearch])
+  }, [missingRunId, fallbackRunId, fallbackIsOpen, fallbackLabel, fallbackMode, goSearch])
   const pickedRunId = onRunsTab && runParam === null ? shownRunId : null
   useEffect(() => {
     if (pickedRunId) goSearch((next) => next.set('run', pickedRunId), true)

@@ -32,6 +32,7 @@ describe('a person step that asks for a decision', () => {
       kind: 'boolean',
       choices: [],
       note: 'note',
+      noteLabel: 'Note',
     })
   })
 
@@ -46,6 +47,7 @@ describe('a person step that asks for a decision', () => {
       kind: 'choice',
       choices: ['pass on', 'stop'],
       note: 'note',
+      noteLabel: 'Note',
     })
     const optional = taskFields({
       type: 'object',

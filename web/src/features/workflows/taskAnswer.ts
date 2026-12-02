@@ -126,6 +126,7 @@ export interface TaskDecision {
   words?: 'approve' | 'ok'
   choices: readonly string[]
   note: string | undefined
+  noteLabel?: string
 }
 
 export const MAX_CHOICE_BUTTONS = 5
@@ -178,7 +179,7 @@ export function decisionOf(fields: TaskField[], step?: string): TaskDecision | u
   const note = fields.find((field) => field !== flag)
   if (!note) return { field: flag.name, kind, choices: flag.choices, note: undefined }
   return note.kind === 'text' && !note.required
-    ? { field: flag.name, kind, choices: flag.choices, note: note.name }
+    ? { field: flag.name, kind, choices: flag.choices, note: note.name, noteLabel: note.label }
     : undefined
 }
 
@@ -326,7 +327,40 @@ export function personAnswer(output: unknown): PersonAnswer | null {
       note: note || null,
     }
   }
-  return { verdict: text, note: null }
+  return { verdict: choiceWord(text), note: null }
+}
+
+const CHOICE_TOKEN = /^[\w-]{1,30}$/
+const NOTE_NAME = /note|comment|reason/i
+
+function choiceWord(text: string): string {
+  return CHOICE_TOKEN.test(text) ? choiceLabel(text) : text
+}
+
+export function personDecisionAnswer(output: unknown): PersonAnswer | null {
+  const named = personAnswer(output)
+  if (named) return named
+  if (output === null || typeof output !== 'object' || Array.isArray(output)) return null
+  const entries = Object.entries(output as Record<string, unknown>)
+  if (entries.length === 0 || entries.length > 2) return null
+  const noteOf = (value: unknown): string | null =>
+    typeof value === 'string' && value.trim() !== '' ? value.trim() : null
+  const flag = entries.find(([, value]) => typeof value === 'boolean')
+  if (flag) {
+    const other = entries.find((entry) => entry !== flag)
+    if (other && typeof other[1] !== 'string') return null
+    return {
+      verdict: flag[1] === true ? 'Approve' : 'Reject',
+      note: other ? noteOf(other[1]) : null,
+    }
+  }
+  if (entries.length !== 2 || entries.some(([, value]) => typeof value !== 'string')) return null
+  const choice =
+    entries.find(([name, value]) => !NOTE_NAME.test(name) && CHOICE_TOKEN.test(String(value))) ??
+    null
+  if (!choice) return null
+  const other = entries.find((entry) => entry !== choice)
+  return { verdict: choiceLabel(String(choice[1])), note: other ? noteOf(other[1]) : null }
 }
 
 export function answerRows(output: unknown, agentText?: ReadonlySet<string>): AnswerRow[] | null {

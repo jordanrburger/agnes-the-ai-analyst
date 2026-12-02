@@ -56,10 +56,15 @@
   justify-content: flex-end;
   align-items: center;
   gap: 4px;
-  padding: 0 8px 8px;
+  padding: 0 8px calc(8px + var(--voice-mode-room, 0px));
   border-left: 1px solid var(--ds-border);
   background: var(--ds-surface-sunken);
   z-index: 6;
+}
+
+.flow-diagram__zoom button {
+  border: 1px solid var(--ds-border-strong);
+  background: var(--ds-surface);
 }
 
 .flow-diagram__fade {
@@ -307,12 +312,16 @@ a.flow-diagram__node:focus-visible {
 }
 
 .flow-diagram__group-title {
+  flex: 0 1 auto;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .flow-diagram__group-detail {
+  flex: 0 1000 auto;
+  min-width: 0;
   overflow: hidden;
   color: var(--ds-text-muted);
   font-weight: var(--fw-500, 500);
