@@ -830,6 +830,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/artifacts/tags": ("artifact tags", "artifact_tag_list"),
     "/api/admin/artifacts/usage": ("admin artifacts usage", "admin_artifacts_usage"),
     "/api/admin/artifacts/overview": ("admin artifacts overview", "admin_artifacts_overview"),
+    "/api/admin/artifacts/inventory": ("admin artifacts inventory", "admin_artifacts_inventory"),
     "/api/admin/artifacts/{artifact_id}/public-link/off": (
         "admin artifacts public-link-off",
         "admin_artifacts_public_link_off",
@@ -1980,23 +1981,19 @@ _EXEMPT: dict[str, str] = {
         "an admin read of one person's memory counts is never an agent tool; it is reached by "
         "`agnes admin user memory summary`"
     ),
-    "/api/v1/me/chief-of-staff": (
-        "the person's own read of their Chief of Staff, reached by `agnes cos show`; an agent already knows the "
+    "/api/me/agent": (
+        "the person's own read of their Default agent, reached by `agnes my-agent show`; an agent already knows the "
         "agent it runs as, so there is no MCP tool, and `agent_ask` without a slug reaches the same agent"
     ),
-    "/api/v1/me/chief-of-staff/about": (
-        "the person writes the About section their Chief of Staff reads, reached by `agnes cos about`; the route "
-        "refuses a chat or agent sandbox, so an MCP tool would let the agent rewrite what it is told about its owner"
+    "/api/me/agent/about": (
+        "the person writes the About section their Default agent reads, reached by `agnes my-agent about`; the "
+        "route refuses a chat or agent sandbox, so an MCP tool would let the agent rewrite what it is told about "
+        "its owner"
     ),
-    "/api/v1/me/chief-of-staff/memories": (
-        "the person reads and adds approved notes in their Chief of Staff's notebook, reached by `agnes cos "
-        "memories` and `agnes cos remember`; the route refuses a chat or agent sandbox, and an agent proposes notes "
-        "through the existing memory tools instead"
-    ),
-    "/api/v1/me/chief-of-staff/rules": (
-        "the person lists and adds standing rules for their Chief of Staff, reached by `agnes cos rules` and "
-        "`agnes cos rule`; an agent captures a rule through `remember_standing_instruction`, which keeps its own "
-        "confirmation step"
+    "/api/me/agent/instructions": (
+        "the person lists and adds Standing Instructions for their Default agent, reached by "
+        "`agnes my-agent instructions` and `agnes my-agent instruction`; an agent captures one through "
+        "`remember_standing_instruction`, which keeps its own confirmation step"
     ),
     "/api/v1/own-settings": (
         "only the agent's own session in its owner's live chat may call it, so it is MCP-only "
@@ -6401,6 +6398,9 @@ _EXEMPT: dict[str, str] = {
     "/api/admin/brain-score/attempts/{attempt_id}/drift": (
         "changes a person's expected answer; CLI `drift confirm|reject`; human-only like the spending-authority "
         "exemption"
+    ),
+    "/api/admin/brain-score/attempts/{attempt_id}/review": (
+        "turns another person's graded answer into a proposal; web only, decided per answer by a person"
     ),
 }
 

@@ -58,6 +58,7 @@ class ArtifactsPageData(BaseModel):
     apps: bool
     viewer: bool
     metric_governance: bool
+    status_enabled: bool
 
 
 class AutoNotedMemory(BaseModel):

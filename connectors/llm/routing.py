@@ -39,6 +39,7 @@ CALL_SITE_DEFAULTS: dict[str, tuple[str | None, str | None]] = {
     "chat/ask_follow_up": (None, "light"),
     "brain_score/derive_checks": (None, "light"),
     "brain_score/answer_judge": (None, "light"),
+    "brain_score/diagnosis": (None, "light"),
     "session_analysis/session_facets": ("app.worker.kinds_session_facets:facets_legacy_model", None),
     "session_analysis/session_taxonomy": ("app.worker.kinds_session_taxonomy:naming_legacy_model", None),
     "session_analysis/sensitivity": ("app.worker.kinds_session_facets:facets_legacy_model", None),
@@ -58,6 +59,7 @@ UNROUTED_CALL_SITES: frozenset[str] = frozenset(
         "chat/completion",
         "agent_api/completion",
         "corporate_memory/memory_check_run",
+        "brain_score/answer",
         "session_analysis/shadow_compare",
         "voice_call",
     }

@@ -92,6 +92,10 @@ export const ENTITY_CHECKS: Record<string, EntityCheck> = {
   decision_item: {
     get: (api) => api.GET('/api/decision-offers'),
   },
+  brain_score_set: {
+    get: (api, p) =>
+      api.GET('/api/admin/brain-score/sets/{set_id}', path({ set_id: p.set_id ?? '' })),
+  },
   directory_person: {
     get: (api, p) => api.GET('/api/directory/person', { params: { query: { email: p.id ?? '' } } }),
   },

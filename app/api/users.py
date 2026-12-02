@@ -1334,8 +1334,8 @@ class AccountMergeResponse(BaseModel):
     )
     assistants_retired: list[str] = Field(
         default_factory=list,
-        description="Agents the merge folded into `assistant_kept` and retired, in order: an older separate Chief "
-        "of Staff or artifact assistant of either account first, then the merged account's default agent. Their "
+        description="Agents the merge folded into `assistant_kept` and retired, in order: an older separate "
+        "personal agent or artifact assistant of either account first, then the merged account's default agent. Their "
         "ids and slugs keep resolving to `assistant_kept`.",
     )
     workflows_paused: int = Field(

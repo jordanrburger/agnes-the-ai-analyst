@@ -615,6 +615,7 @@ export function AppRail({ nav }: { nav: Nav }) {
         ) : (
           <>
             <div className="rail-nav rail-nav-top">
+              {askUnified ? searchRow : null}
               {can.home_dashboard ? (
                 <Row
                   id="nav-home"
@@ -643,7 +644,6 @@ export function AppRail({ nav }: { nav: Nav }) {
                   </kbd>
                 </Row>
               ) : null}
-              {askUnified ? searchRow : null}
               {lookNext ? null : inboxRow}
               {askUnified ? null : searchRow}
               {lookNext ? inboxRow : null}

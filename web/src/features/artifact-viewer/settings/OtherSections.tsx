@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
 import type { ApiClient } from '../../../api/client'
 import type { components } from '../../../api/schema'
+import { STATUS_EVENTS } from '../../artifact-detail/settings'
 import {
   AppLink,
   ConfirmAction,
@@ -52,8 +53,11 @@ const EVENT_TITLE: Record<string, string> = Object.fromEntries(
   WEBHOOK_EVENTS.map((e) => [e.value, e.title]),
 )
 
-export const eventWords = (events: readonly string[] | null | undefined) =>
-  (events ?? []).map((e) => EVENT_TITLE[e] ?? e).join(', ')
+export const eventWords = (events: readonly string[] | null | undefined, statusOn = true) =>
+  (events ?? [])
+    .filter((e) => statusOn || !STATUS_EVENTS.has(e))
+    .map((e) => EVENT_TITLE[e] ?? e)
+    .join(', ')
 
 export function watchTarget(w: Watch): string | null {
   if (w.target_kind !== 'agent') return null
@@ -65,10 +69,12 @@ export function NotificationsSection({
   api,
   id,
   trashed,
+  statusEvents = true,
 }: {
   api: ApiClient
   id: string
   trashed: boolean
+  statusEvents?: boolean
 }) {
   const queryClient = useQueryClient()
   const path = { artifact_id: id }
@@ -156,7 +162,7 @@ export function NotificationsSection({
               noteTone="warning"
               sub={[
                 watchTarget(w),
-                eventWords(w.events),
+                eventWords(w.events, statusEvents),
                 w.channel_last_delivery_at
                   ? `Last: ${relativeAgo(w.channel_last_delivery_at)}`
                   : 'Nothing delivered yet',
