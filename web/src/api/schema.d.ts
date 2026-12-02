@@ -33982,6 +33982,7 @@ export interface components {
             explanation: string;
             gap_kind: string;
             suggested_fix: string;
+            target: "brain" | "set";
         };
         BrainScoreDriftDecisionIn: {
             action: "confirm" | "reject";
@@ -34067,6 +34068,7 @@ export interface components {
         };
         BrainScoreReviewOut: {
             proposal_id: string;
+            proposal_url: string;
         };
         BrainScoreRunCancelOut: {
             cancelled: boolean;
