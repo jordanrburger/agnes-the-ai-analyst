@@ -13,8 +13,8 @@ import { createApiClient } from '../../api/client'
 import { ChannelsSection } from './ChannelsSection'
 import { GitAccessSection } from './GitAccessSection'
 import { IdentitySection } from './IdentitySection'
-import { newAgent } from './model'
-import { SectionLinkContext } from './sectionLink'
+import { newAgent } from '../agent-settings/model'
+import { SectionLinkContext } from '../agent-settings/sectionLink'
 import { InstructionHistorySection } from './InstructionHistorySection'
 
 type Handler = (req: Request) => Response | Promise<Response>

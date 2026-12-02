@@ -1,5 +1,5 @@
 import { Note } from '../../patterns'
-import { loadFailureText, type LoadFailure } from './autonomyModel'
+import { loadFailureText, type LoadFailure } from '../agent-settings/autonomyModel'
 
 export interface SectionChrome {
   number: number

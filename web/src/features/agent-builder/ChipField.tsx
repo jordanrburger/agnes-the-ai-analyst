@@ -1,7 +1,7 @@
 import { Badge, Button, FormGroup, Label, TextInput } from '@keboola/design'
 import { X } from '@keboola/design/icons'
 import { useId, useRef, type ReactNode } from 'react'
-import { addChips } from './autonomyModel'
+import { addChips } from '../agent-settings/autonomyModel'
 
 export interface ChipFieldProps {
   label: ReactNode

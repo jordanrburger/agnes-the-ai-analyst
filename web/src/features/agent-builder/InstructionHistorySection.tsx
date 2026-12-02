@@ -17,7 +17,7 @@ import {
   previewLine,
   type Revision,
 } from './instructionHistory'
-import { useSectionLink } from './sectionLink'
+import { useSectionLink } from '../agent-settings/sectionLink'
 
 export interface InstructionHistorySectionProps {
   api: ApiClient

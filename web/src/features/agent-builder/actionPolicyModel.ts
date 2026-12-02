@@ -1,4 +1,4 @@
-import type { ActionTool } from './moreApi'
+import type { ActionTool } from '../agent-settings/moreApi'
 import { pluralize } from '../../patterns/pluralize'
 
 export type Scalar = string | number | boolean

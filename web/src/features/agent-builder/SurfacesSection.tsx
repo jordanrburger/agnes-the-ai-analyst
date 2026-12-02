@@ -1,9 +1,9 @@
 import { Note } from '../../patterns'
 import { BuilderSection } from '../../patterns/BuilderShell'
-import { SURFACE_DEFS, surfaceSummary } from './ingredients'
-import { IngredientRow, RowText, ToggleButton } from './IngredientRow'
-import type { Surfaces } from './model'
-import { useSectionLink } from './sectionLink'
+import { SURFACE_DEFS, surfaceSummary } from '../agent-settings/ingredients'
+import { IngredientRow, RowText, ToggleButton } from '../agent-settings/IngredientRow'
+import type { Surfaces } from '../agent-settings/model'
+import { useSectionLink } from '../agent-settings/sectionLink'
 
 export interface SurfacesSectionProps {
   number: number

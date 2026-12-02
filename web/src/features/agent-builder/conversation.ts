@@ -1,4 +1,4 @@
-import { STOCK_GREETING, type Surfaces, type WorkingCopy } from './model'
+import { STOCK_GREETING, type Surfaces, type WorkingCopy } from '../agent-settings/model'
 import { pluralWord } from '../../patterns/pluralize'
 
 export const MAX_MSG_CHARS = 20000

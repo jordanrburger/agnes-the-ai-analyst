@@ -1,10 +1,10 @@
 import { RowActions, StatusMark } from '../../patterns'
 import { BuilderItem } from '../../patterns/BuilderShell'
 import { zoneWords } from '../../patterns/cadence'
-import { scheduleCadenceText } from './cadence'
+import { scheduleCadenceText } from '../agent-settings/cadence'
 import { LastRun } from './LastRun'
-import { dispatchBadge, type AgentSchedule } from './schedules'
-import type { BuilderSchedules } from './useBuilderSchedules'
+import { dispatchBadge, type AgentSchedule } from '../agent-settings/schedules'
+import type { BuilderSchedules } from '../agent-settings/useBuilderSchedules'
 
 export function ScheduleRow({
   agentId,

@@ -4,7 +4,7 @@ import type { ApiClient } from '../../api/client'
 import { BuilderSection } from '../../patterns/BuilderShell'
 import { StandingInstructions } from '../personal-agent/StandingInstructions'
 import { standingApi, standingKeys } from '../personal-agent/standing'
-import { useSectionLink } from './sectionLink'
+import { useSectionLink } from '../agent-settings/sectionLink'
 import { pluralize } from '../../patterns/pluralize'
 
 export interface StandingSectionProps {

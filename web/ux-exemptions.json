@@ -260,7 +260,7 @@
       "kind": "not-a-page",
       "reason": "A search inside a picker, dialog, popover or side panel that ends when the choice is made; not a page list."
     },
-    "features/agent-builder/IngredientPicker.tsx": {
+    "features/agent-settings/IngredientPicker.tsx": {
       "kind": "not-a-page",
       "reason": "A search inside a picker, dialog, popover or side panel that ends when the choice is made; not a page list."
     },

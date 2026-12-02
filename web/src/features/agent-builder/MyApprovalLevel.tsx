@@ -14,7 +14,7 @@ import {
   withLimitNote,
   heldToLimit,
 } from '../me-profile/approvalLevelOptions'
-import type { autonomyApi } from './autonomyApi'
+import type { autonomyApi } from '../agent-settings/autonomyApi'
 
 const DEFAULT = 'default'
 

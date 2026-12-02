@@ -2,7 +2,7 @@ import { Collapsible, FormGroup, Label, TextInput } from '@keboola/design'
 import { ChevronRight } from '@keboola/design/icons'
 import { useId, type ReactNode } from 'react'
 import { IdentitySection } from './IdentitySection'
-import { addressHint, type BuilderAgent, type WorkingCopy } from './model'
+import { addressHint, type BuilderAgent, type WorkingCopy } from '../agent-settings/model'
 
 export interface ConfigPaneProps {
   agent: BuilderAgent

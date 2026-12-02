@@ -5,7 +5,7 @@ import { formBody } from '../store-upload/api'
 import { SessionRefused, type EngineDeps } from './builderEngine'
 import { IMAGE_UPLOAD_TIMEOUT_MS } from './attachments'
 import { MAX_MSG_CHARS, trimHistory } from './conversation'
-import type { MarketplaceItem } from './ingredients'
+import type { MarketplaceItem } from '../agent-settings/ingredients'
 
 export type TurnRequest = components['schemas']['BuilderTurnRequest']
 export type TurnReply = components['schemas']['AgentBuilderTurnOut']

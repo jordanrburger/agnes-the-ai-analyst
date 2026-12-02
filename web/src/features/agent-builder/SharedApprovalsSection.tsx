@@ -1,5 +1,5 @@
 import { BuilderSection } from '../../patterns/BuilderShell'
-import type { autonomyApi } from './autonomyApi'
+import type { autonomyApi } from '../agent-settings/autonomyApi'
 import { MyApprovalLevel } from './MyApprovalLevel'
 import type { SectionChrome } from './SectionLoadFailure'
 

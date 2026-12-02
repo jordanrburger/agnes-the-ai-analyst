@@ -5,11 +5,11 @@ import { GitAccessSection } from './GitAccessSection'
 import { RunsSection } from './RunsSection'
 import type { SectionChrome } from './SectionLoadFailure'
 import { TriggersSection } from './TriggersSection'
-import { AUTONOMY_KEYS, type AutonomyKey } from './autonomyModel'
-import { sectionId } from './sectionLink'
-import type { Autonomy } from './useAutonomy'
+import { AUTONOMY_KEYS, type AutonomyKey } from '../agent-settings/autonomyModel'
+import { sectionId } from '../agent-settings/sectionLink'
+import type { Autonomy } from '../agent-settings/useAutonomy'
 
-export { sectionId } from './sectionLink'
+export { sectionId } from '../agent-settings/sectionLink'
 
 export interface SectionOpenState {
   isOpen: (key: string) => boolean

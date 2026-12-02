@@ -5,8 +5,8 @@ import type { ApiClient } from '../../api/client'
 import { ApiError } from '../../api/errors'
 import { flashToast, toast } from '../../patterns/toast'
 import { fetchAgentDetail } from '../agents-list/agentQueries'
-import { agentBuilderApi } from './api'
-import { toolsetKey } from './useIngredients'
+import { agentBuilderApi } from '../agent-settings/api'
+import { toolsetKey } from '../agent-settings/useIngredients'
 import {
   NEW_AGENT_ID,
   displayName,
@@ -21,7 +21,7 @@ import {
   type IndexRow,
   type PageContext,
   type WorkingCopy,
-} from './model'
+} from '../agent-settings/model'
 
 export interface BuilderSearch {
   open?: string

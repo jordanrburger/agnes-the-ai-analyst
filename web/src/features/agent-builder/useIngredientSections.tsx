@@ -1,18 +1,22 @@
 import { useRouteContext } from '@tanstack/react-router'
 import { useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
-import { CapabilitiesSection } from './CapabilitiesSection'
-import { CapabilitiesPicker, KnowledgePicker, type PickerKind } from './IngredientPicker'
-import { KnowledgeSection } from './KnowledgeSection'
+import { CapabilitiesSection } from '../agent-settings/CapabilitiesSection'
+import {
+  CapabilitiesPicker,
+  KnowledgePicker,
+  type PickerKind,
+} from '../agent-settings/IngredientPicker'
+import { KnowledgeSection } from '../agent-settings/KnowledgeSection'
 import {
   NEW_AGENT_ID,
   type BuilderAgent,
   type IndexRow,
   type PageContext,
   type WorkingCopy,
-} from './model'
+} from '../agent-settings/model'
 import { SurfacesSection } from './SurfacesSection'
-import { useIngredients } from './useIngredients'
+import { useIngredients } from '../agent-settings/useIngredients'
 
 export interface IngredientSectionsInput {
   agent: BuilderAgent | null

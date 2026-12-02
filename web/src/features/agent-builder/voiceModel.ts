@@ -1,6 +1,6 @@
 import { ApiError } from '../../api/errors'
-import { errorCode } from './autonomyModel'
-import type { VoiceBody, VoiceSettings } from './moreApi'
+import { errorCode } from '../agent-settings/autonomyModel'
+import type { VoiceBody, VoiceSettings } from '../agent-settings/moreApi'
 import { pluralize } from '../../patterns/pluralize'
 
 export const VOICE_MESSAGES: Record<string, string> = {

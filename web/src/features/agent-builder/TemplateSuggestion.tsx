@@ -1,6 +1,6 @@
 import { ToggleGroup } from '@keboola/design'
 import { Note } from '../../patterns'
-import type { TemplateSchedule } from './schedules'
+import type { TemplateSchedule } from '../agent-settings/schedules'
 
 export function TemplateSuggestion({
   suggestion,

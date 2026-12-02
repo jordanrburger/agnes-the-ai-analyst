@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useId, useState, type ReactNode } from 'react'
 import { CodeBlock, ConfirmAction, CopyValue, Note, StateView } from '../../patterns'
 import { BuilderItem, BuilderSection } from '../../patterns/BuilderShell'
-import type { MoreApi } from './moreApi'
+import type { MoreApi } from '../agent-settings/moreApi'
 import type { SectionChrome } from './SectionLoadFailure'
 import {
   NO_POSTGRES,
@@ -35,7 +35,7 @@ import {
   type Purchase,
   type SpenderRef,
   type WalletSpending,
-} from './spendingModel'
+} from '../agent-settings/spendingModel'
 
 export interface SpendingAgent {
   id: string

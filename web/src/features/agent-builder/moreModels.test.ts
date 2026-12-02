@@ -10,7 +10,7 @@ import {
   updateModel,
   viewShape,
 } from './actionPolicyModel'
-import type { ActionTool } from './moreApi'
+import type { ActionTool } from '../agent-settings/moreApi'
 import {
   SPENDING_MESSAGES,
   createRequest,
@@ -18,7 +18,7 @@ import {
   updateRequest,
   withSpender,
   type Mandate,
-} from './spendingModel'
+} from '../agent-settings/spendingModel'
 import { voiceBody, voiceFormOf, voicePending } from './voiceModel'
 
 const mandate: Mandate = {

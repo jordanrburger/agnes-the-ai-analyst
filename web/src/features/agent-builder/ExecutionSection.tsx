@@ -16,9 +16,9 @@ import {
   type ExecForm,
   type RunReview,
   type Runtime,
-} from './autonomyModel'
+} from '../agent-settings/autonomyModel'
 import { SectionLoadFailure, type SectionChrome } from './SectionLoadFailure'
-import type { Autonomy } from './useAutonomy'
+import type { Autonomy } from '../agent-settings/useAutonomy'
 
 const RUNTIMES: { value: Runtime; label: string }[] = [
   { value: 'sandbox', label: 'Sandbox (shell and files)' },

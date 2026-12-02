@@ -22,7 +22,12 @@ import {
   viaLine,
   type AboutInfo,
 } from './aboutModel'
-import { displayName, type BuilderAgent, type IndexRow, type PageContext } from './model'
+import {
+  displayName,
+  type BuilderAgent,
+  type IndexRow,
+  type PageContext,
+} from '../agent-settings/model'
 import { PreviewPane } from './PreviewPane'
 import type { BuilderPreviewHandle } from './useBuilderPreview'
 import { ViaLine } from './ViaLine'

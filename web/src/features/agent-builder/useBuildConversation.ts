@@ -52,9 +52,14 @@ import {
   uploadImage,
   type TurnHandle,
 } from './conversationApi'
-import type { MarketplaceItem } from './ingredients'
-import { ingredientsApi } from './ingredientsApi'
-import { agentPayload, NEW_AGENT_ID, type BuilderAgent, type PageContext } from './model'
+import type { MarketplaceItem } from '../agent-settings/ingredients'
+import { ingredientsApi } from '../agent-settings/ingredientsApi'
+import {
+  agentPayload,
+  NEW_AGENT_ID,
+  type BuilderAgent,
+  type PageContext,
+} from '../agent-settings/model'
 
 export interface ConversationRow {
   role: 'user' | 'assistant'

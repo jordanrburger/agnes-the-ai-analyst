@@ -7,12 +7,12 @@ import {
   personalRunsSummary,
   usePersonalAgentSettings,
 } from './PersonalAgentRuns'
-import { ScheduleForm } from './ScheduleForm'
+import { ScheduleForm } from '../agent-settings/ScheduleForm'
 import { ScheduleRow } from './ScheduleRow'
-import { scheduleSummary, type TemplateSchedule } from './schedules'
+import { scheduleSummary, type TemplateSchedule } from '../agent-settings/schedules'
 import { TemplateSuggestion } from './TemplateSuggestion'
-import { useBuilderSchedules, type ScheduleDeepLink } from './useBuilderSchedules'
-import { useSectionLink } from './sectionLink'
+import { useBuilderSchedules, type ScheduleDeepLink } from '../agent-settings/useBuilderSchedules'
+import { useSectionLink } from '../agent-settings/sectionLink'
 
 export interface SchedulesSectionProps {
   number: number

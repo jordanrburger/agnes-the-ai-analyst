@@ -13,9 +13,9 @@ import {
   loadFailureSummary,
   mutationError,
   type Credential,
-} from './autonomyModel'
+} from '../agent-settings/autonomyModel'
 import { SectionLoadFailure, type SectionChrome } from './SectionLoadFailure'
-import { autonomyKey, type Autonomy } from './useAutonomy'
+import { autonomyKey, type Autonomy } from '../agent-settings/useAutonomy'
 
 const GIT_HOST = 'github.com'
 

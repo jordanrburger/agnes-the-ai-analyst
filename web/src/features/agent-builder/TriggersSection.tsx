@@ -33,10 +33,10 @@ import {
   type TriggerForm,
   type TriggerWithSecret,
   type Verifier,
-} from './autonomyModel'
+} from '../agent-settings/autonomyModel'
 import { WordSwitch } from './WordSwitch'
 import { SectionLoadFailure, type SectionChrome } from './SectionLoadFailure'
-import { autonomyKey, type Autonomy } from './useAutonomy'
+import { autonomyKey, type Autonomy } from '../agent-settings/useAutonomy'
 
 const VERIFIERS: { value: Verifier; label: string }[] = [
   { value: 'agnes', label: 'Agnes signature (any script)' },

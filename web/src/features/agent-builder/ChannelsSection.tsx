@@ -11,8 +11,8 @@ import {
   channelsSummary,
   otherChannelsWords,
   turnOffWarning,
-} from './channels'
-import { useSectionLink } from './sectionLink'
+} from '../agent-settings/channels'
+import { useSectionLink } from '../agent-settings/sectionLink'
 
 export interface ChannelsSectionProps {
   api: ApiClient

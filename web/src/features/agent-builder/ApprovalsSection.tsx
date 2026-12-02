@@ -15,11 +15,11 @@ import {
   staleText,
   type ApprovalGroup,
   type ApprovalItem,
-} from './autonomyModel'
+} from '../agent-settings/autonomyModel'
 import { MyApprovalLevel } from './MyApprovalLevel'
 import { WordSwitch } from './WordSwitch'
 import { SectionLoadFailure, type SectionChrome } from './SectionLoadFailure'
-import type { Autonomy } from './useAutonomy'
+import type { Autonomy } from '../agent-settings/useAutonomy'
 
 type Approvals = Autonomy['approvals']
 

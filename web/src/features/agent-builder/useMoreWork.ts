@@ -13,9 +13,9 @@ import {
   type Policy,
   type PolicyView,
 } from './actionPolicyModel'
-import { errorCode, type FailedSection } from './autonomyModel'
+import { errorCode, type FailedSection } from '../agent-settings/autonomyModel'
 import { fetchAgentDetail } from '../agents-list/agentQueries'
-import { moreApi } from './moreApi'
+import { moreApi } from '../agent-settings/moreApi'
 import { voiceBody, voiceError, voiceFormOf, voicePending, type VoiceForm } from './voiceModel'
 
 export const moreKey = (agentId: string, part: string) =>

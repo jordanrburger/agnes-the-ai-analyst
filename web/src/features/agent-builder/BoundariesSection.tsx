@@ -10,8 +10,8 @@ import {
   scopeItems,
   type AgentFacts,
   type DailyLimit,
-} from './autonomyModel'
-import { useSectionLink } from './sectionLink'
+} from '../agent-settings/autonomyModel'
+import { useSectionLink } from '../agent-settings/sectionLink'
 
 const NO_FACTS: AgentFacts = {
   model: '',

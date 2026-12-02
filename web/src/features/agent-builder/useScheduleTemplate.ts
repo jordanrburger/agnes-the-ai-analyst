@@ -3,13 +3,13 @@ import type { ApiClient } from '../../api/client'
 import { ApiError } from '../../api/errors'
 import { localTimeZone } from '../../patterns'
 import { toast } from '../../patterns/toast'
-import type { BuilderAgent, PageContext } from './model'
+import type { BuilderAgent, PageContext } from '../agent-settings/model'
 import {
   builderSchedulesApi,
   scheduleErrorMessage,
   templateSchedule,
   templateScheduleBodies,
-} from './schedules'
+} from '../agent-settings/schedules'
 
 export function useScheduleTemplate(
   api: ApiClient,

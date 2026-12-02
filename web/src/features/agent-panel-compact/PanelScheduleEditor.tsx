@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import { StateView } from '../../patterns'
-import { ScheduleForm } from '../agent-builder/ScheduleForm'
-import { useBuilderSchedules } from '../agent-builder/useBuilderSchedules'
+import { ScheduleForm } from '../agent-settings/ScheduleForm'
+import { useBuilderSchedules } from '../agent-settings/useBuilderSchedules'
 
 export type ScheduleTarget = { kind: 'new' } | { kind: 'edit'; id: string }
 

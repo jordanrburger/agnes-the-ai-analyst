@@ -1,7 +1,7 @@
 import type { ApiClient } from '../../api/client'
 import { ApiError, unwrap } from '../../api/errors'
 import type { components } from '../../api/schema'
-import { failureCode } from './channels'
+import { failureCode } from '../agent-settings/channels'
 import { pluralWord, pluralize } from '../../patterns/pluralize'
 
 export type RevisionList = components['schemas']['RevisionList']

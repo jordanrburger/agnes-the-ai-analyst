@@ -2,8 +2,15 @@ import { FormGroup, Label, Textarea, TextInput, ToggleGroup } from '@keboola/des
 import { useId } from 'react'
 import { Note } from '../../patterns'
 import { BuilderSection } from '../../patterns/BuilderShell'
-import { NAME_MAX, ROLE_MAX, TONE_LABEL, TONES, type BuilderAgent, type WorkingCopy } from './model'
-import { useSectionLink } from './sectionLink'
+import {
+  NAME_MAX,
+  ROLE_MAX,
+  TONE_LABEL,
+  TONES,
+  type BuilderAgent,
+  type WorkingCopy,
+} from '../agent-settings/model'
+import { useSectionLink } from '../agent-settings/sectionLink'
 
 export interface IdentitySectionProps {
   number: number

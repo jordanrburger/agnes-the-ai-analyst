@@ -1,6 +1,6 @@
 import { AppLink, StatusMark, relativeAgo } from '../../patterns'
 import { runStatus } from '../../patterns/statusWords'
-import type { AgentSchedule } from './schedules'
+import type { AgentSchedule } from '../agent-settings/schedules'
 import { pluralize } from '../../patterns/pluralize'
 
 const historyHref = (agentId: string, scheduleId: string) =>

@@ -30,10 +30,10 @@ import {
   type CancelOutcome,
   type Run,
   type RunPage,
-} from './autonomyModel'
+} from '../agent-settings/autonomyModel'
 import { reviewFacts, reviewNote } from '../agents-list/review'
 import { SectionLoadFailure, type SectionChrome } from './SectionLoadFailure'
-import { autonomyKey, type Autonomy } from './useAutonomy'
+import { autonomyKey, type Autonomy } from '../agent-settings/useAutonomy'
 import { TEXT_LINK } from '../../patterns/textLink'
 
 interface CancelState {
