@@ -576,6 +576,7 @@ FIXED_JOB_KINDS: dict[str, str] = {
     "artifacts-reconcile": "internal_job",
     "artifacts-refresh": "internal_job",
     "brain-fast-path": "internal_job",
+    "brain-score-run": "internal_job",
     "session-facets": "break_glass",
     "session-sensitivity-rate": "break_glass",
     "session-taxonomy-name": "break_glass",
