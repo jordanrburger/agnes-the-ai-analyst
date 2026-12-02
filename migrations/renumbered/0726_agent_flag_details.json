@@ -4,7 +4,8 @@
     "0727_chat_scoring_binding",
     "0728_brain_test_data",
     "0729_brain_test_held",
-    "0730_agent_flag_details"
+    "0730_brain_score_stories",
+    "0731_agent_flag_details"
   ],
-  "stamp": "0730_agent_flag_details"
+  "stamp": "0731_agent_flag_details"
 }

@@ -263,6 +263,7 @@ _AGENT_REFS: tuple[Ref, ...] = (
     *_moves("brain_score_attempts", "drift_decided_by"),
     *_moves("brain_test_data", "deleted_by"),
     *_moves("brain_test_held", "recipient"),
+    *_moves("brain_score_stories", "updated_by"),
     *_moves("agent_voice_settings", "updated_by"),
     *_moves("agent_webhooks", "owner_user_id"),
     *_moves("personal_agent_notices", "actor_user_id"),

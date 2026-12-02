@@ -1455,6 +1455,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/brain-score/runs/{run_id}/test-data": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["delete_run_test_data_api_admin_brain_score_runs__run_id__test_data_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/brain-score/sets": {
         parameters: {
             query?: never;
@@ -1578,6 +1594,22 @@ export interface paths {
         put?: never;
         post: operations["start_run_api_admin_brain_score_sets__set_id__runs_post"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/brain-score/sets/{set_id}/story": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_story_api_admin_brain_score_sets__set_id__story_get"];
+        put: operations["set_story_api_admin_brain_score_sets__set_id__story_put"];
+        post?: never;
+        delete: operations["remove_story_api_admin_brain_score_sets__set_id__story_delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -34483,6 +34515,34 @@ export interface components {
             score: number | null;
             title: string;
         };
+        BrainScoreStoryIn: {
+            steps: {
+                [key: string]: unknown;
+            }[];
+        };
+        BrainScoreStoryOut: {
+            digest: string;
+            set_id: string;
+            steps: components["schemas"]["BrainScoreStoryStepOut"][];
+            updated_at: string;
+            updated_by: string;
+        };
+        BrainScoreStoryPersonaOut: {
+            id: string;
+            label?: string | null;
+        };
+        BrainScoreStoryStepOut: {
+            checks: {
+                [key: string]: unknown;
+            }[];
+            kind: "chat" | "brain";
+            messages?: {
+                [key: string]: string;
+            }[] | null;
+            persona?: components["schemas"]["BrainScoreStoryPersonaOut"] | null;
+            position: number;
+            to?: string | null;
+        };
         BrainScoreSummaryOut: {
             change: number | null;
             needs_attention: components["schemas"]["BrainScoreAttentionOut"];
@@ -62586,6 +62646,47 @@ export interface operations {
             };
         };
     };
+    delete_run_test_data_api_admin_brain_score_runs__run_id__test_data_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_sets_api_admin_brain_score_sets_get: {
         parameters: {
             query?: {
@@ -63067,6 +63168,137 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["BrainScoreRunStartedOut"];
                 };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_story_api_admin_brain_score_sets__set_id__story_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                set_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrainScoreStoryOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_story_api_admin_brain_score_sets__set_id__story_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                set_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BrainScoreStoryIn"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrainScoreStoryOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_story_api_admin_brain_score_sets__set_id__story_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                set_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             401: {
                 headers: {
