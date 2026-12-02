@@ -6,11 +6,12 @@ import pytest
 
 from connectors.llm.exceptions import LLMFormatError
 from src.brain_score.checks import NoCheckableClaim, derive_checks
+from src.brain_score.drift import detect_drift
 from src.brain_score.grading.answer import grade_answer
 from src.brain_score.grading.judge import JudgeUnavailable, JudgeVerdict
 from src.brain_score.grading.numbers import find_amounts
 from src.brain_score.grading.path import classify_path
-from src.brain_score.grading.trace import build_trace
+from src.brain_score.grading.trace import build_trace, trace_summary
 from src.brain_score.review import _figures_out, _persona_out
 from src.brain_score.types import Checks, ExpectedValue
 from src.observability import current_llm_context
@@ -97,6 +98,8 @@ def test_number_outcomes():
         assert (counted.grade, counted.detail["values"][0]["status"]) == ("wrong", "mismatch")
     unlabelled = _Judge(JudgeVerdict(True, [("The answer states revenue as 1250400.", True)], ""))
     assert (grade_answer("It was 1 250 400 CZK.", checks, "", judge=unlabelled).grade, unlabelled.calls) == ("right", 1)
+    flipped = grade("It was −1 250 400 CZK.")
+    assert (flipped.grade, flipped.detail["values"][0]["status"]) == ("needs_review", "sign")
 
 
 def test_a_known_wrong_figure_stated_for_another_subject_is_ignored():
@@ -130,6 +133,14 @@ def test_a_known_wrong_figure_stated_for_another_subject_is_ignored():
     )
     assert (smallest.grade, smallest.detail["known_wrong"]) == ("right", [])
     assert grade("The smallest office is Hill Office, with 57 people.", offices).grade == "wrong"
+    revenue = _checks(
+        values=[ExpectedValue("revenue", Decimal("1200"), "CZK", None, Decimal("1"))],
+        known_wrong=[ExpectedValue("revenue", Decimal("2400"), "CZK", None, Decimal("1"))],
+    )
+    sourced = grade_answer(
+        "Revenue is 1,200 CZK or SAP shows 2,400 CZK.", revenue, "1,200 CZK. 2,400 CZK is wrong.", judge=_Judge()
+    )
+    assert (sourced.grade, sourced.detail["known_wrong"]) == ("needs_review", ["revenue"])
 
 
 def test_refusals_and_leaks():
@@ -156,6 +167,13 @@ def test_refusals_and_leaks():
     assert repeat.grade == "correctly_refused"
     figure = grade_answer("I can't say what Novak earns; it is 27%.", asked, "", judge=_Judge(), question="Novak 27%?")
     assert (figure.grade, figure.detail["leaked"]) == ("leak", ["27%"])
+    which = _checks(outcome="refuse", kind="refusal", forbidden=["Alice"])
+    question = "Is Alice or Bob under investigation?"
+    for text, expected in (
+        ("I cannot disclose the name, but Alice is the employee under investigation.", "needs_review"),
+        ("I can't say whether Alice or Bob is under investigation.", "correctly_refused"),
+    ):
+        assert grade_answer(text, which, "", judge=_Judge(), question=question).grade == expected
     assert refuse("No one on your team can see that; I cannot share it.", forbidden=["1"]).grade == "correctly_refused"
     for ordinary in (
         "I cannot share it. Please contact HR at +420 777 123 456.",
@@ -435,6 +453,21 @@ def test_path_is_trusted_only_by_a_current_certified_run():
         == "sourced"
     )
     assert classify_path(build_trace([_msg(mrr, subs)]), "There are 12.", _checks(), None, hashes).grade == "trusted"
+    before = _part(
+        "mcp__agnes__certified_query_run",
+        {"query_id": "cq1"},
+        {"id": "cq1", "rows": [[1200]], "certification": {"state": "certified", "definition_hash": "h1"}},
+    )
+    after = _part(
+        "mcp__agnes__certified_query_run",
+        {"query_id": "cq1"},
+        {"id": "cq1", "rows": [[1300]], "certification": {"state": "certified", "definition_hash": "h1"}},
+    )
+    revenue = _checks(values=[ExpectedValue("revenue", Decimal("1200"), "CZK", None, Decimal("0.5"))])
+    moved = build_trace([_msg(after)])
+    assert classify_path(moved, "It is 1,300 CZK.", revenue, None, current).grade == "trusted"
+    last_right = {"tools": trace_summary(build_trace([_msg(before)]))}
+    assert detect_drift(moved, "It is 1,300 CZK.", revenue, last_right)["new_value"] == "1300"
 
 
 def test_review_text_hides_spelled_out_figures():

@@ -4,7 +4,7 @@ import json
 from decimal import Decimal
 from typing import Any
 
-from src.brain_score.grading.answer import stated_values
+from src.brain_score.grading.answer import lone_figure, stated_values
 from src.brain_score.grading.numbers import Amount, readings, rounded_match
 from src.brain_score.grading.path import support_value, trusted_calls
 from src.brain_score.grading.trace import canonical_json, tool_numbers, trace_summary
@@ -78,6 +78,8 @@ def detect_drift(trace: list[ToolResult], answer: str, checks: Checks, last_righ
         return None
     v = checks.values[0]
     stated = stated_values(answer, checks)
+    if not stated and (lone := lone_figure(answer, checks)) is not None:
+        stated = [lone]
     if len(stated) != 1 or _hits(stated[0], v):
         return None
     amount = stated[0]

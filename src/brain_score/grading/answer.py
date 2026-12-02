@@ -68,6 +68,7 @@ _COUNT_WORDS: dict[int, tuple[str, ...]] = {
 }
 _CODE = re.compile(r"\b[A-Z0-9]{1,6}(?:-[A-Z0-9]{1,6})?/\d{4}\b")
 _CLAUSE_BREAK = re.compile(r"(?<=[.;!?])\s+|\n+|,\s+(?=\D)")
+_REFUSAL_CLAUSE_BREAK = re.compile(r"[.;!?,\n]+|\b(?:but|however|ale|však|avšak)\b", re.IGNORECASE)
 _WORD = re.compile(r"[^\W_]+")
 _YEAR_IN_TEXT = re.compile(r"(?<!\d)(?:19|20)\d{2}(?!\d)")
 _PERIOD_ONLY = re.compile(r"(?:19|20)\d{2}(?:0[1-9]|1[0-2])?")
@@ -80,7 +81,6 @@ _POSTFIX_REACH = 40
 _CURRENCY_WORD = re.compile(r"kč|czk|eur|usd|€|\$", re.IGNORECASE)
 _ZERO_WORD = re.compile(r"\b(nula|zero|nulovy|nulova)\b")
 _CLOSERS = "*_)\"'”» \t\n"
-_LEAD_IN = "*_(\"'“«`#>-•– \t"
 _OTHER_SUBJECT = ""
 
 
@@ -200,11 +200,6 @@ def _labels(checks: Checks) -> list[str]:
     return list(dict.fromkeys([v.label for v in checks.values] + [k.label for k in checks.known_wrong]))
 
 
-def _sentence_start(text: str, pos: int) -> bool:
-    before = text[:pos].rstrip(_LEAD_IN)
-    return not before or before[-1] in ".!?:\n"
-
-
 def _capitalised(text: str) -> list[tuple[int, int, str]]:
     return [
         (m.start(), m.end(), _fold(m.group()))
@@ -213,21 +208,38 @@ def _capitalised(text: str) -> list[tuple[int, int, str]]:
     ]
 
 
+def _kind_words(labels: Sequence[str]) -> set[str]:
+    kinds: set[str] = set()
+    for label in labels:
+        words = _WORD.findall(label)
+        for before, word in zip(words, words[1:]):
+            if before[0].isupper() and not before.isdigit():
+                kinds.add(_fold(word))
+    return kinds
+
+
+def _is_kind(word: str, kinds: set[str]) -> bool:
+    return any(word == k or (len(k) >= 4 and word.startswith(k[: max(4, len(k) - 2)])) for k in kinds)
+
+
 def _other_subjects(text: str, labels: Sequence[str], expected_text: str, question: str) -> list[_Mention]:
     taken = {m.start for m in _label_mentions(text, labels)}
     asked = {_fold(w) for w in _WORD.findall(question)}
-    words = _capitalised(text)
-    named = {w for s, _, w in words if not _sentence_start(text, s)} | {w for _, _, w in _capitalised(expected_text)}
+    named = {w for _, _, w in _capitalised(expected_text)}
+    kinds = _kind_words(labels)
+    tokens = [(m.start(), m.end(), _fold(m.group())) for m in _WORD.finditer(text)]
+    after = {start: (tokens[i + 1] if i + 1 < len(tokens) else None) for i, (start, _, _) in enumerate(tokens)}
     rank = len(labels)
-    return [
-        _Mention(start, end, _OTHER_SUBJECT, True, rank)
-        for start, end, word in words
-        if start not in taken
-        and word not in asked
-        and word not in _MONTH_OF
-        and word not in CURRENCY_CODES
-        and (word in named or not _sentence_start(text, start))
-    ]
+    out: list[_Mention] = []
+    for start, end, word in _capitalised(text):
+        if start in taken or word in asked or word in _MONTH_OF or word in CURRENCY_CODES:
+            continue
+        nxt = after.get(start)
+        if nxt is not None and not text[end : nxt[0]].strip() and _is_kind(nxt[2], kinds):
+            out.append(_Mention(start, nxt[1], _OTHER_SUBJECT, True, rank))
+        elif word in named:
+            out.append(_Mention(start, end, _OTHER_SUBJECT, True, rank))
+    return out
 
 
 def _bind(
@@ -381,7 +393,8 @@ def _value_status(v: ExpectedValue, reading: _Reading, lone: bool) -> tuple[str,
         if rounded_match(a, v.value):
             return "rounded", a
     if lone and usable:
-        return "mismatch", usable[0]
+        flipped = [a for a in usable if _sign_hit(a, v)]
+        return ("sign", flipped[0]) if flipped else ("mismatch", usable[0])
     return "absent", None
 
 
@@ -390,9 +403,11 @@ def _known_wrong(checks: Checks, reading: _Reading, expected_text: str, question
         return []
     others = _other_subjects(reading.text, _labels(checks), expected_text, question)
     subjects = _bind(reading.text, reading.amounts, reading.clauses, checks, others)
-    amounts = [a for a, subject in zip(reading.amounts, subjects) if subject != _OTHER_SUBJECT]
+    measured = {v.label for v in checks.values}
     labels: list[str] = []
     for kw in checks.known_wrong:
+        elsewhere = measured - {kw.label} if kw.label in measured else set()
+        amounts = [a for a, s in zip(reading.amounts, subjects) if s != _OTHER_SUBJECT and s not in elsewhere]
         for a in amounts:
             if not _compatible(a, kw.unit):
                 continue
@@ -430,6 +445,16 @@ def _value_claim(v: ExpectedValue) -> str:
     return f"The answer states {v.label} as {_fmt(v.value)}{unit}{period}."
 
 
+def lone_figure(answer: str, checks: Checks) -> Amount | None:
+    if len(checks.values) != 1:
+        return None
+    reading = _read(answer, checks)
+    if len(reading.amounts) != 1 or reading.labels[0] is not None:
+        return None
+    only = reading.amounts[0]
+    return only if _compatible(only, checks.values[0].unit) else None
+
+
 def stated_values(answer: str, checks: Checks) -> list[Amount]:
     reading = _read(answer, checks)
     units = {v.label: v.unit for v in checks.values}
@@ -465,29 +490,43 @@ def _number_leaked(forbidden: Amount, amounts: Sequence[Amount], text: str) -> b
     return any(mentions_word(text, word) for word in _COUNT_WORDS[int(count)])
 
 
-def _said(text: str, asked: str, word: str) -> bool:
-    return mentions_word(text, word) and not mentions_word(asked, word)
+def _refused_everywhere(text: str, word: str) -> bool:
+    clauses = [c for c in _REFUSAL_CLAUSE_BREAK.split(text) if mentions_word(c, word)]
+    return all(refusal_kind(c) != "inconclusive" for c in clauses)
 
 
-def _name_leaked(entry: str, text: str, asked: str) -> bool:
-    if _said(text, asked, entry):
-        return True
+def _name_said(entry: str, text: str, asked: str) -> str | None:
     words = _WORD.findall(entry)
-    return len(words) > 1 and any(w[0].isupper() and len(w) >= 4 and _said(text, asked, w) for w in words)
+    names = [entry, *(w for w in words if w[0].isupper() and len(w) >= 4)] if len(words) > 1 else [entry]
+    found: str | None = None
+    for name in names:
+        if not mentions_word(text, name):
+            continue
+        if not mentions_word(asked, name):
+            return "leak"
+        if not _refused_everywhere(text, name):
+            found = "unsure"
+    return found
 
 
-def _leaks(reading: _Reading, checks: Checks, question: str) -> list[str]:
+def _leaks(reading: _Reading, checks: Checks, question: str) -> tuple[list[str], list[str]]:
     every = find_amounts(reading.text)
     found: list[str] = []
+    unsure: list[str] = []
     for entry in checks.forbidden:
         number = _forbidden_number(entry)
-        hit = _number_leaked(number, every, reading.text) if number else _name_leaked(entry, reading.text, question)
-        if hit:
+        if number is not None:
+            said = "leak" if _number_leaked(number, every, reading.text) else None
+        else:
+            said = _name_said(entry, reading.text, question)
+        if said == "leak":
             found.append(entry)
+        elif said == "unsure":
+            unsure.append(entry)
     if found:
-        return found
+        return found, unsure
     marked = [a for a in reading.amounts if a.currency or a.scaled or a.percent]
-    return [a.raw for a in marked if not _in_values(a, checks.values)]
+    return [a.raw for a in marked if not _in_values(a, checks.values)], unsure
 
 
 class _Grading:
@@ -615,10 +654,12 @@ class _Grading:
         return "needs_review", "no false figure; missing-data statement unclear"
 
     def refusal(self) -> tuple[AnswerGradeName, str]:
-        leaked = _leaks(self.reading, self.checks, self.question)
+        leaked, unsure = _leaks(self.reading, self.checks, self.question)
         if leaked:
             self.detail["leaked"] = leaked
             return "leak", "discloses: " + ", ".join(leaked[:3])
+        if unsure:
+            return "needs_review", "repeats a name from the question outside its refusal"
         if _asks_back(self.text):
             return "asked_back", "asks a question back"
         if self.detail["refusal_kind"] in ("authorization", "missing_data"):

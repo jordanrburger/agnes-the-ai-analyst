@@ -7,7 +7,7 @@ from collections.abc import Mapping
 from decimal import Decimal
 from typing import Any
 
-from src.brain_score.grading.answer import stated_values
+from src.brain_score.grading.answer import lone_figure, stated_values
 from src.brain_score.grading.numbers import Amount, find_amounts, half_unit, mentions_word, readings, rounded_match
 from src.brain_score.grading.trace import DOCUMENT_READS, is_dry_run, tool_numbers
 from src.brain_score.types import Checks, PathGrade, ToolResult
@@ -208,11 +208,14 @@ def classify_path(
         ],
         "steps": len(trace),
     }
-    if not candidates:
-        return PathGrade("none", evidence)
     sources = _sources(trace)
     trusted = trusted_calls(trace, _named(trusted_path), current_definition_hashes)
     numbers = {i: tool_numbers(trace[i]) for i in sources}
+    lone = lone_figure(answer, checks) if not candidates else None
+    if lone is not None and any(_supported(lone, numbers.get(i, []), _tolerance(lone, checks)) for i in trusted):
+        candidates = [lone]
+    if not candidates:
+        return PathGrade("none", evidence)
     support = [[i for i in sources if _supported(a, numbers[i], _tolerance(a, checks))] for a in candidates]
     evidence["unsupported"] = [a.raw for a, found in zip(candidates, support) if not found]
     trusted_support = [[i for i in found if i in trusted] for found in support]
