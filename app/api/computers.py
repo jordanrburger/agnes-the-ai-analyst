@@ -430,7 +430,7 @@ async def hibernate_computer(computer_id: str, user: dict = Depends(_caller)) ->
     row = await asyncio.to_thread(owned_computer, computer_id, user)
     await release_idle_conversations(row["id"])
     with _mapped():
-        return _out(await asyncio.to_thread(service.hibernate, row))
+        return await asyncio.to_thread(_out, await asyncio.to_thread(service.hibernate, row))
 
 
 @router.get(
@@ -474,7 +474,7 @@ async def restore_computer_snapshot(
         await asyncio.to_thread(service.check_restore, row, name)
     await release_idle_conversations(row["id"])
     with _mapped():
-        return _out(await asyncio.to_thread(service.restore_snapshot, row, name))
+        return await asyncio.to_thread(_out, await asyncio.to_thread(service.restore_snapshot, row, name))
 
 
 @router.post(
@@ -489,7 +489,7 @@ async def reset_computer(computer_id: str, request: Request, user: dict = Depend
         await asyncio.to_thread(service.check_reset, row)
     await release_idle_conversations(row["id"])
     with _mapped():
-        return _out(await asyncio.to_thread(service.reset, row))
+        return await asyncio.to_thread(_out, await asyncio.to_thread(service.reset, row))
 
 
 @router.delete(
@@ -572,7 +572,7 @@ async def hand_back(
     updated, session_id = await asyncio.to_thread(hand.hand_back, row, user)
     if session_id and await asyncio.to_thread(_session_of, session_id, user):
         await _resume(request, session_id, hand.resume_text(body.note if body is not None else ""), user)
-    return _out(updated)
+    return await asyncio.to_thread(_out, updated)
 
 
 async def _reopen(request: Request, row: dict, requested_at: str | None, user: dict) -> ComputerOut:
@@ -583,7 +583,7 @@ async def _reopen(request: Request, row: dict, requested_at: str | None, user: d
     if not await _deliver(request, session_id, hand.reopen_text(), user):
         raise HTTPException(status_code=409, detail="reopen_not_delivered")
     updated = await asyncio.to_thread(hand.close_reopened, row, user, requested_at)
-    return _out(updated)
+    return await asyncio.to_thread(_out, updated)
 
 
 def _automatic_msg_id() -> str:
