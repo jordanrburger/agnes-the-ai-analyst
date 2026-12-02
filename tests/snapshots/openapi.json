@@ -37211,6 +37211,16 @@
           },
           "run": {
             "$ref": "#/components/schemas/BrainScoreRunOut"
+          },
+          "story": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BrainScoreStoryResultOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -37475,6 +37485,16 @@
           "questions": {
             "title": "Questions",
             "type": "integer"
+          },
+          "story": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BrainScoreStoryPlanOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -37917,6 +37937,66 @@
         "title": "BrainScoreStoryPersonaOut",
         "type": "object"
       },
+      "BrainScoreStoryPlanOut": {
+        "properties": {
+          "chats": {
+            "title": "Chats",
+            "type": "integer"
+          },
+          "estimate_usd": {
+            "title": "Estimate Usd",
+            "type": "number"
+          }
+        },
+        "required": [
+          "chats",
+          "estimate_usd"
+        ],
+        "title": "BrainScoreStoryPlanOut",
+        "type": "object"
+      },
+      "BrainScoreStoryResultOut": {
+        "properties": {
+          "checks_ok": {
+            "title": "Checks Ok",
+            "type": "integer"
+          },
+          "checks_total": {
+            "title": "Checks Total",
+            "type": "integer"
+          },
+          "first_failed_step": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Failed Step"
+          },
+          "not_checked": {
+            "title": "Not Checked",
+            "type": "integer"
+          },
+          "steps": {
+            "items": {
+              "$ref": "#/components/schemas/BrainScoreStoryStepResultOut"
+            },
+            "title": "Steps",
+            "type": "array"
+          }
+        },
+        "required": [
+          "checks_ok",
+          "checks_total",
+          "not_checked",
+          "steps"
+        ],
+        "title": "BrainScoreStoryResultOut",
+        "type": "object"
+      },
       "BrainScoreStoryStepOut": {
         "properties": {
           "checks": {
@@ -37984,6 +38064,43 @@
           "kind"
         ],
         "title": "BrainScoreStoryStepOut",
+        "type": "object"
+      },
+      "BrainScoreStoryStepResultOut": {
+        "properties": {
+          "checks": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Checks",
+            "type": "array"
+          },
+          "kind": {
+            "enum": [
+              "chat",
+              "brain"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "outcome": {
+            "additionalProperties": true,
+            "title": "Outcome",
+            "type": "object"
+          },
+          "position": {
+            "title": "Position",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "position",
+          "kind",
+          "outcome",
+          "checks"
+        ],
+        "title": "BrainScoreStoryStepResultOut",
         "type": "object"
       },
       "BrainScoreSummaryOut": {

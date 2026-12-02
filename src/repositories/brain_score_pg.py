@@ -538,6 +538,26 @@ class BrainScoreRepository:
                 )
         return self.get_story(set_id) or {}
 
+    def story_results(self, run_id: str) -> list[dict]:
+        with self._engine.connect() as conn:
+            return _rows(
+                conn.execute(
+                    sa.text("SELECT * FROM brain_score_story_results WHERE run_id = :r ORDER BY position"),
+                    {"r": run_id},
+                )
+            )
+
+    def record_story_result(self, run_id: str, position: int, *, kind: str, outcome: dict, checks: list) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "INSERT INTO brain_score_story_results (run_id, position, kind, outcome, checks) "
+                    "VALUES (:r, :p, :k, CAST(:o AS jsonb), CAST(:c AS jsonb)) ON CONFLICT (run_id, position) "
+                    "DO UPDATE SET outcome = EXCLUDED.outcome, checks = EXCLUDED.checks, finished_at = now()"
+                ),
+                {"r": run_id, "p": position, "k": kind, "o": json.dumps(outcome), "c": json.dumps(checks)},
+            )
+
     def remove_story(self, set_id: str) -> bool:
         with self._engine.begin() as conn:
             result = conn.execute(sa.text("DELETE FROM brain_score_stories WHERE set_id = :s"), {"s": set_id})

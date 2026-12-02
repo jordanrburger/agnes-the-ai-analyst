@@ -19,6 +19,8 @@ from src.brain_score import plan as planning
 from src.brain_score.checks import summarize
 from src.brain_score.grading.numbers import Amount, find_amounts
 from src.brain_score.score import aggregate_repeats, attempt_points, compute_breakdown
+from src.brain_score.story_phase import story_chats, story_estimate_usd
+from src.brain_score.story_phase import summary as story_summary
 from src.brain_score.service import BrainScoreRefusal, run_row, run_rows
 from src.brain_score.types import Breakdown, Checks, PairResult
 from src.repositories import brain_score_repo, chat_message_repo, jobs_repo
@@ -152,6 +154,11 @@ def start_run(
             f"A run asks at most {planning.MAX_ANSWERS_PER_RUN} answers; this one would ask {len(plan.slots)}. "
             "Choose fewer people or questions.",
         )
+    if plan.story_blocked:
+        reasons = " ".join(str(b["reason"]) for b in plan.story_blocked)
+        raise BrainScoreRefusal(
+            409, "story_persona_blocked", f"The set's story speaks as someone this run cannot use. {reasons}"
+        )
     budget = (
         budget_usd
         if budget_usd is not None
@@ -175,6 +182,11 @@ def start_run(
             "per_answer_usd": _usd(plan.per_answer_usd),
             "budget_usd": _usd(budget),
             "blocked_personas": plan.blocked_personas,
+            **(
+                {"story": {"chats": story_chats(plan.story), "estimate_usd": _usd(story_estimate_usd(plan.story))}}
+                if plan.story
+                else {}
+            ),
         }
     try:
         run, created = repo.create_run(
@@ -408,6 +420,7 @@ def run_detail(run_id: str) -> dict:
         "grid": grid,
         "questions": _run_questions(run, plan, attempts),
         "personas": _run_personas(run, plan, attempts),
+        **({"story": story_summary(run_id)} if plan.story else {}),
     }
 
 

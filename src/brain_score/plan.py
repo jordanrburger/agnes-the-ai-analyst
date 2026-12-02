@@ -32,6 +32,8 @@ class Plan:
     blocked_personas: list[dict] = field(default_factory=list)
     per_answer_usd: Decimal = DEFAULT_ATTEMPT_USD
     questions: dict[str, dict] = field(default_factory=dict)
+    story: dict | None = None
+    story_blocked: list[dict] = field(default_factory=list)
 
     def to_json(self) -> dict:
         return {
@@ -45,6 +47,8 @@ class Plan:
             "blocked_personas": [dict(b) for b in self.blocked_personas],
             "per_answer_usd": str(self.per_answer_usd),
             "questions": {k: dict(v) for k, v in self.questions.items()},
+            "story": self.story,
+            "story_blocked": [dict(b) for b in self.story_blocked],
         }
 
     @classmethod
@@ -60,6 +64,8 @@ class Plan:
             blocked_personas=[dict(b) for b in data.get("blocked_personas") or []],
             per_answer_usd=Decimal(str(data.get("per_answer_usd") or DEFAULT_ATTEMPT_USD)),
             questions={str(k): dict(v) for k, v in (data.get("questions") or {}).items()},
+            story=data.get("story"),
+            story_blocked=[dict(b) for b in data.get("story_blocked") or []],
         )
 
 
@@ -156,9 +162,30 @@ def select_pairs(set_id: str, *, caller_user_id: str, persona_ids: list[str] | N
     return Selection(pairs, slots, versions, outcomes, blocked, asked)
 
 
+def _story_blocked(story: dict | None, caller_user_id: str) -> list[dict]:
+    if not story:
+        return []
+    repo = brain_score_repo()
+    speakers = {step["persona_id"] for step in story["steps"] if step["kind"] == "chat"}
+    blocked = []
+    for persona_id in sorted(speakers):
+        persona = repo.get_persona(persona_id)
+        if persona is None or persona.get("archived_at") is not None:
+            blocked.append(
+                {"persona_id": persona_id, "code": "persona_removed", "reason": "A story speaker left the set."}
+            )
+        elif (found := _blocked(persona, caller_user_id)) is not None:
+            blocked.append(found)
+    return blocked
+
+
 def build_plan(set_id: str, *, caller_user_id: str, persona_ids: list[str] | None) -> Plan:
+    from src.brain_score.story_phase import story_estimate_usd, story_snapshot
+
     chosen = select_pairs(set_id, caller_user_id=caller_user_id, persona_ids=persona_ids)
     per_answer, estimate = estimate_plan(set_id, len(chosen.slots))
+    story = story_snapshot(set_id)
+    estimate = (estimate + story_estimate_usd(story)).quantize(_CENT, rounding=ROUND_CEILING)
     return Plan(
         pairs=chosen.pairs,
         slots=chosen.slots,
@@ -170,18 +197,23 @@ def build_plan(set_id: str, *, caller_user_id: str, persona_ids: list[str] | Non
         blocked_personas=chosen.blocked_personas,
         per_answer_usd=per_answer,
         questions=chosen.questions,
+        story=story,
+        story_blocked=_story_blocked(story, caller_user_id),
     )
 
 
 def plan_hash(plan: Plan) -> str:
+    hashed: dict = {
+        "slots": sorted(list(s) for s in plan.slots),
+        "questions": {k: [v.get("question"), v.get("trusted_path")] for k, v in plan.questions.items()},
+        "weights": asdict(plan.weights),
+        "grader_version": GRADER_VERSION,
+        "judge_version": JUDGE_VERSION,
+    }
+    if plan.story:
+        hashed["story"] = plan.story["digest"]
     canonical = json.dumps(
-        {
-            "slots": sorted(list(s) for s in plan.slots),
-            "questions": {k: [v.get("question"), v.get("trusted_path")] for k, v in plan.questions.items()},
-            "weights": asdict(plan.weights),
-            "grader_version": GRADER_VERSION,
-            "judge_version": JUDGE_VERSION,
-        },
+        hashed,
         sort_keys=True,
         separators=(",", ":"),
     )

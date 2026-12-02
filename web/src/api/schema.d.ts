@@ -34532,6 +34532,7 @@ export interface components {
             personas: components["schemas"]["BrainScoreRunPersonaOut"][];
             questions: components["schemas"]["BrainScoreRunQuestionOut"][];
             run: components["schemas"]["BrainScoreRunOut"];
+            story?: components["schemas"]["BrainScoreStoryResultOut"] | null;
         };
         BrainScoreRunListOut: {
             data: components["schemas"]["BrainScoreRunOut"][];
@@ -34570,6 +34571,7 @@ export interface components {
             people: number;
             per_answer_usd: number;
             questions: number;
+            story?: components["schemas"]["BrainScoreStoryPlanOut"] | null;
         };
         BrainScoreRunQuestionOut: {
             id: string;
@@ -34644,6 +34646,17 @@ export interface components {
             id: string;
             label?: string | null;
         };
+        BrainScoreStoryPlanOut: {
+            chats: number;
+            estimate_usd: number;
+        };
+        BrainScoreStoryResultOut: {
+            checks_ok: number;
+            checks_total: number;
+            first_failed_step?: string | null;
+            not_checked: number;
+            steps: components["schemas"]["BrainScoreStoryStepResultOut"][];
+        };
         BrainScoreStoryStepOut: {
             checks: {
                 [key: string]: unknown;
@@ -34655,6 +34668,16 @@ export interface components {
             persona?: components["schemas"]["BrainScoreStoryPersonaOut"] | null;
             position: number;
             to?: string | null;
+        };
+        BrainScoreStoryStepResultOut: {
+            checks: {
+                [key: string]: unknown;
+            }[];
+            kind: "chat" | "brain";
+            outcome: {
+                [key: string]: unknown;
+            };
+            position: number;
         };
         BrainScoreSummaryOut: {
             change: number | null;
