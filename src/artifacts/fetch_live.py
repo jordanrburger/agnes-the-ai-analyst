@@ -12,7 +12,7 @@ from datetime import UTC, date, datetime
 from typing import Any
 from uuid import uuid4
 
-from src.artifacts import row_cap
+from src.artifacts import query_timing, row_cap
 from src.artifacts.errors import ArtifactError
 
 log = logging.getLogger(__name__)
@@ -364,7 +364,7 @@ def _sql(ctx: Context, run: Any) -> dict[str, dict]:
     return run_fetch_sql(tables, queries, deadline=ctx.deadline, limits=ctx.live.limits)
 
 
-def _entries(ctx: Context, run: Any) -> dict[str, dict]:
+def _entries(ctx: Context, run: Any, sql_ms: dict[str, int] | None = None) -> dict[str, dict]:
     if ctx.watch is not None and not ctx.watch.proceed():
         return ctx.failed(
             Failure(BUSY, "refresh_stopped", "this refresh stopped before these numbers were computed"), run
@@ -379,6 +379,17 @@ def _entries(ctx: Context, run: Any) -> dict[str, dict]:
     except Exception:
         log.warning("artifacts: the SQL step over fetches of %s failed", ctx.artifact.get("id"), exc_info=True)
         results = {}
+    if sql_ms is not None:
+        sql_ms.update(
+            {
+                name: took
+                for name, result in results.items()
+                if isinstance(result, dict)
+                and isinstance(took := result.get("duration_ms"), int)
+                and not isinstance(took, bool)
+                and took >= 0
+            }
+        )
     completeness = _completeness(run)
     out: dict[str, dict] = {}
     for query in fetch_queries(ctx.manifest):
@@ -515,6 +526,7 @@ def _execute(ctx: Context, lease: str | None = None) -> dict[str, dict]:
 
     ctx.progress = _recorder(ctx, lease)
     recorder = ctx.progress
+    started = query_timing.start()
     run = _without_memo(
         lambda: run_async(
             run_fetches(
@@ -531,9 +543,17 @@ def _execute(ctx: Context, lease: str | None = None) -> dict[str, dict]:
             )
         )
     )
+    fetch_ms = query_timing.elapsed_ms(started)
     if recorder is not None:
         recorder.computing()
-    return _entries(ctx, run)
+    sql_ms: dict[str, int] = {}
+    entries = _entries(ctx, run, sql_ms)
+    return {
+        name: query_timing.stamped_ms(
+            entry, fetch_ms + sql_ms[name] if name in sql_ms else query_timing.elapsed_ms(started), ctx.attempt
+        )
+        for name, entry in entries.items()
+    }
 
 
 def cache_key(artifact: dict, manifest: Any, viewer: dict, key_part: str) -> str:
@@ -619,7 +639,7 @@ class Batch:
         if ctx is None:
             return self.entries
         if _clock() >= ctx.deadline:
-            return ctx.failed(_late())
+            return self._failed(ctx, _late(), self.entries)
 
         def recheck() -> Failure | None:
             failure = gate_failure(ctx.manifest, ctx.viewer, ctx.artifact)
@@ -635,15 +655,22 @@ class Batch:
 
         failure = fresh(recheck)
         if failure is not None:
-            return ctx.failed(failure)
+            return self._failed(ctx, failure, self.entries)
         if _clock() >= ctx.deadline:
-            return ctx.failed(_late())
+            return self._failed(ctx, _late(), self.entries)
         return self.entries
+
+    @staticmethod
+    def _failed(ctx: Context, failure: Failure, measured: dict[str, dict]) -> dict[str, dict]:
+        return {
+            name: {**entry, **query_timing.failed_attempt(measured.get(name))}
+            for name, entry in ctx.failed(failure).items()
+        }
 
     def commit(self, conn: Any, entries: dict[str, dict]) -> dict[str, dict]:
         ctx = self.ctx
         if ctx is not None and _clock() >= ctx.deadline:
-            return ctx.failed(_late())
+            return self._failed(ctx, _late(), entries)
         if ctx is None or not self.store or self.lease is None:
             return entries
         live = ctx.live
@@ -655,7 +682,7 @@ class Batch:
         if str(latest.get("refreshed_at") or "") > ctx.attempt:
             return entries
         if _clock() >= ctx.deadline:
-            return ctx.failed(_late())
+            return self._failed(ctx, _late(), entries)
         payload = {
             "refreshed_at": ctx.attempt,
             "committed_at": datetime.now(UTC).isoformat(),

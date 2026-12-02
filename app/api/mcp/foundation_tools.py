@@ -450,6 +450,19 @@ def _with_share_markdown(row: Any) -> Any:
     return with_share_markdown(row)
 
 
+_NO_CHIEF_OF_STAFF_CODES = frozenset({"chief_of_staff_disabled", "chief_of_staff_not_available"})
+
+
+def _no_chief_of_staff(r: httpx.Response) -> bool:
+    if r.status_code not in (404, 409):
+        return False
+    try:
+        detail = r.json().get("detail")
+    except ValueError:
+        return False
+    return isinstance(detail, dict) and detail.get("code") in _NO_CHIEF_OF_STAFF_CODES
+
+
 def _raise_for_status_with_detail(r: httpx.Response, *, cut_link_hint: bool = True, not_found_hint: str = "") -> None:
     """``raise_for_status()`` that keeps the response body in the message.
 
@@ -1833,6 +1846,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "artifact_comment_status",
     "artifact_share",
     "artifact_data",
+    "artifact_data_status",
     "artifact_refresh",
     "artifact_data_settings",
     # Ask Agnes in Artifacts, phase 1 (spec 2026-09-27): an agent's read
@@ -14771,9 +14785,9 @@ def register_foundation_tools(
     async def agent_ask(prompt: str, slug: str = "", timeout_s: int = 120) -> dict:
         """One-shot synchronous request/response over one of your agents.
 
-        Leave ``slug`` empty to ask your Chief of Staff, the personal agent
-        bound to you (when the instance has the ``chief_of_staff`` switch on):
-        it answers with your own context, connections and memory.
+        Leave ``slug`` empty to ask your default agent, which is your Chief of
+        Staff when the instance has the ``chief_of_staff`` switch on: it
+        answers with your own context, connections and memory.
 
         Sync-only: this tool never sets ``background: true`` and does not
         poll ``GET /api/v1/jobs/{id}`` for you. If the run outlasts
@@ -14817,7 +14831,8 @@ def register_foundation_tools(
         Args:
             prompt:    The input to send to the agent.
             slug:      Agent slug (from ``agent_list``); empty asks your
-                       Chief of Staff (``GET /api/v1/me/chief-of-staff``).
+                       default agent, your Chief of Staff when that switch is on
+                       (``GET /api/v1/me/chief-of-staff``).
             timeout_s: Max seconds to wait for a synchronous answer
                        (default 120, clamped to [1, 600] server-side).
 
@@ -14832,8 +14847,16 @@ def register_foundation_tools(
         async with _self_call_client() as c:
             if not slug.strip():
                 own = await c.get(f"{base_url}/api/v1/me/chief-of-staff", headers=headers_fn(), timeout=30)
-                _raise_for_status_with_detail(own)
-                mine = own.json()
+                if _no_chief_of_staff(own):
+                    listed = await c.get(f"{base_url}/api/v1/agents", headers=headers_fn(), timeout=30)
+                    _raise_for_status_with_detail(listed)
+                    rows = [row for row in listed.json().get("data") or [] if row.get("is_default")]
+                    if not rows:
+                        _raise_for_status_with_detail(own)
+                    mine = rows[0]
+                else:
+                    _raise_for_status_with_detail(own)
+                    mine = own.json()
                 slug = str(mine.get("slug") or mine["id"])
             r = await c.post(
                 f"{base_url}/api/v1/agents/{_path_segment(slug)}/responses",
@@ -19163,6 +19186,54 @@ def register_foundation_tools(
         async with _self_call_client() as c:
             r = await c.get(
                 f"{base_url}/api/artifacts/{_path_segment(artifact_id)}/data", headers=headers_fn(), timeout=30
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True, title="Get Artifact Data Status")
+    async def artifact_data_status(artifact_id: str, version: int | None = None) -> dict:
+        """Check whether an artifact's live data loaded for you: each query's state, row count, freshness and how long it took.
+
+        A status read never runs a query. Use it after publishing to see
+        which queries have numbers, which failed or were refused and which
+        never ran, without reading any rows.
+
+        Args:
+            artifact_id: The artifact's id, share id, or reader link.
+            version:     A version number; omit for the version whose live data readers get.
+
+        Returns ``{"mode", "version", "reader", "scope", "reason",
+        "queries": [{"name", "state", "row_count", "refreshed_at",
+        "stale_seconds", "last_attempt_at", "result_duration_ms",
+        "last_attempt_duration_ms", "last_attempt_status", "error",
+        "refusal_kind"}], "refreshed_at", "last_error", "refusals",
+        "refresh", ...}``. ``scope`` is ``shared`` (the one shared result),
+        ``personal`` (your own results, only in your own browser session) or
+        ``none``; ``reason`` is ``never_run`` (nothing attempted yet),
+        ``not_observable_to_this_credential`` (per-reader results belong to
+        the person in their own browser session, not to a token or an
+        agent), ``held``, ``no_live_data``, ``no_kept_result`` (your own
+        results: nothing ran yet or what ran has expired) or
+        ``version_not_current`` (live data belongs to ``served_version``, not
+        the version asked for). A ``withheld`` query exists but is not shown
+        to you, so its counts and timing are hidden.
+        ``state`` is ``ready``,
+        ``withheld``, ``failed``, ``refused`` or ``not_run``.
+        ``result_duration_ms`` is how long the run behind the result shown
+        took; ``last_attempt_duration_ms`` and ``last_attempt_status`` describe
+        the latest attempt, failed ones included; ``null`` when not measured.
+        ``error`` is an approved sentence, never the query's error text.
+        Mirrors ``GET /api/artifacts/{id}/live-data-status`` and
+        ``agnes artifact data-status``.
+        """
+        artifact_id = await _artifact_id(artifact_id)
+        params = {"version": version} if version is not None else None
+        async with _self_call_client() as c:
+            r = await c.get(
+                f"{base_url}/api/artifacts/{_path_segment(artifact_id)}/live-data-status",
+                params=params,
+                headers=headers_fn(),
+                timeout=30,
             )
             _raise_for_status_with_detail(r)
             return r.json()

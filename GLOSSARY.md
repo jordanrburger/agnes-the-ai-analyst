@@ -868,11 +868,15 @@ A person's saved place where changes to the Artifacts they watch go: their agent
 _Avoid_: Channel (on its own), delivery target
 
 **Personal agent**:
-The one agent profile bound to each person. It watches their own Artifact events and tells them in Agnes only when a change matters to them; where the instance gives everyone a Chief of Staff, it is that Chief of Staff. It is provisioned when they first follow something (or, with the Chief of Staff, when they sign in) and can never be shared or deleted by them. An admin may offer it to members of some groups only. Not the person's default agent, and not a Watch, which only delivers.
+The one agent profile bound to each person. It watches their own Artifact events and tells them in Agnes only when a change matters to them; where the instance gives everyone a Chief of Staff, it is that Chief of Staff, which is the person's Default agent. It is provisioned when they first follow something (or, with the Chief of Staff, when they sign in) and can never be shared or deleted by them. An admin may offer it to members of some groups only. Not a Watch, which only delivers.
 _Avoid_: Assistant, bot, notifier
 
 **Chief of Staff**:
-A person's Personal agent where the instance gives one to everyone: it works for that person with their own context, connections and memory, reads an About section the person writes at the start of every conversation, cannot be deleted by them, answers `agnes ask` and `agnes chat` without an agent name, and is where they land after signing in. It keeps the Personal agent's artifact work. Not an agent someone builds or shares, and not the default agent of the plain chat.
+The role a person's Default agent plays where the instance gives everyone one (the `chief_of_staff` switch): it works for that person with their own context, connections and memory, reads an About section the person writes at the start of every conversation, keeps their schedules, artifact updates and digest in one pinned home conversation, answers `agnes ask` and `agnes chat` without an agent name, and is where they land after signing in. It is shown under the product brand ("Agnes"); "Chief of Staff" names the role, not a second assistant. A separate Chief of Staff or artifact agent a person had before is merged into their Default agent once and retired. Not an agent someone builds or shares.
+
+**Default agent**:
+The one agent every person has from their first sign-in, shown under the product brand ("Agnes"): every chat that names no agent runs as it, it uses the person's own memory notebook and authority, and it cannot be deleted, shared or renamed. Where the instance turns on the Chief of Staff, the Default agent is the person's Chief of Staff. It is not listed among Agents, which are the person's AI colleagues.
+_Avoid_: Agnes (as a second assistant beside the Chief of Staff), the plain chat agent
 _Avoid_: Executive assistant, CoS (in text people read)
 
 **Wake**:
@@ -1136,6 +1140,10 @@ _Avoid_: Audience (in text people read), visibility
 **Brain** (the place a Brain Page lives):
 Company, for everything that reaches everyone, or a Memory Domain that is shared with groups and not with everyone. Who may read a Brain's pages follows the Brain live: Company any signed-in person, a domain Brain the people who receive that Memory Domain. A Memory Item in two domains appears on a page in both Brains.
 _Avoid_: reach, audience (in text people read), group Space
+
+**Settled by agreement**:
+How Brain autopilot settles a contradiction without a person: one Memory Item can have several competing versions, and the version that more people independently said (at least two, more than stood behind the stored item and more than any other version) is applied, and the others are closed. One person against the stored item, a tie, or an item a person already settled stays with people.
+_Avoid_: majority vote, auto-resolve, consensus (alone)
 
 **Brain Space**:
 The Space where one Brain reads company memory as Brain Pages: **Brain · Company** for what reaches everyone, **Brain · Finance** for the Finance Memory Domain. A person sees the Brain Space of every Brain they may read, and its index groups the Brain Pages by Memory Domain or function. Agnes Brain publishes and arranges it; Memory Items stay the truth behind it. There are no combined group Spaces.

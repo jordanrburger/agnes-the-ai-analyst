@@ -8,15 +8,19 @@ requires: chief_of_staff
 
 ## What it is
 
-Your Chief of Staff is your personal agent in {{ brand }}. There is exactly one, it is bound to you, and {{ brand }} makes it for you when you sign in or first ask for it from the command line. It works as you: with your data access, the accounts you connected and your memory. Its panel calls it **Your personal agent**, and you cannot delete it or share it.
+Your Chief of Staff is your default agent in {{ brand }}: the same assistant every chat starts with, now also working as your personal agent. There is exactly one and it is bound to you. It works as you: with your data access, the accounts you connected and your memory. It is shown as **{{ brand }}**; "Chief of Staff" is the role it plays. You cannot delete it or share it, and it is not listed on the [Agents](/agents) page, which lists your AI colleagues.
 
-If you already had **My artifact agent**, that agent becomes your Chief of Staff: it keeps its conversation, its settings and the artifacts it follows, so artifact updates and your daily digest still arrive there. You change those settings on [your personal agent settings](/me/personal-agent).
+If you had a separate **Chief of Staff** or **My artifact agent**, {{ brand }} merges it into your default agent the first time you sign in or ask for it after the update, once: its conversations move to your chat history, its notes to [My memory](/settings/memory), its schedules to {{ brand }}'s panel, and instructions you had written for it become one standing rule. Its open tasks and saved credentials keep working on your default agent. How much it may do without asking is not carried over: your default agent keeps its own approval level. Webhooks registered for the old agent are turned off, and its agent keys stop working. Artifact updates and your daily digest keep arriving. You change those settings on [your personal agent settings](/me/personal-agent). The merge is not undone if your admin later turns the Chief of Staff off.
 
-After you sign in, {{ brand }} opens your Chief of Staff, unless your admin chose another start page.
+## Your home conversation
+
+One conversation is pinned at the top of your chat list: your home conversation. Your morning brief and other schedule results, updates from the artifacts you follow, the daily digest and questions handed over to you arrive there. If you had a conversation with a separate Chief of Staff, it becomes your home conversation.
+
+After you sign in, {{ brand }} opens your home conversation, unless your admin chose another start page.
 
 ## Set it up in a conversation
 
-Open your Chief of Staff on the [Agents](/agents) page. In your first conversation it offers to set itself up; later, say "set yourself up" or "run setup again" whenever you want to change something. It takes one topic at a time, and you can skip any of them:
+Open your home conversation in [chat](/chat). In your first conversation it offers to set itself up; later, say "set yourself up" or "run setup again" whenever you want to change something. It takes one topic at a time, and you can skip any of them:
 
 - **Your accounts.** It lists the accounts you have not connected yet as links. Open a link, sign in in your browser and come back; it checks which accounts work now. It never asks for a password or a token in the chat. You can also connect accounts on [Settings › Connections](/settings/connections).
 - **Tone and priorities.** How it should sound and what matters most to you, in order.
@@ -41,8 +45,8 @@ You can also do it by hand:
 
 ## Ask it from the command line
 
-- `agnes ask "<question>"` asks your Chief of Staff one question and prints the answer.
-- `agnes chat` with no agent name opens your conversation with it.
+- `agnes ask "<question>"` asks your Chief of Staff one question and prints the answer. Where your admin has not turned the Chief of Staff on, it asks your default agent.
+- `agnes chat` with no agent name opens your home conversation with it.
 - `agnes agent ask "<question>"` without an agent name does the same as `agnes ask`. Give an agent name first to ask another agent: `agnes agent ask <agent> "<question>"`.
 
 In Claude Code and Codex, the MCP tool `agent_ask` without an agent name asks your Chief of Staff too. In a workspace set up with `agnes init`, Claude Code is told to send your questions about your work, the people around you, your calendar, Slack or mail to it. Run `agnes update` to refresh an older workspace.

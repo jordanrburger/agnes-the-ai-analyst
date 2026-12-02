@@ -10575,6 +10575,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/artifacts/{artifact_id}/live-data-status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_live_data_status_api_artifacts__artifact_id__live_data_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/artifacts/{artifact_id}/look-lock": {
         parameters: {
             query?: never;
@@ -15551,6 +15567,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/issue-connector/v1/comments/{comment_id}/uploads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["upload_connector_comment_file_api_issue_connector_v1_comments__comment_id__uploads_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/issue-connector/v1/feed": {
         parameters: {
             query?: never;
@@ -15625,6 +15657,22 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["file_connector_report_api_issue_connector_v1_reports_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/issue-connector/v1/reports/{report_id}/screenshot": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["put_connector_screenshot_api_issue_connector_v1_reports__report_id__screenshot_put"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -29142,6 +29190,11 @@ export interface components {
         AccountMergeResponse: {
             access_kept: string[];
             agents_paused: number;
+            assistant_kept?: string | null;
+            assistant_merged?: {
+                [key: string]: number;
+            };
+            assistants_retired?: string[];
             deactivated_credentials_revoked: {
                 [key: string]: number;
             };
@@ -31337,6 +31390,8 @@ export interface components {
             description?: string | null;
             error_code?: string | null;
             last_attempt_at?: string | null;
+            last_attempt_duration_ms?: number | null;
+            last_attempt_status?: ("succeeded" | "failed") | null;
             last_error?: string | null;
             locked?: boolean | null;
             max_rows?: number | null;
@@ -31352,6 +31407,7 @@ export interface components {
             refusal?: {
                 [key: string]: unknown;
             } | null;
+            result_duration_ms?: number | null;
             revoked?: boolean | null;
             row_count?: number | null;
             run_date?: string | null;
@@ -31359,6 +31415,7 @@ export interface components {
             stale?: boolean | null;
             stale_seconds?: number | null;
             truncated?: boolean | null;
+            withheld?: boolean | null;
         };
         ArtifactDataRefreshState: {
             state: "idle" | "queued" | "running" | "unobservable";
@@ -31396,8 +31453,11 @@ export interface components {
             error_code?: string | null;
             generation?: number | null;
             hint?: string | null;
+            last_attempt_duration_ms?: number | null;
+            last_attempt_status?: ("succeeded" | "failed") | null;
             last_error?: string | null;
             refreshed_at?: string | null;
+            result_duration_ms?: number | null;
             row_count?: number | null;
             rows?: unknown[] | null;
             stale_seconds?: number | null;
@@ -31610,9 +31670,12 @@ export interface components {
             filters?: {
                 [key: string]: unknown;
             } | null;
+            last_attempt_duration_ms?: number | null;
+            last_attempt_status?: ("succeeded" | "failed") | null;
             max_wait_s?: number | null;
             mode?: string | null;
             name?: string | null;
+            result_duration_ms?: number | null;
             result_id?: string | null;
             result_url?: string | null;
             row_count?: number | null;
@@ -32012,6 +32075,52 @@ export interface components {
         ArtifactLiveCursorsChoice: {
             visibility: "unset" | "visible" | "hidden";
         };
+        ArtifactLiveDataQueryStatus: {
+            error?: components["schemas"]["ArtifactDataError"] | null;
+            last_attempt_at?: string | null;
+            last_attempt_duration_ms?: number | null;
+            last_attempt_status?: ("succeeded" | "failed") | null;
+            name: string;
+            refreshed_at?: string | null;
+            refusal_kind?: string | null;
+            result_duration_ms?: number | null;
+            row_count?: number | null;
+            stale_seconds?: number | null;
+            state: "ready" | "withheld" | "failed" | "refused" | "not_run";
+        };
+        ArtifactLiveDataStatus: {
+            as_of_due: boolean;
+            can_refresh: boolean;
+            contact?: components["schemas"]["ArtifactDataContact"] | null;
+            failed_updates?: string[];
+            has_fetches: boolean;
+            held?: components["schemas"]["ArtifactDataHeld"] | null;
+            incomplete: boolean;
+            last_attempt?: components["schemas"]["ArtifactDataAttempt"] | null;
+            last_attempt_at?: string | null;
+            last_error?: components["schemas"]["ArtifactDataError"] | null;
+            missing_columns: components["schemas"]["ArtifactDataMissingColumn"][];
+            mode: "none" | "shared" | "viewer";
+            next_allowed_at?: string | null;
+            not_computed?: string[];
+            oldest_as_of?: string | null;
+            oldest_refreshed_at?: string | null;
+            queries: components["schemas"]["ArtifactLiveDataQueryStatus"][];
+            reader: "self" | "view_as" | "non_interactive";
+            readers_note?: string | null;
+            reason?: ("no_live_data" | "held" | "not_observable_to_this_credential" | "never_run" | "no_kept_result" | "version_not_current") | null;
+            refresh?: components["schemas"]["ArtifactDataRefreshState"] | null;
+            refresh_min_interval_s?: number | null;
+            refreshed_at?: string | null;
+            refusals: components["schemas"]["ArtifactDataRefusal"][];
+            scope: "shared" | "personal" | "none";
+            served_version?: number | null;
+            stale: boolean;
+            stale_seconds?: number | null;
+            truncated: boolean;
+            version: number;
+            withheld?: string[];
+        };
         ArtifactMentionablePeopleResponse: {
             data: components["schemas"]["ArtifactMentionablePerson"][];
         };
@@ -32256,12 +32365,15 @@ export interface components {
             due?: boolean | null;
             error?: string | null;
             error_connection?: components["schemas"]["ArtifactErrorConnection"] | null;
+            last_attempt_duration_ms?: number | null;
+            last_attempt_status?: ("succeeded" | "failed") | null;
             mode: string;
             name: string;
             refreshed_at?: string | null;
             refusal?: {
                 [key: string]: unknown;
             } | null;
+            result_duration_ms?: number | null;
             row_count: number;
             rows: unknown[];
             run_date?: string | null;
@@ -34746,6 +34858,7 @@ export interface components {
             agent_kind: "default" | "named" | "gone" | "none";
             agent_label: string;
             archived: boolean;
+            home: boolean;
             href: string;
             id: string;
             last_message_preview: string;
@@ -35777,6 +35890,7 @@ export interface components {
             verdict_applied?: ("resolved" | "routed" | "reopened" | "none") | null;
         };
         ConnectorCommentCreate: {
+            attachment_count: number;
             body: string;
             message_id: string;
             poster: components["schemas"]["ConnectorPoster"];
@@ -35883,6 +35997,7 @@ export interface components {
             context?: {
                 [key: string]: unknown;
             } | null;
+            expect_screenshot: boolean;
             message_id: string;
             poster: components["schemas"]["ConnectorPoster"];
             thread_ref: string;
@@ -35915,6 +36030,13 @@ export interface components {
             event_id: string;
             occurred_at: string;
             report: components["schemas"]["ConnectorLinkReport"];
+        };
+        ConnectorUploadAdded: {
+            comment_id: string;
+            filename: string;
+            id: string;
+            media_type: string;
+            size_bytes: number;
         };
         ConnectorsManifestResponse: {
             connectors: components["schemas"]["ConnectorMeta"][];
@@ -43856,6 +43978,7 @@ export interface components {
         };
         MemoryAutopilotRunOut: {
             approved: number;
+            budget_used?: number | null;
             error: number;
             held: number;
             open: number;
@@ -93520,6 +93643,51 @@ export interface operations {
             };
         };
     };
+    get_live_data_status_api_artifacts__artifact_id__live_data_status_get: {
+        parameters: {
+            query?: {
+                version?: number | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactLiveDataStatus"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     set_look_lock_api_artifacts__artifact_id__look_lock_put: {
         parameters: {
             query?: never;
@@ -110135,6 +110303,56 @@ export interface operations {
             };
         };
     };
+    upload_connector_comment_file_api_issue_connector_v1_comments__comment_id__uploads_post: {
+        parameters: {
+            query: {
+                filename: string;
+                media_type?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                comment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/octet-stream": string;
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectorUploadAdded"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     read_connector_feed_api_issue_connector_v1_feed_get: {
         parameters: {
             query?: {
@@ -110341,6 +110559,51 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ConnectorReportFiled"];
                 };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_connector_screenshot_api_issue_connector_v1_reports__report_id__screenshot_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                report_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/octet-stream": string;
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             401: {
                 headers: {

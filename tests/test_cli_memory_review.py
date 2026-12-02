@@ -167,3 +167,31 @@ def test_proposals_show_prints_the_audience_hint_when_there_is_one(monkeypatch):
     assert "Scope: all (hint: team[2J)" in hinted.output
     plain = CliRunner().invoke(memory_admin.memory_admin_app, ["proposals", "show", "prop_1"])
     assert "Scope: all\n" in plain.output and "hint" not in plain.output
+
+
+def test_autopilot_run_goes_on_after_newly_held_conflicts_and_stops_without_progress(monkeypatch):
+    from cli.commands import memory_admin
+
+    def run(held):
+        return {
+            "open": 25,
+            "remaining": 5,
+            "approved": 0,
+            "rejected": 0,
+            "held": len(held),
+            "skipped": 0,
+            "error": 0,
+            "budget_used": 20,
+            "results": [{"proposal_id": p, "outcome": "held", "reason": "x", "item_id": None} for p in held],
+        }
+
+    batches = iter([run([f"prop_{i}" for i in range(20)]), run(["prop_0"])])
+    sent = []
+    monkeypatch.setattr(
+        memory_admin,
+        "api_post",
+        lambda path, json=None, timeout=None: sent.append(json) or _Resp(200, next(batches)),
+    )
+    result = CliRunner().invoke(memory_admin.memory_admin_app, ["autopilot", "run", "--json"])
+    assert result.exit_code == 0, result.output
+    assert len(sent) == 2

@@ -335,6 +335,27 @@ def refresh_session_marketplace(session_dir: Path, workspace: Path) -> None:
             shutil.rmtree(staging_name, dir_fd=descriptors[1])
 
 
+CHIEF_OF_STAFF_RULES_FILE = "agnes_chief_of_staff.md"
+
+
+def _chief_of_staff_craft(session: Any) -> str:
+    agent_id = getattr(session, "agent_id", None)
+    if not agent_id:
+        return ""
+    try:
+        from src.chief_of_staff.provisioning import default_craft
+        from src.repositories import agents_repo, users_repo
+
+        agent = agents_repo().get_by_id(str(agent_id))
+        owner = users_repo().get_by_id(str(agent["owner_user_id"])) if agent else None
+        if owner is None or str(owner.get("email") or "").lower() != str(session.user_email or "").lower():
+            return ""
+        return default_craft(agent)
+    except Exception:
+        logger.warning("session context: chief of staff craft unavailable", exc_info=True)
+        return ""
+
+
 def materialize_session_context(
     session: Any,
     session_dir: Path,
@@ -377,6 +398,12 @@ def materialize_session_context(
         _replace_file(channel_rules, CHANNEL_RULES_TEXT)
     else:
         channel_rules.unlink(missing_ok=True)
+    craft_rules = rules_dir / CHIEF_OF_STAFF_RULES_FILE
+    craft = "" if getattr(session, "profile", None) or is_channel_session(session) else _chief_of_staff_craft(session)
+    if craft:
+        _replace_file(craft_rules, craft)
+    else:
+        craft_rules.unlink(missing_ok=True)
     if not getattr(session, "profile", None):
         from src.memory_rules import write_rule_files
 

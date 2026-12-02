@@ -40,9 +40,9 @@ def _out(agent: dict[str, Any]) -> dict[str, Any]:
     return {
         "id": str(agent["id"]),
         "slug": agent.get("slug"),
-        "name": agent.get("name") or provisioning.NAME,
+        "name": provisioning.display_name(agent),
         "about": binding.get("about"),
-        "instructions": agent.get("system_prompt"),
+        "instructions": agent.get("system_prompt") or provisioning.instructions(),
     }
 
 
@@ -55,7 +55,7 @@ def _mine(user: dict) -> dict[str, Any]:
 
 @router.get("/me/chief-of-staff", response_model=ChiefOfStaffOut)
 def get_my_chief_of_staff(user: dict = Depends(require_own_person_credential)) -> dict:
-    """Your Chief of Staff: the personal agent bound to you, which works for you with your own context, connections and memory. Agnes makes it the first time it is asked for, or upgrades your artifact agent into it. Run it like any agent with its `slug` (`POST /api/v1/agents/{slug}/responses`, `/conversation`, `/sessions`). `404 chief_of_staff_disabled` when the `chief_of_staff` switch is off, `409 chief_of_staff_not_available` for a service account or a person outside the personal agent audience."""
+    """Your Chief of Staff: your default agent, which works for you with your own context, connections and memory. The first time it is asked for, Agnes makes your default agent your Chief of Staff and merges a separate Chief of Staff or artifact agent you had into it: its conversations, notes, schedules and standing instructions move over. Run it like any agent with its `slug` (`POST /api/v1/agents/{slug}/responses`, `/sessions`). `404 chief_of_staff_disabled` when the `chief_of_staff` switch is off, `409 chief_of_staff_not_available` for a service account or a person outside the personal agent audience."""
     return _out(_mine(user))
 
 

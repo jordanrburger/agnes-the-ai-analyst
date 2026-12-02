@@ -126,8 +126,10 @@ Detail: [`docs/corporate-memory-v2.md`](../../docs/corporate-memory-v2.md),
    change: a conversation is proposed right after capture, without memory
    domains; no checks run; `ai_judge.py` approves or rejects each proposal
    with one model call as `agnes-autopilot`. Conflicts, defined terms and
-   widening an item stay with people (`held_for_people`). An open question a
-   stored fact answers is closed by Agnes (`answered_questions.py`).
+   widening an item stay with people (`held_for_people`), except a conflict
+   settled by agreement: more people behind one version than behind the
+   stored item (`agreement.py`). An open question a stored fact answers is
+   closed by Agnes (`answered_questions.py`).
    Under autopilot the improvement run also sorts each `source_gap` and
    `knowledge_missing` remark into one of five places (definition, brief,
    data request, question, drop); a brief is one living source gap per

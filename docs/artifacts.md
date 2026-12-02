@@ -3478,6 +3478,24 @@ deletes the section rows (they are derived data) and changes the column to `vect
 the same sweep starts filling it again. Until the extension exists the search keeps
 using the in-memory path.
 
+**The vector column is stored in the row.** pgvector's default storage for the column,
+`EXTERNAL`, keeps every vector in the side table, which costs 4 to 5 extra page reads per row
+(reading 46,000 vectors took 1.0 s against 50 ms for counting them). Storage `MAIN` keeps a
+vector in its row and moves it out of line only when the row would not fit a page, so a model with
+more than about 2,000 dimensions still works, which `PLAIN` would refuse. Migration
+`0719_section_vectors_in_row` sets `MAIN` where the column is already `vector`, and
+`enable_vector` sets it when the column is converted (the conversion resets it). The rewrite of the
+vectors that are already stored is data work and runs in the artifact index job
+(`ensure_inline_vectors`, from `repair_vector_column`): while the table has at most 100,000 rows it
+updates the vectors in batches of at most 200 artifacts and about 3,000 rows, each batch its own
+transaction, under a session advisory lock. A run works for about 60 seconds (a batch gets a
+statement timeout of the time left, at least 30 seconds, and no batch starts when the time left is
+shorter than one and a half times the last one) and queues a continuation 30 seconds later; the
+position and the end are kept in the comment of the column (`inline vectors: after <artifact id>`,
+`inline vectors: done`). A bigger table is only switched, so rows written later are in the row. The
+rewrite casts through `real[]`, because an update that keeps the same value would keep the
+side-table pointer.
+
 **The vector index.** Once the column is `vector`, every sweep makes sure a partial HNSW
 expression index exists for the configured `search.embeddings.dimensions` (up to 2,000):
 `ix_artifact_search_sections_hnsw_<dims>` on
@@ -6062,7 +6080,50 @@ link**; the created thread and reply carry `url`. A link grants no access.
   separate answer: a `view` code is minted with a signed frame ticket bound to
   the same credential binding, and `data-status` with that ticket says
   `connected`, `disconnected` (with the reason) or `unknown`; the viewer never
-  infers it. `GET /api/artifacts/{id}/data-progress` reads the reader's own
+  infers it. Scripts and agents read the same state, per query and without
+  the frame, from `GET /api/artifacts/{id}/live-data-status` (`agnes artifact
+  data-status`, MCP `artifact_data_status`), which needs only the `artifacts`
+  switch, not `artifact_viewer`: the same service and authority rule, plus
+  `scope` (`shared`, `personal`, `none`) and a `reason` that tells
+  `never_run` (shared) and `no_kept_result` (personal: per-reader results
+  expire, so an empty cache cannot prove nothing ran) from
+  `not_observable_to_this_credential` (a personal access token or an agent on
+  a per-reader artifact), `held` and `no_live_data`. A query whose result is
+  not shown to the caller (data approvals, a revoked metric approval, a lapsed
+  certification, a passed time bound, passthrough BigQuery) is `withheld`, with
+  its counts and both timings hidden wherever its rows are, in the manifest,
+  the snapshot and the status alike (per-reader results included), and the
+  status's `withheld` list names it while its stamps stay out of the freshness
+  summary. A per-reader result the serve-time access check removes (a lost
+  grant, a changed rule, a passed time bound) keeps its existing `row_count`
+  of 0 in the manifest and is marked `withheld` with its timing hidden; the
+  data status reports no count for any withheld query; a row-cap failure
+  keeps its attempt timing in both views and has no
+  result duration unless the result is withheld. Metric verification reads
+  each approval and metric once per request.
+  Live data belongs to one version, `served_version` (the default); asking for
+  another answers `scope: none` with `version_not_current` (or `held`) rather
+  than labelling that version's numbers as another's.
+  With `artifacts` off it answers 404. Each query carries two timings, on a
+  monotonic clock: `result_duration_ms`, the run that produced the result
+  shown, and `last_attempt_duration_ms` with `last_attempt_status`, the latest
+  attempt, failed ones included, so a failed 60 s retry never relabels a
+  2 s result it keeps. Shared mode stores them on the snapshot row
+  (`artifact_data_snapshots`, migration `0723`); per-reader mode keeps them
+  in the cached result entries it already writes, for plain SQL, certified
+  queries with MCP inputs and queries over fetches (a fetch-derived query
+  reports the shared fetch time plus its own SQL, measured per query in the
+  SQL child; without that measurement, the whole run). Every replacement after
+  execution (a re-check, an access change, a late commit, a full cache) keeps
+  the measured attempt and marks it `failed`. A result shown is `succeeded`
+  even when its fetches were incomplete (`complete: false` says so); a query a
+  stopped or progressive run never computed keeps its earlier entry and
+  timing, and one the run stopped before computing is `failed`. A filtered or
+  parameterized run carries its own. A result computed before this has
+  `null`, never `0`; a cached result keeps its original duration, and
+  `stale_seconds` gives its age. `artifact_data`, `artifact_query` and the
+  run results carry the same three fields.
+  `GET /api/artifacts/{id}/data-progress` reads the reader's own
   fetch run. Both answer `Cache-Control: private, no-store` and never queue a
   security review; the refresh itself stays with the frame's own token.
   *Local stack:* a reader host named `localhost` or `*.localhost` (other than the main site's own host) takes its
@@ -7787,7 +7848,7 @@ frames two rendered pages; the text diff is `artifact_diff`.
 | Settings and lifecycle | `artifact_settings` (title, status draft/final, visibility, instance audience, `comments_open`, `comments_visible`, `form_responses`, reader menu, readership, `chat_enabled`, `chat_agent`), `artifact_password`, `artifact_rotate_link`, `artifact_trash`, `artifact_restore`, `artifact_purge` (`confirm=True`) |
 | Sharing | `artifact_share_get` (groups and direct `users`), `artifact_share` (`group_id` and/or `users` emails, `level` = reader/commenter/editor or read/contribute/manage), `artifact_unshare` (`group_id` and/or `users`), `artifact_share_check` (who would get the live data; `artifact_share(skip_uncovered=True)` saves the rest) |
 | Comments | `artifact_comments` (`status`, `kind`, `version`), `artifact_comment_get`, `artifact_comment` (document; `quote=` for a passage), `artifact_comment_reply`, `artifact_comment_status`, `artifact_comment_delete` |
-| Live data and readership | `artifact_data`, `artifact_refresh`, `artifact_data_settings`, `artifact_code_review` (`rerun=True`), `artifact_reads`, `artifact_visits`, `artifact_utm_link` |
+| Live data and readership | `artifact_data`, `artifact_data_status`, `artifact_refresh`, `artifact_data_settings`, `artifact_code_review` (`rerun=True`), `artifact_reads`, `artifact_visits`, `artifact_utm_link` |
 | Ask Agnes (agent read surface) | `artifact_read` (`version`, `representation` agent/source/html, `offset`, `limit` — paged document text, each page fenced as untrusted content with a per-call nonce; page with `next_offset`), `artifact_query` (`name` — one live-data query's current result, rows structured, marked `untrusted` with a `notice`) |
 | Webhooks | `artifact_webhook_list`, `artifact_webhook_add`, `artifact_webhook_test`, `artifact_webhook_remove` |
 | Personal tags | `artifact_tag`, `artifact_tag_list` |

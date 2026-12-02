@@ -9,7 +9,8 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
-from src.ingest.embeddings import embedding_dimension
+from src.ingest.embeddings import configured_vector_key
+from src.search.vector_columns import column_counts
 from src.service_accounts import HUMAN_KIND
 from src.sql_ident import quote_ident
 
@@ -126,7 +127,8 @@ _PGVECTOR_INSTALLED = "SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname =
 _POSTGRES_MAJOR = "SELECT current_setting('server_version_num')::int / 10000"
 _CHUNKS_TOTAL_ESTIMATE = "SELECT GREATEST(reltuples, 0)::bigint FROM pg_class WHERE oid = 'corpus_chunks'::regclass"
 _CHUNKS_EMBEDDED_SAMPLE = (
-    "SELECT count(*) AS seen, count(*) FILTER (WHERE cardinality(embedding) = :dim) AS embedded FROM corpus_chunks"
+    "SELECT count(*) AS seen, count(*) FILTER (WHERE COALESCE({counts}, false) OR EXISTS (SELECT 1 "
+    "FROM corpus_chunk_vectors v WHERE v.chunk_id = c.id AND v.model = :model)) AS embedded FROM corpus_chunks c"
 )
 _ARTIFACT_SECTIONS_EMBEDDED = "SELECT count(*) AS seen, count(embedding) AS embedded FROM artifact_search_sections"
 
@@ -355,6 +357,9 @@ class OpsExportPgRepository:
         return rows
 
     def search_index_stats(self) -> dict[str, int | bool]:
+        model = configured_vector_key()
+        counts, params = column_counts(model, "c") if model else ("c.embedding IS NOT NULL", {})
+        embedded = _CHUNKS_EMBEDDED_SAMPLE.format(counts=counts)
         with self._engine.begin() as conn:
             conn.execute(sa.text(f"SET LOCAL statement_timeout = {_SEARCH_INDEX_STATEMENT_TIMEOUT_MS}"))
             installed = bool(conn.execute(sa.text(_PGVECTOR_INSTALLED)).scalar())
@@ -362,10 +367,10 @@ class OpsExportPgRepository:
             total = int(conn.execute(sa.text(_CHUNKS_TOTAL_ESTIMATE)).scalar() or 0)
             if total > _SEARCH_INDEX_SAMPLE_ROWS:
                 percent = max(_SEARCH_INDEX_MIN_SAMPLE_PERCENT, 100 * _SEARCH_INDEX_SAMPLE_ROWS / total)
-                sample = f"{_CHUNKS_EMBEDDED_SAMPLE} TABLESAMPLE SYSTEM ({percent:.6f})"
+                sample = f"{embedded} TABLESAMPLE SYSTEM ({percent:.6f})"
             else:
-                sample = _CHUNKS_EMBEDDED_SAMPLE
-            chunks = conn.execute(sa.text(sample), {"dim": embedding_dimension()}).mappings().one()
+                sample = embedded
+            chunks = conn.execute(sa.text(sample), {**params, "model": model}).mappings().one()
             sections = conn.execute(sa.text(_ARTIFACT_SECTIONS_EMBEDDED)).mappings().one()
         if total <= _SEARCH_INDEX_SAMPLE_ROWS:
             total = int(chunks["seen"])

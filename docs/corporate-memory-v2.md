@@ -2194,6 +2194,35 @@ storing. Off, every step below behaves as described in the rest of this document
    promotion of a personal note; one passed to its owners; one whose source files are unknown to the
    restricted-source manifest. `review._policy_allows` applies the same rule when the actor is
    `agnes-autopilot`.
+   **Settled by agreement** (`src/corporate_memory/agreement.py`). Every time a conflict is touched (a new
+   report joins it, or the sweep reaches it), `settle_by_agreement` collects what each person said against the
+   stored item: the statement on each of their live evidence rows of the open conflict proposals, plus each
+   `other_versions` entry a later report added while that person's evidence on the proposal is still live (a
+   withdrawn or held report stops counting). People who taught the stored item count for it, unless they now say
+   something else; for a revision applied by agreement only the recorded `backers` (person and proposal) whose
+   evidence is still live count. Only when at least 2 people stand against the stored item, and more than stand
+   behind it, is one model call (`memory_agreement_versions`) made to group their statements into versions (the
+   same answer in other words is one version); identical wordings, compared exactly apart from whitespace, need
+   no call. A person the grouping puts in two versions counts for none. The inputs, including the ids of the
+   live evidence rows, are fingerprinted (payload key `agreement_checked` on the oldest conflict), so an
+   unchanged tie or a refused draft is not checked again until someone reports anew. The grouping reply is kept
+   under the same fingerprint (`agreement_grouped`), and a sweep makes at most `limit` agreement model calls
+   (grouping and screening); a check that runs out is deferred, not refused, and the next sweep resumes it from
+   the kept grouping. The version with the most people wins when it has at least 2
+   (`MIN_PEOPLE`), more than the stored item and more than every other version: a proposal that states it is
+   approved as `agnes-autopilot` with `policy_decision` `auto`, as its own drafted statement, which must have
+   been screened in exactly this wording (payload key `agreement_screened_statement`; an edited draft is
+   screened again first), and the payload key `settled_by_agreement` (`{people, stored, note, backers}`, every
+   live person and proposal pair behind the winning version), which lifts the conflict hold for that one
+   decision. The approval runs in one transaction that takes the locks in the order a person's approval does
+   (decision request, proposal, items) and gives up when the item's revision changed or a person settled it
+   since the versions were counted. Any other open
+   conflict proposal on the item is rejected with a note naming the winner, and each decision request closes
+   with "Settled by agreement: …". One person against the stored item, a tie, or fewer people than the stored
+   side changes nothing. Once a person decided a conflict about the item in review (an applied or rejected
+   conflict proposal that targets it or lists it in `conflict_item_ids`, with `policy_decision` `review`, not
+   decided by Agnes, with or without a decision request; one indexed existence check),
+   Agnes never settles that item by agreement again; new versions go to people.
    **Answered questions** (`src/corporate_memory/answered_questions.py`). After Agnes stores a fact, and in each
    sweep for facts of the last 14 days checked before the latest ask of some open question (the proposal's payload
    key `questions_checked_at`, the time the questions were loaded; at most 100 facts examined a sweep, least
