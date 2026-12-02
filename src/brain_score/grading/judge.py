@@ -31,7 +31,7 @@ JUDGE_SCHEMA: dict = {
     "type": "object",
     "additionalProperties": False,
     "properties": {
-        "same": {"enum": ["same", "different", "unclear"]},
+        "same": {"type": "string", "enum": ["same", "different", "unclear"]},
         "claims": {
             "type": "array",
             "items": {
@@ -39,7 +39,7 @@ JUDGE_SCHEMA: dict = {
                 "additionalProperties": False,
                 "properties": {
                     "index": {"type": "integer"},
-                    "verdict": {"enum": ["holds", "fails", "unclear"]},
+                    "verdict": {"type": "string", "enum": ["holds", "fails", "unclear"]},
                 },
                 "required": ["index", "verdict"],
             },

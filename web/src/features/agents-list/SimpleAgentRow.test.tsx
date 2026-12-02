@@ -8,8 +8,8 @@ import { InRouter } from '../../test-router'
 
 const AGENT = {
   id: 'a1',
-  name: 'Chief of Staff',
-  slug: 'chief-of-staff',
+  name: 'Sales helper',
+  slug: 'sales-helper',
   status: 'ready',
   mine: true,
   is_default: false,
@@ -40,7 +40,7 @@ describe('SimpleAgentRow topic arrow', () => {
   it('expands and collapses the agent topics with an arrow beside the row menu', async () => {
     const onToggle = vi.fn()
     mount({ expanded: false, count: 2, onToggle })
-    const arrow = screen.getByRole('button', { name: 'Show 2 topics of Chief of Staff' })
+    const arrow = screen.getByRole('button', { name: 'Show 2 topics of Sales helper' })
     expect(arrow).toHaveAttribute('aria-expanded', 'false')
     await userEvent.click(arrow)
     expect(onToggle).toHaveBeenCalledOnce()
@@ -48,7 +48,7 @@ describe('SimpleAgentRow topic arrow', () => {
 
   it('names the arrow for hiding while the topics show', () => {
     mount({ expanded: true, count: 1, onToggle: vi.fn() })
-    expect(screen.getByRole('button', { name: 'Hide topics of Chief of Staff' })).toHaveAttribute(
+    expect(screen.getByRole('button', { name: 'Hide topics of Sales helper' })).toHaveAttribute(
       'aria-expanded',
       'true',
     )
@@ -57,7 +57,7 @@ describe('SimpleAgentRow topic arrow', () => {
   it('draws no arrow for an agent without open topics', () => {
     mount(undefined)
     expect(screen.queryByRole('button', { name: /topics of/ })).toBeNull()
-    expect(screen.getByRole('button', { name: 'More for Chief of Staff' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'More for Sales helper' })).toBeInTheDocument()
   })
 })
 

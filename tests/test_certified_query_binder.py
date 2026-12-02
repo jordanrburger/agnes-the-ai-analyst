@@ -267,6 +267,42 @@ def test_a_list_rendering_that_changes_the_statement_fails_the_tree_comparison(m
     assert _code(lambda: bind("SELECT a FROM s WHERE x IN ($p)", specs, {"p": ["A"]})) == "bind_mismatch"
 
 
+DATE_PARAM = [{"name": "rpt", "type": "date", "required": False, "default": "2026-11-30"}]
+
+
+@pytest.mark.parametrize(
+    ("unit", "expected"),
+    [("month", "2026-11-01"), ("year", "2026-01-01"), ("quarter", "2026-10-01"), ("week", "2026-11-30")],
+)
+def test_date_trunc_over_a_date_parameter_binds_and_reads_the_truncated_date(unit, expected):
+    specs = normalize_parameters(DATE_PARAM)
+    bound = bind(f"SELECT CAST(date_trunc('{unit}', $rpt) AS DATE) AS x FROM range(1)", specs, {})
+    assert "DATE '2026-11-30'" in bound.sql
+    assert duckdb.sql(bound.sql).fetchone()[0].isoformat() == expected
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT CASE WHEN date_trunc('month', $rpt) <= DATE '2023-02-01' THEN 1 END AS x FROM t",
+        "SELECT d FROM t WHERE d >= date_trunc('month', $rpt) - INTERVAL 1 YEAR",
+        "SELECT date_part('year', $rpt) AS x FROM t",
+        "SELECT extract(year FROM $rpt) AS x FROM t",
+        "SELECT date_diff('month', d, $rpt) AS x FROM t",
+        "SELECT strftime($rpt, '%Y-%m') AS x FROM t",
+    ],
+)
+def test_date_functions_over_a_date_parameter_bind(sql):
+    assert bind(sql, normalize_parameters(DATE_PARAM), {"rpt": "2026-11-30"}).values == {"rpt": "2026-11-30"}
+
+
+def test_a_date_rendering_that_changes_the_statement_fails_the_tree_comparison_next_to_date_trunc(monkeypatch):
+    specs = normalize_parameters(DATE_PARAM)
+    monkeypatch.setattr(certified_query, "literal", lambda value: "DATE '2026-11-30' OR TRUE")
+    sql = "SELECT a FROM s WHERE d = $rpt AND date_trunc('month', $rpt) <= d"
+    assert _code(lambda: bind(sql, specs, {})) == "bind_mismatch"
+
+
 def test_dependency_discovery_keeps_list_placeholders_parseable():
     discovered = dependency_sql(GUARDED)
     assert discovered == "SELECT COUNT(*) FROM s WHERE (NULL IS NULL OR x IN (NULL))"

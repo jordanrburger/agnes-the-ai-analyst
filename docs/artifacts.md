@@ -1711,6 +1711,52 @@ value. Other readers and other reports are not affected. A lease left by a
 process that died expires on its own, and the next refresh runs. If the
 coordination backend is unavailable the refresh runs unguarded.
 
+**Where a per-reader refresh spends its time.** Every `viewer` refresh run a
+reader host starts, progressive or inline, writes one audit row
+`artifact.data.viewer_refresh_timed` (resource `artifact:{share_id}`) when it
+ends, so a slow report open on an instance nobody can shell into is explained
+from `GET /api/admin/activity?action_prefix=artifact.data` and Datadog alone.
+The row carries the refresh request's correlation id, the same one its
+`query.local` rows carry, and is not counted as the request's own audit
+write, so it does not stand in for the route's row. A request that joins a
+run already going writes no second row; the run's `run_id` links them. Params
+hold milliseconds, counts and bounded codes only, never SQL, rows or error
+text:
+
+- `mode` (`progressive`, `inline`, or `inline_fallback` when no progressive
+  slot was free), `status` (`done`, `stopped`, `failed`), `error_type` (an
+  error code, or the exception's class name), `run_id` (progressive),
+  `served` (`ran`; `cadence` inside the cadence; `last_answer` when a waiting
+  refresh answered with another run's rows), `lease_outcome` (`acquired`,
+  `joined_finished`, `timed_out`, `unguarded`, `none`), `queries` (planned),
+  `ran` (with an entry), `busy_count` (queries that got no slot),
+  `runs_executing` and `slots_total_held` (how busy the process was when the
+  run started).
+- One-off phases: `deps_ms` (request arrival to the data token checked),
+  `handler_wait_ms` (to the route handler starting), `handler_ms` (the route's
+  own checks up to admission), `admit_ms` (their sum), `thread_start_ms`
+  (progressive: admission to the run thread starting), `setup_ms` (the run's
+  checks up to the lease), `lease_wait_ms`, `prepare_ms` (cache reads, daily
+  charge and fetch plan before the first query is scheduled),
+  `certified_ms` (the certified-input refresh, which runs alongside the
+  queries) and `certified_join_ms` (waiting for it after the queries),
+  `fetches_ms`, `commit_ms`, `keep_ms` (keeping prepared numbers after a
+  finished run), `finish_ms` (all queries done to run end) and `total_ms`.
+- Offsets from request arrival: `first_query_start_ms` (the first query
+  handed to its engine), `last_query_end_ms`, `queries_done_ms`.
+- Per-query phases as `<name>_ms_sum`, `<name>_ms_max` and `<name>_count`:
+  `queue_wait` (waiting for a parallel worker), `slot_wait` (a query slot),
+  `ready` (the reader's access re-check before a query runs), `entry_prepare`
+  (resolving the query and its tables), `query` (the engine call),
+  `entry_finish` (building the entry and its evidence), `publish` (committing
+  one entry of a progressive run) and `pg_wait` (waiting for a Postgres
+  connection, inside any of the phases above). Queries run in parallel, so a
+  `_sum` is work summed over queries, not a slice of `total_ms`.
+
+The same phases are observed into `agnes_artifact_live_phase_seconds` with
+`refresh_*` labels ([observability](observability.md)); Datadog keeps only
+sums and counts, so the audit row is the per-run record.
+
 How the query timeout binds depends on where the statement runs. A local or
 materialized read is interrupted inside DuckDB. A policied BigQuery `remote`
 read and a Databricks statement get what is left of the budget as the
@@ -3069,6 +3115,74 @@ reports kept ready is `GET /api/me/prepared-numbers` and `/me/prepared-numbers`.
 Authors and admins see no numbers and cannot switch it on for anyone; turning
 the switch off is the admin's control. The audit trail carries the consent,
 read and preparation rows without values.
+
+### Admin artifact inventory
+
+`GET /api/admin/artifacts/inventory` (Admin › Activity › Artifacts ›
+Inventory, `agnes admin artifacts inventory`, MCP `admin_artifacts_inventory`)
+lists every artifact on the instance, trashed and importing ones included, as
+metadata: title, owner and the owner's account state, sharing, status, kind,
+live data, created dates, the newest published version, opens and readers in
+the window, `opens_recorded`, last opened, last changed and last activity. It
+never returns content, summaries, tags, comments or link secrets.
+
+Titles are the one place an admin sees more than Artifact handover shows:
+every caller that passes `require_admin` as a person sees every title,
+whatever the credential (a browser session, an `agnes init` token narrowed to
+stack data, an MCP connector or a chat), protected accounts' and with super
+admin mode on included, and still cannot open the content (the content routes
+keep their rules). The one exception is Brain pages: a Brain page the admin
+cannot read stays "Hidden artifact". A caller that is not a plain person (a
+restricted or channel principal, a closed sandbox) sees every title as
+"Hidden artifact" with no per-artifact lookup, and its search never matches a
+title and its title order is by id, so it cannot probe titles through `q`,
+`sort` or the CSV. The rest of the overview keeps the handover rule.
+
+Sharing is computed with the same live predicates as the Exposure tiles (an
+ended public link, grant or guest does not count): groups are live artifact
+group grants and live group-scoped `resource_grants`, named people are live
+artifact user grants. A public link counts only while it works now: not for
+an artifact in Trash and not while `artifacts.external_access` is `deny`, the
+same rule the reader host applies, and the password flag follows it. A Brain
+page takes its reach from its Brain, through the same batched lookup the
+artifacts list uses: the company Brain is Everyone, a domain Brain is the
+groups its memory domain is granted to (Everyone when granted to everyone),
+a closed page is Private, and every Brain page is Private while Brain Pages is
+off, the same switch check the access gate makes, read per request. The
+summary is the widest level
+(`public_link > everyone > groups > people > private`); restricted to
+artifacts that are not trashed or importing, its counts match the tiles. The
+flags overlap on purpose, so `sharing=everyone` also finds a public artifact
+shared with everyone. Opens are the deduplicated reads in `artifact_reads`
+(one reader once per 15 minutes; anonymous public-link readers share one
+identity per artifact) and `opens_recorded_from` is the oldest read still
+kept, not proof that reads were recorded all along. Last changed follows the
+effective-updated rule (an edit here, else the source's edit date of an
+imported artifact, else the newest of the current version, a page edit and
+creation); last version is the newest finalized artifact version, never a
+reservation or a page version.
+
+The list is read in one read-only `REPEATABLE READ` transaction per window,
+so the rows and `opens_recorded_from` come from one snapshot and every expiry
+is judged against one captured time (statement timeout 15 s, at most 100,000
+artifacts, else `503 too_many_artifacts`). It is held in the overview's
+single-flight cache for `artifacts.admin_overview.cache_seconds` and cleared
+with it, for example when an admin turns a public link off. Filters, order and
+the CSV run over one snapshot; the CSV is the one consistent copy. The cursor
+carries the filters, the title and public-link policy it was issued under (a
+cursor from another policy is `422 cursor_mismatch`) and the last row's sort
+position (its sort value and id). It is sealed with Fernet under a key derived
+from the instance session secret for this purpose alone, so no title or owner
+appears in a URL or an access log, a changed cursor is `422 invalid_cursor`,
+and replicas, which share the secret, accept each other's cursors. The longest
+valid title gives a cursor of about 6,250 characters; the route accepts up to
+8,192, which stays inside the 16 KB request head the server reads,
+so the next page is the rows after that position in whatever snapshot answers
+it, on any API replica, even after the list was read again; a row whose sort
+value changed between pages can move or be skipped. Titles are masked
+per caller after the cache, on copies, so callers never share masked or
+unmasked rows. A JSON page also carries `csv_row_cap`, the most rows one CSV
+download holds.
 
 ### Ownership: handing over a deactivated person's artifacts
 
@@ -7893,7 +8007,7 @@ frames two rendered pages; the text diff is `artifact_diff`.
 | Sheets | `artifact_sheet_create` (`title`, `xlsx_base64` up to 2 MiB; private), `artifact_sheet_read` (`range`, `sheet` name or position from 1; untrusted cell data with the draft's `revision` and `generation`), `artifact_sheet_write` (`cells` of `{cell, input, sheet?}`, `base_revision`/`generation` default to the current draft, `idempotency_key` is sent as `mutation_id` and needs the `base_revision` and `generation` of the write it retries; a stale base is refused with `409 stale_revision`), `artifact_sheet_publish` (`revision` and `generation`, default the current ones; the result names the pair, and a retry with that pair returns the version the first call made). Only with `artifact_sheets`; importing into, exporting, resetting or rebasing a Sheet draft and its change log have no tool and stay CLI and editor actions |
 | Nearby artifacts | `artifact_nearby` (`page_id`, `heading`, `limit`; only with `better_search`) — the artifacts, Pages or sections closest to one; see [Nearby artifacts](#nearby-artifacts) |
 | Knowledge bundle | `artifact_knowledge` (`max_chars`) — everything the caller may see about one artifact in one call; see [Knowledge bundle](#knowledge-bundle) |
-| Admin | `admin_artifacts_usage`, `admin_artifacts_overview`, `admin_artifacts_public_link_off` (with a reason), `admin_artifacts_previews_retry` (with a reason), `admin_artifacts_transfer`, `admin_artifacts_deactivated_owners`, `admin_artifacts_owned_by`, `admin_artifacts_data_approvals`, `admin_artifacts_reassign`, `admin_artifacts_gc`, `admin_artifacts_audience` (read with no groups, set, or clear), `admin_artifacts_code_review` (approve anyway / revoke, with a reason) |
+| Admin | `admin_artifacts_usage`, `admin_artifacts_overview`, `admin_artifacts_inventory`, `admin_artifacts_public_link_off` (with a reason), `admin_artifacts_previews_retry` (with a reason), `admin_artifacts_transfer`, `admin_artifacts_deactivated_owners`, `admin_artifacts_owned_by`, `admin_artifacts_data_approvals`, `admin_artifacts_reassign`, `admin_artifacts_gc`, `admin_artifacts_audience` (read with no groups, set, or clear), `admin_artifacts_code_review` (approve anyway / revoke, with a reason) |
 
 `artifact_data` reads the live-data manifest plus current snapshots;
 `artifact_refresh` enqueues a `shared` refresh; `artifact_data_settings`
@@ -10021,6 +10135,7 @@ agnes artifact sheet reset <id> --to-version N [--yes]     # owners and managers
 
 agnes admin artifacts usage [--json]
 agnes admin artifacts overview [--section attention|usage|exposure|live_data|reading|services] [--window 7|30|90] [--page N] [--query TEXT] [--json]
+agnes admin artifacts inventory [TERM] [--sharing private|people|groups|everyone|public_link] [--guests|--no-guests] [--owner-state active|deactivated|unknown] [--owner <user>] [--status draft|final|trashed] [--kind document|sheet|space] [--live-data|--no-live-data] [--max-opens N] [--inactive-days N] [--min-age-days N] [--window 7|30|90] [--sort FIELD] [--desc|--asc] [--limit N] [--cursor C | --all] [--json | --csv]
 agnes admin artifacts public-link-off <id> --reason "…"
 agnes admin artifacts previews-retry --reason "…"
 agnes admin artifacts transfer <id> --to <user-id>

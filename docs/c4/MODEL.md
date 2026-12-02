@@ -1125,10 +1125,13 @@ git smart HTTP at /knowledge-repository.git over git http-backend, with the pers
 
 *Component · FastAPI*
 
-/api/admin/brain-score: admin authoring of Brain Score sets, their questions with the Expected answer per Persona, and the Personas they run as, behind the brain_score switch. Every route is admin-only and Postgres-only; an Expected answer is shown only to admins who may view as that Persona.
+/api/admin/brain-score: admin authoring of Brain Score sets, their questions with the Expected answer per Persona, and the Personas they run as; pricing, starting, cancelling and reading runs, comparing two runs, deciding an Answer changed and sending a diagnosis to Brain review; and the three read-only MCP tools that mirror the read routes. Behind the brain_score switch. Every route is admin-only and Postgres-only; an Expected answer, an answer and a diagnosis are shown only to admins who may view as that Persona. Starting a run queues the brain-score-run job.
 
 - Uses:
-  - → `appState` App state — Brain Score sets, questions, Expected answers and Personas [SQL]
+  - → `appState` App state — Brain Score sets, questions, Expected answers, Personas, runs, attempts and their grades [SQL]
+  - → `wkRuntime` Job runtime — Queues brain-score-run after the admin confirms the price [job queue]
+- Used by:
+  - ← `apiMcp` MCP server — brain_score_sets_list, brain_score_run_show and brain_score_compare over loopback with the caller's bearer, for admins [HTTP]
 
 ##### Personal Knowledge Repository API — `apiKnowledgeRepository`
 
@@ -1306,6 +1309,7 @@ Agnes's MCP servers, SSE with a PAT at /api/mcp and Streamable HTTP with OAuth 2
   - → `apiSharedKnowledge` Shared With Me API — shared_with_me, shared_knowledge_search and \_read, listed only for a caller with shared notes [HTTP]
   - → `apiDirectory` Directory API — directory_person and directory_unit, listed only while the directory switch is on [HTTP]
   - → `apiPeople` People API — directory_search, directory_units, directory_groups, directory_group, directory_reporting_lines, directory_job_description, \_set and directory_correction_report while the people switch is on; record_help, help_records_list, help_record_decide, find_capability, capabilities_list, capability_declare and capability_confirm while the capabilities switch is on [HTTP]
+  - → `apiBrainScore` Brain Score API — brain_score_sets_list, brain_score_run_show and brain_score_compare over loopback with the caller's bearer, for admins [HTTP]
 - Used by:
   - ← `mcpClients` MCP client — MCP tools [Streamable HTTP + OAuth 2.1]
   - ← `edgeIdentityProxy` Identity-aware edge proxy — MCP calls with a signed identity assertion [Streamable HTTP + RS256 JWT]
@@ -2369,6 +2373,7 @@ Owns every live chat and agent session on its replica: create, spawn through a s
   - ← `wkRuntime` Job runtime — agent_response and agent-message-deliver run a turn on the live ChatManager [in-process]
   - ← `wkProductJobs` Agent, support, voice and wallet jobs — Runs the agent turn on the live ChatManager [in-process]
   - ← `wkMemoryChecks` Corporate memory checks — Runs each check attempt as a headless one-shot turn on the live ChatManager [in-process]
+  - ← `wkBrainScore` Brain Score runs — Runs each answer as a headless chat session bound to the Persona on the live ChatManager, and archives it when the attempt ends [in-process]
 
 ##### Chat Channels — `gwChatChannels`
 
@@ -2680,6 +2685,7 @@ Durable jobs: lane slots claim with claim_next (FOR UPDATE SKIP LOCKED, a fresh 
   - → `wkGraphRecords` Record Route sweep — graph-record-reconcile [in-process]
   - → `wkBrainPages` Brain pages — brain-pages-sync, brain-pages-settle and brain-pages-audit [in-process]
   - → `wkBrainTesting` Brain test cleanup — brain-test-cleanup [in-process]
+  - → `wkBrainScore` Brain Score runs — brain-score-run, claimed only by a process that runs chat [in-process]
   - → `wkArtifactsJobs` Artifacts maintenance jobs — artifacts blob delete, reconcile, summarize, code-review, usage, visit-closing and thumbnail-fill jobs [in-process]
   - → `wkKnowledgeRepositoryIndex` Personal Knowledge Repository index — knowledge-repository-index [in-process]
   - → `apiArtifactsLiveData` Artifacts live data — artifacts-refresh under a per-artifact lease [in-process]
@@ -2720,6 +2726,7 @@ Durable jobs: lane slots claim with claim_next (FOR UPDATE SKIP LOCKED, a fresh 
   - ← `apiOnboarding` Onboarding and self-service API — Refresh my access marks the caller's Membership Snapshot due now and queues the users part [job queue]
   - ← `apiOpsExport` Ops export admin and provisioning — Queues the first run and manual runs as ops-export jobs [job queue]
   - ← `apiPeople` People API — A Correction Report and its decision queue admin-queue-notifications [job queue]
+  - ← `apiBrainScore` Brain Score API — Queues brain-score-run after the admin confirms the price [job queue]
   - ← `gwAgentSessions` Agent sessions API — Queues an asynchronous response as an agent_response job, and an agent message as an agent-message-deliver job [job queue]
   - ← `wkOrchestrator` SyncOrchestrator — Queues analytics-rebuild when the BigQuery attach URL drifts [job queue]
 
@@ -3222,6 +3229,7 @@ A provider-agnostic structured-extraction client built from the instance ai bloc
   - ← `wkKnowledgePackaging` Knowledge packaging and digests — Digest regeneration [in-process]
   - ← `wkBrainPages` Brain pages — Subject assignment, page writing and sentence checking, comment classification and the on-demand audit [in-process]
   - ← `wkArtifactsJobs` Artifacts maintenance jobs — Summary and code-review prompts [in-process]
+  - ← `wkBrainScore` Brain Score runs — Reads an Expected answer into checks, judges an answer and diagnoses a miss, labelled brain_score in the ledger [in-process]
   - ← `cliAdminData` Admin commands for data, access and the instance — agnes admin autodoc generates table descriptions [in-process]
 
 #### Content and analytics
@@ -3408,6 +3416,19 @@ Artifacts background work: draining the two-phase blob-deletion outbox, expiring
   - ← `apiArtifacts` Artifacts API — Suggests a summary on request, sends the telemetry test batch, reads and resets review state [in-process]
   - ← `apiArtifactsService` Artifacts service — Queues summarize and the security review for each head version [job queue]
   - ← `wkRuntime` Job runtime — artifacts blob delete, reconcile, summarize, code-review, usage, visit-closing and thumbnail-fill jobs [in-process]
+
+##### Brain Score runs — `wkBrainScore`
+
+*Component · Python*
+
+Behind the brain_score switch: the brain-score-run job, claimed only by a process that runs chat. It plans every question as every Persona, then asks each answer as a headless chat session bound to the Persona (the Persona's data access, admin powers off, read-only, a fresh workspace purged at the end), at most a few at once and one at a time per Persona, rechecking before each attempt that the admin may still view as the Persona. It grades each answer and its path, marks an Answer changed, writes a diagnosis for each miss, and stores the score. A run reserves its cost against its budget before each attempt and stops at the budget, on cancel, when the switch goes off or when authority is lost; a reclaimed job releases the attempts left running. Postgres-only.
+
+- Uses:
+  - → `gwChatManager` ChatManager — Runs each answer as a headless chat session bound to the Persona on the live ChatManager, and archives it when the attempt ends [in-process]
+  - → `wkLlmClient` LLM extraction client — Reads an Expected answer into checks, judges an answer and diagnoses a miss, labelled brain_score in the ledger [in-process]
+  - → `appState` App state — Runs, attempts, grades, reserved cost and diagnoses; reads sets, questions and Expected answers [SQL]
+- Used by:
+  - ← `wkRuntime` Job runtime — brain-score-run, claimed only by a process that runs chat [in-process]
 
 ##### Brain pages — `wkBrainPages`
 
@@ -3927,7 +3948,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `apiPeople` People API — job_descriptions, help_records, directory_corrections, agent_units, capabilities and capability_evidence; agents.parent_agent_id, agents.unit_path and agent_contacts.is_backup; reads users, agents, group members and grants [SQL]
   - ← `apiInstanceAdmin` Instance admin and operations — The admin queue counts open directory_corrections and agents whose owner was deactivated [SQL]
   - ← `apiArtifactsPreparedNumbers` Prepared numbers — artifact_prepared_consents and artifact_prepared_results (sealed results, wrapped keys) [SQL]
-  - ← `apiBrainScore` Brain Score API — Brain Score sets, questions, Expected answers and Personas [SQL]
+  - ← `apiBrainScore` Brain Score API — Brain Score sets, questions, Expected answers, Personas, runs, attempts and their grades [SQL]
   - ← `gwChatApi` Chat API — chat_sessions, chat_messages and durable pending-turn receipts [SQL]
   - ← `gwAgentSessions` Agent sessions API — agent_runs, jobs, session artifacts, main conversations, topics and post receipts [SQL]
   - ← `gwChatChannels` Chat Channels — chat_channels, members, scope items, threads, messages, turns and the seat session rows [SQL]
@@ -3976,6 +3997,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `wkBrainPages` Brain pages — Subjects, item assignments, restructure history, per-sentence sources, comment links and audit findings; reads memory items and proposals [SQL]
   - ← `wkBrainTesting` Brain test cleanup — Deletes the rows a Brain Score run tagged and marks its test data deleted [SQL]
   - ← `wkArtifactsJobs` Artifacts maintenance jobs — Blob-deletion outbox, reserved versions, counters, usage records, the search index and its heading sections, closing silent visits and their pending engagement webhooks, card thumbnail copies [SQL]
+  - ← `wkBrainScore` Brain Score runs — Runs, attempts, grades, reserved cost and diagnoses; reads sets, questions and Expected answers [SQL]
   - ← `cliAdminData` Admin commands for data, access and the instance — Break-glass grants, metric import and database repair on the server host [SQL]
 
 ### Extracts tree — `extracts`

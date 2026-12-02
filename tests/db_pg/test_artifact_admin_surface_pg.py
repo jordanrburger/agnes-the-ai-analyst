@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import hashlib
 import re
 import time
@@ -286,3 +287,314 @@ def test_admin_retries_failed_previews_of_current_versions(env):
     assert (row["status"], row["attempts"]) == ("queued", 0)
     assert client.post(path, json={"reason": "again"}, headers=env["session"]).json()["requeued"] == 0
     assert [p["requeued"] for p in _audit_params("artifact.preview.admin_retry", "requeued")] in ([0, 1], [1, 0])
+
+
+INVENTORY = "/api/admin/artifacts/inventory"
+
+
+def _sql(statement: str, **params) -> None:
+    import sqlalchemy as sa
+
+    from src.db_pg import get_engine
+
+    with get_engine().begin() as conn:
+        conn.execute(sa.text(statement), params)
+
+
+def _create(env, title: str, markdown: str | None = None, **extra) -> dict:
+    created = env["client"].post(
+        "/api/artifacts",
+        json={"markdown": markdown or f"# {title}\n\nbody", "title": title, **extra},
+        headers=env["owner"],
+    )
+    assert created.status_code == 201, created.text
+    return created.json()
+
+
+def _inventory(env, headers=None, **params) -> dict:
+    response = env["client"].get(INVENTORY, params={"limit": 200, **params}, headers=headers or env["session"])
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def _rows(body: dict) -> dict[str, dict]:
+    return {row["artifact_id"]: row for row in body["data"]}
+
+
+def _csv(env, headers=None, **params) -> list[dict]:
+    import csv
+    import io
+
+    response = env["client"].get(INVENTORY, params={**params, "format": "csv"}, headers=headers or env["session"])
+    assert response.status_code == 200, response.text
+    assert response.headers["cache-control"] == "no-store"
+    text = response.content.decode("utf-8")
+    assert text.startswith("﻿")
+    return list(csv.DictReader(io.StringIO(text[1:])))
+
+
+def test_inventory_counts_each_artifact_once_and_shares_only_what_is_live(env, monkeypatch):
+    from app.services.artifacts_overview import reset_cache
+    from src.artifacts.transfer_import import new_artifact_id
+    from src.grant_scopes import EVERYONE, carrier_group_id
+    from src.repositories import artifacts_repo, resource_grants_repo, user_groups_repo, users_repo
+
+    reset_cache()
+    client, shared = env["client"], env["artifact"]["id"]
+    for name in ("Finance", "Sales"):
+        group = user_groups_repo().create(name=f"{name} {uuid.uuid4().hex[:6]}", created_by="test")
+        _sql(
+            "INSERT INTO artifact_grants (artifact_id, group_id, level) VALUES (:a, :g, 'read')",
+            a=shared,
+            g=group["id"],
+        )
+    for user_id in ("admin1", "other1"):
+        _sql(
+            "INSERT INTO artifact_user_grants (artifact_id, user_id, level) VALUES (:a, :u, 'read')",
+            a=shared,
+            u=user_id,
+        )
+    for minutes, user_id in ((5, "other1"), (40, "other1"), (90, "admin1")):
+        _sql(
+            "INSERT INTO artifact_reads (id, artifact_id, version_number, user_id, named, read_at, window_bucket)"
+            " VALUES (:id, :a, 1, :u, true, now() - make_interval(mins => :m), now() - make_interval(mins => :m))",
+            id=uuid.uuid4().hex,
+            a=shared,
+            u=user_id,
+            m=minutes,
+        )
+    _sql(
+        "INSERT INTO artifact_versions (artifact_id, number, state, title, source_type, html_key, finalized_at)"
+        " SELECT artifact_id, 2, 'live', title, source_type, html_key, now() FROM artifact_versions"
+        " WHERE artifact_id = :a AND number = 1",
+        a=shared,
+    )
+    _sql(
+        "INSERT INTO artifact_versions (artifact_id, number, state, title, source_type, html_key)"
+        " SELECT artifact_id, 3, 'reserved', title, source_type, html_key FROM artifact_versions"
+        " WHERE artifact_id = :a AND number = 1",
+        a=shared,
+    )
+    both = _public(env)["id"]
+    carrier = carrier_group_id()
+    assert carrier
+    resource_grants_repo().create(
+        group_id=carrier, resource_type="artifact", resource_id=both, assigned_by="test", scope=EVERYONE
+    )
+    ended = _create(env, "Ended link", visibility="public")["id"]
+    _sql(
+        "INSERT INTO artifact_access_ends (artifact_id, target_kind, target_id, ends_at, schedule_id)"
+        " VALUES (:a, 'public_link', '', now() - interval '1 hour', :s)",
+        a=ended,
+        s=str(uuid.uuid4()),
+    )
+    _sql(
+        "INSERT INTO artifact_guests (id, artifact_id, email_canonical, display_name, level, expires_at)"
+        " VALUES (:id, :a, 'guest@example.com', 'Guest', 'read', now() - interval '1 day')",
+        id=uuid.uuid4().hex,
+        a=ended,
+    )
+    trashed = _create(env, "Binned", visibility="public")["id"]
+    brain = _create(env, "Company page")["id"]
+    _sql("UPDATE artifacts SET origin = 'brain' WHERE id = :a", a=brain)
+    monkeypatch.setattr(
+        "src.brain_pages.access.brain_sharings", lambda ids: {str(i): {"level": "everyone"} for i in ids}
+    )
+    monkeypatch.setattr("src.brain_pages.access.readable_brain_ids", lambda subject: frozenset())
+    monkeypatch.setattr("src.brain_pages.sync.enabled", lambda: True)
+    importing = new_artifact_id()
+    with artifacts_repo().engine.begin() as conn:
+        artifacts_repo().create_import_operation(
+            conn,
+            artifact_id=importing,
+            owner_user_id="analyst1",
+            title="Coming in",
+            visibility="instance",
+            instance_audience="shared",
+            reader_menu=True,
+            digest=None,
+            lease_seconds=600,
+            progress={},
+            imported_from=None,
+        )
+    leaver = _create(env, "Left behind")["id"]
+    _sql("UPDATE artifacts SET status = 'trashed', trashed_at = now() WHERE id = :a", a=trashed)
+    _sql("UPDATE artifacts SET created_at = now() - interval '40 days' WHERE id = :a", a=importing)
+    users_repo().create(id="gone1", email="gone@test.com", name="Gone")
+    _sql("UPDATE users SET active = false WHERE id = 'gone1'")
+    _sql("UPDATE artifacts SET owner_user_id = 'gone1' WHERE id = :a", a=leaver)
+    _create(env, "Plain notes", markdown="# Plain notes\n\nZEBRAWORD lives only in the body")
+
+    assert client.get(INVENTORY, headers=env["owner"]).status_code == 403
+    body = _inventory(env)
+    rows = _rows(body)
+    assert body["total"] == len(rows) == 8 and body["has_more"] is False and body["next_cursor"] is None
+    row = rows[shared]
+    assert (row["opens"], row["readers"]) == (3, 2)
+    assert (row["groups"], row["people"], row["sharing"]) == (True, True, "groups")
+    assert row["last_version"]["number"] == 2 and row["last_opened_at"] and row["title"] == MARKER
+    assert (rows[both]["sharing"], rows[both]["everyone"], rows[both]["public_link"]) == ("public_link", True, True)
+    assert both in _rows(_inventory(env, sharing="everyone"))
+    assert (rows[ended]["public_link"], rows[ended]["guests"], rows[ended]["sharing"]) == (False, False, "private")
+    assert rows[trashed]["status"] == "trashed" and rows[importing]["import_state"] == "importing"
+    assert (rows[trashed]["public_link"], rows[trashed]["public_link_password"], rows[trashed]["sharing"]) == (
+        False,
+        False,
+        "private",
+    )
+    assert trashed not in _rows(_inventory(env, sharing="public_link"))
+    assert (rows[brain]["sharing"], rows[brain]["everyone"], rows[brain]["title_hidden"]) == ("everyone", True, True)
+    assert brain in _rows(_inventory(env, sharing="everyone"))
+    monkeypatch.setattr("src.brain_pages.sync.enabled", lambda: False)
+    switched_off = _rows(_inventory(env))[brain]
+    assert (switched_off["sharing"], switched_off["everyone"], switched_off["groups"]) == ("private", False, False)
+    assert brain not in _rows(_inventory(env, sharing="everyone"))
+    monkeypatch.setattr("src.brain_pages.sync.enabled", lambda: True)
+    assert set(_rows(_inventory(env, owner="GONE@test.com"))) == {leaver}
+    assert set(_rows(_inventory(env, owner="gone1"))) == {leaver}
+    monkeypatch.setenv("AGNES_ARTIFACTS_EXTERNAL_ACCESS", "deny")
+    denied = _rows(_inventory(env))[both]
+    assert (denied["public_link"], denied["public_link_password"], denied["sharing"]) == (False, False, "everyone")
+    assert both not in _rows(_inventory(env, sharing="public_link"))
+    monkeypatch.setenv("AGNES_ARTIFACTS_EXTERNAL_ACCESS", "allow")
+    assert rows[leaver]["owner"]["state"] == "deactivated" and rows[shared]["owner"]["state"] == "active"
+    assert _inventory(env, q="ZEBRAWORD")["total"] == 0
+    assert set(_rows(_inventory(env, min_age_days=30))) == {importing}
+    assert _inventory(env, sharing="")["total"] == 0
+    for direction in ("asc", "desc"):
+        ordered = _inventory(env, sort="last_opened", direction=direction)["data"]
+        assert ordered[0]["artifact_id"] == shared and all(r["last_opened_at"] is None for r in ordered[1:])
+    seen: list[str] = []
+    cursor = None
+    while True:
+        reset_cache()
+        page = _inventory(env, limit=2, **({"cursor": cursor} if cursor else {}))
+        seen.extend(r["artifact_id"] for r in page["data"])
+        cursor = page["next_cursor"]
+        if not page["has_more"]:
+            break
+    assert len(seen) == len(set(seen)) and sorted(seen) == sorted(rows)
+
+
+def test_inventory_shows_every_title_to_an_admin_but_never_content(env, super_admin_on):
+    from app.services.artifacts_overview import reset_cache
+
+    reset_cache()
+    super_admin_on(["root@test.com"])
+    client, artifact_id = env["client"], env["artifact"]["id"]
+    row = _rows(_inventory(env))[artifact_id]
+    assert (row["title"], row["title_hidden"]) == (MARKER, False)
+    content = client.get(f"/api/artifacts/{artifact_id}/content", headers=env["session"])
+    assert content.status_code in (403, 404) and MARKER not in content.text
+
+
+def _service_filters(**overrides):
+    from app.services.artifacts_overview import inventory_filters
+
+    values = {
+        "window": 30,
+        "q": "",
+        "sharing": None,
+        "guests": None,
+        "owner_state": None,
+        "owner": None,
+        "status": None,
+        "kind": None,
+        "live_data": None,
+        "max_opens": None,
+        "inactive_days": None,
+        "min_age_days": None,
+        "sort": "last_activity",
+        "direction": "desc",
+    }
+    return inventory_filters(**{**values, **overrides})
+
+
+def test_agent_credentials_see_titles_and_a_hidden_caller_cannot_probe_them(env):
+    from app.services.artifacts_overview import inventory_csv, inventory_page, reset_cache
+
+    artifact_id = env["artifact"]["id"]
+    stack = _admin_pat("stack")
+    closed = {"id": "admin1", "email": "admin@test.com", "is_admin": True, "admin_gate_closed": True}
+    for hidden_first in (True, False):
+        reset_cache()
+        if hidden_first:
+            hidden = inventory_page(closed, _service_filters(), 200, None)
+            agent = _inventory(env, headers=stack)
+        else:
+            agent = _inventory(env, headers=stack)
+            hidden = inventory_page(closed, _service_filters(), 200, None)
+        assert agent["titles_shown"] is True and _rows(agent)[artifact_id]["title"] == MARKER
+        assert hidden["titles_shown"] is False and MARKER not in str(hidden)
+        hidden_row = _rows(hidden)[artifact_id]
+        assert (hidden_row["title"], hidden_row["title_hidden"]) == ("Hidden artifact", True)
+    assert inventory_page(closed, _service_filters(q=MARKER), 200, None)["total"] == 0
+    assert inventory_page(closed, _service_filters(q=artifact_id), 200, None)["total"] == 1
+    assert MARKER not in str(inventory_page(closed, _service_filters(sort="title"), 200, None))
+    exported = "".join(inventory_csv(closed, _service_filters()).lines)
+    assert MARKER not in exported and artifact_id in exported
+    assert _inventory(env, headers=stack, q=MARKER)["total"] == 1
+
+
+def test_inventory_csv_guards_formulas_caps_rows_and_cursors_cannot_be_reused(env, monkeypatch):
+    from app.services import artifacts_overview
+    from app.services.artifacts_overview import reset_cache
+
+    reset_cache()
+    client = env["client"]
+    formula = '=HYPERLINK("http://example.com","x")'
+    injected = _create(env, formula)["id"]
+    public = _public(env)["id"]
+    exported = {r["artifact_id"]: r for r in _csv(env)}
+    assert exported[injected]["title"] == "'" + formula
+    assert exported[injected]["opens_recorded"] in ("true", "false") and exported[injected]["as_of"]
+    paged_csv = client.get(INVENTORY, params={"format": "csv", "limit": 1}, headers=env["session"])
+    assert paged_csv.status_code == 422 and paged_csv.json()["detail"]["error"] == "csv_not_paged"
+    monkeypatch.setattr(artifacts_overview, "INVENTORY_CSV_CAP", 1)
+    capped = client.get(INVENTORY, params={"format": "csv"}, headers=env["session"])
+    assert capped.status_code == 422 and capped.json()["detail"]["error"] == "too_many_rows"
+
+    first = _inventory(env, limit=1, sort="title")
+    assert first["has_more"] is True
+    sealed = first["next_cursor"]
+    title_key = first["data"][0]["title"].casefold()
+    assert title_key not in sealed.casefold()
+    assert title_key.encode() not in base64.urlsafe_b64decode(sealed + "=" * (-len(sealed) % 4)).lower()
+    flipped = sealed[:-6] + ("A" if sealed[-6] != "A" else "B") + sealed[-5:]
+    for bad in ("not a cursor", sealed + "!!!!", flipped):
+        tampered = client.get(INVENTORY, params={"cursor": bad, "sort": "title"}, headers=env["session"])
+        assert tampered.status_code == 422 and tampered.json()["detail"]["error"] == "invalid_cursor"
+    other = client.get(INVENTORY, params={"cursor": first["next_cursor"], "sort": "opens"}, headers=env["session"])
+    assert other.status_code == 422 and other.json()["detail"]["error"] == "cursor_mismatch"
+    monkeypatch.setenv("AGNES_ARTIFACTS_EXTERNAL_ACCESS", "deny")
+    policy = client.get(INVENTORY, params={"cursor": first["next_cursor"], "sort": "title"}, headers=env["session"])
+    assert policy.status_code == 422 and policy.json()["detail"]["error"] == "cursor_mismatch"
+    monkeypatch.setenv("AGNES_ARTIFACTS_EXTERNAL_ACCESS", "allow")
+    by_activity = _inventory(env, limit=1)
+    fingerprint, _key, last_id = artifacts_overview._decode_cursor(by_activity["next_cursor"])
+    naive = artifacts_overview._encode_cursor(fingerprint, "2026-01-01", last_id)
+    no_zone = client.get(INVENTORY, params={"cursor": naive}, headers=env["session"])
+    assert no_zone.status_code == 422 and no_zone.json()["detail"]["error"] == "invalid_cursor"
+    long_title = _create(env, "東" * 500)["id"]
+    reset_cache()
+    top = _inventory(env, sort="title", direction="desc", limit=1)
+    assert top["data"][0]["artifact_id"] == long_title
+    after_long = _inventory(env, sort="title", direction="desc", limit=1, cursor=top["next_cursor"])
+    assert after_long["data"] and after_long["data"][0]["artifact_id"] != long_title
+    before = _rows(_inventory(env))[public]
+    assert before["public_link"] is True
+    off = client.post(
+        f"/api/admin/artifacts/{public}/public-link/off", json={"reason": "leaked"}, headers=env["session"]
+    )
+    assert off.status_code == 200, off.text
+    assert _rows(_inventory(env))[public]["public_link"] is False
+    later = _inventory(env, cursor=first["next_cursor"], sort="title", limit=1)
+    assert later["data"] and later["data"][0]["artifact_id"] != first["data"][0]["artifact_id"]
+    monkeypatch.setattr(artifacts_overview, "cache_seconds", lambda: 0)
+    paged = _inventory(env, limit=1, sort="title")
+    second = _inventory(env, limit=1, sort="title", cursor=paged["next_cursor"])
+    assert second["data"] and second["data"][0]["artifact_id"] != paged["data"][0]["artifact_id"]
+    assert paged["csv_row_cap"] == artifacts_overview.INVENTORY_CSV_CAP
+    logged = _audit_params("artifact.admin.inventory", "titles_shown")
+    assert logged and all("q" not in p and formula not in str(p) and MARKER not in str(p) for p in logged)
+    assert {p["format"] for p in logged} == {"json", "csv"}

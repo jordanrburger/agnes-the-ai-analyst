@@ -249,7 +249,7 @@ def check(domains: DomainMap, node_ids: Iterable[str]) -> list[str]:
     files = sorted({_split(node)[0] for node in nodes})
     whole_file = [prefix for prefix in domains.prefixes if NODE_SEPARATOR not in prefix]
     problems += [
-        f"no domain: {file_path}"
+        f"no domain (add it to {SUITE_PREFIX}domains.yaml; when no domain clearly owns it, {domains.fallback}): {file_path}"
         for file_path in files
         if not any(prefix_matches(prefix, file_path) for prefix in whole_file)
     ]

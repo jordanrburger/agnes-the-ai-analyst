@@ -2761,6 +2761,7 @@ class ChatManager:
         )
 
     def _attach_record_sources(self, live: Any, sources: dict[str, Any]) -> None:
+        from app.auth.scoring_identity import is_scoring_runner
         from src.corporate_memory.usage import CHAT_SOURCE, record_cited
 
         try:
@@ -2772,6 +2773,8 @@ class ChatManager:
             logger.warning("record sources: no reader for session %s — claims dropped", live.chat_id, exc_info=True)
             owner = reader = None
         cited = attach_record_sources(sources, reader, live.chat_id)
+        if is_scoring_runner(live.user_email):
+            return
         if cited and owner:
             record_cited(str(live.chat_id), cited, user_id=owner.get("id"), source=CHAT_SOURCE)
         decisions = [claim["ref"] for claim in sources.get("claims") or [] if claim.get("kind") == "decision"]
@@ -2817,8 +2820,11 @@ class ChatManager:
         task.add_done_callback(self._cancel_evidence_tasks.discard)
 
     def _schedule_fast_path(self, live: LiveSession) -> None:
+        from app.auth.scoring_identity import is_scoring_runner
         from app.worker.kinds_brain_fast_path import CHAT, enqueue_fast_path
 
+        if is_scoring_runner(live.user_email):
+            return
         task = asyncio.create_task(asyncio.to_thread(enqueue_fast_path, CHAT, live.chat_id))
         self._fast_path_tasks.add(task)
         task.add_done_callback(self._fast_path_tasks.discard)
@@ -14750,8 +14756,10 @@ class ChatManager:
         if getattr(live, "channel_seat", False):
             live.auto_title_started = True
             return
+        from app.auth.scoring_identity import session_is_scoring
+
         session = self._repo.get_session(live.chat_id)
-        if session is None or session.title:
+        if session is None or session.title or session_is_scoring(session):
             # Either it already has a title (user-supplied at create
             # time, or a previous auto-title already landed and the
             # flag was reset by a respawn) or the session vanished.
@@ -14818,10 +14826,13 @@ class ChatManager:
         nothing the fallback title is used, so a session with a message ends
         up titled unless persisting the title itself fails or the task is
         cancelled mid-flight (TCRD-290)."""
+        from app.chat.agent_conversations import is_home_conversation_id
         from app.chat.artifact_selection import question_of
         from app.chat.auto_title import attachment_only_title, fallback_title, generate_title
 
         try:
+            if await asyncio.to_thread(is_home_conversation_id, live.chat_id):
+                return
             first_user = await asyncio.to_thread(self._repo.get_first_user_message, live.chat_id)
             if first_user:
                 # A companion's first row starts with the server-composed

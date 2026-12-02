@@ -991,6 +991,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/artifacts/inventory": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["artifacts_inventory_api_admin_artifacts_inventory_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/artifacts/overview": {
         parameters: {
             query?: never;
@@ -1305,6 +1321,22 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["decide_drift_api_admin_brain_score_attempts__attempt_id__drift_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/brain-score/attempts/{attempt_id}/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["send_to_review_api_admin_brain_score_attempts__attempt_id__review_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -17263,6 +17295,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/me/agent": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_my_agent_api_me_agent_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/agent/about": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["set_my_agent_about_api_me_agent_about_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/agent/instructions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_my_agent_instructions_api_me_agent_instructions_get"];
+        put?: never;
+        post: operations["add_my_agent_instruction_api_me_agent_instructions_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/me/artifact-events": {
         parameters: {
             query?: never;
@@ -25231,70 +25311,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/me/chief-of-staff": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["get_my_chief_of_staff_api_v1_me_chief_of_staff_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/me/chief-of-staff/about": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put: operations["set_my_chief_of_staff_about_api_v1_me_chief_of_staff_about_put"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/me/chief-of-staff/memories": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["list_my_chief_of_staff_memories_api_v1_me_chief_of_staff_memories_get"];
-        put?: never;
-        post: operations["add_my_chief_of_staff_memory_api_v1_me_chief_of_staff_memories_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/me/chief-of-staff/rules": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["list_my_chief_of_staff_rules_api_v1_me_chief_of_staff_rules_get"];
-        put?: never;
-        post: operations["add_my_chief_of_staff_rule_api_v1_me_chief_of_staff_rules_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/me/guard-rails": {
         parameters: {
             query?: never;
@@ -29972,6 +29988,60 @@ export interface components {
             trashed_by_email?: string | null;
             usage_tracking: boolean;
         };
+        AdminArtifactInventoryOwner: {
+            email?: string | null;
+            kind: "person" | "service_account";
+            name?: string | null;
+            state: "active" | "deactivated" | "unknown";
+            user_id: string;
+        };
+        AdminArtifactInventoryPage: {
+            as_of: string;
+            csv_row_cap: number;
+            data: components["schemas"]["AdminArtifactInventoryRow"][];
+            definitions: {
+                [key: string]: string;
+            };
+            has_more: boolean;
+            next_cursor?: string | null;
+            open_counts_on: boolean;
+            opens_recorded_from?: string | null;
+            titles_shown: boolean;
+            total: number;
+            window_days: number;
+        };
+        AdminArtifactInventoryRow: {
+            artifact_id: string;
+            created_at?: string | null;
+            data_mode: string;
+            everyone: boolean;
+            groups: boolean;
+            guests: boolean;
+            import_state?: string | null;
+            kind: "document" | "sheet" | "space";
+            last_activity_at?: string | null;
+            last_changed_at?: string | null;
+            last_opened_at?: string | null;
+            last_version?: components["schemas"]["AdminArtifactInventoryVersion"] | null;
+            live_data: boolean;
+            opens: number;
+            opens_recorded: boolean;
+            origin: string;
+            original_created_at?: string | null;
+            owner: components["schemas"]["AdminArtifactInventoryOwner"];
+            people: boolean;
+            public_link: boolean;
+            public_link_password: boolean;
+            readers: number;
+            sharing: "private" | "people" | "groups" | "everyone" | "public_link";
+            status: string;
+            title: string;
+            title_hidden: boolean;
+        };
+        AdminArtifactInventoryVersion: {
+            at?: string | null;
+            number: number;
+        };
         AdminArtifactReasonBody: {
             reason: string;
         };
@@ -34123,6 +34193,7 @@ export interface components {
             planned: number;
         };
         BrainScoreDefinitionListOut: {
+            approved_only: boolean;
             data: components["schemas"]["BrainScoreDefinitionOut"][];
             has_more: boolean;
             next_cursor: string | null;
@@ -34137,6 +34208,7 @@ export interface components {
             explanation: string;
             gap_kind: string;
             suggested_fix: string;
+            target: "brain" | "set";
         };
         BrainScoreDriftDecisionIn: {
             action: "confirm" | "reject";
@@ -34221,6 +34293,10 @@ export interface components {
         BrainScoreReorderIn: {
             ids: string[];
         };
+        BrainScoreReviewOut: {
+            proposal_id: string;
+            proposal_url: string;
+        };
         BrainScoreRunCancelOut: {
             cancelled: boolean;
             run_id: string;
@@ -34229,6 +34305,8 @@ export interface components {
         BrainScoreRunDetailOut: {
             breakdown: components["schemas"]["BrainScoreBreakdownOut"] | null;
             grid: components["schemas"]["BrainScoreGridCellOut"][];
+            personas: components["schemas"]["BrainScoreRunPersonaOut"][];
+            questions: components["schemas"]["BrainScoreRunQuestionOut"][];
             run: components["schemas"]["BrainScoreRunOut"];
         };
         BrainScoreRunListOut: {
@@ -34255,6 +34333,11 @@ export interface components {
             status: string;
             stop_reason: string | null;
         };
+        BrainScoreRunPersonaOut: {
+            id: string;
+            label: string | null;
+            removed: boolean;
+        };
         BrainScoreRunPlanOut: {
             answers: number;
             blocked_personas: components["schemas"]["BrainScoreBlockedPersonaOut"][];
@@ -34263,6 +34346,11 @@ export interface components {
             people: number;
             per_answer_usd: number;
             questions: number;
+        };
+        BrainScoreRunQuestionOut: {
+            id: string;
+            question: string;
+            removed: boolean;
         };
         BrainScoreRunStartedOut: {
             deduped: boolean;
@@ -35668,13 +35756,6 @@ export interface components {
             source: string;
             status: string;
             truncated: boolean;
-        };
-        ChiefOfStaffOut: {
-            about?: string | null;
-            id: string;
-            instructions?: string | null;
-            name: string;
-            slug?: string | null;
         };
         Citation: {
             blocks: components["schemas"]["CitationBlock"][];
@@ -45052,6 +45133,7 @@ export interface components {
             conflict_item_ids: string[];
             conflict_items?: components["schemas"]["ConflictItemOut"][];
             conflict_request?: components["schemas"]["ProposalConflictRequestOut"] | null;
+            content_hidden: boolean;
             cosigns?: components["schemas"]["MemoryCosignOut"][];
             created_at: string | null;
             decided_at: string | null;
@@ -45096,6 +45178,7 @@ export interface components {
             statement: string;
             status: string;
             subject: string;
+            suggested_scope?: components["schemas"]["SuggestedScopeOut"] | null;
             support_distinct_users: number;
             target_id: string | null;
             target_kind: string;
@@ -45117,6 +45200,7 @@ export interface components {
             check_wait?: components["schemas"]["MemoryCheckWaitOut"] | null;
             conflict_item_ids: string[];
             conflict_items?: components["schemas"]["ConflictItemOut"][];
+            content_hidden: boolean;
             cosigns?: components["schemas"]["MemoryCosignOut"][];
             created_at: string | null;
             decided_at: string | null;
@@ -45157,6 +45241,7 @@ export interface components {
             statement: string;
             status: string;
             subject: string;
+            suggested_scope?: components["schemas"]["SuggestedScopeOut"] | null;
             support_distinct_users: number;
             target_id: string | null;
             target_kind: string;
@@ -45976,6 +46061,31 @@ export interface components {
             expires_at?: string | null;
             reason?: string | null;
             scope: string;
+        };
+        MyAgentInstructionAddedOut: {
+            action: "add";
+            created_at: string;
+            id: string;
+            revision_id: string;
+            shared: boolean;
+            shared_outdated: boolean;
+            source: string;
+            text: string;
+            updated_at: string;
+        };
+        MyAgentInstructionBody: {
+            text: string;
+        };
+        MyAgentInstructionListOut: {
+            agent_id: string;
+            data: components["schemas"]["InstructionOut"][];
+        };
+        MyAgentOut: {
+            about?: string | null;
+            id: string;
+            instructions?: string | null;
+            name: string;
+            slug?: string | null;
         };
         MyConnectBanner: {
             connect_error: string;
@@ -50078,20 +50188,6 @@ export interface components {
             updated_at: string | null;
             updated_by: string | null;
         };
-        RuleAddedOut: {
-            action: "add";
-            created_at: string;
-            id: string;
-            revision_id: string;
-            shared: boolean;
-            shared_outdated: boolean;
-            source: string;
-            text: string;
-            updated_at: string;
-        };
-        RuleBody: {
-            text: string;
-        };
         RuleCreate: {
             replaces?: string | null;
             text: string;
@@ -50105,10 +50201,6 @@ export interface components {
             state: string;
             text: string;
             version: number;
-        };
-        RuleListOut: {
-            agent_id: string;
-            data: components["schemas"]["InstructionOut"][];
         };
         RunCard: {
             background_updates?: components["schemas"]["RunCardBackgroundUpdate"][];
@@ -54202,6 +54294,10 @@ export interface components {
             cadence: string;
             prompt: string;
             text: string;
+        };
+        SuggestedScopeOut: {
+            name?: string | null;
+            scope: string;
         };
         Suggestion: {
             action: components["schemas"]["SuggestionAction"];
@@ -60800,6 +60896,65 @@ export interface operations {
             };
         };
     };
+    artifacts_inventory_api_admin_artifacts_inventory_get: {
+        parameters: {
+            query?: {
+                q?: string;
+                sharing?: string[] | null;
+                guests?: boolean | null;
+                owner_state?: string[] | null;
+                owner?: string | null;
+                status?: string[] | null;
+                kind?: string[] | null;
+                live_data?: boolean | null;
+                max_opens?: number | null;
+                inactive_days?: number | null;
+                min_age_days?: number | null;
+                window?: number;
+                sort?: string;
+                direction?: string;
+                limit?: number | null;
+                cursor?: string | null;
+                format?: "json" | "csv";
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminArtifactInventoryPage"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     artifacts_overview_api_admin_artifacts_overview_get: {
         parameters: {
             query?: {
@@ -61866,6 +62021,49 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BrainScoreDriftDecisionOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    send_to_review_api_admin_brain_score_attempts__attempt_id__review_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                attempt_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrainScoreReviewOut"];
                 };
             };
             401: {
@@ -116284,6 +116482,178 @@ export interface operations {
             };
         };
     };
+    get_my_agent_api_me_agent_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyAgentOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_my_agent_about_api_me_agent_about_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AboutBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyAgentOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_my_agent_instructions_api_me_agent_instructions_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyAgentInstructionListOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_my_agent_instruction_api_me_agent_instructions_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MyAgentInstructionBody"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyAgentInstructionAddedOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_events_api_me_artifact_events_get: {
         parameters: {
             query?: {
@@ -142945,266 +143315,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
-            };
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_my_chief_of_staff_api_v1_me_chief_of_staff_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ChiefOfStaffOut"];
-                };
-            };
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    set_my_chief_of_staff_about_api_v1_me_chief_of_staff_about_put: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AboutBody"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ChiefOfStaffOut"];
-                };
-            };
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    list_my_chief_of_staff_memories_api_v1_me_chief_of_staff_memories_get: {
-        parameters: {
-            query?: {
-                status?: string | null;
-            };
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["MemoryListResponse"];
-                };
-            };
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    add_my_chief_of_staff_memory_api_v1_me_chief_of_staff_memories_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["MemoryCreateRequest"];
-            };
-        };
-        responses: {
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["MemoryRow"];
-                };
-            };
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    list_my_chief_of_staff_rules_api_v1_me_chief_of_staff_rules_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RuleListOut"];
-                };
-            };
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    add_my_chief_of_staff_rule_api_v1_me_chief_of_staff_rules_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["RuleBody"];
-            };
-        };
-        responses: {
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RuleAddedOut"];
-                };
             };
             401: {
                 headers: {
