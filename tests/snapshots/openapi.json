@@ -136240,6 +136240,16 @@
             "title": "Id",
             "type": "string"
           },
+          "live_data": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RenderLiveDataOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "notice": {
             "title": "Notice",
             "type": "string"
@@ -136321,6 +136331,117 @@
           "by_status"
         ],
         "title": "RenderJobs",
+        "type": "object"
+      },
+      "RenderLiveDataOut": {
+        "properties": {
+          "queries": {
+            "items": {
+              "$ref": "#/components/schemas/RenderLiveQueryOut"
+            },
+            "title": "Queries",
+            "type": "array"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "state": {
+            "enum": [
+              "ready",
+              "partial",
+              "unstable",
+              "refused",
+              "failed",
+              "timed_out",
+              "unobservable",
+              "not_applicable"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "title": "RenderLiveDataOut",
+        "type": "object"
+      },
+      "RenderLiveQueryOut": {
+        "properties": {
+          "generation": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Generation"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "rows": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rows"
+          },
+          "state": {
+            "enum": [
+              "ready",
+              "failed",
+              "refused",
+              "timed_out",
+              "pending",
+              "not_requested"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "state"
+        ],
+        "title": "RenderLiveQueryOut",
         "type": "object"
       },
       "RenderScreenshotOut": {
@@ -136459,6 +136580,16 @@
             "default": "",
             "title": "Label",
             "type": "string"
+          },
+          "live_data": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RenderLiveDataOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "page_errors": {
             "items": {
@@ -303322,7 +303453,7 @@
     },
     "/api/render-jobs/{job_id}": {
       "get": {
-        "description": "One render job of the caller: status, findings per viewport, screenshot links.",
+        "description": "One render job of the caller: status, findings per viewport, screenshot links.\n\n``live_data`` other than ready or not_applicable makes the outcome errors_found, except unobservable with\nreason runner_without_live_data (a render runner older than the server), which is reported but not counted.",
         "operationId": "get_render_job_api_render_jobs__job_id__get",
         "parameters": [
           {

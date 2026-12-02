@@ -8418,6 +8418,11 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": 60,
             "hint": "Hard limit for one render, browser start included (10-110 s); past it the render fails with timeout. Read on every call.",
         },
+        "capture_reserve_seconds": {
+            "kind": "int",
+            "default": 10,
+            "hint": "Seconds of the render's time limit kept for each viewport still to capture while live data loads (3-30); the data wait ends early enough to leave them. Read on every call.",
+        },
         "retention_minutes": {
             "kind": "int",
             "default": 60,

@@ -817,6 +817,7 @@ which carries Chromium; URL renders follow `chat.docker_egress_mode` and
 | `render.max_queued` | `10` | Renders that may wait (1 to 200); one more answers `429 render_queue_full`. |
 | `render.max_per_caller` | `2` | Renders one caller may have queued or running (`429 render_caller_busy`). |
 | `render.timeout_seconds` | `60` | Hard limit for one render, browser start included (10 to 110). |
+| `render.capture_reserve_seconds` | `10` | Seconds of that limit kept for each viewport still to capture while an artifact's live data loads (3 to 30). The wait for live data ends early enough to leave them; queries still running then report `timed_out`. |
 | `render.retention_minutes` | `60` | How long results and screenshots stay readable to their caller. |
 | `render.browser_memory_mb` | `1024` | Memory limit of one browser container, in MiB (256 to 8192). |
 | `render.browser_cpus` | `1.0` | CPUs of one browser container (0.25 to 8). |

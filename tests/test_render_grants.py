@@ -275,3 +275,51 @@ def test_a_preview_grant_opens_one_version_once_and_never_viewer_data(world, mon
         assert not grants.preview_binding_holds(grants.preview_binding(granted), artifact)
     else:
         assert granted == "sign_in"
+
+
+def test_a_storage_api_token_has_no_revocation_record_to_bind_a_render_to(monkeypatch):
+    from starlette.requests import Request
+
+    monkeypatch.setattr("app.auth.dependencies.is_local_dev_mode", lambda: False)
+    request = Request({"type": "http", "headers": [(b"x-storageapi-token", b"kbc-token")], "method": "POST"})
+
+    assert grants.request_credential(request) is None
+
+
+def test_a_dev_bypass_render_binds_to_dev_mode_not_to_a_stale_cookie(monkeypatch):
+    from starlette.requests import Request
+
+    monkeypatch.setattr("app.auth.dependencies.is_local_dev_mode", lambda: True)
+    request = Request(
+        {"type": "http", "headers": [(b"cookie", b"access_token=stale-cookie")], "method": "POST", "state": {}}
+    )
+    request.state.token_payload = {"typ": "session"}
+
+    record = grants.request_credential(request)
+
+    assert record == {"k": "dev"}
+    assert grants.credential_live(record, {"caller_key": "user:person1"})
+
+
+def test_a_replayed_credential_expires_on_the_whole_second_as_the_jwt_check_does(monkeypatch):
+    import time
+
+    from app.auth.pat_resolver import resolve_verified_claims
+
+    monkeypatch.setattr(time, "time", lambda: 1000.5)
+    claims = {"sub": "person1", "iat": 900, "exp": 1000.9, "scope": "chat"}
+
+    resolved, reason = resolve_verified_claims(claims, token_digest="0" * 64, replay=True)
+
+    assert resolved is None and reason == "token_expired"
+
+
+def test_a_bytes_bearer_still_resolves_as_it_did_before_the_claims_split(world):
+    from app.auth.jwt import create_access_token
+    from app.auth.pat_resolver import resolve_token_to_user
+
+    token = create_access_token("person1", "person@test.com")
+
+    user, reason = resolve_token_to_user(None, token.encode())
+
+    assert reason is None and user["id"] == "person1"

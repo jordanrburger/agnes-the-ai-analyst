@@ -48707,6 +48707,7 @@ export interface components {
             expires_at?: string | null;
             finished_at?: string | null;
             id: string;
+            live_data?: components["schemas"]["RenderLiveDataOut"] | null;
             notice: string;
             outcome?: ("rendered" | "errors_found") | null;
             started_at?: string | null;
@@ -48719,6 +48720,19 @@ export interface components {
                 [key: string]: number;
             };
             retained_minutes: number;
+        };
+        RenderLiveDataOut: {
+            queries?: components["schemas"]["RenderLiveQueryOut"][];
+            reason?: string | null;
+            state: "ready" | "partial" | "unstable" | "refused" | "failed" | "timed_out" | "unobservable" | "not_applicable";
+            summary?: string | null;
+        };
+        RenderLiveQueryOut: {
+            generation?: number | null;
+            name: string;
+            reason?: string | null;
+            rows?: number | null;
+            state: "ready" | "failed" | "refused" | "timed_out" | "pending" | "not_requested";
         };
         RenderScreenshotOut: {
             bytes: number;
@@ -48740,6 +48754,7 @@ export interface components {
             horizontal_overflow: boolean;
             http_status?: number | null;
             label: string;
+            live_data?: components["schemas"]["RenderLiveDataOut"] | null;
             page_errors?: string[];
             ready: boolean;
             screenshot?: components["schemas"]["RenderScreenshotOut"] | null;

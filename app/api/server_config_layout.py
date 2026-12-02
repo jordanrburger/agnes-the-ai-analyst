@@ -7865,6 +7865,14 @@ FIELDS: dict[str, _Field] = {
         "unit": "seconds",
         "help": "Longest a single render may take, browser start included.",
     },
+    "render.capture_reserve_seconds": {
+        "label": "Render capture reserve",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "Time kept free for each screen size still to capture while a render waits for live data.",
+    },
     "render.retention_minutes": {
         "label": "Keep render results",
         "area": "integrations",
