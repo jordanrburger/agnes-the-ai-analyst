@@ -37748,6 +37748,155 @@
         "title": "BrainScoreSetRowOut",
         "type": "object"
       },
+      "BrainScoreStoryIn": {
+        "additionalProperties": false,
+        "properties": {
+          "steps": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "maxItems": 30,
+            "title": "Steps",
+            "type": "array"
+          }
+        },
+        "required": [
+          "steps"
+        ],
+        "title": "BrainScoreStoryIn",
+        "type": "object"
+      },
+      "BrainScoreStoryOut": {
+        "properties": {
+          "digest": {
+            "title": "Digest",
+            "type": "string"
+          },
+          "set_id": {
+            "title": "Set Id",
+            "type": "string"
+          },
+          "steps": {
+            "items": {
+              "$ref": "#/components/schemas/BrainScoreStoryStepOut"
+            },
+            "title": "Steps",
+            "type": "array"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "updated_by": {
+            "title": "Updated By",
+            "type": "string"
+          }
+        },
+        "required": [
+          "set_id",
+          "digest",
+          "updated_by",
+          "updated_at",
+          "steps"
+        ],
+        "title": "BrainScoreStoryOut",
+        "type": "object"
+      },
+      "BrainScoreStoryPersonaOut": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "BrainScoreStoryPersonaOut",
+        "type": "object"
+      },
+      "BrainScoreStoryStepOut": {
+        "properties": {
+          "checks": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Checks",
+            "type": "array"
+          },
+          "kind": {
+            "enum": [
+              "chat",
+              "brain"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "messages": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Messages"
+          },
+          "persona": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BrainScoreStoryPersonaOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "position": {
+            "title": "Position",
+            "type": "integer"
+          },
+          "to": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "To"
+          }
+        },
+        "required": [
+          "position",
+          "kind"
+        ],
+        "title": "BrainScoreStoryStepOut",
+        "type": "object"
+      },
       "BrainScoreSummaryOut": {
         "properties": {
           "change": {
@@ -196588,7 +196737,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "2026.49.9"
+    "version": "2026.49.8"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -204013,6 +204162,65 @@
         ]
       }
     },
+    "/api/admin/brain-score/runs/{run_id}/test-data": {
+      "delete": {
+        "description": "Delete the hidden test data a run's story wrote, at once rather than after its 7 days.\n\nDeleting data that is already gone answers 204 as well. 404 `test_data_not_found` when the run wrote none.",
+        "operationId": "delete_run_test_data_api_admin_brain_score_runs__run_id__test_data_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "maxLength": 256,
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Run Test Data",
+        "tags": [
+          "brain-score"
+        ]
+      }
+    },
     "/api/admin/brain-score/sets": {
       "get": {
         "description": "Every Brain Score set (archived ones with `archived=true`), each with its newest run's score.",
@@ -204809,6 +205017,200 @@
           }
         },
         "summary": "Start Run",
+        "tags": [
+          "brain-score"
+        ]
+      }
+    },
+    "/api/admin/brain-score/sets/{set_id}/story": {
+      "delete": {
+        "description": "Remove the set's story; its runs ask only the questions again.",
+        "operationId": "remove_story_api_admin_brain_score_sets__set_id__story_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "set_id",
+            "required": true,
+            "schema": {
+              "title": "Set Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Story",
+        "tags": [
+          "brain-score"
+        ]
+      },
+      "get": {
+        "description": "The set's story: the chats its personas say and the Brain steps a run plays before the questions.\n\n404 `story_not_found` when the set has none.",
+        "operationId": "get_story_api_admin_brain_score_sets__set_id__story_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "set_id",
+            "required": true,
+            "schema": {
+              "title": "Set Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrainScoreStoryOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Story",
+        "tags": [
+          "brain-score"
+        ]
+      },
+      "put": {
+        "description": "Replace the set's story.\n\nEach step is `{\"chat\": {\"persona\", \"messages\": [{\"role\", \"content\"}]}}` or `{\"brain\": {\"to\"}}`, with optional\n`checks`. A persona is named by its id or label and must be one of the set's. A story starts with a chat; a\nbrain step runs the Brain over the chats since the previous one, up to `to` (`analyse`, `capture`, `propose`,\n`judge`, `store` or `page`, default `store`), and a story that ends on a chat gets one. A check is one of\n`proposal`, `held`, `stored`, `support`, `decision_request`, `card` or `page`. An invalid story answers 422\n`invalid_story` with the path of the first problem.",
+        "operationId": "set_story_api_admin_brain_score_sets__set_id__story_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "set_id",
+            "required": true,
+            "schema": {
+              "title": "Set Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BrainScoreStoryIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrainScoreStoryOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Story",
         "tags": [
           "brain-score"
         ]
