@@ -6,5 +6,7 @@ export interface PrototypeHost {
 declare global {
   interface Window {
     agnesPrototype?: PrototypeHost
+    agnesPrototypeLeave?: (href: string | URL) => void
+    agnesPrototypeReload?: () => void
   }
 }

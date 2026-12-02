@@ -4,7 +4,7 @@ import type { Recording } from './recording'
 export type MarkKind = 'not-recorded' | 'simulated'
 
 export interface Marks {
-  add: (kind: MarkKind, text: string) => void
+  add: (kind: MarkKind, text: string, quiet?: boolean) => void
   mount: () => void
 }
 
@@ -17,7 +17,7 @@ const STYLE = `
 :host { all: initial; position: fixed; left: 12px; bottom: 12px; z-index: 2147483647; font: 13px/1.4 system-ui, sans-serif; color: var(--ds-text-primary, CanvasText); }
 .bar { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; max-width: min(420px, calc(100vw - 24px)); }
 button { font: inherit; color: inherit; cursor: pointer; border: 0; border-radius: 999px; padding: 6px 12px; min-height: 32px; background: var(--ds-surface-sunken, Canvas); box-shadow: 0 1px 4px rgb(0 0 0 / 0.25); text-align: left; }
-.latest { background: var(--ds-warning-soft, Mark); color: var(--ds-warning-ink, MarkText); max-width: 100%; overflow-wrap: anywhere; border-radius: 12px; }
+.latest { background: var(--ds-warn-bg, Mark); color: var(--ds-warn-ink, MarkText); max-width: 100%; overflow-wrap: anywhere; border-radius: 12px; }
 .panel { background: var(--ds-surface, Canvas); border-radius: 12px; box-shadow: 0 4px 16px rgb(0 0 0 / 0.25); padding: 12px; max-height: 60vh; overflow: auto; width: min(420px, calc(100vw - 24px)); box-sizing: border-box; }
 .panel h2 { font-size: 13px; margin: 0 0 6px; }
 .panel ul { list-style: none; margin: 0 0 12px; padding: 0; }
@@ -27,94 +27,96 @@ button { font: inherit; color: inherit; cursor: pointer; border: 0; border-radiu
 [hidden] { display: none !important; }
 `
 
+const element = <K extends keyof HTMLElementTagNameMap>(tag: K, text = '', className = '') => {
+  const node = document.createElement(tag)
+  node.textContent = text
+  if (className) node.className = className
+  return node
+}
+
+const screenList = (recording: Recording, onPick: () => void) => {
+  const screens = element('ul')
+  for (const page of recording.pages) {
+    const item = element('li')
+    const link = element('button', page.title || page.path)
+    link.addEventListener('click', () => {
+      window.agnesPrototype?.navigate?.(page.path)
+      onPick()
+    })
+    item.append(link)
+    screens.append(item)
+  }
+  return screens
+}
+
+const LATEST_SHOWN_MS = 8000
+
 export const createMarks = (recording: Recording): Marks => {
-  const seen = new Map<string, { kind: MarkKind; count: number }>()
+  const seen = new Map<string, number>()
   const host = document.createElement('agnes-prototype-marks')
   const root = host.attachShadow({ mode: 'open' })
-  let latestText = ''
+  const panel = element('section', '', 'panel')
+  const markList = element('ul')
+  const latest = element('button', '', 'latest')
+  const toggleButton = element('button')
   let open = false
+  let hideLatest = 0
 
-  const element = <K extends keyof HTMLElementTagNameMap>(tag: K, text = '') => {
-    const node = document.createElement(tag)
-    node.textContent = text
-    return node
-  }
-
-  const render = () => {
-    root.replaceChildren()
-    const style = element('style', STYLE)
-    const bar = element('div')
-    bar.className = 'bar'
-    if (open) bar.append(panel())
-    if (latestText) {
-      const latest = element('button', latestText)
-      latest.className = 'latest'
-      latest.title = 'Show what this prototype simulates'
-      latest.addEventListener('click', () => toggle(true))
-      bar.append(latest)
-    }
-    const toggleButton = element(
-      'button',
-      `Prototype on recorded data${seen.size ? ` · ${seen.size} marked` : ''} ${open ? '▾' : '▴'}`,
+  const showMarks = () => {
+    markList.replaceChildren(
+      ...(seen.size === 0
+        ? [element('li', 'Nothing yet.')]
+        : [...seen.entries()]
+            .reverse()
+            .map(([text, count]) => element('li', `${text}${count > 1 ? ` (${count}×)` : ''}`))),
     )
+    toggleButton.textContent = `Prototype on recorded data${seen.size ? ` · ${seen.size} marked` : ''} ${open ? '▾' : '▴'}`
     toggleButton.setAttribute('aria-expanded', String(open))
-    toggleButton.addEventListener('click', () => toggle(!open))
-    bar.append(toggleButton)
-    root.append(style, bar)
-  }
-
-  const panel = () => {
-    const box = element('section')
-    box.className = 'panel'
-    box.setAttribute('aria-label', 'Prototype')
-    box.append(element('h2', 'Recorded screens'))
-    const screens = element('ul')
-    for (const page of recording.pages) {
-      const item = element('li')
-      const link = element('button', page.title || page.path)
-      link.addEventListener('click', () => {
-        window.agnesPrototype?.navigate?.(page.path)
-        toggle(false)
-      })
-      item.append(link)
-      screens.append(item)
-    }
-    box.append(screens)
-    box.append(element('h2', 'Simulated or not recorded'))
-    const list = element('ul')
-    if (seen.size === 0) list.append(element('li', 'Nothing yet.'))
-    for (const [text, mark] of [...seen.entries()].reverse()) {
-      list.append(element('li', `${text}${mark.count > 1 ? ` (${mark.count}×)` : ''}`))
-    }
-    box.append(list)
-    const source = element(
-      'p',
-      `Recorded ${recording.recordedAt} from the local demo world, branch ${recording.branch} (${recording.commit.slice(0, 10)}). Nothing you do here is saved.`,
-    )
-    source.className = 'muted'
-    box.append(source)
-    return box
+    panel.hidden = !open
+    latest.hidden = !latest.textContent
   }
 
   const toggle = (next: boolean) => {
     open = next
-    render()
+    showMarks()
   }
 
-  const add = (kind: MarkKind, text: string) => {
+  panel.setAttribute('aria-label', 'Prototype')
+  panel.append(
+    element('h2', 'Recorded screens'),
+    screenList(recording, () => toggle(false)),
+    element('h2', 'Simulated or not recorded'),
+    markList,
+    element(
+      'p',
+      `Recorded ${recording.recordedAt} from the local demo world, branch ${recording.branch} (${recording.commit.slice(0, 10)}). Nothing you do here is saved.`,
+      'muted',
+    ),
+  )
+  latest.title = 'Show what this prototype simulates'
+  latest.addEventListener('click', () => toggle(true))
+  toggleButton.addEventListener('click', () => toggle(!open))
+  const bar = element('div', '', 'bar')
+  bar.append(panel, latest, toggleButton)
+  root.append(element('style', STYLE), bar)
+  showMarks()
+
+  const add = (kind: MarkKind, text: string, quiet = false) => {
     const word = text.startsWith(KIND_WORD[kind]) ? text : `${KIND_WORD[kind]}: ${text}`
-    const mark = seen.get(word)
-    if (mark) mark.count += 1
-    else seen.set(word, { kind, count: 1 })
-    latestText = word
-    if (host.isConnected) render()
+    seen.set(word, (seen.get(word) ?? 0) + 1)
+    if (!quiet) {
+      latest.textContent = word
+      window.clearTimeout(hideLatest)
+      hideLatest = window.setTimeout(() => {
+        latest.textContent = ''
+        showMarks()
+      }, LATEST_SHOWN_MS)
+    }
+    showMarks()
   }
 
   const mount = () => {
-    const attach = () => {
-      document.body.append(host)
-      render()
-    }
+    const attach = () => document.body.append(host)
     if (document.body) attach()
     else document.addEventListener('DOMContentLoaded', attach, { once: true })
   }

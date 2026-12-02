@@ -3,7 +3,7 @@ import { createMarks, type Marks } from './marks'
 import { createReplay, type Recording, type Replay } from './recording'
 
 const RECORDING_ID = 'agnes-prototype-recording'
-const EMPTY_IMAGE = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7'
+const MISSING_IMAGE = 'data:,'
 
 class MemoryStorage implements Storage {
   private items = new Map<string, string>()
@@ -141,26 +141,52 @@ const shimStreams = (marks: Marks) => {
     static readonly OPEN = 1
     static readonly CLOSING = 2
     static readonly CLOSED = 3
-    readonly readyState = 0
+    readyState = 0
     readonly url: string
     onmessage: ((event: Event) => void) | null = null
     onerror: ((event: Event) => void) | null = null
     onopen: ((event: Event) => void) | null = null
     onclose: ((event: Event) => void) | null = null
-    constructor(url: string | URL) {
+    constructor(url: string | URL, opens: boolean) {
       super()
       this.url = String(url)
       marks.add(
-        'not-recorded',
-        `Live updates are not recorded (${new URL(this.url, document.baseURI).pathname})`,
+        'simulated',
+        `The live connection is not available in the prototype; nothing is sent (${new URL(this.url, document.baseURI).pathname})`,
+        !navigator.userActivation?.isActive,
+      )
+      if (opens) window.setTimeout(() => this.open(), 0)
+    }
+    private open() {
+      if (this.readyState !== 0) return
+      this.readyState = 1
+      const event = new Event('open')
+      this.onopen?.call(this, event)
+      this.dispatchEvent(event)
+    }
+    close() {
+      this.readyState = 3
+    }
+    send() {
+      marks.add(
+        'simulated',
+        'A message over the live connection was not sent; nothing was saved',
+        !navigator.userActivation?.isActive,
       )
     }
-    close() {}
-    send() {}
   }
-  for (const name of ['EventSource', 'WebSocket'] as const) {
-    Object.defineProperty(window, name, { configurable: true, value: SilentStream })
+  class SilentEventSource extends SilentStream {
+    constructor(url: string | URL) {
+      super(url, false)
+    }
   }
+  class SilentSocket extends SilentStream {
+    constructor(url: string | URL) {
+      super(url, true)
+    }
+  }
+  Object.defineProperty(window, 'EventSource', { configurable: true, value: SilentEventSource })
+  Object.defineProperty(window, 'WebSocket', { configurable: true, value: SilentSocket })
   Object.defineProperty(navigator, 'sendBeacon', { configurable: true, value: () => true })
 }
 
@@ -199,9 +225,9 @@ const shimFrames = (marks: Marks) => {
 
 const shimImages = (replay: Replay, marks: Marks) => {
   const imageUrl = (value: string) => {
+    if (!value || value.startsWith('data:') || value.startsWith('blob:')) return value
     const url = sameHostPath(value)
-    if (!url || value.startsWith('data:') || value.startsWith('blob:')) return value
-    return replay.dataUrl(url.pathname + url.search) ?? EMPTY_IMAGE
+    return (url && replay.dataUrl(url.pathname + url.search)) ?? MISSING_IMAGE
   }
   const imageAttribute = (element: Element, name: string) =>
     (element instanceof HTMLImageElement && (name === 'src' || name === 'srcset')) ||
@@ -233,24 +259,30 @@ const shimImages = (replay: Replay, marks: Marks) => {
   })
 }
 
-const interceptNavigation = (marks: Marks) => {
-  const navigation = (window as Window & { navigation?: EventTarget }).navigation
-  navigation?.addEventListener('navigate', (event) => {
-    const navigate = event as Event & {
-      destination: { url: string }
-      hashChange: boolean
-      cancelable: boolean
-      navigationType: string
+const LEAVE_LOOP_MS = 1500
+
+const stayInPlace = (recording: Recording, marks: Marks) => {
+  let last = { href: '', at: 0 }
+  window.agnesPrototypeLeave = (target) => {
+    const value = String(target)
+    const url = sameHostPath(value)
+    if (!url) {
+      window.open(value, '_blank', 'noopener')
+      return
     }
-    if (navigate.hashChange || !navigate.cancelable) return
-    const url = sameHostPath(navigate.destination.url)
-    if (!url) return
-    navigate.preventDefault()
-    if (navigate.navigationType === 'reload') return
-    const href = url.pathname + url.search + url.hash
-    if (window.agnesPrototype?.navigate) window.agnesPrototype.navigate(href)
-    else marks.add('not-recorded', `Leaving the prototype is not recorded (${url.pathname})`)
-  })
+    const asked = url.pathname + url.search
+    const href = recording.redirects[asked] ?? recording.redirects[url.pathname] ?? asked + url.hash
+    const now = Date.now()
+    if (href === last.href && now - last.at < LEAVE_LOOP_MS) {
+      marks.add('not-recorded', `This page is not part of the prototype (${url.pathname})`)
+      return
+    }
+    last = { href, at: now }
+    window.agnesPrototype?.navigate?.(href)
+  }
+  window.agnesPrototypeReload = () => {
+    marks.add('simulated', 'Reloading is not available in the prototype; the screen stays as it is')
+  }
 }
 
 const install = () => {
@@ -264,7 +296,7 @@ const install = () => {
   shimStreams(marks)
   shimImages(replay, marks)
   shimFrames(marks)
-  interceptNavigation(marks)
+  stayInPlace(recording, marks)
   marks.mount()
 }
 

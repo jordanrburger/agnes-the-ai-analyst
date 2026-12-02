@@ -5,6 +5,7 @@ import { tanstackRouter } from '@tanstack/router-plugin/vite'
 import { routeSkeletonKinds } from '../build-plugins/page-skeleton'
 import { dropRemoteFontFacesPostcss } from '../build-plugins/drop-remote-font-faces'
 import { scopeDesignTokensPostcss } from '../build-plugins/scope-design-tokens'
+import { leaveInPlace } from './leaveInPlace'
 
 const webRoot = fileURLToPath(new URL('../..', import.meta.url))
 const here = (file: string) => fileURLToPath(new URL(file, import.meta.url))
@@ -25,6 +26,7 @@ const appConfig: UserConfig = {
   root: webRoot,
   publicDir: false,
   plugins: [
+    leaveInPlace(),
     tanstackRouter({ target: 'react', autoCodeSplitting: false }),
     react(),
     routeSkeletonKinds(),

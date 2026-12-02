@@ -53,7 +53,8 @@ DEFAULT_PAGES = (
     "/admin/access",
     "/admin/data-packages",
 )
-SKIPPED_PREFIXES = ("/api/", "/static/", "/auth/", "/login", "/logout", "/p/", "/_", "/setup")
+SKIPPED_PREFIXES = ("/api/", "/static/", "/auth/", "/login", "/logout", "/p/", "/_", "/setup", "/privacy")
+BACKGROUND_GETS = ("/api/me",)
 RECORDED_TYPES = {"fetch", "xhr", "image", "font", "other", "media"}
 EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*")
 SECRETS = (
@@ -83,6 +84,7 @@ class Recording:
     commit: str
     origin: str
     pages: list[dict[str, str]] = field(default_factory=list)
+    redirects: dict[str, str] = field(default_factory=dict)
     answers: list[dict[str, Any]] = field(default_factory=list)
     document: str = ""
 
@@ -95,6 +97,7 @@ class Recording:
             "commit": self.commit,
             "source": {"origin": self.origin, "world": world_name()},
             "pages": self.pages,
+            "redirects": self.redirects,
             "answers": self.answers,
         }
 
@@ -271,6 +274,10 @@ def record(base: str, start: str, paths: list[str], depth: int, limit: int) -> R
             seen[(request.method, url.path, url.query, answer["body"])] = answer
 
         page.on("response", keep)
+        page.goto(urljoin(base, start), wait_until="load", timeout=60_000)
+        recording.redirects["/"] = start
+        for path in BACKGROUND_GETS:
+            page.evaluate("(path) => fetch(path, { headers: { Accept: 'application/json' } }).then((r) => r.text())", path)
         while queue and len(visited) < limit:
             path, level = queue.pop(0)
             if path in visited:
@@ -281,8 +288,15 @@ def record(base: str, start: str, paths: list[str], depth: int, limit: int) -> R
             landed = urlsplit(page.url)
             if landed.path.startswith(("/login", "/auth")):
                 continue
-            if path == start and response is not None:
+            landed_path = landed.path + (f"?{landed.query}" if landed.query else "")
+            if landed_path != path:
+                recording.redirects[path] = landed_path
+            if response is None or 'id="agnes-bootstrap"' not in response.text():
+                continue
+            if path == start:
                 recording.document = scrub_bootstrap(response.text())
+            if not page.evaluate("() => (document.getElementById('agnes-spa')?.innerText || '').trim()"):
+                continue
             recording.pages.append({"path": path, "title": page.title().split(" — ")[0]})
             if level >= depth:
                 continue
@@ -336,6 +350,17 @@ def inline_css_urls(css: str, base: str, css_path: str) -> str:
     return re.sub(r"url\((['\"]?)([^'\")]+)\1\)", replace, css)
 
 
+LOCATION_LEAVE = re.compile(r"(?:window\.)?location\.(?:assign|replace)\(")
+LOCATION_RELOAD = re.compile(r"(?:window\.)?location\.reload\(")
+LOCATION_HREF = re.compile(r"(?:window\.)?location\.href\s*=(?!=)\s*([^\n;]+)")
+
+
+def stay_in_place(code: str) -> str:
+    code = LOCATION_LEAVE.sub("window.agnesPrototypeLeave(", code)
+    code = LOCATION_RELOAD.sub("window.agnesPrototypeReload(", code)
+    return LOCATION_HREF.sub(r"window.agnesPrototypeLeave(\1)", code)
+
+
 def script_text(text: str) -> str:
     return text.replace("</script", "<\\/script").replace("<!--", "<\\!--")
 
@@ -362,6 +387,7 @@ def build_bundle(out: Path) -> tuple[str, str, str]:
 def assemble(recording: dict[str, Any], document: str, base: str, out: Path) -> str:
     replay, app, app_css = build_bundle(out)
     deferred: list[str] = []
+    placed = [f'<style data-from="prototype-app">{style_text(inline_css_urls(app_css, base, "/static/spa/"))}</style>']
 
     def link(match: re.Match[str]) -> str:
         tag = match.group(0)
@@ -372,7 +398,7 @@ def assemble(recording: dict[str, Any], document: str, base: str, out: Path) -> 
         path = urlsplit(href.group(1)).path
         if rel.group(1) == "stylesheet":
             if path.startswith("/static/spa/"):
-                return ""
+                return placed.pop() if placed else ""
             css = inline_css_urls(local_get(base, path).decode("utf-8"), base, path)
             return f'<style data-from="{path}">{style_text(css)}</style>'
         if rel.group(1) == "icon":
@@ -388,7 +414,7 @@ def assemble(recording: dict[str, Any], document: str, base: str, out: Path) -> 
         if path.startswith("/static/spa/"):
             deferred.append(f'<script type="module">{script_text(app)}</script>')
             return ""
-        code = f"<script>{script_text(local_get(base, path).decode('utf-8'))}</script>"
+        code = f"<script>{script_text(stay_in_place(local_get(base, path).decode('utf-8')))}</script>"
         if " defer" in attrs or 'type="module"' in attrs:
             deferred.append(code)
             return ""
@@ -402,6 +428,12 @@ def assemble(recording: dict[str, Any], document: str, base: str, out: Path) -> 
             return f"{match.group(1)}data:,{match.group(3)}"
 
     html = re.sub(r"<link\b[^>]*>", link, document)
+    html = re.sub(
+        r"(<script(?![^>]*\b(?:src|type)=)[^>]*>)(.+?)(</script>)",
+        lambda m: m.group(1) + stay_in_place(m.group(2)) + m.group(3),
+        html,
+        flags=re.S,
+    )
     html = re.sub(r"<script\b([^>]*)>\s*</script>", script, html)
     html = re.sub(r'(<img\b[^>]*\bsrc=")(/[^"]+)(")', image, html)
     html = re.sub(r"url\((['\"]?)(/static/[^'\")]+)\1\)", lambda m: f"url({data_url(base, m.group(2))})", html)
@@ -411,9 +443,10 @@ def assemble(recording: dict[str, Any], document: str, base: str, out: Path) -> 
     head = (
         f'<script type="application/json" id="{RECORDING_ID}">{payload}</script>'
         f"<script>{script_text(replay)}</script>"
-        f'<style data-from="prototype-app">{style_text(inline_css_urls(app_css, base, "/static/spa/"))}</style>'
     )
     html = re.sub(r"(<head[^>]*>)", lambda m: m.group(1) + head, html, count=1)
+    if placed:
+        html = html.replace("</head>", placed.pop() + "</head>", 1)
     return html.replace("</body>", "".join(deferred) + "</body>", 1)
 
 

@@ -23,6 +23,7 @@ export interface Recording {
   branch: string
   commit: string
   pages: RecordedPage[]
+  redirects: Record<string, string>
   answers: RecordedAnswer[]
 }
 
@@ -103,11 +104,13 @@ export const createReplay = (recording: Recording, marks: Marks): Replay => {
       return explain(502, 'not-recorded', 'This prototype cannot reach other sites.')
     }
     const recorded = find(upper, url, body)
+    const quiet = !navigator.userActivation?.isActive
     if (recorded) {
       if (!READS.has(upper))
         marks.add(
           'simulated',
           `${upper} ${url.pathname} answered from the recording; nothing was saved`,
+          quiet,
         )
       return toResponse(recorded)
     }
@@ -115,7 +118,11 @@ export const createReplay = (recording: Recording, marks: Marks): Replay => {
       marks.add('not-recorded', `Not recorded: ${url.pathname}`)
       return explain(404, 'not-recorded', `Not recorded in this prototype: ${url.pathname}`)
     }
-    marks.add('simulated', `Simulated: ${upper} ${url.pathname} was not sent; nothing was saved`)
+    marks.add(
+      'simulated',
+      `Simulated: ${upper} ${url.pathname} was not sent; nothing was saved`,
+      quiet,
+    )
     return explain(501, 'simulated', 'Simulated in this prototype: nothing was saved.')
   }
 

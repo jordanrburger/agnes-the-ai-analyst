@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -21,13 +22,16 @@ WIDTHS = {1440: 900, 768: 1024, 375: 812}
 WATCH_VIOLATIONS = """
 (() => {
   window.__prototypeViolations = [];
+  window.__prototypeErrors = [];
+  window.addEventListener('error', (e) => window.__prototypeErrors.push(String(e.message)));
+  window.addEventListener('unhandledrejection', (e) => window.__prototypeErrors.push(String(e.reason)));
   document.addEventListener('securitypolicyviolation', (e) => {
     window.__prototypeViolations.push(`${e.violatedDirective} ${e.blockedURI} ${e.sourceFile}:${e.lineNumber}:${e.columnNumber} ${e.sample}`);
   });
 })();
 """
 SCREEN_TEXT = "() => (document.getElementById('agnes-spa')?.innerText || '').trim().length"
-MARKS_TEXT = "() => document.querySelector('agnes-prototype-marks')?.shadowRoot?.textContent || ''"
+MARKS_TEXT = "() => document.querySelector('agnes-prototype-marks')?.shadowRoot?.querySelector('.latest')?.textContent || ''"
 CRASH_WORDS = ("Something went wrong", "Unexpected Application Error")
 
 
@@ -84,7 +88,7 @@ def walk(page: Any, frame: Any, out: Path, label: str, pages: list[dict[str, str
 def simulate_write(page: Any, frame: Any, out: Path, label: str) -> dict[str, Any]:
     reach(frame, "/chat?session=demo-chat-returns", "")
     page.wait_for_timeout(1500)
-    box = frame.locator("textarea, [contenteditable='true']").first
+    box = frame.get_by_placeholder(re.compile("^Ask a question", re.I)).first
     if not box.count():
         return {"sent": False, "marks": frame.evaluate(MARKS_TEXT)}
     box.click()
@@ -118,9 +122,12 @@ def run(url: str, token: str | None, out: Path, widths: list[int], themes: list[
                 context.add_init_script(WATCH_VIOLATIONS)
                 page = context.new_page()
                 console: list[str] = []
-                errors: list[str] = []
-                page.on("console", lambda m, c=console: c.append(f"{m.type}: {m.text}") if m.type == "error" else None)
-                page.on("pageerror", lambda e, c=errors: c.append(str(e)))
+                page.on(
+                    "console",
+                    lambda m, c=console: c.append(f"{m.text} @ {m.location.get('url', '')}")
+                    if m.type == "error" and "/embed" in m.location.get("url", "")
+                    else None,
+                )
                 page.goto(url, wait_until="load", timeout=120_000)
                 frame = prototype_frame(page)
                 page.wait_for_timeout(3000)
@@ -132,6 +139,7 @@ def run(url: str, token: str | None, out: Path, widths: list[int], themes: list[
                 screens = walk(page, frame, out, label, chosen)
                 write = simulate_write(page, frame, out, label)
                 violations = frame.evaluate("() => window.__prototypeViolations || []")
+                errors = frame.evaluate("() => window.__prototypeErrors || []")
                 summary["runs"].append(
                     {
                         "label": label,
