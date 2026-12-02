@@ -1,0 +1,2 @@
+### Removed
+- **BREAKING** The `customer-instance` Terraform module no longer declares the deprecated `kai_agent_image`, `kai_sandbox_image`, `kai_agent_model`, `kai_agent_utility_model` and `kai_agent_env` inputs, which have been ignored since the Kai engine was removed. A root module that still passes one fails `terraform plan` with an unsupported argument; delete the line. `kai_agent_jwt_secret` stays and still keeps a VM's read access to its secret until that VM is replaced.
