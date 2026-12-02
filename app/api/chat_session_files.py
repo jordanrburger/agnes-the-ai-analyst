@@ -50,6 +50,7 @@ Scope and posture:
 from __future__ import annotations
 
 import asyncio
+import fcntl
 import logging
 import mimetypes
 import os
@@ -89,6 +90,8 @@ from src.repositories import agent_artifacts_repo
 from src.source_access import session_audience
 
 logger = logging.getLogger(__name__)
+
+_DARWIN_MAXPATHLEN = 1024
 
 router = APIRouter(prefix="/api/chat", tags=["chat"])
 
@@ -996,13 +999,20 @@ def _in_outputs_tree(email: str, chat_id: str, resolved: Path) -> bool:
 
 def _fd_real_path(fd: int, fallback: Path) -> Path | None:
     proc_path = f"/proc/self/fd/{fd}"
-    if not os.path.islink(proc_path):
-        logger.warning("chat_session_files: /proc/self/fd unavailable, refusing descriptor re-check for %s", fallback)
-        return None
-    try:
-        return Path(os.readlink(proc_path))
-    except OSError:
-        return None
+    if os.path.islink(proc_path):
+        try:
+            return Path(os.readlink(proc_path))
+        except OSError:
+            return None
+    get_path = getattr(fcntl, "F_GETPATH", None)
+    if get_path is not None:
+        try:
+            raw = fcntl.fcntl(fd, get_path, bytes(_DARWIN_MAXPATHLEN))
+        except OSError:
+            return None
+        return Path(os.fsdecode(raw.split(b"\0", 1)[0]))
+    logger.warning("chat_session_files: no descriptor path source, refusing descriptor re-check for %s", fallback)
+    return None
 
 
 def _open_outputs_file(email: str, chat_id: str, resolved: Path) -> tuple[int, int] | None:
