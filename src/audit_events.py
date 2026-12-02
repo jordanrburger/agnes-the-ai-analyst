@@ -6685,6 +6685,12 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "An admin removed a persona from a Brain Score set.",
     ),
+    "artifact.data.viewer_refresh_timed": AuditEvent(
+        "artifact.data.viewer_refresh_timed",
+        "system",
+        "Where the time of one per-reader live-data refresh went, written once when the run ends (params carry "
+        "milliseconds per phase, counts, a mode, a status and a bounded error code, never SQL, rows or error text).",
+    ),
     "brain_score.run.start": AuditEvent(
         "brain_score.run.start",
         "mutation",
