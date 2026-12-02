@@ -494,6 +494,55 @@ class BrainScoreRepository:
                 )
             )
 
+    def get_story(self, set_id: str) -> dict | None:
+        with self._engine.connect() as conn:
+            story = _one(conn.execute(sa.text("SELECT * FROM brain_score_stories WHERE set_id = :s"), {"s": set_id}))
+            if story is None:
+                return None
+            steps = _rows(
+                conn.execute(
+                    sa.text("SELECT * FROM brain_score_story_steps WHERE set_id = :s ORDER BY position"),
+                    {"s": set_id},
+                )
+            )
+        return {**story, "steps": steps}
+
+    def replace_story(self, set_id: str, *, digest: str, steps: list[dict], updated_by: str) -> dict:
+        with self._engine.begin() as conn:
+            conn.execute(sa.text("DELETE FROM brain_score_story_steps WHERE set_id = :s"), {"s": set_id})
+            conn.execute(
+                sa.text(
+                    "INSERT INTO brain_score_stories (set_id, digest, updated_by, updated_at) "
+                    "VALUES (:s, :d, :by, now()) ON CONFLICT (set_id) DO UPDATE SET "
+                    "digest = EXCLUDED.digest, updated_by = EXCLUDED.updated_by, updated_at = EXCLUDED.updated_at"
+                ),
+                {"s": set_id, "d": digest, "by": updated_by},
+            )
+            for position, step in enumerate(steps):
+                conn.execute(
+                    sa.text(
+                        "INSERT INTO brain_score_story_steps "
+                        "(id, set_id, position, kind, persona_id, messages, stretch_to, checks) "
+                        "VALUES (:id, :s, :p, :k, :persona, CAST(:m AS jsonb), :to, CAST(:c AS jsonb))"
+                    ),
+                    {
+                        "id": _new_id("bsy"),
+                        "s": set_id,
+                        "p": position,
+                        "k": step["kind"],
+                        "persona": step.get("persona_id"),
+                        "m": json.dumps(step["messages"]) if step.get("messages") is not None else None,
+                        "to": step.get("stretch_to"),
+                        "c": json.dumps(step.get("checks") or []),
+                    },
+                )
+        return self.get_story(set_id) or {}
+
+    def remove_story(self, set_id: str) -> bool:
+        with self._engine.begin() as conn:
+            result = conn.execute(sa.text("DELETE FROM brain_score_stories WHERE set_id = :s"), {"s": set_id})
+        return bool(result.rowcount)
+
     def _upsert_expectation(
         self,
         conn: Connection,

@@ -6313,6 +6313,14 @@ _EXEMPT: dict[str, str] = {
         " MCP tool: authoring and persona choice stay with people (spec §7). The read-only list is "
         "the MCP tool brain_score_sets_list."
     ),
+    "/api/admin/brain-score/sets/{set_id}/story": (
+        "Brain Score authoring; CLI surface `agnes brain-score story show|set|remove`. No MCP tool: authoring and "
+        "persona choice stay with people (spec §7)."
+    ),
+    "/api/admin/brain-score/runs/{run_id}/test-data": (
+        "Deleting a run's hidden test data is an admin cleanup action; CLI surface `agnes brain-score runs "
+        "purge-test-data`. No MCP tool: an agent never curates test runs."
+    ),
     "/api/admin/brain-score/sets/{set_id}/archive": (
         "Brain Score authoring; CLI surface `agnes brain-score sets archive`. No MCP tool: authoring and persona "
         "choice stay with people (spec §7)."

@@ -14,6 +14,8 @@ import {
   WORKFLOW_SAVED_MESSAGE,
   WORKFLOW_TURN_END_MESSAGE,
 } from './designer'
+import userEvent from '@testing-library/user-event'
+import { DOCK_STORAGE_KEY } from './designerDock'
 import { DEFINITION_V2, SHOW, WF_ID } from './testing/fixtures'
 import { bodyOf, json, renderAt, requestsTo, stubFetch, type Handler } from './testing/harness'
 
@@ -60,7 +62,9 @@ function post(
 }
 
 const designer = () => screen.queryByRole('dialog', { name: 'Designer' })
-const bubble = () => screen.queryByRole('button', { name: 'Ask the designer' })
+const bubble = () =>
+  screen.queryByRole('button', { name: 'Continue: this conversation' }) ??
+  screen.queryByRole('button', { name: /^Ask the designer/ })
 
 async function openFrame(path = `${PAGE}?designer=1`, overrides: Record<string, Handler> = {}) {
   const view = renderAt(path, { ...EDITING, ...overrides })
@@ -112,24 +116,55 @@ describe('Designer entry', () => {
     expect(document.querySelector('iframe')).toBeNull()
   })
 
-  it('opens the Diagram tab with the designer open from its address, and minimizes and closes it', async () => {
+  it('opens the Diagram tab with the designer open from its address, and hides it keeping the conversation', async () => {
     const { view, region } = await openFrame(`${PAGE}?tab=runs&designer=1`)
     expect(view.router.state.location.searchStr).toBe('')
     expect(region.querySelector('iframe')?.getAttribute('src')).toBe(
       `/chat?embedded=1&workflow=${WF_ID}&propose=1`,
     )
-    fireEvent.keyDown(within(region).getByRole('button', { name: 'Close the designer' }), {
-      key: 'Escape',
-    })
+    expect(within(region).queryByRole('button', { name: /Close|Minimize/ })).toBeNull()
+    fireEvent.keyDown(within(region).getByRole('button', { name: 'Hide' }), { key: 'Escape' })
     expect(designer()).toBeNull()
     expect(document.querySelector('iframe')).not.toBeNull()
+    expect(bubble()).toHaveAccessibleName('Continue: this conversation')
     fireEvent.click(bubble()!)
-    fireEvent.click(screen.getByRole('button', { name: 'Minimize the designer' }))
-    expect(document.querySelector('iframe')).not.toBeNull()
-    fireEvent.click(bubble()!)
-    fireEvent.click(screen.getByRole('button', { name: 'Close the designer' }))
-    expect(document.querySelector('iframe')).toBeNull()
+    const frame = document.querySelector('iframe')
+    fireEvent.click(screen.getByRole('button', { name: 'Hide' }))
+    expect(document.querySelector('iframe')).toBe(frame)
     expect(bubble()).not.toBeNull()
+  })
+
+  it('pins the designer to the window bottom, keeps that room free on the page and moves in the same frame', async () => {
+    window.localStorage.removeItem(DOCK_STORAGE_KEY)
+    const { region, frame } = await openFrame()
+    const seam = () => screen.queryByRole('separator', { name: 'Resize the designer' })
+    const pinned = region.parentElement!
+    const room = () => document.querySelector<HTMLElement>('[aria-hidden="true"].tw\\:shrink-0')
+    const before = Number(seam()!.getAttribute('aria-valuenow'))
+    expect(pinned.className).toContain('tw:fixed')
+    expect(pinned.style.bottom).toBe('0px')
+    expect(pinned.style.height).toBe(`${before}px`)
+    expect(room()!.style.height).toBe(`${before}px`)
+    fireEvent.keyDown(seam()!, { key: 'ArrowUp' })
+    expect(Number(seam()!.getAttribute('aria-valuenow'))).toBe(before + 16)
+    expect(pinned.style.height).toBe(`${before + 16}px`)
+    expect(room()!.style.height).toBe(`${before + 16}px`)
+    expect(JSON.parse(window.localStorage.getItem(DOCK_STORAGE_KEY)!)).toMatchObject({
+      height: before + 16,
+    })
+    const place = async (name: RegExp) => {
+      await userEvent.click(within(region).getByRole('button', { name: 'Conversation options' }))
+      await userEvent.click(await screen.findByRole('menuitem', { name }))
+    }
+    await place(/Pop out as a window/)
+    expect(seam()).toBeNull()
+    expect(pinned.style.height).toBe('')
+    expect(region.className).toContain('tw:fixed')
+    expect(document.querySelector('iframe')).toBe(frame)
+    await place(/Move to bottom/)
+    expect(seam()).not.toBeNull()
+    expect(document.querySelector('iframe')).toBe(frame)
+    window.localStorage.removeItem(DOCK_STORAGE_KEY)
   })
 })
 
@@ -147,7 +182,6 @@ describe('Designer conversations', () => {
 
   it('starts over in the same conversation once there is something to forget', async () => {
     const { region } = await openFrame()
-    expect(within(region).queryByRole('button', { name: /New conversation/ })).toBeNull()
     expect(within(region).queryByRole('button', { name: /earlier conversation/ })).toBeNull()
     expect(startOver(region)).toHaveAttribute('aria-disabled', 'true')
     tell(region, 'busy')
@@ -229,21 +263,20 @@ describe('Ask the designer', () => {
     expect(composerText(frame)).toBeNull()
   })
 
-  it('hands an ask to a designer reopened after it was closed, though numbering restarts', async () => {
+  it('hands an ask to a designer reopened after it was hidden, in the same frame', async () => {
     const first = await openFrame()
     const firstTold = vi.spyOn(first.frame.contentWindow!, 'postMessage')
     post(first.frame, { type: WORKFLOW_FRAME_READY_MESSAGE, artifactId: WF_ID })
     await act(() => first.view.router.navigate({ href: `${PAGE}?designer=1&ask=notify` }))
     await waitFor(() => expect(firstTold).toHaveBeenCalled())
-    fireEvent.click(screen.getByRole('button', { name: 'Close the designer' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Hide' }))
     fireEvent.click(bubble()!)
     const frame = screen.getByRole('dialog', { name: 'Designer' }).querySelector('iframe')!
-    const told = vi.spyOn(frame.contentWindow!, 'postMessage')
-    post(frame, { type: WORKFLOW_FRAME_READY_MESSAGE, artifactId: WF_ID })
+    expect(frame).toBe(first.frame)
     await act(() => first.view.router.navigate({ href: `${PAGE}?designer=1&ask=notify` }))
     await waitFor(() =>
-      expect(told).toHaveBeenCalledWith(
-        expect.objectContaining({ type: WORKFLOW_ASK, id: 'ask-1' }),
+      expect(firstTold).toHaveBeenCalledWith(
+        expect.objectContaining({ type: WORKFLOW_ASK, id: 'ask-2' }),
         window.location.origin,
       ),
     )
@@ -336,7 +369,7 @@ describe('Restore version K', () => {
     const { frame } = await openFrame(`${PAGE}?designer=1`, {
       [`GET /api/workflows/${WF_ID}`]: withTarget,
     })
-    await screen.findByRole('button', { name: /Minimize the designer/ })
+    await screen.findByRole('button', { name: 'Hide' })
     expect(screen.queryByRole('button', { name: /Restore version/ })).toBeNull()
     designerSaved(frame)
     expect(await screen.findByRole('button', { name: 'Restore version 1' })).toBeTruthy()
