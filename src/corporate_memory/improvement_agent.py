@@ -12,7 +12,7 @@ from src.anonymization import redact_contact_details
 from src.company_decisions.memory_conflicts import file_for_proposal
 from src.corporate_memory.autopilot import APPROVED, REJECTED, Judging, autopilot_on, settle_quietly
 from src.corporate_memory.backlog_regroup import regroup_backlog
-from src.corporate_memory.briefs import ACCESS_SUBJECT, join_brief
+from src.corporate_memory.briefs import ACCESS_SUBJECT, ADMIN_SUBJECTS, join_brief
 from src.corporate_memory.check_recovery import same_as_item
 from src.corporate_memory.checks import checks_disabled_reason
 from src.corporate_memory.conflict_owner import (
@@ -224,7 +224,7 @@ def _fix_gap(decision: Decision, signal: dict) -> Decision:
 
 
 def _gap_route(statement_kind: str, entities: list[str], subject_kind: str | None = None) -> dict[str, Any]:
-    if subject_kind == ACCESS_SUBJECT:
+    if subject_kind in ADMIN_SUBJECTS:
         return {"gap_kind": GAP_FIX, "metric_id": None}
     if statement_kind != STATEMENT_FINDING:
         return {"gap_kind": GAP_KNOWLEDGE}

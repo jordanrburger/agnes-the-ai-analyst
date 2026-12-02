@@ -732,6 +732,7 @@ POSTURE: dict[str, str] = {
     "POST /api/me/home/pins/from-query": "home.pin.add",
     "POST /api/me/home/pins/usage": "home.pin.add",
     "POST /api/me/home/pins/metric": "home.pin.add",
+    "POST /api/me/home/pins/app": "home.pin.add",
     "PUT /api/me/home/pins/order": "home.pin.reorder",
     "DELETE /api/me/home/pins/{pin_id}": "home.pin.remove",
     "POST /api/nav-pins": "nav_pin.created",
@@ -1808,6 +1809,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/me/home/tile-candidates": "exempt:self",
     "GET /api/me/home/usage/{key}": "home.usage.read",
     "GET /api/me/home/metrics/{metric_id:path}": "home.metric.read",
+    "GET /api/me/home/apps/{slug}/numbers/{metric}": "home.app_number.read",
     # -- app.api.activity --
     "GET /api/admin/activity": "activity.read",
     "GET /api/admin/activity/health": "activity.read",

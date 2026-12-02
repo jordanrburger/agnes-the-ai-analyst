@@ -3,9 +3,19 @@ from __future__ import annotations
 from collections import Counter
 from typing import Any
 
-from src.brain_pages.assign import GENERAL_AREA, MIN_PAGE_ITEMS, assign_items, is_procedure
+from src.brain_pages.assign import GENERAL_AREA, MIN_PAGE_ITEMS, assign_items, has_enough_items, is_procedure
 from src.brain_pages.audience import Audience, audience_tag
-from src.brain_pages.naming import Ref, area_slug, humanize, is_home, subject_of, tag_of
+from src.brain_pages.naming import (
+    GENERAL_PAGE_SLUG,
+    Ref,
+    area_slug,
+    humanize,
+    is_general_page,
+    is_home,
+    parse_ref,
+    subject_of,
+    tag_of,
+)
 from src.brain_pages.restructure import apply_restructure, record_restructure
 
 GENERAL_TITLE = "General"
@@ -79,6 +89,7 @@ class Bucket:
         before: dict[str, str],
         requests: list[str],
         extractor: Any,
+        sections: dict[str, str] | None = None,
         requested_by: str | None = None,
         fold: bool = True,
         regroup: bool = False,
@@ -89,6 +100,8 @@ class Bucket:
         self.item_ids = sorted(item_ids)
         self.items = items
         self.before = before
+        self.sections = sections or {}
+        self.subjects: dict[str, str] = {}
         self.requests = requests
         self.requested_by = requested_by
         self.fold = fold
@@ -137,7 +150,7 @@ class Bucket:
                 applied.append(done)
         final = self._write(logical)
         by = self.requested_by if self.asked else None
-        return sum(1 for done in applied if record_restructure(self.repo, done, self.before, final, by))
+        return sum(1 for done in applied if record_restructure(self.repo, done, self.subjects, final, by))
 
     def _load(self) -> dict[str, Ref]:
         topics = {t["id"]: t for t in self.repo.topics() if tag_of(t["area_slug"]) == self.tag}
@@ -149,11 +162,20 @@ class Bucket:
             self.titles.setdefault(key, topic["title"])
             if topic.get("intended_area"):
                 self.intended[key] = topic["intended_area"]
+        by_ref = {(subject_of(t["area_slug"]), t["slug"]): t for t in topics.values()}
         logical: dict[str, Ref] = {}
         for item_id in self.item_ids:
             topic = topics.get(self.before.get(item_id) or "")
-            if topic is not None:
-                logical[item_id] = (subject_of(topic["area_slug"]), topic["slug"])
+            if topic is None:
+                continue
+            ref = parse_ref(self.sections.get(item_id)) if is_general_page(topic) else None
+            if is_general_page(topic) and ref is None:
+                continue
+            ref = ref or (subject_of(topic["area_slug"]), topic["slug"])
+            logical[item_id] = ref
+            subject = by_ref.get(ref)
+            if subject is not None:
+                self.subjects[item_id] = subject["id"]
         return logical
 
     def _structure(self, logical: dict[str, Ref], with_titles: bool = False) -> list[dict]:
@@ -190,17 +212,36 @@ class Bucket:
                 return str(row["title"])
         return self.model_titles.get(key) or humanize(key[1])
 
+    def _small(self, logical: dict[str, Ref]) -> set[Ref]:
+        held: dict[Ref, list[dict]] = {}
+        for item_id, ref in logical.items():
+            held.setdefault(ref, []).append(self.items[item_id])
+        return {ref for ref, items in held.items() if not has_enough_items(items)}
+
+    def _area(self, areas: dict[str, dict], subject: str) -> str:
+        where = area_slug(subject, self.audience)
+        row = areas.get(where)
+        if row is None or row.get("retired_at"):
+            areas[where] = self.repo.upsert_area(
+                slug=where, title=self._area_title(subject), audience_key=self.audience.key
+            )
+        return where
+
+    def _general(self, existing: dict[tuple[str, str], dict], areas: dict[str, dict]) -> dict:
+        where = self._area(areas, GENERAL_AREA)
+        topic = existing.get((where, GENERAL_PAGE_SLUG))
+        if topic is None:
+            topic = self.repo.upsert_topic(area_slug=where, slug=GENERAL_PAGE_SLUG, title=GENERAL_TITLE)
+            existing[(where, GENERAL_PAGE_SLUG)] = topic
+        return topic
+
     def _write(self, logical: dict[str, Ref]) -> dict[str, str]:
         existing = {(t["area_slug"], t["slug"]): t for t in self.repo.topics()}
         areas = {a["slug"]: a for a in self.repo.areas()}
+        small = self._small(logical)
         final: dict[str, str] = {}
         for item_id, (subject, slug) in sorted(logical.items()):
-            where = area_slug(subject, self.audience)
-            row = areas.get(where)
-            if row is None or row.get("retired_at"):
-                areas[where] = self.repo.upsert_area(
-                    slug=where, title=self._area_title(subject), audience_key=self.audience.key
-                )
+            where = self._area(areas, subject)
             key = (subject, slug)
             intended = self.intended.get(key) if subject == GENERAL_AREA else None
             topic = existing.get((where, slug))
@@ -211,7 +252,8 @@ class Bucket:
             if topic.get("moved_to_topic_id"):
                 self.repo.set_topic_moved(topic["id"], None)
                 topic["moved_to_topic_id"] = None
-            if self.before.get(item_id) != topic["id"]:
-                self.repo.assign(item_id, topic["id"], item_id)
+            shown, section = (self._general(existing, areas), f"{subject}/{slug}") if key in small else (topic, item_id)
+            if self.before.get(item_id) != shown["id"] or self.sections.get(item_id, item_id) != section:
+                self.repo.assign(item_id, shown["id"], section)
             final[item_id] = topic["id"]
         return final

@@ -6,6 +6,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from src.brain_pages.naming import is_general_page
 from src.brain_pages.render import IN_SHORT_SECTION
 from src.corporate_memory.allocation import tokens_for
 
@@ -40,6 +41,7 @@ class Page:
     items: dict[str, int] = field(default_factory=dict)
     in_short_items: tuple[str, ...] = ()
     filtered: bool = False
+    general: bool = False
 
     def refs(self) -> list[tuple[str, int]]:
         return [(item_id, revision) for item_id, revision in self.items.items() if revision]
@@ -89,6 +91,7 @@ def _page_from(
     }
     return Page(
         artifact_id=str(artifact["id"]),
+        general=is_general_page(topic),
         title=_plain(artifact.get("title")) or _plain(topic.get("title")) or "Untitled page",
         url=url,
         version=int(artifact.get("head_version") or 0),
@@ -208,6 +211,8 @@ def build_index(pages: Sequence[Page], budget_tokens: int | None) -> PageIndex |
         text = head + "".join(lines) + tail
     covered: dict[str, int] = {}
     for page in listed:
+        if page.general:
+            continue
         for item_id, revision in page.items.items():
             covered[item_id] = max(covered.get(item_id, 0), revision)
     return PageIndex(

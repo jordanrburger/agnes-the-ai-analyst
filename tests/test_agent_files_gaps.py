@@ -1915,6 +1915,9 @@ def test_open_outputs_file_fails_closed_when_proc_fd_is_unavailable(env):
         "islink",
         lambda p: False if str(p).startswith("/proc/self/fd/") else real_islink(p),
     )
+    import fcntl
+
+    env["monkeypatch"].delattr(fcntl, "F_GETPATH", raising=False)
 
     from pathlib import Path
 

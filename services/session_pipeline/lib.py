@@ -107,16 +107,26 @@ def compute_file_hash(path: Path) -> str:
 #: conversation must drop it rather than enumerate it.
 CONVERSATION_TURN_TYPES = frozenset({"user", "assistant"})
 
+HUMAN_ROLE = "user"
+PEER_ROLE = "other_session"
+
+PEER_PROMPT_PREFIXES = (
+    "<cross-session-message",
+    "<agent-message",
+    "<teammate-message",
+    "Background (from the session that started this one)",
+    "Another Claude session sent a message",
+)
 INJECTED_PROMPT_PREFIXES = (
-    "<task-notification>",
+    "<task-notification",
+    "<ta<secret>>",
     "<local-command-stdout>",
     "<local-command-stderr>",
     "<local-command-caveat>",
     "<bash-stdout>",
     "<bash-stderr>",
-    "<ci-monitor-event>",
-    "<side-sessions-event>",
-    "<cross-session-message",
+    "<ci-monitor-event",
+    "<side-sessions-event",
     "<scheduled-task",
     "<environment_context>",
     "<user_instructions>",
@@ -124,9 +134,31 @@ INJECTED_PROMPT_PREFIXES = (
     "<turn_aborted>",
     "# AGENTS.md instructions",
     "[Request interrupted by user",
+    "[not shown",
     "This session is being continued from a previous conversation",
+    "Base directory for this skill",
+    "Caveat: the messages below",
+    "Caveat: The messages below",
 )
-LEADING_SYSTEM_REMINDERS = re.compile(r"^\s*(?:<system-reminder>.*?</system-reminder>\s*)+", re.DOTALL)
+SYSTEM_BLOCKS = re.compile(r"<(system-reminder|local-command-[a-z]+)>.*?</\1>", re.DOTALL)
+PEER_WRAPPER = re.compile(r"</?(?:cross-session-message|agent-message|teammate-message)\b[^>]*>")
+
+
+def _without_system_blocks(text: str) -> str:
+    parts = text.split("```")
+    return "```".join(SYSTEM_BLOCKS.sub("", part) if index % 2 == 0 else part for index, part in enumerate(parts))
+
+
+def prompt_author(text: str, *, origin_kind: object = None, is_meta: bool = False) -> tuple[str, str] | None:
+    text = _without_system_blocks(text).strip()
+    if origin_kind == "peer" or text.startswith(PEER_PROMPT_PREFIXES):
+        body = PEER_WRAPPER.sub("", text).strip()
+        return (PEER_ROLE, body) if body else None
+    if is_meta or not text or text.startswith(INJECTED_PROMPT_PREFIXES):
+        return None
+    if origin_kind not in (None, "human"):
+        return None
+    return HUMAN_ROLE, text
 
 
 def flatten_text_content(content: object) -> str:

@@ -189,6 +189,7 @@ def proposals_show(proposal_id: str, as_json: bool = typer.Option(False, "--json
     domains = ", ".join(_plain_excerpt(d) for d in row["domain_ids"]) or "(none)"
     hint = f" (hint: {_plain_excerpt(row['audience_hint'])})" if row.get("audience_hint") else ""
     typer.echo(f"Domains: {domains}  Scope: {_plain_excerpt(row.get('scope') or row.get('audience') or 'all')}{hint}")
+    _echo_held(row.get("held_for_people"))
     for evidence in row["evidence"]:
         origin = "/".join(_plain_excerpt(evidence.get(k)) for k in ("source", "thread_id") if evidence.get(k)) or "-"
         typer.echo(f'  - {origin}: "{_plain_excerpt(evidence["evidence_quote"])}"')
@@ -214,6 +215,22 @@ def proposals_show(proposal_id: str, as_json: bool = typer.Option(False, "--json
         typer.echo(f"Effective text: {_plain_excerpt(semantic['current_text']) or '(empty)'}")
         typer.echo(f"Proposed text:  {_plain_excerpt(semantic['new_text'])}")
         typer.echo(f"Probe: {_plain_excerpt(semantic['probe_verdict'])}")
+
+
+def _agreed_terms(entry: dict) -> str:
+    named = _plain_excerpt(entry["named"])
+    if entry.get("terms") is None:
+        return f"{named} (matched definition not shown: admins with full access see it when the definitions can be read)"
+    terms = ", ".join(f"{_plain_excerpt(t['kind'])} {_plain_excerpt(t['name'])}" for t in entry["terms"])
+    return f"{named} ({terms or 'no longer matches an agreed definition'})"
+
+
+def _echo_held(held: dict | None) -> None:
+    if not held:
+        return
+    typer.echo(f"Held for people: {_plain_excerpt(held['explanation'])}")
+    for entry in held.get("defined_terms") or []:
+        typer.echo(f"Agreed definition: {_agreed_terms(entry)}")
 
 
 def _decide(proposal_id: str, body: dict, yes: bool, verb: str) -> None:
