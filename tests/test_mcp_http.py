@@ -374,6 +374,23 @@ class TestMarketplaceLifecycleTools:
         assert "/api/marketplace/curated/eng/reviewer/install" in post_urls[0]
         assert "/api/store/entities/ent_9/install" in post_urls[1]
 
+    def test_add_and_remove_tell_a_chat_caller_the_change_reaches_a_new_conversation(self):
+        from app.auth.jwt import create_access_token
+
+        mod = _import_mod()
+        for chat in (True, False):
+            extra = {"scope": "chat", "chat_session_id": "chat-1"} if chat else None
+            token = create_access_token(user_id="u1", email="u1@example.com", extra_claims=extra)
+            with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+                tv.get.return_value = token
+                MC.return_value.__aenter__.return_value.post = AsyncMock(return_value=_mock_resp({}))
+                MC.return_value.__aenter__.return_value.delete = AsyncMock(return_value=_mock_resp({}))
+                added = _run(mod.marketplace_add("curated-eng/reviewer"))
+                removed = _run(mod.marketplace_remove("curated-eng/reviewer"))
+            for result in (added, removed):
+                assert ("/update-agnes-plugins" in result["next_step"]) is not chat
+                assert ("new conversation" in result["next_step"]) is chat
+
     def test_detail_with_a_wrong_id_names_the_accepted_forms(self):
         import httpx
 
@@ -826,7 +843,7 @@ class TestSearchCompaction:
             return _run(coro_factory(mod))
 
     def test_knowledge_search_oversized_result_is_compacted_not_refused(self):
-        from src.mcp_tooling import DEFAULT_SEARCH_MAX_CHARS, wire_size
+        from src.mcp_tooling import DEFAULT_SEARCH_MAX_CHARS, SEARCH_WHOLE_HITS, wire_size
 
         mod = _import_mod()
         big = _big_search_payload()
@@ -835,7 +852,10 @@ class TestSearchCompaction:
         assert wire_size(out) <= DEFAULT_SEARCH_MAX_CHARS
         assert out["truncated"] is True
         assert len(out["results"]) == 10
-        assert all(h["truncated_fields"] == ["text"] for h in out["results"])
+        top = out["results"][:SEARCH_WHOLE_HITS]
+        assert all("truncated_fields" not in h for h in top)
+        assert all(sent["text"] in h["text"] for sent, h in zip(big["results"], top))
+        assert all(h["truncated_fields"] == ["text"] for h in out["results"][SEARCH_WHOLE_HITS:])
         assert "collection_file_read" in out["truncated_note"]
 
     def test_collections_search_oversized_result_is_compacted_too(self):

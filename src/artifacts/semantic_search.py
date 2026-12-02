@@ -32,6 +32,7 @@ VECTOR_WEIGHT = 1.0
 LEXICAL_WEIGHT = 0.3
 CANDIDATES = 100
 ANN_SECTIONS = 400
+ANN_ENOUGH = 30
 MAX_RESULTS = 200
 SNIPPET_CHARS = 240
 HYDRATION_RESERVE_MS = 150
@@ -397,6 +398,11 @@ def _semantic(
 
             memory = counted_sections
             _budget_ms(deadline)
+
+        def exact_cut() -> None:
+            log.info("artifacts: the exact candidate pass was cut, the nearest candidates answer")
+            outcome.partial = True
+
         with _timed(outcome, "candidates"):
             candidates = repo.semantic_candidates(
                 uid,
@@ -406,6 +412,7 @@ def _semantic(
                 include_ids=list(lexical),
                 dimensions=config.dimensions,
                 ann_sections=ANN_SECTIONS,
+                ann_enough=ANN_ENOUGH,
                 include_pages=_pages_enabled(),
                 memory=memory,
                 memory_deadline=deadline,
@@ -413,6 +420,7 @@ def _semantic(
                 index_model=(
                     search_mirror.serving_model(config.fingerprint, config.dimensions) if in_database else None
                 ),
+                on_exact_cut=exact_cut,
                 **filters,
             )
         by_id = {c["id"]: c for c in candidates}

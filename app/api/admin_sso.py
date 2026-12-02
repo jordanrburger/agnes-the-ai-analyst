@@ -414,6 +414,7 @@ class SsoTestResult(BaseModel):
     binding_outcome: str | None = None
     binding_refusal: str | None = None
     binding_account_email: str | None = None
+    binding_rename_refusal: str | None = None
 
 
 @router.get("/test-result", response_model=SsoTestResult)

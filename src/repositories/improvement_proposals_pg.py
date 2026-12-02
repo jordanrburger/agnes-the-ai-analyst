@@ -85,12 +85,12 @@ _JUDGEMENT = sa.text(
     "WHERE p.target_kind = 'memory' AND e.evidence_kind = 'signal' AND e.signal_kind IS NOT NULL "
     "GROUP BY e.signal_kind ORDER BY e.signal_kind"
 )
-_NORMALIZED = "lower(regexp_replace(trim({}), '\\s+', ' ', 'g'))"
+NORMALIZED_SQL = "lower(regexp_replace(trim({}), '\\s+', ' ', 'g'))"
 _ORGANISATION_SCOPE = "(p.payload->>'scope' = 'all' OR p.payload->>'scope' ~ :group_scope)"
 _NO_BACKING_SIGNAL = (
     "NOT EXISTS (SELECT 1 FROM memory_signals s WHERE s.source = e.source AND s.thread_id = e.thread_id "
-    f"AND s.signal_kind = e.signal_kind AND {_NORMALIZED.format('s.statement')} = "
-    f"{_NORMALIZED.format('e.statement')})"
+    f"AND s.signal_kind = e.signal_kind AND {NORMALIZED_SQL.format('s.statement')} = "
+    f"{NORMALIZED_SQL.format('e.statement')})"
 )
 _UNBACKED_FILTER = (
     f"p.target_kind = '{TARGET_KIND_MEMORY}' AND p.status IN {_OPEN_SQL} AND {_ORGANISATION_SCOPE} "
@@ -175,6 +175,9 @@ CHECK_KINDS = (
 
 
 PASSED_TO_OWNERS_KEY = "passed_to_owners"
+QUESTIONS_CHECKED_KEY = "questions_checked_at"
+QUESTIONS_EXAMINED_KEY = "questions_examined_at"
+DEFINITIONS_JUDGED_KEY = "definitions_judged"
 
 
 @dataclass(frozen=True)
@@ -1563,6 +1566,17 @@ class ImprovementProposalsPgRepository:
             )
         )
 
+    def rewrite_payload(
+        self, proposal_id: str, *, payload: dict[str, Any], directive_findings: list[dict], conn: Connection
+    ) -> bool:
+        proposals = self._proposals
+        result = conn.execute(
+            sa.update(proposals)
+            .where(proposals.c.id == proposal_id, proposals.c.status.in_(OPEN_STATUSES))
+            .values(payload=payload, directive_findings=directive_findings, updated_at=sa.func.now())
+        )
+        return (result.rowcount or 0) == 1
+
     def move_evidence(self, from_id: str, to_id: str, *, conn: Connection) -> int:
         evidence = self._evidence
         live = sa.select(evidence.c.evidence_key).where(
@@ -1982,6 +1996,22 @@ class ImprovementProposalsPgRepository:
         with self._engine.connect() as conn:
             return [dict(r._mapping) for r in conn.execute(stmt)]
 
+    def decided_since(self, since: datetime, *, status: str, limit: int, reader: MemoryReader) -> list[dict]:
+        proposals = self._proposals
+        stmt = (
+            sa.select(proposals)
+            .where(
+                proposals.c.target_kind == TARGET_KIND_MEMORY,
+                proposals.c.status == status,
+                proposals.c.decided_at >= since,
+                reader.proposal_clause(proposals),
+            )
+            .order_by(proposals.c.decided_at.desc(), proposals.c.id)
+            .limit(limit)
+        )
+        with self._engine.connect() as conn:
+            return [dict(r._mapping) for r in conn.execute(stmt)]
+
     def open_for_target_kind(self, target_kind: str, *, reader: MemoryReader) -> list[dict]:
         reader.require_organisation()
         proposals = self._proposals
@@ -1992,6 +2022,29 @@ class ImprovementProposalsPgRepository:
         )
         with self._engine.connect() as conn:
             return [dict(r._mapping) for r in conn.execute(stmt)]
+
+    def mark_questions_checked(self, proposal_id: str, at: datetime, *, examined_at: datetime | None = None) -> bool:
+        proposals = self._proposals
+        marks = {QUESTIONS_CHECKED_KEY: at, QUESTIONS_EXAMINED_KEY: examined_at or at}
+        payload = proposals.c.payload.op("||")(
+            sa.func.jsonb_build_object(
+                *(part for key, moment in marks.items() for part in (key, sa.literal(moment.isoformat(), sa.Text)))
+            )
+        )
+        stmt = sa.update(proposals).where(proposals.c.id == proposal_id).values(payload=payload)
+        with self._conn(None) as c:
+            return (c.execute(stmt).rowcount or 0) == 1
+
+    def mark_definitions_judged(self, proposal_id: str, definition_ids: Sequence[str]) -> bool:
+        if not definition_ids:
+            return False
+        proposals = self._proposals
+        held = sa.func.coalesce(proposals.c.payload.op("->")(DEFINITIONS_JUDGED_KEY), sa.text("'[]'::jsonb"))
+        added = sa.cast(sa.literal(json.dumps(list(dict.fromkeys(definition_ids))), sa.Text), JSONB)
+        payload = proposals.c.payload.op("||")(sa.func.jsonb_build_object(DEFINITIONS_JUDGED_KEY, held.op("||")(added)))
+        stmt = sa.update(ImprovementProposal).where(proposals.c.id == proposal_id).values(payload=payload)
+        with self._conn(None) as c:
+            return (c.execute(stmt).rowcount or 0) == 1
 
     def set_payload_value(self, proposal_id: str, key: str, value: Any, *, conn: Connection | None = None) -> bool:
         proposals = self._proposals

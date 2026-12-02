@@ -11,6 +11,7 @@ from app.switches import switch_value
 from app.worker.registry import Deferred, job_max_attempts
 from src.corporate_memory.autopilot import autopilot_on
 from src.corporate_memory.autopilot import sweep as autopilot_sweep
+from src.corporate_memory.backlog_regroup import COUNTS, UNFINISHED
 from src.corporate_memory.checks import request_memory_checks
 from src.corporate_memory.improvement_agent import improve_conversation, run_improvement
 from src.corporate_memory.retrieval import default_embedder
@@ -24,6 +25,7 @@ IMPROVE_TICK_BUDGET_SECONDS = 240
 DIRECT_TICK_BUDGET_SECONDS = 120
 AUTOPILOT_SWEEP_BUDGET_SECONDS = 240
 DIRECT_PAYLOAD = {"only": "direct"}
+BACKLOG_PAYLOAD = {"only": "backlog"}
 CONVERSATION = "conversation"
 CAPTURE_WAITS = 10
 CAPTURE_WAIT_SECONDS = 30
@@ -87,6 +89,26 @@ def _improve_conversation(payload: dict) -> dict | Deferred:
     return {"status": "ok", **stats, "checks": checks}
 
 
+def _continue_backlog(backlog: dict | None, *, backlog_only: bool) -> bool:
+    if not backlog or not backlog.get(UNFINISHED):
+        return False
+    if backlog_only and not any(backlog.get(key) for key in COUNTS):
+        return False
+    try:
+        row = jobs_repo().enqueue(
+            KIND,
+            BACKLOG_PAYLOAD,
+            max_attempts=job_max_attempts(KIND),
+            require_sql=_DIRECT_NOT_QUEUED,
+            require_params={"improve_kind": KIND, "improve_payload": json.dumps(BACKLOG_PAYLOAD)},
+            lock_key=f"{KIND}:backlog",
+        )
+    except Exception:
+        logger.warning("memory-improvement: could not queue the next backlog run; the hourly run goes on", exc_info=True)
+        return False
+    return row is not None
+
+
 def enqueue_direct_improvement() -> bool:
     try:
         row = jobs_repo().enqueue(
@@ -130,6 +152,7 @@ def run_corporate_memory_improve(payload: dict) -> dict | Deferred:
         return _improve_conversation(payload)
     extractor = _build_extractor()
     direct_only = payload.get("only") == "direct"
+    backlog_only = payload.get("only") == BACKLOG_PAYLOAD["only"]
     budget = DIRECT_TICK_BUDGET_SECONDS if direct_only else IMPROVE_TICK_BUDGET_SECONDS
     stats = run_improvement(
         extractor,
@@ -137,9 +160,14 @@ def run_corporate_memory_improve(payload: dict) -> dict | Deferred:
         policy=get_memory_improvement_policy_text(),
         embed=default_embedder(),
         direct_only=direct_only,
+        backlog_only=backlog_only,
     )
+    if not direct_only and not backlog_only:
+        stats["vectors"] = _refresh_vectors()
+    if stats.get("backlog") is not None:
+        stats["backlog_continued"] = _continue_backlog(stats["backlog"], backlog_only=backlog_only)
     if autopilot_on():
-        return {"status": "ok", **stats, "autopilot": _autopilot_sweep(direct_only)}
+        return {"status": "ok", **stats, "autopilot": _autopilot_sweep(direct_only or backlog_only)}
     try:
         checks = request_memory_checks(stats.get("proposal_ids") or [])
     except Exception:
@@ -148,6 +176,16 @@ def run_corporate_memory_improve(payload: dict) -> dict | Deferred:
     if stats.get("proposal_ids"):
         refresh_waiting_counts()
     return {"status": "ok", **stats, "checks": checks}
+
+
+def _refresh_vectors() -> dict:
+    from src.corporate_memory.item_vectors import refresh_all
+
+    try:
+        return refresh_all()
+    except Exception:
+        logger.exception("memory-improvement: refreshing the stored vectors of open questions and gaps failed")
+        return {"status": "error", "reason": "internal_error"}
 
 
 def _autopilot_sweep(direct_only: bool) -> dict:

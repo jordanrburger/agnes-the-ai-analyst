@@ -46,6 +46,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
 from starlette.background import BackgroundTask
 
+from app.middleware.request_id import preserve_error_body
 from src import github_app
 from src.agent_credentials import BINDING_GIT, GITHUB_APP_CONFIG_KEY, repo_allowed
 from src.audit_helpers import log_safe
@@ -395,12 +396,13 @@ async def relay_git(host: str, owner: str, repo: str, path: str, request: Reques
         finally:
             await _close()
 
-    return StreamingResponse(
+    response = StreamingResponse(
         _body(),
         status_code=upstream.status_code,
         headers=out_headers,
         background=BackgroundTask(_close),
     )
+    return preserve_error_body(request.scope, response)
 
 
 def build_router(require_ticket: Callable[..., dict[str, Any]]) -> APIRouter:

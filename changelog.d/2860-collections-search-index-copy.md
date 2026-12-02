@@ -1,2 +1,0 @@
-### Added
-- **Collections chunks that already exist are copied into the search index tables.** While the `search_index_mirror` switch is on, a background job copies them in batches, repairs documents or vectors that differ from their chunk, and removes documents whose chunk is gone. It checks free disk space before each batch and waits when the copy would not fit. No stored text is embedded again, and Collections search reads the same tables as before.

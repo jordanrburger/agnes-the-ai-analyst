@@ -581,3 +581,250 @@ def test_span_section_ids_go_to_an_editor_and_never_to_a_reader(state_backend, s
     draft = c.get(url, params={"working_copy": True}, headers=tok)
     assert draft.status_code == 200, draft.text
     assert [span["section_id"] for span in draft.json()["data"]] == [sections[0]["id"], sections[0]["id"]]
+
+
+def _meta(aid: str, number: int) -> tuple:
+    row = _service().repo.get_version(aid, number)
+    return row["title"], row.get("summary"), list(row.get("keywords") or [])
+
+
+def test_r11_set_meta_takes_unsent_metadata_from_the_newest_version_and_not_from_from_version(
+    state_backend, seeded_app_both, monkeypatch
+):
+    c, tok = _env(state_backend, seeded_app_both, monkeypatch)
+    aid = _create(c, tok)
+    _service().set_version_summary(actor=OWNER, artifact_id=aid, number=1, summary="First", keywords=["alpha"])
+    assert _edit(aid, key="k-1")["published_version"] == 2
+    _service().set_version_summary(actor=OWNER, artifact_id=aid, number=2, summary="Second", keywords=["beta"])
+
+    saved = _edit(
+        aid,
+        base=2,
+        source=1,
+        key="k-2",
+        ops=[
+            {"op": "replace_text", "old": "Q3 revenue", "new": "Q4 revenue"},
+            {"op": "set_meta", "keywords": ["delta"]},
+        ],
+    )
+
+    receipt = saved["receipt"]
+    assert (saved["published_version"], receipt["from_version"], receipt["metadata_changed"]) == (3, 1, ["keywords"])
+    assert _meta(aid, 3)[1:] == ("Second", ["delta"])
+    assert _service().repo.get_version(aid, 3)["summary_source"] == "author"
+    assert "metadata changed: keywords" in receipt["summary"]
+    assert _stored(aid, 3, "html_key") == HTML.replace("Q3 revenue", "Q4 revenue")
+
+
+def test_r11_set_meta_alone_renames_clears_and_refuses_an_empty_title_through_the_route(
+    state_backend, seeded_app_both, monkeypatch
+):
+    c, tok = _env(state_backend, seeded_app_both, monkeypatch)
+    aid = _create(c, tok)
+    _service().set_version_summary(actor=OWNER, artifact_id=aid, number=1, summary="First", keywords=["alpha"])
+    url = f"/api/artifacts/{aid}/edits"
+
+    renamed = c.post(
+        url,
+        json={"base_version": 1, "ops": [{"op": "set_meta", "title": "  Q4 review  "}], "idempotency_key": "m-1"},
+        headers=tok,
+    )
+
+    assert renamed.status_code == 200, renamed.text
+    receipt = renamed.json()["receipt"]
+    assert (receipt["metadata_changed"], receipt["text_changes"], receipt["markup_unchanged"]) == (["title"], 0, True)
+    assert _service().repo.get(aid)["title"] == "Q4 review"
+    assert _meta(aid, 2) == ("Q4 review", "First", ["alpha"])
+    assert _stored(aid, 2, "html_key") == HTML and _stored(aid, 2, "source_key") == COMPANION
+
+    cleared = c.post(
+        url,
+        json={
+            "base_version": 2,
+            "ops": [*EDIT, {"op": "set_meta", "summary": "", "keywords": ""}],
+            "idempotency_key": "m-2",
+        },
+        headers=tok,
+    )
+    assert cleared.status_code == 200, cleared.text
+    assert cleared.json()["receipt"]["metadata_changed"] == ["summary", "keywords"]
+    assert _meta(aid, 3) == ("Q4 review", None, [])
+
+    for ops in ([{"op": "set_meta", "title": " "}], [{"op": "set_meta", "title": "Q4 review"}]):
+        refused = c.post(url, json={"base_version": 3, "ops": ops, "idempotency_key": "m-3"}, headers=tok)
+        assert refused.status_code == 422 and refused.json()["detail"]["error"] == "invalid_edit", refused.text
+    copy = c.post(
+        url,
+        json={
+            "base_version": 3,
+            "to": "working_copy",
+            "ops": [{"op": "set_meta", "title": "x"}],
+            "idempotency_key": "m-4",
+        },
+        headers=tok,
+    )
+    assert copy.status_code == 422, copy.text
+    assert _live(aid) == 3 and _service().repo.get(aid)["title"] == "Q4 review"
+
+
+def test_r11_set_meta_with_a_stale_base_publishes_nothing_and_a_retry_replays_the_metadata_receipt(
+    state_backend, seeded_app_both, monkeypatch
+):
+    c, tok = _env(state_backend, seeded_app_both, monkeypatch)
+    aid = _create(c, tok)
+    title = _service().repo.get(aid)["title"]
+    assert _edit(aid, key="first")["published_version"] == 2
+    meta = [{"op": "set_meta", "title": "Renamed"}]
+
+    with pytest.raises(ArtifactError) as stale:
+        _edit(aid, base=1, key="stale", ops=meta)
+
+    assert (stale.value.code, stale.value.status) == ("base_not_head", 409)
+    assert _live(aid) == 2 and _service().repo.get(aid)["title"] == title
+    saved = _edit(aid, base=2, key="meta", ops=meta)
+    again = _edit(aid, base=2, key="meta", ops=meta)
+    assert (again["replayed"], again["published_version"], again["receipt"]["metadata_changed"]) == (
+        True,
+        saved["published_version"],
+        ["title"],
+    )
+    with pytest.raises(ArtifactError) as conflict:
+        _edit(aid, base=2, key="meta", ops=[{"op": "set_meta", "title": "Other"}])
+    assert conflict.value.code == "idempotency_conflict"
+    assert _live(aid) == 3 and _receipts(aid) == 2
+
+
+def test_r11_set_meta_on_a_final_artifact_is_refused_and_a_content_grant_agent_cannot_rename(
+    state_backend, seeded_app_both, monkeypatch
+):
+    from app import switches
+    from app.auth.session_principal import AgentPrincipal
+    from src.agent_scope_intersection import resolve_caller_authority
+    from src.artifacts.content_access import ArtifactContentAccess
+    from src.repositories import agents_repo, artifacts_repo
+
+    c, tok = _env(state_backend, seeded_app_both, monkeypatch)
+    final = _create(c, tok)
+    _sql("UPDATE artifacts SET status = 'final' WHERE id = :a", a=final)
+    with pytest.raises(ArtifactError) as frozen:
+        _edit(final, ops=[{"op": "set_meta", "title": "Renamed"}])
+    assert (frozen.value.code, frozen.value.status) == ("finalized", 409)
+
+    real = switches.switch_value
+    on = {"artifact_knowledge_spaces", "agent_artifact_reach"}
+    monkeypatch.setattr(switches, "switch_value", lambda name: True if name in on else real(name))
+    admin = _auth(seeded_app_both["admin_token"])
+    made = c.post(
+        "/api/artifacts",
+        json={"html": HTML, "markdown_source": COMPANION, "instance_audience": "shared"},
+        headers=admin,
+    )
+    assert made.status_code == 201, made.text
+    aid = made.json()["id"]
+    repo = artifacts_repo()
+    with repo.engine.begin() as conn:
+        repo.replace_user_grants(conn, aid, {"analyst1": "read"}, actor_id="admin1")
+    agents_repo().create(id="meta-agent", owner_user_id="analyst1", name="Meta agent", slug="meta-agent")
+    ArtifactContentAccess(_service()).grant(
+        actor={"id": "admin1", "agent_id": None}, artifact_id=aid, agent_id="meta-agent"
+    )
+    principal = AgentPrincipal(
+        session_id="test",
+        agent_id="meta-agent",
+        owner_user_id="analyst1",
+        owner_email="analyst@test.com",
+        intersection=resolve_caller_authority("meta-agent", "analyst1"),
+        caller_user_id="analyst1",
+        caller_email="analyst@test.com",
+    )
+    agent = {"id": "analyst1", "agent_id": "meta-agent", "principal": principal}
+    title = _service().repo.get(aid)["title"]
+
+    with pytest.raises(ArtifactError) as rename:
+        _edit(aid, actor=agent, key="rename", ops=[*EDIT, {"op": "set_meta", "title": "Renamed"}])
+    tagged = _edit(aid, actor=agent, key="tags", ops=[*EDIT, {"op": "set_meta", "keywords": ["emea"]}])
+
+    assert rename.value.status == 403
+    assert tagged["receipt"]["metadata_changed"] == ["keywords"]
+    assert _service().repo.get(aid)["title"] == title and _meta(aid, 2)[2] == ["emea"]
+    assert _live(aid) == 2
+
+
+def test_r11_set_meta_title_is_refused_at_commit_when_editor_access_is_lost_during_the_upload(
+    state_backend, seeded_app_both, monkeypatch, store
+):
+    from src.artifacts.content_access import ArtifactContentAccess
+
+    c, tok = _env(state_backend, seeded_app_both, monkeypatch)
+    aid = _create(c, tok)
+    title = _service().repo.get(aid)["title"]
+    editor, grant = _editor(aid)
+    monkeypatch.setattr(ArtifactContentAccess, "may_edit", lambda self, actor, artifact: True)
+    real_put = store.put_bytes
+
+    def downgrade_on_upload(key, data, md5):
+        if key.endswith("/v2/index.html"):
+            grant({"editor1": "read"})
+        return real_put(key, data, md5)
+
+    monkeypatch.setattr(store, "put_bytes", downgrade_on_upload)
+
+    with pytest.raises(ArtifactError) as refused:
+        _edit(aid, actor=editor, key="rename", ops=[*EDIT, {"op": "set_meta", "title": "Renamed"}])
+
+    assert refused.value.status in {403, 404}
+    assert _live(aid) == 1 and _receipts(aid) == 0
+    assert _service().repo.get(aid)["title"] == title
+
+
+def test_r11_set_meta_without_summary_keeps_the_newest_generated_summary_and_its_source(
+    state_backend, seeded_app_both, monkeypatch
+):
+    c, tok = _env(state_backend, seeded_app_both, monkeypatch)
+    aid = _create(c, tok)
+    _service().repo.set_version_summary(aid, 1, summary="Generated gist", summary_source="llm")
+
+    saved = _edit(aid, key="tags", ops=[{"op": "set_meta", "keywords": ["emea"]}])
+
+    row = _service().repo.get_version(aid, saved["published_version"])
+    assert (row["summary"], row["summary_source"], list(row["keywords"])) == ("Generated gist", "llm", ["emea"])
+
+
+def test_r11_set_meta_title_is_compared_with_the_newest_version_when_the_head_is_pinned(
+    state_backend, seeded_app_both, monkeypatch
+):
+    c, tok = _env(state_backend, seeded_app_both, monkeypatch)
+    aid = _create(c, tok, html=HTML, markdown_source=COMPANION, title="Old")
+    _service().set_head(actor=OWNER, artifact_id=aid, mode="pinned", number=1)
+    _edit(aid, key="new", ops=[{"op": "set_meta", "title": "New"}])
+    assert (_service().repo.get(aid)["title"], _meta(aid, 2)[0]) == ("Old", "New")
+
+    back = _edit(aid, base=2, key="old", ops=[{"op": "set_meta", "title": "Old"}])
+
+    assert (back["published_version"], back["receipt"]["metadata_changed"]) == (3, ["title"])
+    assert _meta(aid, 3)[0] == "Old"
+
+
+def test_r11_set_meta_counts_when_its_text_replacement_changes_nothing(state_backend, seeded_app_both, monkeypatch):
+    c, tok = _env(state_backend, seeded_app_both, monkeypatch)
+    aid = _create(c, tok)
+
+    saved = _edit(
+        aid,
+        key="same-text",
+        ops=[
+            {"op": "replace_text", "old": "EMEA total: 4.1M", "new": "EMEA total: 4.1M"},
+            {"op": "set_meta", "keywords": ["emea"]},
+        ],
+    )
+
+    assert (saved["published_version"], saved["receipt"]["metadata_changed"]) == (2, ["keywords"])
+    assert _stored(aid, 2, "html_key") == HTML and _meta(aid, 2)[2] == ["emea"]
+    with pytest.raises(ArtifactError) as missing:
+        _edit(
+            aid,
+            base=2,
+            key="missing-text",
+            ops=[{"op": "replace_text", "old": "not on the page", "new": "x"}, {"op": "set_meta", "keywords": ["x"]}],
+        )
+    assert missing.value.code == "text_not_found" and _live(aid) == 2

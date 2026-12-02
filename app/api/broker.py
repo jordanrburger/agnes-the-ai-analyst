@@ -75,6 +75,7 @@ from app.auth.jwt import create_access_token
 from app.auth.pat_resolver import ADMIN_GATE_CLOSED_CLAIM
 from app.chat.turn_context import TurnRecord, read_turn, started_no_later_than
 from app.chat.turn_usage import add_turn_timing, add_turn_usage
+from app.middleware.request_id import forward_request_id, preserve_error_body
 from src.observability import otel as _otel
 from src.observability.llm_context import LlmCallContext
 from src.observability.llm_error_reason import classify_error_reason
@@ -638,6 +639,12 @@ _ACTION_MODE_PATH = re.compile(
 )
 
 
+def _unattended_default(session: Any, agent: dict) -> bool:
+    from src.source_access.session_origin import UNATTENDED_ORIGINS
+
+    return bool(agent.get("is_default")) and getattr(session, "origin", None) in UNATTENDED_ORIGINS
+
+
 def _mint_identity_jwt(session_id: str, *, admin_gate_closed: bool = True) -> str:
     """Mint the JWT the replayed request runs under, for the ticket's session.
 
@@ -681,7 +688,7 @@ def _mint_identity_jwt(session_id: str, *, admin_gate_closed: bool = True) -> st
             # deleted/missing agent must not silently regain the owner's
             # full authority via the plain-identity fall-through below.
             raise HTTPException(status_code=401, detail="ticket_agent_not_found")
-        if is_action_mode_session(session) or not agent_is_passthrough(agent):
+        if is_action_mode_session(session) or not agent_is_passthrough(agent) or _unattended_default(session, agent):
             # Anything that is not an explicit all-'all' agent — including a
             # misconfigured/unknown mode value — takes the enforced
             # agent-session path; the resolver rebuilds the intersection
@@ -1212,6 +1219,7 @@ async def data_apps_git_broker(
     try:
         basic = base64.b64encode(f"agnes:{token}".encode()).decode()
         headers = {"Authorization": f"Basic {basic}"}
+        forward_request_id(headers)
         ctype = request.headers.get("content-type")
         if ctype:
             headers["Content-Type"] = ctype
@@ -1262,11 +1270,12 @@ async def data_apps_git_broker(
         except Exception:
             logger.warning("draft heads not recorded after a push to %s", repo_slug, exc_info=True)
 
-    return Response(
+    response = Response(
         content=upstream.content,
         status_code=upstream.status_code,
         media_type=upstream.headers.get("content-type"),
     )
+    return preserve_error_body(request.scope, response)
 
 
 # Registered as two distinct routes rather than one `methods=["GET", "POST"]`
@@ -3090,7 +3099,7 @@ async def _anthropic_forward(request: Request, row: dict[str, Any], *, upstream_
             count_tokens_key, resp.status_code, resp.content, resp.headers.get("content-type")
         )
 
-    return _to_response(resp, budget_headers)
+    return preserve_error_body(request.scope, _to_response(resp, budget_headers))
 
 
 # LLM-credential failure statuses worth an operator signal: auth (invalid /

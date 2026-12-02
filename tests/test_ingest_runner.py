@@ -515,7 +515,7 @@ def test_late_text_workbook_is_indexed_with_every_row_and_says_it_was_read_as_te
     assert ingest_file(file_id) == "indexed"
     detail = corpus_files_repo().get(file_id)["processing_detail"]
     assert detail["columns_read_as_text"] is True
-    assert "text" in detail["note"]
+    assert "Loaded 'note' as text because of mixed types." in detail["note"]
     parquet = (
         _get_data_dir() / "extracts" / f"collection_{corpus_id}" / "data" / f"{detail['derived_table_id']}.parquet"
     )

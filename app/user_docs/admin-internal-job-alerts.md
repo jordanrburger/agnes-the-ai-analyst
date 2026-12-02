@@ -50,6 +50,7 @@ off, that page shows only **Built-in jobs**. The same list is
 - Knowledge repository relabel sweep (every 15 minutes)
 - Collection embedding backfill (every 15 minutes)
 - Knowledge graph record reconcile (hourly)
+- Document source sync (checked every 5 minutes; each Google Drive connection runs on its own schedule)
 
 ## What counts as a failure
 

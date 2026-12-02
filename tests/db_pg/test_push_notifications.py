@@ -262,14 +262,19 @@ def test_registration_is_capped_and_refused_while_push_is_not_ready(pg_only, sto
     path.write_text(yaml.safe_dump(overlay))
     reset_cache()
     off = _register(client, pat, "11" * 32)
-    assert off.status_code == 503 and off.json() == {"error": "push_not_enabled"}
+    assert off.status_code == 503
+    assert off.json() == {"error": "push_not_enabled", "request_id": off.headers["x-request-id"]}
 
     overlay["push"]["apns"]["enabled"] = True
     path.write_text(yaml.safe_dump(overlay))
     reset_cache()
     assert _register(client, pat, "11" * 32).status_code == 200
     no_production_key = _register(client, pat, "11" * 32, "production")
-    assert no_production_key.status_code == 503 and no_production_key.json() == {"error": "push_not_enabled"}
+    assert no_production_key.status_code == 503
+    assert no_production_key.json() == {
+        "error": "push_not_enabled",
+        "request_id": no_production_key.headers["x-request-id"],
+    }
 
     overlay["push"]["apns"]["sandbox_key_id"] = ""
     path.write_text(yaml.safe_dump(overlay))

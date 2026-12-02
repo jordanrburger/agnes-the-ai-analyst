@@ -11,9 +11,12 @@ import sqlalchemy as sa
 
 from src.artifacts import text_edit
 from src.artifacts.edit_ops import (
+    MAX_KEYWORD_CHARS,
+    MAX_KEYWORDS,
     MAX_OPS,
     MAX_SPAN_CHARS,
     MAX_TEXT_CHARS,
+    META_FIELDS,
     SUPPORTED_OPS,
     accepted,
     error_extra,
@@ -83,6 +86,8 @@ def _op(index: int, item: Any) -> dict[str, Any]:
             hint="every operation is an object whose op field names one of the supported operations",
             extra={"operation": index, "supported_ops": list(SUPPORTED_OPS)},
         )
+    if item["op"] == "set_meta":
+        return _meta(index, item)
     if item["op"] != "replace_text":
         from src.artifacts.composed_edit import validate_op
 
@@ -112,6 +117,132 @@ def _op(index: int, item: Any) -> dict[str, Any]:
     return {"op": "replace_text", "new": new, ("old" if isinstance(old, str) else "span"): target}
 
 
+def _meta(index: int, item: dict) -> dict[str, Any]:
+    from src.artifacts.errors import InvalidContent
+    from src.artifacts.service import MAX_TITLE_CHARS
+    from src.artifacts.summaries import MAX_SUMMARY_CHARS, normalize_summary
+
+    unknown = sorted(set(item) - {"op", *META_FIELDS})
+    if unknown:
+        raise _invalid(
+            f"Operation {index + 1} has fields set_meta does not take: {', '.join(unknown)}; "
+            f"it never changes access, data, mode or design. {accepted('set_meta')}, "
+            f"for example {example('set_meta')}",
+            **error_extra(index, "set_meta"),
+        )
+    if not any(name in item for name in META_FIELDS):
+        raise _invalid(
+            f"Operation {index + 1} needs at least one field. {accepted('set_meta')}, for example {example('set_meta')}",
+            **error_extra(index, "set_meta"),
+        )
+    out: dict[str, Any] = {"op": "set_meta"}
+    if "title" in item:
+        title = item["title"]
+        if not isinstance(title, str) or not title.strip():
+            raise _invalid(f"Operation {index + 1}: the title cannot be empty", operation=index, field="title")
+        _storable(title, f"Operation {index + 1} title")
+        if len(title) > MAX_TITLE_CHARS:
+            raise _invalid(
+                f"Operation {index + 1}: the title is over {MAX_TITLE_CHARS} characters", operation=index, field="title"
+            )
+        out["title"] = " ".join(title.split())
+    if "summary" in item:
+        summary = item["summary"]
+        if not isinstance(summary, str):
+            raise _invalid(
+                f"Operation {index + 1}: the summary must be text; an empty string clears it",
+                operation=index,
+                field="summary",
+            )
+        _storable(summary, f"Operation {index + 1} summary")
+        if len(summary) > MAX_SUMMARY_CHARS:
+            raise _invalid(
+                f"Operation {index + 1}: the summary is over {MAX_SUMMARY_CHARS} characters",
+                operation=index,
+                field="summary",
+            )
+        try:
+            out["summary"] = normalize_summary(summary) or ""
+        except InvalidContent as exc:
+            raise _invalid(f"Operation {index + 1}: {exc.message}", operation=index, field="summary") from exc
+    if "keywords" in item:
+        out["keywords"] = _meta_keywords(index, item["keywords"])
+    return out
+
+
+def _meta_keywords(index: int, keywords: Any) -> list[str]:
+    from src.artifacts.errors import InvalidContent
+    from src.artifacts.summaries import normalize_keywords
+
+    if keywords == "":
+        return []
+    if not isinstance(keywords, list) or not all(isinstance(word, str) for word in keywords):
+        raise _invalid(
+            f"Operation {index + 1}: keywords must be a list of text, or an empty string to clear them",
+            operation=index,
+            field="keywords",
+        )
+    if len(keywords) > MAX_KEYWORDS:
+        raise _invalid(f"Operation {index + 1}: at most {MAX_KEYWORDS} keywords", operation=index, field="keywords")
+    for word in keywords:
+        _storable(word, f"Operation {index + 1} keywords")
+        if "," in word or len(word) > MAX_KEYWORD_CHARS:
+            raise _invalid(
+                f"Operation {index + 1}: each keyword is one word or phrase of at most {MAX_KEYWORD_CHARS} "
+                "characters without commas",
+                operation=index,
+                field="keywords",
+            )
+    try:
+        return normalize_keywords(keywords) or []
+    except InvalidContent as exc:
+        raise _invalid(f"Operation {index + 1}: {exc.message}", operation=index, field="keywords") from exc
+
+
+def split_meta(ops: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
+    meta = next((op for op in ops if op["op"] == "set_meta"), None)
+    return [op for op in ops if op["op"] != "set_meta"], meta
+
+
+def meta_changes(meta: dict[str, Any] | None, row: dict) -> list[str]:
+    if meta is None:
+        return []
+    current = {
+        "title": row.get("title"),
+        "summary": row.get("summary") or "",
+        "keywords": list(row.get("keywords") or []),
+    }
+    return [name for name in META_FIELDS if name in meta and meta[name] != current[name]]
+
+
+def meta_publish(meta: dict[str, Any] | None, row: dict) -> dict[str, Any]:
+    source = row.get("summary_source")
+    values: dict[str, Any] = {
+        "title": None,
+        "summary": row.get("summary") if source == "author" else None,
+        "summary_source": "author" if source == "author" else None,
+        "keywords": list(row.get("keywords") or []),
+    }
+    if meta is None:
+        return values
+    if "title" in meta:
+        values["title"] = meta["title"]
+    if "summary" in meta:
+        values["summary"] = meta["summary"] or None
+        values["summary_source"] = "author" if meta["summary"] else None
+    else:
+        values["summary"] = row.get("summary")
+        values["summary_source"] = source
+    if "keywords" in meta:
+        values["keywords"] = list(meta["keywords"])
+    return values
+
+
+def require_title_authority(artifacts: Any, actor: Any, current: dict, meta: dict[str, Any] | None) -> None:
+    if meta is not None and "title" in meta:
+        artifacts._reauthorize(fresh_actor(actor), current, "manage")
+
+
 def validate(
     ops: Any, idempotency_key: Any, note: Any, base_version: Any, from_version: Any, *, allow_empty: bool = False
 ) -> tuple[list[dict[str, Any]], str, str | None, int, int]:
@@ -120,6 +251,8 @@ def validate(
     if len(ops) > MAX_OPS:
         raise _invalid(f"Send at most {MAX_OPS} operations in one edit")
     clean = [_op(index, item) for index, item in enumerate(ops)]
+    if sum(1 for op in clean if op["op"] == "set_meta") > 1:
+        raise _invalid("Send at most one set_meta operation in one edit")
     if not isinstance(idempotency_key, str) or not 1 <= len(idempotency_key) <= MAX_KEY_CHARS:
         raise _invalid(f"An idempotency_key of 1 to {MAX_KEY_CHARS} characters is required")
     _storable(idempotency_key, "The idempotency_key")
@@ -157,9 +290,11 @@ def publish_token(key_sha256: str) -> str:
     return f"{PREFIX}{key_sha256}:{uuid.uuid4().hex}"
 
 
-def _default_note(planned: Planned) -> str:
+def _default_note(planned: Planned, meta: list[str] | None = None) -> str:
     from src.artifacts.version_notes import edit_note
 
+    if not planned.text_changes and meta:
+        return f"Changed {', '.join(meta)}"
     changes = [{"old": old, "new": new} for old, new in planned.replacements]
     if not changes:
         changes = [{"old": "", "new": ""}] * int(planned.text_changes)
@@ -232,6 +367,9 @@ def receipt_summary(receipt: dict[str, Any]) -> str:
         companion = (receipt.get("parts") or {}).get("companion") or {}
         if companion.get("state") == "patched":
             facts.append("Markdown companion patched")
+    meta = receipt.get("metadata_changed")
+    if meta is not None:
+        facts.append(f"metadata changed: {', '.join(meta)}" if meta else "metadata unchanged")
     tail = "; the look was not checked"
     if receipt.get("pinned_head") is not None:
         tail += f"; readers still see v{receipt['pinned_head']}"
@@ -352,6 +490,8 @@ class ArtifactEditor:
             "text_changes": int(record["replacements"]),
             "notice": f"{NOTICE} {render_step(artifact_id, published)}",
         }
+        if "metadata_changed" in details:
+            receipt["metadata_changed"] = list(details.get("metadata_changed") or [])
         if details.get("kind") == "composed":
             from src.artifacts.composed_edit import NOTICE as COMPOSED_NOTICE
 
@@ -447,6 +587,12 @@ class ArtifactEditor:
         digest = request_digest(clean, base, source, clean_note, clean_take)
         key = key_digest(self.artifacts._actor_key(actor), self.artifacts._agent_id(actor), artifact_id, raw_key)
         if to == "working_copy":
+            if any(op["op"] == "set_meta" for op in clean):
+                raise _invalid(
+                    "set_meta changes a published version; a working copy keeps the metadata of the version "
+                    "it is published as",
+                    hint="send set_meta with to=version",
+                )
             return self._edit_working_copy(
                 actor, artifact_id, base, source, clean, clean_take, key, digest, chat_session_id, turn_id
             )
@@ -573,6 +719,8 @@ class ArtifactEditor:
         source_row = base_row if from_version == live else self._version(artifact_id, from_version)
         if source_row.get("source_type") != "html":
             raise _not_html()
+        content_ops, meta = split_meta(ops)
+        changes = meta_changes(meta, base_row)
         loaded = ComposedArtifacts(self.artifacts).load(artifact_id, from_version)
         if loaded is not None:
             from src.artifacts.composed_edit import ComposedEdit
@@ -585,16 +733,23 @@ class ArtifactEditor:
                 source=loaded,
                 base_version=base_version,
                 from_version=from_version,
-                ops=ops,
+                ops=content_ops,
                 take=take,
                 note=note,
                 key=key,
                 token=token,
                 digest=digest,
+                meta=meta,
+                changes=changes,
             )
-        _refuse_composed_only(ops, take)
+        _refuse_composed_only(content_ops, take)
         document, companion = self._load(source_row)
-        planned = text_edit.plan(document, companion, _replacements(ops))
+        if content_ops:
+            planned = text_edit.plan(document, companion, _replacements(content_ops), allow_unchanged=bool(changes))
+        elif changes:
+            planned = Planned(document, companion, "none", True, 0)
+        else:
+            raise _invalid("The edit changes nothing")
         request_memo.clear()
         details = {
             "from_version": from_version,
@@ -609,7 +764,11 @@ class ArtifactEditor:
             },
             "markup_unchanged": planned.markup_unchanged,
         }
-        written = self._publish(actor, artifact_id, base_row, int(live), planned, note, key, token, digest, details)
+        if meta is not None:
+            details["metadata_changed"] = changes
+        written = self._publish(
+            actor, artifact_id, base_row, int(live), planned, note, key, token, digest, details, meta, changes
+        )
         record = _repo().get(artifact_id, token)
         if record is None or int(record["revision"]) != int(written["number"]):
             raise StorageFailed("The edit receipt was not recorded")
@@ -627,6 +786,8 @@ class ArtifactEditor:
         token: str,
         digest: str,
         details: dict[str, Any],
+        meta: dict[str, Any] | None = None,
+        changes: list[str] | None = None,
     ) -> dict:
         from src import request_memo
         from src.artifacts.content_access import ArtifactContentAccess
@@ -645,6 +806,7 @@ class ArtifactEditor:
             self.artifacts._refuse_if_trashed(current)
             _refuse_final(current)
             ArtifactContentAccess(self.artifacts).require_edit(fresh_actor(actor), current)
+            require_title_authority(self.artifacts, actor, current, meta)
             stored = conn.execute(
                 sa.text("SELECT html_sha256 FROM artifact_versions WHERE artifact_id = :id AND number = :number"),
                 {"id": published_id, "number": number},
@@ -683,17 +845,18 @@ class ArtifactEditor:
         content: dict[str, Any] = {"html": planned.html}
         if planned.companion is not None:
             content["markdown_source"] = planned.companion
-        kept = row.get("summary") if row.get("summary_source") == "author" else None
+        values = meta_publish(meta, row)
         return self.artifacts.submit_version(
             actor=actor,
             artifact_id=artifact_id,
             content=content,
-            note=note if note is not None else _default_note(planned),
+            note=note if note is not None else _default_note(planned, changes or []),
             base_version=live,
-            title=None,
+            title=values["title"],
             design_system_ref=None,
-            summary=kept,
-            keywords=list(row.get("keywords") or []),
+            summary=values["summary"],
+            summary_source=values["summary_source"],
+            keywords=values["keywords"],
             publish_token=token,
             in_version_txn=guard,
             revision_title=row["title"],

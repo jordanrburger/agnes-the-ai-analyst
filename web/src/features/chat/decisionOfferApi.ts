@@ -136,7 +136,7 @@ export const decisionOfferApi = (api: ApiClient) => {
       (
         await unwrap(
           api.GET('/api/directory/people', {
-            params: { query: { q: term, view: 'everyone', limit: 10 } },
+            params: { query: { q: term, view: ['everyone'], limit: 10 } },
           }),
         )
       ).data.flatMap((person) =>

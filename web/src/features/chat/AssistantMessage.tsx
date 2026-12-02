@@ -1,7 +1,8 @@
+import { PrivateDocumentAnswers, type ReadPrivateDocumentQuery } from './PrivateDocumentAnswers'
 import { Fragment, type ReactNode, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { formatNumber } from '../../patterns/numberFormat'
 import { MessageBubble } from '@keboola/design'
-import { Info, Pin } from '@keboola/design/icons'
+import { Info, MessageSquarePlus, Pin } from '@keboola/design/icons'
 import {
   ChatAnswerFrame,
   ChatSuggestions,
@@ -142,6 +143,7 @@ export const AssistantMessage = ({
   conversationalAgents,
   chatConnections,
   workflowRunCards,
+  readPrivateDocumentQuery,
   packageAccess,
   chatId,
   fileChips,
@@ -153,6 +155,7 @@ export const AssistantMessage = ({
   onRunDetails,
   onBadAnswer,
   canFix = false,
+  onContinueTopic,
   resultOnly = false,
   viewAsk,
   exchangeAt,
@@ -175,6 +178,7 @@ export const AssistantMessage = ({
   conversationalAgents?: ConversationalAgentsClient
   chatConnections?: ChatConnectionsClient
   workflowRunCards?: WorkflowRunCardClient
+  readPrivateDocumentQuery?: ReadPrivateDocumentQuery
   packageAccess?: PackageAccessClient
   chatId?: string
   fileChips: FileChipsContext | undefined
@@ -186,6 +190,7 @@ export const AssistantMessage = ({
   onRunDetails?: () => void
   onBadAnswer?: SendBadAnswer
   canFix?: boolean
+  onContinueTopic?: () => void
   resultOnly?: boolean
   viewAsk?: ViewAsk
   exchangeAt?: (toolUseId: string) => ReactNode
@@ -300,6 +305,15 @@ export const AssistantMessage = ({
     live || failed
       ? []
       : [
+          ...(onContinueTopic
+            ? [
+                {
+                  label: 'Continue from here (new topic)',
+                  icon: <MessageSquarePlus />,
+                  onSelect: onContinueTopic,
+                },
+              ]
+            : []),
           ...(answerPin
             ? [
                 {
@@ -741,6 +755,14 @@ export const AssistantMessage = ({
                     ]
                   : []
               })}
+            {chatId && readPrivateDocumentQuery && (
+              <PrivateDocumentAnswers
+                chatId={chatId}
+                parts={steps}
+                read={readPrivateDocumentQuery}
+                question={question}
+              />
+            )}
             {packageAccess &&
               allQueryAccessOffers(steps).map(({ key, offer }) => (
                 <QueryAccessOfferCard key={key} offer={offer} client={packageAccess} />

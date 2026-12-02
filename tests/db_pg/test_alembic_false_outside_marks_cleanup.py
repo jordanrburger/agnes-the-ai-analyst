@@ -100,5 +100,8 @@ def test_every_dropped_label_classifies_as_trusted_without_arguments():
     spec = importlib.util.spec_from_file_location("false_outside_marks", _FILE)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+    removed = {"data_app_signals", "data_app_signals_follow", "data_app_signals_publish"}
     for label in module._false_labels():
+        if label.removeprefix("agnes-core-").removeprefix("agnes-foundation-") in removed:
+            continue
         assert all(s.trusted for s in classify_result(canonical_tool_name(label), {}, "")), label

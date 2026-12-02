@@ -169,6 +169,10 @@ copy the token anywhere.
 
 ## 1. Preconditions — stop if one fails
 
+0. The automated daily regression (`rc-regression-daily.yml`) also writes to qa-baseline. Before
+   the first write of a session (also one resumed later), run the hold block of keboola/agnes-fleet
+   `.claude/skills/agnes-release/references/fleet.md` §3 with `HOLD_HOURS=72` in the foreground and
+   continue only after it printed `HOLD OK`; run it again before the hold it printed ends.
 1. The RC is deployed on `<rc-instance>`: `curl -s <rc-instance>/api/version | jq '{version, image_tag, build_tag}'`
    matches the cut PR's version and build.
 2. Credentials live in one env file per instance outside the repo, mode 0600
