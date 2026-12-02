@@ -30,6 +30,13 @@ _MESSAGE_COLUMNS = (
 )
 
 
+_HOME_PIN = (
+    "(SELECT CAST(:now AS TIMESTAMPTZ) WHERE EXISTS (SELECT 1 FROM personal_agents p "
+    "JOIN agents a ON a.id = p.agent_id WHERE p.agent_id = CAST(:agent_id AS VARCHAR) "
+    "AND a.is_default AND a.deleted_at IS NULL))"
+)
+
+
 @dataclass(frozen=True)
 class AgentPost:
     message: ChatMessage
@@ -178,8 +185,8 @@ class AgentConversationPgRepository:
                 sa.text(
                     "INSERT INTO chat_sessions "
                     "(id, user_email, surface, started_at, message_count, archived, agent_id, "
-                    "delegation_depth, agent_thread, thread_segment_started_at) "
-                    "VALUES (:id, :user_email, :surface, :now, 0, FALSE, :agent_id, 0, 'main', :now) "
+                    "delegation_depth, agent_thread, thread_segment_started_at, pinned_at) "
+                    f"VALUES (:id, :user_email, :surface, :now, 0, FALSE, :agent_id, 0, 'main', :now, {_HOME_PIN}) "
                     "ON CONFLICT (user_email, agent_id) WHERE agent_thread = 'main' DO NOTHING "
                     "RETURNING id"
                 ),
@@ -551,8 +558,8 @@ class AgentConversationPgRepository:
             sa.text(
                 "INSERT INTO chat_sessions "
                 "(id, user_email, surface, started_at, message_count, archived, agent_id, "
-                "delegation_depth, agent_thread, thread_segment_started_at) "
-                "VALUES (:id, :user_email, :surface, :now, 0, FALSE, :agent_id, 0, 'main', :now) "
+                "delegation_depth, agent_thread, thread_segment_started_at, pinned_at) "
+                f"VALUES (:id, :user_email, :surface, :now, 0, FALSE, :agent_id, 0, 'main', :now, {_HOME_PIN}) "
                 "ON CONFLICT (user_email, agent_id) WHERE agent_thread = 'main' DO NOTHING"
             ),
             {

@@ -625,6 +625,10 @@ to something you will recognize later. A title is plain text of up to 200
 characters: line breaks, control characters and invisible formatting
 characters (such as right-to-left overrides or zero-width spaces) are refused.
 
+Where your administrator has turned on the [Chief of Staff](/documentation/chief-of-staff),
+your home conversation with {{ brand }} is pinned at the top of the list: your morning brief, schedule
+results, artifact updates, the daily digest and questions handed over to you arrive there.
+
 Your pinned and most recent conversations are also listed in the navigation
 on every page. Each one is a link: Cmd-click (Ctrl-click on Windows and Linux)
 or middle-click opens it in a new tab, and right-clicking shows your browser's

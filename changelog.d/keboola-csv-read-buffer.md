@@ -1,2 +1,0 @@
-### Fixed
-- **A large Keboola table no longer fails to refresh with an out-of-memory error on the CSV path.** An instance whose Keboola project refuses parquet export reads tables as CSV; DuckDB then reserved a 1 GiB block for every file and a table that needed a little more than the rest of the 2 GiB cap failed on each sync, so its data stayed stale. The CSV read now uses a fixed 128 MiB buffer; cells up to 64 MiB still load as before.

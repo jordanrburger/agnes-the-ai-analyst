@@ -2721,6 +2721,34 @@
             "title": "Agents Paused",
             "type": "integer"
           },
+          "assistant_kept": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The agent that stays the survivor's personal assistant when the merge retired another one; null when no assistant was retired.",
+            "title": "Assistant Kept"
+          },
+          "assistant_merged": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "What the merge moved into the survivor's personal assistant (its default agent) from every assistant it retired, counted per kind and never with content: conversations, notes, schedules and runs, standing instructions, credentials, follows, `agent_webhooks_disabled`, `agent_keys_revoked`, `agent_tasks_cancelled`; `binding_dropped` when the survivor kept its own assistant binding, `about_moved` or `about_kept_as_instruction` for the merged account's About section, `retired` for the agents retired. A dry run reports what the merge would do. Empty while the `chief_of_staff` switch is off, when the merge leaves the assistants as they were.",
+            "title": "Assistant Merged",
+            "type": "object"
+          },
+          "assistants_retired": {
+            "description": "Agents the merge folded into `assistant_kept` and retired, in order: an older separate Chief of Staff or artifact assistant of either account first, then the merged account's default agent. Their ids and slugs keep resolving to `assistant_kept`.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Assistants Retired",
+            "type": "array"
+          },
           "deactivated_credentials_revoked": {
             "additionalProperties": {
               "type": "integer"
@@ -2733,7 +2761,7 @@
             "additionalProperties": {
               "type": "integer"
             },
-            "description": "Per table, the enabled schedules and inbound triggers of the default agent of a merged account that was already deactivated before the merge, switched off because a default agent cannot be paused.",
+            "description": "Per table, the enabled schedules and inbound triggers of the default agent of a merged account that was already deactivated before the merge, and of a separate assistant still bound to it, switched off before they move or merge because a default agent cannot be paused; `agent_trigger_secrets_revoked` counts the inbound triggers of those agents whose signing secret was revoked, so earlier senders stay refused.",
             "title": "Default Agent Disabled",
             "type": "object"
           },
@@ -42767,6 +42795,11 @@
           },
           "archived": {
             "title": "Archived",
+            "type": "boolean"
+          },
+          "home": {
+            "default": false,
+            "title": "Home",
             "type": "boolean"
           },
           "href": {
@@ -329811,7 +329844,7 @@
     },
     "/api/v1/me/chief-of-staff": {
       "get": {
-        "description": "Your Chief of Staff: the personal agent bound to you, which works for you with your own context, connections and memory. Agnes makes it the first time it is asked for, or upgrades your artifact agent into it. Run it like any agent with its `slug` (`POST /api/v1/agents/{slug}/responses`, `/conversation`, `/sessions`). `404 chief_of_staff_disabled` when the `chief_of_staff` switch is off, `409 chief_of_staff_not_available` for a service account or a person outside the personal agent audience.",
+        "description": "Your Chief of Staff: your default agent, which works for you with your own context, connections and memory. The first time it is asked for, Agnes makes your default agent your Chief of Staff and merges a separate Chief of Staff or artifact agent you had into it: its conversations, notes, schedules and standing instructions move over. Run it like any agent with its `slug` (`POST /api/v1/agents/{slug}/responses`, `/sessions`). `404 chief_of_staff_disabled` when the `chief_of_staff` switch is off, `409 chief_of_staff_not_available` for a service account or a person outside the personal agent audience.",
         "operationId": "get_my_chief_of_staff_api_v1_me_chief_of_staff_get",
         "parameters": [
           {

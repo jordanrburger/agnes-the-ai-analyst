@@ -14,7 +14,15 @@ def reports_in_chat(agent: dict[str, Any] | None) -> bool:
     from app.chat import copilot_background_runs
     from src.repositories import use_pg
 
-    return bool(agent and agent.get("is_default") and use_pg() and copilot_background_runs.enabled())
+    if not (agent and agent.get("is_default") and use_pg()):
+        return False
+    return copilot_background_runs.enabled() or _bound(agent)
+
+
+def _bound(agent: dict[str, Any]) -> bool:
+    from src.chief_of_staff.provisioning import is_chief_of_staff
+
+    return is_chief_of_staff(agent)
 
 
 def _own_chat(agent: dict[str, Any], session_id: str | None, owner_email: str | None = None) -> bool:
@@ -68,6 +76,12 @@ def home_for_run(schedule: dict[str, Any], agent: dict[str, Any], owner: dict[st
     home = schedule.get("home_session_id")
     if home and _own_chat(agent, home, owner["email"]):
         return str(home)
+    if _bound(agent):
+        from src.personal_agent.conversation import resolve_main
+
+        main = resolve_main(str(owner["id"]))
+        if main and _own_chat(agent, main, owner["email"]):
+            return main
     try:
         return _new_home(schedule, agent, owner)
     except Exception:
