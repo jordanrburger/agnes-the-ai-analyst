@@ -10,7 +10,7 @@ requires: chief_of_staff
 
 Your Default agent is the agent every chat starts with, and it works for you. There is exactly one and it is bound to you. It works as you: with your data access, the accounts you connected and your memory. It is shown as **{{ brand }}**. You cannot delete it or share it, and it is not listed on the [Agents](/agents) page, which lists your AI colleagues.
 
-If you had a separate personal agent or **My artifact agent**, {{ brand }} merges it into your default agent the first time you sign in or ask for it after the update, once: its conversations move to your chat history, its notes to [My memory](/settings/memory), its schedules to {{ brand }}'s panel, and instructions you had written for it become one Standing Instruction. Its open tasks and saved credentials keep working on your default agent. How much it may do without asking is not carried over: your default agent keeps its own approval level. Webhooks registered for the old agent are turned off, and its agent keys stop working. Artifact updates and your daily digest keep arriving. You change those settings on [your personal agent settings](/me/personal-agent). The merge is not undone if your admin later turns this off.
+If you had a separate personal agent, or a separate agent for artifact updates, {{ brand }} merges it into your default agent the first time you sign in or ask for it after the update, once: its conversations move to your chat history, its notes to [My memory](/settings/memory), its schedules to {{ brand }}'s panel, and instructions you had written for it become one Standing Instruction. Its open tasks and saved credentials keep working on your default agent. How much it may do without asking is not carried over: your default agent keeps its own approval level. Webhooks registered for the old agent are turned off, and its agent keys stop working. Artifact updates and your daily digest keep arriving. You change those settings on [your personal agent settings](/me/artifact-updates). The merge is not undone if your admin later turns this off.
 
 ## Your home conversation
 
@@ -25,7 +25,7 @@ Open your home conversation in [chat](/chat). In your first conversation it offe
 - **Your accounts.** It lists the accounts you have not connected yet as links. Open a link, sign in in your browser and come back; it checks which accounts work now. It never asks for a password or a token in the chat. You can also connect accounts on [Settings › Connections](/settings/connections).
 - **Tone and priorities.** How it should sound and what matters most to you, in order.
 - **Who you are.** Your role, your team and the people you work with, which it keeps in its memory.
-- **Morning brief.** Whether it sends you a brief every morning, and at what time. While your time zone is still UTC, it asks where you live and links your [personal agent settings](/me/personal-agent), where you set your time zone.
+- **Morning brief.** Whether it sends you a brief every morning, and at what time. While your time zone is still UTC, it asks where you live and links your [personal agent settings](/me/artifact-updates), where you set your time zone.
 - **Standing Instructions.** Anything it must always or never do.
 
 It changes its own setup when you ask ("be shorter", "send the brief at 7:30"), and "undo that" takes the last change back. It can also plan its own follow-ups ("I check again tomorrow at 9").

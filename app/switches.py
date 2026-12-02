@@ -2837,7 +2837,7 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "Google Chat notifications: Agnes sends people direct messages in Google Chat as the Agnes Chat app, "
             "next to Slack and Telegram, for the notices those already carry, an artifact watch agent's answer "
-            "and the personal artifact agent's important messages. Needs the Chat app installed for the "
+            "and Artifact updates' important messages. Needs the Chat app installed for the "
             "organization and the service account key stored in the vault; each person can opt out. Outbound only: replies are not read. Off: no call "
             "reaches Google and the Google Chat admin endpoints answer 404. Read on every request."
         ),
@@ -3597,7 +3597,7 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "Personal artifact agent: Agnes records artifact changes as events and keeps each person's "
+            "Artifact updates: Agnes records artifact changes as events and keeps each person's "
             "follow list, filled automatically from what they create, publish, comment on, are mentioned in "
             "or are shared. Off: no events are recorded, no follows are created and the follow routes answer "
             "`409 personal_artifact_agent_disabled`. On, the `personal_agent` settings `include_groups`, "
@@ -3622,7 +3622,7 @@ SWITCHES: tuple[Switch, ...] = (
             "One agent per person: each person's Default agent works for them, bound to them, with their own "
             "context, connections and memory. It is bound when they sign in or first ask for it "
             "(`GET /api/me/agent`); a person who already had a separate personal agent or artifact "
-            "agent has it merged once into the default and retired: its conversations, schedules, tasks, notes, "
+            "updates agent has it merged once into the default and retired: its conversations, schedules, tasks, notes, "
             "credentials and settings move, its agent keys are revoked and its webhooks disabled. The "
             "`personal_agent` settings `include_groups` and `exclude_groups` decide who gets one. People land on "
             "its pinned home conversation after sign-in unless the operator set a home route, `agnes chat` "
@@ -3649,7 +3649,7 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "Daily digest of the personal artifact agent: once a day, at the person's local digest time, the "
+            "Daily digest of Artifact updates: once a day, at the person's local digest time, the "
             "agent's parked items and the changes it judged unimportant arrive as one message that lists them. In "
             "the person's main conversation with the agent it is posted in full, checked for access when it is "
             "posted; otherwise it is one Agnes notification that links to the personal agent page. Off: no digest is composed or delivered and parked items wait. "
@@ -3789,9 +3789,9 @@ SWITCHES: tuple[Switch, ...] = (
             "shown and edited in Agnes. An agent records one the moment the person says it, in a chat the "
             "person types themselves; `/remember <text>` "
             "does the same without a model. The agent's owner may share their own with everyone who uses the "
-            "agent. A person's personal artifact agent rules become standing instructions on the first read "
+            "agent. A person's Artifact updates rules become standing instructions on the first read "
             "after turning this on; while on, the old rule routes and tools refuse changes. Off: nothing is "
-            "recorded or applied and personal artifact agent rules work as before. Postgres only. Turn on "
+            "recorded or applied and Artifact updates rules work as before. Postgres only. Turn on "
             "only once every gateway, API process and worker runs a release that carries it."
         ),
     ),
@@ -3914,7 +3914,7 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "Which list wins for a person in both `personal_agent.include_groups` and "
-            "`personal_agent.exclude_groups`: `exclude` (default) keeps them out of the personal artifact agent; "
+            "`personal_agent.exclude_groups`: `exclude` (default) keeps them out of Artifact updates; "
             "`include` lets membership of an include group override the exclusion. An empty include list never "
             "overrides an exclusion. Read on every call."
         ),
@@ -5142,7 +5142,7 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "In-process LLM runtime: the server's own LLM calls (the structured calls configured under `ai:` "
-            "and the personal artifact agent's wakes) run through one provider-neutral runtime inside the Agnes "
+            "and Artifact updates' wakes) run through one provider-neutral runtime inside the Agnes "
             "process. On, `ai.provider` also accepts `google` (Gemini API) and `openai` (OpenAI API), both "
             "with the AI key, `vertex` serves Gemini models as well as Claude, and `personal_agent.model` may "
             "name a model that is not Claude, served by the `ai:` provider. Off: the existing Anthropic, "

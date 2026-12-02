@@ -6,7 +6,7 @@ import { guardOn } from '../../bootstrap'
 import { AppLink, Note } from '../../patterns'
 import { agentKeys, personalAgentApi, type AgentSettings } from '../personal-agent/api'
 
-const SETTINGS_PATH = '/me/personal-agent'
+const SETTINGS_PATH = '/me/artifact-updates'
 const UNAVAILABLE = new Set([403, 404, 409, 501])
 
 export type PersonalAgentState =

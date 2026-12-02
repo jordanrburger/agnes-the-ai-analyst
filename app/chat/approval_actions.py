@@ -1297,7 +1297,7 @@ def _watch_remove(ctx: _Ctx) -> None:
 
 
 def _personal_agent_settings_update(ctx: _Ctx) -> None:
-    ctx.strong("change your personal agent settings")
+    ctx.strong("change your Artifact updates settings")
     for label, key in (("Follow automatically", "auto_follow"), ("Paused", "paused")):
         value = ctx.get(key)
         if isinstance(value, bool):
@@ -1346,24 +1346,24 @@ def _recent_settings(ctx: _Ctx) -> None:
 
 def _rule_set(ctx: _Ctx) -> None:
     text = ctx.get("text")
-    ctx.strong("propose this standing rule to your personal agent")
+    ctx.strong("propose this standing rule for your Artifact updates")
     if isinstance(text, str) and text.strip():
         ctx.body = _excerpt(text.strip(), "text", "The rule")
     else:
         ctx.refuse("it has no rule text")
     ctx.fact("Replaces rule", _str(ctx.get("replaces")))
-    ctx.note("The rule takes effect only after you confirm it yourself with `agnes personal-agent rules confirm`.")
+    ctx.note("The rule takes effect only after you confirm it yourself with `agnes artifact updates rules confirm`.")
 
 
 def _missed_report(ctx: _Ctx) -> None:
-    ctx.strong("tell your personal agent it should have told you about a change")
+    ctx.strong("report a change your Artifact updates should have told you about")
     ctx.fact("Change", _str(ctx.get("event_id")))
     ctx.note("Your agent keeps a count of the changes you reported as missed.")
 
 
 def _rule_remove(ctx: _Ctx) -> None:
     rule_id = ctx.get("rule_id")
-    ctx.strong("propose removing a standing rule from your personal agent")
+    ctx.strong("propose removing a standing rule from your Artifact updates")
     current = None
     user_id = ctx.user.get("id") if isinstance(ctx.user, dict) else None
     if user_id and isinstance(rule_id, str) and rule_id.strip():
@@ -1379,7 +1379,7 @@ def _rule_remove(ctx: _Ctx) -> None:
     else:
         ctx.fact("Rule", _str(rule_id))
     ctx.note(
-        "The rule stays in force until you confirm the removal yourself with `agnes personal-agent rules confirm`."
+        "The rule stays in force until you confirm the removal yourself with `agnes artifact updates rules confirm`."
     )
 
 
@@ -2451,14 +2451,14 @@ ACTIONS: dict[str, tuple[str, Callable[[_Ctx], None]]] = {
     "artifact_transfer_cancel": ("Withdraw an ownership offer", _transfer_cancel),
     "artifact_code_review": ("Check live-data code for risks", _code_review),
     "artifact_follow_add": ("Follow an artifact", _follow_add),
-    "personal_agent_settings_update": ("Change your personal agent settings", _personal_agent_settings_update),
+    "personal_agent_settings_update": ("Change your Artifact updates settings", _personal_agent_settings_update),
     "artifact_follow_remove": ("Stop following an artifact", _follow_remove),
     "artifact_recent_remove": ("Remove from Recently opened", _recent_remove),
     "artifact_recent_clear": ("Clear Recently opened", _recent_clear),
     "artifact_recent_settings": ("Change how long Recently opened is kept", _recent_settings),
-    "personal_agent_rule_set": ("Propose a rule for your personal agent", _rule_set),
-    "personal_agent_rule_remove": ("Propose removing a rule from your personal agent", _rule_remove),
-    "personal_agent_report_missed": ("Report a missed change to your personal agent", _missed_report),
+    "personal_agent_rule_set": ("Propose a rule for your Artifact updates", _rule_set),
+    "personal_agent_rule_remove": ("Propose removing a rule from your Artifact updates", _rule_remove),
+    "personal_agent_report_missed": ("Report a missed change to your Artifact updates", _missed_report),
     "artifact_watch_add": ("Watch an artifact", _watch_add),
     "artifact_watch_update": ("Change what you watch on an artifact", _watch_update),
     "artifact_watch_remove": ("Stop watching an artifact", _watch_remove),

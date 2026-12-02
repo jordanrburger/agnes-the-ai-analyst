@@ -469,7 +469,7 @@ def test_digest_is_posted_in_the_conversation_as_readable_links(world, pg_engine
     assert "Pricing table moved" in content
     assert "[Skipped](https://hub.agnes.example.com/p/" in content
     assert "[Open]" not in content
-    assert "/me/personal-agent" not in content
+    assert "/me/artifact-updates" not in content
 
 
 def test_digest_posted_after_a_revocation_never_names_the_artifact(world, pg_engine, monkeypatch):
