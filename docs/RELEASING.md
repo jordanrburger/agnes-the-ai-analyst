@@ -333,8 +333,8 @@ while the branch exists (`scripts/ci/release_branch_absent.sh`, which also
 stops when it cannot read the remote). A cut from `main` in that week would
 share the version numbers with the branch but not its code: in 2026.49, `.0`
 to `.5` lived on `release/2026.49` while `.7` and `.8` were cut from `main`,
-so after `.6` every patch of the branch collides with a `main` tag, and the
-next release had to be tested from both lines.
+so the branch can still cut `.6`, but the patch after it, `.7`, is already
+tagged from `main`, and the next release had to be tested from both lines.
 
 To get changes onto one instance before the next week's release, pick one of:
 
@@ -347,8 +347,11 @@ To get changes onto one instance before the next week's release, pick one of:
 With A or B the instance has every migration of that build, so it cannot go
 back to the release line. It rejoins only on a release that carries every
 revision it has applied, and only by hand, since no stage rollout moves an
-instance on `none`: the channel's release and platform pair, its apply,
-verification and `post_steps`, as `references/main-build.md` step 6 says. The fleet procedures are keboola/agnes-fleet's
+instance on `none`: an instance that was on `rc` or `stable` takes that
+channel's release and platform pair, one that was on `none` its recorded
+`follow_tag` or a pair the operator names, and Kofola and Cuesta their own
+release steps; then its verification and `post_steps`, as
+`references/main-build.md` step 6 says. The fleet procedures are keboola/agnes-fleet's
 `agnes-release` skill: `references/main-build.md` for A and B,
 `references/hotfix.md` for D.
 
@@ -710,15 +713,24 @@ same pure logic `daily-cut.yml` calls — run it directly when you need a cut
 from an environment that can push branches but can't dispatch a workflow:
 
 ```bash
-scripts/ci/release_branch_absent.sh 2026.42.0 && \
-  python3 scripts/release_cut.py --version 2026.42.0   # this week's next YYYY.W.P; refused while release/2026.42 exists
-git checkout -b release-cut/v<version>
-git add CHANGELOG.md pyproject.toml server.json uv.lock
-git add -A changelog.d   # the cut deleted the shipped fragments — stage the deletions
-git commit -m "release: <version>"
-git push -u origin HEAD
-gh pr create --label release-cut --title "release: <version>" --body "..."
+(
+  set -euo pipefail
+  version=2026.42.0   # this week's next YYYY.W.P
+  remote=origin       # the remote that is keboola/agnes-the-ai-analyst, not a fork
+  scripts/ci/release_branch_absent.sh "$version" "$remote"   # stops while release/2026.42 exists
+  python3 scripts/release_cut.py --version "$version"
+  git checkout -b "release-cut/v$version"
+  git add CHANGELOG.md pyproject.toml server.json uv.lock
+  git add -A changelog.d   # the cut deleted the shipped fragments — stage the deletions
+  git commit -m "release: $version"
+  git push -u "$remote" HEAD
+  gh pr create --label release-cut --title "release: $version" --body "..."
+)
 ```
+
+Run it only while no `daily-cut.yml` or `release-branch-cut.yml` run is in
+progress (`gh run list --workflow <file> --status in_progress`): those share a
+concurrency group, a shell does not.
 
 `--dry-run --json` prints the computed plan (next version, the bullets it
 would ship) without writing anything — use it to sanity-check before

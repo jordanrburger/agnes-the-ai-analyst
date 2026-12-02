@@ -96,8 +96,8 @@ of hand-editing:
 
 ```bash
 python3 scripts/release_cut.py --version 2026.42.0 --dry-run --json   # inspect the plan first
-scripts/ci/release_branch_absent.sh 2026.42.0 && \
-  python3 scripts/release_cut.py --version 2026.42.0                  # write the cut
+scripts/ci/release_branch_absent.sh 2026.42.0                        # stops while release/2026.42 exists
+python3 scripts/release_cut.py --version 2026.42.0                    # write the cut, only after the check passed
 ```
 
 With a version that passes the checks, nothing pending (no fragment, empty
@@ -117,8 +117,8 @@ Agnes is versioned `YYYY.W.P`: the ISO year and week of the cut's date in
 Europe/Prague without a leading zero, then the number of the cut in that week
 from 0. The first cut of week 42 of 2026 is `2026.42.0`, a second one that week
 `2026.42.1`. There is no minor, patch or major bump; a fix is the next cut.
-Dispatch `gh workflow run daily-cut.yml -f version=2026.42.0` (or run
-`scripts/release_cut.py --version 2026.42.0` directly). The script refuses a
+Dispatch `gh workflow run daily-cut.yml -f version=2026.42.0` (or, without
+Actions, the guarded recipe in `docs/RELEASING.md` § Emergency path). The script refuses a
 version that is not `YYYY.W.P`, whose year and week are not today's in
 Europe/Prague, or that is not above the current `pyproject.toml` version. The
 cut ships the entire current `[Unreleased]` content and every fragment. A
@@ -126,7 +126,7 @@ hotfix on `release/YYYY.W` uses `--patch --version YYYY.W.P`: the next patch of
 the branch's version, in its own week, refused on any other branch.
 Once `release/YYYY.W` exists, every later version of that week is such a patch,
 never a cut from `main`: `daily-cut.yml` refuses it, and a cut by hand runs
-`scripts/ci/release_branch_absent.sh <version> && python3 scripts/release_cut.py --version <version>`.
+`scripts/ci/release_branch_absent.sh <version> <remote>` first and stops when it fails.
 A patch takes the branch's version plus one; if that tag exists, stop and ask. To get more of `main` onto
 one instance before the next week's release, pin a `main` build (a
 `rel-dev-trial-*` manifest on `release_channel = "none"`, preferred when a

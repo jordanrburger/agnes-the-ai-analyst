@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-version="${1:?usage: release_branch_absent.sh YYYY.W.P}"
+version="${1:?usage: release_branch_absent.sh YYYY.W.P [remote]}"
+remote="${2:-origin}"
 [[ "$version" =~ ^([1-9][0-9]{3}\.[1-9][0-9]?)\.[0-9]+$ ]] || { echo "$version is not YYYY.W.P" >&2; exit 1; }
 ref="refs/heads/release/${BASH_REMATCH[1]}"
-if ! heads="$(git ls-remote --heads origin "$ref")"; then
-  echo "could not read whether ${ref#refs/heads/} exists on origin" >&2
+if ! heads="$(git ls-remote --heads "$remote" "$ref")"; then
+  echo "could not read whether ${ref#refs/heads/} exists on $remote" >&2
   exit 1
 fi
 if awk -v ref="$ref" '$2 == ref { found = 1 } END { exit !found }' <<< "$heads"; then
