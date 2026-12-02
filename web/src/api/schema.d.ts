@@ -33967,6 +33967,7 @@ export interface components {
             planned: number;
         };
         BrainScoreDefinitionListOut: {
+            approved_only: boolean;
             data: components["schemas"]["BrainScoreDefinitionOut"][];
             has_more: boolean;
             next_cursor: string | null;

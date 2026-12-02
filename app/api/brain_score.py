@@ -271,6 +271,7 @@ class BrainScoreDefinitionListOut(BaseModel):
     data: list[BrainScoreDefinitionOut]
     has_more: bool
     next_cursor: str | None
+    approved_only: bool
 
 
 def _path_sent(body: BrainScoreQuestionIn) -> dict | None:
@@ -450,7 +451,11 @@ def find_definitions(
     admin: dict = Depends(require_admin),
     conn: Any = Depends(_get_db),
 ):
-    """Readable approved metrics and certified queries matching `q` (the Should use picker), at most 20."""
+    """Definitions matching `q` for the Should use picker, at most 20.
+
+    With metric governance on (`approved_only`), only approved metrics and certified queries are
+    listed; with it off, every readable metric is.
+    """
     governed = get_metric_governance_enabled()
     catalog = build_catalog(
         request,
@@ -476,4 +481,9 @@ def find_definitions(
             for query, _ in readable_certified_queries(admin, conn, q=q or None, state="certified")
         ]
     found.sort(key=lambda d: (d["name"].casefold(), d["kind"], d["id"]))
-    return {"data": found[:DEFINITIONS_SHOWN], "has_more": len(found) > DEFINITIONS_SHOWN, "next_cursor": None}
+    return {
+        "data": found[:DEFINITIONS_SHOWN],
+        "has_more": len(found) > DEFINITIONS_SHOWN,
+        "next_cursor": None,
+        "approved_only": governed,
+    }
