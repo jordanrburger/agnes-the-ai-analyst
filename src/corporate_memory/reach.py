@@ -59,9 +59,9 @@ def sensitive_domain_ids() -> frozenset[str]:
 
 _CREDENTIAL_RE = re.compile(
     r"(?i)\b(?:pass(?:word|wd|phrase)?|pwd|heslo|secret|api[ _-]?key|access[ _-]?key|token|credentials?)\b"
-    r"[^\n]{0,20}?(?:=|:|\bis\b|\bje\b)\s*[\"'`]?[^\s\"'`]{4,}"
+    r"[^\n:=]{0,20}?(?:=|:|\bis\b|\bje\b)\s*[\"'`]?(?=[^\s\"'`]*[0-9!#$%^&*+=?_-])[^\s\"'`]{6,}"
 )
-_URL_CREDENTIAL_RE = re.compile(r"\b[a-z][a-z0-9+.-]*://[^\s:/@]+:[^\s@]+@", re.IGNORECASE)
+_URL_CREDENTIAL_RE = re.compile(r"\b[a-z][a-z0-9+.-]*://[^\s:/@]+:[^\s@/]+@", re.IGNORECASE)
 
 
 def holds_secret(*texts: Any) -> bool:
