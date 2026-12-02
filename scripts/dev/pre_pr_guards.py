@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import re
@@ -12,11 +11,13 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import NamedTuple
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -24,7 +25,7 @@ sys.path.insert(0, str(ROOT))
 SKIP_VARIABLE = "AGNES_SKIP_PRE_PR_GUARDS"
 WORKERS = "4"
 BASE_REF = "origin/main"
-SEPARATORS = frozenset({";", "&&", "||", "|", "&", "\n", "(", ")"})
+PUNCTUATION = ";&|()\n"
 PR_SUBCOMMANDS = frozenset({"create", "ready"})
 GH_VALUE_FLAGS = frozenset({"-R", "--repo"})
 GIT_VALUE_FLAGS = frozenset({"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path"})
@@ -33,11 +34,13 @@ PUSH_DELETE_FLAGS = frozenset({"--delete"})
 PUSH_SHORT_SKIP_LETTERS = frozenset({"n", "d"})
 PUSH_VALUE_FLAGS = frozenset({"-o", "--push-option", "--repo", "--receive-pack", "--exec"})
 WRAPPERS = frozenset({"env", "command", "exec", "time", "nohup"})
-CACHE_NAME = "agnes-pre-pr-guards-passed"
+CACHE_NAME = "agnes-pre-push-gate-passed"
 LOG_NAME = "agnes-pre-push-gate.jsonl"
 TAIL_LINES = 60
 REASON_CHARS = 400
 SHELLS = frozenset({"bash", "sh", "zsh", "dash", "ksh"})
+DIRECTORY_COMMANDS = frozenset({"cd", "pushd"})
+UNRESOLVABLE_PATH_CHARS = "$`*?"
 MAX_SHELL_DEPTH = 4
 MAX_BASE_RECHECK = 20
 VERDICT_FAILED = 1
@@ -74,8 +77,16 @@ class Check:
     command: list[str]
 
 
+class Match(NamedTuple):
+    trigger: str | None
+    skip: bool = False
+    directory: str = ""
+    source: str = ""
+    unresolved: str = ""
+
+
 def _segments(command: str) -> list[list[str]]:
-    lexer = shlex.shlex(command, posix=True, punctuation_chars=";&|()\n")
+    lexer = shlex.shlex(command, posix=True, punctuation_chars=PUNCTUATION)
     lexer.whitespace = " \t\r"
     lexer.whitespace_split = True
     try:
@@ -84,7 +95,7 @@ def _segments(command: str) -> list[list[str]]:
         tokens = command.split()
     segments: list[list[str]] = [[]]
     for token in tokens:
-        if token in SEPARATORS:
+        if token and set(token) <= set(PUNCTUATION):
             segments.append([])
         else:
             segments[-1].append(token)
@@ -132,21 +143,24 @@ def _gh_pr_subcommand(rest: list[str]) -> str | None:
     return None
 
 
-def _git_subcommand(rest: list[str]) -> tuple[str | None, list[str]]:
+def _git_subcommand(rest: list[str]) -> tuple[str | None, list[str], list[str]]:
+    directories: list[str] = []
     index = 1
     while index < len(rest):
         token = rest[index]
         if token in GIT_VALUE_FLAGS:
+            if token == "-C" and index + 1 < len(rest):
+                directories.append(rest[index + 1])
             index += 2
             continue
         if token.startswith("-"):
             index += 1
             continue
-        return token, rest[index + 1 :]
-    return None, []
+        return token, rest[index + 1 :], directories
+    return None, [], directories
 
 
-def _is_gated_push(args: list[str]) -> bool:
+def _push_refspecs(args: list[str]) -> list[str] | None:
     positional: list[str] = []
     index = 0
     while index < len(args):
@@ -155,7 +169,7 @@ def _is_gated_push(args: list[str]) -> bool:
             positional.extend(args[index + 1 :])
             break
         if token in PUSH_DRY_RUN_FLAGS or token in PUSH_DELETE_FLAGS:
-            return False
+            return None
         if token in PUSH_VALUE_FLAGS:
             index += 2
             continue
@@ -164,18 +178,34 @@ def _is_gated_push(args: list[str]) -> bool:
             continue
         if token.startswith("-") and len(token) > 1:
             if PUSH_SHORT_SKIP_LETTERS & set(token[1:]):
-                return False
+                return None
             index += 1
             continue
         positional.append(token)
         index += 1
-    refspecs = positional[1:]
-    return not (refspecs and all(spec.startswith(":") for spec in refspecs))
+    refspecs = [spec.lstrip("+") for spec in positional[1:]]
+    if refspecs and all(spec.startswith(":") for spec in refspecs):
+        return None
+    return refspecs
 
 
-def match(command: str, depth: int = 0) -> tuple[str | None, bool]:
+def _push_source(refspecs: list[str]) -> tuple[str, str]:
+    sources = {spec.split(":", 1)[0] for spec in refspecs if not spec.startswith(":")} - {"HEAD"}
+    if len(sources) > 1:
+        return "", f"the push names several sources ({', '.join(sorted(sources))})"
+    return (sources.pop() if sources else ""), ""
+
+
+def _change_directory(directory: str, target: str) -> tuple[str, str]:
+    if target == "-" or any(char in target for char in UNRESOLVABLE_PATH_CHARS):
+        return directory, f"cannot resolve the directory `{target}`"
+    return os.path.join(directory, os.path.expanduser(target)), ""
+
+
+def match(command: str, depth: int = 0, directory: str = "") -> Match:
     if depth > MAX_SHELL_DEPTH:
-        return "shell", False
+        return Match("shell")
+    problem = ""
     for segment in _segments(command):
         rest, skip = _strip_prefix(segment)
         if not rest:
@@ -185,24 +215,34 @@ def match(command: str, depth: int = 0) -> tuple[str | None, bool]:
             script = _shell_script(rest)
             if script is None:
                 if any(token.startswith("-") and "c" in token[1:] for token in rest[1:] if not token.startswith("--")):
-                    return "shell", skip
+                    return Match("shell", skip)
                 continue
-            nested, nested_skip = match(script, depth + 1)
-            if nested:
-                return nested, skip or nested_skip
+            nested = match(script, depth + 1, directory)
+            if nested.trigger:
+                return nested._replace(skip=skip or nested.skip, unresolved=problem or nested.unresolved)
         elif program == "eval":
-            nested, nested_skip = match(" ".join(rest[1:]), depth + 1)
-            if nested:
-                return nested, skip or nested_skip
+            nested = match(" ".join(rest[1:]), depth + 1, directory)
+            if nested.trigger:
+                return nested._replace(skip=skip or nested.skip, unresolved=problem or nested.unresolved)
+        elif program in DIRECTORY_COMMANDS:
+            targets = [token for token in rest[1:] if token == "-" or not token.startswith("-")]
+            directory, moved = _change_directory(directory, targets[0] if targets else "~")
+            problem = problem or moved
         elif program == "gh":
             subcommand = _gh_pr_subcommand(rest)
             if subcommand:
-                return f"gh pr {subcommand}", skip
+                return Match(f"gh pr {subcommand}", skip, directory, "", problem)
         elif program == "git":
-            subcommand, args = _git_subcommand(rest)
-            if subcommand == "push" and _is_gated_push(args):
-                return "git push", skip
-    return None, False
+            subcommand, args, directories = _git_subcommand(rest)
+            refspecs = _push_refspecs(args) if subcommand == "push" else None
+            if refspecs is not None:
+                target, moved = directory, ""
+                for entry in directories:
+                    target, step = _change_directory(target, entry)
+                    moved = moved or step
+                source, several = _push_source(refspecs)
+                return Match("git push", skip, target, source, problem or moved or several)
+    return Match(None)
 
 
 def _git(root: Path, *args: str) -> str | None:
@@ -213,19 +253,17 @@ def _git(root: Path, *args: str) -> str | None:
     return result.stdout if result.returncode == 0 else None
 
 
-def changed(root: Path) -> list[str] | None:
-    from scripts.dev.impacted_tests import changed_paths
-
-    try:
-        return changed_paths(root, BASE_REF)
-    except Exception:  # noqa: BLE001
+def changed(root: Path, rev: str) -> list[str] | None:
+    base = _git(root, "merge-base", rev, BASE_REF)
+    if not base:
         return None
+    output = _git(root, "diff", "--no-renames", "--name-only", base.strip(), rev)
+    return None if output is None else [line for line in output.splitlines() if line.strip()]
 
 
-def docs_only(root: Path) -> bool:
+def docs_only(root: Path, paths: list[str] | None) -> bool:
     from scripts.ci.ci_scope import is_markdown_only_path, runtime_consumer
 
-    paths = changed(root)
     if not paths:
         return False
     try:
@@ -234,20 +272,30 @@ def docs_only(root: Path) -> bool:
         return False
 
 
-def cache_key(root: Path) -> str | None:
+def cache_key(root: Path, rev: str) -> str | None:
+    base = _git(root, "rev-parse", BASE_REF)
+    return f"{rev}:{base.strip()}" if base else None
+
+
+@contextmanager
+def checkout(root: Path, rev: str) -> Iterator[Path | None]:
     head = _git(root, "rev-parse", "HEAD")
-    diff = _git(root, "diff", "HEAD")
-    untracked = _git(root, "ls-files", "--others", "--exclude-standard", "-z")
-    if head is None or diff is None or untracked is None:
-        return None
-    digest = hashlib.sha256(diff.encode())
-    for name in sorted(filter(None, untracked.split("\0"))):
-        digest.update(name.encode() + b"\0")
-        try:
-            digest.update((root / name).read_bytes())
-        except OSError:
-            digest.update(b"unreadable")
-    return f"{head.strip()}:{digest.hexdigest()}"
+    if head and head.strip() == rev and _git(root, "status", "--porcelain") == "":
+        yield root
+        return
+    scratch = Path(tempfile.mkdtemp(prefix="agnes-pre-push-"))
+    tree = scratch / "tree"
+    try:
+        if _git(root, "worktree", "add", "--detach", str(tree), rev) is None:
+            yield None
+            return
+        modules = root / WEB_MODULES
+        if modules.is_dir() and (tree / "web").is_dir():
+            (tree / WEB_MODULES).symlink_to(modules)
+        yield tree
+    finally:
+        _git(root, "worktree", "remove", "--force", str(tree))
+        shutil.rmtree(scratch, ignore_errors=True)
 
 
 def _git_file(root: Path, *args: str) -> Path | None:
@@ -267,11 +315,13 @@ def log_path(root: Path) -> Path | None:
     return common / LOG_NAME if common else None
 
 
-def write_log(root: Path, trigger: str, outcome: str, results: list[Result] | None = None, **extra: str) -> None:
+def write_log(
+    root: Path, trigger: str, outcome: str, results: list[Result] | None = None, rev: str | None = None, **extra: str
+) -> None:
     path = log_path(root)
     if path is None:
         return
-    head = _git(root, "rev-parse", "HEAD")
+    head = rev or _git(root, "rev-parse", "HEAD")
     branch = _git(root, "rev-parse", "--abbrev-ref", "HEAD")
     record = {
         "time": datetime.now(UTC).isoformat(timespec="seconds"),
@@ -391,8 +441,8 @@ def run_check(check: Check, root: Path, limit: float) -> Result:
     return Result(check.name, FAILED, seconds, _first_error(tail), tail, shlex.join(check.command))
 
 
-def failures_on_base(root: Path, failed: list[str], limit: float) -> list[str] | None:
-    base = _git(root, "merge-base", "HEAD", BASE_REF)
+def failures_on_base(root: Path, rev: str, failed: list[str], limit: float) -> list[str] | None:
+    base = _git(root, "merge-base", rev, BASE_REF)
     if not base:
         return None
     python, _ = interpreter(root)
@@ -410,7 +460,7 @@ def failures_on_base(root: Path, failed: list[str], limit: float) -> list[str] |
         shutil.rmtree(scratch, ignore_errors=True)
 
 
-def run_guards(root: Path, python: str, limit: float) -> Result:
+def run_guards(root: Path, tree: Path, rev: str, python: str, limit: float) -> Result:
     command = [
         python,
         "-m",
@@ -426,7 +476,7 @@ def run_guards(root: Path, python: str, limit: float) -> Result:
         "-rfE",
     ]
     started = time.monotonic()
-    code, output = run_bounded(command, root, limit)
+    code, output = run_bounded(command, tree, limit)
     seconds = time.monotonic() - started
     name = "guards lane"
     if code is None:
@@ -438,7 +488,7 @@ def run_guards(root: Path, python: str, limit: float) -> Result:
         return Result(name, NOT_RUN, seconds, f"pytest exited {code} without a verdict", tail)
     failed = failed_ids(output)
     if failed and len(failed) <= MAX_BASE_RECHECK:
-        base_failed = failures_on_base(root, failed, limit)
+        base_failed = failures_on_base(root, rev, failed, limit)
         if base_failed is not None:
             failed_new, failed_old = new_failures(failed, base_failed)
             if not failed_new:
@@ -501,7 +551,7 @@ def pnpm_mismatch(root: Path, pnpm: str, limit: float) -> str | None:
 
 
 def plan(
-    root: Path, paths: list[str] | None, python: str, note: str | None, limit: float
+    root: Path, tree: Path, rev: str, paths: list[str] | None, python: str, note: str | None, limit: float
 ) -> tuple[list[Check], list[Result]]:
     from scripts.ci.suite_cpu_ratchet import TEST_FILE
 
@@ -520,13 +570,10 @@ def plan(
         lambda path: bool(TEST_FILE.match(path)) or path in SUITE_INPUTS or path.startswith(SUITE_EXCEPTIONS_PREFIX),
     ):
         base = _git(root, "rev-parse", BASE_REF)
-        head = _git(root, "rev-parse", "HEAD")
-        if base and head:
-            checks.append(
-                Check("suite CPU budget", [python, "scripts/ci/suite_cpu_ratchet.py", base.strip(), head.strip()])
-            )
+        if base:
+            checks.append(Check("suite CPU budget", [python, "scripts/ci/suite_cpu_ratchet.py", base.strip(), rev]))
         else:
-            skipped.append(Result("suite CPU budget", NOT_RUN, reason=f"cannot resolve {BASE_REF} or HEAD"))
+            skipped.append(Result("suite CPU budget", NOT_RUN, reason=f"cannot resolve {BASE_REF}"))
     if _touches(paths, lambda path: path.endswith(".py") or path in RUFF_INPUTS):
         ruff = root / ".venv" / "bin" / "ruff"
         if ruff.is_file():
@@ -540,7 +587,7 @@ def plan(
         elif pnpm is None or shutil.which("node") is None:
             skipped.append(Result("web precheck", NOT_RUN, reason="pnpm or node is not on PATH"))
         else:
-            mismatch = pnpm_mismatch(root, pnpm, limit) or web_tool_mismatch(root)
+            mismatch = pnpm_mismatch(tree, pnpm, limit) or web_tool_mismatch(tree)
             if mismatch:
                 skipped.append(Result("web precheck", NOT_RUN, reason=mismatch))
             else:
@@ -548,11 +595,11 @@ def plan(
     return checks, skipped
 
 
-def run_all(root: Path, checks: list[Check], python: str, limit: float) -> list[Result]:
+def run_all(root: Path, tree: Path, rev: str, checks: list[Check], python: str, limit: float) -> list[Result]:
     def one(check: Check) -> Result:
         if check.name == "guards lane":
-            return run_guards(root, python, limit)
-        return run_check(check, root, limit)
+            return run_guards(root, tree, rev, python, limit)
+        return run_check(check, tree, limit)
 
     if not checks:
         return []
@@ -568,42 +615,68 @@ def _summary(results: list[Result]) -> str:
     return "\n".join(f"  {part}" for part in parts)
 
 
+def _not_run(root: Path, trigger: str, problem: str, rev: str | None = None) -> tuple[int, str]:
+    write_log(root, trigger, "not run", rev=rev, reason=problem)
+    return 0, f"WARNING: pre-push gate NOT RUN, {problem}."
+
+
 def decide(payload: dict, root: Path, environ: Mapping[str, str] | None = None) -> tuple[int, str]:
     environ = os.environ if environ is None else environ
     tool_input = payload.get("tool_input")
     command = tool_input.get("command") if isinstance(tool_input, dict) else None
     if not isinstance(command, str):
         return 0, ""
-    trigger, skip_in_command = match(command)
+    found = match(command)
+    trigger = found.trigger
     if not trigger:
         return 0, ""
-    if skip_in_command or environ.get(SKIP_VARIABLE) == "1":
-        write_log(root, trigger, "bypass", via="command" if skip_in_command else "environment")
+    problem = found.unresolved
+    if found.directory and not problem:
+        cwd = payload.get("cwd")
+        start = (Path(cwd) if isinstance(cwd, str) and cwd else root) / found.directory
+        top = _git(start, "rev-parse", "--show-toplevel")
+        if top:
+            root = Path(top.strip())
+        else:
+            problem = f"`{found.directory}` is not inside a git checkout"
+    if found.skip or environ.get(SKIP_VARIABLE) == "1":
+        write_log(root, trigger, "bypass", via="command" if found.skip else "environment")
         return 0, f"WARNING: {SKIP_VARIABLE}=1 — the pre-push gate was skipped before `{trigger}`."
-    if docs_only(root):
+    if problem:
+        return _not_run(root, trigger, problem)
+    source = found.source or "HEAD"
+    resolved = _git(root, "rev-parse", "--verify", "--quiet", f"{source}^{{commit}}")
+    if not resolved:
+        return _not_run(root, trigger, f"cannot resolve the pushed revision `{source}`")
+    rev = resolved.strip()
+    paths = changed(root, rev)
+    if docs_only(root, paths):
         return 0, "pre-push gate: documentation-only diff, checks skipped."
-    key = cache_key(root)
+    key = cache_key(root, rev)
     cache = cache_path(root)
     if key and cache and cache.is_file() and cache.read_text(encoding="utf-8").strip() == key:
-        return 0, "pre-push gate: this exact tree already passed."
-    limit, problem = check_timeout(root)
+        return 0, f"pre-push gate: {rev[:10]} already passed."
+    limit, config_problem = check_timeout(root)
     if limit is None:
-        write_log(root, trigger, "not run", reason=problem or "")
-        return 0, f"WARNING: pre-push gate NOT RUN, {problem}."
+        return _not_run(root, trigger, config_problem or "", rev)
     python, note = interpreter(root)
-    checks, skipped = plan(root, changed(root), python, note, limit)
-    results = run_all(root, checks, python, limit) + skipped
+    with checkout(root, rev) as tree:
+        if tree is None:
+            return _not_run(root, trigger, f"could not check out {rev[:10]}", rev)
+        checks, skipped = plan(root, tree, rev, paths, python, note, limit)
+        results = run_all(root, tree, rev, checks, python, limit) + skipped
     prefix = f"pre-push gate: {note}\n" if note else ""
+    prefix += f"pre-push gate: checked {rev[:10]}, the commit `{trigger}` sends, not the working tree.\n"
     failed = [result for result in results if result.status == FAILED]
     not_run = [result for result in results if result.status == NOT_RUN]
     if failed:
-        write_log(root, trigger, "stopped", results)
+        write_log(root, trigger, "stopped", results, rev)
         details = "\n\n".join(
             f"--- {result.name}, rerun with `{result.rerun}` ---\n{result.detail}" for result in failed
         )
         return 2, (
             f"{prefix}pre-push gate: `{trigger}` was not run because a check failed. Fix the failures below, "
-            f"then run the command again.\n{_summary(results)}\n\n{details}\n\n"
+            f"commit, then run the command again.\n{_summary(results)}\n\n{details}\n\n"
             f"Emergency only: {SKIP_VARIABLE}=1 before the command skips this gate."
         )
     if not not_run and key and cache:
@@ -611,7 +684,7 @@ def decide(payload: dict, root: Path, environ: Mapping[str, str] | None = None) 
             cache.write_text(key + "\n", encoding="utf-8")
         except OSError:
             pass
-    write_log(root, trigger, "incomplete" if not_run else "passed", results)
+    write_log(root, trigger, "incomplete" if not_run else "passed", results, rev)
     headline = "WARNING: pre-push gate passed with checks NOT RUN" if not_run else "pre-push gate: passed"
     return 0, f"{prefix}{headline}\n{_summary(results)}"
 

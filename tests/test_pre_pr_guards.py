@@ -11,7 +11,7 @@ from scripts.dev.pre_pr_guards import (
     NOT_RUN,
     Check,
     Result,
-    cache_key,
+    checkout,
     decide,
     docs_only,
     failed_ids,
@@ -42,6 +42,8 @@ from scripts.dev.pre_pr_guards import (
         "git push -u origin HEAD",
         "git -C /repo push --force-with-lease",
         "git push origin main:feature",
+        "git status &&\ngit push",
+        "git add x;\ngit push",
     ],
 )
 def test_push_and_pr_create_and_ready_are_matched(command):
@@ -71,7 +73,26 @@ def test_other_commands_are_not_matched(command):
 
 
 def test_the_skip_variable_in_the_command_is_reported():
-    assert match("AGNES_SKIP_PRE_PR_GUARDS=1 git push") == ("git push", True)
+    found = match("AGNES_SKIP_PRE_PR_GUARDS=1 git push")
+    assert (found.trigger, found.skip) == ("git push", True)
+
+
+def test_the_push_target_directory_and_source_are_resolved():
+    found = match("cd ../wt && git -C sub push -u origin +feature:main")
+    assert (found.directory, found.source, found.unresolved) == ("../wt/sub", "feature", "")
+    assert match("cd $WT && git push").unresolved
+    assert match("git push origin a b").unresolved
+
+
+def test_the_checked_tree_is_the_commit_not_the_working_tree(tmp_path):
+    root = _repo(tmp_path)
+    (root / "a.txt").write_text("uncommitted")
+    head = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+    with checkout(root, head) as tree:
+        assert tree != root and (tree / "a.txt").read_text() == "a"
+    subprocess.run(["git", "-C", str(root), "checkout", "a.txt"], check=True)
+    with checkout(root, head) as tree:
+        assert tree == root
 
 
 def _log(root):
@@ -89,7 +110,7 @@ def test_a_skip_is_allowed_through_with_a_warning_and_logged(tmp_path):
 def test_a_failed_check_stops_the_push_and_is_logged(monkeypatch, tmp_path):
     root = _repo(tmp_path)
     (root / "pyproject.toml").write_text("[tool.agnes.pre_push_gate]\ncheck_timeout_seconds = 5\n")
-    monkeypatch.setattr(pre_pr_guards, "docs_only", lambda repo: False)
+    monkeypatch.setattr(pre_pr_guards, "docs_only", lambda *args: False)
     monkeypatch.setattr(pre_pr_guards, "plan", lambda *args: ([], [Result("web precheck", NOT_RUN, reason="x")]))
     monkeypatch.setattr(
         pre_pr_guards, "run_all", lambda *args: [Result("ruff", FAILED, 0.4, "F821", "a.py:1 F821", "ruff check .")]
@@ -133,21 +154,12 @@ def _repo(tmp_path):
     return tmp_path
 
 
-def test_the_pass_cache_key_changes_with_an_untracked_file(tmp_path):
-    root = _repo(tmp_path)
-    clean = cache_key(root)
-    (root / "new.py").write_text("one")
-    first = cache_key(root)
-    (root / "new.py").write_text("two")
-    assert len({clean, first, cache_key(root)}) == 3
-
-
 def test_a_markdown_file_read_at_runtime_is_not_documentation_only(monkeypatch, tmp_path):
-    monkeypatch.setattr("scripts.dev.impacted_tests.changed_paths", lambda repo, base: ["docs/api-reference.md"])
+    paths = ["docs/api-reference.md"]
     monkeypatch.setattr("scripts.ci.ci_scope.runtime_consumer", lambda repo, paths: ("docs/api-reference.md", "x.py"))
-    assert not docs_only(tmp_path)
+    assert not docs_only(tmp_path, paths)
     monkeypatch.setattr("scripts.ci.ci_scope.runtime_consumer", lambda repo, paths: None)
-    assert docs_only(tmp_path)
+    assert docs_only(tmp_path, paths)
 
 
 def test_only_failures_absent_from_the_base_block():
