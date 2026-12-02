@@ -167,8 +167,8 @@ chat_app = typer.Typer(
     help="Streaming terminal chat with a composed agent, plus the skills/commands catalog.",
     epilog=(
         'Usage: agnes chat [<slug>] [--once "<prompt>" [--json]]\n\n'
-        "Without <slug>, agnes chat talks to your Chief of Staff, the personal "
-        "agent bound to you.\n\n"
+        "Without <slug>, agnes chat talks to your Default agent, the agent that "
+        "works for you.\n\n"
         "Starts an interactive REPL against agent <slug> over its streaming "
         "session API; --once sends one prompt non-interactively (scriptable) "
         "and exits. If <slug> collides with a subcommand name (e.g. an agent "
@@ -2301,9 +2301,9 @@ def _repl(
         typer.echo("Error: give exactly one of an agent slug or --session <id>.", err=True)
         raise typer.Exit(2)
     if slug is None and session is None:
-        from cli.lib.chief_of_staff import chief_of_staff_slug
+        from cli.lib.chief_of_staff import my_agent_slug
 
-        slug = chief_of_staff_slug()
+        slug = my_agent_slug()
     if jsonl and (once is not None or as_json):
         typer.echo("Error: --jsonl cannot be combined with --once or --json.", err=True)
         raise typer.Exit(2)
