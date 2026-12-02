@@ -18,6 +18,7 @@ export const StepRun = (props: {
   quietDocumentErrors?: boolean
   chatId?: string
   asker?: HandAsker
+  latest?: boolean
 }) => {
   const handsOn = computersAvailable()
   const hands = handsOn ? props.parts.filter((part) => isHandRequestTool(part.tool)) : []
@@ -35,6 +36,7 @@ export const StepRun = (props: {
           result={part.result}
           follow={{ sessionId: props.chatId, agentId: props.asker?.seed }}
           asker={props.asker}
+          latest={props.latest}
         />
       ))}
     </ChatProcess>

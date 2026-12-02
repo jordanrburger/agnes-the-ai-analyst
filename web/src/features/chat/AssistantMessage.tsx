@@ -416,6 +416,7 @@ export const AssistantMessage = ({
           quietDocumentErrors={documentErrorShown}
           chatId={chatId}
           asker={identity}
+          latest={latest}
         />
       )}
     </>

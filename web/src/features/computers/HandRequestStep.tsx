@@ -59,6 +59,7 @@ export function askedAt(result: unknown): string | null {
 export const browserClosedLine = (name: string): string =>
   `${name}'s browser closed while it waited, so the page is gone.`
 
+export const HAND_LOADING = "Loading the agent's screen"
 export const HAND_LOOKING = "Looking for the agent's screen"
 
 export const HAND_OTHER_SCREEN_HELD =
@@ -74,18 +75,25 @@ export function HandRequestStep({
   result,
   follow = {},
   asker = DEFAULT_ASKER,
+  latest = false,
 }: {
   args: Record<string, unknown>
   result?: unknown
   follow?: ScreenFollow
   asker?: HandAsker
+  latest?: boolean
 }) {
   const id = typeof args.computer_id === 'string' ? args.computer_id : undefined
   const reason = typeof args.reason === 'string' ? args.reason : ''
   const query = useComputer(id)
   const computer = query.data
   if (!computer) {
-    if (query.isPending) return null
+    if (query.isPending)
+      return latest ? (
+        <Loading asker={asker} reason={reason} />
+      ) : (
+        <Settled asker={asker} reason={reason} />
+      )
     return (
       <ChatCard label={`Hand request from ${asker.name}`}>
         <Head asker={asker} reason={reason} waiting />
@@ -115,6 +123,22 @@ function Head({ asker, reason, waiting }: { asker: HandAsker; reason: string; wa
       title={`${asker.name} needs your hand`}
       sub={reason}
     />
+  )
+}
+
+function Loading({ asker, reason }: { asker: HandAsker; reason: string }) {
+  return (
+    <ChatCard label={`Hand request from ${asker.name}`}>
+      <Head asker={asker} reason={reason} waiting />
+      <ChatCardStage>
+        <StateView state="loading" message={HAND_LOADING} />
+      </ChatCardStage>
+      <ChatCardActions note={HAND_CARD_NOTE}>
+        <Button size="small" disabled disabledReason={HAND_LOADING}>
+          Take control
+        </Button>
+      </ChatCardActions>
+    </ChatCard>
   )
 }
 

@@ -108,6 +108,31 @@ describe('HandRequestStep', () => {
     )
   })
 
+  it('holds the place of the latest card while the computer loads, and folds older ones', () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => new Promise<Response>(() => undefined)),
+    )
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const step = (latest: boolean) => (
+      <HandRequestStep
+        args={{ computer_id: 'c1', reason: 'Tick the check' }}
+        asker={{ name: 'Shopper', seed: 'a1' }}
+        latest={latest}
+      />
+    )
+    const { rerender } = render(
+      <QueryClientProvider client={client}>{step(true)}</QueryClientProvider>,
+    )
+    expect(screen.getByText('Shopper needs your hand')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /take control/i })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    )
+    rerender(<QueryClientProvider client={client}>{step(false)}</QueryClientProvider>)
+    expect(screen.getByText(/asked for your hand/i)).toBeInTheDocument()
+  })
+
   it('folds once the screen is handed back', async () => {
     show({})
     expect(await screen.findByText(/asked for your hand/i)).toBeInTheDocument()
