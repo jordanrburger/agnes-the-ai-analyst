@@ -14278,7 +14278,7 @@ an admin who reads every referenced table with no row filter or column mask),
 the dry run binds over a copy with the same columns and types and is refused
 over the 1,000,000-row cap as a real run is. On Postgres that copy holds no
 rows when every column's type can be told without them, so the dry run costs
-a count of the readable rows; a table with a non-NULL `numeric` or array value
+a count of the readable rows its filter keeps; a table with a non-NULL `numeric` or array value
 (`agnes_llm_calls`, `agnes_issues`) and every DuckDB copy hold the same rows as
 a real run's. The `200` body is
 `QueryDryRunResponse`, not `QueryResponse`: `dry_run: true`; `engine`
