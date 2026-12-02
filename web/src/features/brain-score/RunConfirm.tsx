@@ -66,7 +66,7 @@ export function RunConfirm({
     refetchOnWindowFocus: false,
   })
   const start = useMutation({
-    mutationFn: (budget: number | null) => startRun(api, setId, true, key, budget ?? undefined),
+    mutationFn: (budget: number) => startRun(api, setId, true, key, budget),
     meta: { success: 'Run started.', errorShownInline: true },
     onSuccess: (started) => {
       if (isPlan(started)) return
@@ -104,7 +104,7 @@ export function RunConfirm({
       error={error ? humanError(error) : undefined}
       onCancel={close}
       onConfirm={() => {
-        if (budget !== 'invalid') start.mutate(budget)
+        if (data && budget !== 'invalid') start.mutate(budget ?? data.budget_usd)
       }}
     >
       {data && (

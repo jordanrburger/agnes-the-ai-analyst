@@ -339,6 +339,7 @@ describe('Brain Score set page', () => {
     await userEvent.click(await screen.findByRole('button', { name: /^Run again/ }))
     const dialog = await screen.findByRole('dialog', { name: /^Run / })
     const budget = await within(dialog).findByRole('textbox', { name: 'Stops at' })
+    expect(budget).toHaveValue('')
     await userEvent.clear(budget)
     await userEvent.type(budget, '1')
     expect(within(dialog).getByText(/Below the estimated/)).toBeInTheDocument()
