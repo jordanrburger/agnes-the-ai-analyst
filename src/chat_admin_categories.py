@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-from src.chat_admin_policy import patch_touches_protected
+from src.chat_admin_policy import RANK, patch_touches_protected, policy_for
 
 
 def _destructive_payload(kind: str, payload: Any) -> bool:
@@ -45,9 +45,13 @@ def _create_user_body_category(body: Any) -> str:
 
 
 def _brain_score_question_body_category(body: Any) -> str:
-    if not isinstance(body, dict) or body.get("remove_persona_ids"):
+    if not isinstance(body, dict):
         return "deletes_and_purges"
-    return "knowledge"
+    if not body.get("remove_persona_ids"):
+        return "knowledge"
+    if set(body) <= {"remove_persona_ids", "versions"}:
+        return "deletes_and_purges"
+    return min(("deletes_and_purges", "knowledge"), key=lambda category: RANK[policy_for(category)])
 
 
 BODY_CLASSIFIERS: dict[str, Callable[[Any], str]] = {

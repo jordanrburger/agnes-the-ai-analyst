@@ -160,6 +160,9 @@ def test_body_classifiers(shared_app, monkeypatch):
     question = classify(shared_app, "PATCH", "/api/admin/brain-score/questions/bsq_1")
     assert classify_body(question, {"remove_persona_ids": ["bsp_1"]}, "PATCH").category == "deletes_and_purges"
     assert classify_body(question, {"question": "Revenue?"}, "PATCH").category == "knowledge"
+    monkeypatch.setattr("src.chat_admin_categories.policy_for", lambda c: {"knowledge": "deny"}.get(c, "allow"))
+    mixed = {"question": "Revenue?", "remove_persona_ids": ["bsp_1"]}
+    assert classify_body(question, mixed, "PATCH").category == "knowledge"
 
 
 @pytest.mark.parametrize("method,template", [("POST", "/api/admin/register-table"), ("POST", "/api/data-apps")])
