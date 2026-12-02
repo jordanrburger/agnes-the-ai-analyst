@@ -62,7 +62,10 @@ function post(
 const designer = () => screen.queryByRole('dialog', { name: 'Designer' })
 const bubble = () => screen.queryByRole('button', { name: 'Ask the designer' })
 
-async function openFrame(path = `${PAGE}?designer=1`, overrides: Record<string, Handler> = {}) {
+async function openFrame(
+  path = `${PAGE}?tab=diagram&designer=1`,
+  overrides: Record<string, Handler> = {},
+) {
   const view = renderAt(path, { ...EDITING, ...overrides })
   const region = await screen.findByRole('dialog', { name: 'Designer' })
   const frame = region.querySelector('iframe')!
@@ -102,7 +105,7 @@ describe('Designer entry', () => {
     ['a trashed workflow', { artifact_status: 'trashed' }],
     ['a service workflow for someone who is not an admin', { instance: true }],
   ])('is hidden for %s, even through a forged address', async (_name, patch) => {
-    const view = renderAt(`${PAGE}?designer=1&ask=notify`, {
+    const view = renderAt(`${PAGE}?tab=diagram&designer=1&ask=notify`, {
       [`GET /api/workflows/${WF_ID}`]: () => json({ ...SHOW, ...patch }),
     })
     await screen.findAllByText(/Support watch|Readiness/)
@@ -203,7 +206,7 @@ describe('Ask the designer', () => {
 
   it('opens the designer with the message in the chat composer and drops it from the address', async () => {
     window.sessionStorage.clear()
-    const { view, frame } = await openFrame(`${PAGE}?designer=1&ask=notify`)
+    const { view, frame } = await openFrame(`${PAGE}?tab=diagram&designer=1&ask=notify`)
     expect(composerText(frame)).toBe('Change the step “Notify” (`notify`): ')
     expect(view.router.state.location.searchStr).not.toContain('ask')
   })
@@ -212,7 +215,7 @@ describe('Ask the designer', () => {
     const { view, frame } = await openFrame()
     const told = vi.spyOn(frame.contentWindow!, 'postMessage')
     post(frame, { type: WORKFLOW_FRAME_READY_MESSAGE, artifactId: WF_ID })
-    await act(() => view.router.navigate({ href: `${PAGE}?designer=1&ask=notify` }))
+    await act(() => view.router.navigate({ href: `${PAGE}?tab=diagram&designer=1&ask=notify` }))
     await waitFor(() =>
       expect(told).toHaveBeenCalledWith(
         {
@@ -233,14 +236,18 @@ describe('Ask the designer', () => {
     const first = await openFrame()
     const firstTold = vi.spyOn(first.frame.contentWindow!, 'postMessage')
     post(first.frame, { type: WORKFLOW_FRAME_READY_MESSAGE, artifactId: WF_ID })
-    await act(() => first.view.router.navigate({ href: `${PAGE}?designer=1&ask=notify` }))
+    await act(() =>
+      first.view.router.navigate({ href: `${PAGE}?tab=diagram&designer=1&ask=notify` }),
+    )
     await waitFor(() => expect(firstTold).toHaveBeenCalled())
     fireEvent.click(screen.getByRole('button', { name: 'Close the designer' }))
     fireEvent.click(bubble()!)
     const frame = screen.getByRole('dialog', { name: 'Designer' }).querySelector('iframe')!
     const told = vi.spyOn(frame.contentWindow!, 'postMessage')
     post(frame, { type: WORKFLOW_FRAME_READY_MESSAGE, artifactId: WF_ID })
-    await act(() => first.view.router.navigate({ href: `${PAGE}?designer=1&ask=notify` }))
+    await act(() =>
+      first.view.router.navigate({ href: `${PAGE}?tab=diagram&designer=1&ask=notify` }),
+    )
     await waitFor(() =>
       expect(told).toHaveBeenCalledWith(
         expect.objectContaining({ type: WORKFLOW_ASK, id: 'ask-1' }),
@@ -251,7 +258,7 @@ describe('Ask the designer', () => {
 
   it('puts nothing in the composer for a link that names no step of the newest version', async () => {
     window.sessionStorage.clear()
-    const { frame } = await openFrame(`${PAGE}?designer=1&ask=nope`)
+    const { frame } = await openFrame(`${PAGE}?tab=diagram&designer=1&ask=nope`)
     expect(composerText(frame)).toBeNull()
   })
 })
@@ -333,7 +340,7 @@ describe('Restore version K', () => {
     act(() => post(frame, { type: WORKFLOW_SAVED_MESSAGE, artifactId: WF_ID, version: 2 }))
 
   it('is offered only after the designer saved the head version', async () => {
-    const { frame } = await openFrame(`${PAGE}?designer=1`, {
+    const { frame } = await openFrame(`${PAGE}?tab=diagram&designer=1`, {
       [`GET /api/workflows/${WF_ID}`]: withTarget,
     })
     await screen.findByRole('button', { name: /Minimize the designer/ })
@@ -343,7 +350,7 @@ describe('Restore version K', () => {
   })
 
   it('asks the server to go back from the head it saw, and says so when someone saved first', async () => {
-    const { frame } = await openFrame(`${PAGE}?designer=1`, {
+    const { frame } = await openFrame(`${PAGE}?tab=diagram&designer=1`, {
       [`GET /api/workflows/${WF_ID}`]: withTarget,
       [`POST ${RESTORE}`]: () => json({ detail: { error: 'stale_revision' } }, 409),
     })
@@ -357,7 +364,7 @@ describe('Restore version K', () => {
   })
 
   it('lists the problems of a version that no longer validates and saves nothing', async () => {
-    const { frame } = await openFrame(`${PAGE}?designer=1`, {
+    const { frame } = await openFrame(`${PAGE}?tab=diagram&designer=1`, {
       [`GET /api/workflows/${WF_ID}`]: withTarget,
       [`POST ${RESTORE}`]: () =>
         json(

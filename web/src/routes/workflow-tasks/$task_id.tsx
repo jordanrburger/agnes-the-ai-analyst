@@ -64,7 +64,9 @@ function WorkflowTaskRoute() {
               />
             ) : task.state === 'answered' ? (
               <Note tone="neutral" heading="Answered">
-                Your answer was sent and the run goes on.
+                {task.final_step
+                  ? 'Your answer was sent and it ended the run.'
+                  : 'Your answer was sent and the run goes on.'}
               </Note>
             ) : task.state === 'expired' ? (
               <Note tone="warn" heading="This question expired">

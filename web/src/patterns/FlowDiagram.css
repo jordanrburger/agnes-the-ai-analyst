@@ -45,6 +45,10 @@
   border-radius: var(--ds-radius-lg);
 }
 
+.flow-diagram__canvas .react-flow.flow-diagram__pane {
+  width: calc(100% - var(--flow-gutter, 0px)) !important;
+}
+
 .flow-diagram__zoom {
   position: absolute;
   top: 0;
@@ -329,7 +333,7 @@ a.flow-diagram__node:focus-visible {
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   line-clamp: 2;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 
 .flow-diagram__group-detail {

@@ -90,6 +90,9 @@ import {
   isDot,
   laneZoom,
   LANE_MIN_ZOOM,
+  readableFit,
+  scrollToShow,
+  MAX_FRAME,
   layoutFlow,
   layoutKey,
   marksStatus,
@@ -1385,7 +1388,7 @@ function Canvas({
   const showMap =
     controlled &&
     layout.height > MAP_MIN_HEIGHT &&
-    layout.width * laneZoom(layout, baseWidth) > baseWidth
+    (layout.width * laneZoom(layout, baseWidth) > baseWidth || layout.height > MAX_FRAME)
   const gutter = !controlled ? 0 : showMap ? MAP_GUTTER : CONTROLS_GUTTER
   const [zoomHost, setZoomHost] = useState<HTMLDivElement | null>(null)
   const width = frameWidth - gutter
@@ -1467,7 +1470,7 @@ function Canvas({
   const fitLanes = (wide = false) => {
     const inset = layout.lanes ? (layout.labelWidth ?? 0) : 0
     const roots = layout.nodes.filter((node) => !node.parent)
-    if (roots.length === 0 || !layout.lanes)
+    if (roots.length === 0 || (!layout.lanes && !wide))
       return fitView({ padding: FIT_PADDING, maxZoom: 1, duration: 0 })
     const left = Math.min(...roots.map((node) => node.x))
     const right = Math.max(...roots.map((node) => node.x + node.width))
@@ -1477,8 +1480,8 @@ function Canvas({
       width: right - left + inset,
       height: layout.height,
     }
-    const floor = wide ? MIN_ZOOM : LANE_MIN_ZOOM
-    const view = getViewportForBounds(bounds, width, height, floor, 1, FIT_PADDING)
+    if (wide) return setViewport(readableFit(bounds, width, height), { duration: 0 })
+    const view = getViewportForBounds(bounds, width, height, LANE_MIN_ZOOM, 1, FIT_PADDING)
     const overflows = bounds.width * view.zoom > width
     return setViewport(overflows ? { ...view, x: -bounds.x * view.zoom } : view, { duration: 0 })
   }
@@ -1588,7 +1591,8 @@ function Canvas({
           fitViewOptions={{ padding: FIT_PADDING, maxZoom: 1 }}
           minZoom={layout.lanes && compact ? LANE_MIN_ZOOM : MIN_ZOOM}
           maxZoom={1.6}
-          style={gutter > 0 ? { width } : undefined}
+          className={gutter > 0 ? 'flow-diagram__pane' : undefined}
+          style={gutter > 0 ? ({ '--flow-gutter': `${gutter}px` } as CSSProperties) : undefined}
           translateExtent={
             layout.lanes
               ? [
@@ -1730,6 +1734,7 @@ function cardAlign(layout: FlowLayout, id: string, width: number): 'start' | 'ce
 }
 
 function fitsPinned(layout: FlowLayout, width: number): boolean {
+  if (!layout.lanes && layout.height + 2 * PINNED_PAD > MAX_FRAME) return false
   return layout.width <= (layout.lanes ? width : width - 2 * PINNED_PAD)
 }
 
@@ -1743,6 +1748,15 @@ const SCROLL_KEYS = new Set(['PageUp', 'PageDown', 'Home', 'End', 'ArrowUp', 'Ar
 const TYPED_MS = 600
 const PAGE_TOP = 96
 const SETTLE_MS = 800
+const SETTLE_MAX_MS = 3000
+
+function scrollParent(el: HTMLElement): HTMLElement | null {
+  for (let at = el.parentElement; at && at !== document.body; at = at.parentElement) {
+    const style = getComputedStyle(at)
+    if (/(auto|scroll)/.test(style.overflowY) && at.scrollHeight > at.clientHeight) return at
+  }
+  return null
+}
 
 function editable(target: EventTarget | null): boolean {
   return (
@@ -1850,25 +1864,38 @@ function SelectedCardView({
   }, [nodeId])
   useEffect(() => {
     const el = ref.current
-    if (!still || !el) return
+    if (!el) return
     const opened = performance.now()
+    let seen = opened
     const bringIn = () => {
-      if (performance.now() - opened > SETTLE_MS) return
-      const box = el.getBoundingClientRect()
-      const below = box.bottom + REVEAL_GAP - window.innerHeight
-      if (below <= 0) return
-      const room = Math.max(0, box.top - PAGE_TOP)
-      if (room <= 0) return
-      window.scrollBy({ top: Math.min(below, room), behavior: 'auto' })
+      const now = performance.now()
+      if (now - seen > SETTLE_MS || now - opened > SETTLE_MAX_MS) return
+      const card = el.getBoundingClientRect()
+      const footer = el.querySelector<HTMLElement>('[data-card-footer]')?.getBoundingClientRect()
+      const scroller = scrollParent(el)
+      const viewBottom = scroller ? scroller.getBoundingClientRect().bottom : window.innerHeight
+      const delta = scrollToShow({
+        cardTop: card.top,
+        footerBottom: (footer ?? card).bottom,
+        viewBottom: Math.min(viewBottom, window.innerHeight),
+        gap: REVEAL_GAP,
+        keepTop: PAGE_TOP / 2,
+      })
+      if (delta <= 0) return
+      if (scroller) scroller.scrollTop += delta
+      else window.scrollBy({ top: delta, behavior: 'auto' })
     }
     const frame = requestAnimationFrame(bringIn)
-    const watch = new ResizeObserver(() => requestAnimationFrame(bringIn))
+    const watch = new ResizeObserver(() => {
+      seen = performance.now()
+      requestAnimationFrame(bringIn)
+    })
     watch.observe(el)
     return () => {
       cancelAnimationFrame(frame)
       watch.disconnect()
     }
-  }, [nodeId, still])
+  }, [nodeId])
   useEffect(() => {
     const el = ref.current
     if (!el) return
@@ -1951,24 +1978,15 @@ function SelectedCardView({
       const dy =
         !onRoom && box.bottom > bottom ? Math.max(bottom - box.bottom, Math.min(0, lowest)) : 0
       const calm = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true
-      const footer = el.querySelector<HTMLElement>('[data-card-footer]')
-      if (footer) {
-        settle = window.setTimeout(
-          () => footer.scrollIntoView?.({ block: 'nearest', behavior: calm ? 'auto' : 'smooth' }),
-          calm ? 0 : 240,
-        )
-      }
       if (dx === 0 && dy === 0) return
       const view = getViewport()
       void setViewport({ ...view, x: view.x + dx, y: view.y + dy }, { duration: calm ? 0 : 200 })
     }
-    let settle: number | undefined
     const frame = requestAnimationFrame(reveal)
     const watch = new ResizeObserver(() => requestAnimationFrame(reveal))
     watch.observe(el)
     return () => {
       cancelAnimationFrame(frame)
-      window.clearTimeout(settle)
       watch.disconnect()
     }
   }, [nodeId, coveredRight, getViewport, setViewport, onRoom, still])

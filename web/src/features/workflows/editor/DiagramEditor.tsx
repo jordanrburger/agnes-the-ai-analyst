@@ -648,6 +648,7 @@ export function useDiagramEditor({
             definition,
             viewer: viewerOf(),
             design: true,
+            loops: 'back',
             agentNames: namedAgents,
           })
         : null,
@@ -737,7 +738,10 @@ export function useDiagramEditor({
     })
   }
 
-  const discard = () => restart({ head: editor.base, from: editor.base })
+  const discard = () => {
+    restart({ head: editor.base, from: editor.base })
+    if (target?.kind === 'settings') setTarget(null)
+  }
   const cancel = () => {
     if (editor.dirty) setDiscarding(true)
     else discard()
@@ -852,7 +856,7 @@ export function useDiagramEditor({
         <FlowDiagram
           label="Workflow diagram"
           nodes={laned?.nodes ?? model.nodes}
-          edges={laned?.rows ? laned.edges : model.edges}
+          edges={laned ? laned.edges : model.edges}
           lanes={instance ? undefined : laned?.rows ? laned.lanes : WORKFLOW_LANES}
           laneRows={laned?.rows === true}
           compact

@@ -271,11 +271,22 @@ function following(
     if (!before.has(edge.to)) before.set(edge.to, edge.from)
     if (!opens.has(edge.from)) opens.set(edge.from, edge.to)
   }
+  const real = (id: string | undefined, next: ReadonlyMap<string, string>): string | undefined => {
+    const seen = new Set<string>()
+    let at = id
+    while (at !== undefined && byId.get(at)?.shape === 'slot' && !seen.has(at)) {
+      seen.add(at)
+      const step = next.get(at)
+      if (step === undefined) break
+      at = step
+    }
+    return at
+  }
   const anchorOf = (node: FlowNodeSpec): string | undefined => {
     if (joinsDecision(node)) return node.unit
-    const prior = before.get(node.id)
+    const prior = real(before.get(node.id), before)
     if (prior !== start || node.shape !== 'pill') return prior
-    return opens.get(node.id) ?? prior
+    return real(opens.get(node.id), opens) ?? prior
   }
   const found = new Map<string, string>()
   const laneOf = (id: string, seen: ReadonlySet<string>): string | undefined => {

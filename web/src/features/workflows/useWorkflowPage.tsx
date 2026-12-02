@@ -211,6 +211,16 @@ export function useWorkflowPage(id: string, underAdmin: boolean): WorkflowPage {
   }, [pickedRunId, goSearch])
   const arrival = useRef(searchStr)
   const [arrived, setArrived] = useState(false)
+  const landedBare = useMemo(() => {
+    const landed = new URLSearchParams(arrival.current)
+    return landed.get('tab') === null && !landed.get('run')
+  }, [])
+  const landingRun = waitingPick ?? openRun(runsPage.data?.rows)?.id
+  const landing =
+    show !== undefined &&
+    !deputyView &&
+    landedBare &&
+    (!arrived || (landingRun !== undefined && onTab === null))
   const runsSettled = runsPage.isSuccess || runsPage.isError || show?.can_manage !== true
   const deputyRunElsewhere = deputyView && runParam !== null && params.get('tab') !== 'runs'
   useEffect(() => {
@@ -804,7 +814,9 @@ export function useWorkflowPage(id: string, underAdmin: boolean): WorkflowPage {
               request={designerRequest}
               onRequestTaken={takeDesignerRequest}
             >
-              {onTab === 'definition' && !deputyView ? (
+              {landing ? (
+                <StateView state="loading" message="Opening the workflow…" />
+              ) : onTab === 'definition' && !deputyView ? (
                 <div className="tw:flex tw:flex-col tw:gap-4">
                   <div className="tw:flex tw:items-center" style={{ minHeight: 47 }}>
                     <Button

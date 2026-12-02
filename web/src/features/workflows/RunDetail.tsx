@@ -301,6 +301,7 @@ function AnswerValue({ row, title, view }: { row: AnswerRow; title: string; view
     )
   }
   if (row.kind === 'json') return <CodeBlock code={row.value} label={`${row.label} of ${title}`} />
+  if (row.value.trim() === '') return <span className="tw:text-muted-foreground">empty</span>
   return row.value
 }
 

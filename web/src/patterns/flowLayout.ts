@@ -163,10 +163,10 @@ const COMPACT_GROUP_MIN = 200
 const COMPACT_LANE = { label: 160, pad: 7, gap: 14 } as const
 
 const GROUP_PADDING = '[top=46,left=16,bottom=14,right=16]'
-const COMPACT_GROUP_FIT = 120
+const COMPACT_GROUP_FIT = 136
 const COMPACT_GROUP_MAX = 280
 const GROUP_TITLE_CHAR = 6.6
-const GROUP_TITLE_CHROME = 52
+const GROUP_TITLE_CHROME = 76
 
 function groupFit(title: string | undefined): number {
   const wanted = Math.ceil((title ?? '').length * GROUP_TITLE_CHAR + GROUP_TITLE_CHROME)
@@ -607,11 +607,15 @@ async function layoutDrawable(
   const row = readElkResult(result, nodes, edges, vertical, narrow)
   if (vertical || available === undefined) return row
   const target = wrapWidth(available)
-  const folded = foldRows(row, target)
+  const folded = respread(foldRows(row, target))
   if (folded.width <= target * FOLD_SLACK) return folded
   const tall = await elk.layout(buildElkGraph(nodes, edges, true, narrow, compact))
   const stacked = readElkResult(tall, nodes, edges, true, narrow)
   return viewScale(stacked, available) > viewScale(folded, available) ? stacked : folded
+}
+
+function respread(layout: FlowLayout): FlowLayout {
+  return { ...layout, edges: spreadLabels(layout.edges, layout.nodes) }
 }
 
 export function supportsLaneRows(nodes: readonly FlowNodeSpec[]): boolean {
@@ -822,11 +826,50 @@ export function laneRows(
 }
 
 export const LANE_MIN_ZOOM = 0.85
+export const FIT_FLOOR = 0.5
+export const FIT_LONG_ZOOM = 0.85
 export const LANE_MIN_FRAME = 260
 export const LANE_MIN_HEIGHT = 72
 
 export const laneZoom = (layout: Pick<FlowLayout, 'width'>, width: number): number =>
   Math.max(LANE_MIN_ZOOM, Math.min(1, width / Math.max(layout.width, 1)))
+
+export function readableFit(
+  bounds: { x: number; y: number; width: number; height: number },
+  width: number,
+  height: number,
+  pad = FIT_PADDING,
+): { x: number; y: number; zoom: number } {
+  const scale = 1 + pad
+  const whole = Math.min(
+    1,
+    width / Math.max(1, bounds.width * scale),
+    height / Math.max(1, bounds.height * scale),
+  )
+  if (whole >= FIT_FLOOR) {
+    return {
+      zoom: whole,
+      x: (width - bounds.width * whole) / 2 - bounds.x * whole,
+      y: (height - bounds.height * whole) / 2 - bounds.y * whole,
+    }
+  }
+  const byHeight = height / Math.max(1, bounds.height * scale)
+  const zoom = Math.min(FIT_LONG_ZOOM, Math.max(FIT_FLOOR, byHeight))
+  const room = Math.max(0, (height - bounds.height * zoom) / 2)
+  return { zoom, x: -bounds.x * zoom + 16, y: room - bounds.y * zoom }
+}
+
+export function scrollToShow(input: {
+  cardTop: number
+  footerBottom: number
+  viewBottom: number
+  gap: number
+  keepTop: number
+}): number {
+  const below = input.footerBottom + input.gap - input.viewBottom
+  if (below <= 0) return 0
+  return Math.max(0, Math.min(below, input.cardTop - input.keepTop))
+}
 
 export function cardSide(
   left: number,
