@@ -14,7 +14,7 @@ from tests.db_pg.snapshot import snapshot_schema
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SCHEMAS = ("public", "agnes_debug")
 DEFINITIONS = (
-    "SELECT n.nspname, con.conname, pg_get_constraintdef(con.oid) FROM pg_constraint con "
+    "SELECT n.nspname, con.conrelid::regclass::text, con.conname, pg_get_constraintdef(con.oid) FROM pg_constraint con "
     "JOIN pg_namespace n ON n.oid = con.connamespace WHERE n.nspname = ANY(:schemas)",
     "SELECT schemaname, indexname, indexdef FROM pg_indexes WHERE schemaname = ANY(:schemas)",
     "SELECT schemaname, viewname, definition FROM pg_views WHERE schemaname = ANY(:schemas)",
