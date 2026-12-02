@@ -16,7 +16,7 @@ from src.brain_pages.naming import (
     subject_of,
     tag_of,
 )
-from src.brain_pages.restructure import apply_restructure, record_restructure
+from src.brain_pages.restructure import FAILED, apply_restructure, record_restructure
 
 GENERAL_TITLE = "General"
 
@@ -91,7 +91,10 @@ class Bucket:
         applied = []
         for row in result.restructures:
             done = apply_restructure(row, logical, self.items, self.carry, self.extractor, self.intended)
-            if done is not None:
+            if done is not None and done.get(FAILED):
+                self.failed = True
+                self.asked = False
+            elif done is not None:
                 applied.append(done)
         final = self._write(logical)
         by = self.requested_by if self.asked else None
