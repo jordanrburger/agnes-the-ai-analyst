@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
@@ -134,18 +134,32 @@ def _period(period: str, source: str) -> str | None:
     return stated if stated.casefold() in source.casefold() else None
 
 
+def _occurrences(text: str, piece: str) -> Iterator[int]:
+    at = text.find(piece)
+    while at >= 0:
+        yield at
+        at = text.find(piece, at + 1)
+
+
+def _amount_at(text: str, piece: str, at: int, unit: str) -> tuple[int, Amount] | None:
+    after = at + len(piece)
+    if text[at - 1 : at].isdigit() or text[after : after + 1].isdigit():
+        return None
+    found = [a for a in find_amounts(piece) if not a.is_year or counted(text, at + a.start, at + a.end, unit)]
+    return (at, found[0]) if len(found) == 1 else None
+
+
 def _figure(
     text: str, label: str, span: str, unit: str = "", period: str = "", source: str = ""
 ) -> ExpectedValue | None:
     piece = _collapse(span)
-    at = text.find(piece) if piece else -1
     name = _collapse(label)
-    if at < 0 or not name:
+    if not piece or not name:
         return None
-    found = [a for a in find_amounts(piece) if not a.is_year or counted(text, at + a.end, unit)]
-    if len(found) != 1:
+    hit = next((h for h in (_amount_at(text, piece, at, unit) for at in _occurrences(text, piece)) if h), None)
+    if hit is None:
         return None
-    amount = found[0]
+    at, amount = hit
     start = at + amount.start
     approximate = _APPROXIMATE.search(text[max(0, start - _APPROXIMATE_REACH) : start]) is not None
     try:
@@ -202,8 +216,12 @@ def _read_checks(reply: object, question: str, expected_text: str) -> Checks:
         _figure(text, _field(r, "label"), _field(r, "span"), _field(r, "unit"), _field(r, "period"), source)
         for r in _rows(reply, "values")
     ]
-    wrong = [_figure(text, _field(r, "label"), _field(r, "span")) for r in _rows(reply, "known_wrong")]
     values = list(dict.fromkeys(v for v in found if v is not None))
+    units = {v.label: v.unit for v in values if v.unit}
+    wrong = [
+        _figure(text, _field(r, "label"), _field(r, "span"), units.get(_collapse(_field(r, "label")), ""))
+        for r in _rows(reply, "known_wrong")
+    ]
     known_wrong = list(dict.fromkeys(v for v in wrong if v is not None))
     statements = _strings(reply, "statements")
     if outcome == "answer" and not values and not statements:
