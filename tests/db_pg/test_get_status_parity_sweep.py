@@ -60,19 +60,19 @@ _SKIP_SUBSTR = ("throw", "stream", "sse", "/events", "/openapi.json")
 # needs its own exemption entry even though the reason reads similarly.
 _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     "GET /api/admin/brain-score/summary": (
-        "brain_score_repo() is Postgres-only (0721_brain_score, A3 ratchet); the route is refused with the "
+        "brain_score_repo() is Postgres-only (0722_brain_score, A3 ratchet); the route is refused with the "
         "typed 501 on DuckDB, before the body is validated"
     ),
     "GET /api/admin/brain-score/sets": (
-        "brain_score_repo() is Postgres-only (0721_brain_score, A3 ratchet); the route is refused with the "
+        "brain_score_repo() is Postgres-only (0722_brain_score, A3 ratchet); the route is refused with the "
         "typed 501 on DuckDB, before the body is validated"
     ),
     "GET /api/admin/brain-score/people": (
-        "brain_score_repo() is Postgres-only (0721_brain_score, A3 ratchet); the route is refused with the "
+        "brain_score_repo() is Postgres-only (0722_brain_score, A3 ratchet); the route is refused with the "
         "typed 501 on DuckDB, before the body is validated"
     ),
     "GET /api/admin/brain-score/definitions": (
-        "brain_score_repo() is Postgres-only (0721_brain_score, A3 ratchet); the route is refused with the "
+        "brain_score_repo() is Postgres-only (0722_brain_score, A3 ratchet); the route is refused with the "
         "typed 501 on DuckDB, before the body is validated"
     ),
     "GET /api/v1/me/agent-exchange-policy": (

@@ -42,6 +42,12 @@ class ImprovementProposal(Base):
             postgresql_where=text("target_kind = 'memory' AND action = 'retire'"),
         ),
         Index(
+            "idx_improvement_proposals_conflict_items",
+            text("(payload -> 'conflict_item_ids')"),
+            postgresql_using="gin",
+            postgresql_where=text("target_kind = 'memory'"),
+        ),
+        Index(
             "uq_improvement_proposals_open_data_request",
             text("(payload ->> 'request_key')"),
             unique=True,
