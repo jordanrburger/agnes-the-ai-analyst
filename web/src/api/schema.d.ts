@@ -44117,7 +44117,7 @@ export interface components {
         };
         MemoryHeldTermOut: {
             named: string;
-            terms: components["schemas"]["MemoryAgreedTermOut"][];
+            terms: components["schemas"]["MemoryAgreedTermOut"][] | null;
         };
         MemoryItemDetailOut: {
             audience: string;

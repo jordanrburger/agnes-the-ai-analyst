@@ -1130,7 +1130,7 @@ The rollout switch under which Agnes approves or rejects each company Memory pro
 _Avoid_: auto-approve (the older `approval_policy: auto` rule), AI review
 
 **Held for people**:
-An open company Memory proposal that Brain autopilot leaves to a person instead of deciding it, with the reason in plain words: it contradicts a stored Memory Item, names an agreed definition (a metric or glossary term, listed with the word in the proposal that matched it), would widen an item's Reach, was moved in by an admin, is a Memory Note suggested for everyone, was passed to the Decision Owners, or comes from files whose readers Agnes cannot tell. It is the reason the proposal waits; an earlier memory check result is not.
+An open company Memory proposal that Brain autopilot leaves to a person instead of deciding it, with the reason in plain words: it contradicts a stored Memory Item, names an agreed definition (a metric or glossary term; admins see which one each word in the proposal matched), would widen an item's Reach, was moved in by an admin, is a Memory Note suggested for everyone, was passed to the Decision Owners, or comes from files whose readers Agnes cannot tell. It is the reason the proposal waits; an earlier memory check result is not.
 _Avoid_: Waiting (the review status without autopilot), Couldn't check
 
 **Needs Review**:

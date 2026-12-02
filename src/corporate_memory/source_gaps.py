@@ -142,6 +142,7 @@ def defined_term_guard_on() -> bool:
 class AgreedTerm:
     kind: str
     name: str
+    key: str
 
 
 METRIC_TERM = "metric"
@@ -154,27 +155,41 @@ def _add(index: dict[str, set[AgreedTerm]], names: Iterable[str], term: AgreedTe
             index.setdefault(name, set()).add(term)
 
 
+def _model_terms(row: Mapping, catalog: Mapping[str, str]) -> Iterable[tuple[str, AgreedTerm]]:
+    from src.semantic.projection import projected_metric_id
+
+    document = row.get("document_json")
+    if row.get("status") != VALID_MODEL or not isinstance(document, Mapping):
+        return
+    for model in document.get("semantic_model") or []:
+        if not isinstance(model, Mapping):
+            continue
+        for metric in (m for m in model.get("metrics") or [] if isinstance(m, Mapping)):
+            name = str(metric.get("name") or "").strip()
+            key = projected_metric_id(str(row.get("source") or ""), row.get("source_ref"), dict(model), name)
+            yield _singular(normalise_name(name)), AgreedTerm(METRIC_TERM, catalog.get(key) or name, key)
+        for entry in glossary_entries(dict(model)):
+            term = str(entry.get("term") or "").strip()
+            key = f"{row.get('id')}#glossary:{term}"
+            yield _singular(normalise_name(term)), AgreedTerm(GLOSSARY_TERM, term, key)
+
+
 def defined_term_index(
     model_rows: Iterable[Mapping], metric_rows: Iterable[Mapping]
 ) -> dict[str, frozenset[AgreedTerm]]:
+    metric_rows = list(metric_rows)
+    catalog = {
+        str(row.get("id")): str(row.get("display_name") or row.get("name") or row.get("id") or "").strip()
+        for row in metric_rows
+    }
     index: dict[str, set[AgreedTerm]] = {}
     for row in model_rows:
-        document = row.get("document_json")
-        if row.get("status") != VALID_MODEL or not isinstance(document, Mapping):
-            continue
-        for model in document.get("semantic_model") or []:
-            if not isinstance(model, Mapping):
-                continue
-            for metric in (m for m in model.get("metrics") or [] if isinstance(m, Mapping)):
-                name = str(metric.get("name") or "").strip()
-                _add(index, [_singular(normalise_name(name))], AgreedTerm(METRIC_TERM, name))
-            for entry in glossary_entries(dict(model)):
-                term = str(entry.get("term") or "").strip()
-                _add(index, [_singular(normalise_name(term))], AgreedTerm(GLOSSARY_TERM, term))
+        for name, term in _model_terms(row, catalog):
+            _add(index, [name], term)
     for row in metric_rows:
-        shown = str(row.get("display_name") or row.get("name") or row.get("id") or "").strip()
+        term = AgreedTerm(METRIC_TERM, catalog[str(row.get("id"))], str(row.get("id")))
         for key in ("id", "name", "display_name"):
-            _add(index, _term_variants(row.get(key)), AgreedTerm(METRIC_TERM, shown))
+            _add(index, _term_variants(row.get(key)), term)
     return {name: frozenset(terms) for name, terms in index.items()}
 
 
@@ -182,9 +197,7 @@ def defined_term_names(model_rows: Iterable[Mapping], metric_rows: Iterable[Mapp
     return frozenset(defined_term_index(model_rows, metric_rows))
 
 
-def load_defined_term_index() -> dict[str, frozenset[AgreedTerm]] | None:
-    if not defined_term_guard_on():
-        return {}
+def read_defined_term_index() -> dict[str, frozenset[AgreedTerm]] | None:
     from src.repositories import metric_repo, semantic_model_repo
 
     try:
@@ -195,7 +208,9 @@ def load_defined_term_index() -> dict[str, frozenset[AgreedTerm]] | None:
 
 
 def load_defined_terms() -> frozenset[str] | None:
-    index = load_defined_term_index()
+    if not defined_term_guard_on():
+        return frozenset()
+    index = read_defined_term_index()
     return None if index is None else frozenset(index)
 
 
@@ -204,10 +219,7 @@ def defined_terms_named(entities: Iterable[Any], terms: frozenset[str]) -> list[
 
 
 def agreed_terms_matched(entity: Any, index: Mapping[str, frozenset[AgreedTerm]]) -> list[AgreedTerm]:
-    matched: dict[tuple[str, str], AgreedTerm] = {}
-    for term in sorted({term for name in _term_variants(entity) for term in index.get(name, ())}):
-        matched.setdefault((term.kind, _singular(normalise_name(term.name))), term)
-    return list(matched.values())
+    return sorted({term for name in _term_variants(entity) for term in index.get(name, ())})
 
 
 def gap_kind(payload: Mapping[str, Any]) -> str:

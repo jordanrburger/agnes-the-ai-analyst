@@ -218,8 +218,11 @@ def proposals_show(proposal_id: str, as_json: bool = typer.Option(False, "--json
 
 
 def _agreed_terms(entry: dict) -> str:
-    terms = ", ".join(f"{_plain_excerpt(t['kind'])} {_plain_excerpt(t['name'])}" for t in entry.get("terms") or [])
-    return f"{_plain_excerpt(entry['named'])} ({terms or 'no longer matches an agreed definition'})"
+    named = _plain_excerpt(entry["named"])
+    if entry.get("terms") is None:
+        return named
+    terms = ", ".join(f"{_plain_excerpt(t['kind'])} {_plain_excerpt(t['name'])}" for t in entry["terms"])
+    return f"{named} ({terms or 'no longer matches an agreed definition'})"
 
 
 def _echo_held(held: dict | None) -> None:

@@ -32,7 +32,7 @@ RAW_READERS: dict[tuple[str, str], str] = {
     ("src/corporate_memory/source_gaps.py", "semantic_layer_names"): "model names only; annotations never change names",
     (
         "src/corporate_memory/source_gaps.py",
-        "defined_term_index",
+        "_model_terms",
     ): "metric and glossary names only; annotations never change names",
     (
         "src/semantic/annotation_review.py",

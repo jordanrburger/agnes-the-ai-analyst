@@ -4,10 +4,11 @@ import type { Proposal } from './types'
 
 type HeldTerm = components['schemas']['MemoryHeldTermOut']
 
-const termText = ({ named, terms }: HeldTerm): string =>
-  terms.length === 0
-    ? `“${named}” no longer matches an agreed definition`
-    : `“${named}” matches the ${terms.map((term) => `${term.kind} ${term.name}`).join(', the ')}`
+const termText = ({ named, terms }: HeldTerm): string => {
+  if (!terms) return `“${named}”`
+  if (terms.length === 0) return `“${named}” no longer matches an agreed definition`
+  return `“${named}” matches the ${terms.map((term) => `${term.kind} ${term.name}`).join(', the ')}`
+}
 
 export function heldFacts(proposal: Proposal): { label: string; value: ReactNode }[] {
   const held = proposal.held_for_people

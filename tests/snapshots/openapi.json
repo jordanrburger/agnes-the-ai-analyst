@@ -104876,7 +104876,7 @@
       "MemoryHeldForPeopleOut": {
         "properties": {
           "defined_terms": {
-            "description": "For defined_terms: each name in the proposal that matched, with the agreed definitions it matches. Empty for any other reason.",
+            "description": "For defined_terms: each name in the proposal that matched, with the agreed definitions it matches when the reviewer is an admin. Empty for any other reason.",
             "items": {
               "$ref": "#/components/schemas/MemoryHeldTermOut"
             },
@@ -104918,12 +104918,19 @@
             "type": "string"
           },
           "terms": {
-            "description": "The agreed definitions that name matches today; empty when it no longer matches any.",
-            "items": {
-              "$ref": "#/components/schemas/MemoryAgreedTermOut"
-            },
-            "title": "Terms",
-            "type": "array"
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/MemoryAgreedTermOut"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The agreed definitions that name matches today, for an admin; empty when it no longer matches any. Null for a reviewer who is not an admin, who may not be allowed to read those definitions, and when the definitions could not be read.",
+            "title": "Terms"
           }
         },
         "required": [
