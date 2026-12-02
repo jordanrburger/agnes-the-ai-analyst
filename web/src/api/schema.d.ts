@@ -30194,7 +30194,7 @@ export interface components {
             paused_by_user_id?: string | null;
         };
         AgentPausedDetail: {
-            kind: "agent_owner_deactivated";
+            kind: "agent_owner_deactivated" | "agent_deleted";
             message: string;
         };
         AgentPausedError: {

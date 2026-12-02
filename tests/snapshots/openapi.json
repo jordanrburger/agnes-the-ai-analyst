@@ -8669,7 +8669,10 @@
       "AgentPausedDetail": {
         "properties": {
           "kind": {
-            "const": "agent_owner_deactivated",
+            "enum": [
+              "agent_owner_deactivated",
+              "agent_deleted"
+            ],
             "title": "Kind",
             "type": "string"
           },
@@ -8686,7 +8689,7 @@
         "type": "object"
       },
       "AgentPausedError": {
-        "description": "The conversation's agent is paused because its owner's account is deactivated; an admin can reactivate the owner or move the agent to a new owner.",
+        "description": "The conversation's agent cannot answer: ``agent_owner_deactivated`` means it is paused because its owner's account is deactivated (an admin can reactivate the owner or move the agent to a new owner), ``agent_deleted`` that it was deleted.",
         "properties": {
           "detail": {
             "$ref": "#/components/schemas/AgentPausedDetail"
