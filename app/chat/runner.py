@@ -4501,6 +4501,7 @@ async def _fake_agent_loop(
                     "model": "fake",
                 }
             )
+            _emit({"type": "done"})
 
 
 def _max_turns_from_env() -> int | None:

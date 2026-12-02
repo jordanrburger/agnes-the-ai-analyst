@@ -369,6 +369,11 @@ What to know before you run them:
   cannot be reactivated.
 - **Running conversations stop.** A rename or a merge stops the person's
   running conversations; the conversations themselves are kept.
+- **Brain Score people.** Where the duplicate is a person a Brain Score set
+  asks as, the merge takes them out of that set
+  (`brain_score_people_archived`): their expected answers were written for
+  the duplicate's access, so they do not move. Add the original to the set
+  again and write its expected answers.
 - **If moving the files fails.** The rename is saved first and the
   person's folders move right after it. When the move fails, the account
   already has the new address and the unfinished move is recorded: the
@@ -968,8 +973,10 @@ HTTP 422 without saving.
 **Backup schedules.** On a VM deployed with the Terraform module, the nightly
 backup restores everything except the rows of the tables in
 **Tables skipped by the quick check** into a scratch database, and reads those
-rows from the dump without loading them. Also list any table that references a
-skipped table through a foreign key, or the check fails on a healthy dump.
+rows from the dump without loading them. Tables that reference a skipped table
+through a foreign key or are partitions of one, directly or through other tables,
+are skipped too, once the VM runs the current backup script; until then, keep
+listing them, such as `corpus_chunk_vectors`.
 **Full restore test schedule** sets when
 the backup is restored completely, by default every Sunday at 19:00 UTC. It needs
 free disk about the size of the database while it runs. If it fails or is

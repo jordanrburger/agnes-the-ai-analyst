@@ -24,12 +24,17 @@ from src.brain_pages.check import (
 from src.brain_pages.entities import Entity, Readers, Terms, artifact_readers, catalog, find_entities
 from src.brain_pages.naming import (
     HOME_TITLE,
+    SEP,
     TITLE_SEP,
     brain_name,
     digest,
     home_slug,
+    humanize,
+    is_general_page,
     is_home,
+    parse_ref,
     space_title,
+    tag_of,
 )
 from src.brain_pages.publish import NOBODY, Publisher
 from src.brain_pages.render import render_page, space_intro_markdown
@@ -52,6 +57,7 @@ BASE_TITLE = "base_title"
 DISPUTED = "disputed"
 UNSETTLED = "unsettled"
 ASKED = "asked"
+SUBJECTS = "subjects"
 LISTED_ITEM_TITLES = 10
 
 
@@ -70,6 +76,7 @@ def topic_value(
     entities: list[Entity],
     findings: list[dict],
     unsettled: list[str] | None = None,
+    subjects: dict[str, str] | None = None,
 ) -> str:
     rows = sorted(
         [
@@ -88,6 +95,8 @@ def topic_value(
     }
     if unsettled:
         hashed[UNSETTLED] = sorted(unsettled)
+    if subjects:
+        hashed[SUBJECTS] = sorted(subjects.items())
     content = _hash(hashed)
     found = _hash(findings) if findings else ""
     return f"{PAGE_FORMAT}|{content}|{found}"
@@ -129,10 +138,15 @@ class Page:
     entities: list[Entity] = field(default_factory=list)
     findings: list[dict] = field(default_factory=list)
     unsettled: list[str] = field(default_factory=list)
+    subjects: dict[str, str] = field(default_factory=dict)
     value: str = ""
     priority: int | None = None
     blocked: bool = False
     held: bool = False
+
+
+def _enough(page: Page) -> bool:
+    return has_enough_items(page.items) or (is_general_page(page.topic) and bool(page.items))
 
 
 class PageBuilder:
@@ -178,19 +192,19 @@ class PageBuilder:
         self.areas = {a["slug"]: a for a in self.repo.areas()}
         self.open_findings = self.repo.open_audit_findings()
         self.assigned: dict[str, list[str]] = {}
+        self.sections: dict[str, str] = {}
         for row in self.repo.assignments():
             self.assigned.setdefault(row["topic_id"], []).append(row["item_id"])
+            self.sections[f"{row['topic_id']}/{row['item_id']}"] = str(row["section_key"])
         pages = self._pages()
         for page in pages:
             self._hold_unchecked(page)
         for page in pages:
             if page.topic.get("artifact_id") and not page.blocked:
                 self._guard(page)
-        self._definitions([p for p in pages if has_enough_items(p.items)])
-        live = [p for p in pages if has_enough_items(p.items) and not p.blocked]
-        self.counts["too_few"] += sum(
-            len(p.items) for p in pages if p.items and not has_enough_items(p.items) and not p.blocked
-        )
+        self._definitions([p for p in pages if _enough(p)])
+        live = [p for p in pages if _enough(p) and not p.blocked]
+        self.counts["too_few"] += sum(len(p.items) for p in pages if p.items and not _enough(p) and not p.blocked)
         self.counts["topics"] = len(live)
         held = [p for p in pages if p.held]
         self._build(live)
@@ -314,9 +328,30 @@ class PageBuilder:
             self.assigner = build_memory_extractor()
         return self.assigner
 
+    def _subjects(self, general: dict, items: list[dict], titles: dict[tuple[str, str], str]) -> dict[str, str]:
+        tag = tag_of(str(general["area_slug"]))
+        refs: dict[str, tuple[str, str]] = {}
+        for item in items:
+            ref = parse_ref(self.sections.get(f"{general['id']}/{item['id']}"))
+            if ref is not None:
+                refs[str(item["id"])] = ref
+        plain = {ref: titles.get((f"{ref[0]}{SEP}{tag}", ref[1])) or humanize(ref[1]) for ref in refs.values()}
+        named = Counter(plain.values())
+        areas = {
+            ref: str((self.areas.get(f"{ref[0]}{SEP}{tag}") or {}).get("title") or humanize(ref[0])) for ref in plain
+        }
+        labels = {ref: title if named[title] == 1 else f"{title} ({areas[ref]})" for ref, title in plain.items()}
+        clashing = Counter(labels.values())
+        for ref, label in list(labels.items()):
+            if clashing[label] > 1:
+                labels[ref] = f"{plain[ref]} ({areas[ref]}, {ref[0]}/{ref[1]})"
+        return {item_id: labels[ref] for item_id, ref in refs.items()}
+
     def _pages(self) -> list[Page]:
         pages: list[Page] = []
-        for topic in self.repo.topics():
+        topics = self.repo.topics()
+        titles = {(str(t["area_slug"]), str(t["slug"])): str(t["title"]) for t in topics}
+        for topic in topics:
             area = self.areas.get(topic["area_slug"])
             if area is None or is_home(str(area["slug"])):
                 continue
@@ -328,7 +363,10 @@ class PageBuilder:
                 for i in ids
                 if i in self.items and item_in_brain(self.items[i], reach, self.sharing, unchecked=self.unchecked)
             ]
-            pages.append(Page(topic=topic, area=area, reach=reach, items=items))
+            subjects = self._subjects(topic, items, titles) if is_general_page(topic) else {}
+            if subjects:
+                items.sort(key=lambda i: (subjects.get(str(i["id"]), ""), str(i["id"])))
+            pages.append(Page(topic=topic, area=area, reach=reach, items=items, subjects=subjects))
         return pages
 
     def _forget(self, page: Page) -> None:
@@ -342,7 +380,7 @@ class PageBuilder:
         if self.out.artifact(artifact_id) is None:
             self._forget(page)
             return
-        if has_enough_items(page.items) and not self._shows_out_of_reach(page, artifact_id):
+        if _enough(page) and not self._shows_out_of_reach(page, artifact_id):
             return
         if self.out.trash(artifact_id):
             self._forget(page)
@@ -422,7 +460,9 @@ class PageBuilder:
         if state is not None:
             page.findings = self._findings(str(artifact_id), int(state["published_revision"]))
         page.unsettled = self.unsettled.get(str(page.topic["id"]), [])
-        page.value = topic_value(page.items, page.conflicts, page.entities, page.findings, page.unsettled)
+        page.value = topic_value(
+            page.items, page.conflicts, page.entities, page.findings, page.unsettled, page.subjects
+        )
         if state is None or int(state["published_revision"]) != self.out.head(str(artifact_id)):
             page.priority = NEW
             return
@@ -470,7 +510,10 @@ class PageBuilder:
 
     def _rewrite(self, page: Page) -> None:
         topic = page.topic
-        items = [{**i, "conflicts": page.conflicts.get(str(i["id"]), [])} for i in page.items]
+        items = [
+            {**i, "conflicts": page.conflicts.get(str(i["id"]), []), "subject": page.subjects.get(str(i["id"]))}
+            for i in page.items
+        ]
         if autopilot():
             items = load.with_own_views(items, self.people)
         data = WriteInput(

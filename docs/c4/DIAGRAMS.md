@@ -1536,6 +1536,7 @@ flowchart LR
         e_apiSharepointAccess["SharePoint read scope<br/>[Component: Python]"]
         e_apiKnowledgeRepositoryGit["Personal Knowledge Repository git<br/>[Component: FastAPI, git]"]
         e_apiSharedKnowledge["Shared With Me API<br/>[Component: FastAPI]"]
+        e_apiBrainScore["Brain Score API<br/>[Component: FastAPI]"]
         e_apiKnowledgeRepository["Personal Knowledge Repository API<br/>[Component: FastAPI]"]
       end
     end
@@ -1598,6 +1599,7 @@ flowchart LR
   e_apiMcp -->|"shared_with_me, shared_knowledge_search and _read, listed only for a caller…"| e_apiSharedKnowledge
   e_apiSharedKnowledge -->|"knowledge_repository_files, _chunks and _links filtered by effective…"| e_appState
   e_apiSharedKnowledge -->|"Reads shared notes and live labels at the owner's latest commit [git]"| e_stateDisk
+  e_apiBrainScore -->|"Brain Score sets, questions, Expected answers and Personas [SQL]"| e_appState
   e_gwChatApi -->|"Saves a session file or chat upload to the Library [in-process]"| e_apiCollectionsIngest
   e_gwWorkspace -->|"Corporate memory as .claude/rules/km_*.md [in-process]"| e_apiKnowledgeApi
   e_gwWorkspace -->|"Active company decisions as .claude/rules/km_decisions.md [in-process]"| e_apiDecisions
@@ -1634,7 +1636,7 @@ flowchart LR
   classDef ephemeral fill:#6a1b9a,stroke:#4a126b,color:#ffffff,stroke-dasharray:5 4
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
   classDef infra fill:#444444,stroke:#222222,color:#ffffff
-  class e_spaAdminStore,e_spaImprovement,e_apiConfig,e_apiPatResolver,e_apiIdentityApi,e_apiRepositories,e_apiSourceConnections,e_apiKnowledgeApi,e_apiDecisions,e_apiCollectionsApi,e_apiCollectionsIngest,e_apiKnowledgeSearch,e_apiSharepointAccess,e_apiKnowledgeRepositoryGit,e_apiSharedKnowledge,e_apiKnowledgeRepository,e_apiBroker,e_apiMcp,e_apiWorkflows,e_apiArtifactsService,e_apiLibraryModels,e_apiNotify,e_apiWeb,e_gwChatApi,e_gwChatManager,e_gwWorkspace,e_gwFileIntake,e_wkRuntime,e_wkDriveSync,e_wkOrchestrator,e_wkCrawler,e_wkDocumentSources,e_wkConvert,e_wkFacts,e_wkLlmClient,e_wkMemoryCapture,e_wkKnowledgeRepositoryIndex,e_cliPull,e_cliQuery,e_cliKnowledge,e_cliMcp,e_cliStack,e_cliAdminData,e_cliAdminContent component
+  class e_spaAdminStore,e_spaImprovement,e_apiConfig,e_apiPatResolver,e_apiIdentityApi,e_apiRepositories,e_apiSourceConnections,e_apiKnowledgeApi,e_apiDecisions,e_apiCollectionsApi,e_apiCollectionsIngest,e_apiKnowledgeSearch,e_apiSharepointAccess,e_apiKnowledgeRepositoryGit,e_apiSharedKnowledge,e_apiBrainScore,e_apiKnowledgeRepository,e_apiBroker,e_apiMcp,e_apiWorkflows,e_apiArtifactsService,e_apiLibraryModels,e_apiNotify,e_apiWeb,e_gwChatApi,e_gwChatManager,e_gwWorkspace,e_gwFileIntake,e_wkRuntime,e_wkDriveSync,e_wkOrchestrator,e_wkCrawler,e_wkDocumentSources,e_wkConvert,e_wkFacts,e_wkLlmClient,e_wkMemoryCapture,e_wkKnowledgeRepositoryIndex,e_cliPull,e_cliQuery,e_cliKnowledge,e_cliMcp,e_cliStack,e_cliAdminData,e_cliAdminContent component
   class e_appState,e_extracts,e_analytics,e_stateDisk datastore
   class e_xlsxParser ephemeral
   class e_sharepoint,e_entra external

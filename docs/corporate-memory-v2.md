@@ -145,7 +145,7 @@ corporate_memory_v2:
     `memory.proposal_decide` carries `reason: already_known` with the
     evaluation, both rates and `stopped_early`. The evaluation, its runs and
     the proposal's evidence stay. A check that stopped early
-    (`check_early_stop`) closes it the same way once every attempt without the
+    closes it the same way once every attempt without the
     item ran and answered right, even when the runs with it did not finish; the
     candidate rate is then empty and the decision note says the check stopped
     before those runs finished. An `update`, `resolve_conflict` or `retire`, a conflict,
@@ -442,7 +442,7 @@ goes to the model like any other. When the model itself chooses `attach` and
 the proposal it named has since been decided, the attach is refused and the
 lesson becomes its own reviewable proposal instead.
 
-With the `memory_proposal_merge` switch on, a lesson the model decides to
+A lesson the model decides to
 `create` is first offered to the nearest open `create` proposals with exactly
 the same domains and scope (at most three of the candidates the model already
 saw; one with running checks, a conflict, a reopened rejection or upstream
@@ -1072,8 +1072,8 @@ delivery is exactly as above.
 - **Always pushed.** Binding decisions (`km_decisions.md`), personal and agent
   notes as before; in `km_approved.md` the disputed items and, ranked within the
   budget, every company item that no page listed in the index holds at its current revision
-  (a new fact before the next page sync, a revised one, or one whose subject has
-  fewer than 3 facts); and the Brain
+  (a new fact before the next page sync, a revised one, or one on the General page,
+  whose facts the index never counts as held); and the Brain
   page index `km_brain_pages.md` (`src/brain_pages/delivery.py`): title, page
   id, link and the "In short" lines of every open topic page the caller may
   read (`readable_brain_ids`). It fits the organisation share of the memory
@@ -1287,8 +1287,7 @@ Four keys under `corporate_memory_v2`, read on every call:
 - `check_parallel_attempts` (default `4`, `1` to `16`) — how many attempts of one
   proposal's evaluation run at the same time, each in its own chat session. `1`
   runs them one after another.
-- `check_early_stop` (default `true`, the `memory_check_early_stop` switch) — end an
-  evaluation as soon as the proposal can no longer be verified. After every
+- Early stop — an evaluation ends as soon as the proposal can no longer be verified. After every
   attempt the runner takes the best lift the unfinished runs could still produce
   (every open run of the candidate arm passes, every open run of the baseline arm
   fails) and stops when even that is below `check_margin`. That covers a proposal
@@ -1320,14 +1319,13 @@ Four keys under `corporate_memory_v2`, read on every call:
   - the runs without the change were right so far but some did not run: a
     remaining one could fail, so nothing is proven, both rates are left empty
     and the proposal waits for a person;
-  - anything else waits for a person exactly as with the switch off. In
+  - anything else waits for a person. In
     particular 0 and 0 is never assumed while a run of either arm is short of
     its required attempts, since an open attempt could still pass.
   Every run of an evaluation that stopped early carries `stopped_early` in its
   `detail`; the review API's `verification.stopped_early` reports it and the
   proposal page shows **Stopped early** with which arms finished. Nothing extra
   runs to settle a proposal. Attempts already running finish and are counted.
-  Off: every attempt of every check runs.
 - Fair scoring — three changes that keep a
   check's verdict meaningful.
   - **Checks that may give their answer away are flagged.** The drafting prompt adds a rule: never word a
@@ -1741,7 +1739,7 @@ questions draft|decide`, `agnes admin memory improvements`. Audit actions:
 #### Offered in chat (`memory_question_offers`)
 
 Behind the rollout switch `memory_question_offers` (off by default, needs
-`corporate_memory_v2` and `chat_user_memory`, since the person's off switch
+`corporate_memory_v2` and agent profiles, since the person's off switch
 lives on Settings → Memory; Postgres-only, no LLM calls), an open question is
 offered to a person who may know the answer, in their own web chat, as a line
 under a finished answer: "Colleagues have asked: *question* Do you know?" with
@@ -2161,6 +2159,11 @@ storing. Off, every step below behaves as described in the rest of this document
    are not read, so no `scope_held`, no team choices and no team pick: the scope is `all`, or the target item's
    scope for an update or a conflict. A Kai note keeps its connection's domains, and an update keeps its
    target item's domains. Domains already stored on items are kept, so turning the switch off restores them.
+   With `corporate_memory_v2.autopilot_reach: everyone` (`src/corporate_memory/reach.py`) an update or a
+   conflict whose target item is kept for a group is proposed for `all` too, unless the proposal is in a domain
+   listed under `corporate_memory_v2.sensitive_domains` (matched by id, slug or name) or its title or statement
+   holds a secret (`secret_findings` in `src/store_guardrails/static_scan.py`). The default `groups` keeps the
+   target's scope.
 3. **No checks.** `checked_target_kinds()` leaves out memory proposals, so `request_memory_checks` queues
    none and the `corporate-memory-check` job checks only skill proposals (skipping when there is nothing else to
    check); re-check requests and the `corporate-memory-recheck` job are skipped; the auto-apply sweep of verified
@@ -2190,7 +2193,9 @@ storing. Off, every step below behaves as described in the rest of this document
 5. **Still with people.** `held_for_people` keeps these out of the judge: a conflict (`resolve_conflict` or
    `conflict_item_ids`), which also gets its decision request (`file_for_proposal`) once it passes the
    contradiction screen (below); a proposal naming an agreed
-   metric or glossary term (`defined_terms`); one that widens an item's scope; an admin-only proposal; a
+   metric or glossary term (`defined_terms`); one that widens an item's scope, except a widening from a group to
+   everyone under `autopilot_reach: everyone` that is in no sensitive domain, holds no secret and does not touch
+   an item from a private conversation (`reach.widening_allowed`); an admin-only proposal; a
    promotion of a personal note; one passed to its owners; one whose source files are unknown to the
    restricted-source manifest. `review._policy_allows` applies the same rule when the actor is
    `agnes-autopilot`.
@@ -2257,6 +2262,21 @@ storing. Off, every step below behaves as described in the rest of this document
    `agnes admin memory autopilot run` judge the open memory proposals now; the CLI repeats the call until none
    is left. With `{"rejected": true}` (`--rejected`) the run reopens up to `limit` proposals Agnes rejected and
    judges them again, for example after a change to the judge.
+   Under `autopilot_reach: everyone`, `settle()` rejects a create or update whose title or statement holds a
+   secret before any model call ("It holds a secret…").
+   **Widening what is already kept for a group.** `POST /api/memory/autopilot/widenings` (admin, `{"dry_run"}`)
+   and `agnes admin memory autopilot widen [--dry-run]` give every active item kept for a group a new revision
+   for `all` (`created_by` `agnes-autopilot`, no proposal) and set `scope` to `all` on every open memory
+   proposal kept for a group, so applying it does not narrow the item again. Items and proposals in a sensitive
+   domain, holding a secret or what reads as a credential (`may_hold_credential`: a password, key or token
+   followed by a value, a URL with a password), from a private conversation (`private_source_at`) or linked to a
+   deleted domain are listed under `kept` with the reason. The new revision keeps the current revision's
+   `proposal_id` (so evidence withdrawal still judges its wording) and its SharePoint source files; each item is
+   locked and re-read first, so a revision written meanwhile is never overwritten (the item waits for the next
+   run). Each change is audited as `memory.reach_widened`, the call as `memory.reach_widening_run`.
+   It answers `404` while `brain_autopilot` is off and `409` `autopilot_reach_is_groups` while the setting is
+   `groups`. Re-running it changes nothing that already reaches everyone. The next `brain-pages-sync` puts
+   the widened items on the company Brain's pages.
 
 8. **One contradiction per disputed fact.** Both the fast path and the session-analysis path reach the same
    code: when the improvement agent decides `resolve_conflict` on a stored item, the proposal is a memory
@@ -2513,9 +2533,27 @@ beside a sentence that opens a card with the memory behind it.
   Brain; a topic with fewer items keeps its own page when one item is a procedure (at least
   3 numbered or bulleted steps, or at least 600 characters). The assignment aims for
   subjects of about 5 to 20 items, titled in plain business words a colleague would search
-  for (never table or schema names), and splits a broader one. A subject with fewer folds
-  into the nearest broader one, and a group with fewer than 3 items in all folds into
-  `general`. A domain Brain's page title ends with ` · <domain name>`; Company pages have
+  for (never table or schema names), and splits a broader one. A topic covers exactly one
+  subject: the assignment never files a fact under a topic about another subject to fill
+  it, never builds a catch-all ("Other", "General guidelines"), starts a new topic for a
+  fact no listed topic covers, sees each listed topic's item titles and splits a topic
+  whose items cover unrelated subjects. Nothing is folded. A subject below 3 items shows
+  on the Brain's **General**
+  page (topic slug `~general` in area `general`), which is published with any number of
+  items; its assignment row keeps the subject (`section_key` = `area/topic`), so the
+  subject gets its own page as soon as it has 3 and the General page is trashed when
+  it has none. The writer gets each fact's subject title and gives every subject its
+  own section; the subjects are part of the page fingerprint, so renaming a small
+  subject rewrites the General page. A sync asks the model to regroup the whole
+  structure when the stored placement format (`brain_page_state` key `placement:format`)
+  is older than `PLACEMENT_FORMAT` in `src/brain_pages/sync.py`, and on a full sync
+  (`agnes admin jobs enqueue brain-pages-sync` with `{"full": true}`). A regroup first
+  asks, per topic of at least 3 facts, which facts are about another subject than its
+  title (`off_subject`); those facts are filed again in the same run (`refiled` in the
+  sync result), and the regroup call may then split, rename or merge topics. The format is
+  stored only when every model call of the run worked, so a failed regroup is retried.
+  Topics placed before one-subject placement (the lone-fact rule and folding) are cleaned
+  this way once after the upgrade. A domain Brain's page title ends with ` · <domain name>`; Company pages have
   no suffix. There are no links between pages of different Brains.
 - A page never shows more than a session would receive: items gated per person (SharePoint
   readability) stay off shared pages and are counted as `off_pages` in the `brain-pages-sync`
@@ -2556,16 +2594,9 @@ With `brain_autopilot` on, read on every call:
   get no new items, so their pages are trashed on the next sync. Domains stay
   stored and are only a hint for the grouping; turning the switch off brings
   the domain Brains back.
-- **One subject per page.** The assignment (`assign_system(one_subject=True)`)
-  never files a fact under a topic about another subject to fill it, never
-  builds a catch-all ("Other", "General guidelines"), and starts a new topic for
-  a fact no listed topic covers. It sees each listed topic's item titles and
-  splits a topic whose items cover unrelated subjects into one topic per
-  subject; a full sync (`agnes admin jobs enqueue brain-pages-sync` with
-  `{"full": true}`) asks it even when no fact is new, so existing mixed pages
-  are regrouped. Small topics are not folded into others (`fold_small` is skipped): a
-  topic with fewer than 3 facts waits off the pages, and its facts are pushed on
-  their own (see *Delivery from Brain pages*).
+- **Areas by business function.** One subject per page holds on every instance;
+  under autopilot the assignment (`assign_system(by_function=True)`) treats
+  memory domains only as a hint and groups topics by business function.
 - **A conflict on a page.** A disputed item's own view is attributed to the
   people who taught it (`load.with_own_views`), so the sentence reads "Petr says
   …; Jana says …". The page record keeps the disputed item ids (`disputed`).
@@ -2779,7 +2810,6 @@ Enabling an instance is an admin action on that instance: settings in `/admin/se
 | `corporate_memory_v2.trust_upstream_approval` | `memory_trust_upstream_approval` | `false` | Kai's approval does not count as review by default (spec row 9). |
 | `corporate_memory_v2.settle_unproven` | `memory_settle_unproven` | `false` | Rollout: settles no-gain proposals under `auto` only. |
 | `semantic_layer.annotations_enabled` | `semantic_annotations` | `true` | Source-gap proposals can be applied as semantic annotations (spec §5.10). |
-| `features.chat_user_memory` | `chat_user_memory` | `true` | **Suggest for everyone** on the chat line needs a personal notebook (spec row 19). |
 
 ### Operator steps after the settings
 

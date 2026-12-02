@@ -18,9 +18,9 @@ from src.corporate_memory.briefs_consolidate import (
 )
 from src.corporate_memory.improvement_decision import ACCOUNT_LEVEL_LLM_ERRORS
 from src.corporate_memory.improvement_prompt import STATEMENT_FINDING
-from src.corporate_memory.policy import IMPROVEMENT_AGENT_ACTOR
+from src.corporate_memory.policy import CONFLICT_AWARE_KEY, IMPROVEMENT_AGENT_ACTOR
 from src.corporate_memory.question_join import join_question, question_groups
-from src.corporate_memory.remark_sort import Placement
+from src.corporate_memory.remark_sort import SORT_VERSION, SORT_VERSION_KEY, Placement, subject_key
 from src.corporate_memory.review import ReviewError, decide
 from src.corporate_memory.scope import ALL, MemoryReader
 from src.corporate_memory.source_gap_routing import SourceGapError, merge_gaps
@@ -38,9 +38,22 @@ logger = logging.getLogger(__name__)
 BRIEF_PENDING = "brief_pending"
 SORTED_AS = "sorted_as"
 SORT_ATTEMPTS = "sort_attempts"
+RESORT_ATTEMPTS = "resort_attempts"
+RESORT_STAGED = "resort_staged"
+MAX_TITLE_REMARK_CHARS = 120
 CLOSING_PLACES = frozenset({"definition", "drop", "data_request"})
 CONVERSATION_EVIDENCE = "signal"
-COUNTS = ("gaps_sorted", "briefs_written", "gaps_merged", "gaps_closed", "questions_sorted", "briefs_consolidated")
+COUNTS = (
+    "gaps_sorted",
+    "gaps_resorted",
+    "remarks_resorted",
+    "gaps_split",
+    "briefs_written",
+    "gaps_merged",
+    "gaps_closed",
+    "questions_sorted",
+    "briefs_consolidated",
+)
 UNFINISHED = "unfinished"
 SIGNAL_KEYS = (
     "id",
@@ -92,10 +105,12 @@ def _conversational(rows: Sequence[Mapping[str, Any]]) -> bool:
     )
 
 
-def _sortable(rows: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+def _sortable(
+    rows: Sequence[Mapping[str, Any]], kinds: frozenset[str] = frozenset({SOURCE_GAP})
+) -> list[dict[str, Any]]:
     found: dict[str, dict[str, Any]] = {}
     for row in rows:
-        if row.get("id") and row.get("origin") == ORIGIN_SESSION_ANALYSIS and row.get("signal_kind") == SOURCE_GAP:
+        if row.get("id") and row.get("origin") == ORIGIN_SESSION_ANALYSIS and row.get("signal_kind") in kinds:
             found.setdefault(str(row["id"]), _signal(row))
     return list(found.values())
 
@@ -120,9 +135,42 @@ def _sorted(proposal: Mapping[str, Any]) -> bool:
     return bool(payload.get(BRIEF_SUBJECT) or payload.get(SORTED_AS))
 
 
-def _attempts(proposal: Mapping[str, Any]) -> int:
-    value = (proposal.get("payload") or {}).get(SORT_ATTEMPTS)
+def _attempts(proposal: Mapping[str, Any], key: str = SORT_ATTEMPTS) -> int:
+    value = (proposal.get("payload") or {}).get(key)
     return value if isinstance(value, int) else 0
+
+
+def _stale_version(proposal: Mapping[str, Any]) -> bool:
+    version = (proposal.get("payload") or {}).get(SORT_VERSION_KEY)
+    return (version if isinstance(version, int) else 0) < SORT_VERSION
+
+
+def _stale_brief(proposal: Mapping[str, Any]) -> bool:
+    return bool((proposal.get("payload") or {}).get(BRIEF_SUBJECT)) and _stale_version(proposal)
+
+
+def _group_key(placement: Placement, signal_id: str = "") -> tuple[str, ...]:
+    if placement.place == "brief":
+        return ("brief", *subject_key(placement.subject_kind, placement.subject))
+    if placement.place == "data_request":
+        return ("data_request", signal_id)
+    return (placement.place,)
+
+
+def _staged(proposal: Mapping[str, Any]) -> dict[str, Placement]:
+    staged = (proposal.get("payload") or {}).get(RESORT_STAGED)
+    if not isinstance(staged, Mapping) or staged.get("version") != SORT_VERSION:
+        return {}
+    found: dict[str, Placement] = {}
+    for signal_id, value in (staged.get("placements") or {}).items():
+        if isinstance(value, list) and len(value) == 5:
+            found[str(signal_id)] = Placement(str(value[0]), value[1], value[2], bool(value[3]), str(value[4]))
+    return found
+
+
+def _gap_title(signal: Mapping[str, Any]) -> str:
+    text = " ".join(str(signal.get("subject") or signal.get("statement") or "").split())
+    return text[:MAX_TITLE_REMARK_CHARS]
 
 
 def _considered(briefs: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -166,6 +214,7 @@ class _Pass:
         self.handled: set[tuple[str, str]] = set()
 
     def go(self) -> None:
+        self._resort()
         self._gaps()
         self._regroup()
         self._questions()
@@ -199,8 +248,11 @@ class _Pass:
     def _sort_gap(self, gap: dict[str, Any], rows: list[dict[str, Any]]) -> None:
         if not _conversational(rows):
             return
-        signals = _sortable(rows)
+        signals = _sortable(rows, frozenset({SOURCE_GAP}) if _stale_version(gap) else self.agent.SORTED_KINDS)
         if not signals and any(r.get("id") for r in rows):
+            return
+        if len(signals) > 1:
+            self._split(gap, rows, signals)
             return
         first = signals[0] if signals else _stand_in(gap, rows[0])
         stored = self.placements.placed([first["id"]]).get(first["id"]) if signals else None
@@ -219,10 +271,227 @@ class _Pass:
         if placement.place != "brief":
             self._mark(str(gap["id"]), {SORTED_AS: placement.place}, placement, signals, scope)
             return
-        marks = {BRIEF_SUBJECT: placement.subject, BRIEF_KIND: placement.subject_kind, BRIEF_PENDING: True}
+        marks = {
+            BRIEF_SUBJECT: placement.subject,
+            BRIEF_KIND: placement.subject_kind,
+            BRIEF_PENDING: True,
+            SORT_VERSION_KEY: SORT_VERSION,
+        }
         marked = self._mark(str(gap["id"]), marks, placement, signals, scope)
         if marked and signals and stored is None and placement.states_rule:
             self.run.handle({**first, "signal_kind": self.agent.RULE_KIND, self.agent.SORTED_KEY: True}, self.handled)
+
+    def _resort(self) -> None:
+        reader = MemoryReader.organisation()
+        stale = sorted(
+            (
+                p
+                for p in self.proposals.open_for_target_kind(TARGET_KIND_SOURCE_GAP, reader=reader)
+                if _open(p) and _stale_brief(p) and not (p.get("payload") or {}).get(self.agent.OFFERED_FOR_KEY)
+            ),
+            key=lambda p: (str(p.get("created_at") or ""), str(p["id"])),
+        )
+        evidence = self.placements.gap_evidence([str(p["id"]) for p in stale])
+        for gap in stale:
+            rows = evidence.get(str(gap["id"])) or []
+            signals = _sortable(rows, self.agent.SORTED_KINDS) if _conversational(rows) else []
+            if signals:
+                self._guarded(f"brief {gap['id']}", self._split, gap, rows, signals)
+            else:
+                self._set_version(str(gap["id"]))
+
+    def _set_version(self, gap_id: str) -> None:
+        with memory_items_repo().transaction() as conn:
+            proposal = self.proposals.lock(gap_id, conn=conn)
+            if proposal is not None and _open(proposal):
+                self.proposals.set_payload_value(gap_id, SORT_VERSION_KEY, SORT_VERSION, conn=conn)
+
+    def _stage(self, gap_id: str, staged: Mapping[str, Placement]) -> None:
+        value = {
+            "version": SORT_VERSION,
+            "placements": {
+                signal_id: [p.place, p.subject_kind, p.subject, p.states_rule, p.reason]
+                for signal_id, p in staged.items()
+            },
+        }
+        with memory_items_repo().transaction() as conn:
+            proposal = self.proposals.lock(gap_id, conn=conn)
+            if proposal is not None and _open(proposal):
+                self.proposals.set_payload_value(gap_id, RESORT_STAGED, value, conn=conn)
+        self.counts["remarks_resorted"] += 1
+
+    def _split_failed(self, gap: Mapping[str, Any]) -> None:
+        gap_id = str(gap["id"])
+        if not _sorted(gap):
+            self._attempted(gap_id)
+            return
+        with memory_items_repo().transaction() as conn:
+            proposal = self.proposals.lock(gap_id, conn=conn)
+            if proposal is None or not _open(proposal):
+                return
+            tried = _attempts(proposal, RESORT_ATTEMPTS) + 1
+            self.proposals.set_payload_value(gap_id, RESORT_ATTEMPTS, tried, conn=conn)
+            if tried >= MAX_SORT_ATTEMPTS:
+                self.proposals.set_payload_value(gap_id, SORT_VERSION_KEY, SORT_VERSION, conn=conn)
+
+    def _split(self, gap: dict[str, Any], rows: list[dict[str, Any]], signals: list[dict[str, Any]]) -> None:
+        gap_id = str(gap["id"])
+        stored = self.placements.placed([str(s["id"]) for s in signals])
+        fresh = {str(s["id"]) for s in signals if str(s["id"]) not in stored}
+        reuse = not _sorted(gap) and not _stale_version(gap)
+        last_try = _attempts(gap, RESORT_ATTEMPTS if _sorted(gap) else SORT_ATTEMPTS) + 1 >= MAX_SORT_ATTEMPTS
+        staged = _staged(gap)
+        sorted_signals: list[tuple[dict[str, Any], Placement]] = []
+        for signal in signals:
+            kept = stored.get(str(signal["id"]))
+            if belongs_to_semantic_layer(signal, self.run.semantic_coverage) and not self.agent.access_brief(
+                kept, None
+            ):
+                continue
+            signal_id = str(signal["id"])
+            if signal_id in staged:
+                placement: Placement | None = staged[signal_id]
+            elif reuse and kept is not None:
+                placement = _stored(kept)
+            else:
+                placement = self.run._sort(signal)
+                if placement is not None:
+                    staged[signal_id] = placement
+                    self._stage(gap_id, staged)
+            if placement is None and not last_try:
+                self._split_failed(gap)
+                return
+            if placement is not None:
+                sorted_signals.append((signal, placement))
+        if not sorted_signals:
+            if _sorted(gap):
+                self._set_version(gap_id)
+            return
+        groups: dict[tuple[str, ...], list[tuple[dict[str, Any], Placement]]] = {}
+        for signal, placement in sorted_signals:
+            groups.setdefault(_group_key(placement, str(signal["id"])), []).append((signal, placement))
+        ordered = sorted(groups.values(), key=lambda g: (g[0][1].place != "brief", -len(g)))
+        keep, *others = ordered
+        evidence_of: dict[str, list[str]] = {}
+        for row in rows:
+            if row.get("id"):
+                evidence_of.setdefault(str(row["id"]), []).append(str(row["evidence_id"]))
+        scope = self._reach(_scope(gap.get("payload") or {}))
+        settle: list[tuple[str, list[tuple[dict[str, Any], Placement]]]] = []
+        with memory_items_repo().transaction() as conn:
+            proposal = self.proposals.lock(gap_id, conn=conn)
+            if proposal is None or not _open(proposal):
+                return
+            if _sorted(proposal) and not _stale_brief(proposal):
+                return
+            payload = dict(proposal.get("payload") or {})
+            for group in others:
+                new_id = self._split_off(payload, group, gap_id, evidence_of, scope, conn)
+                settle.append((new_id, group))
+            placement = keep[0][1]
+            if _group_key(placement) != ("brief", *subject_key(payload.get(BRIEF_KIND), payload.get(BRIEF_SUBJECT))):
+                payload.pop("metric_id", None)
+            payload = {
+                k: v
+                for k, v in payload.items()
+                if k not in (BRIEF_SUBJECT, BRIEF_KIND, BRIEF_PENDING, CONSOLIDATED, RESORT_STAGED)
+            }
+            payload[SORT_VERSION_KEY] = SORT_VERSION
+            if placement.place == "brief":
+                payload.update(
+                    {BRIEF_SUBJECT: placement.subject, BRIEF_KIND: placement.subject_kind, BRIEF_PENDING: True}
+                )
+            findings = list(proposal.get("directive_findings") or [])
+            if not self.proposals.rewrite_payload(gap_id, payload=payload, directive_findings=findings, conn=conn):
+                return
+            self._overwrite(keep, scope, gap_id if placement.place == "brief" else None, conn)
+        self.counts["gaps_resorted"] += 1
+        self.counts["gaps_split"] += len(others)
+        if keep[0][1].place != "brief":
+            settle.insert(0, (gap_id, keep))
+        for target_id, group in settle:
+            if group[0][1].place != "brief":
+                self._guarded(f"gap {target_id}", self._settle, target_id, group, scope)
+        for signal, placement in sorted_signals:
+            if placement.place == "brief" and placement.states_rule and str(signal["id"]) in fresh:
+                self.run.handle(
+                    {**signal, "signal_kind": self.agent.RULE_KIND, self.agent.SORTED_KEY: True}, self.handled
+                )
+
+    def _split_off(
+        self,
+        payload: Mapping[str, Any],
+        group: list[tuple[dict[str, Any], Placement]],
+        from_id: str,
+        evidence_of: Mapping[str, list[str]],
+        scope: Callable[[Mapping[str, Any]], str | None],
+        conn: Any,
+    ) -> str:
+        first, placement = group[0]
+        entities = list(dict.fromkeys(str(e) for signal, _ in group for e in signal.get("entities") or []))
+        split: dict[str, Any] = {
+            "title": _gap_title(first),
+            "statement": str(first.get("statement") or ""),
+            "scope": _scope(payload),
+            "entities": entities,
+            "reason": placement.reason,
+            CONFLICT_AWARE_KEY: True,
+            SORT_VERSION_KEY: SORT_VERSION,
+        }
+        for key in ("domain_ids", "gap_kind", "metric_id"):
+            if payload.get(key) and not (key == "metric_id" and placement.place == "brief"):
+                split[key] = payload[key]
+        if placement.place == "brief":
+            route = self.agent._gap_route(STATEMENT_FINDING, entities, placement.subject_kind)
+            split = routed({**split, **route}, route, placement.subject_kind)
+            split.update({BRIEF_SUBJECT: placement.subject, BRIEF_KIND: placement.subject_kind, BRIEF_PENDING: True})
+        created = self.proposals.create(
+            action="create",
+            subject=split["title"],
+            payload=split,
+            created_by=IMPROVEMENT_AGENT_ACTOR,
+            directive_findings=[f.to_dict() for f in scan_for_agent_directives(split["statement"])],
+            target_kind=TARGET_KIND_SOURCE_GAP,
+            conn=conn,
+        )
+        new_id = str(created["id"])
+        moving = [e for signal, _ in group for e in evidence_of.get(str(signal["id"])) or []]
+        self.proposals.move_evidence_rows(moving, from_id, new_id, conn=conn)
+        self._overwrite(group, scope, new_id if placement.place == "brief" else None, conn)
+        return new_id
+
+    def _overwrite(
+        self,
+        group: list[tuple[dict[str, Any], Placement]],
+        scope: Callable[[Mapping[str, Any]], str | None],
+        proposal_id: str | None,
+        conn: Any,
+    ) -> None:
+        for signal, placement in group:
+            self.placements.overwrite(
+                str(signal["id"]),
+                place=placement.place,
+                subject_kind=placement.subject_kind,
+                subject=placement.subject,
+                scope=scope(signal),
+                states_rule=placement.states_rule,
+                reason=placement.reason,
+                proposal_id=proposal_id,
+                conn=conn,
+            )
+
+    def _settle(
+        self,
+        gap_id: str,
+        group: list[tuple[dict[str, Any], Placement]],
+        scope: Callable[[Mapping[str, Any]], str | None],
+    ) -> None:
+        signals = [signal for signal, _ in group]
+        placement = group[0][1]
+        if placement.place in CLOSING_PLACES:
+            self._close(gap_id, placement, signals, scope, signals[0])
+        else:
+            self._mark(gap_id, {SORTED_AS: placement.place}, placement, signals, scope)
 
     def _reach(self, scope: str) -> Callable[[Mapping[str, Any]], str | None]:
         return lambda signal: scope if scope != ALL else self.run._placement_scope(signal)
@@ -323,10 +592,17 @@ class _Pass:
             key=lambda p: (str(p.get("created_at") or ""), str(p["id"])),
         ):
             payload = proposal.get("payload") or {}
-            if _open(proposal) and payload.get(BRIEF_SUBJECT) and payload.get(BRIEF_KIND):
-                key = (str(payload[BRIEF_KIND]), str(payload[BRIEF_SUBJECT]), _scope(payload))
+            if (
+                _open(proposal)
+                and payload.get(BRIEF_SUBJECT)
+                and payload.get(BRIEF_KIND)
+                and not _stale_brief(proposal)
+            ):
+                key = (*subject_key(payload[BRIEF_KIND], payload[BRIEF_SUBJECT]), _scope(payload))
                 groups.setdefault(key, []).append(proposal)
-        for (kind, subject, _), members in groups.items():
+        for members in groups.values():
+            first = members[0].get("payload") or {}
+            kind, subject = str(first[BRIEF_KIND]), str(first[BRIEF_SUBJECT])
             if len(members) > 1 or any((m.get("payload") or {}).get(BRIEF_PENDING) for m in members):
                 self._guarded(
                     f"brief {subject}", self._write_group, members, Placement("brief", kind, subject, False, "")
@@ -408,7 +684,9 @@ class _Pass:
             rewritten = routed(rewritten, route, placement.subject_kind)
             findings = [f.to_dict() for f in scan_for_agent_directives(brief.statement)]
             return bool(
-                self.proposals.rewrite_payload(gap_id, payload=rewritten, directive_findings=findings, conn=conn)
+                self.proposals.rewrite_payload(
+                    gap_id, payload=rewritten, directive_findings=findings, conn=conn, subject=brief.title
+                )
             )
 
     def _consolidate(self) -> None:
@@ -416,7 +694,7 @@ class _Pass:
         scopes: dict[str, list[dict[str, Any]]] = {}
         for proposal in self.proposals.open_for_target_kind(TARGET_KIND_SOURCE_GAP, reader=reader):
             payload = proposal.get("payload") or {}
-            if _open(proposal) and payload.get(BRIEF_SUBJECT):
+            if _open(proposal) and payload.get(BRIEF_SUBJECT) and not _stale_brief(proposal):
                 scopes.setdefault(_scope(payload), []).append(proposal)
         for scope, briefs in scopes.items():
             if len(briefs) > 1 and not all(consolidated(b) for b in briefs):

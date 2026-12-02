@@ -1130,7 +1130,7 @@ The share of analyzed conversations with a Brain definition that applied (a metr
 _Avoid_: Fact use rate, memory hit rate, Brain accuracy
 
 **Brain autopilot**:
-The rollout switch under which Agnes approves or rejects each company Memory proposal itself with one model call, with no memory checks, no Memory Domains limiting reach and no person asked before storing. A decision shows as **Approved by Agnes** or **Rejected by Agnes** with its reason. Conflicts, agreed definitions and widening an item still go to people.
+The rollout switch under which Agnes approves or rejects each company Memory proposal itself with one model call, with no memory checks, no Memory Domains limiting reach and no person asked before storing. A decision shows as **Approved by Agnes** or **Rejected by Agnes** with its reason. Conflicts, agreed definitions and widening an item still go to people, unless the Autopilot reach is everyone.
 _Avoid_: auto-approve (the older `approval_policy: auto` rule), AI review
 
 **Held for people**:
@@ -1141,9 +1141,33 @@ _Avoid_: Waiting (the review status without autopilot), Couldn't check
 The Brain list of what waits on the viewer: items that disagree, Company Decisions recorded in their name, open questions they can answer, definitions they own that need a look, and Memory Items to approve.
 _Avoid_: Inbox (a different place), to-do
 
+**Brain Score**:
+A number from 0 to 100 for one run of a Brain Score set: the average over the answers each Persona should get, full for a right answer by a trusted path, less for a sourced or improvised one, none for a wrong one. Expected refusals count on their own Access line and leaks on their own, so neither moves it; a run that stopped early has none.
+_Avoid_: eval score, accuracy, benchmark
+
+**Brain Score set**:
+Questions an admin keeps in Brain, each with an Expected answer per Persona, and the Personas who ask them. Every run is stored, so runs compare.
+_Avoid_: eval set, test set, dataset, question file
+
+**Persona** (scoring):
+A real person's account a Brain Score set answers as, with their groups, data packages and row rules and with admin powers off, the rule of View as them. Only an admin who may view as that person adds, runs or reads it; a run never shows in that person's history, memory or budget.
+_Avoid_: test user, impersonation
+
+**Expected answer**:
+What one Persona should get for a question, in plain words: the figure, where it comes from and what would be wrong, or that it should refuse. Agnes says back in one sentence what it will check.
+_Avoid_: ground truth, gold answer, expected value, answer type
+
 **Reach**:
 The people a Memory Item reaches in a conversation: everyone, or certain groups. It follows from the item's Memory Scope and from who its Memory Domain is shared with. Admin pages show it as **Reaches**.
 _Avoid_: Audience (in text people read), visibility
+
+**Autopilot reach**:
+The instance setting (`corporate_memory_v2.autopilot_reach`) that decides who company knowledge reaches under Brain autopilot: **groups** (the default) keeps a Memory Item with the group it was kept for, and widening it waits for a person; **everyone** proposes new and changed knowledge for everyone and lets Agnes widen a group's item, except one in a Sensitive Domain, one holding a secret, or one from a private conversation. **Widening** (`agnes admin memory autopilot widen`) applies it once to the items already kept for a group.
+_Avoid_: share by default, public memory
+
+**Sensitive Domain**:
+A Memory Domain an admin lists under `corporate_memory_v2.sensitive_domains`, such as HR or Legal, whose knowledge keeps its group Memory Scope when the Autopilot reach is everyone. It changes nothing while the Autopilot reach is groups.
+_Avoid_: private domain (private reads as a secret in settings), secret domain, restricted domain
 
 **Brain** (the place a Brain Page lives):
 Company, for everything that reaches everyone, or a Memory Domain that is shared with groups and not with everyone. Who may read a Brain's pages follows the Brain live: Company any signed-in person, a domain Brain the people who receive that Memory Domain. A Memory Item in two domains appears on a page in both Brains.
@@ -1158,7 +1182,7 @@ The Space where one Brain reads company memory as Brain Pages: **Brain · Compan
 _Avoid_: Brain (the rail destination), knowledge base, wiki, Area
 
 **Brain Page**:
-One page about one subject, such as MRR, written by Agnes for people in plain prose as a Markdown page from at least three Memory Items (fewer when one is a whole procedure), with a short "In short" at the top. Brain Pages have origin `brain`, live apart from ordinary artifacts and are listed under the Brain menu. Where two people disagree, it says so and who said what. Under Brain autopilot it can end with a short part for definitions of its subject that nobody has settled yet, which are not facts. Agnes publishes and rewrites it when its memory changes; people never edit it, they comment.
+One page about one subject, such as MRR, written by Agnes for people in plain prose as a Markdown page from at least three Memory Items (fewer when one is a whole procedure), with a short "In short" at the top. Brain Pages have origin `brain`, live apart from ordinary artifacts and are listed under the Brain menu. Where two people disagree, it says so and who said what. Under Brain autopilot it can end with a short part for definitions of its subject that nobody has settled yet, which are not facts. Agnes publishes and rewrites it when its memory changes; people never edit it, they comment. The facts of subjects with fewer items share one page per Brain, **General**, until their subject has three and gets its own page.
 _Avoid_: Topic Page, Area, wiki page, article, Topic (a business concept in Brain)
 
 **What the Brain learned**:
@@ -1248,7 +1272,7 @@ _Avoid_: Queue size, backlog (alone), pending count
 
 **Source Gap**:
 Something a conversation showed to be wrong in the data Agnes has, or wrong or missing in what is written down about it. It is either a fix to make, something someone must correct in the data or the documents, which goes to the owner of what it names when there is one and to the admins otherwise and never becomes memory; or knowledge, a rule a later answer must follow, which an admin may promote into a memory proposal.
-Under Brain autopilot a Source Gap is one brief per subject: a table, a table to build from data Agnes has, or an access setup. Later remarks about the same subject join it and the brief is rewritten, so a subject has one open gap. An undecided definition and a detail of one conversation never become a Source Gap; data Agnes does not have is a Data Request.
+Under Brain autopilot a Source Gap is one brief per subject: a table, a table to build from data Agnes has, an access setup, or a document people or agents read. Later remarks about the same subject join it and the brief is rewritten, so a subject has one open gap. An undecided definition and a detail of one conversation never become a Source Gap; data Agnes does not have is a Data Request.
 _Avoid_: Data gap, documentation bug, knowledge gap, Data Request (the data is not in Agnes)
 
 **Can't-Answer Report**:
@@ -1778,7 +1802,7 @@ A person's own start page: what needs them, what their agents reported, recent c
 _Avoid_: Dashboard (on its own), overview, landing page
 
 **Home pin**:
-One Artifact number, Metric or Usage number a person selects for their Home. When indicator monitoring is available, pinning also starts personal monitoring and unpinning ends it; existing pins participate too. The live number and its dated assessment remain distinct. A pin made from a chat answer has a private Artifact that only its owner sees.
+One Artifact number, Metric, Usage number or app number (a number a hosted app declares as a metric) a person selects for their Home. When indicator monitoring is available, pinning also starts personal monitoring and unpinning ends it; existing pins participate too. The live number and its dated assessment remain distinct. A pin made from a chat answer has a private Artifact that only its owner sees.
 _Avoid_: Widget, KPI, favourite, tile (on its own)
 
 **Usage number**:

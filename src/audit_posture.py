@@ -55,6 +55,17 @@ from __future__ import annotations
 MUTATING = ("POST", "PUT", "PATCH", "DELETE")
 
 POSTURE: dict[str, str] = {
+    "POST /api/admin/brain-score/sets": "brain_score_set.create",
+    "PATCH /api/admin/brain-score/sets/{set_id}": "brain_score_set.update",
+    "POST /api/admin/brain-score/sets/{set_id}/archive": "brain_score_set.archive",
+    "POST /api/admin/brain-score/sets/{set_id}/unarchive": "brain_score_set.unarchive",
+    "POST /api/admin/brain-score/sets/{set_id}/pin": "brain_score_set.pin",
+    "POST /api/admin/brain-score/sets/{set_id}/questions": "brain_score_question.create",
+    "POST /api/admin/brain-score/sets/{set_id}/questions/reorder": "brain_score_question.reorder",
+    "PATCH /api/admin/brain-score/questions/{question_id}": "brain_score_question.update",
+    "DELETE /api/admin/brain-score/questions/{question_id}": "brain_score_question.archive",
+    "POST /api/admin/brain-score/sets/{set_id}/personas": "brain_score_persona.add",
+    "DELETE /api/admin/brain-score/personas/{persona_id}": "brain_score_persona.remove",
     "POST /api/v1/monitoring/sets": "monitoring.set_saved",
     "PUT /api/v1/monitoring/sets/{set_id}": "monitoring.set_saved",
     "DELETE /api/v1/monitoring/sets/{set_id}": "monitoring.set_deleted",
@@ -732,6 +743,7 @@ POSTURE: dict[str, str] = {
     "POST /api/me/home/pins/from-query": "home.pin.add",
     "POST /api/me/home/pins/usage": "home.pin.add",
     "POST /api/me/home/pins/metric": "home.pin.add",
+    "POST /api/me/home/pins/app": "home.pin.add",
     "PUT /api/me/home/pins/order": "home.pin.reorder",
     "DELETE /api/me/home/pins/{pin_id}": "home.pin.remove",
     "POST /api/nav-pins": "nav_pin.created",
@@ -1035,6 +1047,7 @@ POSTURE: dict[str, str] = {
     "PUT /api/memory/proposals/{proposal_id}/statement": "memory.proposal_statement_edited",
     "POST /api/memory/proposals/{proposal_id}/retargeting": "memory.proposal_retargeted",
     "POST /api/memory/autopilot/runs": "memory.autopilot_run",
+    "POST /api/memory/autopilot/widenings": "memory.reach_widening_run",
     "POST /api/memory/proposals/{proposal_id}/merge": "memory.proposals_merged",
     "PUT /api/memory/proposals/{proposal_id}/cosign": "memory.proposal_cosign",
     "POST /api/memory/proposals/{proposal_id}/promotion": "memory.source_gap_promoted",
@@ -1737,6 +1750,11 @@ EXEMPT_REASONS: frozenset[str] = frozenset(
 )
 
 READ_POSTURE: dict[str, str] = {
+    "GET /api/admin/brain-score/summary": "exempt:ui_support",
+    "GET /api/admin/brain-score/sets": "exempt:ui_support",
+    "GET /api/admin/brain-score/sets/{set_id}": "brain_score_set.read",
+    "GET /api/admin/brain-score/people": "exempt:ui_support",
+    "GET /api/admin/brain-score/definitions": "exempt:ui_support",
     "GET /api/v1/monitoring/sets": "monitoring.read",
     "GET /api/v1/monitoring/sets/{set_id}": "monitoring.read",
     "GET /api/v1/monitoring/selection": "monitoring.read",
@@ -1810,6 +1828,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/me/home/tile-candidates": "exempt:self",
     "GET /api/me/home/usage/{key}": "home.usage.read",
     "GET /api/me/home/metrics/{metric_id:path}": "home.metric.read",
+    "GET /api/me/home/apps/{slug}/numbers/{metric}": "home.app_number.read",
     # -- app.api.activity --
     "GET /api/admin/activity": "activity.read",
     "GET /api/admin/activity/health": "activity.read",

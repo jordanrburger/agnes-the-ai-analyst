@@ -2475,6 +2475,30 @@ def _data_tail(
     draft_load: str = "",
     version: dict | None = None,
 ) -> bytes | None:
+    tags = _data_tags(ctx, number, screen=screen, draft_load=draft_load, version=version)
+    return tags[1] if tags is not None else None
+
+
+def _prepared_early(ctx: ReaderContext) -> bool:
+    from src.artifacts import prepared_numbers
+    from src.repositories import use_pg
+
+    return (
+        not ctx.read_only
+        and (ctx.artifact.get("data_mode") or "none") == "viewer"
+        and prepared_numbers.enabled()
+        and use_pg()
+    )
+
+
+def _data_tags(
+    ctx: ReaderContext,
+    number: int | None,
+    *,
+    screen: bool = False,
+    draft_load: str = "",
+    version: dict | None = None,
+) -> tuple[bytes, bytes] | None:
     """The live-data helper tag and this reader's data token, or nothing.
 
     Minted here and only here, for a SIGNED-IN reader of an artifact that
@@ -2489,15 +2513,16 @@ def _data_tail(
     if ctx.guest is not None:
         if shown is None or not _may_comment_now(ctx):
             return None
-        return _forms_only_tail(ctx, int(shown), draft_load=draft_load)
+        tail = _forms_only_tail(ctx, int(shown), draft_load=draft_load)
+        return (b"", tail) if tail else None
 
-    def _bare() -> bytes | None:
+    def _bare() -> tuple[bytes, bytes] | None:
         if not forms:
             return None
         tag = pages.live_data_script_tag(
             str(pub["share_id"]), "", form_responses=True, version=shown, draft_load=draft_load
         )
-        return ("\n" + tag).encode("utf-8")
+        return b"", ("\n" + tag).encode("utf-8")
 
     if (pub.get("data_mode") or "none") == "none":
         return _bare()
@@ -2508,7 +2533,8 @@ def _data_tail(
             tag = pages.live_data_script_tag(
                 str(pub["share_id"]), "", public_snapshot=True, form_responses=forms, version=shown, screen=screen
             )
-            return ("\n" + tag).encode("utf-8")
+            starter = pages.live_data_starter_tag(str(pub["share_id"]), "")
+            return starter.encode("utf-8"), ("\n" + tag).encode("utf-8")
         return _bare()
     version = version or _version_for_token(ctx, number)
     data_number = reader_version(pub)
@@ -2526,6 +2552,7 @@ def _data_tail(
         binding=ctx.binding,
     )
     ttl = data_token_ttl(ctx.binding)
+    prepared = _prepared_early(ctx)
     tag = pages.live_data_script_tag(
         str(pub["share_id"]),
         token,
@@ -2534,8 +2561,10 @@ def _data_tail(
         version=shown,
         screen=screen,
         draft_load=draft_load,
+        prepared=prepared,
     )
-    return ("\n" + tag).encode("utf-8")
+    starter = pages.live_data_starter_tag(str(pub["share_id"]), token, prepared=prepared)
+    return starter.encode("utf-8"), ("\n" + tag).encode("utf-8")
 
 
 def _version_for_token(ctx: ReaderContext, number: int | None) -> dict | None:
@@ -2677,7 +2706,14 @@ def _status_markdown_url(ctx: ReaderContext, number: int | None) -> str | None:
     return f"/p/{quote(ctx.share_id, safe='')}/export/markdown?v={int(shown)}"
 
 
-def _tail(ctx: ReaderContext, request: Request, number: int | None = None, *, head: bool = False) -> bytes | None:
+def _tail(
+    ctx: ReaderContext,
+    request: Request,
+    number: int | None = None,
+    *,
+    head: bool = False,
+    data: tuple[bytes, bytes] | None = None,
+) -> bytes | None:
     """Everything appended to a document response, in one place.
 
     ``head`` marks the head route ``/p/{s}``, the only one where
@@ -2696,7 +2732,7 @@ def _tail(ctx: ReaderContext, request: Request, number: int | None = None, *, he
             _menu_tail(ctx, request, number, head=head, space_parent=parent, space_home=home is not None),
             _present_tail(ctx, head=head),
             _status_tail(ctx, number),
-            _data_tail(ctx, number, screen=head and viewer_links.screen_from(request.query_params)),
+            data[1] if data is not None else None,
         )
         if part
     ]
@@ -2871,14 +2907,18 @@ def head_document(request: Request, ctx: ReaderContext = _READ) -> Response:
         pub["head_version"],
     )
     _follow_on_open(ctx, request)
+    data = _data_tags(ctx, pub["head_version"], screen=viewer_links.screen_from(request.query_params))
     return _document_response(
         stream,
         request=request,
-        tail=(_tail(ctx, request, pub["head_version"], head=True) or b"")
+        tail=(_tail(ctx, request, pub["head_version"], head=True, data=data) or b"")
         + _engagement_tail(ctx, request, pub["head_version"])
         + _presence_tail(ctx, pub["head_version"])
         + _watch_tail(ctx, request),
-        head=_document_scripts() + _preview_snippet(ctx) + _ai_snippet(ctx, pub["head_version"]),
+        head=(data[0] if data is not None else b"")
+        + _document_scripts()
+        + _preview_snippet(ctx)
+        + _ai_snippet(ctx, pub["head_version"]),
         embeds=_embed_plan(request, pub),
     )
 
@@ -3808,13 +3848,14 @@ def one_version(request: Request, number: int, raw: int = 0, ctx: ReaderContext 
     stream = _open_document(ctx, number, source="raw" if raw else "page")
     if raw:
         return _document_response(stream, request=request)
+    data = _data_tags(ctx, number)
     return _document_response(
         _delivered(_linked(stream, ctx.artifact, _version_source(ctx, number)), ctx, number),
         request=request,
-        tail=(_tail(ctx, request, number) or b"")
+        tail=(_tail(ctx, request, number, data=data) or b"")
         + _engagement_tail(ctx, request, number)
         + _presence_tail(ctx, number),
-        head=_document_scripts() + _ai_snippet(ctx, number),
+        head=(data[0] if data is not None else b"") + _document_scripts() + _ai_snippet(ctx, number),
         embeds=_embed_plan(request, ctx.artifact),
     )
 
@@ -3906,9 +3947,11 @@ def version_embed(
     if readable is None:
         return _embed_gate_response(request, share_id, "unavailable")
     stream = _delivered(_linked(readable, ctx.artifact, version.get("source_type")), ctx, number)
+    data = _data_tags(ctx, number, version=version) if mode in ("ask", "view") else None
     head = (_document_scripts() if mode == "view" else b"") + _ai_snippet(ctx, number)
     if scheme in pages.PREVIEW_SCHEMES:
         head = (pages.preview_scheme_script_tag(scheme) + "\n").encode("utf-8") + head
+    head = (data[0] if data is not None else b"") + head
     body = _with_head_snippet(stream, head, paper=mode == "view")
     diff_tail = _embed_diff_tail(ctx, number, vs)
     if diff_tail:
@@ -3920,12 +3963,11 @@ def version_embed(
     if mode == "ask":
         body = _chain(
             body,
-            (_data_tail(ctx, number, version=version) or b"")
-            + ("\n" + pages.ask_helper_script_tag(parent)).encode("utf-8"),
+            (data[1] if data is not None else b"") + ("\n" + pages.ask_helper_script_tag(parent)).encode("utf-8"),
         )
     elif mode == "view":
         tail = (
-            (_data_tail(ctx, number, version=version) or b"")
+            (data[1] if data is not None else b"")
             + (
                 "\n"
                 + pages.review_helper_script_tag(

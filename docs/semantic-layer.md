@@ -233,9 +233,7 @@ override lists them.
 A public repository with no credential needs no configuration — the common
 case still works out of the box.
 
-A private repository takes its credential from the vault. With the
-`semantic_source_vault_token` switch on (`features.semantic_source_vault_token_enabled`),
-an admin stores the access token on the source (the **Set token** action on
+A private repository takes its credential from the vault: an admin stores the access token on the source (the **Set token** action on
 `/admin/semantic-sources`, the token field of **Add semantic source**, or
 `agnes admin semantic source set-secret <id> --token-stdin`) and no operator
 has to name a server environment variable or recreate the VM. The token is a
