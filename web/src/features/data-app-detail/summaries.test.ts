@@ -189,5 +189,9 @@ describe('alerts summary', () => {
     const off = alertsSummary(alerts({}, 0, [false]))
     expect(alertsSummary(alerts({ events: [], bell: true }, 1, [true]))).toBe(off)
     expect(alertsSummary(alerts({ bell: true }, 0, []))).not.toBe(off)
+    expect(alertsSummary(alerts({ telegram: true, telegram_status: 'not_linked' }, 0, []))).toBe(
+      off,
+    )
+    expect(alertsSummary(alerts({ events: ['app_error'] }, 0, [true]))).toBe(off)
   })
 })
