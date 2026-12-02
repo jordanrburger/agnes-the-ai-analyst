@@ -529,7 +529,7 @@ const scenarios = {
 
   async refresh_seeds_rows() {
     routes = {
-      'GET /': [[200, {...MANIFEST[1], queries: [...MANIFEST[1].queries, {name: 'bad'}, {name: 'c'}]}]],
+      'GET /': [[200, {...MANIFEST[1], queries: [...MANIFEST[1].queries, {name: 'bad'}, {name: 'c'}, {name: 'd'}]}]],
       'POST /refresh': [[200, {refreshed: true, generation: 0, omitted: ['b'],
         snapshots: {a: {columns: ['v'], rows: [['a']]}, bad: {rows: 'x'}},
         refused: {c: {status: 409, body: {error: 'refresh_required'}}}}]],
