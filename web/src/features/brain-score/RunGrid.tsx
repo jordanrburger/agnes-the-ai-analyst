@@ -13,6 +13,7 @@ import {
 import {
   isActiveRun,
   type GridCell,
+  type RunDetail,
   type SetDetail,
   type SetPersona,
   type SetQuestion,
@@ -31,6 +32,50 @@ import { personaName } from './setView'
 export type GridShow = 'all' | 'problems' | 'changed'
 
 const cellKey = (questionId: string, personaId: string) => `${questionId}\u0000${personaId}`
+
+const NONE_REMOVED: ReadonlySet<string> = new Set()
+
+export interface RunRoster {
+  set: SetDetail
+  removed: ReadonlySet<string>
+}
+
+export function runRoster(set: SetDetail, run: RunDetail | undefined): RunRoster {
+  if (!run) return { set, removed: NONE_REMOVED }
+  const questionIds = new Set(set.questions.map((q) => q.id))
+  const personaIds = new Set(set.personas.map((p) => p.id))
+  const questions = run.questions.filter((q) => q.removed && !questionIds.has(q.id))
+  const personas = run.personas.filter((p) => p.removed && !personaIds.has(p.id))
+  if (questions.length === 0 && personas.length === 0) return { set, removed: NONE_REMOVED }
+  return {
+    set: {
+      ...set,
+      questions: [
+        ...set.questions,
+        ...questions.map((q): SetQuestion => ({
+          id: q.id,
+          position: 0,
+          question: q.question,
+          repeats: 0,
+          trusted_path: null,
+          expectations: [],
+        })),
+      ],
+      personas: [
+        ...set.personas,
+        ...personas.map((p): SetPersona => ({
+          id: p.id,
+          user_id: '',
+          label: p.label,
+          reach_note: null,
+          may_view: false,
+          run_blocked_reason: null,
+        })),
+      ],
+    },
+    removed: new Set([...questions, ...personas].map((item) => item.id)),
+  }
+}
 
 function rowCells(question: SetQuestion, cells: GridCell[] | undefined): GridCell[] {
   return (cells ?? []).filter((cell) => cell.question_id === question.id)
@@ -139,6 +184,7 @@ export interface RunGridProps {
   personas: SetPersona[]
   cells: GridCell[] | undefined
   show: GridShow
+  removed?: ReadonlySet<string>
   openAttemptId?: string
   onOpenAttempt: (attemptId: string) => void
   onOpenQuestion: (questionId: string) => void
@@ -154,6 +200,7 @@ export function RunGrid({
   personas,
   cells,
   show,
+  removed = NONE_REMOVED,
   openAttemptId,
   onOpenAttempt,
   onOpenQuestion,
@@ -180,6 +227,14 @@ export function RunGrid({
           {personas.map((persona) => (
             <Table.Head key={persona.id} className="tw:text-center">
               {personaName(persona)}
+              {removed.has(persona.id) && (
+                <>
+                  {' '}
+                  <span className="tw:block tw:text-xs tw:font-normal tw:text-muted-foreground">
+                    (removed)
+                  </span>
+                </>
+              )}
             </Table.Head>
           ))}
         </Table.Row>
@@ -189,15 +244,23 @@ export function RunGrid({
           <Table.Row key={question.id}>
             <Table.Cell className="tw:min-w-64">
               <span className="tw:flex tw:flex-col tw:items-start tw:gap-0.5">
-                <ButtonInline
-                  color="dark"
-                  className="tw:text-left"
-                  onClick={() => onOpenQuestion(question.id)}
-                >
-                  {question.question}
-                </ButtonInline>
+                {removed.has(question.id) ? (
+                  <span>{question.question}</span>
+                ) : (
+                  <ButtonInline
+                    color="dark"
+                    className="tw:text-left"
+                    onClick={() => onOpenQuestion(question.id)}
+                  >
+                    {question.question}
+                  </ButtonInline>
+                )}
                 <span className="tw:text-xs tw:text-muted-foreground">
-                  {question.trusted_path ? `Uses ${question.trusted_path.name}` : 'Any definition'}
+                  {removed.has(question.id)
+                    ? 'Removed from the set'
+                    : question.trusted_path
+                      ? `Uses ${question.trusted_path.name}`
+                      : 'Any definition'}
                 </span>
               </span>
             </Table.Cell>
@@ -297,6 +360,7 @@ export interface RunSectionContext {
   selectedRunId?: string
   now: Date
   cells: GridCell[] | undefined
+  removed?: ReadonlySet<string>
   run: RunQueryState
   search: SetSearch
   onShow: (show: GridShow) => void
@@ -363,6 +427,7 @@ export function runSection(set: SetDetail, ctx: RunSectionContext): DetailSectio
         personas={set.personas}
         cells={ctx.cells}
         show={show}
+        removed={ctx.removed}
         openAttemptId={ctx.search.attempt}
         onOpenAttempt={(attempt) => ctx.open({ attempt })}
         onOpenQuestion={(question) => ctx.open({ question })}

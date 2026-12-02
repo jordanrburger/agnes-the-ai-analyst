@@ -34080,6 +34080,8 @@ export interface components {
         BrainScoreRunDetailOut: {
             breakdown: components["schemas"]["BrainScoreBreakdownOut"] | null;
             grid: components["schemas"]["BrainScoreGridCellOut"][];
+            personas: components["schemas"]["BrainScoreRunPersonaOut"][];
+            questions: components["schemas"]["BrainScoreRunQuestionOut"][];
             run: components["schemas"]["BrainScoreRunOut"];
         };
         BrainScoreRunListOut: {
@@ -34106,6 +34108,11 @@ export interface components {
             status: string;
             stop_reason: string | null;
         };
+        BrainScoreRunPersonaOut: {
+            id: string;
+            label: string | null;
+            removed: boolean;
+        };
         BrainScoreRunPlanOut: {
             answers: number;
             blocked_personas: components["schemas"]["BrainScoreBlockedPersonaOut"][];
@@ -34114,6 +34121,11 @@ export interface components {
             people: number;
             per_answer_usd: number;
             questions: number;
+        };
+        BrainScoreRunQuestionOut: {
+            id: string;
+            question: string;
+            removed: boolean;
         };
         BrainScoreRunStartedOut: {
             deduped: boolean;

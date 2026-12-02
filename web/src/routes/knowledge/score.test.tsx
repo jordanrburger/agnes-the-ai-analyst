@@ -113,6 +113,14 @@ function seed() {
         cell('q1', 'p-petr', 'a2', { grade: 'wrong', path: 'improvised' }),
         cell('q2', 'p-petr', 'a3', { grade: 'wrong', leak: true, change: 'worse' }),
       ],
+      questions: [
+        { id: 'q1', question: REVENUE, removed: false },
+        { id: 'q2', question: SALARIES, removed: false },
+      ],
+      personas: [
+        { id: 'p-eva', label: 'Eva', removed: false },
+        { id: 'p-petr', label: 'Petr', removed: false },
+      ],
     },
     attempts: {
       a3: {
@@ -215,6 +223,23 @@ describe('Brain Score set page', () => {
     const panel = await screen.findByRole('dialog', { name: SALARIES })
     expect(within(panel).getByText('Leak')).toBeInTheDocument()
     expect(router.state.location.search).toMatchObject({ attempt: 'a3' })
+  })
+
+  it('keeps a question and a person removed since the run in its grid', async () => {
+    const headcount = 'Headcount at year end'
+    world.run.grid.push(
+      cell('q0', 'p-eva', 'a4'),
+      cell('q0', 'p-ola', 'a5', { grade: 'wrong', path: 'improvised' }),
+    )
+    world.run.questions.push({ id: 'q0', question: headcount, removed: true })
+    world.run.personas.push({ id: 'p-ola', label: 'Ola', removed: true })
+    mount('/knowledge/score/s1')
+    expect(
+      await screen.findByRole('button', { name: `${headcount}: Right as Eva` }),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: `${headcount}: Wrong as Ola` })).toBeInTheDocument()
+    expect(screen.getByText('Removed from the set')).toBeInTheDocument()
+    expect(screen.getByRole('columnheader', { name: 'Ola (removed)' })).toBeInTheDocument()
   })
 
   it('shows the hidden line instead of an answer the viewer may not see', async () => {

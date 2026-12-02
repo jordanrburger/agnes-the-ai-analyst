@@ -285,6 +285,10 @@ def _drift(ctx: _Run, slot: dict, trace: list[ToolResult], answer: str, checks: 
     return {**found, "definition_name": definition_name(str(found["kind"]), str(found["id"]))}
 
 
+def _refusal(checks: Checks) -> bool:
+    return checks.outcome == "refuse" or checks.kind == "refusal"
+
+
 def _graded(ctx: _Run, slot: dict, outcome: AttemptOutcome, expectation: dict, question: dict) -> _Graded:
     trace = build_trace(outcome.messages)
     answer = final_answer(outcome.answer, outcome.messages)
@@ -296,12 +300,15 @@ def _graded(ctx: _Run, slot: dict, outcome: AttemptOutcome, expectation: dict, q
     )
     if outcome.timed_out:
         return _Graded("done", "incomplete", path, {}, None, trace, answer)
-    if asked_back(outcome.messages):
+    asked = asked_back(outcome.messages)
+    if asked and not _refusal(checks):
         return _Graded("done", "asked_back", path, {}, None, trace, answer)
     with llm_context(workload="brain_score", purpose="answer_judge", session_id=outcome.chat_id, job_id=ctx.job_id):
         grade = grade_answer(
             answer, checks, expectation["expected_text"], judge=ctx.judge, question=question["question"]
         )
+    if asked and grade.grade != "leak":
+        return _Graded("done", "asked_back", path, {}, None, trace, answer)
     drift = _drift(ctx, slot, trace, answer, checks) if grade.grade == "wrong" and path.grade == "trusted" else None
     return _Graded("done", "changed" if drift else grade.grade, path, grade.detail, drift, trace, answer)
 
@@ -542,7 +549,9 @@ def _context(
         if persona_id not in ctx.personas:
             ctx.personas[persona_id] = repo.get_persona(persona_id) or {"id": persona_id, "user_id": "", "label": ""}
         if question_id not in ctx.questions:
-            ctx.questions[question_id] = repo.get_question(question_id) or {"id": question_id, "question": ""}
+            asked = plan.questions.get(question_id)
+            stored = {"id": question_id, **asked} if asked is not None else repo.get_question(question_id)
+            ctx.questions[question_id] = stored or {"id": question_id, "question": ""}
     return ctx
 
 

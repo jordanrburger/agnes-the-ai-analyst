@@ -401,7 +401,40 @@ def run_detail(run_id: str) -> dict:
                 "status": _cell_status([a["status"] for a in repeats]),
             }
         )
-    return {"run": run_row(run), "breakdown": breakdown_out(run.get("breakdown")), "grid": grid}
+    return {
+        "run": run_row(run),
+        "breakdown": breakdown_out(run.get("breakdown")),
+        "grid": grid,
+        "questions": _run_questions(run, plan, attempts),
+        "personas": _run_personas(run, plan, attempts),
+    }
+
+
+def _referenced(plan: planning.Plan, attempts: list[dict], at: int, field: str) -> list[str]:
+    return list(dict.fromkeys([pair[at] for pair in plan.pairs] + [str(a[field]) for a in attempts]))
+
+
+def _run_questions(run: dict, plan: planning.Plan, attempts: list[dict]) -> list[dict]:
+    repo = brain_score_repo()
+    active = {q["id"]: q for q in repo.list_questions(run["set_id"])}
+    out = []
+    for question_id in _referenced(plan, attempts, 0, "question_id"):
+        row = active.get(question_id) or repo.get_question(question_id)
+        asked = plan.questions.get(question_id) or row or {}
+        out.append(
+            {"id": question_id, "question": str(asked.get("question") or ""), "removed": question_id not in active}
+        )
+    return out
+
+
+def _run_personas(run: dict, plan: planning.Plan, attempts: list[dict]) -> list[dict]:
+    repo = brain_score_repo()
+    active = {p["id"]: p for p in repo.list_personas(run["set_id"])}
+    out = []
+    for persona_id in _referenced(plan, attempts, 1, "persona_id"):
+        row = active.get(persona_id) or repo.get_persona(persona_id) or {}
+        out.append({"id": persona_id, "label": row.get("label"), "removed": persona_id not in active})
+    return out
 
 
 def run_ended(run: dict) -> bool:

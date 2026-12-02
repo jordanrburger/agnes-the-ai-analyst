@@ -448,9 +448,7 @@ function ExpectedAnswers({
               setDraft((prev) => ({
                 ...prev,
                 perPerson: true,
-                per: Object.fromEntries(
-                  prev.asked.map((id) => [id, prev.per[id] ?? prev.shared] as const),
-                ),
+                per: Object.fromEntries(prev.asked.map((id) => [id, prev.shared] as const)),
               }))
             }
           >

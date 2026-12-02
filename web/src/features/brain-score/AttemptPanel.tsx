@@ -365,7 +365,7 @@ function Footer({
         {proposal !== 'pending' && <AppLink href={proposalHref(proposal)}>Open</AppLink>}
       </span>,
     )
-  } else if (attempt.diagnosis) {
+  } else if (attempt.diagnosis?.suggested_fix.trim()) {
     items.push(
       <Button
         key="review"

@@ -1811,7 +1811,7 @@ a person's own credential.
 - `POST /runs/{run_id}/cancel` cancels a queued or running run and answers
   `{run_id, status, cancelled}`; a run that already ended answers
   `cancelled: false` with its status.
-- `GET /runs/{run_id}` answers `{run, breakdown, grid}`: the run row, the
+- `GET /runs/{run_id}` answers `{run, breakdown, grid, questions, personas}`: the run row, the
   stored breakdown (null until the run writes one; `*_usd` as numbers;
   `comparable_to` and `change` are null unless both runs have a score on the
   same plan) and one grid cell per question and persona `{question_id,
@@ -1819,8 +1819,11 @@ a person's own credential.
   `path` stay null until an answer of the pair is graded; `change` is `worse`
   or `better` against the pair's points in the previous finished run when that
   run asked the same plan; `status` is `waiting`, `running`, `done`, `error` or
-  `skipped`. The grid holds no answer content. Only a read of a run that has
-  ended is audited.
+  `skipped`. `questions` (`{id, question, removed}`, the question as the run
+  asked it) and `personas` (`{id, label, removed}`) list everything the run
+  asked, so a run still shows a question or person removed from the set since.
+  The grid holds no answer content. Only a read of a run that has ended is
+  audited.
 - `GET /attempts/{attempt_id}` answers one answer: its grades, points, cost,
   drift state, `expectation_version` (the version it was graded against) and,
   when the caller may view as the persona, `expected_text`, `answer`,
