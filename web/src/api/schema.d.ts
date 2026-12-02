@@ -30734,6 +30734,7 @@ export interface components {
             cost_accounting?: ("recorded" | "partial" | "unavailable") | null;
             cost_complete?: boolean | null;
             cost_usd?: number | null;
+            denied_tool?: string | null;
             duration_ms?: number | null;
             end_detail?: components["schemas"]["AgentRunEndDetailOut"] | null;
             end_reason?: ("not_started" | "waiting_for_input" | "cancelled" | "timed_out" | "budget_exhausted" | "max_turns" | "context_exhausted" | "error" | "output_truncated" | "refused" | "interrupted" | "background_wait" | "task_waiting" | "task_waited" | "completed" | "unknown") | null;
@@ -30799,6 +30800,7 @@ export interface components {
             cost_accounting?: ("recorded" | "partial" | "unavailable") | null;
             cost_complete?: boolean | null;
             cost_usd?: number | null;
+            denied_tool?: string | null;
             duration_ms?: number | null;
             end_detail?: components["schemas"]["AgentRunEndDetailOut"] | null;
             end_reason?: ("not_started" | "waiting_for_input" | "cancelled" | "timed_out" | "budget_exhausted" | "max_turns" | "context_exhausted" | "error" | "output_truncated" | "refused" | "interrupted" | "background_wait" | "task_waiting" | "task_waited" | "completed" | "unknown") | null;
@@ -33600,6 +33602,7 @@ export interface components {
         AttentionSummaryOut: {
             all_failed: boolean;
             count: number;
+            denied_tool?: string | null;
             first_at?: string | null;
             fix?: components["schemas"]["RunFixOut"] | null;
             last_at?: string | null;
@@ -34193,6 +34196,7 @@ export interface components {
             planned: number;
         };
         BrainScoreDefinitionListOut: {
+            approved_only: boolean;
             data: components["schemas"]["BrainScoreDefinitionOut"][];
             has_more: boolean;
             next_cursor: string | null;
@@ -34207,6 +34211,7 @@ export interface components {
             explanation: string;
             gap_kind: string;
             suggested_fix: string;
+            target: "brain" | "set";
         };
         BrainScoreDriftDecisionIn: {
             action: "confirm" | "reject";
@@ -34293,6 +34298,7 @@ export interface components {
         };
         BrainScoreReviewOut: {
             proposal_id: string;
+            proposal_url: string;
         };
         BrainScoreRunCancelOut: {
             cancelled: boolean;
@@ -45130,6 +45136,7 @@ export interface components {
             conflict_item_ids: string[];
             conflict_items?: components["schemas"]["ConflictItemOut"][];
             conflict_request?: components["schemas"]["ProposalConflictRequestOut"] | null;
+            content_hidden: boolean;
             cosigns?: components["schemas"]["MemoryCosignOut"][];
             created_at: string | null;
             decided_at: string | null;
@@ -45174,6 +45181,7 @@ export interface components {
             statement: string;
             status: string;
             subject: string;
+            suggested_scope?: components["schemas"]["SuggestedScopeOut"] | null;
             support_distinct_users: number;
             target_id: string | null;
             target_kind: string;
@@ -45195,6 +45203,7 @@ export interface components {
             check_wait?: components["schemas"]["MemoryCheckWaitOut"] | null;
             conflict_item_ids: string[];
             conflict_items?: components["schemas"]["ConflictItemOut"][];
+            content_hidden: boolean;
             cosigns?: components["schemas"]["MemoryCosignOut"][];
             created_at: string | null;
             decided_at: string | null;
@@ -45235,6 +45244,7 @@ export interface components {
             statement: string;
             status: string;
             subject: string;
+            suggested_scope?: components["schemas"]["SuggestedScopeOut"] | null;
             support_distinct_users: number;
             target_id: string | null;
             target_kind: string;
@@ -50242,6 +50252,7 @@ export interface components {
         RunCardFix: {
             href?: string | null;
             label: string;
+            reason?: string | null;
         };
         RunCardListResponse: {
             items: components["schemas"]["RunCard"][];
@@ -50367,6 +50378,7 @@ export interface components {
             href?: string | null;
             kind: "section" | "retry" | "admin" | "conversation" | "agent";
             label: string;
+            reason?: string | null;
         };
         RunJobOut: {
             attempts: number;
@@ -50433,6 +50445,7 @@ export interface components {
             cost_accounting?: ("recorded" | "partial" | "unavailable") | null;
             cost_complete?: boolean | null;
             cost_usd?: number | null;
+            denied_tool?: string | null;
             duration_ms?: number | null;
             end_detail?: components["schemas"]["AgentRunEndDetailOut"] | null;
             end_reason?: ("not_started" | "waiting_for_input" | "cancelled" | "timed_out" | "budget_exhausted" | "max_turns" | "context_exhausted" | "error" | "output_truncated" | "refused" | "interrupted" | "background_wait" | "task_waiting" | "task_waited" | "completed" | "unknown") | null;
@@ -54288,6 +54301,10 @@ export interface components {
             cadence: string;
             prompt: string;
             text: string;
+        };
+        SuggestedScopeOut: {
+            name?: string | null;
+            scope: string;
         };
         Suggestion: {
             action: components["schemas"]["SuggestionAction"];

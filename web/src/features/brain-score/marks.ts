@@ -27,12 +27,17 @@ const BY_GRADE: Record<string, CellResult> = {
   needs_review: 'needs_review',
   incomplete: 'incomplete',
   skipped_budget: 'skipped',
+  skipped: 'skipped',
+  cancelled: 'skipped',
   error: 'error',
 }
+
+const UNGRADED: ReadonlySet<string> = new Set(['error', 'skipped_budget', 'skipped', 'cancelled'])
 
 export function cellResult(cell: CellOutcome): CellResult {
   if (cell.leak) return 'leak'
   if (cell.status === 'waiting' || cell.status === 'running') return cell.status
+  if (cell.status === 'skipped' && (!cell.grade || UNGRADED.has(cell.grade))) return 'skipped'
   const graded = cell.grade ? BY_GRADE[cell.grade] : undefined
   if (graded) return graded
   if (cell.status === 'skipped') return 'skipped'

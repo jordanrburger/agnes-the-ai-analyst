@@ -26,6 +26,7 @@ const sheet = (chatId: string | null, chats: AskChat[] = []) => ({
   onToggleMode: vi.fn(),
   onPick: vi.fn(),
   onSend: vi.fn(),
+  onCardSend: vi.fn(),
   onAskAgain: null,
   unavailable: null,
   share: 45,

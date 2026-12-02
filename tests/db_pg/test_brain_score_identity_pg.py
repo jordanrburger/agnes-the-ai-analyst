@@ -603,7 +603,12 @@ def test_the_sse_door_and_the_oauth_connect_get_refuse_a_scoring_token(scoring_w
 
 
 def test_rest_write_is_refused_under_the_claim(scoring_world):
-    from app.auth.scoring_identity import REFUSAL_CODE
+    from app.auth.scoring_identity import REFUSAL_CODE, request_allowed
+
+    assert request_allowed("POST", "/api/collections/c1/document-counts")
+    assert not request_allowed("POST", "/api/collections/c1/exhaustive-query")
+    assert not request_allowed("POST", "/api/collections/c1/files")
+    assert not request_allowed("POST", "/api/collections/c1/document-counts/x")
 
     client = scoring_world.client
     refused = client.post("/api/artifacts", headers=scoring_world.chat_headers(), json={"title": "x"})

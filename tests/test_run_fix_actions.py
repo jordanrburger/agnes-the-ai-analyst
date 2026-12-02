@@ -26,7 +26,7 @@ def _builder_sections() -> set[str]:
 
 def test_every_section_a_fix_links_to_exists_in_the_builder():
     sections = _builder_sections()
-    for code, (kind, label, section) in FIX_ACTIONS.items():
+    for code, (kind, label, section, _reason) in FIX_ACTIONS.items():
         assert label, code
         if kind == "section":
             assert section in sections, f"{code} links to a builder section that does not exist: {section}"

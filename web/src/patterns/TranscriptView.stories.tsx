@@ -15,6 +15,8 @@ export const Default: Story = {}
 
 export const Empty: Story = { args: { events: [] } }
 
+export const NotLinkable: Story = { args: { linkable: false } }
+
 export const Narrow: Story = {
   decorators: [
     (Story) => (
