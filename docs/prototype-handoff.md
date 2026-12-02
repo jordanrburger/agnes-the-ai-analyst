@@ -43,7 +43,7 @@ note lines, the before and after screenshots); the agent fills the rest and
 | Simulated | each mocked part, and what the real one needs from the backend |
 | Open decisions | questions the person has not answered yet |
 | Known defects | what the independent review found and the agent did not fix |
-| Proposals | patterns shown that the catalogue does not approve for that page |
+| Proposals | patterns shown that the catalogue does not approve for that page, and existing patterns the prototype changed to fix a review finding, with the pages that use them |
 | What production still needs | API, permissions, audit, parity with CLI and MCP, empty and error states, docs, changelog, tests, a switch if any |
 | Frontend review | your part, below |
 

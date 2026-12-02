@@ -162,16 +162,38 @@ def test_implementation_guards_rules_only_while_it_changes_ui_and_lets_patterns_
     assert flow.pre_edit_todo(sandbox.root, [RULES_FILE]) is None
 
 
-def test_a_prototype_keeps_rules_and_patterns_but_not_what_its_branch_inherited(sandbox: Sandbox) -> None:
+def test_a_prototype_keeps_rules_but_may_fix_a_pattern_it_names_as_a_proposal(sandbox: Sandbox) -> None:
     (sandbox.root / RULES_FILE).write_text("# Decisions\nD1 from the feature branch\n")
-    run(sandbox.root, "commit", "-q", "-am", "feature work")
+    closed = [f"web/src/patterns/{name}" for name in ("README.md", "list-row-baseline.json", "ListRow.test.ts")]
+    for path in (PATTERN_FILE, *closed):
+        (sandbox.root / path).parent.mkdir(parents=True, exist_ok=True)
+        (sandbox.root / path).write_text("export const ListRow = () => null\n")
+    run(sandbox.root, "add", "-A")
+    run(sandbox.root, "commit", "-q", "-m", "feature work")
     sandbox.prototype()
     run(sandbox.root, "config", f"branch.proto/inbox.{flow.BASE_CONFIG_KEY}", run(sandbox.root, "rev-parse", "HEAD"))
     assert sandbox.codes() == []
-    for path in (RULES_FILE, PATTERN_FILE, "scripts/dev/ui_flow.py", ".claude/settings.local.json"):
+    added = "web/src/patterns/NewRow.tsx"
+    for path in (
+        RULES_FILE,
+        "scripts/dev/ui_flow.py",
+        ".claude/settings.local.json",
+        "web/ux-exemptions.json",
+        added,
+        *closed,
+    ):
         refused = flow.pre_edit_todo(sandbox.root, [path])
         assert refused is not None and refused.code == "protected"
-    (sandbox.root / RULES_FILE).write_text("# Decisions\nD63 revised by the prototype\n")
+    assert flow.protected_in(sandbox.root, flow.PROTOTYPE, [PATTERN_FILE], True) == []
+    opened = flow.pre_edit_todo(sandbox.root, [PATTERN_FILE])
+    assert opened is not None and opened.code == "entry"
+    unnamed = flow.pattern_proposal_todo(flow.PROTOTYPE, [PATTERN_FILE], "Proposals: InboxCard for Inbox\n", "the note")
+    assert unnamed is not None and unnamed.code == "pattern-proposal"
+    assert (
+        flow.pattern_proposal_todo(flow.PROTOTYPE, [PATTERN_FILE], "Proposals: ListRow, used by Inbox\n", "x") is None
+    )
+    assert flow.pattern_proposal_todo(flow.IMPLEMENTATION, [PATTERN_FILE], "Proposals: none\n", "x") is None
+    (sandbox.root / PATTERN_FILE).unlink()
     assert sandbox.codes() == ["protected"]
 
 

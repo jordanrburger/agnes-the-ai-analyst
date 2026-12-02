@@ -200,7 +200,11 @@ of finished work. They do nothing technical: no git, no setup, no code.
   page), and every other page that uses the pattern looks and behaves as
   before. Find those pages (`grep -rl "<Pattern>" web/src`), add one state
   per page to the inventory and compare its before and after captures. Name
-  each edited pattern under `Proposals:` with the pages that use it. A
+  each edited pattern under `Proposals:` with the pages that use it (the gate
+  refuses a note that leaves one out). Only the source of an existing
+  pattern is open (`web/src/patterns/<Name>.tsx`, `.ts`, `.css`): its
+  catalogue, guards, baselines, fixtures and stories stay closed, and no
+  pattern file is added or removed. A
   finding whose only fix is a workaround, or changes another page, stays
   under `Known defects:` with that reason.
 - **View-as is unchanged.** Use it as it is.

@@ -24,7 +24,11 @@ SCRIPT = "scripts/dev/ui_flow.py"
 UI_ROOTS = ("web/src/", "app/web/templates/", "app/web/static/")
 NOT_UI_PREFIXES = ("app/web/static/vendor/", "app/web/static/icons/", "web/src/api/")
 NOT_UI_SUFFIXES = (".test.ts", ".test.tsx", ".stories.tsx", ".stories.ts", "routeTree.gen.ts", "schema.d.ts", ".md")
-SHARED_UI_PREFIXES = ("web/src/patterns/", "web/ux-exemptions.json", "app/web/static/css/design-tokens.css")
+PATTERNS_PREFIX = "web/src/patterns/"
+PATTERN_SOURCE_SUFFIXES = (".tsx", ".ts", ".css")
+PATTERN_CHECK_MARKERS = (".test.", ".stories.")
+PATTERN_VOCABULARY = "statusWords.ts"
+SHARED_UI_PREFIXES = (PATTERNS_PREFIX, "web/ux-exemptions.json", "app/web/static/css/design-tokens.css")
 PROTECTED_PREFIXES = (
     ".claude/rules/",
     "docs/ux-principles/",
@@ -201,9 +205,25 @@ def tooling_reason(root: Path) -> str | None:
     return values[-1] if values else None
 
 
+def is_existing_pattern_source(root: Path, rel: str) -> bool:
+    name = rel[len(PATTERNS_PREFIX) :]
+    is_source = (
+        rel.startswith(PATTERNS_PREFIX)
+        and "/" not in name
+        and name.endswith(PATTERN_SOURCE_SUFFIXES)
+        and not any(marker in name for marker in PATTERN_CHECK_MARKERS)
+        and name != PATTERN_VOCABULARY
+    )
+    return (
+        is_source
+        and (root / rel).is_file()
+        and bool(_git(root, "rev-parse", "--verify", "--quiet", f"{base_of(root)}:{rel}"))
+    )
+
+
 def protected_in(root: Path, mode: str, paths: list[str], ui_work: bool) -> list[str]:
     if mode == PROTOTYPE:
-        return [p for p in paths if p.startswith(PROTECTED_PREFIXES)]
+        return [p for p in paths if p.startswith(PROTECTED_PREFIXES) and not is_existing_pattern_source(root, p)]
     if not ui_work or tooling_reason(root) is not None:
         return []
     return [p for p in paths if p.startswith(PROTECTED_PREFIXES) and not p.startswith(SHARED_UI_PREFIXES)]
@@ -457,9 +477,10 @@ def is_none(value: str | None) -> bool:
 def protected_reason(mode: str, paths: list[str]) -> str:
     if mode == PROTOTYPE:
         return (
-            f"{listed(paths)}: a prototype does not change the rules, the gates or the shared patterns it is built "
-            "from. Compose what exists. A pattern that is not approved for this page may be shown in the "
-            f"prototype: build it inside the feature folder and name it as a proposal in the handoff note ({SKILL})."
+            f"{listed(paths)}: a prototype does not change the rules, the gates or the design tokens it is built "
+            f"from. Of the shared UI it may only fix a review finding in the source of an existing pattern under "
+            f"{PATTERNS_PREFIX} (not its catalogue, guards, baselines, fixtures or stories; no new or removed file), "
+            f"named as a proposal in the handoff note ({SKILL})."
         )
     return (
         f"{listed(paths)}: this branch changes UI, and UI work does not change the rules, gates, agents or skills "
@@ -622,7 +643,7 @@ def states_todos(root: Path, sandbox: Sandbox, mode: str, ui: list[str], changed
     return todos
 
 
-def note_todos(sandbox: Sandbox, mode: str, changed_at: float) -> tuple[list[Todo], bool]:
+def note_todos(sandbox: Sandbox, mode: str, changed_at: float, changed: list[str]) -> tuple[list[Todo], bool]:
     path = evidence(sandbox, mode, NOTES[mode])
     where = f"`{path}`" if path else f"`<run dir>/evidence/{mode}/<branch>/{NOTES[mode]}`"
     found = read_text(path)
@@ -669,7 +690,28 @@ def note_todos(sandbox: Sandbox, mode: str, changed_at: float) -> tuple[list[Tod
                     f"the person accepted a conflict in the fit check: name it under `Proposals:` in {where}",
                 )
             )
-    return todos, screenshots_enough
+    proposal = pattern_proposal_todo(mode, changed, text, where)
+    return todos + ([proposal] if proposal else []), screenshots_enough
+
+
+def pattern_proposal_todo(mode: str, changed: list[str], note: str, where: str) -> Todo | None:
+    if mode != PROTOTYPE:
+        return None
+    proposals = " ".join(field_block(note, "Proposals:"))
+    unnamed = sorted(
+        {
+            name
+            for name in (Path(p).name.split(".")[0] for p in changed if p.startswith(PATTERNS_PREFIX))
+            if not re.search(rf"\b{re.escape(name)}\b", proposals)
+        }
+    )
+    if not unnamed:
+        return None
+    return Todo(
+        "pattern-proposal",
+        f"this prototype changes shared patterns the note does not name ({', '.join(unnamed)}): name each under "
+        f"`Proposals:` in {where} with the pages that use it and that they look and behave as before",
+    )
 
 
 def change_stamp(root: Path) -> str | None:
@@ -815,7 +857,7 @@ def stop_todos(root: Path) -> list[Todo]:
     if fit is not None:
         todos.append(fit)
     todos += states_todos(root, sandbox, mode, ui, changed_at)
-    notes, screenshots_enough = note_todos(sandbox, mode, changed_at)
+    notes, screenshots_enough = note_todos(sandbox, mode, changed_at, changed)
     todos += notes
     unreviewed = review_todo(root, sandbox, mode, change_stamp(root))
     if unreviewed is not None:
