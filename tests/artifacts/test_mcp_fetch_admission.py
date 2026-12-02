@@ -402,11 +402,14 @@ def test_a_requests_missing_schema_checks_run_together_on_the_bounded_pool(monke
     release = threading.Event()
     running = peak = 0
 
+    held: list[int] = []
+
     def child(*args, **kwargs):
         nonlocal running, peak
         with lock:
             running += 1
             peak = max(peak, running)
+            held.append(schema_evaluation._evaluations_held)
         release.wait(10)
         with lock:
             running -= 1
@@ -414,7 +417,10 @@ def test_a_requests_missing_schema_checks_run_together_on_the_bounded_pool(monke
 
     monkeypatch.setattr(schema_evaluation, "run_subprocess_job", child)
     workers = schema_evaluation._EVALUATION_WORKERS
-    checks = [({"q": "x"}, {**SCHEMA, "title": f"schema {n}"}, ()) for n in range(workers + 3)]
+    checks = [
+        ({"q": "x"}, {**SCHEMA, "title": f"schema {n}"}, ())
+        for n in range(schema_evaluation._EVALUATION_ADMISSION_LIMIT + 4)
+    ]
     with ThreadPoolExecutor(max_workers=1) as caller:
         done = caller.submit(admission.prefetch_verdicts, checks)
         try:
@@ -423,7 +429,44 @@ def test_a_requests_missing_schema_checks_run_together_on_the_bounded_pool(monke
             release.set()
         assert done.result(timeout=10) == len(checks)
     assert peak == workers
+    assert max(held) <= workers
     calls = _counted_child(monkeypatch)
     for arguments, schema, ignored in checks:
         assert admission._verdict(arguments, schema, ignored).kind == "ok"
     assert calls == []
+
+
+@pytest.mark.parametrize(
+    "unfit",
+    [
+        pytest.param({"source": {**SOURCE, "scope": "shared"}}, id="shared_source"),
+        pytest.param({"tool": {**TOOL, "mutating": True}}, id="mutating_tool"),
+        pytest.param({"tool": {**TOOL, "enabled": False}}, id="disabled_tool"),
+    ],
+)
+def test_an_ineligible_input_tool_is_never_queued_for_a_schema_check(monkeypatch, unfit):
+    from src import refresh_auth_cache
+    from src.artifacts import mcp_fetch
+    from src.semantic import certified_query_inputs
+
+    source = unfit.get("source", SOURCE)
+    tool = unfit.get("tool", TOOL)
+    monkeypatch.setattr(refresh_auth_cache, "mcp_source_by_name", lambda repo, name: source)
+    monkeypatch.setattr(mcp_fetch, "passthrough_tool", lambda src, name: tool if tool.get("enabled", True) else None)
+    monkeypatch.setattr("src.repositories.mcp_sources_repo", lambda: object())
+    query = {
+        "inputs": [
+            {
+                "name": "issues",
+                "source": "github",
+                "tool": "search_issues",
+                "arguments": {"q": "is:open"},
+                "rows_path": "items",
+                "columns": [{"name": "id", "path": "id", "type": "BIGINT"}],
+            }
+        ]
+    }
+    assert certified_query_inputs.schema_checks(query, [], {}) == []
+    monkeypatch.setattr(refresh_auth_cache, "mcp_source_by_name", lambda repo, name: SOURCE)
+    monkeypatch.setattr(mcp_fetch, "passthrough_tool", lambda src, name: TOOL)
+    assert len(certified_query_inputs.schema_checks(query, [], {})) == 1

@@ -199,18 +199,9 @@ def _admit(fetch: Fetch, specs: list[ParamSpec], user: Any) -> None:
         _admit_once(fetch, specs, user)
 
 
-def _admit_once(fetch: Fetch, specs: list[ParamSpec], user: Any) -> None:
-    from app.api.mcp_policy import caller_authority
-    from app.services.passthrough_call import (
-        FORBIDDEN,
-        NEEDS_CONNECTION,
-        OK,
-        PassthroughContext,
-        check_passthrough,
-    )
-    from src.artifacts.mcp_fetch import passthrough_tool
-    from src.artifacts.mcp_fetch_admission import _schema_refusal, first_page_arguments
+def _eligible_tool(fetch: Fetch) -> tuple[dict[str, Any], dict[str, Any]]:
     from src import refresh_auth_cache
+    from src.artifacts.mcp_fetch import passthrough_tool
     from src.repositories import mcp_sources_repo
 
     ref = fetch.tool_ref
@@ -226,6 +217,22 @@ def _admit_once(fetch: Fetch, specs: list[ParamSpec], user: Any) -> None:
         )
     if tool.get("mutating") is not False:
         raise _refused("input_tool_not_read_only", fetch, f"{ref} can change data, and an input may only read")
+    return source, tool
+
+
+def _admit_once(fetch: Fetch, specs: list[ParamSpec], user: Any) -> None:
+    from app.api.mcp_policy import caller_authority
+    from app.services.passthrough_call import (
+        FORBIDDEN,
+        NEEDS_CONNECTION,
+        OK,
+        PassthroughContext,
+        check_passthrough,
+    )
+    from src.artifacts.mcp_fetch_admission import _schema_refusal, first_page_arguments
+
+    ref = fetch.tool_ref
+    source, tool = _eligible_tool(fetch)
     arguments, unbound = admission_arguments(fetch.arguments, specs)
     checked = replace(fetch, arguments=arguments)
     code, message = _schema_refusal(checked, tool.get("input_schema"), ignored_paths=unbound)
@@ -355,17 +362,14 @@ class InputSkippingCatalog:
 
 
 def schema_checks(query: dict[str, Any], specs: list[ParamSpec], values: dict[str, Any]) -> list[tuple[Any, Any, Any]]:
-    from src import refresh_auth_cache
-    from src.artifacts.mcp_fetch import passthrough_tool
     from src.artifacts.mcp_fetch_admission import first_page_arguments
-    from src.repositories import mcp_sources_repo
 
     checks = []
     for spec in normalize_inputs(query.get("inputs")):
         try:
             fetch = replace(spec, arguments=bound_arguments(spec.arguments, values))
-            tool = passthrough_tool(refresh_auth_cache.mcp_source_by_name(mcp_sources_repo(), fetch.source), fetch.tool)
-            schema = (tool or {}).get("input_schema")
+            _source, tool = _eligible_tool(fetch)
+            schema = tool.get("input_schema")
             if not isinstance(schema, (dict, bool)):
                 continue
             arguments, unbound = admission_arguments(fetch.arguments, specs)

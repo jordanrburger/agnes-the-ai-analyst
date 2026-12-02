@@ -296,11 +296,27 @@ def _release_in_flight(key: str, lock: threading.Lock) -> None:
             del _verdicts_in_flight[key]
 
 
-def prefetch_verdicts(checks: Iterable[tuple[dict[str, Any], Any, Collection[tuple[Any, ...]]]]) -> int:
-    from src.schema_evaluation import EvaluatorUnavailable, evaluate, submit
+def _settle_prefetch(key: str, lock: threading.Lock, future: Any) -> None:
+    try:
+        verdict = future.result()
+    except Exception:  # noqa: BLE001
+        verdict = None
+    try:
+        if verdict is not None:
+            with _verdicts_lock:
+                _verdicts[key] = verdict
+    finally:
+        _release_in_flight(key, lock)
 
-    pending = []
+
+def prefetch_verdicts(checks: Iterable[tuple[dict[str, Any], Any, Collection[tuple[Any, ...]]]]) -> int:
+    from src.schema_evaluation import _EVALUATION_WORKERS, EvaluatorUnavailable, evaluate, submit
+
+    pending: list[tuple[str, threading.Lock, Any]] = []
+    submitted = 0
     for arguments, schema, ignored_paths in checks:
+        while len(pending) >= _EVALUATION_WORKERS:
+            _settle_prefetch(*pending.pop(0))
         ignored = sorted(list(path) for path in ignored_paths)
         key = _verdict_key(arguments, schema, ignored)
         if key is None:
@@ -317,18 +333,10 @@ def prefetch_verdicts(checks: Iterable[tuple[dict[str, Any], Any, Collection[tup
             _release_in_flight(key, lock)
             break
         pending.append((key, lock, future))
-    for key, lock, future in pending:
-        try:
-            verdict = future.result()
-        except Exception:  # noqa: BLE001
-            verdict = None
-        try:
-            if verdict is not None:
-                with _verdicts_lock:
-                    _verdicts[key] = verdict
-        finally:
-            _release_in_flight(key, lock)
-    return len(pending)
+        submitted += 1
+    for entry in pending:
+        _settle_prefetch(*entry)
+    return submitted
 
 
 def _verdict(arguments: dict[str, Any], schema: Any, ignored_paths: Collection[tuple[Any, ...]] = ()) -> Verdict:
