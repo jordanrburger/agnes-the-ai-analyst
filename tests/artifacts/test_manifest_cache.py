@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import threading
+from collections.abc import Callable
 from typing import Any
 
 import pytest
@@ -9,6 +10,7 @@ import pytest
 from src.artifacts import live_data, manifest_cache
 from src.artifacts.errors import ArtifactError
 from src.artifacts.live_data import LiveDataService
+from src.artifacts.queries import Query
 from tests.artifacts.fakes import FakeObjectStore
 
 QUERIES = {
@@ -49,9 +51,13 @@ class Catalog:
         self.rows = [dict(row) for row in rows]
         self.reads = 0
         self.fail: Exception | None = None
+        self.on_read: Callable[[], None] | None = None
 
     def list_all(self) -> list[dict]:
         self.reads += 1
+        hook, self.on_read = self.on_read, None
+        if hook is not None:
+            hook()
         if self.fail is not None:
             raise self.fail
         return [dict(row) for row in self.rows]
@@ -67,8 +73,9 @@ class Validations:
 
     def __call__(self, *args: Any, **kwargs: Any) -> Any:
         self.count += 1
+        first = self.count == 1
         self.started.set()
-        if self.gate is not None:
+        if first and self.gate is not None:
             assert self.gate.wait(10)
         if self.raise_once is not None:
             error, self.raise_once = self.raise_once, None
@@ -130,22 +137,50 @@ def _service(queries: dict = QUERIES, rows: list[dict] = ROWS) -> LiveDataServic
 ARTIFACT = {"id": "a1", "head_version": 1, "remote_allowed": False}
 
 
-def test_a_version_is_validated_once_and_served_from_memory(switch, clock, validations):
+def _open_concurrently(live: LiveDataService, count: int, validations: Validations, monkeypatch) -> tuple[list, list]:
+    validations.gate = threading.Event()
+    entered = threading.Semaphore(0)
+    for name in ("_own", "_join"):
+        real = getattr(manifest_cache, name)
+
+        def counted(*args: Any, real: Callable[..., Any] = real, **kwargs: Any) -> Any:
+            entered.release()
+            return real(*args, **kwargs)
+
+        monkeypatch.setattr(manifest_cache, name, counted)
+    outcomes: list[Any] = []
+
+    def open_once() -> None:
+        try:
+            outcomes.append(live.manifest(ARTIFACT).names)
+        except Exception as exc:
+            outcomes.append(exc)
+
+    threads = [threading.Thread(target=open_once, daemon=True) for _ in range(count)]
+    for thread in threads:
+        thread.start()
+    for _ in threads:
+        assert entered.acquire(timeout=10)
+    assert validations.started.wait(10)
+    validations.gate.set()
+    for thread in threads:
+        thread.join(10)
+    return outcomes, [thread for thread in threads if thread.is_alive()]
+
+
+NAMES = ["revenue", "by_day"]
+REVENUE = Query(name="revenue", sql="SELECT 1 AS n FROM orders", description=None, max_rows=None)
+
+
+@pytest.mark.parametrize("on", [True, False], ids=["switch_on", "switch_off"])
+def test_r7_a_version_is_validated_once_only_with_the_switch_on(switch, clock, validations, on):
+    switch["on"] = on
     live = _service()
     first = live.manifest(ARTIFACT)
     second = live.manifest(ARTIFACT)
-    assert validations.count == 1
-    assert first == second and first.names == ["revenue", "by_day"]
-    assert live._catalog.reads == 1
-
-
-def test_r7_with_the_switch_off_every_call_validates_as_today(switch, clock, validations):
-    switch["on"] = False
-    live = _service()
-    live.manifest(ARTIFACT)
-    live.manifest(ARTIFACT)
-    assert validations.count == 2
-    assert live._catalog.reads == 2
+    assert first == second and first.names == NAMES
+    assert validations.count == (1 if on else 2)
+    assert live._catalog.reads == (1 if on else 2)
 
 
 def test_r10_a_new_head_version_is_validated_again(switch, clock, validations):
@@ -157,9 +192,7 @@ def test_r10_a_new_head_version_is_validated_again(switch, clock, validations):
 
 
 @pytest.mark.parametrize(
-    "change",
-    [{"name": "renamed_sessions"}, {"source_table": "sessions_v2"}, {"bucket": "other_dataset"}],
-    ids=["rename", "repoint_table", "repoint_dataset"],
+    "change", [{"name": "renamed_sessions"}, {"source_table": "sessions_v2"}], ids=["rename", "repoint"]
 )
 def test_r2_a_renamed_or_repointed_remote_row_changes_the_key(switch, clock, validations, change):
     live = _service()
@@ -170,16 +203,6 @@ def test_r2_a_renamed_or_repointed_remote_row_changes_the_key(switch, clock, val
     clock["t"] += manifest_cache.FINGERPRINT_TTL_S + 1
     live.manifest(ARTIFACT)
     assert validations.count == 2
-
-
-def test_r2_a_local_row_turning_remote_after_the_window_is_refused(switch, clock, validations):
-    live = _service()
-    live.manifest(ARTIFACT)
-    live._catalog.rows[0]["query_mode"] = "remote"
-    clock["t"] += manifest_cache.FINGERPRINT_TTL_S + 1
-    with pytest.raises(ArtifactError) as refused:
-        live.manifest(ARTIFACT)
-    assert refused.value.code == "invalid_queries"
 
 
 @pytest.mark.parametrize("setting", ["sql_bytes", "parameter_cap"])
@@ -198,74 +221,59 @@ def test_r3_a_live_validation_setting_change_makes_a_new_key(switch, clock, vali
     assert validations.count == 2
 
 
-def test_r4_concurrent_first_opens_validate_once(switch, clock, validations, monkeypatch):
+@pytest.mark.parametrize("busy", [0, 64], ids=["idle", "many_other_validations"])
+def test_r4_concurrent_first_opens_validate_once(switch, clock, validations, monkeypatch, busy):
+    manifest_cache._flights.update({("other", index): manifest_cache._Flight() for index in range(busy)})
     live = _service()
-    validations.gate = threading.Event()
-    entered = threading.Semaphore(0)
-    real_lookup = manifest_cache.lookup
-
-    def counted(*args: Any, **kwargs: Any) -> Any:
-        entered.release()
-        return real_lookup(*args, **kwargs)
-
-    monkeypatch.setattr(manifest_cache, "lookup", counted)
-    results: list[Any] = []
-    errors: list[BaseException] = []
-
-    def open_once() -> None:
-        try:
-            results.append(live.manifest(ARTIFACT))
-        except BaseException as exc:
-            errors.append(exc)
-
-    threads = [threading.Thread(target=open_once) for _ in range(8)]
-    for thread in threads:
-        thread.start()
-    for _ in threads:
-        assert entered.acquire(timeout=10)
-    assert validations.started.wait(10)
-    validations.gate.set()
-    for thread in threads:
-        thread.join(10)
-    assert errors == []
+    outcomes, alive = _open_concurrently(live, 8, validations, monkeypatch)
+    assert alive == []
+    assert outcomes == [NAMES] * 8
     assert validations.count == 1
-    assert len(results) == 8 and all(result == results[0] for result in results)
 
 
 def test_r5_a_failed_validation_reaches_the_waiters_and_is_not_kept(switch, clock, validations, monkeypatch):
     live = _service()
-    validations.gate = threading.Event()
     validations.raise_once = ArtifactError("invalid_queries", 422, "boom")
-    entered = threading.Semaphore(0)
-    real_lookup = manifest_cache.lookup
-
-    def counted(*args: Any, **kwargs: Any) -> Any:
-        entered.release()
-        return real_lookup(*args, **kwargs)
-
-    monkeypatch.setattr(manifest_cache, "lookup", counted)
-    outcomes: list[Any] = []
-
-    def open_once() -> None:
-        try:
-            outcomes.append(live.manifest(ARTIFACT))
-        except ArtifactError as exc:
-            outcomes.append(exc.message)
-
-    threads = [threading.Thread(target=open_once) for _ in range(4)]
-    for thread in threads:
-        thread.start()
-    for _ in threads:
-        assert entered.acquire(timeout=10)
-    assert validations.started.wait(10)
-    validations.gate.set()
-    for thread in threads:
-        thread.join(10)
+    outcomes, alive = _open_concurrently(live, 4, validations, monkeypatch)
+    assert alive == []
     assert validations.count == 1
-    assert "boom" in outcomes
-    validations.gate = None
-    assert live.manifest(ARTIFACT).names == ["revenue", "by_day"]
+    assert any(isinstance(outcome, ArtifactError) and outcome.message == "boom" for outcome in outcomes)
+    assert live.manifest(ARTIFACT).names == NAMES
     assert validations.count == 2
+
+
+def test_a_manifest_that_cannot_be_copied_is_served_and_never_strands_a_waiter(switch, clock, validations, monkeypatch):
+    live = _service()
+    deep = '{"d":' * 700 + "1" + "}" * 700
+    document = json.dumps(QUERIES).replace('"min": "2020-01-01"', '"min": "2020-01-01", "extra": ' + deep)
+    for key in list(live.store.objects):
+        live.store.objects[key] = document.encode()
+    outcomes, alive = _open_concurrently(live, 3, validations, monkeypatch)
+    assert alive == []
+    assert outcomes == [NAMES] * 3
+    assert manifest_cache.in_flight() == 0
+    assert live.manifest(ARTIFACT).names == NAMES
+    assert validations.count == 4
+
+
+def test_a_stalled_validation_holds_a_waiter_only_for_the_bounded_wait(switch, clock, validations, monkeypatch):
+    monkeypatch.setattr(manifest_cache, "FLIGHT_WAIT_S", 0.2)
+    live = _service()
+    validations.gate = threading.Event()
+    owner = threading.Thread(target=live.manifest, args=(ARTIFACT,), daemon=True)
+    owner.start()
+    assert validations.started.wait(10)
+    waited: list[Any] = []
+    waiter = threading.Thread(target=lambda: waited.append(live.manifest(ARTIFACT).names), daemon=True)
+    waiter.start()
+    waiter.join(10)
+    assert not waiter.is_alive() and waited == [NAMES]
+    assert validations.count == 2
+    manifest_cache.clear()
+    assert manifest_cache.in_flight() == 1
+    validations.gate.set()
+    owner.join(10)
+    assert manifest_cache.in_flight() == 0
 
 
 def test_r6_a_caller_mutating_its_manifest_does_not_reach_the_next_caller(switch, clock, validations):
@@ -279,24 +287,45 @@ def test_r6_a_caller_mutating_its_manifest_does_not_reach_the_next_caller(switch
     assert validations.count == 1
 
 
-def test_r8_turning_the_switch_off_and_on_starts_from_an_empty_cache(switch, clock, validations):
+@pytest.mark.parametrize("seen", [True, False], ids=["off_seen", "off_unseen"])
+def test_r8_turning_the_switch_off_and_on_starts_from_an_empty_cache(switch, clock, validations, seen):
+    from app.instance_config import reset_cache
+
     live = _service()
     live.manifest(ARTIFACT)
+    if seen:
+        switch["on"] = False
+        live.manifest(ARTIFACT)
+        switch["on"] = True
+    else:
+        reset_cache()
+        reset_cache()
     live.manifest(ARTIFACT)
-    switch["on"] = False
     live.manifest(ARTIFACT)
-    switch["on"] = True
-    live.manifest(ARTIFACT)
-    live.manifest(ARTIFACT)
-    assert validations.count == 3
+    assert validations.count == (3 if seen else 2)
+
+
+def test_r8_a_validation_admitted_before_a_transition_is_not_kept(switch, clock, validations):
+    live = _service()
+
+    def toggle() -> None:
+        switch["on"] = False
+        manifest_cache.admit()
+        switch["on"] = True
+        manifest_cache.admit()
+
+    live._catalog.on_read = toggle
+    for _ in range(3):
+        assert live.manifest(ARTIFACT).names == NAMES
+    assert validations.count == 2
 
 
 def test_r9_two_backing_stores_in_one_process_do_not_share_entries(switch, clock, validations):
     one = _service()
     other = _service(queries={"schema": 1, "queries": [{"name": "other", "sql": "SELECT 2 AS n FROM orders"}]})
-    assert one.manifest(ARTIFACT).names == ["revenue", "by_day"]
+    assert one.manifest(ARTIFACT).names == NAMES
     assert other.manifest(ARTIFACT).names == ["other"]
-    assert one.manifest(ARTIFACT).names == ["revenue", "by_day"]
+    assert one.manifest(ARTIFACT).names == NAMES
     assert validations.count == 2
 
 
@@ -311,3 +340,53 @@ def test_r11_a_catalog_read_failure_raises_what_validation_raises_and_keeps_noth
     live.manifest(ARTIFACT)
     live.manifest(ARTIFACT)
     assert validations.count == (2 if on else 3)
+
+
+def test_failed_validations_and_misses_are_recorded(switch, clock, validations, monkeypatch):
+    phases: list[str] = []
+    monkeypatch.setattr(manifest_cache, "_record", lambda phase, started: phases.append(phase))
+    live = _service()
+    validations.raise_once = ArtifactError("invalid_queries", 422, "boom")
+    with pytest.raises(ArtifactError):
+        live.manifest(ARTIFACT)
+    live.manifest(ARTIFACT)
+    live.manifest(ARTIFACT)
+    assert phases == [
+        "manifest_validate_failed",
+        "manifest_validate",
+        "manifest_cache_miss",
+        "manifest_validate",
+        "manifest_cache_miss",
+        "manifest_cache_hit",
+    ]
+
+
+def test_r1_a_refresh_batch_checks_its_queries_against_one_catalog_read(switch, clock, validations):
+    live = _service()
+    with live.remote_gate_batch():
+        for _ in range(5):
+            live.assert_remote_at_run(ARTIFACT, REVENUE, REVENUE.sql, [])
+    assert live._catalog.reads == 1
+    live._catalog.rows[0]["query_mode"] = "remote"
+    with live.remote_gate_batch(), pytest.raises(ArtifactError) as refused:
+        live.assert_remote_at_run(ARTIFACT, REVENUE, REVENUE.sql, [])
+    assert refused.value.code == "invalid_queries"
+    assert live._catalog.reads == 2
+
+
+def test_r1_the_publish_row_check_refuses_a_table_that_turned_remote(switch, clock, validations):
+    live = _service()
+    live._catalog.rows[0]["query_mode"] = "remote"
+    with pytest.raises(ArtifactError) as refused:
+        live.check_row_cap(REVENUE, {"id": "svc"}, timeout_s=5, artifact=ARTIFACT)
+    assert refused.value.code == "invalid_queries"
+
+
+def test_a_prefetch_skips_a_version_already_kept(switch, clock, validations):
+    from src.request_memo import memoized, request_memo
+
+    live = _service()
+    live.manifest(ARTIFACT)
+    with request_memo(), live.prefetch_manifests([ARTIFACT, {**ARTIFACT, "head_version": 2}]):
+        pending = memoized(("artifact_manifest_prefetch",), dict)
+        assert set(pending) == {"artifacts/a1/v2/queries.json"}

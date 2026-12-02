@@ -247,6 +247,33 @@ def _answered_in_fresh_scope(fn: Callable[..., Callable[[], dict]]) -> Callable[
     return run
 
 
+class _CatalogOnce:
+    def __init__(self, read: Callable[[], Any]) -> None:
+        self._read = read
+        self._lock = threading.Lock()
+        self._rows: list[dict[str, Any]] | None = None
+
+    def list_all(self) -> list[dict[str, Any]]:
+        from src.artifacts.queries import remote_catalog_snapshot
+
+        with self._lock:
+            if self._rows is None:
+                self._rows = remote_catalog_snapshot(self._read())[0]
+            return self._rows
+
+
+_REMOTE_GATE: contextvars.ContextVar[_CatalogOnce | None] = contextvars.ContextVar("artifact_remote_gate", default=None)
+
+
+def _remote_gate_scope(fn: Callable[..., Any]) -> Callable[..., Any]:
+    @functools.wraps(fn)
+    def scoped(self: LiveDataService, *args: Any, **kwargs: Any) -> Any:
+        with self.remote_gate_batch():
+            return fn(self, *args, **kwargs)
+
+    return scoped
+
+
 def _lapse_message(resolution: Any) -> str:
     return getattr(resolution, "message", None) or _LAPSE_TEXT[resolution.lapse]
 
@@ -380,29 +407,33 @@ class LiveDataService:
         return memoized(key, lambda: self._current_manifest(artifact), on=self.repo)
 
     def _current_manifest(self, artifact: dict) -> Manifest:
-        if not manifest_cache.enabled():
+        generation = manifest_cache.admit()
+        if generation is None:
             return self._load_manifest(artifact)
         remote_allowed = bool(artifact.get("remote_allowed"))
         try:
             catalog = self.catalog
             namespace = manifest_cache.identity(catalog)
+            version = self._manifest_version(artifact)
             rows, fingerprint = (
-                ([], None) if remote_allowed else manifest_cache.remote_snapshot(namespace, catalog.list_all)
+                ([], None)
+                if remote_allowed
+                else manifest_cache.remote_snapshot(namespace, catalog.list_all, generation)
             )
-            key = (
-                manifest_cache.identity(self.repo),
-                manifest_cache.identity(self.store),
-                namespace,
-                artifact["id"],
-                artifact.get("head_version"),
-                remote_allowed,
-                fingerprint,
-                manifest_cache.settings_key(),
-            )
+            key = (version, namespace, fingerprint, manifest_cache.settings_key())
         except Exception:
             log.warning("artifacts: no kept manifest for %s; validating it now", artifact.get("id"), exc_info=True)
-            return self._load_manifest(artifact)
-        return manifest_cache.lookup(key, lambda: self._load_manifest(artifact, catalog=rows))
+            return manifest_cache.uncached(lambda: self._load_manifest(artifact))
+        return manifest_cache.lookup(key, version, generation, lambda: self._load_manifest(artifact, catalog=rows))
+
+    def _manifest_version(self, artifact: dict) -> tuple[Any, ...]:
+        return (
+            manifest_cache.identity(self.repo),
+            manifest_cache.identity(self.store),
+            artifact["id"],
+            artifact.get("head_version"),
+            bool(artifact.get("remote_allowed")),
+        )
 
     @contextlib.contextmanager
     def prefetch_manifests(self, artifacts: Sequence[dict]) -> Iterator[None]:
@@ -413,8 +444,11 @@ class LiveDataService:
             return
         pending = memoized(("artifact_manifest_prefetch",), dict)
         created: dict[str, Future] = {}
+        kept = manifest_cache.enabled()
         try:
             for artifact in artifacts:
+                if kept and manifest_cache.holds(self._manifest_version(artifact)):
+                    continue
                 version = self._head_version(artifact)
                 key = (version or {}).get("queries_key")
                 if not key:
@@ -903,6 +937,7 @@ class LiveDataService:
 
     @read_fresh
     @_answered_in_fresh_scope
+    @_remote_gate_scope
     def refresh_shared(
         self,
         artifact: dict,
@@ -1248,6 +1283,7 @@ class LiveDataService:
 
     @read_fresh
     @_answered_in_fresh_scope
+    @_remote_gate_scope
     def refresh_viewer(
         self,
         artifact: dict,
@@ -2484,6 +2520,17 @@ class LiveDataService:
             )
         return None
 
+    @contextlib.contextmanager
+    def remote_gate_batch(self) -> Iterator[None]:
+        if _REMOTE_GATE.get() is not None or not manifest_cache.enabled():
+            yield
+            return
+        token = _REMOTE_GATE.set(_CatalogOnce(lambda: self.catalog.list_all()))
+        try:
+            yield
+        finally:
+            _REMOTE_GATE.reset(token)
+
     def assert_remote_at_run(self, artifact: dict, query: Any, sql: str, tables: Sequence[str] | None) -> None:
         if query.certified is None and not manifest_cache.enabled():
             return
@@ -2496,7 +2543,7 @@ class LiveDataService:
             return
         from src.artifacts.queries import remote_refusal
 
-        catalog = self.catalog
+        catalog = _REMOTE_GATE.get() or self.catalog
         if input_names:
             from src.semantic.certified_query_inputs import InputSkippingCatalog
 
@@ -2530,12 +2577,15 @@ class LiveDataService:
         return self._identity({"data_identity_user_id": identity_user_id})
 
     @read_fresh
-    def check_row_cap(self, query: Any, identity: dict, *, timeout_s: int) -> None:
+    def check_row_cap(self, query: Any, identity: dict, *, timeout_s: int, artifact: dict | None = None) -> None:
         from app.auth.elevation import run_unnarrowed
 
         def run() -> None:
             with certified_entries.run_scope():
-                self._run(query, identity, shared_identity=True, sql=self._executable_sql(query), timeout_s=timeout_s)
+                sql = self._executable_sql(query)
+                if artifact is not None and manifest_cache.enabled():
+                    self._assert_remote_allowed(artifact, sql, self._tables_of(query) or [])
+                self._run(query, identity, shared_identity=True, sql=sql, timeout_s=timeout_s)
 
         run_unnarrowed(run)
 

@@ -15,9 +15,9 @@ log = logging.getLogger(__name__)
 
 SWITCH = "artifact_live_direct"
 MAX_ENTRIES = 256
-MAX_FLIGHTS = 64
 MAX_CATALOGS = 16
 FINGERPRINT_TTL_S = 30.0
+FLIGHT_WAIT_S = 120.0
 
 _clock: Callable[[], float] = time.monotonic
 
@@ -33,9 +33,10 @@ class _Flight:
 
 _lock = threading.Lock()
 _entries: LRUCache = LRUCache(maxsize=MAX_ENTRIES)
+_versions: LRUCache = LRUCache(maxsize=MAX_ENTRIES)
 _flights: dict[Hashable, _Flight] = {}
 _snapshots: LRUCache = LRUCache(maxsize=MAX_CATALOGS)
-_state: dict[str, Any] = {"generation": 0, "observed": None}
+_state: dict[str, Any] = {"generation": 0, "observed": None, "running": 0}
 
 
 def _record(phase: str, started: float) -> None:
@@ -47,6 +48,7 @@ def _record(phase: str, started: float) -> None:
 def _reset_locked() -> None:
     _state["generation"] += 1
     _entries.clear()
+    _versions.clear()
     _flights.clear()
     _snapshots.clear()
 
@@ -56,7 +58,17 @@ def clear() -> None:
         _reset_locked()
 
 
-def enabled() -> bool:
+def _config_revision() -> Hashable:
+    try:
+        from app.instance_config import config_revision
+
+        return config_revision()
+    except Exception:
+        log.warning("artifacts: could not read the configuration revision", exc_info=True)
+        return None
+
+
+def admit() -> int | None:
     from app import switches
 
     try:
@@ -64,11 +76,26 @@ def enabled() -> bool:
     except Exception:
         log.warning("artifacts: could not read the %s switch; validating every manifest", SWITCH, exc_info=True)
         on = False
+    observed = (on, _config_revision())
     with _lock:
-        if _state["observed"] is not on:
-            _state["observed"] = on
+        if _state["observed"] != observed:
+            _state["observed"] = observed
             _reset_locked()
-    return on
+        return _state["generation"] if on else None
+
+
+def enabled() -> bool:
+    return admit() is not None
+
+
+def in_flight() -> int:
+    with _lock:
+        return int(_state["running"])
+
+
+def holds(version: Hashable) -> bool:
+    with _lock:
+        return version in _versions
 
 
 def identity(source: object) -> Hashable:
@@ -78,13 +105,12 @@ def identity(source: object) -> Hashable:
     return store_identity(unscoped(source))
 
 
-def remote_snapshot(namespace: Hashable, read: Callable[[], Any]) -> tuple[list[dict[str, Any]], str]:
+def remote_snapshot(namespace: Hashable, read: Callable[[], Any], generation: int) -> tuple[list[dict[str, Any]], str]:
     from src.artifacts.queries import remote_catalog_snapshot
 
     now = _clock()
     with _lock:
-        generation = _state["generation"]
-        held = _snapshots.get(namespace)
+        held = _snapshots.get(namespace) if _state["generation"] == generation else None
         if held is not None and held[0] > now:
             return held[1], held[2]
     rows, fingerprint = remote_catalog_snapshot(read())
@@ -106,47 +132,92 @@ def settings_key() -> tuple[Any, ...]:
     )
 
 
-def lookup(key: Hashable, validate: Callable[[], Manifest]) -> Manifest:
+def _validated(validate: Callable[[], Manifest]) -> Manifest:
     started = time.perf_counter()
+    try:
+        return validate()
+    except BaseException:
+        _record("manifest_validate_failed", started)
+        raise
+    finally:
+        _record("manifest_validate", started)
+
+
+def uncached(validate: Callable[[], Manifest]) -> Manifest:
+    started = time.perf_counter()
+    try:
+        return _validated(validate)
+    finally:
+        _record("manifest_cache_miss", started)
+
+
+def lookup(key: Hashable, version: Hashable, generation: int, validate: Callable[[], Manifest]) -> Manifest:
+    started = time.perf_counter()
+    found = flight = None
+    owner = False
     with _lock:
-        generation = _state["generation"]
-        found = _entries.get(key)
-        flight = None if found is not None else _flights.get(key)
-        owner = found is None and flight is None and len(_flights) < MAX_FLIGHTS
-        if owner:
-            flight = _flights[key] = _Flight()
+        if _state["generation"] == generation:
+            found = _entries.get(key)
+            flight = None if found is not None else _flights.get(key)
+            owner = found is None and flight is None
+            if owner:
+                flight = _flights[key] = _Flight()
+                _state["running"] += 1
     if found is not None:
         served = copy.deepcopy(found)
         _record("manifest_cache_hit", started)
         return served
-    if flight is None:
-        value = validate()
-        _record("manifest_validate", started)
-        return value
-    if not owner:
-        flight.done.wait()
-        if flight.error is not None:
-            raise flight.error
-        assert flight.value is not None
-        served = copy.deepcopy(flight.value)
-        _record("manifest_cache_wait", started)
-        return served
     try:
-        value = validate()
+        if flight is None:
+            return _validated(validate)
+        if owner:
+            return _own(key, version, generation, flight, validate)
+        return _join(flight, validate)
+    finally:
+        _record("manifest_cache_miss", started)
+
+
+def _retire_locked(key: Hashable, flight: _Flight) -> None:
+    if _flights.get(key) is flight:
+        del _flights[key]
+    _state["running"] -= 1
+    flight.done.set()
+
+
+def _own(
+    key: Hashable, version: Hashable, generation: int, flight: _Flight, validate: Callable[[], Manifest]
+) -> Manifest:
+    try:
+        value = _validated(validate)
     except BaseException as exc:
         with _lock:
             flight.error = exc
-            if _flights.get(key) is flight:
-                del _flights[key]
-            flight.done.set()
+            _retire_locked(key, flight)
         raise
-    kept = copy.deepcopy(value)
-    with _lock:
-        flight.value = kept
-        if _state["generation"] == generation:
-            _entries[key] = kept
-        if _flights.get(key) is flight:
-            del _flights[key]
-        flight.done.set()
-    _record("manifest_validate", started)
+    kept: Manifest | None = None
+    try:
+        kept = copy.deepcopy(value)
+    except Exception:
+        log.warning("artifacts: a validated manifest could not be copied, so it is not kept", exc_info=True)
+    finally:
+        with _lock:
+            flight.value = kept
+            if kept is not None and _state["generation"] == generation:
+                _entries[key] = kept
+                _versions[version] = True
+            _retire_locked(key, flight)
     return value
+
+
+def _join(flight: _Flight, validate: Callable[[], Manifest]) -> Manifest:
+    started = time.perf_counter()
+    if not flight.done.wait(FLIGHT_WAIT_S):
+        log.warning("artifacts: a manifest validation did not finish in %ss; validating again", FLIGHT_WAIT_S)
+        return _validated(validate)
+    if flight.error is not None:
+        raise flight.error
+    if flight.value is None:
+        return _validated(validate)
+    served = copy.deepcopy(flight.value)
+    _record("manifest_cache_wait", started)
+    return served
