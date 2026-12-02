@@ -15,8 +15,8 @@ from sqlalchemy import exc as sa_exc
 from app.api._display_name import normalize_display_name, require_visible_display_name
 from app.api.data_apps_identity import revoke_account_credentials
 from app.auth.access import is_user_admin, require_admin
-from app.auth.group_sources import group_labels
 from app.auth.dependencies import _get_db
+from app.auth.group_sources import group_labels
 from app.auth.super_admin import (
     guard_listed_email,
     guard_protected_account,
@@ -31,9 +31,9 @@ from app.auth.super_admin import (
     with_listed_super_admin_membership,
 )
 from app.auth.token_hash import ADMIN_RESET_TOKEN_PREFIX, hash_token
+from src import owned_groups
 from src.audit_helpers import client_kind_from_user, log_safe
 from src.db import SYSTEM_ADMIN_GROUP
-from src import owned_groups
 from src.password_policy import PASSWORD_TOO_SHORT_MESSAGE, password_too_short
 from src.product_events import emit as product_events
 from src.repositories import (
@@ -487,6 +487,7 @@ async def get_user(
     """Single-user payload used by the /admin/users/{id} detail page header
     and the account-status block. Same shape as the list endpoint, so the
     page can reuse the same response shape."""
+
     def load() -> UserResponse | None:
         target = users_repo().get_by_id(user_id)
         if not target:
@@ -780,9 +781,7 @@ def _purge_user_chat_data(
         from app.chat.persistence import ChatRepository
 
         chat_repo = ChatRepository(conn)
-        chat_ids = [
-            s.id for s in chat_repo.list_sessions(user_email, include_archived=True, include_profiled=True)
-        ]
+        chat_ids = [s.id for s in chat_repo.list_sessions(user_email, include_archived=True, include_profiled=True)]
         sessions_purged = chat_repo.hard_delete_user_sessions(user_email)
     except Exception:
         logger.exception("GDPR purge: chat_repo.hard_delete_user_sessions failed for %s", user_email)
@@ -1328,7 +1327,9 @@ class AccountMergeResponse(BaseModel):
     )
     default_agent_disabled: dict[str, int] = Field(
         description="Per table, the enabled schedules and inbound triggers of the default agent of a merged account "
-        "that was already deactivated before the merge, switched off because a default agent cannot be paused."
+        "that was already deactivated before the merge, and of a separate assistant still bound to it, switched off "
+        "before they move or merge because a default agent cannot be paused; `agent_trigger_secrets_revoked` counts "
+        "the inbound triggers of those agents whose signing secret was revoked, so earlier senders stay refused."
     )
     assistant_merged: dict[str, int] = Field(
         default_factory=dict,

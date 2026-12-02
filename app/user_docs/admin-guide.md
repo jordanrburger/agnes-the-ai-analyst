@@ -453,7 +453,10 @@ What to know before you run them:
     admin or the person resumes them. Its default agent cannot be paused, so
     its schedules and inbound triggers are switched off
     (`default_agent_disabled`) before it moves or merges like any
-    duplicate's personal assistant (see below).
+    duplicate's personal assistant (see below). The same happens to a
+    separate assistant still bound to it, and the signing secrets of both
+    agents' inbound triggers are revoked, so earlier senders are refused
+    until the owner rotates the secret.
   - Its workflows move paused (`workflows_paused`); the person resumes them
     as their owner. Copies of agents that a workflow uses are not paused:
     they run only through their workflow, which is paused.

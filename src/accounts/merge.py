@@ -256,17 +256,30 @@ def _moved_to(conn: Connection, agent_ids: list[str], survivor_id: str) -> int:
     return int(count or 0)
 
 
-def _disable_default_agent_automation(conn: Connection, merged: dict) -> dict[str, int]:
+def _disable_assistant_automation(conn: Connection, merged: dict, assistants: _Assistants | None) -> dict[str, int]:
     if merged.get("active", True):
         return {}
     from src.repositories import agent_triggers_repo
     from src.repositories.agent_schedules_pg import update_on as update_schedule_on
 
-    owned = "SELECT id FROM agents WHERE owner_user_id = :id AND is_default AND deleted_at IS NULL"
+    legacy = [assistants.bound[1]] if assistants is not None and assistants.bound[1] else []
+    agent_ids = (
+        conn.execute(
+            sa.text(
+                "SELECT id FROM agents WHERE deleted_at IS NULL AND owner_user_id = :id "
+                "AND (is_default OR id = ANY(:legacy)) ORDER BY id"
+            ),
+            {"id": merged["id"], "legacy": legacy},
+        )
+        .scalars()
+        .all()
+    )
+    if not agent_ids:
+        return {}
     schedules = (
         conn.execute(
-            sa.text(f"SELECT id FROM agent_schedules WHERE enabled AND agent_id IN ({owned}) ORDER BY id"),
-            {"id": merged["id"]},
+            sa.text("SELECT id FROM agent_schedules WHERE enabled AND agent_id = ANY(:ids) ORDER BY id"),
+            {"ids": list(agent_ids)},
         )
         .scalars()
         .all()
@@ -275,8 +288,8 @@ def _disable_default_agent_automation(conn: Connection, merged: dict) -> dict[st
         update_schedule_on(conn, schedule_id, {"enabled": False})
     triggers = (
         conn.execute(
-            sa.text(f"SELECT id FROM agent_triggers WHERE enabled AND agent_id IN ({owned}) ORDER BY id"),
-            {"id": merged["id"]},
+            sa.text("SELECT id FROM agent_triggers WHERE enabled AND agent_id = ANY(:ids) ORDER BY id"),
+            {"ids": list(agent_ids)},
         )
         .scalars()
         .all()
@@ -284,7 +297,18 @@ def _disable_default_agent_automation(conn: Connection, merged: dict) -> dict[st
     trigger_repo = agent_triggers_repo()
     for trigger_id in triggers:
         trigger_repo.update_on(conn, trigger_id, enabled=False)
-    disabled = {"agent_schedules": len(schedules), "agent_triggers": len(triggers)}
+    revoked = conn.execute(
+        sa.text(
+            "UPDATE agent_triggers SET secret_enc = decode('', 'hex'), updated_at = now() "
+            "WHERE agent_id = ANY(:ids) AND octet_length(secret_enc) > 0"
+        ),
+        {"ids": list(agent_ids)},
+    ).rowcount
+    disabled = {
+        "agent_schedules": len(schedules),
+        "agent_triggers": len(triggers),
+        "agent_trigger_secrets_revoked": int(revoked or 0),
+    }
     return {table: count for table, count in disabled.items() if count}
 
 
@@ -747,7 +771,7 @@ def _merge_rows(
     inactive_credentials = _revoke_inactive_credentials(conn, merged, now)
     phone_numbers_released = _release_phone_numbers(conn, merged)
     paused_agents = _pause_inactive_agents(conn, merged, actor_id, now)
-    default_agent_disabled = _disable_default_agent_automation(conn, merged)
+    default_agent_disabled = _disable_assistant_automation(conn, merged, assistants)
     workflows_paused = _pause_inactive_workflows(conn, merged)
     stale_tokens = _revoke_stale_oauth_tokens(conn, merged, now)
     conn.execute(

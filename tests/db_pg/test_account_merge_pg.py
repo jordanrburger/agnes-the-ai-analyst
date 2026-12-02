@@ -972,7 +972,11 @@ def test_merging_an_already_deactivated_duplicate_releases_its_phone_numbers_and
     body = merged.json()
     assert body["deactivated_credentials_revoked"] == {"user_phone_pins": 1, "phone_enrolment_challenges": 1}
     assert (body["phone_numbers_released"], body["agents_paused"], body["workflows_paused"]) == (1, 1, 1)
-    assert body["default_agent_disabled"] == {"agent_schedules": 1, "agent_triggers": 1}
+    assert body["default_agent_disabled"] == {
+        "agent_schedules": 1,
+        "agent_triggers": 1,
+        "agent_trigger_secrets_revoked": 1,
+    }
     assert "user_phone_numbers.user_id" not in body["kept_by_policy"] | body["moved"]
     assert {"user_phone_pins.user_id", "phone_enrolment_challenges.user_id"} <= set(body["kept_by_policy"])
     assert phones.number_owner("+15550100") is None
@@ -1507,6 +1511,78 @@ def test_merge_folds_a_separate_chief_of_staff_of_either_account_and_its_links_k
     assert _scalar(env, moved) == f"{kept},{kept}"
     for ref in (survivor_legacy, "chief-of-staff", gone):
         assert agents_repo().get_runnable_by_slug("analyst1", ref)["id"] == kept
+
+
+def test_merging_a_deactivated_duplicate_turns_off_its_legacy_assistants_automation_before_the_fold(env, monkeypatch):
+    import hashlib
+    import hmac
+    import time
+
+    from cryptography.fernet import Fernet
+
+    import app.api.agent_triggers as triggers_api
+    import app.api.users as users_api
+    from app.secrets_vault import decrypt_optional, encrypt_secret
+    from src.repositories import agent_schedules_repo
+
+    monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+    monkeypatch.setattr(triggers_api, "_inbound_enabled", lambda: True)
+
+    async def stopped(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(users_api, "stop_user_sessions", stopped)
+    _switch_on(env)
+    _chief_of_staff_on(monkeypatch)
+    kept, _ = _assistant(env, "analyst1", ORIGINAL, "I run analytics.")
+    _assistant(env, "dup1", DUPLICATE, "I like short answers.")
+    legacy = _legacy_assistant(env, "dup1", "chief-of-staff-dup")
+    agent_schedules_repo().create(
+        id="s-legacy", agent_id=legacy, name="Brief", schedule="daily 09:00", prompt="Brief me."
+    )
+    secret = "old-sender-secret"
+    with env.engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO agent_triggers (id, agent_id, name, verifier, secret_enc, prompt_template, created_by) "
+                "VALUES ('trg-legacy', :legacy, 'inbound', 'agnes', :secret, 'p', 'dup1')"
+            ),
+            {"legacy": legacy, "secret": encrypt_secret(secret)},
+        )
+    assert env.client.post("/api/users/dup1/deactivate", headers=env.admin).status_code == 200
+
+    merged = _api_merge(env, keep_email="survivor")
+
+    assert merged.status_code == 200, merged.text
+    body = merged.json()
+    assert body["default_agent_disabled"] == {
+        "agent_schedules": 1,
+        "agent_triggers": 1,
+        "agent_trigger_secrets_revoked": 1,
+    }
+    assert legacy in body["assistants_retired"]
+    moved = "SELECT agent_id || ':' || enabled FROM {table} WHERE id = :id"
+    assert _scalar(env, moved.format(table="agent_schedules"), id="s-legacy") == f"{kept}:false"
+    assert _scalar(env, moved.format(table="agent_triggers"), id="trg-legacy") == f"{kept}:false"
+    stored = _scalar(env, "SELECT secret_enc FROM agent_triggers WHERE id = 'trg-legacy'")
+    assert decrypt_optional(stored) is None
+    with env.engine.begin() as conn:
+        conn.execute(sa.text("UPDATE agent_triggers SET enabled = TRUE WHERE id = 'trg-legacy'"))
+    payload = json.dumps({"ticket": "T-1"}).encode()
+    stamp = str(int(time.time()))
+    signature = hmac.new(secret.encode(), stamp.encode() + b"." + payload, hashlib.sha256).hexdigest()
+    fired = env.client.post(
+        "/api/v1/triggers/trg-legacy/fire",
+        content=payload,
+        headers={
+            "X-Agnes-Signature": f"sha256={signature}",
+            "X-Agnes-Timestamp": stamp,
+            "X-Agnes-Event": "ticket.created",
+            "X-Agnes-Delivery": "d-1",
+            "Content-Type": "application/json",
+        },
+    )
+    assert fired.status_code == 401, fired.text
 
 
 def test_merge_with_the_chief_of_staff_switch_off_leaves_both_assistants_as_before(env):
