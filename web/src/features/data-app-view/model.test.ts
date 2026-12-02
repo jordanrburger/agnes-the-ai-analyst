@@ -14,8 +14,12 @@ import {
   navigateMessage,
   locationFromFrame,
   locationLabel,
+  agnesSearch,
+  passKey,
+  passParams,
   pinnableTabs,
   tabsOf,
+  withPass,
 } from './model'
 
 const pathApp = { url: '/apps/my-app/', slug: 'my-app', myRole: 'owner' }
@@ -198,10 +202,82 @@ describe('locationFromFrame', () => {
         period: 'Oct 2026',
         company: 7,
       }),
-    ).toEqual({ tab: 'balance-sheet', title: 'Balance sheet', period: 'Oct 2026', company: null })
+    ).toEqual({
+      tab: 'balance-sheet',
+      title: 'Balance sheet',
+      period: 'Oct 2026',
+      company: null,
+      params: null,
+    })
     expect(locationFromFrame({ type: 'agnes:ready' })).toBeNull()
     expect(locationFromFrame('agnes:location')).toBeNull()
     expect(locationFromFrame({ type: 'agnes:location', tab: 'x'.repeat(129) })?.tab).toBeNull()
+  })
+})
+
+describe('location params', () => {
+  it("keeps the app's plain parameters and drops Agnes's own keys and anything unsafe", () => {
+    expect(
+      locationFromFrame({
+        type: 'agnes:location',
+        tab: 'closing',
+        params: {
+          lens: 'checks',
+          entity: 'ACME',
+          tab: 'other',
+          flag: 'f1',
+          ask: 'hi',
+          chat: 'c1',
+          next: 'https://example.com/?x=1',
+          Upper: 'x',
+          count: 3,
+        },
+      })?.params,
+    ).toEqual({ lens: 'checks', entity: 'ACME' })
+  })
+
+  it('tells "the app said nothing" (null) from "the app has no parameters here" ({})', () => {
+    expect(locationFromFrame({ type: 'agnes:location', tab: 'closing' })?.params).toBeNull()
+    expect(locationFromFrame({ type: 'agnes:location', tab: 'closing', params: ['x'] })?.params).toBeNull()
+    expect(locationFromFrame({ type: 'agnes:location', tab: 'closing', params: {} })?.params).toEqual({})
+  })
+
+  it('keeps at most five parameters', () => {
+    const many = Object.fromEntries(Array.from({ length: 8 }, (_, i) => [`p${i}`, 'v']))
+    expect(Object.keys(passParams(many) ?? {})).toHaveLength(5)
+  })
+})
+
+describe('address round-trip', () => {
+  it('opens the tab at the step the address carries, the tab path winning on a clash', () => {
+    expect(withPass('/app/closing', { lens: 'checks' })).toBe('/app/closing?lens=checks')
+    expect(withPass('/app/financials?lens=income#top', { lens: 'checks', entity: 'ACME' })).toBe(
+      '/app/financials?lens=income&entity=ACME#top',
+    )
+    expect(withPass('/app/closing', undefined)).toBe('/app/closing')
+  })
+
+  it("mirrors the app's step into Agnes's address and hands it back on reload", () => {
+    // The app reports where it is…
+    const reported = locationFromFrame({
+      type: 'agnes:location',
+      tab: 'closing',
+      params: { lens: 'reconcile', entity: 'ACME' },
+    })!
+    // …Agnes writes it next to its own keys, replacing the parameters of the step before…
+    const before = { tab: 'closing', chat: 'c1', flag: 'f1', lens: 'checks', focus: 'ACME' }
+    const address = { ...agnesSearch(before), tab: 'closing', ...reported.params }
+    expect(address).toEqual({ tab: 'closing', chat: 'c1', flag: 'f1', lens: 'reconcile', entity: 'ACME' })
+    // …and a reload or a shared link of that address opens the app on the same step.
+    const query = new URLSearchParams(address as Record<string, string>).toString()
+    const reopened = passParams(Object.fromEntries(new URLSearchParams(query)))
+    expect(withPass('/app/closing', reopened)).toBe('/app/closing?lens=reconcile&entity=ACME')
+  })
+
+  it('compares parameter sets regardless of order', () => {
+    expect(passKey({ b: '2', a: '1' })).toBe(passKey({ a: '1', b: '2' }))
+    expect(passKey(undefined)).toBe('')
+    expect(passKey({ a: '1' })).not.toBe(passKey({ a: '2' }))
   })
 })
 
@@ -214,6 +290,7 @@ describe('locationLabel', () => {
         title: 'Cash management',
         period: 'Oct 2026',
         company: 'Group',
+        params: null,
       }),
     ).toBe('Cash management · Oct 2026 · Group')
   })

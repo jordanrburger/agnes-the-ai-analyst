@@ -64,8 +64,12 @@ import {
   FRAME_MENU_TYPE,
   FRAME_NAVIGATE_WAIT_MS,
   FRAME_THEME_TYPE,
+  agnesSearch,
   locationFromFrame,
   locationLabel,
+  passKey,
+  passParams,
+  withPass,
   type FrameLocation,
   frameAskAllowed,
   askFromFrame,
@@ -96,6 +100,8 @@ interface ViewSearch {
   chat?: string
   settings?: AppSheetSection
   ops?: AppOpsTab
+  /** The app's own plain parameters for the page (a step, a company), handed to it when it opens. */
+  [key: string]: string | undefined
 }
 
 export const Route = createFileRoute('/apps/view/$slug')({
@@ -104,6 +110,7 @@ export const Route = createFileRoute('/apps/view/$slug')({
     ...(typeof raw.chat === 'string' && raw.chat ? { chat: raw.chat.slice(0, 128) } : {}),
     ...(isAppSheetSection(raw.settings) ? { settings: raw.settings } : {}),
     ...(isAppOpsTab(raw.ops) ? { ops: raw.ops } : {}),
+    ...passParams(raw),
   }),
   remountDeps: ({ params }) => params.slug,
   component: DataAppViewRoute,
@@ -178,10 +185,17 @@ function DataAppViewRoute() {
   const needsGrant = running && !!app && !isIsolatedOrigin(app.url) && app.my_role === 'owner'
   const grant = usePreviewGrant(api, slug, needsGrant, attempt)
 
+  // The app's own parameters in Agnes's address: where the app was opened, or where it reported
+  // it moved to since (see onLocation), so a reload, Back or a shared link opens the app there.
+  const urlPass = passParams(search)
+  const urlPassKey = passKey(urlPass)
+  const urlPassRef = useRef(urlPass)
+  urlPassRef.current = urlPass
   const sheetHref = (section: AppSheetSection) => {
     const params = new URLSearchParams()
     if (search.tab) params.set('tab', search.tab)
     if (search.chat) params.set('chat', search.chat)
+    Object.entries(urlPass ?? {}).forEach(([key, value]) => params.set(key, value))
     params.set('settings', section)
     return `/apps/view/${encodeURIComponent(slug)}?${params.toString()}`
   }
@@ -217,6 +231,11 @@ function DataAppViewRoute() {
   const activeTabId = activeTab?.id ?? null
   const [frameTabId, setFrameTabId] = useState<string | null>(activeTabId)
   const [frameVisit, setFrameVisit] = useState(0)
+  // The parameters the frame was opened with. The address follows the app as it moves, but the frame
+  // keeps the address it loaded, so mirroring a step into the address never reloads the app.
+  const [framePass, setFramePass] = useState(urlPass)
+  const seenPass = useRef({ tab: search.tab, key: urlPassKey })
+  const mirrored = useRef(new Set<string>())
   const frameTabRef = useRef(activeTabId)
   const frameShows = useRef<string | null>(activeTabId)
   const navigatesInPlace = useRef(false)
@@ -245,9 +264,12 @@ function DataAppViewRoute() {
         setFrameVisit((visit) => visit + 1)
       frameTabRef.current = tab
       frameShows.current = tab
+      setFramePass(urlPassRef.current)
       setFrameTabId(tab)
     }
-    const path = activeTabId === null ? undefined : tabPaths.current.get(activeTabId)
+    const declaredPath = activeTabId === null ? undefined : tabPaths.current.get(activeTabId)
+    const path =
+      declaredPath === undefined ? undefined : withPass(declaredPath, urlPassRef.current)
     const frame = canvasWindow()
     const origin = frameTargetOrigin.current
     if (
@@ -269,6 +291,51 @@ function DataAppViewRoute() {
     reload(activeTabId)
   }, [activeTabId])
   useEffect(() => () => window.clearTimeout(arrivalTimer.current), [])
+  // The same page with other parameters from a link (or Back to an address the app left): show the
+  // app there. Tab changes are the effect above's; the app's own moves were mirrored, not linked.
+  useEffect(() => {
+    const before = seenPass.current
+    seenPass.current = { tab: search.tab, key: urlPassKey }
+    // An address this page wrote itself from the app's reports (they can arrive faster than the
+    // router commits them) is where the app already is.
+    const own = mirrored.current.delete(`${search.tab ?? ''}|${urlPassKey}`)
+    if (own || before.tab !== search.tab || before.key === urlPassKey || activeTabId === null)
+      return
+    mirrored.current.clear()
+    const tab = activeTabId
+    const pass = urlPassRef.current
+    window.clearTimeout(arrivalTimer.current)
+    setLocation(null)
+    const reopen = () => {
+      arriving.current = null
+      navigatesInPlace.current = false
+      // The frame may still be the page it first loaded while the app has moved to this one.
+      frameTabRef.current = tab
+      frameShows.current = tab
+      setFrameTabId(tab)
+      setFramePass(pass)
+      setFrameVisit((visit) => visit + 1)
+    }
+    const declaredPath = tabPaths.current.get(tab)
+    const frame = canvasWindow()
+    const origin = frameTargetOrigin.current
+    if (
+      navigatesInPlace.current &&
+      declaredPath !== undefined &&
+      frameShows.current === tab &&
+      frame !== null &&
+      origin !== null
+    ) {
+      arriving.current = tab
+      frame.postMessage(navigateMessage(tab, withPass(declaredPath, pass)), origin)
+      arrivalTimer.current = window.setTimeout(() => {
+        if (arriving.current === tab) reopen()
+      }, FRAME_NAVIGATE_WAIT_MS)
+      return
+    }
+    reopen()
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs when the address's parameters change
+  }, [search.tab, urlPassKey])
   const opsOpen = search.ops !== undefined
   useEffect(() => {
     if (!opsOpen) return
@@ -277,6 +344,7 @@ function DataAppViewRoute() {
     navigatesInPlace.current = false
     frameTabRef.current = activeTabId
     frameShows.current = activeTabId
+    setFramePass(urlPassRef.current)
     setFrameTabId(activeTabId)
   }, [opsOpen, activeTabId])
   const frameTab = declared.find((tab) => tab.id === frameTabId && tab.id !== ROOT_TAB) ?? activeTab
@@ -295,6 +363,7 @@ function DataAppViewRoute() {
   const appParams = new URLSearchParams()
   if (search.tab) appParams.set('tab', search.tab)
   if (search.chat) appParams.set('chat', search.chat)
+  Object.entries(urlPass ?? {}).forEach(([key, value]) => appParams.set(key, value))
   const appQuery = appParams.toString()
   const appHref = `/apps/view/${encodeURIComponent(slug)}${appQuery ? `?${appQuery}` : ''}`
   const setOps = (tab: AppOpsTab) =>
@@ -521,9 +590,19 @@ function DataAppViewRoute() {
     }
     setLocation(next)
     frameShows.current = tab
-    if (tab === null || !knownTabs.current.has(tab) || tab === currentTab.current) return
-    reportedTab.current = tab
-    void navigate({ search: (prev) => ({ ...prev, tab }), replace: true })
+    if (tab === null || !knownTabs.current.has(tab)) return
+    const sameTab = tab === currentTab.current
+    // The app's parameters for where it is now. An app that doesn't report them keeps the address's
+    // own on the same page; parameters never carry over to another page.
+    const have = urlPassRef.current
+    const reported = next.params ?? (sameTab ? (have ?? {}) : {})
+    const want = Object.keys(reported).length > 0 ? reported : undefined
+    if (sameTab && passKey(want) === passKey(have)) return
+    if (!sameTab) reportedTab.current = tab
+    seenPass.current = { tab, key: passKey(want) }
+    if (mirrored.current.size > 20) mirrored.current.clear()
+    mirrored.current.add(`${tab}|${passKey(want)}`)
+    void navigate({ search: (prev) => ({ ...agnesSearch(prev), tab, ...want }), replace: true })
   }
   menuShownRef.current = menuShown
   const menuTold = useRef(false)
@@ -936,6 +1015,7 @@ function DataAppViewRoute() {
             onRetry={() => {
               frameTabRef.current = currentTab.current
               frameShows.current = currentTab.current
+              setFramePass(urlPassRef.current)
               setFrameTabId(currentTab.current)
               setAttempt((n) => n + 1)
             }}
@@ -960,7 +1040,7 @@ function DataAppViewRoute() {
             </AppLink>
           ) : null
         const canvas = frameTab
-          ? open(frameTab.path, `${entity.name} — ${frameTab.label}`)
+          ? open(withPass(frameTab.path, framePass), `${entity.name} — ${frameTab.label}`)
           : open('', entity.name)
         return withAsk(
           <>
