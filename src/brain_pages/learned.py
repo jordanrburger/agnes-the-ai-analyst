@@ -159,9 +159,12 @@ def _decider(viewer: Viewer, actor: Any) -> str | None:
 def _sources(viewer: Viewer, proposal_ids: Iterable[str]) -> dict[str, list[dict[str, Any]]]:
     from app.api.memory_review import chat_access
     from src.corporate_memory.evidence_links import chat_thread_ids, chats_by_id, conversation_url
+    from src.corporate_memory.review import hidden_proposal_ids
     from src.repositories import improvement_proposals_repo
 
     wanted = list(dict.fromkeys(p for p in proposal_ids if p))
+    held = hidden_proposal_ids(wanted, str(viewer.user["id"])) if wanted else set()
+    wanted = [p for p in wanted if p not in held]
     if not wanted:
         return {}
     rows = improvement_proposals_repo().evidence_for_proposals(wanted, limit=EVIDENCE_LIMIT, reader=org_reader())
@@ -277,8 +280,11 @@ def _visible_revisions(viewer: Viewer, since: datetime) -> tuple[list[dict], dic
 
 
 def _revision_events(viewer: Viewer, since: datetime) -> tuple[list[dict], dict[str, dict], bool]:
+    from src.corporate_memory.review import hidden_proposal_ids
+
     shown, current, cut = _visible_revisions(viewer, since)
     proposals = _proposals(str(r["proposal_id"]) for r in shown if r.get("proposal_id"))
+    held = hidden_proposal_ids(list(proposals), str(viewer.user["id"])) if proposals else set()
     sources = _sources(viewer, (str(r["proposal_id"]) for r in shown if r.get("proposal_id")))
     events = []
     for row in shown:
@@ -295,7 +301,7 @@ def _revision_events(viewer: Viewer, since: datetime) -> tuple[list[dict], dict[
             at=row["created_at"],
             fact=row.get("statement") or row.get("title") or "",
             item_id=str(row["item_id"]),
-            reason=(proposal or {}).get("decision_note"),
+            reason=None if str(row.get("proposal_id") or "") in held else (proposal or {}).get("decision_note"),
             decided_by=_decider(viewer, (proposal or {}).get("decided_by")),
             sources=from_people,
         )
@@ -342,13 +348,18 @@ def _removed_events(viewer: Viewer, since: datetime) -> tuple[list[dict], bool]:
 
 def _refused_events(viewer: Viewer, since: datetime) -> tuple[list[dict], bool]:
     from src.corporate_memory.autopilot import AUTOPILOT_ACTOR
+    from src.corporate_memory.review import persona_hidden
     from src.repositories import improvement_proposals_repo
 
     if not viewer.admin:
         return [], False
-    rows = improvement_proposals_repo().decided_since(
-        since, status=STATUS_REJECTED, limit=SOURCE_LIMIT, reader=org_reader()
-    )
+    rows = [
+        row
+        for row in improvement_proposals_repo().decided_since(
+            since, status=STATUS_REJECTED, limit=SOURCE_LIMIT, reader=org_reader()
+        )
+        if not persona_hidden(row, str(viewer.user["id"]))
+    ]
     sources = _sources(viewer, (str(r["id"]) for r in rows))
     events = []
     for row in rows:

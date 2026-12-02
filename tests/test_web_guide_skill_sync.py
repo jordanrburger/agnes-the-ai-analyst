@@ -70,6 +70,10 @@ ALLOWED_EXTRA_PATHS: dict[str, str] = {
         "live SPA admin page (web/pages/admin.directory.json) behind the people switch, "
         "reached from the Overview's waiting decisions and the admin Inbox, not the admin nav"
     ),
+    "/knowledge/score": (
+        "live SPA admin page (web/pages/knowledge.score.json) behind the knowledge and brain_score "
+        "switches, reached from the Brain menu next to the other /knowledge tabs, not the admin nav"
+    ),
 }
 
 _MENTION_RE = re.compile(r"`(/[a-z0-9/_=?&-]*)`")

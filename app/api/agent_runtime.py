@@ -142,8 +142,10 @@ from src.agent_runs import (
     TERMINAL_STATUSES,
     TRIGGER_KINDS,
     asks_owner,
+    attention_text,
     cleared_by,
     completion_verified,
+    denied_tool,
     end_reason,
     failure_attention_reason,
     needs_attention,
@@ -1754,7 +1756,8 @@ def _serialize_run(
         # In the set the owner's badge counts — the mark and the Dismiss key
         # off this, not `needs_attention` (see `src.agent_runs.asks_owner`).
         "asks_owner": asks_owner(row),
-        "attention_reason": row.get("attention_reason"),
+        "attention_reason": attention_text(row),
+        "denied_tool": denied_tool(row),
         "summary": row.get("summary"),
         "report_kind": report_kind,
         "headline": headline,
@@ -1799,6 +1802,7 @@ _WITHHELD_RUN_FIELDS = (
     "awaits",
     "triggered_by_user_id",
     "attention_reason",
+    "denied_tool",
     "summary",
     "report_kind",
     "headline",
@@ -1926,6 +1930,7 @@ class RunFixOut(BaseModel):
     kind: Literal["section", "retry", "admin", "conversation", "agent"]
     label: str
     href: str | None = None
+    reason: str | None = None
 
 
 class RunUsageOut(BaseModel):
@@ -2001,6 +2006,7 @@ class AgentRunOut(BaseModel):
     needs_attention: bool
     asks_owner: bool = False
     attention_reason: str | None = None
+    denied_tool: str | None = None
     summary: str | None = None
     report_kind: Literal["none", "findings", "question", "problem"] | None = None
     headline: str | None = Field(default=None, max_length=140)
@@ -2573,6 +2579,7 @@ class AttentionSummaryOut(BaseModel):
     all_failed: bool = False
     last_error_code: str | None = None
     last_message: str | None = None
+    denied_tool: str | None = None
     fix: RunFixOut | None = None
 
 

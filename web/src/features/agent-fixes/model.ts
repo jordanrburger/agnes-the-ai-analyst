@@ -91,22 +91,28 @@ export function fixFrom(
   if (source.errorCode === 'mcp_auth_failed' && issues[0]) return signInFix(issues[0], base)
   if (!fix) return null
   if (source.status === 'needs_input' && fix.kind === 'conversation' && fix.href)
-    return { ...base, kind: 'answer', label: FIX_LABELS.answer, title: fix.label, href: fix.href }
+    return { ...base, kind: 'answer', label: FIX_LABELS.answer, href: fix.href }
   const approval = approvalTarget(fix.href)
   if (approval)
     return {
       ...base,
       kind: 'allow_tool',
       label: FIX_LABELS.allow_tool,
-      title: `Allow ${approval.tool}`,
+      title: fix.reason ?? fix.label,
       href: fix.href ?? undefined,
       agentId: approval.agentId,
       tool: approval.tool,
     }
   if (fix.kind === 'retry' && base.slug && base.scheduleId)
-    return { ...base, kind: 'retry', label: FIX_LABELS.retry, title: fix.label }
+    return { ...base, kind: 'retry', label: FIX_LABELS.retry, title: fix.reason ?? undefined }
   if (fix.href)
-    return { ...base, kind: 'open', label: FIX_LABELS.open, title: fix.label, href: fix.href }
+    return {
+      ...base,
+      kind: 'open',
+      label: FIX_LABELS.open,
+      title: fix.reason ?? fix.label,
+      href: fix.href,
+    }
   return null
 }
 

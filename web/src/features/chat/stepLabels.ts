@@ -86,6 +86,7 @@ const STEP_LABELS: Readonly<Record<string, readonly [string, string]>> = {
     'Checked the query against definitions',
   ],
   certified_query_get: ['Reading a certified query', 'Read a certified query'],
+  certified_query_run: ['Running a certified query', 'Ran a certified query'],
   certified_queries_list: ['Listing certified queries', 'Listed certified queries'],
   artifact_query: ['Reading data from an artifact', 'Read data from an artifact'],
   artifact_share: ['Sharing an artifact', 'Shared an artifact'],

@@ -111,7 +111,7 @@ describe('agentDayRows', () => {
         last_at: '2026-10-21T07:00:00Z',
         last_status: 'needs_input',
         last_message: 'Which period should I close?',
-        fix: { kind: 'conversation', href: '/chat?session=s-1', label: 'Answer it' },
+        fix: { kind: 'conversation', href: '/chat?session=s-1', label: 'Answer' },
       } as ScheduleRow['attention_summary'],
     })
 
@@ -156,7 +156,7 @@ describe('agentDayRows', () => {
   it.each([
     {
       id: 'mapped label',
-      fix: { kind: 'section', label: 'Allow the tool it needed' },
+      fix: { kind: 'section', label: 'Allow whoami' },
       expected: 'Allow tool',
     },
     {
