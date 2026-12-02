@@ -34,6 +34,14 @@ class Lookups:
     def __init__(self) -> None:
         self._active: dict[str, bool] = {}
         self._approved: dict[str, bool] = {}
+        self._status_on: bool | None = None
+
+    def status_enabled(self) -> bool:
+        if self._status_on is None:
+            from src.artifacts.lifecycle import status_enabled
+
+            self._status_on = status_enabled()
+        return self._status_on
 
     def user_active(self, user_id: str | None) -> bool:
         if not user_id:
@@ -68,7 +76,7 @@ def handover_warnings(row: dict[str, Any], lookups: Lookups) -> list[dict[str, s
         codes.append("viewer_author_not_approved")
     if row.get("is_workflow"):
         codes.append("workflow")
-    if row.get("expiry_reminder_agent_id"):
+    if row.get("expiry_reminder_agent_id") and lookups.status_enabled():
         codes.append("expiry_reminder_agent")
     if row.get("has_agent_content_grants"):
         codes.append("agent_content_grants")

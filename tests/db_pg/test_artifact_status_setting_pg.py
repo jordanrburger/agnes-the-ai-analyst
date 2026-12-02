@@ -277,3 +277,12 @@ def test_decisions_and_the_personal_agent_read_no_status_while_off(world, monkey
         == "final"
     )
     assert reads.get(artifact["id"])["status"] == "final"
+
+
+def test_the_handover_warning_about_the_reminder_agent_is_left_out_while_off(status_setting):
+    from src.artifacts.handover_warnings import Lookups, handover_warnings
+
+    row = {"id": "art_1", "data_mode": "none", "expiry_reminder_agent_id": "agt_1"}
+    assert [w["code"] for w in handover_warnings(row, Lookups())] == ["expiry_reminder_agent"]
+    status_setting["on"] = False
+    assert handover_warnings(row, Lookups()) == []
