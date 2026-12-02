@@ -991,6 +991,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/artifacts/inventory": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["artifacts_inventory_api_admin_artifacts_inventory_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/artifacts/overview": {
         parameters: {
             query?: never;
@@ -1305,6 +1321,22 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["decide_drift_api_admin_brain_score_attempts__attempt_id__drift_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/brain-score/attempts/{attempt_id}/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["send_to_review_api_admin_brain_score_attempts__attempt_id__review_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -29972,6 +30004,60 @@ export interface components {
             trashed_by_email?: string | null;
             usage_tracking: boolean;
         };
+        AdminArtifactInventoryOwner: {
+            email?: string | null;
+            kind: "person" | "service_account";
+            name?: string | null;
+            state: "active" | "deactivated" | "unknown";
+            user_id: string;
+        };
+        AdminArtifactInventoryPage: {
+            as_of: string;
+            csv_row_cap: number;
+            data: components["schemas"]["AdminArtifactInventoryRow"][];
+            definitions: {
+                [key: string]: string;
+            };
+            has_more: boolean;
+            next_cursor?: string | null;
+            open_counts_on: boolean;
+            opens_recorded_from?: string | null;
+            titles_shown: boolean;
+            total: number;
+            window_days: number;
+        };
+        AdminArtifactInventoryRow: {
+            artifact_id: string;
+            created_at?: string | null;
+            data_mode: string;
+            everyone: boolean;
+            groups: boolean;
+            guests: boolean;
+            import_state?: string | null;
+            kind: "document" | "sheet" | "space";
+            last_activity_at?: string | null;
+            last_changed_at?: string | null;
+            last_opened_at?: string | null;
+            last_version?: components["schemas"]["AdminArtifactInventoryVersion"] | null;
+            live_data: boolean;
+            opens: number;
+            opens_recorded: boolean;
+            origin: string;
+            original_created_at?: string | null;
+            owner: components["schemas"]["AdminArtifactInventoryOwner"];
+            people: boolean;
+            public_link: boolean;
+            public_link_password: boolean;
+            readers: number;
+            sharing: "private" | "people" | "groups" | "everyone" | "public_link";
+            status: string;
+            title: string;
+            title_hidden: boolean;
+        };
+        AdminArtifactInventoryVersion: {
+            at?: string | null;
+            number: number;
+        };
         AdminArtifactReasonBody: {
             reason: string;
         };
@@ -34221,6 +34307,9 @@ export interface components {
         BrainScoreReorderIn: {
             ids: string[];
         };
+        BrainScoreReviewOut: {
+            proposal_id: string;
+        };
         BrainScoreRunCancelOut: {
             cancelled: boolean;
             run_id: string;
@@ -34229,6 +34318,8 @@ export interface components {
         BrainScoreRunDetailOut: {
             breakdown: components["schemas"]["BrainScoreBreakdownOut"] | null;
             grid: components["schemas"]["BrainScoreGridCellOut"][];
+            personas: components["schemas"]["BrainScoreRunPersonaOut"][];
+            questions: components["schemas"]["BrainScoreRunQuestionOut"][];
             run: components["schemas"]["BrainScoreRunOut"];
         };
         BrainScoreRunListOut: {
@@ -34255,6 +34346,11 @@ export interface components {
             status: string;
             stop_reason: string | null;
         };
+        BrainScoreRunPersonaOut: {
+            id: string;
+            label: string | null;
+            removed: boolean;
+        };
         BrainScoreRunPlanOut: {
             answers: number;
             blocked_personas: components["schemas"]["BrainScoreBlockedPersonaOut"][];
@@ -34263,6 +34359,11 @@ export interface components {
             people: number;
             per_answer_usd: number;
             questions: number;
+        };
+        BrainScoreRunQuestionOut: {
+            id: string;
+            question: string;
+            removed: boolean;
         };
         BrainScoreRunStartedOut: {
             deduped: boolean;
@@ -60800,6 +60901,65 @@ export interface operations {
             };
         };
     };
+    artifacts_inventory_api_admin_artifacts_inventory_get: {
+        parameters: {
+            query?: {
+                q?: string;
+                sharing?: string[] | null;
+                guests?: boolean | null;
+                owner_state?: string[] | null;
+                owner?: string | null;
+                status?: string[] | null;
+                kind?: string[] | null;
+                live_data?: boolean | null;
+                max_opens?: number | null;
+                inactive_days?: number | null;
+                min_age_days?: number | null;
+                window?: number;
+                sort?: string;
+                direction?: string;
+                limit?: number | null;
+                cursor?: string | null;
+                format?: "json" | "csv";
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminArtifactInventoryPage"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     artifacts_overview_api_admin_artifacts_overview_get: {
         parameters: {
             query?: {
@@ -61866,6 +62026,49 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BrainScoreDriftDecisionOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    send_to_review_api_admin_brain_score_attempts__attempt_id__review_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                attempt_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrainScoreReviewOut"];
                 };
             };
             401: {

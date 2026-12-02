@@ -2018,6 +2018,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "design_system_import_examples",
     "admin_artifacts_usage",
     "admin_artifacts_overview",
+    "admin_artifacts_inventory",
     "admin_artifacts_public_link_off",
     "admin_artifacts_previews_retry",
     "admin_artifacts_transfer",
@@ -5135,8 +5136,10 @@ def register_foundation_tools(
     async def brain_score_run_show(run_id: str) -> dict:
         """Show one Brain Score run: its status, score, cost and the grade of every question and persona (admin only).
 
-        Grades only, no answer text. Starting, cancelling and authoring are not MCP tools (spending and
-        impersonation stay with people; CLI ``agnes brain-score run``). Server-only data.
+        Grades only, no answer text. Questions and personas come as ids, labels and whether they were removed;
+        the question wording is left out so a run with long questions stays readable (read it in the web UI or
+        the CLI). Starting, cancelling and authoring are not MCP tools (spending and impersonation stay with
+        people; CLI ``agnes brain-score run``). Server-only data.
 
         Args:
             run_id: The run id.
@@ -5150,7 +5153,9 @@ def register_foundation_tools(
                 timeout=30,
             )
             _raise_for_status_with_detail(r)
-        return ensure_output_size(r.json(), "brain_score_run_show", hint="read one run at a time")
+        body = r.json()
+        body["questions"] = [{k: v for k, v in q.items() if k != "question"} for q in body.get("questions") or []]
+        return ensure_output_size(body, "brain_score_run_show", hint="read one run at a time")
 
     @tool(read_only=True)
     async def brain_score_compare(run_id: str, against: str = "") -> dict:
@@ -24787,6 +24792,84 @@ def register_foundation_tools(
             "/api/admin/artifacts/overview",
             params={"section": section, "window": int(window), "page": max(1, int(page)), "q": query[:200]},
         )
+
+    @tool(read_only=True, title="List the Artifact Inventory")
+    async def admin_artifacts_inventory(
+        query: str = "",
+        sharing: list[Literal["private", "people", "groups", "everyone", "public_link"]] | None = None,
+        guests: bool | None = None,
+        owner_state: list[Literal["active", "deactivated", "unknown"]] | None = None,
+        owner: str | None = None,
+        status: list[Literal["draft", "final", "trashed"]] | None = None,
+        kind: list[Literal["document", "sheet", "space"]] | None = None,
+        live_data: bool | None = None,
+        max_opens: int | None = None,
+        inactive_days: int | None = None,
+        min_age_days: int | None = None,
+        window: Literal[7, 30, 90] = 30,
+        sort: Literal[
+            "title", "owner", "sharing", "status", "created", "last_version", "opens", "last_opened", "last_activity"
+        ] = "last_activity",
+        direction: Literal["asc", "desc"] = "desc",
+        limit: int = 50,
+        cursor: str | None = None,
+    ) -> dict:
+        """Every artifact on the instance as one filterable list — admin only.
+
+        Title, owner, sharing, status, last version, opens and last activity,
+        never content. Every admin sees every title, except a Brain page they
+        cannot read ("Hidden artifact"). Server-only: the list is built on the
+        server, there is no local copy. Opens count reads in ``window``; 0
+        with ``opens_recorded: false`` means no recorded opens, not unused.
+
+        Args:
+            query:         Search titles, owner names and emails and artifact
+                ids; every word must match; at most 200 characters.
+            sharing:       Keep artifacts shared this way: ``private``,
+                ``people``, ``groups``, ``everyone``, ``public_link``. An
+                empty list matches nothing; leave out for all.
+            guests:        True: only with active guests; False: only without.
+            owner_state:   ``active``, ``deactivated`` or ``unknown`` owners.
+            owner:         Only artifacts this owner has: a user id or an exact email.
+            status:        ``draft``, ``final`` or ``trashed``; default all.
+            kind:          ``document``, ``sheet`` or ``space``.
+            live_data:     True: only with live data; False: only without.
+            max_opens:     At most this many opens in the window.
+            inactive_days: Last activity older than this many days.
+            min_age_days:  Created in this instance at least this many days ago.
+            window:        Days counted for opens and readers: 7, 30 or 90.
+            sort:          Ordering field; empty values sort last.
+            direction:     ``asc`` or ``desc``.
+            limit:         Rows a page, 1 to 200 (default 50).
+            cursor:        The ``next_cursor`` of the previous page.
+
+        Returns ``{data, has_more, next_cursor, total, as_of, window_days,
+        opens_recorded_from, open_counts_on, titles_shown, csv_row_cap,
+        definitions}``. Mirrors ``GET /api/admin/artifacts/inventory`` and ``agnes admin
+        artifacts inventory``.
+        """
+        params: dict[str, Any] = {
+            "q": query,
+            "window": window,
+            "sort": sort,
+            "direction": direction,
+            "limit": limit,
+        }
+        for name, values in (("sharing", sharing), ("owner_state", owner_state), ("status", status), ("kind", kind)):
+            if values is not None:
+                params[name] = list(values) or [""]
+        for name, value in (
+            ("guests", guests),
+            ("owner", owner),
+            ("live_data", live_data),
+            ("max_opens", max_opens),
+            ("inactive_days", inactive_days),
+            ("min_age_days", min_age_days),
+            ("cursor", cursor),
+        ):
+            if value is not None:
+                params[name] = value
+        return await _artifact_call("get", "/api/admin/artifacts/inventory", params=params)
 
     @tool(read_only=False, destructive=True, title="Revoke an Artifact's Public Link (Admin)")
     async def admin_artifacts_public_link_off(artifact_id: str, reason: str) -> dict:

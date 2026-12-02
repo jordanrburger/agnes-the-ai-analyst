@@ -322,6 +322,7 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "admin_access_picture",
         "admin_artifacts_data_approvals",
         "admin_artifacts_deactivated_owners",
+        "admin_artifacts_inventory",
         "admin_artifacts_overview",
         "admin_artifacts_owned_by",
         "admin_artifacts_usage",

@@ -1794,6 +1794,7 @@ CLI: `agnes brain-score sets|questions|personas ...`. No MCP tool for authoring.
 - /api/admin/brain-score/runs/{run_id}/cancel
 - /api/admin/brain-score/attempts/{attempt_id}
 - /api/admin/brain-score/attempts/{attempt_id}/drift
+- /api/admin/brain-score/attempts/{attempt_id}/review
 - /api/admin/brain-score/compare
 
 Admin only, with the same kill switch, errors and typed 501 as authoring. A
@@ -1820,7 +1821,7 @@ a person's own credential.
 - `POST /runs/{run_id}/cancel` cancels a queued or running run and answers
   `{run_id, status, cancelled}`; a run that already ended answers
   `cancelled: false` with its status.
-- `GET /runs/{run_id}` answers `{run, breakdown, grid}`: the run row, the
+- `GET /runs/{run_id}` answers `{run, breakdown, grid, questions, personas}`: the run row, the
   stored breakdown (null until the run writes one; `*_usd` as numbers;
   `comparable_to` and `change` are null unless both runs have a score on the
   same plan) and one grid cell per question and persona `{question_id,
@@ -1828,8 +1829,11 @@ a person's own credential.
   `path` stay null until an answer of the pair is graded; `change` is `worse`
   or `better` against the pair's points in the previous finished run when that
   run asked the same plan; `status` is `waiting`, `running`, `done`, `error` or
-  `skipped`. The grid holds no answer content. Only a read of a run that has
-  ended is audited.
+  `skipped`. `questions` (`{id, question, removed}`, the question as the run
+  asked it) and `personas` (`{id, label, removed}`) list everything the run
+  asked, so a run still shows a question or person removed from the set since.
+  The grid holds no answer content. Only a read of a run that has ended is
+  audited.
 - `GET /attempts/{attempt_id}` answers one answer: its grades, points, cost,
   drift state, `expectation_version` (the version it was graded against) and,
   when the caller may view as the persona, `expected_text`, `answer`,
@@ -1848,6 +1852,14 @@ a person's own credential.
   sent, 409 `cannot_rewrite_expected` when the old figure is not in it
   exactly once; the last two leave the drift open. The run's breakdown and
   score are recomputed.
+- `POST /attempts/{attempt_id}/review` answers `{proposal_id}`. It sends the
+  attempt's diagnosis to Brain review as an improvement proposal and needs a
+  person's own credential. The proposal holds the suggested fix and the
+  explanation with every figure replaced by `[figure]`, at the persona's own
+  scope (`user:<persona>`), admin-only and held for a person to widen, with one
+  `reviewer` evidence row whose `thread_id` is the attempt. A second call
+  returns the same id. 404 `no_diagnosis`, 403 `content_hidden` without the
+  view-as right, 409 `review_in_progress`.
 - `GET /compare?run=&against=` answers `{comparable, run, against,
   changes}`. `against` defaults to the previous finished run of the set. Two
   runs compare only when both finished with a score on the same plan;
@@ -7933,6 +7945,7 @@ browser-only routes are `embed-codes` (the compare modal's visual side-by-side a
 - /api/artifacts/{artifact_id}/code-review/rerun — `POST {version?}` (manage): a fresh check. An Editor may re-run only a failed (`error`), never-run or stuck (`pending` > 15 min) check — `403 code_review_rerun_forbidden` otherwise, `409 code_review_in_progress` while one runs; an admin may re-run any state. Audited `artifact.code_review.rerun`. CLI `agnes artifact code-review --rerun`, MCP `artifact_code_review(rerun=True)`.
 - /api/admin/artifacts/usage
 - /api/admin/artifacts/overview — `GET ?section=attention|usage|exposure|live_data|reading|services&window=7|30|90&page=N&q=TEXT` (admin, default `attention`, `30`, `1`; `q` searches the exposure list by owner name, email and artifact id, and by title only for an admin who can read every artifact, every word matching; `404 artifacts_disabled` while Artifacts is off): one section of the instance-wide artifacts overview behind Admin > Activity > Artifacts. Counts, sizes, owners and states, never content; a title only where Artifact handover shows it, otherwise `Hidden artifact`. Each section carries `as_of` and `definitions`; `null` means not measured. Totals match `/usage`. Computed live from Postgres and reused per section and window for `artifacts.admin_overview.cache_seconds` (default 60). The exposure list is paged, 20 a page (`outside_total`, `outside_page`). `422 invalid_window`. Audit read `artifact.admin.overview`. CLI `agnes admin artifacts overview [--section] [--window] [--json]`, MCP `admin_artifacts_overview`.
+- /api/admin/artifacts/inventory — `GET ?q=TEXT&sharing=private|people|groups|everyone|public_link&guests=BOOL&owner_state=active|deactivated|unknown&owner=USER_ID|EMAIL&status=draft|final|trashed&kind=document|sheet|space&live_data=BOOL&max_opens=N&inactive_days=N&min_age_days=N&window=7|30|90&sort=FIELD&direction=asc|desc&limit=N&cursor=C&format=json|csv` (admin, agent tokens allowed; `404 artifacts_disabled` while Artifacts is off; Postgres only, typed `501` on DuckDB): the artifact inventory, every artifact on the instance (trashed and importing ones included) as one list with title, owner (`state` `active`, `deactivated` or `unknown`), sharing (the widest of `public_link`, `everyone`, `groups`, `people`, else `private`, plus the overlapping flags and `guests`), live data, created dates, the newest published version, opens and readers in the window, `opens_recorded`, last opened, last changed and last activity; never content. Every admin sees every title, whatever the credential (session, `agnes init` token, MCP connector, chat) and with super admin mode on too, except a Brain page the admin cannot read (`Hidden artifact`). Repeatable filters (`sharing`, `owner_state`, `status`, `kind`) given with an empty value match nothing; left out, they do not filter. `sort` is `title`, `owner`, `sharing`, `status`, `created`, `last_version`, `opens`, `last_opened` or `last_activity` (default, `desc`); empty values sort last, ties by artifact id. JSON is the list envelope `data`, `has_more`, `next_cursor` (`limit` default 50, at most 200) plus `total`, `as_of`, `window_days`, `opens_recorded_from`, `open_counts_on`, `titles_shown`, `csv_row_cap` and `definitions`. Built once per window in one `REPEATABLE READ` read and reused for `artifacts.admin_overview.cache_seconds`; the CSV is one consistent snapshot. The cursor is sealed (encrypted and signed with a key derived from the session secret, so no title reaches a URL or log; a changed one is `422 invalid_cursor`) and carries the filters, the title, link and Brain Pages policy and the last row's sort position, so the next page continues after it on any replica even when the list was read again (a row whose sort value changed can move); `422 invalid_cursor` / `cursor_mismatch`. `owner` takes a user id or an exact email (case-insensitive). A public link counts only while it works (not in Trash, not with external access `deny`); a Brain page takes its reach from its Brain, and is Private while Brain Pages is off. `format=csv` downloads every matching row (UTF-8 with BOM, fixed columns, `no-store`, formula cells prefixed with `'`); with `cursor` or `limit` it is `422 csv_not_paged`, above 50,000 rows `422 too_many_rows`. Over 100,000 artifacts: `503 too_many_artifacts`. Audit read `artifact.admin.inventory` (format, window, sort, filter names, search length, row counts, whether titles were shown; never titles or the search). CLI `agnes admin artifacts inventory`, MCP `admin_artifacts_inventory`.
 - /api/admin/artifacts/{artifact_id}/public-link/off — `POST {reason (1-1000 chars)}` (admin, not an agent token): ends the artifact's public link. The share id is replaced, so the old link stops working; visibility becomes `instance` with `instance_audience: shared`, group, people and guest access stay. The owner gets the reason in a notification. `409 invalid_state` without a public link. Audit `artifact.public_link.admin_off` stores the reason's length and a reference. CLI `agnes admin artifacts public-link-off ID --reason`, MCP `admin_artifacts_public_link_off`.
 - /api/admin/artifacts/previews/retry-failed — `POST {reason (1-1000 chars)}` (admin): queues failed previews of current versions again, at most `artifacts.admin_overview.retry_cap` (default 500) per call, atomically → `{requeued, remaining, cap}`. Audit `artifact.preview.admin_retry` stores the counts, the reason's length and a reference. CLI `agnes admin artifacts previews-retry --reason`, MCP `admin_artifacts_previews_retry`.
 - /api/admin/artifacts/summaries — `GET` → `{llm_enabled, locked_by_env, model: {configured, provider, model, endpoint}}` (the model by name only — `endpoint` is an `openai_compat` server's host — never a key); `PUT {llm_enabled}` writes `artifacts.summaries.llm_enabled` to the server-config overlay (live, audited as `instance_config.update` with the diff), `409 field_locked_by_deployment` when `AGNES_ARTIFACTS_SUMMARIES_LLM_ENABLED` pins it. The one editable leaf of the otherwise-locked `artifacts` section; the panel on `/admin/server-config`.

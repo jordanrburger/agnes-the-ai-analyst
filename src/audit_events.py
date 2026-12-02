@@ -5314,6 +5314,13 @@ CATALOG: dict[str, AuditEvent] = {
         "read",
         "An admin read one section of the instance-wide artifacts overview (counts, owners, states; no content).",
     ),
+    "artifact.admin.inventory": AuditEvent(
+        "artifact.admin.inventory",
+        "read",
+        "An admin read or downloaded the artifact inventory, the instance-wide list of artifacts with their "
+        "titles, owners, sharing and opens (no content); params carry the format, window, sort, the names of "
+        "the filters used, the search's length, the row counts and whether every title was shown.",
+    ),
     "artifact.public_link.admin_off": AuditEvent(
         "artifact.public_link.admin_off",
         "mutation",
@@ -6685,6 +6692,12 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "An admin removed a persona from a Brain Score set.",
     ),
+    "artifact.data.viewer_refresh_timed": AuditEvent(
+        "artifact.data.viewer_refresh_timed",
+        "system",
+        "Where the time of one per-reader live-data refresh went, written once when the run ends (params carry "
+        "milliseconds per phase, counts, a mode, a status and a bounded error code, never SQL, rows or error text).",
+    ),
     "brain_score.run.start": AuditEvent(
         "brain_score.run.start",
         "mutation",
@@ -6714,6 +6727,11 @@ CATALOG: dict[str, AuditEvent] = {
         "brain_score.drift.decide",
         "mutation",
         "An admin confirmed or rejected a changed Brain Score answer.",
+    ),
+    "brain_score.review.send": AuditEvent(
+        "brain_score.review.send",
+        "mutation",
+        "An admin sent a Brain Score diagnosis to Brain review as an improvement proposal.",
     ),
 }
 
