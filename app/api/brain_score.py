@@ -111,6 +111,7 @@ class BrainScoreQuestionCreateIn(BrainScoreQuestionIn):
 class BrainScoreQuestionEditIn(BrainScoreQuestionIn):
     repeats: int | None = Field(default=None, ge=service.REPEATS_MIN, le=service.REPEATS_MAX)
     versions: dict[PersonaId, int] = Field(default_factory=dict, max_length=service.MAX_PERSONAS)
+    remove_persona_ids: list[PersonaId] = Field(default_factory=list, max_length=service.MAX_PERSONAS)
 
 
 class BrainScoreReorderIn(BaseModel):
@@ -382,6 +383,8 @@ def reorder_questions(set_id: str, body: BrainScoreReorderIn, admin: dict = Depe
 def edit_question(question_id: str, body: BrainScoreQuestionEditIn, admin: dict = Depends(require_admin)):
     """Edit a question and its expected answers.
 
+    `persona_ids` adds or keeps people who ask; a person leaves the question only when listed in
+    `remove_persona_ids`, so a person missing from an older form is never removed.
     Send `versions` for each expected answer you change; a newer save answers 409 `expectation_changed`.
     A missing `trusted_path` keeps it, null clears it. Expected answers of personas you may not view as stay untouched,
     so rewording the question while one of them has an expected answer answers 403 `hidden_expectations`.
@@ -398,6 +401,7 @@ def edit_question(question_id: str, body: BrainScoreQuestionEditIn, admin: dict 
             trusted_path=trusted_path,
             repeats=body.repeats,
             versions=body.versions,
+            remove_persona_ids=body.remove_persona_ids,
         )
     )
 

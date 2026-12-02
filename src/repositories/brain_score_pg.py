@@ -192,7 +192,7 @@ class BrainScoreRepository:
         with self._engine.begin() as conn:
             conn.execute(sa.text("SELECT pg_advisory_xact_lock(:k)"), {"k": _PIN_LOCK_KEY})
             found = conn.execute(
-                sa.text("SELECT archived_at IS NOT NULL AS archived FROM brain_score_sets WHERE id = :id"),
+                sa.text("SELECT archived_at IS NOT NULL AS archived FROM brain_score_sets WHERE id = :id FOR UPDATE"),
                 {"id": set_id},
             ).first()
             if found is None:

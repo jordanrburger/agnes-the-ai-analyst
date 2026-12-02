@@ -64,6 +64,15 @@ def test_admin_without_view_as_rights_sees_no_content_and_cannot_add_that_person
     metric_repo().create(id="m-street", name="m_street", display_name="Straße", category="geo", sql="SELECT 1")
     exact = c.get("/api/admin/brain-score/definitions", params={"q": "STRASSE", "exact": "true"}, headers=root)
     assert [d["id"] for d in exact.json()["data"]] == ["m-street"], exact.text
+    mine = brain_score_repo().add_persona(s["id"], ROOT_ID, "Root", None)
+    checks = {"outcome": "answer", "kind": "number", "values": [], "known_wrong": [], "forbidden": [], "statements": []}
+    brain_score_repo().upsert_expectation(question["id"], mine["id"], "1 CZK", checks, "1 CZK.", ROOT_ID, "edited")
+    path = f"/api/admin/brain-score/questions/{question['id']}"
+    body = {"question": question["question"], "persona_ids": [mine["id"]], "per_persona": {mine["id"]: "1 CZK"}}
+    stale = c.patch(path, json={**body, "repeats": 2}, headers=root)
+    assert {e["persona_id"] for e in stale.json()["expectations"]} == {persona["id"], mine["id"]}, stale.text
+    dropped = c.patch(path, json={**body, "remove_persona_ids": [persona["id"]]}, headers=root)
+    assert [e["persona_id"] for e in dropped.json()["expectations"]] == [mine["id"]], dropped.text
 
 
 def test_kill_switch_off_refuses_every_route(seeded_app_both):

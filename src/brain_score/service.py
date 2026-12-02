@@ -631,6 +631,20 @@ def _edited_path(caller: dict, trusted_path: dict | None | Unset, stored: dict |
     return _stored_path(caller, trusted_path)
 
 
+def _refuse_bad_removals(removals: list[str], asked: list[str], personas: dict[str, dict]) -> None:
+    if any(pid not in personas for pid in removals):
+        raise BrainScoreRefusal(
+            422, "unknown_persona", "Remove only people who are personas of this set.", field="remove_persona_ids"
+        )
+    if any(pid in asked for pid in removals):
+        raise BrainScoreRefusal(
+            422,
+            "unknown_persona",
+            "A person can't both ask this question and be removed from it.",
+            field="remove_persona_ids",
+        )
+
+
 def edit_question(
     caller: dict,
     question_id: str,
@@ -642,6 +656,7 @@ def edit_question(
     trusted_path: dict | None | Unset = UNSET,
     repeats: int | None,
     versions: dict[str, int],
+    remove_persona_ids: list[str] | None = None,
 ) -> dict:
     question = _question_text(question)
     _answer_texts(expected_text, per_persona)
@@ -653,10 +668,15 @@ def edit_question(
     _writable_set(repo, set_id)
     personas = {p["id"]: p for p in repo.list_personas(set_id)}
     asked = _asked_by(persona_ids, personas)
+    removals = list(dict.fromkeys(remove_persona_ids or []))
+    _refuse_bad_removals(removals, asked, personas)
     existing = {e["persona_id"]: e for e in repo.list_expectations(set_id) if e["question_id"] == question_id}
-    usable = _usable(caller["id"], {*asked, *existing, *per_persona}, personas)
+    usable = _usable(caller["id"], {*asked, *existing, *per_persona, *removals}, personas)
     for pid in [*asked, *per_persona]:
         if not usable.get(pid, True) and (pid in per_persona or pid not in existing):
+            raise _not_permitted(pid)
+    for pid in removals:
+        if not usable[pid]:
             raise _not_permitted(pid)
     _refuse_stray_answers(per_persona, asked)
     question_changed = question != current["question"]
@@ -689,7 +709,7 @@ def edit_question(
             changes.append((pid, answer, versions[pid]))
         elif question_changed:
             changes.append((pid, answer, old["version"]))
-    removed = [pid for pid in existing if pid not in asked and usable[pid]]
+    removed = [pid for pid in removals if pid in existing]
     path = _edited_path(caller, trusted_path, current["trusted_path"])
     fields: dict[str, Any] = {}
     if question_changed:

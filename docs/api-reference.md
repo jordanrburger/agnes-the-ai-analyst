@@ -1743,6 +1743,9 @@ holds it, and nothing is saved.
 - `POST /sets/{set_id}/questions` `{question, expected_text?, per_persona?,
   persona_ids, trusted_path?: {kind, id}, repeats?}` adds a question;
   `PATCH /questions/{question_id}` takes the same body plus `versions`
+  and `remove_persona_ids`. `persona_ids` adds or keeps the people who ask; a
+  person leaves the question only when listed in `remove_persona_ids`, never
+  because an older form left them out. `versions`
   (`{persona_id: version}` for each expected answer it changes; a newer save
   answers 409 `expectation_changed` with `persona_id`; rewording a question
   while a persona the caller may not view as has an expected answer answers

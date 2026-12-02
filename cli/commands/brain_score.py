@@ -356,7 +356,9 @@ def edit_question(
     new_question: str | None = typer.Option(None, "--question", help="The new question text"),
     expected: str | None = typer.Option(None, "--expected", help="Expected answer for every asked person, or -"),
     per_person: list[str] = typer.Option([], "--per-person", help="PERSONA=TEXT for one person (repeatable)"),
-    asked_as: list[str] = typer.Option([], "--asked-as", help="Persona label or id that asks it (repeatable)"),
+    asked_as: list[str] = typer.Option(
+        [], "--asked-as", help="Persona label or id that asks it (repeatable); people left out stop asking it"
+    ),
     should_use: str | None = typer.Option(None, "--should-use", help="Name of the certified query or metric to use"),
     repeats: int | None = typer.Option(None, "--repeats", min=1, max=5, help="Times each person is asked, 1 to 5"),
     as_json: bool = typer.Option(False, "--json"),
@@ -378,6 +380,9 @@ def edit_question(
     chosen = _per_person(per_person, personas)
     body: dict[str, Any] = {"question": new_question if new_question is not None else current["question"]}
     body["persona_ids"] = asked
+    body["remove_persona_ids"] = [
+        pid for pid in existing if pid not in asked and not existing[pid].get("content_hidden")
+    ]
     answers = {
         pid: existing[pid]["expected_text"]
         for pid in asked
