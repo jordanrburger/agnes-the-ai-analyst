@@ -1213,6 +1213,11 @@ def _rows_fingerprint(rows: list[dict[str, Any]]) -> str:
     return hashlib.sha256("\n".join(canonical).encode("utf-8")).hexdigest()
 
 
+def remote_catalog_snapshot(catalog: Any) -> tuple[list[dict[str, Any]], str]:
+    rows = [dict(row) for row in _remote_rows(catalog)]
+    return rows, _rows_fingerprint(rows)
+
+
 def _remote_rows(catalog: Any) -> list[dict[str, Any]]:
     rows = catalog.list_all() if hasattr(catalog, "list_all") else (catalog or [])
     return [row for row in rows if isinstance(row, dict) and str(row.get("query_mode") or "").lower() == "remote"]

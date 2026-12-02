@@ -6751,6 +6751,16 @@ FIELDS: dict[str, _Field] = {
         "document shows the Open comments count.",
         "control": "toggle",
     },
+    "features.artifact_live_direct": {
+        "label": "Faster live-data opening",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Each server keeps an artifact version's checked query set in memory instead of checking it "
+        "again on every request, and refuses a query at run time when a table it reads has turned remote "
+        "and the artifact does not allow remote tables.",
+        "control": "toggle",
+    },
     "features.artifact_recently_opened": {
         "label": "Recently opened artifacts",
         "area": "integrations",

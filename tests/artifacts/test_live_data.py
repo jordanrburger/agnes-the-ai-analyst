@@ -14,6 +14,7 @@ from __future__ import annotations
 import importlib
 import json
 import re
+import sys
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -1451,6 +1452,30 @@ def test_the_manifest_is_revalidated_against_the_current_catalog(svc, repos, liv
     with pytest.raises(ArtifactError) as exc:
         live.manifest(tightened)
     assert exc.value.code == "invalid_queries"
+
+
+@pytest.mark.parametrize("mode", ["shared", "viewer"])
+def test_r1_a_table_turning_remote_under_a_kept_manifest_is_refused_at_run(svc, repos, live, runner, monkeypatch, mode):
+    from app import switches
+    from src.artifacts import manifest_cache
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: name == manifest_cache.SWITCH or real(name))
+    manifest_cache.clear()
+    pub = _artifact(svc, repos, mode=mode)
+    assert live.manifest(pub).names == ["revenue", "regions"]
+
+    monkeypatch.setattr(sys.modules[__name__], "CATALOG", [{"id": "orders", "query_mode": "remote"}, *CATALOG[1:]])
+    assert live.manifest(pub).names == ["revenue", "regions"]
+    if mode == "shared":
+        out = live.refresh_shared(pub, actor_user_id="u1")
+    else:
+        out = live.refresh_viewer(pub, viewer=VIEWER)
+    manifest_cache.clear()
+
+    assert runner.calls == []
+    for name in ("revenue", "regions"):
+        assert "remote tables are not allowed in this artifact" in out["results"][name]["error"]
 
 
 def test_manifest_prefetch_parallelizes_only_object_reads_and_preserves_failures(svc, repos, live, store):
