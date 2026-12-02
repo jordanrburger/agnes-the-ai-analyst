@@ -154,6 +154,7 @@ JOB_MAX_ATTEMPTS_BY_KIND: dict[str, int] = {
     "workflow-run": 25,
     "route-compare": 1,
     "memory-use-judge": 1,
+    "brain-score-run": 5,
 }
 
 

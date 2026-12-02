@@ -7,6 +7,7 @@ from typing import Any
 
 from sqlalchemy.engine import Connection
 
+from src.artifacts import lifecycle
 from src.artifacts.errors import ArtifactError, InsufficientLevel, InvalidContent, InvalidState, NotFound
 from src.repositories.artifact_spaces_pg import SpaceNotEmpty, SpaceNotFound
 
@@ -135,7 +136,7 @@ class Spaces:
         from app.switches import switch_value
 
         editor_on = bool(switch_value("artifact_web_editor")) and not isinstance(user, PRINCIPAL_TYPES)
-        final_frozen = not switch_value("artifact_settings_redesign")
+        status_on = lifecycle.status_enabled()
         visible = []
         partial = False
         locked = 0
@@ -151,11 +152,11 @@ class Spaces:
                     "id": artifact["id"],
                     "title": artifact["title"],
                     "share_id": artifact["share_id"],
-                    "status": artifact["status"],
+                    "status": lifecycle.visible_status(artifact["status"], enabled=status_on),
                     "position": row["position"],
                     "can_edit": editor_on
                     and at_least(level, "manage")
-                    and not (artifact["status"] == "final" and final_frozen),
+                    and not lifecycle.content_frozen(artifact, enabled=status_on),
                 }
             )
         if reader_enabled():
@@ -215,7 +216,7 @@ class Spaces:
             "id": member["id"],
             "title": member["title"],
             "share_id": member["share_id"],
-            "status": member["status"],
+            "status": lifecycle.visible_status(member["status"]),
             "position": row["position"],
         }
 

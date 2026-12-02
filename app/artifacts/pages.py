@@ -1319,6 +1319,9 @@ def _html_attr(name: str, value: str) -> str:
     return " " + name + '="' + html.escape(value, quote=True) + '"'
 
 
+STATUS_NONE = "none"
+
+
 def status_bar_script_tag(
     *,
     status: str,

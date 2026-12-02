@@ -186,8 +186,8 @@ arrived and prints `last received: <time>`, or `last received: never` when
 none has.
 
 If you hold a telemetry token older than the quiet window (24 hours unless
-your administrator changed it), a Claude Code or Codex session of yours was
-uploaded in that window and no telemetry from you arrived in it, the status
+your administrator changed it), a Claude Code or Codex session of yours that
+ran in that window was uploaded and no telemetry from you arrived in it, the status
 also prints a warning, and your administrators see you under **Telemetry gone
 quiet**. Their telemetry is not getting through. Run `agnes telemetry headers`: it must print
 an `Authorization` header, and an error there is why Claude Code sends

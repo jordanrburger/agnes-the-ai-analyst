@@ -47,7 +47,11 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-function mount(watches: unknown[] = [], channels: unknown[] = []) {
+function mount(
+  watches: unknown[] = [],
+  channels: unknown[] = [],
+  events: { finalEventsEnabled?: boolean; statusEventsEnabled?: boolean } = {},
+) {
   handlers.set('GET /api/artifacts/a1/webhooks', () => json({ data: [] }))
   handlers.set('GET /api/artifacts/a1/watches', () => json({ data: watches }))
   handlers.set('GET /api/me/artifact-watch-channels', () =>
@@ -72,12 +76,31 @@ function mount(watches: unknown[] = [], channels: unknown[] = []) {
         artifact={{ id: 'a1', title: 'Quarterly review' }}
         trashed={false}
         agentProfiles
+        {...events}
       />
     </QueryClientProvider>,
   )
 }
 
 describe('WebhooksSection', () => {
+  it('offers no Expiry or Marked as final event while Draft/Final is off', async () => {
+    mount([{ ...URL_WATCH, events: ['version', 'expiry'] }], [], {
+      finalEventsEnabled: true,
+      statusEventsEnabled: false,
+    })
+    expect(await screen.findByRole('checkbox', { name: /^New version/ })).toBeInTheDocument()
+    expect(screen.queryByRole('checkbox', { name: /^Expiry/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('checkbox', { name: /^Marked as final/ })).not.toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Remove' })).toBeInTheDocument()
+    expect(screen.queryByText(/Expiry/)).not.toBeInTheDocument()
+  })
+
+  it('offers Expiry and Marked as final while Draft/Final is on', async () => {
+    mount([], [], { finalEventsEnabled: true })
+    expect(await screen.findByRole('checkbox', { name: /^Expiry/ })).toBeInTheDocument()
+    expect(screen.getByRole('checkbox', { name: /^Marked as final/ })).toBeInTheDocument()
+  })
+
   it('watches through a saved URL channel from the owner section and says so in URL words', async () => {
     const user = userEvent.setup()
     mount([], [URL_CHANNEL])

@@ -5814,6 +5814,16 @@ FIELDS: dict[str, _Field] = {
         "help": "Which AI tier reviews uploads. Haiku is cheapest and fastest. Sonnet "
         "and Opus catch subtler problems at higher cost per upload.",
     },
+    "guardrails.review_max_bytes": {
+        "label": "Upload review size",
+        "area": "knowledge",
+        "group": "Marketplace & Store",
+        "tier": "advanced",
+        "unit": "bytes",
+        "control": "number",
+        "help": "How much of an upload the AI check reads. A larger upload waits for an admin. "
+        "Default 256 KiB, up to 1968000 bytes. A larger size costs more per check.",
+    },
     "guardrails.blocked_quota_per_day": {
         "label": "Blocked uploads per person per day",
         "area": "knowledge",
@@ -6849,6 +6859,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Configure reader tools and lifecycle in a focused panel. Final marks a completed creation phase "
         "and remains editable. An optional webhook notifies downstream processes when it becomes Final.",
+        "control": "toggle",
+    },
+    "features.artifact_status": {
+        "label": "Draft/Final status and valid-until dates",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Authors mark artifacts Draft or Final and set a valid-until date with reminders. Off: no status or "
+        "valid-until appears anywhere and stored values return when it is turned back on.",
         "control": "toggle",
     },
     "features.artifact_reader_version": {

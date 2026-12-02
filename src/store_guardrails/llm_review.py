@@ -5,11 +5,6 @@ Mirrors the corporate-memory extraction pattern: builds a prompt, calls
 the result. The model tier is configurable per-instance via
 ``guardrails.review_model`` (Haiku / Sonnet / Opus) — see
 ``app/instance_config.get_guardrails_review_model``.
-
-Cost cap: single-shot, MAX_REVIEW_BYTES content payload, max_tokens
-budget tuned for the schema. Retries inside the extractor handle
-transient errors; a hard timeout (configured at the connector level)
-bounds wall-clock cost.
 """
 
 from __future__ import annotations
@@ -30,6 +25,7 @@ from connectors.llm.exceptions import (
     LLMError,
 )
 from connectors.llm.factory import MODEL_TIERS, _load_ai_config_or_none, create_vertex_extractor, vertex_config_or_none
+from src.llm_context_windows import context_window
 from src.llm_pricing import known_model, resolve_price
 from src.observability import llm_context
 
@@ -51,6 +47,9 @@ logger = logging.getLogger(__name__)
 # Haiku/Sonnet — output cost is negligible compared to the cost of a
 # truncated verdict pinning the submission in `review_error`.
 MAX_RESPONSE_TOKENS = 6000
+_PROMPT_OVERHEAD_TOKENS = 10_000
+_UNKNOWN_CONTEXT_TOKENS = 200_000
+_BYTES_PER_TOKEN = 2
 
 GATE_SECURITY = "security"
 GATE_SIZE = "size"
@@ -75,29 +74,38 @@ def _tool_purpose(description: str) -> str:
     return sentence[:_PURPOSE_MAX_CHARS]
 
 
-def _named(tool_name: str, text: str) -> bool:
-    escaped = re.escape(tool_name)
-    if "_" in tool_name:
-        return re.search(rf"(?<![A-Za-z0-9_]){escaped}(?![A-Za-z0-9_])", text) is not None
-    return re.search(rf"`{escaped}`|(?<![A-Za-z0-9_]){escaped}\(", text) is not None
+_IDENTIFIER = re.compile(r"[A-Za-z0-9_]+")
+_CODE_SPAN_IDENTIFIER = re.compile(r"`([A-Za-z0-9_]+)(?=`)")
+_CALLED_IDENTIFIER = re.compile(r"(?<![A-Za-z0-9_])[A-Za-z0-9_]+(?=\()")
 
 
-def platform_tools_named(plugin_dir: Path) -> list[tuple[str, str]]:
+def _named_tools(texts: Iterable[str]) -> set[str]:
+    words: set[str] = set()
+    referenced: set[str] = set()
+    for text in texts:
+        words.update(_IDENTIFIER.findall(text))
+        referenced.update(_CODE_SPAN_IDENTIFIER.findall(text))
+        referenced.update(_CALLED_IDENTIFIER.findall(text))
+    return {word for word in words if "_" in word} | referenced
+
+
+def platform_tools_named(plugin_dir: Path, *, budget: int, omitted: Iterable[str]) -> list[tuple[str, str]]:
     try:
         from app.api import mcp_http
         from app.api.mcp.foundation_tools import FOUNDATION_TOOL_NAMES
 
-        files, _ = _ranked_text_files(plugin_dir)
-        text = "\n".join(body for _, body in files)
+        skipped = set(omitted)
+        files, _ = _ranked_text_files(plugin_dir, max_file_bytes=budget)
+        named = _named_tools(body for rel, body in files if rel not in skipped)
         manager = mcp_http.mcp._tool_manager
-        named: list[tuple[str, str]] = []
+        tools: list[tuple[str, str]] = []
         for tool_name in FOUNDATION_TOOL_NAMES:
-            if not _named(tool_name, text):
+            if tool_name not in named:
                 continue
             served = manager.get_tool(tool_name)
             if served is not None:
-                named.append((tool_name, _tool_purpose(served.description or "")))
-        return named
+                tools.append((tool_name, _tool_purpose(served.description or "")))
+        return tools
     except Exception:
         logger.warning("LLM guardrail review: could not resolve Agnes platform tools", exc_info=True)
         return []
@@ -124,19 +132,9 @@ def review_bundle(
     in the admin UI. On success ``error`` is None and the schema fields
     are populated by the model.
     """
-    user_payload, coverage = build_review_payload(
-        plugin_dir,
-        type_=type_,
-        name=name,
-        version=version,
-        description=description,
-        platform_tools=platform_tools_named(plugin_dir),
+    user_payload, coverage, first_model, second_model = _routed_payload(
+        plugin_dir, type_=type_, name=name, version=version, description=description, model=model
     )
-    enabled = routing.routing_enabled()
-    ai_config = _load_ai_config_or_none()
-    first_model = routing.resolve_route(
-        "store_guardrails", "llm_review", ai_config=ai_config, legacy_model=model, enabled=enabled
-    ).model
     review = partial(
         _review_once,
         user_payload,
@@ -148,7 +146,6 @@ def review_bundle(
     verdict = review(model=first_model, purpose="llm_review")
     if verdict.get("error") or GATE_SECURITY not in verdict["blocked_by"]:
         return verdict
-    second_model = _second_review_model(first_model, model, ai_config, enabled=enabled)
     second = review(model=second_model, purpose="llm_review_second_opinion")
     first_opinion = {key: verdict.get(key) for key in ("reviewed_by_model", "risk_level", "summary", "findings")}
     if second.get("error"):
@@ -165,26 +162,40 @@ def review_fingerprint(
     description: str | None,
     model: str,
 ) -> str:
-    user_payload, coverage = build_review_payload(
-        plugin_dir,
-        type_=type_,
-        name=name,
-        version=version,
-        description=description,
-        platform_tools=platform_tools_named(plugin_dir),
+    user_payload, coverage, first_model, second_model = _routed_payload(
+        plugin_dir, type_=type_, name=name, version=version, description=description, model=model
     )
-    enabled = routing.routing_enabled()
-    ai_config = _load_ai_config_or_none()
-    first_model = routing.resolve_route(
-        "store_guardrails", "llm_review", ai_config=ai_config, legacy_model=model, enabled=enabled
-    ).model
-    second_model = _second_review_model(first_model, model, ai_config, enabled=enabled)
     asked = json.dumps(
         [GATES_SYSTEM_PROMPT, GATES_JSON_SCHEMA, first_model, second_model, user_payload, coverage],
         sort_keys=True,
         default=str,
     )
     return hashlib.sha256(asked.encode()).hexdigest()
+
+
+def _routed_payload(
+    plugin_dir: Path, *, type_: str, name: str, version: str, description: str | None, model: str
+) -> tuple[str, dict[str, Any], str, str]:
+    enabled = routing.routing_enabled()
+    ai_config = _load_ai_config_or_none()
+    first_model = routing.resolve_route(
+        "store_guardrails", "llm_review", ai_config=ai_config, legacy_model=model, enabled=enabled
+    ).model
+    second_model = _second_review_model(first_model, model, ai_config, enabled=enabled)
+    budget = review_budget(first_model, second_model)
+    build = partial(build_review_payload, plugin_dir, type_=type_, name=name, version=version, description=description)
+    _, untooled = build(budget=budget)
+    tools = platform_tools_named(plugin_dir, budget=budget, omitted=untooled["omitted_files"])
+    user_payload, coverage = build(platform_tools=tools, budget=budget)
+    return user_payload, coverage, first_model, second_model
+
+
+def review_budget(*models: str) -> int:
+    from app.instance_config import get_guardrails_review_max_bytes
+
+    context = min(context_window(model) or _UNKNOWN_CONTEXT_TOKENS for model in models)
+    fits = (context - MAX_RESPONSE_TOKENS - _PROMPT_OVERHEAD_TOKENS) * _BYTES_PER_TOKEN
+    return min(get_guardrails_review_max_bytes(), fits)
 
 
 def second_opinion_route(ai_config: dict | None, *, enabled: bool) -> routing.RouteDecision:
@@ -233,6 +244,7 @@ def reused_verdict(
             and findings.get("review_model") == model
             and not findings.get("error")
             and not (findings.get("second_opinion") or {}).get("error")
+            and not _clipped(findings)
         ):
             return {**findings, "reused_earlier_review": True}
     return None

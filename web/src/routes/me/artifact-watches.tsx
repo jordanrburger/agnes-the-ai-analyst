@@ -11,6 +11,7 @@ import {
 import { ChannelList } from '../../features/artifact-watches/ChannelList'
 import { NewChannelForm } from '../../features/artifact-watches/NewChannelForm'
 import { WatchList } from '../../features/artifact-watches/WatchList'
+import { artifactStatusOn } from '../../features/artifact-detail/settings'
 import {
   WATCH_CHANNEL_KEYS,
   watchChannelApi,
@@ -120,7 +121,12 @@ function ArtifactWatchesRoute() {
           id: 'watches',
           title: 'Watched artifacts',
           body: watches.data ? (
-            <WatchList api={api} watches={watches.data} onChanged={refresh} />
+            <WatchList
+              api={api}
+              watches={watches.data}
+              onChanged={refresh}
+              statusOn={artifactStatusOn(bootstrap.artifacts)}
+            />
           ) : (
             <StateView
               state={watches.isError ? 'failed' : 'loading'}

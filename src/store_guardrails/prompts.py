@@ -9,14 +9,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
-from src.content_systems.render import MAX_SKILL_MD_BYTES
-from src.store_guardrails.content_system_check import carries_payload
-
 
 MAX_REVIEW_BYTES = 256 * 1024
-PER_FILE_HEAD_BYTES = 64 * 1024
-CONTENT_SYSTEM_FILE_HEAD_BYTES = MAX_SKILL_MD_BYTES
-MAX_REVIEWED_FILE_BYTES = 256 * 1024
 
 # Marker the pipeline inserts wherever it clipped oversized content.
 # The system prompt declares this exact prefix as pipeline-authored and
@@ -295,15 +289,9 @@ def build_review_payload(
     version: str,
     description: str | None,
     platform_tools: list[tuple[str, str]] | None = None,
+    budget: int = MAX_REVIEW_BYTES,
 ) -> tuple[str, dict[str, Any]]:
-    """Assemble the user-content prompt sent alongside SYSTEM_PROMPT.
-
-    Walks the plugin tree, prepends a small metadata header, then concats
-    each text file with a path marker. Truncates per-file at
-    PER_FILE_HEAD_BYTES and globally at MAX_REVIEW_BYTES — the model gets
-    the most signal-dense parts (manifests, doc, scripts) before less
-    interesting tail content.
-    """
+    """Assemble the user-content prompt sent alongside SYSTEM_PROMPT."""
     # The metadata block is reviewer-controlled (we wrote it). The bundle
     # contents are uploader-controlled, so they live inside <bundle>...
     # </bundle> sentinels — see SYSTEM_PROMPT's trust-boundary paragraph.
@@ -332,21 +320,16 @@ def build_review_payload(
     )
 
     parts: List[str] = list(header)
-    used = sum(len(p) for p in parts)
-    budget = MAX_REVIEW_BYTES
-    head_bytes = (
-        max(CONTENT_SYSTEM_FILE_HEAD_BYTES, PER_FILE_HEAD_BYTES) if carries_payload(plugin_dir) else PER_FILE_HEAD_BYTES
-    )
-    truncated = False
-    files, oversized = _ranked_text_files(plugin_dir)
+    used = sum(_utf8_size(p) for p in parts)
+    unfit: list[str] = []
+    files, oversized = _ranked_text_files(plugin_dir, max_file_bytes=budget)
     coverage: dict[str, Any] = {
         "total_bytes": sum(_utf8_size(body) for _, body in files) + sum(size for _, size in oversized),
         "reviewed_bytes": 0,
-        "clipped_files": [],
         "omitted_files": [rel for rel, _ in oversized],
     }
 
-    for index, (rel, body) in enumerate(files):
+    for rel, body in files:
         # Escape literal <bundle>/</bundle> tags in BOTH the file path
         # AND the file body so a ZIP member named `</bundle>` or a
         # crafted README can't forge a close tag, escape the sentinel,
@@ -355,28 +338,19 @@ def build_review_payload(
         # boundary; we have to keep them unique. Pre-fix, only file
         # bodies were escaped — a filename containing `</bundle>`
         # would bypass the boundary (adversarial-review finding).
-        safe_rel = _escape_sentinels(rel)
-        chunk_header = f"\n--- FILE: {safe_rel} ---\n"
-        # Per-file head clip. Escape BEFORE appending the genuine
-        # truncation marker — escaping defuses submitter forgeries of
-        # the marker, so the pipeline's own marker must be added after.
-        chunk_body = _escape_sentinels(body[:head_bytes])
-        if len(body) > head_bytes:
-            chunk_body += _pipeline_truncation_marker(len(body) - head_bytes)
-        chunk = chunk_header + chunk_body
-        if used + len(chunk) > budget:
-            truncated = True
-            coverage["omitted_files"].extend(r for r, _ in files[index:])
-            break
+        chunk = f"\n--- FILE: {_escape_sentinels(rel)} ---\n{_escape_sentinels(body)}"
+        size = _utf8_size(chunk)
+        if used + size > budget:
+            unfit.append(rel)
+            continue
         parts.append(chunk)
-        used += len(chunk)
-        coverage["reviewed_bytes"] += _utf8_size(body[:head_bytes])
-        if len(body) > head_bytes:
-            coverage["clipped_files"].append(rel)
+        used += size
+        coverage["reviewed_bytes"] += _utf8_size(body)
 
-    if truncated:
+    if unfit:
+        coverage["omitted_files"].extend(unfit)
         parts.append(
-            f"\n{PIPELINE_TRUNCATION_PREFIX} {len(files) - index} more files "
+            f"\n{PIPELINE_TRUNCATION_PREFIX} {len(unfit)} more files "
             "omitted by the review pipeline to fit the review budget. This is "
             "not a finding and does not raise risk_level.]\n"
         )
@@ -428,7 +402,7 @@ _PRIORITY_NAMES = {
 _PRIORITY_EXTENSIONS = (".sh", ".py", ".js", ".ts", ".rb", ".go")
 
 
-def _ranked_text_files(plugin_dir: Path) -> tuple[list[tuple[str, str]], list[tuple[str, int]]]:
+def _ranked_text_files(plugin_dir: Path, *, max_file_bytes: int) -> tuple[list[tuple[str, str]], list[tuple[str, int]]]:
     rows: List[Tuple[int, str, str]] = []
     oversized: list[tuple[str, int]] = []
     for path in plugin_dir.rglob("*"):
@@ -444,7 +418,7 @@ def _ranked_text_files(plugin_dir: Path) -> tuple[list[tuple[str, str]], list[tu
             size = path.stat().st_size
             if size == 0:
                 continue
-            if size > MAX_REVIEWED_FILE_BYTES:
+            if size > max_file_bytes:
                 oversized.append((rel, size))
                 continue
             text = path.read_text(encoding="utf-8", errors="replace")

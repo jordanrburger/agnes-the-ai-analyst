@@ -187,16 +187,18 @@ A documentation-only diff needs no lane; a broad local run stops unless
 `--broad-local`, which is only for reproducing a CI failure. What CI runs and
 what is documentation-only:
 [`CONTRIBUTING.md`](CONTRIBUTING.md#test-lanes--what-to-run-locally-and-what-ci-runs).
-Parallel sessions: [`CONTRIBUTING.md`](CONTRIBUTING.md#parallel-worktrees).
 Running the app locally: [`docs/local-development.md`](docs/local-development.md).
 
 ## Landing a PR
 
 Deliver one task in one PR per repository. Combine parallel work before verifying
-the requested scenario through its real entry point: locally if that is faithful,
+the requested scenario through its real entry point: locally if faithful,
 else on an authorized test deployment. Fix failures in the same PR. Split delivery
 only when the next step requires deploying and verifying the prior one (name it),
-or when [Devin cannot review the diff](CONTRIBUTING.md#keep-a-pr-small-enough-for-devin).
+or when Devin cannot review the diff: run `git diff --shortstat origin/main...HEAD`
+before opening a large PR; if `Devin Review` says it exceeds the size limit, tell
+the human at once Devin will not review it,
+[split it](CONTRIBUTING.md#keep-a-pr-small-enough-for-devin) and never wait.
 See the [development workflow](CONTRIBUTING.md#dev-workflow).
 
 Ready, not draft, once the change, its changelog fragment and your lane are
@@ -205,6 +207,5 @@ before it, [resolve its ticket](CONTRIBUTING.md#pr-ticket-requirement). Then
 arm autofix, run `pr-next-step` per push, arm auto-merge once it
 says (after Devin), never merge `main` in just because it moved, and after
 merge watch `release.yml` until `smoke-test` is green; a fired rollback: read
-its tracking issue before any push. Every step and Devin's approval:
-[`CONTRIBUTING.md`](CONTRIBUTING.md#landing-a-pr--the-merge-queue-is-the-gate-not-the-review-badge),
-[`docs/RELEASING.md`](docs/RELEASING.md#landing-prs-through-the-merge-queue).
+its tracking issue before any push. Steps:
+[`CONTRIBUTING.md`](CONTRIBUTING.md#landing-a-pr--the-merge-queue-is-the-gate-not-the-review-badge).

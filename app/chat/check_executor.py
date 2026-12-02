@@ -54,26 +54,26 @@ def _coded(code: str, detail: object) -> str:
     return f"{code}:{text}" if _CODE.fullmatch(text) else code
 
 
-def _error_code(exc: BaseException) -> str:
+def _error_code(exc: BaseException, label: str = "memory check") -> str:
     from app.chat.manager import ConcurrencyCapHit
 
     if isinstance(exc, ConcurrencyCapHit):
         return CONCURRENCY_CAP
     if isinstance(exc, SandboxCapacityError):
-        logger.info("memory check: no sandbox was free for the chat turn: %s", exc)
+        logger.info("%s: no sandbox was free for the chat turn: %s", label, exc)
         return SANDBOX_FULL
     if str(exc) in _LIMIT_REASONS:
         return _coded(CHAT_LIMIT, exc)
-    logger.warning("memory check: the chat turn raised %s", type(exc).__name__, exc_info=exc)
+    logger.warning("%s: the chat turn raised %s", label, type(exc).__name__, exc_info=exc)
     return TURN_FAILED
 
 
-def _result_error_code(error: object) -> str:
+def _result_error_code(error: object, label: str = "memory check") -> str:
     kind = str(error.get("kind") or "") if isinstance(error, dict) else ""
     if kind in _LIMIT_KINDS:
         return _coded(CHAT_LIMIT, kind)
     message = str(error.get("message") or "")[:200] if isinstance(error, dict) else ""
-    logger.warning("memory check: the chat engine reported %s: %s", kind or "an error", message)
+    logger.warning("%s: the chat engine reported %s: %s", label, kind or "an error", message)
     return _coded(TURN_FAILED, kind)
 
 

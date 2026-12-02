@@ -285,6 +285,9 @@ class ArtifactViewerStatusBars(_Out):
     expiry_warning_days: int = Field(
         description="How many days before an artifact expires readers are warned (artifacts.status_bars.expiry_warning_days)."
     )
+    status_enabled: bool = Field(
+        description="Whether this instance uses Draft/Final status and valid-until dates (features.artifact_status)."
+    )
 
 
 class ArtifactViewerContext(_Out):
@@ -640,8 +643,8 @@ class ArtifactListResponse(_Out):
 
 
 class ArtifactFacetStatus(_Out):
-    draft: int
-    final: int
+    draft: int | None = Field(description="Null while the instance does not use Draft/Final.")
+    final: int | None = Field(description="Null while the instance does not use Draft/Final.")
     trashed: int
 
 
@@ -1950,7 +1953,7 @@ class DesignSystemCreated(DesignSystemOut):
 class ArtifactLinkItem(_Out):
     id: str
     title: str
-    status: str
+    status: str | None
     kind: str = Field(description="reference (found in the document's own links) or related (added by hand).")
     source_version: int | None = Field(
         default=None, description="For a reference: the version of the linking artifact the link was found in."
@@ -2157,7 +2160,7 @@ class ArtifactReviewTrashResponse(_Out):
 class ArtifactRelatedCreated(_Out):
     id: str
     title: str
-    status: str
+    status: str | None
     created: bool
 
 

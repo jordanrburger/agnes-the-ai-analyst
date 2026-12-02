@@ -130,11 +130,11 @@ def record_reader_open(ctx: Any, source: str) -> bool:
 
 
 def web_open_qualifies(request: Any, user: Any) -> bool:
-    from app.auth import view_as
     from app.auth.dependencies import non_interactive_credential_kind
     from app.auth_context import CREDENTIAL_SESSION, classify_credential
+    from src.source_access.principal import is_view_as
 
-    if view_as.active_ticket() is not None:
+    if is_view_as(user):
         return False
     if speculative_request(request.headers):
         return False
@@ -160,11 +160,11 @@ def is_own_login(user: Any) -> bool:
 
 
 def app_open_qualifies(request: Any, user: Any) -> bool:
-    from app.auth import view_as
     from app.auth.dependencies import non_interactive_credential_kind
     from app.auth.session_binding import request_chat_session_id
+    from src.source_access.principal import is_view_as
 
-    if view_as.active_ticket() is not None or speculative_request(request.headers):
+    if is_view_as(user) or speculative_request(request.headers):
         return False
     if not _usable_person(user) or not is_own_login(user):
         return False

@@ -1,3 +1,4 @@
+import asyncio
 import json
 import logging
 import os
@@ -41,7 +42,7 @@ async def index(request: Request, user: dict | None = Depends(get_optional_user)
     if user:
         from app.auth._common import resolve_post_login_redirect
 
-        return RedirectResponse(url=resolve_post_login_redirect(user["id"]), status_code=302)
+        return RedirectResponse(url=await asyncio.to_thread(resolve_post_login_redirect, user["id"]), status_code=302)
     return RedirectResponse(url="/login", status_code=302)
 
 
@@ -414,6 +415,10 @@ def _begin_view_as(request: Request, user: dict, user_id: str, return_to: str) -
     if not target:
         raise HTTPException(status_code=404, detail="User not found")
     guard_protected_account(str(target["id"]), user)
+    from app.auth.scoring_identity import is_scoring_runner
+
+    if is_scoring_runner(target.get("email")):
+        raise HTTPException(status_code=403, detail="view_as_refused_system_identity")
     if not bool(target.get("active", True)):
         raise HTTPException(status_code=400, detail="view_as_inactive_user")
 

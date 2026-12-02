@@ -17,6 +17,10 @@
   color: var(--ds-text-secondary);
 }
 
+.delta-chip[data-icon-only] {
+  padding: 1px;
+}
+
 .delta-chip__text {
   min-width: 0;
   overflow: hidden;
