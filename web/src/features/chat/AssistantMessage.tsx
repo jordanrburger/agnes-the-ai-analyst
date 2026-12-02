@@ -111,6 +111,7 @@ export interface Suggest {
   disabledReason?: string
   onPick: (text: string, turnId: string | null) => void
   onSend?: (text: string) => void
+  onCardSend?: (text: string) => void
   onResend?: (text: string) => void
   onSendAction?: (text: string, turnId: string | null) => void
   onFocus?: () => void
@@ -468,7 +469,7 @@ export const AssistantMessage = ({
           <TimedOutApprovalCard
             key={segment.key}
             title={timedOutTitle(card, decisionHandlers.brand)}
-            onSend={suggest?.onSend}
+            onSend={suggest?.onCardSend}
             disabled={suggest?.disabled || live}
             disabledReason={suggest?.disabled ? suggest.disabledReason : ASK_AGAIN_WAITS}
           />
@@ -683,7 +684,7 @@ export const AssistantMessage = ({
               <TimedOutApprovalCard
                 key={approval.key}
                 title={approval.title}
-                onSend={suggest?.onSend}
+                onSend={suggest?.onCardSend}
                 disabled={suggest?.disabled}
                 disabledReason={suggest?.disabledReason}
               />
