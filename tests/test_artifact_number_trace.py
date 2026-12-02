@@ -96,6 +96,8 @@ def test_r3_a_typed_key_matches_only_its_own_type_in_the_key_column():
         20,
     )
     assert locate(["value"], [[5]], False, _cell()) == ("resolved", None, 5)
+    assert locate(["value"], [[10], [20]], False, _cell(result="r1", row=1)) == ("resolved", None, 20)
+    assert locate(["value"], [[10], [20]], False, _cell(row=1))[0] == "ambiguous"
     assert locate(columns, [["7", 1], ["8", 2]], False, _cell(field="revenue"))[0] == "ambiguous"
     assert locate(columns, [["7", 42]], True, keyed) == ("incomplete", "result_truncated", None)
 
@@ -118,6 +120,10 @@ def test_r3_a_typed_key_matches_only_its_own_type_in_the_key_column():
         ("(120)", -120, "currency", ",.", "verified"),
         ("(120)", 120, "currency", ",.", "mismatch"),
         ("(120", -120, "number", ",.", "mismatch"),
+        ("1,000,000,001", 1000000000, "number", ",.", "mismatch"),
+        (".5", 0.5, "number", ",.", "verified"),
+        (".5", 5, "number", ",.", "mismatch"),
+        ("\u0661\u066c\u0662\u0660\u0660", 1200, "number", "\u066c\u066b", "verified"),
         ("120 (kg)", 120, "number", ",.", "verified"),
         ("(USD) 120", 120, "currency", ",.", "verified"),
         ("($120.00)", -120, "currency", ",.", "verified"),

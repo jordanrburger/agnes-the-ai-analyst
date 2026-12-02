@@ -1166,8 +1166,9 @@
     if (el._shell && drillIndex < 0) { el._drillMissing = drillColumn; }
     var buttonAt = Math.max(columns.indexOf(drillColumn), 0);
     var marks = [];
-    shown.forEach(function (row) {
+    shown.forEach(function (row, position) {
       var tr = node("tr");
+      if (keyIndex < 0) { tr.setAttribute("data-agnes-row", String(position)); }
       var hasKey = keyIndex >= 0 && row[keyIndex] !== null && row[keyIndex] !== undefined;
       var rowKey = hasKey ? String(row[keyIndex]) : "";
       if (hasKey && rowKey.length <= 200) {

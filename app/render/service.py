@@ -426,7 +426,7 @@ def job_for_caller(user: Any, job_id: str) -> dict[str, Any]:
     return job
 
 
-def _traced_artifact(job: dict[str, Any], viewer: Any) -> tuple[dict | None, Any]:
+def _traced_artifact(job: dict[str, Any], viewer: Any, credential: Any = None) -> tuple[dict | None, Any]:
     from app.artifacts.access import human_id
 
     if job.get("target_kind") != "artifact" or viewer is None:
@@ -440,6 +440,8 @@ def _traced_artifact(job: dict[str, Any], viewer: Any) -> tuple[dict | None, Any
         return None, None
     if str(artifact["id"]) != str(job.get("artifact_id")):
         return None, None
+    if not grants.same_credential((job.get("config") or {}).get("origin"), credential):
+        return artifact, viewer
     return artifact, grants.trace_authority(job, artifact)
 
 
@@ -454,12 +456,12 @@ def _finished_at(job: dict[str, Any]) -> datetime | None:
     return stamp if stamp.tzinfo is not None else stamp.replace(tzinfo=UTC)
 
 
-def public_view(job: dict[str, Any], viewer: Any = None) -> dict[str, Any]:
+def public_view(job: dict[str, Any], viewer: Any = None, credential: Any = None) -> dict[str, Any]:
     index = {int(e["idx"]): e for e in _repo().evidence_index(str(job["id"]))}
     viewports = []
     report = [dict(item) for item in job.get("report") or []]
     if any(isinstance(item.get("trace"), dict) for item in report):
-        artifact, reader = _traced_artifact(job, viewer)
+        artifact, reader = _traced_artifact(job, viewer, credential)
         version = job.get("version_number")
         report = render_trace.resolve_report(
             report,

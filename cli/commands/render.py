@@ -10,6 +10,7 @@ from urllib.parse import quote
 import typer
 
 from cli.client import api_get, api_post
+from cli.lib.terminal_text import terminal_plain
 
 _POLL_SECONDS = 1.5
 _GIVE_UP_SECONDS = 300
@@ -49,20 +50,23 @@ def _echo_live_data(live: Any, indent: str) -> None:
 def _echo_trace(trace: Any, indent: str) -> None:
     if not isinstance(trace, dict):
         return
-    reason = f": {_plain(trace['reason'])}" if trace.get("reason") else ""
+    reason = f": {terminal_plain(trace['reason'])}" if trace.get("reason") else ""
     cut = ", truncated" if trace.get("truncated") else ""
+    for count in ("hidden", "untraced", "dropped"):
+        if trace.get(count):
+            cut += f", {int(trace[count])} {count}"
     typer.echo(
-        f"{indent}trace: {_plain(trace.get('state'))}{reason}, {len(trace.get('elements') or [])} number(s): "
+        f"{indent}trace: {terminal_plain(trace.get('state'))}{reason}, {len(trace.get('elements') or [])} number(s): "
         f"{trace.get('verified') or 0} verified, {trace.get('mismatch') or 0} mismatch, "
         f"{trace.get('unverified') or 0} unverified{cut}"
     )
     for cell in trace.get("elements") or []:
         if cell.get("verdict") == "verified":
             continue
-        why = f" ({_plain(cell['reason'])})" if cell.get("reason") else ""
+        why = f" ({terminal_plain(cell['reason'])})" if cell.get("reason") else ""
         typer.echo(
-            f"{indent}  - {_plain(cell.get('query'))}.{_plain(cell.get('field'))} "
-            f"shows {_plain(cell.get('text'))!r}: {_plain(cell.get('verdict'))}, {_plain(cell.get('state'))}{why}"
+            f"{indent}  - {terminal_plain(cell.get('query'))}.{terminal_plain(cell.get('field'))} "
+            f"shows {terminal_plain(cell.get('text'))!r}: {terminal_plain(cell.get('verdict'))}, {terminal_plain(cell.get('state'))}{why}"
         )
 
 

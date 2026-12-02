@@ -287,6 +287,9 @@ _TRACED_CELL = {
     "unverifiable": None,
 }
 _PERSON_ROW = {"id": "person1", "email": "person@test.com", "role": "analyst"}
+_ORIGIN = {"k": "claims", "claims": {}, "digest": "d" * 64}
+_SAME = {"k": "claims", "claims": {}, "digest": "d" * 64}
+_OTHER = {"k": "claims", "claims": {}, "digest": "e" * 64}
 
 
 def _traced_job(report: list[dict]) -> dict:
@@ -297,7 +300,7 @@ def _traced_job(report: list[dict]) -> dict:
         "artifact_id": "art1",
         "user_id": "person1",
         "version_number": 2,
-        "config": {"ref": "art1", "trace": True},
+        "config": {"ref": "art1", "trace": True, "origin": _ORIGIN},
         "report": report,
     }
 
@@ -344,18 +347,18 @@ def test_r4_a_render_trace_keeps_no_raw_values_and_reads_them_again_for_the_call
     monkeypatch.setattr(number_trace, "resolve", resolve)
     job = _traced_job(finished["report"])
 
-    view = service.public_view(job, PERSON)
+    view = service.public_view(job, PERSON, _SAME)
     first = view["viewports"][0]["trace"]
     assert (first["elements"][0]["value"], first["elements"][0]["verdict"]) == (1200, "verified")
     assert view["trace_summary"] == {"verified": 2, "mismatch": 0, "unverified": 0}
     reader, version, count = calls[0]
     assert (reader["id"], reader["credential_surface"], version, count) == ("person1", "stack", 2, 2)
     revoked["now"] = True
-    later = service.public_view(job, PERSON)["viewports"][0]["trace"]
+    later = service.public_view(job, PERSON, _SAME)["viewports"][0]["trace"]
     assert later["elements"][0]["state"] == "refused" and "value" not in later["elements"][0]
     assert len(calls) == 2
 
-    stranger = service.public_view(job, {"id": "someone-else"})["viewports"][0]["trace"]
+    stranger = service.public_view(job, {"id": "someone-else"}, _SAME)["viewports"][0]["trace"]
     assert stranger["elements"][0]["reason"] == "access_changed" and len(calls) == 2
 
 
@@ -363,7 +366,7 @@ def test_f1_a_pat_caller_reads_back_the_viewer_result_its_render_kept(jobs, read
     from datetime import UTC, datetime, timedelta
 
     from app.render import grants
-    from src.artifacts import number_trace, result_records
+    from src.artifacts import result_records
     from src.artifacts.live_data import LiveDataService
 
     job = _traced_job([{"trace": {"state": "collected", "elements": [{**_TRACED_CELL, "result": "v1"}]}}])
@@ -397,9 +400,10 @@ def test_f1_a_pat_caller_reads_back_the_viewer_result_its_render_kept(jobs, read
     readable["data_mode"] = "viewer"
     pat = {**PERSON, "token_type": "pat", "pat_kind": "pat", "pat_scope": ""}
 
-    direct = number_trace.resolve(readable, [number_trace.parse_binding({**_TRACED_CELL, "result": "v1"})], pat)
-    assert direct[0]["state"] == "expired"
-    cell = service.public_view(job, pat)["viewports"][0]["trace"]["elements"][0]
+    restricted = {**pat, "pat_scope": "read:artifacts"}
+    other = service.public_view(job, restricted, _OTHER)["viewports"][0]["trace"]["elements"][0]
+    assert other["state"] == "expired" and "value" not in other
+    cell = service.public_view(job, pat, _SAME)["viewports"][0]["trace"]["elements"][0]
     assert (cell["state"], cell["value"], cell["verdict"], cell["observed_by"]) == (
         "resolved",
         1200,

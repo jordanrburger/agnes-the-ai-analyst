@@ -1394,9 +1394,10 @@ Object.assign(scenarios, {
     const scoped = Agnes.trace({selector: '#rev'});
     const capped = Agnes.trace({max_elements: 1});
     const picked = Agnes.trace({element: priced}).elements[0];
+    const roots = Agnes.trace({selector: '[data-agnes-query]'}).total;
     const empty = Agnes.trace({element: unnamed}).elements[0];
     return {all, scoped: scoped.elements.length, capped: [capped.elements.length, capped.total, capped.truncated],
-      generation: all.generation === Agnes.settled().generation, picked: picked.selector, emptyKey: empty.key};
+      generation: all.generation === Agnes.settled().generation, picked: picked.selector, emptyKey: empty.key, roots};
   },
 
   async the_render_trace_skips_hidden_ancestors_and_cells_outside_the_screenshot() {
@@ -1420,6 +1421,11 @@ Object.assign(scenarios, {
       getBoundingClientRect() { return Object.assign({}, this.rect); }
     }
     const body = new Node('body');
+    const cut = body.add(new Node('span', {'data-agnes-query': 'q', 'data-agnes-column': 'value', 'data-multi': ''}, '120', {overflowX: 'hidden', textOverflow: 'ellipsis'}));
+    cut.scrollWidth = 200;
+    cut.clientWidth = 50;
+    const outer = body.add(new Node('div', {'data-multi': ''}));
+    outer.add(new Node('span', {'data-multi': '', 'data-agnes-query': 'q', 'data-agnes-column': 'value'}, '7'));
     const root = body.add(new Node('div', {id: 'k', 'data-agnes-query': 'q', 'data-agnes-source': 'component', 'data-agnes-result': 'r1'}));
     root.add(new Node('div', {'data-agnes-column': 'value', 'data-agnes-format': 'number'}, '120'));
     const faded = body.add(new Node('div', {}, '', {opacity: '0'}));
@@ -1448,7 +1454,25 @@ Object.assign(scenarios, {
       window: {scrollX: 0, scrollY: 0, innerWidth: 1280, innerHeight: 800},
       getComputedStyle: (n, pseudo) => (pseudo ? (n.pseudo || {})[pseudo] || {content: 'none'} : n.style), CSS: {escape: v => v}, Intl, options: {max_elements: 50, clip: null, selector: null}
     };
-    return vm.runInNewContext('(' + TRACE_DOM + ')(options)', world);
+    const all = vm.runInNewContext('(' + TRACE_DOM + ')(options)', world);
+    world.options = {max_elements: 50, clip: null, selector: '[data-multi]'};
+    const multi = vm.runInNewContext('(' + TRACE_DOM + ')(options)', world);
+    return {all, multi: multi.elements.map(e => e.text)};
+  },
+
+  async a_keyless_table_marks_each_row_position() {
+    routes = {'GET /': [[200, {mode: 'shared', queries: [{name: 'a'}]}]],
+      'GET /a': [[200, {columns: ['country', 'sales'], rows: [['FR', 10], ['DE', 20]], result_id: 's1'}]]};
+    const defined = loadComponents();
+    await settle();
+    const table = new defined['agnes-table']();
+    table.setAttribute('query', 'a');
+    table.connectedCallback();
+    await settle();
+    const rows = [];
+    const walk = el => { if (el.tagName === 'TR' && el.children.some(c => c.tagName === 'TD')) { rows.push(el.attrs['data-agnes-row']); } el.children.forEach(walk); };
+    walk(table);
+    return rows;
   },
 
   async a_table_keeps_an_empty_key_apart_from_a_missing_one() {
@@ -3700,6 +3724,7 @@ def test_trace_lists_each_visible_bound_cell_with_its_typed_key_and_never_a_valu
             "text": "1,200",
             "source": "component",
             "separators": ",.",
+            "row": None,
         },
         {
             "selector": "body > p:nth-of-type(1)",
@@ -3712,10 +3737,12 @@ def test_trace_lists_each_visible_bound_cell_with_its_typed_key_and_never_a_valu
             "text": "$ 1,200.00",
             "source": "author",
             "separators": ",.",
+            "row": None,
         },
     ]
     assert (trace["hidden"], trace["untraced"], trace["total"], trace["truncated"]) == (2, 1, 2, False)
     assert result["picked"] == trace["elements"][0]["selector"] and result["emptyKey"] == ""
+    assert result["roots"] == 2
     assert result["scoped"] == 1
     assert result["capped"] == [1, 2, True]
     assert result["generation"] is True
@@ -3731,8 +3758,12 @@ def test_an_empty_table_key_stays_apart_from_a_missing_one():
 
 
 def test_the_render_trace_skips_hidden_ancestors_and_cells_outside_the_screenshot():
-    out = _run("the_render_trace_skips_hidden_ancestors_and_cells_outside_the_screenshot")
+    result = _run("the_render_trace_skips_hidden_ancestors_and_cells_outside_the_screenshot")
+    out = result["all"]
+    assert result["multi"] == ["120", "7"]
     assert [(e["query"], e["text"], e["source"], e["result"], e["unverifiable"]) for e in out["elements"]] == [
+        ("q", "120", "author", None, "truncated_text"),
+        ("q", "7", "author", None, None),
         ("q", "120", "component", "r1", None),
         ("q", "120", "author", None, "styled_content"),
         ("q", "120", "author", None, "obscured"),
@@ -3745,4 +3776,8 @@ def test_the_render_trace_skips_hidden_ancestors_and_cells_outside_the_screensho
         ("q", "120", "author", None, None),
         ("plan", "50", "static", None, None),
     ]
-    assert out["hidden"] == 2 and out["elements"][0]["selector"] == "#k > div:nth-of-type(1)"
+    assert out["hidden"] == 2 and out["elements"][2]["selector"] == "#k > div:nth-of-type(1)"
+
+
+def test_a_keyless_table_binds_each_row_to_its_position_in_the_drawn_result():
+    assert _run("a_keyless_table_marks_each_row_position") == ["0", "1"]

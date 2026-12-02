@@ -238,6 +238,17 @@ def binding_authority(job_id: str, subject: str, artifact: dict) -> tuple[Any, s
     return (current, level, job) if current is not None else None
 
 
+def same_credential(origin: Any, presented: Any) -> bool:
+    import hmac
+
+    if not isinstance(origin, dict) or not isinstance(presented, dict) or origin.get("k") != presented.get("k"):
+        return False
+    if origin.get("k") == "dev":
+        return True
+    recorded, offered = origin.get("digest"), presented.get("digest")
+    return isinstance(recorded, str) and isinstance(offered, str) and hmac.compare_digest(recorded, offered)
+
+
 def trace_authority(job: dict[str, Any], artifact: dict) -> Any:
     from app.render import principal as render_principal
 

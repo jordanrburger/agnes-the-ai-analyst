@@ -21198,6 +21198,18 @@ def register_foundation_tools(
         while job.get("status") in ("queued", "running") and loop.time() < give_up:
             await asyncio.sleep(1.5)
             job = await _artifact_call("get", job_path)
+        from src.artifacts.agent_access import UNTRUSTED_CONTENT_NOTICE, fence_untrusted
+
+        traced = False
+        for item in job.get("viewports") or []:
+            trace = item.get("trace") if isinstance(item, dict) else None
+            for cell in (trace or {}).get("elements") or [] if isinstance(trace, dict) else []:
+                for key in ("text", "selector"):
+                    if isinstance(cell.get(key), str) and cell[key]:
+                        cell[key] = fence_untrusted(cell[key])
+                        traced = True
+        if traced:
+            job["untrusted_content"] = UNTRUSTED_CONTENT_NOTICE
         content: list[Any] = [mcp_types.TextContent(type="text", text=json.dumps({**job, "source": "server"}))]
         async with _self_call_client() as c:
             for item in job.get("viewports") or []:

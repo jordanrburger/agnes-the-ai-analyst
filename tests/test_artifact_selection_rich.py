@@ -723,8 +723,8 @@ def test_r3_a_picked_cell_is_matched_on_its_key_column_and_resolved_by_the_serve
     assert "value" not in other["cell"] and "matched_keys" not in other["data"][0]
     assert other["data"][0]["rows"][0] == ["US", 1200]
 
-    with pytest.raises(SelectionRefused):
-        parse_rich_selection(_pick(binding={**cell, "query": "kpis"}))
+    assert parse_rich_selection(_pick(binding={**cell, "query": "kpis"})).binding is None
+    assert parse_rich_selection(_pick(binding={**cell, "separators": "1."})).binding is None
 
 
 def test_a_picked_run_result_resolves_without_an_ordinary_snapshot(world, monkeypatch):
@@ -740,7 +740,7 @@ def test_a_picked_run_result_resolves_without_an_ordinary_snapshot(world, monkey
     picked = ground_rich(
         USER, BINDING, parse_rich_selection(_pick(text="7", query="lazy", chart=None, keys=[], binding=cell))
     )
-    assert picked.dropped == [{"name": "lazy", "reason": "no_snapshot"}]
+    assert picked.dropped == [] and picked.data[0].rows == [[7]]
     assert (picked.cell["state"], picked.cell["value"], picked.cell["observed_by"]) == ("resolved", 7, "reader_browser")
 
     plain = {key: value for key, value in cell.items() if key != "result"}
@@ -748,3 +748,25 @@ def test_a_picked_run_result_resolves_without_an_ordinary_snapshot(world, monkey
         USER, BINDING, parse_rich_selection(_pick(text="7", query="lazy", chart=None, keys=[], binding=plain))
     )
     assert (unbound.cell["state"], unbound.cell["reason"]) == ("refused", "no_snapshot")
+
+
+def test_a_picked_filtered_cell_brings_the_rows_of_its_own_result(world, monkeypatch):
+    from app.chat.artifact_selection_rich import ground_rich, parse_rich_selection
+
+    run = {"state": "ready", "query": "revenue_by_region", "columns": ["region", "revenue"], "rows": [["DE", 20]]}
+    runs = type("Runs", (), {"action_result": lambda self, artifact, rid, reader, **kw: run if rid == "r1" else None})
+    monkeypatch.setattr(_Manifest, "names", frozenset(ROWS), raising=False)
+    monkeypatch.setattr("src.artifacts.filtered_runs.filtered_runs", lambda: runs())
+    cell = {
+        "query": "revenue_by_region",
+        "field": "revenue",
+        "key_field": "region",
+        "key": "DE",
+        "result": "r1",
+        "source": "component",
+        "text": "20",
+    }
+
+    picked = ground_rich(USER, BINDING, parse_rich_selection(_pick(text="20", chart=None, keys=["DE"], binding=cell)))
+    assert picked.data[0].rows == [["DE", 20]] and picked.data[0].matched_keys == ["DE"]
+    assert (picked.cell["state"], picked.cell["value"]) == ("resolved", 20)

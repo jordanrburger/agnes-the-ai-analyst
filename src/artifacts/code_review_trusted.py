@@ -20,7 +20,7 @@ class TrustedScript(NamedTuple):
 TRUSTED_SCRIPTS: dict[str, TrustedScript] = {
     "/_static/agnes-components.js": TrustedScript(
         "artifacts/agnes-components.js",
-        "708e42f4535a627638a844a7fdc8681f3d82e436226347ca4b581e4a1464fe10",
+        "c117ccfb993fe40447cb501917f20d460864b6db723790fa69ee70276d284973",
         "Agnes's report components. It defines the custom elements <agnes-kpi>, <agnes-table>, <agnes-chart>, "
         "<agnes-provenance>, <agnes-filter>, <agnes-time-filter> and <agnes-action>. Each element reads the "
         "query named in its query, target-query or options-query attribute through Agnes.data or Agnes.run "
@@ -50,7 +50,8 @@ TRUSTED_SCRIPTS: dict[str, TrustedScript] = {
         "data-agnes-query (the query name) or data-agnes-dataset (a static dataset name), data-agnes-source "
         "(component or static), data-agnes-result (the server-issued result id of the rows it drew, never for a "
         "static dataset) and data-agnes-key-field (the key attribute), and each value and table cell with "
-        "data-agnes-column (its column name) and data-agnes-format (number, percent, currency or text). "
+        "data-agnes-column (its column name) and data-agnes-format (number, percent, currency or text), and each row "
+        "of a table without a key attribute with data-agnes-row (its position in the result). "
         "It never assigns location, opens a window, posts to "
         "an opener, opens a WebRTC connection, or builds script, HTML or CSS from data. Its only links go to the "
         "reader host's own pages: <agnes-provenance> links to /p/<share>/numbers carrying a random server-issued "

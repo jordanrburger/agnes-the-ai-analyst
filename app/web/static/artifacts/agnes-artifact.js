@@ -1336,6 +1336,10 @@
     return String(text || "").replace(/\s+/g, " ").trim().slice(0, TRACE_TEXT);
   }
 
+  function traceRow(found) {
+    return found && /^[0-9]{1,7}$/.test(String(found.value)) ? Number(found.value) : null;
+  }
+
   function traceEntry(el) {
     var root = typeof el.closest === "function" ? el.closest("[data-agnes-query],[data-agnes-dataset]") : null;
     if (!root) { return null; }
@@ -1358,7 +1362,8 @@
       format: format && TRACE_FORMATS[format.value] === true ? format.value : null,
       text: shownText(el),
       source: sourceName,
-      separators: numberSeparators()
+      separators: numberSeparators(),
+      row: traceRow(nearAttr(el, root, "data-agnes-row"))
     };
   }
 
@@ -1369,13 +1374,24 @@
       var single = options.element.nodeType === 1 ? traceEntry(options.element) : null;
       return { generation: requestLog.generation, scope_found: !!single, elements: single ? [single] : [], hidden: 0, untraced: 0, total: single ? 1 : 0, truncated: false };
     }
-    var scope = document;
+    var scopes = [document];
     if (typeof options.selector === "string" && options.selector) {
-      try { scope = document.querySelector(options.selector); } catch (err) { scope = null; }
-      if (!scope) { return { generation: requestLog.generation, scope_found: false, elements: [], hidden: 0, untraced: 0, total: 0, truncated: false }; }
+      var found = [];
+      try { found = Array.prototype.slice.call(document.querySelectorAll(options.selector)); } catch (err) { found = []; }
+      scopes = found.filter(function (s) {
+        return !found.some(function (other) { return other !== s && typeof other.contains === "function" && other.contains(s); });
+      });
+      if (!scopes.length) { return { generation: requestLog.generation, scope_found: false, elements: [], hidden: 0, untraced: 0, total: 0, truncated: false }; }
     }
-    var cells = Array.prototype.slice.call(scope.querySelectorAll("[data-agnes-column]"));
-    if (scope !== document && typeof scope.matches === "function" && scope.matches("[data-agnes-column]")) { cells.unshift(scope); }
+    var within = function (selector) {
+      var out = [];
+      scopes.forEach(function (scope) {
+        if (scope !== document && typeof scope.matches === "function" && scope.matches(selector)) { out.push(scope); }
+        Array.prototype.slice.call(scope.querySelectorAll(selector)).forEach(function (el) { out.push(el); });
+      });
+      return out;
+    };
+    var cells = within("[data-agnes-column]");
     var elements = [];
     var hidden = 0;
     var total = 0;
@@ -1387,7 +1403,7 @@
       if (elements.length < limit) { elements.push(entry); }
     });
     var untraced = 0;
-    Array.prototype.slice.call(scope.querySelectorAll("[data-agnes-query]")).forEach(function (el) {
+    within("[data-agnes-query]").forEach(function (el) {
       if (!el.querySelector("[data-agnes-column]") && !el.hasAttribute("data-agnes-column") && shownOnScreen(el)) { untraced += 1; }
     });
     return {

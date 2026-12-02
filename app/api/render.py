@@ -67,10 +67,11 @@ class RenderTraceCellOut(BaseModel):
     text: str = Field(default="", description="What the render browser read from the screen, outside page code.")
     separators: str = Field(default=",.", description="The group and decimal separators the page formats with.")
     observed_by: str | None = Field(default=None, description="render: read by the render browser itself.")
-    unverifiable: Literal["styled_content", "obscured"] | None = Field(
+    row: int | None = Field(default=None, description="Row position in that exact result, for a table without a key.")
+    unverifiable: Literal["styled_content", "obscured", "truncated_text"] | None = Field(
         default=None,
-        description="Why the rendered text cannot stand for what was painted: CSS-generated content, or a style "
-        "that hides or distorts it. Such a number is never verified.",
+        description="Why the rendered text cannot stand for what was painted: CSS-generated content, a style "
+        "that hides or distorts it, or text cut off by its box. Such a number is never verified.",
     )
     state: Literal["resolved", "ambiguous", "incomplete", "expired", "refused", "not_found"]
     reason: str | None = None
@@ -199,21 +200,23 @@ def create_render_job(body: RenderJobCreate, request: Request, user: Any = Depen
 
 
 @router.get("/{job_id}", response_model=RenderJobOut)
-def get_render_job(job_id: str, user: Any = Depends(get_current_user)) -> dict:
+def get_render_job(job_id: str, request: Request, user: Any = Depends(get_current_user)) -> dict:
     """One render job of the caller: status, findings per viewport, screenshot links.
 
     ``live_data`` other than ready or not_applicable makes the outcome errors_found, except unobservable with
     reason runner_without_live_data (a render runner older than the server), which is reported but not counted.
-    A ``trace`` keeps no raw values: each number's value and verdict are read again for you on every request,
-    so access you lost since the render removes them.
+    A ``trace`` keeps no raw values: each number's value and verdict are read again on every request, with the
+    render's own authority only when you present the credential that asked for it, else with this credential's
+    own, so access you lost since the render removes them.
     """
     from app.render import service
+    from app.render.grants import request_credential
 
     try:
         job = service.job_for_caller(user, job_id)
     except RenderRefused as exc:
         raise _refused(exc) from exc
-    return service.public_view(job, user)
+    return service.public_view(job, user, request_credential(request))
 
 
 @router.get(

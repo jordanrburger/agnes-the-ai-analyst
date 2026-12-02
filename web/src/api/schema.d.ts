@@ -49645,12 +49645,13 @@ export interface components {
             query: string;
             reason?: string | null;
             result?: string | null;
+            row?: number | null;
             selector: string;
             separators: string;
             source: "component" | "author" | "static";
             state: "resolved" | "ambiguous" | "incomplete" | "expired" | "refused" | "not_found";
             text: string;
-            unverifiable?: ("styled_content" | "obscured") | null;
+            unverifiable?: ("styled_content" | "obscured" | "truncated_text") | null;
             value?: unknown;
             verdict: "verified" | "mismatch" | "unverified";
         };

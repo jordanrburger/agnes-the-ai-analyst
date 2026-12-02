@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import math
 import re
+import unicodedata
 from dataclasses import dataclass
 from datetime import datetime
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
 
 from src.artifacts.errors import ArtifactError
@@ -32,13 +34,15 @@ _FIELDS = frozenset(
         "text",
         "separators",
         "unverifiable",
+        "row",
     }
 )
-UNVERIFIABLE = frozenset({"styled_content", "obscured"})
+UNVERIFIABLE = frozenset({"styled_content", "obscured", "truncated_text"})
+MAX_ROW = 1_000_000
+_PERCENT = ("%", "\u066a")
 NUMERIC_FORMATS = frozenset({"number", "percent", "currency"})
 _NUMERIC_STRING = re.compile(r"^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$")
 DEFAULT_SEPARATORS = ",."
-_GROUPS = frozenset({",", ".", " ", "\u00a0", "\u202f", "'", "\u2019"})
 _SPACES = frozenset({" ", "\u00a0", "\u202f"})
 _MINUS = ("-", "\u2212")
 _DIGITS = re.compile(r"\d")
@@ -65,6 +69,7 @@ class CellBinding:
     text: str = ""
     separators: str = DEFAULT_SEPARATORS
     unverifiable: str | None = None
+    row: int | None = None
 
     def descriptor(self) -> dict[str, Any]:
         return {
@@ -79,6 +84,7 @@ class CellBinding:
             "text": self.text,
             "separators": self.separators,
             "unverifiable": self.unverifiable,
+            "row": self.row,
         }
 
 
@@ -142,11 +148,13 @@ def parse_binding(raw: Any) -> CellBinding:
     if (
         not isinstance(separators, str)
         or len(separators) != 2
-        or separators[0] not in _GROUPS
-        or separators[1] not in (",", ".")
         or separators[0] == separators[1]
+        or any(ch.isdigit() or unicodedata.category(ch).startswith("C") for ch in separators)
     ):
         raise BindingInvalid("separators")
+    row = raw.get("row")
+    if row is not None and (isinstance(row, bool) or not isinstance(row, int) or not 0 <= row <= MAX_ROW):
+        raise BindingInvalid("row")
     return CellBinding(
         query=query,
         field=field,
@@ -159,6 +167,7 @@ def parse_binding(raw: Any) -> CellBinding:
         text=_short_text(raw.get("text"), MAX_TEXT),
         separators=separators,
         unverifiable=_unverifiable(raw.get("unverifiable")),
+        row=row,
     )
 
 
@@ -205,6 +214,10 @@ def locate(columns: Any, rows: list[Any], truncated: bool, binding: CellBinding)
     if binding.key_field is None:
         if binding.key is not None:
             return "ambiguous", "key_without_key_field", None
+        if binding.row is not None and binding.result:
+            if binding.row < len(rows):
+                return "resolved", None, _cell(rows[binding.row], field)
+            return ("incomplete", "result_truncated", None) if truncated else ("not_found", "row_not_in_result", None)
         if len(rows) == 1 and not truncated:
             return "resolved", None, _cell(rows[0], field)
         if not rows:
@@ -251,24 +264,32 @@ def _unmatched_close(text: str) -> int | None:
     return _unmatched_open("".join({"(": ")", ")": "("}.get(ch, ch) for ch in reversed(text)))
 
 
-def reading(text: str, separators: str) -> tuple[float, int, str] | None:
+def _ascii_digits(text: str) -> str:
+    return "".join(str(unicodedata.decimal(ch)) if ch.isdecimal() else ch for ch in text)
+
+
+def reading(text: str, separators: str) -> tuple[Decimal, int, str] | None:
+    text = _ascii_digits(text)
     group, decimal = separators[0], separators[1]
     first = _DIGITS.search(text)
     if first is None:
         return None
+    start = first.start()
+    if start > 0 and text[start - 1] == decimal and (start < 2 or not text[start - 2].isdigit()):
+        start -= 1
     allowed = set("0123456789") | {decimal, group} | (set(_SPACES) if group in _SPACES else set())
     end = first.start()
     while end < len(text) and text[end] in allowed:
         end += 1
-    body = text[first.start() : end].rstrip("".join(_SPACES) + group)
-    prefix, suffix = text[: first.start()], text[first.start() + len(body) :]
+    body = text[start:end].rstrip("".join(_SPACES) + group)
+    prefix, suffix = text[:start], text[start + len(body) :]
     if _DIGITS.search(prefix) or _DIGITS.search(suffix) or body.count(decimal) > 1:
         return None
     head, _, tail = body.partition(decimal)
-    digits = _grouped(head, group)
+    digits = "0" if head == "" and tail else _grouped(head, group)
     if digits is None or (decimal in body and not tail.isdigit()):
         return None
-    value = float(digits + "." + tail) if tail else float(digits)
+    value = Decimal(digits + "." + tail) if tail else Decimal(digits)
     opened, closed = _unmatched_open(prefix), _unmatched_close(suffix)
     if opened is None or closed is None or opened > 1 or opened != closed:
         return None
@@ -299,10 +320,27 @@ def consistent(displayed: str, raw: Any, fmt: str | None, separators: str = DEFA
     if found is None:
         return False
     value, places, rest = found
-    if ("%" in rest) != (fmt == "percent"):
+    if any(mark in rest for mark in _PERCENT) != (fmt == "percent"):
         return False
-    expected = number * 100 if fmt == "percent" else number
-    return abs(value - expected) <= 0.5 * 10 ** (-places) + 1e-9 * max(1.0, abs(expected))
+    step = Decimal(1).scaleb(-places)
+    for source in _decimals(raw, number):
+        expected = source * 100 if fmt == "percent" else source
+        try:
+            if expected.quantize(step, rounding=ROUND_HALF_UP) == value:
+                return True
+        except InvalidOperation:
+            continue
+    return False
+
+
+def _decimals(raw: Any, number: float) -> list[Decimal]:
+    out = []
+    for candidate in (raw.strip() if isinstance(raw, str) else repr(raw), number):
+        try:
+            out.append(Decimal(candidate))
+        except (InvalidOperation, TypeError, ValueError):
+            continue
+    return out
 
 
 def _bounded_value(raw: Any) -> Any:
@@ -423,6 +461,28 @@ def _fetch(
         list(found.get("rows") or []),
         bool(found.get("truncated")),
     )
+
+
+def fetch_result(
+    artifact: dict,
+    binding: CellBinding,
+    viewer: Any,
+    *,
+    disclosed_to: Any = None,
+    http_request: Any = None,
+    version: int | None = None,
+) -> dict[str, Any]:
+    from src.artifacts.live_data import live_data_service
+
+    audience = viewer if disclosed_to is None else disclosed_to
+    found = _fetch(artifact, binding, viewer, audience, http_request, live_data_service(), version, None)
+    return {
+        "state": found.state,
+        "reason": found.reason,
+        "columns": found.columns,
+        "rows": found.rows,
+        "truncated": found.truncated,
+    }
 
 
 def resolve(

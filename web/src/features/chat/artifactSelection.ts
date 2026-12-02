@@ -132,6 +132,7 @@ const CELL_KEYS: readonly string[] = [
   'source',
   'text',
   'separators',
+  'row',
 ]
 const CELL_FORMATS: readonly string[] = ['number', 'percent', 'currency', 'text']
 const CELL_SOURCES: readonly string[] = ['component', 'author', 'static']
@@ -173,6 +174,12 @@ const readCell = (value: unknown, query: unknown): { ok: boolean; value: Raw | n
     (typeof value.separators !== 'string' || value.separators.length !== 2)
   )
     return { ok: false, value: null }
+  if (
+    value.row !== undefined &&
+    value.row !== null &&
+    (typeof value.row !== 'number' || !Number.isInteger(value.row) || value.row < 0)
+  )
+    return { ok: false, value: null }
   const out: Raw = {}
   for (const key of CELL_KEYS) if (value[key] !== undefined) out[key] = value[key]
   return { ok: true, value: out }
@@ -205,7 +212,6 @@ const readPick = (data: Raw): SelectionWire | null => {
   if (image !== null && imageError !== null) return null
   if (!/\S/.test(text) && !query && !chart.value && !image && !imageError) return null
   const cell = readCell(data.binding, query)
-  if (!cell.ok) return null
   return {
     kind: 'pick',
     text,

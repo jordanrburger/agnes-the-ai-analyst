@@ -341,11 +341,9 @@ def _binding(value: Any, query: str | None) -> CellBinding | None:
         return None
     try:
         binding = parse_binding(value)
-    except BindingInvalid as exc:
-        raise _refuse() from exc
-    if binding.query != query:
-        raise _refuse()
-    return binding
+    except BindingInvalid:
+        return None
+    return binding if binding.query == query else None
 
 
 def _rect(value: Any) -> dict[str, int]:
@@ -488,6 +486,8 @@ def _order_by_keys(rows: list[Any], keys: tuple[str, ...]) -> tuple[list[list[An
 
 def _order_by_cell(rows: list[Any], columns: list[str], binding: CellBinding) -> tuple[list[list[Any]], list[str]]:
     cells = [list(row) if isinstance(row, (list, tuple)) else [row] for row in rows]
+    if binding.key_field is None and binding.row is not None and binding.result and binding.row < len(cells):
+        return [cells[binding.row], *cells[: binding.row], *cells[binding.row + 1 :]], []
     if binding.key_field is None or binding.key_field not in columns:
         return cells, []
     index = columns.index(binding.key_field)
@@ -549,6 +549,7 @@ def _resolve_queries(
     ``version`` — a companion's binding or a :class:`SelectionTarget`."""
     from app.artifacts.access import agent_read_level
     from app.auth.session_binding import session_context
+    from src.artifacts import number_trace
     from src.artifacts.agent_access import read_query
     from src.artifacts.live_data import live_data_service
     from src.artifacts.session_readers import SessionReaders
@@ -580,6 +581,8 @@ def _resolve_queries(
     level = agent_read_level(user, pub, ref)
     session = session_context(session_id) if session_id else None
     for name in names:
+        cell_binding = sel.binding if sel.binding is not None and sel.binding.query == name else None
+        displayed = cell_binding is not None and cell_binding.result is not None
         try:
             # The BOUND version's viewer hold (the one the reader is looking
             # at — ART-3 is per version, never the head's), asked READ-ONLY:
@@ -597,8 +600,10 @@ def _resolve_queries(
                 reader=reader,
             )
         except ArtifactError as exc:
-            dropped.append({"name": name, "reason": exc.code})
-            continue
+            if not (displayed and exc.code in _ABSENT):
+                dropped.append({"name": name, "reason": exc.code})
+                continue
+            result = {}
         except SourceAccessRefusal as exc:
             dropped.append({"name": name, "reason": exc.reason})
             continue
@@ -606,9 +611,23 @@ def _resolve_queries(
             logger.warning("selection grounding: query %r could not be read", name, exc_info=True)
             dropped.append({"name": name, "reason": "unavailable"})
             continue
+        if displayed and cell_binding is not None:
+            shown_result = number_trace.fetch_result(
+                pub, cell_binding, user, disclosed_to=reader, http_request=session, version=int(binding.version)
+            )
+            if shown_result["state"] != "resolved":
+                dropped.append({"name": name, "reason": str(shown_result["reason"] or shown_result["state"])})
+                continue
+            result = {
+                **result,
+                "rows": shown_result["rows"],
+                "columns": shown_result["columns"],
+                "row_count": len(shown_result["rows"]),
+                "truncated": shown_result["truncated"],
+                "refreshed_at": None,
+            }
         rows = result.get("rows") or []
         columns = [str(c) for c in (result.get("columns") or [])]
-        cell_binding = sel.binding if sel.binding is not None and sel.binding.query == name else None
         ordered, hit = _ordered(list(rows), columns, cell_binding, sel.keys)
         bounded, cut, cells_cut, rows_dropped = _bound(ordered)
         # What the block actually shows: a key counts as matched only when
