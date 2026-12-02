@@ -145,6 +145,7 @@ export function useAgentProblems({
   const problemItem = (s: ScheduleRow): NoteItem => {
     const a = s.attention_summary!
     const failed = a.all_failed || a.last_status === 'failed'
+    const denied = a.last_status === 'needs_attention'
     const when = a.last_at ? relativeAgo(a.last_at) : null
     const error = plainError(a.last_message, a.last_error_code)
     const issue = failed && fixesConnection(error) ? s.connection_issues[0] : undefined
@@ -198,22 +199,28 @@ export function useAgentProblems({
       ? issue.kind === 'expired'
         ? `its ${issue.name} connection expired`
         : `couldn't reach ${issue.name}`
-      : a.last_status === 'needs_attention'
-        ? 'needs your OK to use a tool'
+      : denied
+        ? `couldn't use ${a.denied_tool ?? 'a tool'}`
         : 'failed'
     const since = sinceDate(a.first_at)
-    const count =
-      a.count > 1 && a.all_failed && since
+    const count = denied
+      ? when
+      : a.count > 1 && a.all_failed && since
         ? (failedOfLast(a.first_at, windowOf(s)) ?? `Failed ${a.count}× ${since}`)
         : when
           ? `Failed ${when}`
           : null
+    const reason = denied
+      ? 'It needed your approval and nobody was there'
+      : issue
+        ? null
+        : error?.text
     const admin = aiSetup
       ? isAdmin
         ? 'It has to be set up on the server.'
         : 'An admin needs to set it up.'
       : needsAnAdmin(s, isAdmin)
-        ? `An admin has to fix this: ${a.fix?.label}.`
+        ? `${a.fix?.reason ?? a.fix?.label ?? 'It needs a change on the server'}. Only an admin can fix this.`
         : null
     return {
       id: s.id,
@@ -223,7 +230,9 @@ export function useAgentProblems({
           <b>{s.name}</b> {what}
         </>
       ),
-      detail: [count, issue ? null : error?.text, admin].filter(Boolean).join(' · ') || undefined,
+      detail:
+        (denied ? [reason, count, admin] : [count, reason, admin]).filter(Boolean).join(' · ') ||
+        undefined,
       action,
       onDismiss: dismissIt,
       dismissLabel: handled.dismissLabel(s),

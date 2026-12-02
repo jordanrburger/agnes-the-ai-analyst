@@ -44,28 +44,29 @@ export function fixActions(
     return [...answer, { label: 'Edit the prompt', href: editPromptHref(schedule) }]
   }
   if (!fix) return []
-  const short = fix.label.split(' — ')[0] ?? fix.label
+  const title = fix.reason ?? undefined
   if (fix.kind === 'agent') return [{ label: 'See runs', onClick: () => onOpenRuns(schedule) }]
   if (fix.kind === 'retry') {
     if (!schedule.agent_slug) return []
     const once = !schedule.enabled || schedule.agent_is_draft
     return [
       {
-        label: once ? `${short} once` : short,
-        title: fix.label,
+        label: once ? 'Try again once' : 'Try again',
+        title,
         onClick: () => onRetry(schedule),
       },
     ]
   }
-  if (fix.href) return [{ label: short, href: fix.href, title: fix.label }]
+  if (fix.href) return [{ label: fix.label, href: fix.href, title }]
   if (isAdmin) {
     return [
       {
-        label: /daily AI budget/.test(fix.label)
-          ? 'Raise the daily budget'
-          : 'Open server settings',
+        label:
+          summary?.last_error_code === 'daily_budget'
+            ? 'Raise the daily budget'
+            : 'Open server settings',
         href: '/admin/server-config#cfg-s-chat',
-        title: fix.label,
+        title,
       },
     ]
   }

@@ -62,7 +62,11 @@ def evidence_rows(user: Any, item_id: str, revision: int) -> list[dict] | None:
     )
     if shown is None or not revision_admitted(user, item, shown):
         return None
-    proposals = _source_proposals(item, shown)
+    from src.corporate_memory.review import hidden_proposal_ids
+
+    found = _source_proposals(item, shown)
+    held = hidden_proposal_ids(found, str(user.get("id") or "")) if found else set()
+    proposals = [pid for pid in found if pid not in held]
     if not proposals:
         return []
     order = {proposal_id: index for index, proposal_id in enumerate(proposals)}

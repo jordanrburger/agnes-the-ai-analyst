@@ -33,6 +33,7 @@ const proposal = (): ProposalSummary => ({
   promoted_from_source_gap: false,
   can_decide: true,
   can_merge: false,
+  content_hidden: false,
 })
 
 const subject = (props: Partial<Parameters<typeof EditStatementDialog>[0]> = {}) => {

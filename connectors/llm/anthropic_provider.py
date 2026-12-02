@@ -71,6 +71,28 @@ _UNSUPPORTED_KEYWORDS = frozenset(
 )
 _SCHEMA_MAPS = frozenset({"properties", "patternProperties", "$defs", "definitions"})
 _LITERAL_KEYS = frozenset({"enum", "const", "default", "examples"})
+_TYPED_BY = frozenset({"type", "anyOf", "oneOf", "allOf", "$ref"})
+
+
+def _json_type(value: object) -> str | None:
+    if isinstance(value, bool):
+        return "boolean"
+    if isinstance(value, int):
+        return "integer"
+    if isinstance(value, float):
+        return "number"
+    if isinstance(value, str):
+        return "string"
+    return None
+
+
+def _enum_type(values: object) -> str | None:
+    if not isinstance(values, list) or not values:
+        return None
+    kinds = {_json_type(value) for value in values}
+    if len(kinds) != 1:
+        return None
+    return kinds.pop()
 
 
 def _strict_json_schema(schema):
@@ -96,6 +118,10 @@ def _strict_json_schema(schema):
             out[key] = _strict_json_schema(value)
     if out.get("type") == "object" and "additionalProperties" not in out:
         out["additionalProperties"] = False
+    if "enum" in out and not _TYPED_BY & out.keys():
+        inferred = _enum_type(out["enum"])
+        if inferred:
+            out["type"] = inferred
     return out
 
 

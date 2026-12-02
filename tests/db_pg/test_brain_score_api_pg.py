@@ -76,7 +76,8 @@ def test_admin_without_view_as_rights_sees_no_content_and_cannot_add_that_person
     assert {e["persona_id"] for e in stale.json()["expectations"]} == {persona["id"], mine["id"]}, stale.text
     rederived = Checks(outcome="answer", kind="claim", values=[], known_wrong=[], forbidden=[], statements=["x"])
     monkeypatch.setattr(
-        "src.brain_score.service.derive_checks", lambda q, t: DerivedChecks(checks=rederived, summary=f"{q}|{t}")
+        "src.brain_score.service.derive_checks",
+        lambda q, t, _d=None: DerivedChecks(checks=rederived, summary=f"{q}|{t}"),
     )
     reworded = c.patch(path, json={**body, "question": "Salaries of my reports in 2027?"}, headers=root)
     omitted = next(e for e in reworded.json()["expectations"] if e["persona_id"] == persona["id"])
