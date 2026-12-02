@@ -18,13 +18,21 @@ _PUBLIC_ENDED = (
     "AND ae.target_id = '' AND ae.ends_at <= CAST(:at AS timestamptz))"
 )
 _PUBLIC_ACTIVE = f"(a.visibility = 'public' AND NOT ({_PUBLIC_ENDED}))"
-_EVERYONE_ACTIVE = (
-    "((a.visibility = 'instance' AND a.instance_audience = 'everyone' AND NOT (a.id IN (SELECT ae.artifact_id "
-    "FROM artifact_access_ends ae WHERE ae.target_kind = 'everyone' AND ae.target_id = '' "
-    "AND ae.ends_at <= CAST(:at AS timestamptz)))) "
-    "OR a.id IN (SELECT rg.resource_id FROM resource_grants rg WHERE rg.resource_type = 'artifact' "
-    f"AND rg.scope = 'everyone' AND {_ends.resource_grant_live('rg')}))"
-)
+_AT = "CAST(:at AS timestamptz)"
+
+
+def _everyone_active(grant_clock: str) -> str:
+    return (
+        "((a.visibility = 'instance' AND a.instance_audience = 'everyone' AND NOT (a.id IN (SELECT ae.artifact_id "
+        "FROM artifact_access_ends ae WHERE ae.target_kind = 'everyone' AND ae.target_id = '' "
+        f"AND ae.ends_at <= {_AT}))) "
+        "OR a.id IN (SELECT rg.resource_id FROM resource_grants rg WHERE rg.resource_type = 'artifact' "
+        f"AND rg.scope = 'everyone' AND {_ends.resource_grant_live('rg', grant_clock)}))"
+    )
+
+
+_EVERYONE_ACTIVE = _everyone_active(_ends.NOW_SQL)
+_INVENTORY_EVERYONE = _everyone_active(_AT)
 _SHARED = (
     "(a.id IN (SELECT rg.resource_id FROM resource_grants rg WHERE rg.resource_type = 'artifact' "
     f"AND rg.scope IS DISTINCT FROM 'everyone' AND {_ends.resource_grant_live('rg')}) "
@@ -36,13 +44,13 @@ _SHARED = (
 _ACTIVE_GUEST = "(g.revoked_at IS NULL AND g.expires_at > CAST(:at AS timestamptz))"
 _GROUPS_ACTIVE = (
     "(a.id IN (SELECT rg.resource_id FROM resource_grants rg WHERE rg.resource_type = 'artifact' "
-    f"AND rg.scope IS NULL AND {_ends.resource_grant_live('rg')}) "
+    f"AND rg.scope IS NULL AND {_ends.resource_grant_live('rg', _AT)}) "
     "OR a.id IN (SELECT ag.artifact_id FROM artifact_grants ag "
-    f"WHERE {_ends.group_live('ag.artifact_id', 'ag.group_id')}))"
+    f"WHERE {_ends.group_live('ag.artifact_id', 'ag.group_id', _AT)}))"
 )
 _PEOPLE_ACTIVE = (
     "a.id IN (SELECT ug.artifact_id FROM artifact_user_grants ug "
-    f"WHERE {_ends.user_live('ug.artifact_id', 'ug.user_id')})"
+    f"WHERE {_ends.user_live('ug.artifact_id', 'ug.user_id', _AT)})"
 )
 _LIVE_ARTIFACT = "a.status <> 'trashed' AND a.import_state IS NULL"
 _CURRENT_SNAPSHOT = (
@@ -145,11 +153,14 @@ class ArtifactsOverviewPgRepository:
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
 
-    def _run(self, fn: Any, *args: Any, timeout_ms: int = STATEMENT_TIMEOUT_MS) -> Any:
-        with self._engine.begin() as conn:
-            conn.execute(sa.text(f"SET LOCAL statement_timeout = {int(timeout_ms)}"))
-            conn.execute(sa.text("SET LOCAL TRANSACTION READ ONLY"))
-            return fn(conn, *args)
+    def _run(self, fn: Any, *args: Any, timeout_ms: int = STATEMENT_TIMEOUT_MS, isolation: str | None = None) -> Any:
+        with self._engine.connect() as conn:
+            if isolation is not None:
+                conn.execution_options(isolation_level=isolation)
+            with conn.begin():
+                conn.execute(sa.text(f"SET LOCAL statement_timeout = {int(timeout_ms)}"))
+                conn.execute(sa.text("SET LOCAL TRANSACTION READ ONLY"))
+                return fn(conn, *args)
 
     def usage(self, since: datetime, weeks_since: datetime) -> dict[str, Any]:
         return self._run(self._usage, since, weeks_since)
@@ -177,7 +188,7 @@ class ArtifactsOverviewPgRepository:
         return self._run(self._attention, stalled_after_s)
 
     def inventory(self, since: datetime, cap: int) -> dict[str, Any]:
-        return self._run(self._inventory, since, cap, timeout_ms=INVENTORY_TIMEOUT_MS)
+        return self._run(self._inventory, since, cap, timeout_ms=INVENTORY_TIMEOUT_MS, isolation="REPEATABLE READ")
 
     @staticmethod
     def _inventory(conn: Connection, since: datetime, cap: int) -> dict[str, Any]:
@@ -193,7 +204,7 @@ class ArtifactsOverviewPgRepository:
                     " ou.active AS owner_active, a.password_hash IS NOT NULL AS password,"
                     " COALESCE(a.data_mode, 'none') AS data_mode, a.readership_enabled,"
                     " a.created_at, a.original_created_at, a.original_updated_at, a.last_edited_at, a.updated_at,"
-                    f" {_PUBLIC_ACTIVE} AS public_active, {_EVERYONE_ACTIVE} AS everyone,"
+                    f" {_PUBLIC_ACTIVE} AS public_active, {_INVENTORY_EVERYONE} AS everyone,"
                     f" {_GROUPS_ACTIVE} AS groups_active, {_PEOPLE_ACTIVE} AS people_active,"
                     f" a.id IN (SELECT g.artifact_id FROM artifact_guests g WHERE {_ACTIVE_GUEST}) AS guests,"
                     " EXISTS (SELECT 1 FROM artifact_spaces sp WHERE sp.artifact_id = a.id) AS space,"

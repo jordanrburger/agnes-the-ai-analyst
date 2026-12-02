@@ -29692,6 +29692,7 @@ export interface components {
         };
         AdminArtifactInventoryPage: {
             as_of: string;
+            csv_row_cap: number;
             data: components["schemas"]["AdminArtifactInventoryRow"][];
             definitions: {
                 [key: string]: string;
@@ -60291,7 +60292,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AdminArtifactInventoryPage"];
-                    "text/csv": unknown;
                 };
             };
             401: {

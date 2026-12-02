@@ -7,6 +7,7 @@ import hashlib
 import io
 import json
 import logging
+import re
 import threading
 import time
 import uuid
@@ -59,6 +60,7 @@ INVENTORY_SECTION = "inventory"
 INVENTORY_SNAPSHOT_CAP = 100_000
 INVENTORY_CSV_CAP = 50_000
 INVENTORY_PAGE_SIZE = 50
+INVENTORY_MIN_CACHE_SECONDS = 60
 INVENTORY_PAGE_MAX = 200
 SHARING_LEVELS: tuple[str, ...] = ("private", "people", "groups", "everyone", "public_link")
 INVENTORY_STATUSES: tuple[str, ...] = ("draft", "final", "trashed")
@@ -110,6 +112,7 @@ INVENTORY_CSV_COLUMNS: tuple[str, ...] = (
     "window_days",
     "as_of",
 )
+_CURSOR_TEXT = re.compile(r"[A-Za-z0-9_-]+")
 _FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
 
 _generation = 0
@@ -250,8 +253,8 @@ DEFINITIONS["inventory"] = {
     "last_activity": "The latest of last changed, last version and last opened.",
     "created": "When the artifact was created in this instance. An imported artifact also has the date it was "
     "created in its source.",
-    "titles": "Admins see every title here. An admin credential narrowed to stack data, or an agent, sees a "
-    "title only where Artifact handover shows it; anything else is Hidden artifact. Content is never shown.",
+    "titles": "Every admin sees every title here, through the web, the CLI or an agent, with one exception: a "
+    "Brain page you cannot read stays Hidden artifact. Content is never shown.",
     "search": "Search matches titles you can see, owner names and emails and artifact ids, never content; "
     "every word must match.",
 }
@@ -534,12 +537,16 @@ def _compute(key: SectionKey) -> dict[str, Any]:
     }
 
 
+def _ttl(key: SectionKey, base: float) -> float:
+    return max(base, float(INVENTORY_MIN_CACHE_SECONDS)) if key[0] == INVENTORY_SECTION else base
+
+
 def _settled(key: SectionKey, ttl: float) -> _Outcome | None:
     outcome = _latest.get(key)
     if outcome is None or outcome.generation != _generation:
         return None
     age = time.monotonic() - outcome.at
-    if outcome.error is None and age < ttl:
+    if outcome.error is None and age < _ttl(key, ttl):
         return outcome
     if outcome.error is not None and age < FAILURE_TTL_S:
         return outcome
@@ -549,7 +556,9 @@ def _settled(key: SectionKey, ttl: float) -> _Outcome | None:
 def _evict(ttl: float) -> None:
     now = time.monotonic()
     for key in [
-        key for key, outcome in _latest.items() if now - outcome.at >= (ttl if outcome.error is None else FAILURE_TTL_S)
+        key
+        for key, outcome in _latest.items()
+        if now - outcome.at >= (_ttl(key, ttl) if outcome.error is None else FAILURE_TTL_S)
     ]:
         del _latest[key]
     if len(_latest) > MAX_CACHED_SECTIONS:
@@ -736,12 +745,12 @@ def inventory_filters(
 
 def titles_for_all(actor: Any) -> bool:
     from app.artifacts.access import restricted_principal_scope
-    from src.rbac import _credential_surface
+    from src.source_access.channel_reach import is_channel_principal
 
     return (
         isinstance(actor, dict)
         and restricted_principal_scope(actor) is None
-        and _credential_surface(actor) == "all"
+        and not is_channel_principal(actor)
         and not actor.get("admin_gate_closed")
     )
 
@@ -876,6 +885,8 @@ def _encode_cursor(offset: int, fingerprint: str, snapshot_id: str) -> str:
 
 
 def _decode_cursor(cursor: str) -> tuple[int, str, str]:
+    if not _CURSOR_TEXT.fullmatch(cursor):
+        raise InventoryRequestError(422, "invalid_cursor", "the cursor is not one this list issued")
     try:
         raw = json.loads(base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4)).decode())
         offset, fingerprint, snapshot_id = raw["o"], raw["f"], raw["s"]
@@ -892,25 +903,13 @@ def _decode_cursor(cursor: str) -> tuple[int, str, str]:
     return offset, fingerprint, snapshot_id
 
 
-TITLE_BATCH = 1000
-
-
-def _shown(actor: Any, view: InventoryView, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    out = [
-        {
-            **row,
-            "title": view.titles.title(row),
-            "title_hidden": view.titles.hidden(row),
-            "opens_recorded": bool(row["readership_enabled"] or view.open_counts_on),
-        }
-        for row in rows
-    ]
-    return out if view.titles.all_titles else _with_titles(actor, out)
-
-
-def _shown_batches(actor: Any, view: InventoryView) -> Iterator[dict[str, Any]]:
-    for start in range(0, len(view.rows), TITLE_BATCH):
-        yield from _shown(actor, view, view.rows[start : start + TITLE_BATCH])
+def _shown(view: InventoryView, row: dict[str, Any]) -> dict[str, Any]:
+    return {
+        **row,
+        "title": view.titles.title(row),
+        "title_hidden": view.titles.hidden(row),
+        "opens_recorded": bool(row["readership_enabled"] or view.open_counts_on),
+    }
 
 
 def _iso_or_none(value: Any) -> str | None:
@@ -971,7 +970,7 @@ def inventory_page(actor: Any, f: InventoryFilters, limit: int, cursor: str | No
                 "Start again from the first page.",
             )
     end = offset + limit
-    page = _shown(actor, view, view.rows[offset:end])
+    page = [_shown(view, row) for row in view.rows[offset:end]]
     has_more = end < len(view.rows)
     return {
         "data": [_public_row(row) for row in page],
@@ -983,6 +982,7 @@ def inventory_page(actor: Any, f: InventoryFilters, limit: int, cursor: str | No
         "opens_recorded_from": _iso_or_none(view.snapshot["opens_recorded_from"]),
         "open_counts_on": view.open_counts_on,
         "titles_shown": view.titles.all_titles,
+        "csv_row_cap": INVENTORY_CSV_CAP,
         "definitions": view.snapshot["definitions"],
     }
 
@@ -1069,7 +1069,5 @@ def inventory_csv(actor: Any, f: InventoryFilters) -> InventoryCsv:
             "Narrow the list with a search or filters and download again.",
         )
     as_of = str(view.snapshot["as_of"])
-    shown = _shown_batches(actor, view)
-    rows = shown if view.titles.all_titles else iter(list(shown))
-    lines = _csv_lines(rows, f.window, as_of)
+    lines = _csv_lines((_shown(view, row) for row in view.rows), f.window, as_of)
     return InventoryCsv(len(view.rows), len(view.rows), view.titles.all_titles, as_of, lines)

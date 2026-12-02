@@ -337,6 +337,7 @@ class AdminArtifactInventoryPage(_Out):
     opens_recorded_from: str | None = None
     open_counts_on: bool
     titles_shown: bool
+    csv_row_cap: int = Field(description="The most rows one CSV download holds.")
     definitions: dict[str, str] = {}
 
 
@@ -387,7 +388,6 @@ def artifacts_overview(
     "/inventory",
     response_model=AdminArtifactInventoryPage,
     dependencies=[Depends(_gate)],
-    responses={200: {"content": {"text/csv": {}}}},
 )
 def artifacts_inventory(
     q: str = Query(
@@ -422,14 +422,15 @@ def artifacts_inventory(
 ) -> Any:
     """Every artifact on the instance as one filterable list (admin): title,
     owner, sharing, status, versions, opens and last activity, never content.
-    Admins see every title; an admin credential narrowed to stack data or an
-    agent sees a title only where Artifact handover shows it, anything else is
-    "Hidden artifact". Built once per window from Postgres and reused for
-    ``artifacts.admin_overview.cache_seconds``; every page and the CSV come
+    Every admin sees every title, from the web, the CLI or an agent token,
+    except a Brain page they cannot read, which stays "Hidden artifact". Built
+    once per window from Postgres and reused for
+    ``artifacts.admin_overview.cache_seconds``, at least 60 seconds so a
+    cursor outlives the next page; every page and the CSV come
     from the same ``as_of``. ``409 snapshot_changed`` when the list was
     recomputed since the cursor was issued, ``422 invalid_cursor`` or
     ``cursor_mismatch`` for a cursor of another list, ``422 too_many_rows``
-    when a CSV would exceed 50,000 rows. Audit read
+    when a CSV would exceed ``csv_row_cap`` (50,000) rows. Audit read
     ``artifact.admin.inventory``."""
     from app.services.artifacts_overview import (
         INVENTORY_PAGE_SIZE,

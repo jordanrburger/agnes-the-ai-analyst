@@ -548,7 +548,7 @@ def _echo_inventory(body: dict) -> None:
         f" · as of {body.get('as_of')}"
     )
     if not body.get("titles_shown", True):
-        typer.echo("Titles are hidden where Artifact handover would hide them: this credential is narrowed.", err=True)
+        typer.echo("Titles are hidden: this credential is not allowed to see them.", err=True)
     recorded_from = body.get("opens_recorded_from")
     typer.echo(
         f"Opens recorded from {recorded_from or 'no read kept'}; open counts are "
@@ -597,8 +597,8 @@ def inventory(
     """List every artifact with its owner, sharing, opens and last activity.
 
     The artifact inventory: titles, owners, sharing, status, versions, opens
-    and last activity, never content. Admins see every title; a narrowed
-    credential sees a title only where Artifact handover shows it. This is
+    and last activity, never content. Every admin sees every title, except a
+    Brain page they cannot read, which shows as Hidden artifact. This is
     server-only: artifacts and their reads live on the server, there is no
     local copy to search. Output ends with `source: server`.
 

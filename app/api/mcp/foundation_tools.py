@@ -24706,15 +24706,14 @@ def register_foundation_tools(
         """Every artifact on the instance as one filterable list — admin only.
 
         Title, owner, sharing, status, last version, opens and last activity,
-        never content. Admins see every title; a narrowed admin credential or
-        an agent sees a title only where Artifact handover shows it, anything
-        else is "Hidden artifact". Server-only: the list is built on the
+        never content. Every admin sees every title, except a Brain page they
+        cannot read ("Hidden artifact"). Server-only: the list is built on the
         server, there is no local copy. Opens count reads in ``window``; 0
         with ``opens_recorded: false`` means no recorded opens, not unused.
 
         Args:
-            query:         Search titles you can see, owner names and emails
-                and artifact ids; every word must match.
+            query:         Search titles, owner names and emails and artifact
+                ids; every word must match; at most 200 characters.
             sharing:       Keep artifacts shared this way: ``private``,
                 ``people``, ``groups``, ``everyone``, ``public_link``. An
                 empty list matches nothing; leave out for all.
@@ -24735,16 +24734,16 @@ def register_foundation_tools(
                 ``snapshot_changed`` error means start again without it.
 
         Returns ``{data, has_more, next_cursor, total, as_of, window_days,
-        opens_recorded_from, open_counts_on, titles_shown, definitions}``.
-        Mirrors ``GET /api/admin/artifacts/inventory`` and ``agnes admin
+        opens_recorded_from, open_counts_on, titles_shown, csv_row_cap,
+        definitions}``. Mirrors ``GET /api/admin/artifacts/inventory`` and ``agnes admin
         artifacts inventory``.
         """
         params: dict[str, Any] = {
-            "q": query[:200],
-            "window": int(window),
+            "q": query,
+            "window": window,
             "sort": sort,
             "direction": direction,
-            "limit": max(1, min(200, int(limit))),
+            "limit": limit,
         }
         for name, values in (("sharing", sharing), ("owner_state", owner_state), ("status", status), ("kind", kind)):
             if values is not None:

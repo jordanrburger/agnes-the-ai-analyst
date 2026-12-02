@@ -5311,6 +5311,11 @@
             "title": "As Of",
             "type": "string"
           },
+          "csv_row_cap": {
+            "description": "The most rows one CSV download holds.",
+            "title": "Csv Row Cap",
+            "type": "integer"
+          },
           "data": {
             "items": {
               "$ref": "#/components/schemas/AdminArtifactInventoryRow"
@@ -5376,7 +5381,8 @@
           "as_of",
           "window_days",
           "open_counts_on",
-          "titles_shown"
+          "titles_shown",
+          "csv_row_cap"
         ],
         "title": "AdminArtifactInventoryPage",
         "type": "object"
@@ -198902,7 +198908,7 @@
     },
     "/api/admin/artifacts/inventory": {
       "get": {
-        "description": "Every artifact on the instance as one filterable list (admin): title,\nowner, sharing, status, versions, opens and last activity, never content.\nAdmins see every title; an admin credential narrowed to stack data or an\nagent sees a title only where Artifact handover shows it, anything else is\n\"Hidden artifact\". Built once per window from Postgres and reused for\n``artifacts.admin_overview.cache_seconds``; every page and the CSV come\nfrom the same ``as_of``. ``409 snapshot_changed`` when the list was\nrecomputed since the cursor was issued, ``422 invalid_cursor`` or\n``cursor_mismatch`` for a cursor of another list, ``422 too_many_rows``\nwhen a CSV would exceed 50,000 rows. Audit read\n``artifact.admin.inventory``.",
+        "description": "Every artifact on the instance as one filterable list (admin): title,\nowner, sharing, status, versions, opens and last activity, never content.\nEvery admin sees every title, from the web, the CLI or an agent token,\nexcept a Brain page they cannot read, which stays \"Hidden artifact\". Built\nonce per window from Postgres and reused for\n``artifacts.admin_overview.cache_seconds``, at least 60 seconds so a\ncursor outlives the next page; every page and the CSV come\nfrom the same ``as_of``. ``409 snapshot_changed`` when the list was\nrecomputed since the cursor was issued, ``422 invalid_cursor`` or\n``cursor_mismatch`` for a cursor of another list, ``422 too_many_rows``\nwhen a CSV would exceed ``csv_row_cap`` (50,000) rows. Audit read\n``artifact.admin.inventory``.",
         "operationId": "artifacts_inventory_api_admin_artifacts_inventory_get",
         "parameters": [
           {
@@ -199232,8 +199238,7 @@
                 "schema": {
                   "$ref": "#/components/schemas/AdminArtifactInventoryPage"
                 }
-              },
-              "text/csv": {}
+              }
             },
             "description": "Successful Response"
           },

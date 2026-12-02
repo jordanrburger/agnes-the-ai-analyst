@@ -334,8 +334,9 @@ def _csv(env, headers=None, **params) -> list[dict]:
 
 def test_inventory_counts_each_artifact_once_and_shares_only_what_is_live(env):
     from app.services.artifacts_overview import reset_cache
+    from src.artifacts.transfer_import import new_artifact_id
     from src.grant_scopes import EVERYONE, carrier_group_id
-    from src.repositories import resource_grants_repo, user_groups_repo, users_repo
+    from src.repositories import artifacts_repo, resource_grants_repo, user_groups_repo, users_repo
 
     reset_cache()
     client, shared = env["client"], env["artifact"]["id"]
@@ -393,13 +394,24 @@ def test_inventory_counts_each_artifact_once_and_shares_only_what_is_live(env):
         a=ended,
     )
     trashed = _create(env, "Binned")["id"]
-    importing = _create(env, "Coming in")["id"]
+    importing = new_artifact_id()
+    with artifacts_repo().engine.begin() as conn:
+        artifacts_repo().create_import_operation(
+            conn,
+            artifact_id=importing,
+            owner_user_id="analyst1",
+            title="Coming in",
+            visibility="instance",
+            instance_audience="shared",
+            reader_menu=True,
+            digest=None,
+            lease_seconds=600,
+            progress={},
+            imported_from=None,
+        )
     leaver = _create(env, "Left behind")["id"]
     _sql("UPDATE artifacts SET status = 'trashed', trashed_at = now() WHERE id = :a", a=trashed)
-    _sql(
-        "UPDATE artifacts SET import_state = 'importing', created_at = now() - interval '40 days' WHERE id = :a",
-        a=importing,
-    )
+    _sql("UPDATE artifacts SET created_at = now() - interval '40 days' WHERE id = :a", a=importing)
     users_repo().create(id="gone1", email="gone@test.com", name="Gone")
     _sql("UPDATE users SET active = false WHERE id = 'gone1'")
     _sql("UPDATE artifacts SET owner_user_id = 'gone1' WHERE id = :a", a=leaver)
@@ -447,26 +459,52 @@ def test_inventory_shows_every_title_to_an_admin_but_never_content(env, super_ad
     assert content.status_code in (403, 404) and MARKER not in content.text
 
 
-def test_a_narrowed_credential_cannot_probe_hidden_titles_and_caches_stay_per_caller(env):
-    from app.services.artifacts_overview import reset_cache
+def _service_filters(**overrides):
+    from app.services.artifacts_overview import inventory_filters
+
+    values = {
+        "window": 30,
+        "q": "",
+        "sharing": None,
+        "guests": None,
+        "owner_state": None,
+        "owner": None,
+        "status": None,
+        "kind": None,
+        "live_data": None,
+        "max_opens": None,
+        "inactive_days": None,
+        "min_age_days": None,
+        "sort": "last_activity",
+        "direction": "desc",
+    }
+    return inventory_filters(**{**values, **overrides})
+
+
+def test_agent_credentials_see_titles_and_a_hidden_caller_cannot_probe_them(env):
+    from app.services.artifacts_overview import inventory_csv, inventory_page, reset_cache
 
     artifact_id = env["artifact"]["id"]
     stack = _admin_pat("stack")
-    for first, second in ((stack, env["session"]), (env["session"], stack)):
+    closed = {"id": "admin1", "email": "admin@test.com", "is_admin": True, "admin_gate_closed": True}
+    for hidden_first in (True, False):
         reset_cache()
-        _inventory(env, headers=first)
-        _inventory(env, headers=second)
-        narrowed = env["client"].get(INVENTORY, params={"limit": 200}, headers=stack)
-        assert narrowed.status_code == 200 and MARKER not in narrowed.text
-        assert narrowed.json()["titles_shown"] is False
-        assert _rows(narrowed.json())[artifact_id]["title_hidden"] is True
-        assert MARKER in env["client"].get(INVENTORY, params={"limit": 200}, headers=env["session"]).text
-    assert _inventory(env, headers=stack, q=MARKER)["total"] == 0
-    assert _inventory(env, headers=stack, q=artifact_id)["total"] == 1
-    assert MARKER not in env["client"].get(INVENTORY, params={"sort": "title"}, headers=stack).text
-    exported = _csv(env, headers=stack)
-    assert MARKER not in str(exported)
-    assert {r["title_hidden"] for r in exported if r["artifact_id"] == artifact_id} == {"true"}
+        if hidden_first:
+            hidden = inventory_page(closed, _service_filters(), 200, None)
+            agent = _inventory(env, headers=stack)
+        else:
+            agent = _inventory(env, headers=stack)
+            hidden = inventory_page(closed, _service_filters(), 200, None)
+        assert agent["titles_shown"] is True and _rows(agent)[artifact_id]["title"] == MARKER
+        assert hidden["titles_shown"] is False and MARKER not in str(hidden)
+        hidden_row = _rows(hidden)[artifact_id]
+        assert (hidden_row["title"], hidden_row["title_hidden"]) == ("Hidden artifact", True)
+    assert inventory_page(closed, _service_filters(q=MARKER), 200, None)["total"] == 0
+    assert inventory_page(closed, _service_filters(q=artifact_id), 200, None)["total"] == 1
+    assert MARKER not in str(inventory_page(closed, _service_filters(sort="title"), 200, None))
+    exported = "".join(inventory_csv(closed, _service_filters()).lines)
+    assert MARKER not in exported and artifact_id in exported
+    assert _inventory(env, headers=stack, q=MARKER)["total"] == 1
 
 
 def test_inventory_csv_guards_formulas_caps_rows_and_cursors_cannot_be_reused(env, monkeypatch):
@@ -489,8 +527,9 @@ def test_inventory_csv_guards_formulas_caps_rows_and_cursors_cannot_be_reused(en
 
     first = _inventory(env, limit=1, sort="title")
     assert first["has_more"] is True
-    tampered = client.get(INVENTORY, params={"cursor": "not-a-cursor"}, headers=env["session"])
-    assert tampered.status_code == 422 and tampered.json()["detail"]["error"] == "invalid_cursor"
+    for bad in ("not a cursor", first["next_cursor"] + "!!!!"):
+        tampered = client.get(INVENTORY, params={"cursor": bad, "sort": "title"}, headers=env["session"])
+        assert tampered.status_code == 422 and tampered.json()["detail"]["error"] == "invalid_cursor"
     other = client.get(INVENTORY, params={"cursor": first["next_cursor"], "sort": "opens"}, headers=env["session"])
     assert other.status_code == 422 and other.json()["detail"]["error"] == "cursor_mismatch"
     before = _rows(_inventory(env))[public]
@@ -504,6 +543,11 @@ def test_inventory_csv_guards_formulas_caps_rows_and_cursors_cannot_be_reused(en
         INVENTORY, params={"cursor": first["next_cursor"], "sort": "title", "limit": 1}, headers=env["session"]
     )
     assert stale.status_code == 409 and stale.json()["detail"]["error"] == "snapshot_changed"
+    monkeypatch.setattr(artifacts_overview, "cache_seconds", lambda: 0)
+    paged = _inventory(env, limit=1, sort="title")
+    second = _inventory(env, limit=1, sort="title", cursor=paged["next_cursor"])
+    assert second["data"] and second["as_of"] == paged["as_of"]
+    assert paged["csv_row_cap"] == artifacts_overview.INVENTORY_CSV_CAP
     logged = _audit_params("artifact.admin.inventory", "titles_shown")
     assert logged and all("q" not in p and formula not in str(p) and MARKER not in str(p) for p in logged)
     assert {p["format"] for p in logged} == {"json", "csv"}
