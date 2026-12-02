@@ -215,10 +215,16 @@ def half_unit(a: Amount) -> Decimal:
 
 
 def rounded_match(amount: Amount, truth: Decimal) -> bool:
-    if truth == 0 or not amount.scaled:
+    if truth == 0:
         return False
     stated = abs(amount.value)
-    exponent = stated.adjusted() - amount.significant + 1
+    if amount.scaled:
+        exponent = stated.adjusted() - amount.significant + 1
+    else:
+        places = stated.as_tuple().exponent
+        if not isinstance(places, int) or places >= 0:
+            return False
+        exponent = places
     unit = Decimal(10) ** exponent
     gap = abs(stated - abs(truth))
     return 0 < gap <= unit / 2

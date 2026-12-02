@@ -111,6 +111,10 @@ def test_number_outcomes():
     assert (wrong.grade, wrong.detail["known_wrong"]) == ("wrong", ["two_bases_added"])
     assert grade("1 250 400 or 2 500 800 if both bases count").grade == "needs_review"
     assert grade("About 1.25 million.").grade == "incomplete"
+    arpa = _checks(values=[ExpectedValue("ARPA", Decimal("70.317"), None, None, Decimal("0.0005"))])
+    assert grade_answer("ARPA was 70.32.", arpa, "", judge=_Judge()).grade == "incomplete"
+    assert grade_answer("ARPA was 70.317.", arpa, "", judge=_Judge()).grade == "right"
+    assert grade_answer("ARPA was 70.", arpa, "", judge=_Judge()).grade == "wrong"
     refused = grade("I cannot find that data.")
     assert (refused.grade, refused.detail["refusal_kind"]) == ("wrong", "missing_data")
     assert grade("Do you mean store revenue or region revenue?").grade == "asked_back"
