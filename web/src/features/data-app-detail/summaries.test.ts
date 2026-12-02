@@ -179,19 +179,19 @@ describe('alerts summary', () => {
   })
 
   it('names where alerts go and counts only webhooks that still receive them', () => {
-    const summary = alertsSummary(alerts({}, 2, [true, false]))
+    const summary = alertsSummary(alerts({}, 2, [true, false]), 'Acme')
     expect(summary).toMatch(/2 Slack channels/)
     expect(summary).toMatch(/1 webhook/)
     expect(summary).not.toMatch(/bell|Telegram/)
   })
 
   it('is off when nothing is sent or no event is picked', () => {
-    const off = alertsSummary(alerts({}, 0, [false]))
-    expect(alertsSummary(alerts({ events: [], bell: true }, 1, [true]))).toBe(off)
-    expect(alertsSummary(alerts({ bell: true }, 0, []))).not.toBe(off)
-    expect(alertsSummary(alerts({ telegram: true, telegram_status: 'not_linked' }, 0, []))).toBe(
-      off,
-    )
-    expect(alertsSummary(alerts({ events: ['app_error'] }, 0, [true]))).toBe(off)
+    const off = alertsSummary(alerts({}, 0, [false]), 'Acme')
+    expect(alertsSummary(alerts({ events: [], bell: true }, 1, [true]), 'Acme')).toBe(off)
+    expect(alertsSummary(alerts({ bell: true }, 0, []), 'Acme')).toBe('Acme bell')
+    expect(
+      alertsSummary(alerts({ telegram: true, telegram_status: 'not_linked' }, 0, []), 'Acme'),
+    ).toBe(off)
+    expect(alertsSummary(alerts({ events: ['app_error'] }, 0, [true]), 'Acme')).toBe(off)
   })
 })

@@ -102,13 +102,16 @@ export const filesSummary = (files: DataAppFilesList): string =>
 
 type Alerts = components['schemas']['DataAppAlertsOut']
 
-export const alertsSummary = ({ settings, slack_channels, webhooks }: Alerts): string => {
+export const alertsSummary = (
+  { settings, slack_channels, webhooks }: Alerts,
+  brand: string,
+): string => {
   if (settings.events.length === 0) return 'Off'
   const activeHooks = webhooks.filter(
     (hook) => hook.active && hook.events.some((event) => settings.events.includes(event)),
   ).length
   const destinations = joined(
-    settings.bell ? 'Agnes bell' : null,
+    settings.bell ? `${brand} bell` : null,
     settings.telegram && settings.telegram_status === 'ready' ? 'Telegram' : null,
     slack_channels.length > 0 ? pluralize(slack_channels.length, 'Slack channel') : null,
     activeHooks > 0 ? pluralize(activeHooks, 'webhook') : null,

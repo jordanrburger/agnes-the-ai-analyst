@@ -40,6 +40,7 @@ export interface SectionSummaries {
 export const useSectionSummaries = (
   api: ApiClient,
   app: DataAppDetail | undefined,
+  brand: string,
   visible: SectionVisibility = NO_SECTIONS,
 ): SectionSummaries => {
   const slug = app?.slug ?? ''
@@ -67,7 +68,7 @@ export const useSectionSummaries = (
         : files.query.data
           ? filesSummary(files.query.data)
           : undefined,
-    alerts: visible.alerts && alerts.data ? alertsSummary(alerts.data) : undefined,
+    alerts: visible.alerts && alerts.data ? alertsSummary(alerts.data, brand) : undefined,
     appMenu:
       visible.appMenu && menu.data
         ? appMenuSummary(sectionOf(menu.data.sections, slug) !== null)
