@@ -1,8 +1,7 @@
 import { Button } from '@keboola/design'
-import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query'
+import { useInfiniteQuery } from '@tanstack/react-query'
 import { useMemo } from 'react'
 import type { ApiClient } from '../../api/client'
-import { ApiError } from '../../api/errors'
 import {
   AppLink,
   DisplayMenu,
@@ -316,30 +315,26 @@ const COLUMNS: Column<InventoryRow>[] = [
   },
 ]
 
-function snapshotChanged(error: unknown): boolean {
-  return error instanceof ApiError && error.status === 409
-}
-
 export function InventoryPanel({ ctx }: { ctx: InventoryContext }) {
-  const queryClient = useQueryClient()
   const query = inventoryQuery(ctx)
-  const queryKey = ['admin-artifacts', 'inventory', query]
   const pages = useInfiniteQuery({
-    queryKey,
+    queryKey: ['admin-artifacts', 'inventory', query],
     queryFn: ({ pageParam }) => adminArtifactsApi(ctx.api).inventory(query, pageParam),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (last) => (last.has_more ? (last.next_cursor ?? undefined) : undefined),
   })
   const first = pages.data?.pages[0]
-  const rows = useMemo(() => pages.data?.pages.flatMap((page) => page.data) ?? [], [pages.data])
+  const rows = useMemo(() => {
+    const byId = new Map<string, InventoryRow>()
+    for (const row of pages.data?.pages.flatMap((page) => page.data) ?? [])
+      if (!byId.has(row.artifact_id)) byId.set(row.artifact_id, row)
+    return [...byId.values()]
+  }, [pages.data])
   const asOf = first ? Date.parse(first.as_of) : Date.now()
   const facets = useMemo(() => facetList(asOf), [asOf])
   const narrowed = Object.values(ctx.filters).some((values) => values.length > 0)
   const total = first?.total ?? 0
-  const loadMore = () =>
-    void pages.fetchNextPage().then((result) => {
-      if (snapshotChanged(result.error)) void queryClient.resetQueries({ queryKey })
-    })
+  const loadMore = () => void pages.fetchNextPage()
   const csvCap = first?.csv_row_cap ?? 0
   const tooMany = total > csvCap
   const download = tooMany ? (
