@@ -229,13 +229,16 @@ class BrainScoreRepository:
             conn.execute(sa.text("UPDATE brain_score_sets SET pinned = false WHERE pinned"))
             conn.execute(sa.text("UPDATE brain_score_sets SET pinned = true WHERE id = :id"), {"id": set_id})
 
-    def pinned_set(self) -> dict | None:
+    def headline_set(self) -> dict | None:
         with self._engine.connect() as conn:
             return _one(
                 conn.execute(
                     sa.text(
-                        "SELECT * FROM brain_score_sets WHERE archived_at IS NULL "
-                        "ORDER BY pinned DESC, created_at, id LIMIT 1"
+                        "SELECT s.* FROM brain_score_sets s WHERE s.archived_at IS NULL "
+                        "ORDER BY s.pinned DESC, "
+                        "(SELECT max(r.finished_at) FROM brain_score_runs r "
+                        "WHERE r.set_id = s.id AND r.status = 'finished') DESC NULLS LAST, "
+                        "s.created_at, s.id LIMIT 1"
                     )
                 )
             )

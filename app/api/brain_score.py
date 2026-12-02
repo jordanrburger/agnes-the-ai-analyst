@@ -280,7 +280,11 @@ def _path_sent(body: BrainScoreQuestionIn) -> dict | None:
 
 @router.get("/summary", response_model=BrainScoreSummaryOut | None)
 def get_summary(admin: dict = Depends(require_admin)):
-    """The pinned set's score, change and what needs attention (the Brain menu line); null with no pinned set."""
+    """The headline set's title, score, change and what needs attention (the Brain menu line).
+
+    The headline set is the pinned set; with none pinned, the set with the most recently finished run, else the
+    oldest set. Null when there is no unarchived set.
+    """
     return service.summary(admin)
 
 

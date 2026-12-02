@@ -52,14 +52,27 @@ def test_authoring_round_trip_and_stale_expectation(repo):
 
 
 def test_at_most_one_set_is_pinned(repo, pg_engine_with_schema):
-    a, b = repo.create_set("A", "admin1"), repo.create_set("B", "admin1")
-    assert repo.pinned_set()["id"] == a["id"]
+    a, b, c = repo.create_set("A", "admin1"), repo.create_set("B", "admin1"), repo.create_set("C", "admin1")
+    assert repo.headline_set()["id"] == a["id"]
+    run, _ = repo.create_run(
+        c["id"],
+        started_by="admin1",
+        started_by_token_kind="session",
+        plan={},
+        plan_hash="h",
+        estimate_usd=Decimal("1"),
+        budget_usd=Decimal("1"),
+        idempotency_key="k",
+        agnes_version="test",
+    )
+    repo.set_run_status(run["id"], "finished", finished_at=sa.func.now())
+    assert repo.headline_set()["id"] == c["id"]
     repo.pin_set(b["id"])
-    assert repo.pinned_set()["id"] == b["id"] and repo.get_set(a["id"])["pinned"] is False
+    assert repo.headline_set()["id"] == b["id"] and repo.get_set(a["id"])["pinned"] is False
     with pytest.raises(sa.exc.IntegrityError), pg_engine_with_schema.begin() as conn:
         conn.execute(sa.text("UPDATE brain_score_sets SET pinned = true WHERE id = :id"), {"id": a["id"]})
     repo.archive_set(b["id"])
-    assert repo.pinned_set()["id"] == a["id"]
+    assert repo.headline_set()["id"] == c["id"]
 
 
 def test_run_idempotency_reservation_and_slot_claims(repo):

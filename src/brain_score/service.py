@@ -424,10 +424,10 @@ def list_sets(caller: dict, *, archived: bool = False) -> list[dict]:
 
 def summary(caller: dict) -> dict | None:
     repo = brain_score_repo()
-    pinned = repo.pinned_set()
-    if pinned is None:
+    headline = repo.headline_set()
+    if headline is None:
         return None
-    row = next((s for s in repo.list_sets() if s["id"] == pinned["id"]), None)
+    row = next((s for s in repo.list_sets() if s["id"] == headline["id"]), None)
     if row is None:
         return None
     out = _set_row(row)
