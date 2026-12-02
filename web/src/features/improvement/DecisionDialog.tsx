@@ -309,13 +309,20 @@ export function DecisionDialog({
                   onValueChange={(value) => set({ scope: String(value) })}
                 />
               </FormGroup>
-              <DomainPicker
-                id="imp-domains"
-                domains={domains}
-                selected={draft.domainIds}
-                onChange={(domainIds) => set({ domainIds })}
-                disabled={busy}
-              />
+              {atPerson ? (
+                <FormGroup.Help>
+                  Domains are not available for one person's knowledge. Choose a wider reach to add
+                  them.
+                </FormGroup.Help>
+              ) : (
+                <DomainPicker
+                  id="imp-domains"
+                  domains={domains}
+                  selected={draft.domainIds}
+                  onChange={(domainIds) => set({ domainIds })}
+                  disabled={busy}
+                />
+              )}
             </>
           ) : (
             <ButtonInline onClick={() => setChangingReach(true)} disabled={busy}>

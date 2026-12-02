@@ -18,6 +18,7 @@ const FAILURE_REASONS: Record<string, string> = {
   target_not_active: 'its item no longer exists',
   statement_changed: 'its statement was edited meanwhile',
   not_a_curator: 'outside your domains',
+  persona_not_viewable: 'you may not view as that person, so choose another reach',
   widening_needs_admin: 'only an admin can widen an item beyond its group',
 }
 

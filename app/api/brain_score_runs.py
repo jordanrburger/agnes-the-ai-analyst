@@ -297,7 +297,7 @@ def send_to_review(
     """Send a miss's diagnosis to Brain review as an improvement proposal, without the answer's figures.
 
     The proposal waits in Brain's Needs review queue for an admin: its scope is held for the admin to choose who gets
-    it, it is decided by admins only, and it points at the attempt through a reviewer evidence row. `proposal_url` is
+    it, it carries the person who answered as a suggested scope, applied on approval only when the approving admin may view as them, it is decided by admins only, and it points at the attempt through a reviewer evidence row. `proposal_url` is
     the page that shows it. A second call returns the same proposal. `404 no_diagnosis`, `403 content_hidden`
     without the view-as right, `409 diagnosis_targets_set` when the diagnosis says the Brain Score set itself needs
     the fix, `409 review_in_progress` while another call is sending it. Needs a person's own credential.

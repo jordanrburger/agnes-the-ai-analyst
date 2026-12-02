@@ -11,6 +11,7 @@ from typing import Any
 from sqlalchemy.engine import Connection
 
 from app.instance_config import get_memory_config
+from src.brain_score.access import may_use_persona
 from src.corporate_memory.check_adoption import adopt_checks
 from src.anonymization import redact_contact_details
 from src.corporate_memory.check_actor import CHECK_RUNNER_ACTOR
@@ -111,12 +112,12 @@ def _suggested_person(action: str, payload: dict[str, Any], scope: Scope) -> boo
 
 def _narrowest(original: dict[str, Any], edits: dict[str, Any] | None) -> dict[str, Any] | None:
     suggested = original.get(SUGGESTED_SCOPE_KEY)
-    if not suggested or (edits or {}).get("scope"):
+    if not suggested or (edits or {}).get("scope") or (edits or {}).get("audience"):
         return edits
     return {**(edits or {}), "scope": suggested}
 
 
-def _validate(action: str, payload: dict[str, Any]) -> None:
+def _validate(action: str, payload: dict[str, Any], actor_id: str | None = None) -> None:
     if action == "retire":
         return
     if not payload["statement"]:
@@ -125,8 +126,11 @@ def _validate(action: str, payload: dict[str, Any]) -> None:
         scope = Scope.parse(payload["scope"])
     except ValueError:
         raise ReviewError("invalid_scope", 422) from None
-    if not scope.organisational and not _suggested_person(action, payload, scope):
-        raise ReviewError("invalid_scope", 422)
+    if not scope.organisational:
+        if not _suggested_person(action, payload, scope):
+            raise ReviewError("invalid_scope", 422)
+        if not actor_id or not may_use_persona(actor_id, str(scope.user_id)):
+            raise ReviewError("persona_not_viewable", 403)
     if scope.kind == KIND_GROUP and user_groups_repo().get(scope.group_id) is None:
         raise ReviewError("invalid_scope", 422)
 
@@ -422,7 +426,7 @@ def decide(
             if policy_decision == "auto" and not _policy_allows(conn, rechecked, actor_id, decision):
                 raise ReviewError("policy_declined", 409)
             if decision == "approve":
-                _validate(proposal["action"], payload)
+                _validate(proposal["action"], payload, actor_id)
                 if proposal.get("target_id"):
                     items.lock_items(_locked_items(proposal, payload), conn=conn)
                 widened_from = widened_scope({**proposal, "payload": payload}, _target_scope(proposal, conn))

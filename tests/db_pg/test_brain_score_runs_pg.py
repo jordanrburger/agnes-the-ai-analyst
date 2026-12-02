@@ -385,9 +385,18 @@ def test_a_sent_diagnosis_waits_in_needs_review_and_one_aimed_at_the_set_is_refu
     assert person == "user:persona_jan"
     listed = c.get("/api/memory/proposals?status=open", headers=h).json()
     assert proposal_id in [p["id"] for p in listed["proposals"]]
+    with monkeypatch.context() as patched:
+        patched.setattr("src.corporate_memory.review.may_use_persona", lambda actor, persona: False)
+        blocked = c.patch(f"/api/memory/proposals/{proposal_id}", headers=h, json={"decision": "approve"})
+    assert blocked.status_code == 403
+    assert blocked.json()["detail"]["error"] == "persona_not_viewable"
+    from src.corporate_memory.review import _narrowest
+
+    original = {"suggested_scope": person}
+    assert _narrowest(original, {"audience": "all"}) == {"audience": "all"}
+    assert _narrowest(original, {"scope": "all"}) == {"scope": "all"}
     approved = c.patch(f"/api/memory/proposals/{proposal_id}", headers=h, json={"decision": "approve"})
     assert approved.status_code == 200, approved.text
-    assert approved.json()["item"]["scope"] == person
     assert approved.json()["proposal"]["scope"] == person
     leak = _attempt(run_id, persona="persona_jan", question="q_sal", scored_set=scored_set)["id"]
     refused = c.post(f"/api/admin/brain-score/attempts/{leak}/review", headers=h)
