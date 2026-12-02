@@ -42,9 +42,10 @@ interface OntologySearch {
   step?: StepId
   type_q?: string
   sample_q?: string
+  suggestion_q?: string
 }
 
-const FILTER_PARAMS = ['type_q', 'sample_q'] as const
+const FILTER_PARAMS = ['type_q', 'sample_q', 'suggestion_q'] as const
 
 export const Route = createFileRoute('/admin/ontology')({
   validateSearch: (raw: Record<string, unknown>): OntologySearch => {
@@ -83,6 +84,7 @@ function AdminOntologyRoute() {
   const [sampleVersion, setSampleVersion] = useState(0)
   const typeSearch = useUrlSearchTerm('type_q')
   const sampleSearch = useUrlSearchTerm('sample_q')
+  const suggestionSearch = useUrlSearchTerm('suggestion_q')
   const [seenStep, setSeenStep] = useState(step)
   if (seenStep !== step) {
     setSeenStep(step)
@@ -166,7 +168,7 @@ function AdminOntologyRoute() {
           search: sampleSearch,
         }),
       proposal: () => proposalSections(deps, typeSearch),
-      review: () => reviewSections(deps, typeSearch),
+      review: () => reviewSections(deps, typeSearch, suggestionSearch),
       test: () => testSections(deps),
       publish: () => publishSections(deps, published, setNameEdit),
     }[step]()

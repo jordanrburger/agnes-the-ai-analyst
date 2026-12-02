@@ -434,7 +434,7 @@ function suggestionText(suggestion: Suggestion): string {
     .join(' ')
 }
 
-function SuggestionList({ deps }: { deps: StepDeps }) {
+function SuggestionList({ deps, search }: { deps: StepDeps; search: TypeSearch }) {
   const [busy, setBusy] = useState<string | null>(null)
   const [dismissing, setDismissing] = useState<Suggestion | null>(null)
   const decide = async (suggestion: Suggestion, accept: boolean) => {
@@ -453,10 +453,17 @@ function SuggestionList({ deps }: { deps: StepDeps }) {
       setDismissing(null)
     }
   }
+  const all = deps.draft.suggestions ?? []
+  const shown = all.filter((suggestion) =>
+    matchesAllTerms(
+      [suggestion.name, KIND_WORD[suggestion.kind], suggestionText(suggestion)],
+      search.term,
+    ),
+  )
   const list = (
     <TextRows
       label="Suggested types"
-      rows={(deps.draft.suggestions ?? []).map((suggestion) => ({
+      rows={shown.map((suggestion) => ({
         key: suggestion.id,
         title: `${suggestion.name} · ${KIND_WORD[suggestion.kind]}`,
         body: suggestionText(suggestion),
@@ -489,7 +496,25 @@ function SuggestionList({ deps }: { deps: StepDeps }) {
   )
   return (
     <>
-      {list}
+      {(all.length > QUICK_FILTER_THRESHOLD || search.term.trim()) && (
+        <ListSearch
+          count={all.length}
+          noun={{ one: 'suggestion', other: 'suggestions' }}
+          value={search.term}
+          onChange={search.setTerm}
+        />
+      )}
+      {shown.length === 0 ? (
+        <StateView
+          state="nothing_found"
+          message="No suggested type matches. Clear the search to see every one."
+          action={
+            <StepButton kind="secondary" label="Clear search" onClick={() => search.setTerm('')} />
+          }
+        />
+      ) : (
+        list
+      )}
       {dismissing && (
         <ConfirmAction
           open
@@ -505,7 +530,7 @@ function SuggestionList({ deps }: { deps: StepDeps }) {
   )
 }
 
-function suggestionSections(deps: StepDeps): FormPageSection[] {
+function suggestionSections(deps: StepDeps, search: TypeSearch): FormPageSection[] {
   if (!deps.draft.suggestions?.length) return []
   return [
     {
@@ -513,7 +538,7 @@ function suggestionSections(deps: StepDeps): FormPageSection[] {
       title: 'Suggested types',
       description:
         'Types the ontology does not have yet, found in your documents. Add the ones you want and edit them below. A dismissed type is not suggested again.',
-      body: () => <SuggestionList deps={deps} />,
+      body: () => <SuggestionList deps={deps} search={search} />,
     },
   ]
 }
@@ -529,7 +554,11 @@ export interface TypeSearch {
   setTerm: (term: string) => void
 }
 
-export function reviewSections(deps: StepDeps, search: TypeSearch): FormPageSection[] {
+export function reviewSections(
+  deps: StepDeps,
+  search: TypeSearch,
+  suggestionSearch: TypeSearch,
+): FormPageSection[] {
   const card = (kind: TypeKind, name: string, spec: Record<string, unknown>): FormPageSection => ({
     id: `type-${kind}-${name}`,
     title: name,
@@ -546,7 +575,7 @@ export function reviewSections(deps: StepDeps, search: TypeSearch): FormPageSect
   const shownRelationships = relationships.filter(matches)
   const nothingFound = total > 0 && shownEntities.length + shownRelationships.length === 0
   return [
-    ...suggestionSections(deps),
+    ...suggestionSections(deps, suggestionSearch),
     {
       id: 'review-types',
       title: '4. Review: keep only what your questions need',
