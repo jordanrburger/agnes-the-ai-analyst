@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import base64
 import hashlib
+import json
 import re
 import time
 import uuid
@@ -554,6 +556,21 @@ def test_inventory_csv_guards_formulas_caps_rows_and_cursors_cannot_be_reused(en
         assert tampered.status_code == 422 and tampered.json()["detail"]["error"] == "invalid_cursor"
     other = client.get(INVENTORY, params={"cursor": first["next_cursor"], "sort": "opens"}, headers=env["session"])
     assert other.status_code == 422 and other.json()["detail"]["error"] == "cursor_mismatch"
+    monkeypatch.setenv("AGNES_ARTIFACTS_EXTERNAL_ACCESS", "deny")
+    policy = client.get(INVENTORY, params={"cursor": first["next_cursor"], "sort": "title"}, headers=env["session"])
+    assert policy.status_code == 422 and policy.json()["detail"]["error"] == "cursor_mismatch"
+    monkeypatch.setenv("AGNES_ARTIFACTS_EXTERNAL_ACCESS", "allow")
+    by_activity = _inventory(env, limit=1)
+    decoded = json.loads(base64.urlsafe_b64decode(by_activity["next_cursor"] + "=" * 4))
+    naive = base64.urlsafe_b64encode(json.dumps({**decoded, "k": "2026-01-01"}).encode()).decode().rstrip("=")
+    no_zone = client.get(INVENTORY, params={"cursor": naive}, headers=env["session"])
+    assert no_zone.status_code == 422 and no_zone.json()["detail"]["error"] == "invalid_cursor"
+    long_title = _create(env, "東" * 500)["id"]
+    reset_cache()
+    top = _inventory(env, sort="title", direction="desc", limit=1)
+    assert top["data"][0]["artifact_id"] == long_title
+    after_long = _inventory(env, sort="title", direction="desc", limit=1, cursor=top["next_cursor"])
+    assert after_long["data"] and after_long["data"][0]["artifact_id"] != long_title
     before = _rows(_inventory(env))[public]
     assert before["public_link"] is True
     off = client.post(

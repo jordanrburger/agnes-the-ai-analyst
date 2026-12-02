@@ -418,7 +418,7 @@ def artifacts_inventory(
     ),
     direction: str = Query("desc", description="asc or desc; empty values sort last either way."),
     limit: int | None = Query(None, ge=1, le=200, description="Rows a page, default 50, at most 200."),
-    cursor: str | None = Query(None, max_length=512, description="The next_cursor of the previous page."),
+    cursor: str | None = Query(None, max_length=8192, description="The next_cursor of the previous page."),
     format: Literal["json", "csv"] = Query("json", description="csv downloads every matching row, no paging."),
     user: Any = Depends(require_admin),
 ) -> Any:

@@ -10,6 +10,7 @@ import logging
 import re
 import threading
 import time
+import unicodedata
 from collections.abc import Iterator
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
@@ -690,8 +691,13 @@ class InventoryFilters:
             if name not in ("window", "sort", "direction") and value is not None and value != ""
         )
 
-    def fingerprint(self, titles_for_all: bool) -> str:
-        body = json.dumps({**asdict(self), "titles_for_all": titles_for_all}, sort_keys=True, default=list)
+    def fingerprint(self, titles_for_all: bool, hidden_brain: frozenset[str], external_denied: bool) -> str:
+        policy = {
+            "titles_for_all": titles_for_all,
+            "hidden_brain": hashlib.sha256("\n".join(sorted(hidden_brain)).encode()).hexdigest(),
+            "external_denied": external_denied,
+        }
+        body = json.dumps({**asdict(self), **policy}, sort_keys=True, default=list)
         return hashlib.sha256(body.encode()).hexdigest()[:24]
 
 
@@ -864,12 +870,17 @@ def _matches(row: dict[str, Any], f: InventoryFilters, as_of: datetime, titles: 
     return True
 
 
+def _order_text(text: str | None) -> str:
+    decomposed = unicodedata.normalize("NFD", text or "")
+    return "".join(ch for ch in decomposed if not unicodedata.combining(ch)).casefold()
+
+
 def _sort_key(row: dict[str, Any], sort: str, titles: _Policy) -> Any:
     if sort == "title":
-        return _fold(titles.title(row))
+        return _order_text(titles.title(row))
     if sort == "owner":
         owner = row["owner"]
-        return _fold(owner["name"] or owner["email"] or owner["user_id"])
+        return _order_text(owner["name"] or owner["email"] or owner["user_id"])
     if sort == "sharing":
         return SHARING_LEVELS.index(titles.sharing(row))
     if sort == "status":
@@ -936,7 +947,10 @@ def _key_value(sort: str, raw: Any) -> Any:
     if raw is None:
         return None
     if sort in _DATE_SORTS and isinstance(raw, str):
-        return datetime.fromisoformat(raw)
+        moment = datetime.fromisoformat(raw)
+        if moment.tzinfo is None:
+            raise ValueError("cursor time has no time zone")
+        return moment
     if sort in _INT_SORTS and isinstance(raw, int) and not isinstance(raw, bool):
         return raw
     if sort not in _DATE_SORTS | _INT_SORTS and isinstance(raw, str):
@@ -945,7 +959,9 @@ def _key_value(sort: str, raw: Any) -> Any:
 
 
 def _encode_cursor(fingerprint: str, key: Any, artifact_id: str) -> str:
-    raw = json.dumps({"f": fingerprint, "k": _key_text(key), "i": artifact_id}, separators=(",", ":"))
+    raw = json.dumps(
+        {"f": fingerprint, "k": _key_text(key), "i": artifact_id}, separators=(",", ":"), ensure_ascii=False
+    )
     return base64.urlsafe_b64encode(raw.encode()).decode().rstrip("=")
 
 
@@ -1017,7 +1033,7 @@ def _public_row(row: dict[str, Any]) -> dict[str, Any]:
 
 def inventory_page(actor: Any, f: InventoryFilters, limit: int, cursor: str | None) -> dict[str, Any]:
     view = _inventory_view(actor, f)
-    fingerprint = f.fingerprint(view.titles.all_titles)
+    fingerprint = f.fingerprint(view.titles.all_titles, view.titles.hidden_brain, view.titles.external_denied)
     keyed = view.keyed
     if cursor:
         cursor_fingerprint, raw_key, cursor_id = _decode_cursor(cursor)

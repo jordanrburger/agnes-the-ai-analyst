@@ -3121,7 +3121,9 @@ artifacts, else `503 too_many_artifacts`). It is held in the overview's
 single-flight cache for `artifacts.admin_overview.cache_seconds` and cleared
 with it, for example when an admin turns a public link off. Filters, order and
 the CSV run over one snapshot; the CSV is the one consistent copy. The cursor
-carries the filters and the last row's sort position (its sort value and id),
+carries the filters, the title and public-link policy it was issued under (a
+cursor from another policy is `422 cursor_mismatch`) and the last row's sort
+position (its sort value and id, at most 8,192 characters for any valid title),
 so the next page is the rows after that position in whatever snapshot answers
 it, on any API replica, even after the list was read again; a row whose sort
 value changed between pages can move or be skipped. Titles are masked
