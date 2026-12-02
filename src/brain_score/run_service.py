@@ -16,6 +16,7 @@ from app.worker.registry import job_max_attempts
 from src.audit_helpers import log_safe
 from src.brain_score import access
 from src.brain_score import plan as planning
+from src.brain_score.checks import summarize
 from src.brain_score.grading.numbers import Amount, find_amounts
 from src.brain_score.score import aggregate_repeats, attempt_points, compute_breakdown
 from src.brain_score.service import BrainScoreRefusal, run_row, run_rows
@@ -585,23 +586,16 @@ def _rewritten_span(amount: Amount, new_value: Decimal) -> str | None:
     return amount.raw[: body.start()] + shown + amount.raw[body.end() :]
 
 
-def _rewrite(text: str, old_value: Decimal, new_value: Decimal, *, exactly_once: bool) -> str | None:
-    norm = unicodedata.normalize("NFC", text)
-    amounts = find_amounts(norm)
+def _rewrite(text: str, old_value: Decimal, new_value: Decimal) -> str | None:
+    amounts = find_amounts(text)
     spans = [a for a in amounts if a.value == old_value]
-    if exactly_once and len(spans) != 1:
+    if len(spans) != 1:
         return None
-    rewritten: set[int] = set()
-    out = norm
-    for amount in sorted(spans, key=lambda a: a.start, reverse=True):
-        replaced = _rewritten_span(amount, new_value)
-        if replaced is None:
-            if exactly_once:
-                return None
-            continue
-        out = out[: amount.start] + replaced + out[amount.end :]
-        rewritten.add(amount.start)
-    expected = [new_value if a.start in rewritten else a.value for a in amounts]
+    replaced = _rewritten_span(spans[0], new_value)
+    if replaced is None:
+        return None
+    out = text[: spans[0].start] + replaced + text[spans[0].end :]
+    expected = [new_value if a.start == spans[0].start else a.value for a in amounts]
     if [a.value for a in find_amounts(out)] != expected:
         return None
     return out
@@ -667,7 +661,7 @@ def _confirmation(attempt: dict, expectation_version: int) -> dict:
     norm = unicodedata.normalize("NFC", current["expected_text"])
     if sum(1 for a in find_amounts(norm) if a.value == old_value) != 1:
         raise _cannot_rewrite()
-    text = _rewrite(norm, old_value, new_value, exactly_once=True)
+    text = _rewrite(norm, old_value, new_value)
     if text is None:
         raise _cannot_write_figure()
     new_checks = replace(
@@ -678,8 +672,7 @@ def _confirmation(attempt: dict, expectation_version: int) -> dict:
         "persona_id": attempt["persona_id"],
         "text": text,
         "checks": new_checks.to_json(),
-        "summary": _rewrite(current["checks_summary"], old_value, new_value, exactly_once=False)
-        or current["checks_summary"],
+        "summary": summarize(new_checks),
         "expected_version": expectation_version,
         "evidence_attempt_id": attempt["id"],
     }
