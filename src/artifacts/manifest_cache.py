@@ -33,7 +33,6 @@ class _Flight:
 
 _lock = threading.Lock()
 _entries: LRUCache = LRUCache(maxsize=MAX_ENTRIES)
-_versions: LRUCache = LRUCache(maxsize=MAX_ENTRIES)
 _flights: dict[Hashable, _Flight] = {}
 _snapshots: LRUCache = LRUCache(maxsize=MAX_CATALOGS)
 _state: dict[str, Any] = {"generation": 0, "observed": None, "running": 0}
@@ -48,7 +47,6 @@ def _record(phase: str, started: float) -> None:
 def _reset_locked() -> None:
     _state["generation"] += 1
     _entries.clear()
-    _versions.clear()
     _flights.clear()
     _snapshots.clear()
 
@@ -91,11 +89,6 @@ def enabled() -> bool:
 def in_flight() -> int:
     with _lock:
         return int(_state["running"])
-
-
-def holds(version: Hashable) -> bool:
-    with _lock:
-        return version in _versions
 
 
 def identity(source: object) -> Hashable:
@@ -151,7 +144,7 @@ def uncached(validate: Callable[[], Manifest]) -> Manifest:
         _record("manifest_cache_miss", started)
 
 
-def lookup(key: Hashable, version: Hashable, generation: int, validate: Callable[[], Manifest]) -> Manifest:
+def lookup(key: Hashable, generation: int, validate: Callable[[], Manifest]) -> Manifest:
     started = time.perf_counter()
     found = flight = None
     owner = False
@@ -171,8 +164,8 @@ def lookup(key: Hashable, version: Hashable, generation: int, validate: Callable
         if flight is None:
             return _validated(validate)
         if owner:
-            return _own(key, version, generation, flight, validate)
-        return _join(flight, validate)
+            return _own(key, generation, flight, validate)
+        return _join(key, generation, flight, validate)
     finally:
         _record("manifest_cache_miss", started)
 
@@ -184,9 +177,29 @@ def _retire_locked(key: Hashable, flight: _Flight) -> None:
     flight.done.set()
 
 
-def _own(
-    key: Hashable, version: Hashable, generation: int, flight: _Flight, validate: Callable[[], Manifest]
-) -> Manifest:
+def _settle(key: Hashable, generation: int, flight: _Flight, value: Manifest) -> None:
+    kept: Manifest | None = None
+    unkept = False
+    try:
+        kept = copy.deepcopy(value)
+    except Exception:
+        unkept = True
+    finally:
+        with _lock:
+            try:
+                if kept is not None and _state["generation"] == generation:
+                    _entries[key] = kept
+            except Exception:
+                kept = None
+                unkept = True
+            finally:
+                flight.value = kept
+                _retire_locked(key, flight)
+    if unkept:
+        log.warning("artifacts: a validated manifest could not be kept; it is validated again next time")
+
+
+def _own(key: Hashable, generation: int, flight: _Flight, validate: Callable[[], Manifest]) -> Manifest:
     try:
         value = _validated(validate)
     except BaseException as exc:
@@ -194,26 +207,15 @@ def _own(
             flight.error = exc
             _retire_locked(key, flight)
         raise
-    kept: Manifest | None = None
-    try:
-        kept = copy.deepcopy(value)
-    except Exception:
-        log.warning("artifacts: a validated manifest could not be copied, so it is not kept", exc_info=True)
-    finally:
-        with _lock:
-            flight.value = kept
-            if kept is not None and _state["generation"] == generation:
-                _entries[key] = kept
-                _versions[version] = True
-            _retire_locked(key, flight)
+    _settle(key, generation, flight, value)
     return value
 
 
-def _join(flight: _Flight, validate: Callable[[], Manifest]) -> Manifest:
+def _join(key: Hashable, generation: int, flight: _Flight, validate: Callable[[], Manifest]) -> Manifest:
     started = time.perf_counter()
     if not flight.done.wait(FLIGHT_WAIT_S):
         log.warning("artifacts: a manifest validation did not finish in %ss; validating again", FLIGHT_WAIT_S)
-        return _validated(validate)
+        return _replace_stalled(key, generation, flight, validate)
     if flight.error is not None:
         raise flight.error
     if flight.value is None:
@@ -221,3 +223,16 @@ def _join(flight: _Flight, validate: Callable[[], Manifest]) -> Manifest:
     served = copy.deepcopy(flight.value)
     _record("manifest_cache_wait", started)
     return served
+
+
+def _replace_stalled(key: Hashable, generation: int, stalled: _Flight, validate: Callable[[], Manifest]) -> Manifest:
+    with _lock:
+        _state["running"] += 1
+    try:
+        value = _validated(validate)
+    except BaseException:
+        with _lock:
+            _state["running"] -= 1
+        raise
+    _settle(key, generation, stalled, value)
+    return value

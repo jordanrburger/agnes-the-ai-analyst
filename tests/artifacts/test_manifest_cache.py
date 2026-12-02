@@ -67,16 +67,19 @@ class Validations:
     def __init__(self) -> None:
         self.count = 0
         self.gate: threading.Event | None = None
+        self.second_gate: threading.Event | None = None
         self.started = threading.Event()
+        self.second_started = threading.Event()
         self.raise_once: Exception | None = None
         self.real = live_data.validate_manifest
 
     def __call__(self, *args: Any, **kwargs: Any) -> Any:
         self.count += 1
-        first = self.count == 1
-        self.started.set()
-        if first and self.gate is not None:
-            assert self.gate.wait(10)
+        number = self.count
+        (self.started if number == 1 else self.second_started).set()
+        hold = self.gate if number == 1 else self.second_gate if number == 2 else None
+        if hold is not None:
+            assert hold.wait(10)
         if self.raise_once is not None:
             error, self.raise_once = self.raise_once, None
             raise error
@@ -256,24 +259,43 @@ def test_a_manifest_that_cannot_be_copied_is_served_and_never_strands_a_waiter(s
     assert validations.count == 4
 
 
-def test_a_stalled_validation_holds_a_waiter_only_for_the_bounded_wait(switch, clock, validations, monkeypatch):
+def test_a_stalled_validation_is_replaced_by_a_counted_validation_that_is_kept(switch, clock, validations, monkeypatch):
     monkeypatch.setattr(manifest_cache, "FLIGHT_WAIT_S", 0.2)
     live = _service()
     validations.gate = threading.Event()
+    validations.second_gate = threading.Event()
     owner = threading.Thread(target=live.manifest, args=(ARTIFACT,), daemon=True)
     owner.start()
     assert validations.started.wait(10)
     waited: list[Any] = []
     waiter = threading.Thread(target=lambda: waited.append(live.manifest(ARTIFACT).names), daemon=True)
     waiter.start()
+    assert validations.second_started.wait(10)
+    assert manifest_cache.in_flight() == 2
+    validations.second_gate.set()
     waiter.join(10)
     assert not waiter.is_alive() and waited == [NAMES]
-    assert validations.count == 2
-    manifest_cache.clear()
     assert manifest_cache.in_flight() == 1
+    assert live.manifest(ARTIFACT).names == NAMES
+    assert validations.count == 2
     validations.gate.set()
     owner.join(10)
     assert manifest_cache.in_flight() == 0
+
+
+def test_a_failed_cache_insert_still_retires_the_validation(switch, clock, validations, monkeypatch):
+    from cachetools import LRUCache
+
+    class Refusing(LRUCache):
+        def __setitem__(self, key: Any, value: Any) -> None:
+            raise ValueError("full")
+
+    monkeypatch.setattr(manifest_cache, "_entries", Refusing(maxsize=4))
+    live = _service()
+    assert live.manifest(ARTIFACT).names == NAMES
+    assert manifest_cache.in_flight() == 0 and manifest_cache._flights == {}
+    assert live.manifest(ARTIFACT).names == NAMES
+    assert validations.count == 2
 
 
 def test_r6_a_caller_mutating_its_manifest_does_not_reach_the_next_caller(switch, clock, validations):
@@ -374,19 +396,23 @@ def test_r1_a_refresh_batch_checks_its_queries_against_one_catalog_read(switch, 
     assert live._catalog.reads == 2
 
 
+def test_r1_a_certified_entry_is_checked_against_a_fresh_catalog_read_inside_a_batch(switch, clock, validations):
+    live = _service()
+    certified = Query(
+        name="pinned", sql="", description=None, max_rows=None, certified={"slug": "orders_total", "params": {}}
+    )
+    with live.remote_gate_batch():
+        live.assert_remote_at_run(ARTIFACT, REVENUE, REVENUE.sql, [])
+        live._catalog.rows[0]["query_mode"] = "remote"
+        live.assert_remote_at_run(ARTIFACT, REVENUE, REVENUE.sql, [])
+        with pytest.raises(ArtifactError) as refused:
+            live.assert_remote_at_run(ARTIFACT, certified, "SELECT SUM(n) FROM orders", ["orders"])
+    assert refused.value.code == "invalid_queries"
+
+
 def test_r1_the_publish_row_check_refuses_a_table_that_turned_remote(switch, clock, validations):
     live = _service()
     live._catalog.rows[0]["query_mode"] = "remote"
     with pytest.raises(ArtifactError) as refused:
         live.check_row_cap(REVENUE, {"id": "svc"}, timeout_s=5, artifact=ARTIFACT)
     assert refused.value.code == "invalid_queries"
-
-
-def test_a_prefetch_skips_a_version_already_kept(switch, clock, validations):
-    from src.request_memo import memoized, request_memo
-
-    live = _service()
-    live.manifest(ARTIFACT)
-    with request_memo(), live.prefetch_manifests([ARTIFACT, {**ARTIFACT, "head_version": 2}]):
-        pending = memoized(("artifact_manifest_prefetch",), dict)
-        assert set(pending) == {"artifacts/a1/v2/queries.json"}

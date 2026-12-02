@@ -936,14 +936,16 @@ head version, `remote_allowed`, a fingerprint of the catalog's complete remote
 rows (read at most every 30 s, and the same rows the validation runs against),
 the SQL size limits, the parameter cap and the UTC date; a validation error is
 never kept, concurrent first opens validate once (a caller waits at most two
-minutes, then validates itself), and each caller gets its own copy; a manifest
-that cannot be copied is served but not kept. To close the 30-second window,
-every query kind is then also refused at run time when it reads a table that
-is remote in the catalog and the artifact does not allow remote tables: a
-refresh reads the catalog's remote rows once, at its first check, and checks
-all its queries against that read; a filtered run and the publish row check
-read it per query. With the switch off only certified entries get that
-run-time check, as before. Any server configuration save in any process,
+minutes, then validates itself and its result is kept in place of the stalled
+one), and each caller gets its own copy; a manifest that cannot be copied is
+served but not kept. To close the 30-second window, every query kind is then
+also refused at run time when it reads a table that is remote in the catalog
+and the artifact does not allow remote tables. Certified entries keep their
+own catalog read per query, as with the switch off. The other kinds are
+checked against a catalog read taken during this refresh: a refresh reads the
+catalog's remote rows once, at its first such check, and a filtered run and
+the publish row check read them per query. With the switch off only certified
+entries get that run-time check, as before. Any server configuration save in any process,
 turning the switch off and on included, empties the kept query sets.
 
 **Two modes, two different products:**

@@ -424,7 +424,7 @@ class LiveDataService:
         except Exception:
             log.warning("artifacts: no kept manifest for %s; validating it now", artifact.get("id"), exc_info=True)
             return manifest_cache.uncached(lambda: self._load_manifest(artifact))
-        return manifest_cache.lookup(key, version, generation, lambda: self._load_manifest(artifact, catalog=rows))
+        return manifest_cache.lookup(key, generation, lambda: self._load_manifest(artifact, catalog=rows))
 
     def _manifest_version(self, artifact: dict) -> tuple[Any, ...]:
         return (
@@ -444,11 +444,8 @@ class LiveDataService:
             return
         pending = memoized(("artifact_manifest_prefetch",), dict)
         created: dict[str, Future] = {}
-        kept = manifest_cache.enabled()
         try:
             for artifact in artifacts:
-                if kept and manifest_cache.holds(self._manifest_version(artifact)):
-                    continue
                 version = self._head_version(artifact)
                 key = (version or {}).get("queries_key")
                 if not key:
@@ -2532,18 +2529,26 @@ class LiveDataService:
             _REMOTE_GATE.reset(token)
 
     def assert_remote_at_run(self, artifact: dict, query: Any, sql: str, tables: Sequence[str] | None) -> None:
-        if query.certified is None and not manifest_cache.enabled():
+        if query.certified is not None:
+            self._assert_remote_allowed(artifact, sql, list(tables or ()))
             return
-        self._assert_remote_allowed(artifact, sql, list(tables or ()))
+        if not manifest_cache.enabled():
+            return
+        self._assert_remote_allowed(artifact, sql, list(tables or ()), batch=_REMOTE_GATE.get())
 
     def _assert_remote_allowed(
-        self, artifact: dict, sql: str, tables: Sequence[str], input_names: frozenset[str] = frozenset()
+        self,
+        artifact: dict,
+        sql: str,
+        tables: Sequence[str],
+        input_names: frozenset[str] = frozenset(),
+        batch: Any = None,
     ) -> None:
         if artifact.get("remote_allowed"):
             return
         from src.artifacts.queries import remote_refusal
 
-        catalog = _REMOTE_GATE.get() or self.catalog
+        catalog = self.catalog if batch is None else batch
         if input_names:
             from src.semantic.certified_query_inputs import InputSkippingCatalog
 
