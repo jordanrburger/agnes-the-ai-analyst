@@ -518,6 +518,18 @@ def publish_notification(
     work that can come back after it was done; one that is still open is
     updated in place and keeps its read state.
     """
+    from src.brain_testing.holdback import hold, holding
+
+    if holding():
+        hold(
+            "notification",
+            name=_optional_str(payload.get("kind")),
+            recipient=user,
+            title=clip_text(payload.get("title"), INBOX_TITLE_MAX),
+            target_type=_optional_str(payload.get("target_type")),
+            target_id=_optional_str(payload.get("target_id")),
+        )
+        return
     if inbox and not record_in_inbox(user, payload, reopen=reopen, quiet_repeat=quiet_repeat):
         return  # already in their inbox: a repeat must not toast twice
     try:
