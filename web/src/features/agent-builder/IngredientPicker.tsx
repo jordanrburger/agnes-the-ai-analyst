@@ -18,8 +18,11 @@ import {
   TYPE_LABEL,
   connectionMatches,
   connectionTag,
+  holdsPlugin,
   knowledgeMatches,
   pluginMatches,
+  pluginToggled,
+  scopeIds,
   toggled,
   type Connection,
   type MarketplaceItem,
@@ -230,6 +233,7 @@ export function CapabilitiesPicker({
   const searchId = useId()
   const [term, setTerm] = useState('')
   const offered = pluginsOnly ? [] : connections
+  const taken = scopeIds(plugins)
   const shownPlugins = plugins.filter((item) => pluginMatches(item, term))
   const shownConnections = offered.filter((connection) => connectionMatches(connection, term))
   const total = plugins.length + offered.length
@@ -258,11 +262,11 @@ export function CapabilitiesPicker({
       />
       <RowText>{countText(shownPlugins.length + shownConnections.length, total, 'item')}</RowText>
       {shownPlugins.map((item) => {
-        const on = attachedPlugins.includes(item.id)
+        const on = holdsPlugin(attachedPlugins, item, taken)
         return (
           <IngredientRow
             key={item.id}
-            onToggle={() => onPlugins(toggled(attachedPlugins, item.id))}
+            onToggle={() => onPlugins(pluginToggled(attachedPlugins, item, taken))}
             name={item.name}
             kind={{ label: TYPE_LABEL[item.type], color: TYPE_COLOR[item.type] }}
             meta={[
@@ -275,7 +279,7 @@ export function CapabilitiesPicker({
                 onLabel="✓ Enabled"
                 offLabel="+ Enable"
                 name={item.name}
-                onClick={() => onPlugins(toggled(attachedPlugins, item.id))}
+                onClick={() => onPlugins(pluginToggled(attachedPlugins, item, taken))}
               />
             }
           >
