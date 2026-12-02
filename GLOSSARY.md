@@ -1774,7 +1774,7 @@ A person's own start page: what needs them, what their agents reported, recent c
 _Avoid_: Dashboard (on its own), overview, landing page
 
 **Home pin**:
-One Artifact number, Metric or Usage number a person selects for their Home. When indicator monitoring is available, pinning also starts personal monitoring and unpinning ends it; existing pins participate too. The live number and its dated assessment remain distinct. A pin made from a chat answer has a private Artifact that only its owner sees.
+One Artifact number, Metric, Usage number or app number (a number a hosted app declares as a metric) a person selects for their Home. When indicator monitoring is available, pinning also starts personal monitoring and unpinning ends it; existing pins participate too. The live number and its dated assessment remain distinct. A pin made from a chat answer has a private Artifact that only its owner sees.
 _Avoid_: Widget, KPI, favourite, tile (on its own)
 
 **Usage number**:
