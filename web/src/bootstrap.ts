@@ -215,6 +215,7 @@ export const BootstrapSchema = z.object({
       edit_prompt: z.string().optional(),
       static_previews: z.boolean().optional(),
       public_links: z.boolean(),
+      status_enabled: z.boolean().optional(),
       default_visibility: z.enum(['instance', 'public']),
       host: z.string().nullable(),
       origin: z.string().nullable().optional(),

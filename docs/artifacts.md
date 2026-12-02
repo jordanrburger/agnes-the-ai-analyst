@@ -6246,6 +6246,41 @@ title leaves; watchers are not notified. With workspace usage telemetry on,
 each delivered reminder is also an `agnes.artifact.lifecycle` event
 (`expiry.expiring`/`expiry.expired`).
 
+### Instances without Draft/Final (`features.artifact_status`)
+
+The `artifact_status` setting (on by default, a permanent per-instance
+choice, read on every call) turns Draft/Final status and valid-until dates
+off. `src/artifacts/lifecycle.py` is its only reader and holds the policy:
+
+- **Reads.** `lifecycle.project` nulls `status` (except `trashed`),
+  `expires_at` and every `expiry_*` field in `ArtifactsService._public`, so
+  REST, MCP, the CLI and Space member payloads carry `null`. The reader host
+  (status bar, reader menu, guest pages, `/p/{share}/meta`, the agent
+  instructions), decisions, the personal agent's reads, the link graph,
+  workflows and the admin hand-over list project the same way. Facets
+  answer `null` for the draft and final buckets. `GET /api/page-data/artifacts`
+  and the viewer's `status_bars` carry `status_enabled`.
+- **Writes.** `update_settings` refuses `status` draft/final, `expires_at`
+  (an explicit `null` too) and the three reminder fields with
+  `409 artifact_status_disabled` before any write, and re-checks the setting
+  under the row lock in `_write_settings`, so a write admitted before an
+  admin turned it off still fails. List and facet filters on `draft` or
+  `final`, and new webhooks or watches on `final` or `expiry`, are refused
+  the same way. Trash, restore and purge are unchanged.
+- **Effects.** `lifecycle.content_frozen` replaces every Final freeze check,
+  so a stored Final is editable. The expiry reminder job does nothing:
+  it neither claims new notices nor delivers claimed ones, which deliver once
+  it is back on. Queued `final` or `expiry` webhook deliveries and expiry
+  watch deliveries are dropped, retries included. `artifact_expiry` inbox
+  rows are hidden from the list, the counts and a single read, never
+  resolved. Follower `status` events are skipped in the event feed and so in
+  personal-agent batches.
+- **Kept on purpose.** Stored values are never rewritten; new artifacts
+  still store `draft`. The owner-only chat pin decision
+  (`src/artifacts/owner_only_data.py`) reads the stored status. Transfer
+  export and import carry stored values verbatim. Usage telemetry keeps
+  its attributes.
+
 ## Decisions
 
 A decision is the paper trail of what was decided about an artifact. Teams

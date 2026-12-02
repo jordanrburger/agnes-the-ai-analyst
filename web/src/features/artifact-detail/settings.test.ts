@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { ArtifactDetail, ReaderMenuItem } from './api'
 import {
   MENU_FIELD,
+  artifactStatusFact,
   chatBody,
   chatValues,
   lifecycleBody,
@@ -23,6 +24,21 @@ const item = (key: string, checked = true): ReaderMenuItem => ({
 })
 
 describe('artifact settings', () => {
+  it('states a Status fact only for a word the instance uses, and never Draft for no status', () => {
+    const now = Date.parse('2026-06-01T00:00:00Z')
+    expect(artifactStatusFact('final', '2026-07-01T00:00:00Z', true, now)).toBe(
+      'Final · Ready for use',
+    )
+    expect(artifactStatusFact('final', '2026-05-01T00:00:00Z', true, now)).toBe(
+      'Final · Check validity',
+    )
+    expect(artifactStatusFact('draft', null, true, now)).toBe('Draft')
+    expect(artifactStatusFact(null, null, true, now)).toBeNull()
+    expect(artifactStatusFact('final', null, false, now)).toBeNull()
+    expect(artifactStatusFact('draft', null, false, now)).toBeNull()
+    expect(artifactStatusFact('trashed', null, false, now)).toBe('In trash')
+  })
+
   it('preserves a whole-day validity boundary when reminder settings change', () => {
     const initial = lifecycleValues(
       artifact({ status: 'final', expires_at: '2026-10-26T00:00:00+00:00' }),

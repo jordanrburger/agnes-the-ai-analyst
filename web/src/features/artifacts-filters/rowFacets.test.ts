@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { DataAppRow } from '../data-apps-index/types'
+import type { ArtifactRowData } from './types'
 import { appToRow } from './appRows'
 import { rowFacets } from './rowFacets'
 
@@ -17,6 +18,28 @@ describe('status facet for apps', () => {
     expect(status.values(app('error'))).toEqual(['Failed'])
     expect(status.values(app('stopped'))).toEqual(['Stopped'])
     expect(status.values(app('created'))).toEqual(['Not published yet'])
+  })
+})
+
+describe('status facet while Draft/Final is off', () => {
+  const page = (status: string | null) =>
+    ({ id: 'p1', title: 'Page', status }) as unknown as ArtifactRowData
+
+  it('offers no Draft or Final and files no artifact under them', () => {
+    const status = rowFacets(null, 'all', undefined, new Date(), false, false).find(
+      (f) => f.key === 'state',
+    )!
+    expect(status.options).toEqual([])
+    expect(status.values(page('final'))).toEqual([])
+    expect(status.values(page(null))).toEqual([])
+    expect(status.values(app('running'))).toEqual(['Running'])
+  })
+
+  it('keeps Draft and Final while it is on', () => {
+    const status = rowFacets(null, 'all').find((f) => f.key === 'state')!
+    expect(status.options).toEqual(['Draft', 'Final'])
+    expect(status.values(page('final'))).toEqual(['Final'])
+    expect(status.values(page(null))).toEqual([])
   })
 })
 

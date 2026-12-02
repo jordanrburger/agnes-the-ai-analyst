@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 
 from app.artifacts.access import effective_level, human_id, require_artifacts_enabled
 from app.auth.access import require_admin
+from src.artifacts import lifecycle
 from src.artifacts.errors import ArtifactError, BaseNotHead
 from src.audit_helpers import log_safe
 from src.content_systems.examples import ShippedExample, shipped_examples
@@ -141,7 +142,7 @@ def _outcome(svc: Any, repo: Any, user: Any, example: ShippedExample, row: dict 
         return "conflict", None
     if row["content_digest"] == example.digest:
         return ("skip", None) if sha == _html_sha(example) else ("conflict", None)
-    if artifact.get("status") != "draft":
+    if lifecycle.visible_status(artifact.get("status")) not in ("draft", None):
         return "conflict", None
     return "update", row
 
