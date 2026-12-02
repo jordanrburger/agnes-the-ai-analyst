@@ -11,6 +11,7 @@ import {
   type ReactNode,
 } from 'react'
 import { useNarrow } from '../../patterns'
+import { useDockShortcut } from '../../patterns/AgnesDock'
 import {
   WORKFLOW_FRAME_READY_MESSAGE,
   WORKFLOW_PROPOSED_MESSAGE,
@@ -145,7 +146,9 @@ export function WorkflowDesigner({
     ask: DesignerQuestion | null
     firstAsk: string | null
   }>(() => ({
-    view: designable ? (readDesignerView(id) ?? 'closed') : 'closed',
+    // A designer left open reopens; one only hidden stays unloaded until asked
+    // for, so a hidden chat frame never loads on every visit.
+    view: designable && readDesignerView(id) === 'open' ? 'open' : 'closed',
     ask: null,
     firstAsk: null,
   }))
@@ -174,7 +177,9 @@ export function WorkflowDesigner({
     else openDesigner(text)
   }, [request, designable, onRequestTaken, openDesigner])
   const minimize = useCallback(() => setDesigner((prev) => ({ ...prev, view: 'minimized' })), [])
-  const close = useCallback(() => setDesigner({ view: 'closed', ask: null, firstAsk: null }), [])
+  useDockShortcut(designable, () =>
+    designer.view === 'open' ? minimize() : openDesigner(null),
+  )
 
   const [surface, setSurface] = useState<DesignerSurface | null>(null)
   const awake = designable && designer.view !== 'closed'
@@ -319,7 +324,12 @@ export function WorkflowDesigner({
     () => ({ view: designer.view, beside: sideOpen, setSurface, setShownVersion }),
     [designer.view, sideOpen],
   )
-  const dockRoom = designer.view === 'open' ? dockHeight(layout) : DOCK_CLOSED_ROOM
+  const dockRoom =
+    designer.view !== 'open'
+      ? DOCK_CLOSED_ROOM
+      : layout.placement === 'float'
+        ? '0px'
+        : dockHeight(layout)
   const reserveDockRoom = useCallback(
     (element: HTMLDivElement | null) => element?.style.setProperty('height', dockRoom),
     [dockRoom],
@@ -340,7 +350,7 @@ export function WorkflowDesigner({
       >
         <div className="tw:flex tw:min-w-0 tw:flex-1 tw:flex-col">
           {children}
-          {docked && !sideOpen ? (
+          {(docked && !sideOpen) || (designable && narrow && designer.view !== 'open') ? (
             <div ref={reserveDockRoom} aria-hidden className="tw:shrink-0" />
           ) : null}
         </div>
@@ -353,13 +363,13 @@ export function WorkflowDesigner({
             onFirstAskDropped={dropFirstAsk}
             onOpen={() => openDesigner(null)}
             onMinimize={minimize}
-            onClose={close}
             onMessage={onMessage}
             dock={docked ? dock : null}
             layout={layout}
             onLayout={setLayout}
             about={about}
             onAboutCleared={onAboutCleared}
+            workflowName={show.title ?? null}
           />
         ) : null}
       </div>

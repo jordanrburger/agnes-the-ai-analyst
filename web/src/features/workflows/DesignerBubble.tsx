@@ -1,11 +1,5 @@
 import { Button } from '@keboola/design'
-import {
-  MinusIcon,
-  PanelBottomIcon,
-  PanelRightIcon,
-  RotateCcwIcon,
-  XIcon,
-} from '@keboola/design/icons'
+import { RotateCcwIcon, XIcon } from '@keboola/design/icons'
 import {
   useCallback,
   useEffect,
@@ -15,7 +9,14 @@ import {
   type KeyboardEvent,
   type PointerEvent,
 } from 'react'
-import { AgnesSparkle, IconButton, SectionTitle, StateView, useNarrow } from '../../patterns'
+import { IconButton, StateView, useNarrow } from '../../patterns'
+import {
+  DockHeader,
+  DockLauncher,
+  dockEscape,
+  floatSurfaceClass,
+  useFloatWindow,
+} from '../../patterns/AgnesDock'
 import {
   WORKFLOW_ASK_MESSAGE,
   WORKFLOW_FRAME_READY_MESSAGE,
@@ -57,15 +58,16 @@ const IGNORE = () => undefined
 const SURFACE =
   'tw:flex-col tw:overflow-hidden tw:border tw:border-solid tw:border-border tw:rounded-popover tw:shadow-lg tw:bg-popover tw:text-popover-foreground'
 const FRAME = 'tw:fixed tw:z-50 tw:flex tw:flex-col tw:justify-end tw:pointer-events-none'
-const PHONE_SIZE = 'tw:w-full tw:h-150'
+const PHONE_SIZE = 'tw:w-full tw:h-full'
 const WIDE_SIZE = 'tw:w-96 tw:max-w-[calc(100vw-1rem)] tw:h-150'
+const LAUNCHER = 'tw:fixed tw:bottom-0 tw:z-50 tw:flex tw:flex-col tw:pointer-events-none'
 const DOCK =
   'tw:fixed tw:bottom-0 tw:z-50 tw:flex tw:flex-col tw:items-end tw:pb-4 tw:pointer-events-none'
 const SIDE = 'tw:shrink-0 tw:self-stretch'
 const SIDE_SURFACE = 'tw:fixed tw:z-20'
 const DEFAULT_HEIGHT = 'min(448px, max(45dvh, calc(100dvh - 280px)))'
 const SIDE_GAP = 16
-const PILL_CLEARANCE = 8
+const RIGHT_TOO_NARROW = 'Needs a wider window, or the diagram gets too narrow'
 const START_OVER_BLOCKED: Partial<Record<StartOverState, string>> = {
   empty: 'Nothing to start over yet',
   busy: 'The designer is busy. Try again once it is done',
@@ -89,13 +91,13 @@ export function DesignerBubble({
   onFirstAskDropped,
   onOpen,
   onMinimize,
-  onClose,
   onMessage,
   dock = null,
   layout,
   onLayout,
   about = null,
   onAboutCleared,
+  workflowName = null,
 }: {
   artifactId: string
   view: DesignerView
@@ -104,16 +106,15 @@ export function DesignerBubble({
   onFirstAskDropped?: () => void
   onOpen: () => void
   onMinimize: () => void
-  onClose: () => void
   onMessage: (message: Record<string, unknown>, source: MessageEventSource | null) => void
   dock?: DesignerDock | null
   layout: FittedDock
   onLayout: (patch: Partial<DockLayout>) => void
   about?: DesignerAbout | null
   onAboutCleared?: () => void
+  workflowName?: string | null
 }) {
   const panelId = useId()
-  const titleId = useId()
   const phone = useNarrow()
   const [unavailable, setUnavailable] = useState(false)
   const [attempt, setAttempt] = useState(0)
@@ -207,21 +208,26 @@ export function DesignerBubble({
   }, [view])
   const onKeyDown = useCallback(
     (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented) return
-      event.preventDefault()
-      onMinimize()
+      dockEscape(event, onMinimize, () => panel.current)
     },
     [onMinimize],
   )
   const open = view === 'open'
   const fullScreen = phone && open
   const anchored = !phone && dock !== null
+  const floating = !phone && open && layout.placement === 'float'
+  const float = useFloatWindow({
+    box: layout.float ?? null,
+    area: () => ({ width: window.innerWidth, height: window.innerHeight }),
+    onBox: (next) => onLayout({ float: next }),
+    enabled: floating,
+  })
   const side = anchored && open && layout.placement === 'right'
   const docked = anchored && !side
   const dockLeft = docked ? dock.left : null
   const dockRight = docked ? dock.right : null
   const width = layout.width ?? DOCK_DEFAULT_WIDTH
-  const surfaceHeight = docked ? dockHeight(layout) : null
+  const surfaceHeight = docked && !floating ? dockHeight(layout) : null
   const box = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const element = box.current
@@ -238,7 +244,7 @@ export function DesignerBubble({
   }, [dockLeft, dockRight, side, width])
   useEffect(() => {
     const surface = panel.current
-    if (!surface) return
+    if (!surface || floating) return
     if (surfaceHeight !== null) {
       surface.style.setProperty('height', surfaceHeight)
       return
@@ -268,67 +274,7 @@ export function DesignerBubble({
       window.removeEventListener('resize', fit)
       for (const key of ['top', 'left', 'width', 'height']) surface.style.removeProperty(key)
     }
-  }, [surfaceHeight, side, mounted, width])
-  const pillBox = useRef<HTMLDivElement>(null)
-  const pillDocked = docked && !open
-  useEffect(() => {
-    const pill = pillBox.current
-    const holder = pill?.parentElement
-    if (!pill || !holder || !pillDocked) return
-    let shift = 0
-    const place = () => {
-      const base = holder.getBoundingClientRect()
-      const left = base.left + pill.offsetLeft
-      const top = base.top + pill.offsetTop
-      const right = left + pill.offsetWidth
-      const bottom = top + pill.offsetHeight
-      let next = 0
-      for (const control of document.querySelectorAll('.react-flow__controls')) {
-        const r = control.getBoundingClientRect()
-        if (
-          r.width === 0 ||
-          r.left >= right ||
-          r.right <= left ||
-          r.top >= bottom ||
-          r.bottom <= top
-        )
-          continue
-        next = Math.max(next, Math.ceil(right - r.left) + PILL_CLEARANCE)
-      }
-      if (next === shift) return
-      shift = next
-      if (shift) pill.style.setProperty('transform', `translateX(-${shift}px)`)
-      else pill.style.removeProperty('transform')
-    }
-    let frame = 0
-    const schedule = () => {
-      if (frame === 0)
-        frame = requestAnimationFrame(() => {
-          frame = 0
-          place()
-        })
-    }
-    place()
-    const watch = new ResizeObserver(schedule)
-    watch.observe(document.body)
-    const moved = new MutationObserver(schedule)
-    moved.observe(document.body, {
-      subtree: true,
-      childList: true,
-      attributes: true,
-      attributeFilter: ['style'],
-    })
-    window.addEventListener('scroll', schedule, { passive: true })
-    window.addEventListener('resize', schedule)
-    return () => {
-      cancelAnimationFrame(frame)
-      watch.disconnect()
-      moved.disconnect()
-      window.removeEventListener('scroll', schedule)
-      window.removeEventListener('resize', schedule)
-      pill.style.removeProperty('transform')
-    }
-  }, [pillDocked])
+  }, [surfaceHeight, side, mounted, width, floating])
   const dragging = useRef(false)
   const current = () =>
     side
@@ -383,31 +329,38 @@ export function DesignerBubble({
       ? width
       : (layout.height ?? defaultHeight(window.innerHeight))
   useToastsAtTop(open)
+  const wrapper = fullScreen
+    ? `${FRAME} tw:inset-0`
+    : side
+      ? SIDE
+      : !open
+        ? anchored
+          ? LAUNCHER
+          : `${LAUNCHER} tw:inset-x-0`
+        : floating || !docked
+          ? `${FRAME} tw:inset-y-0 tw:right-0 tw:items-end tw:p-6`
+          : DOCK
+  const surface = floating
+    ? `tw:fixed ${floatSurfaceClass}`
+    : `${SURFACE} ${phone ? PHONE_SIZE : side ? SIDE_SURFACE : anchored ? 'tw:relative tw:w-full' : WIDE_SIZE}`
   return (
-    <div
-      ref={box}
-      className={
-        fullScreen
-          ? `${FRAME} tw:inset-0`
-          : side
-            ? SIDE
-            : docked
-              ? DOCK
-              : `${FRAME} tw:inset-y-0 tw:right-0 tw:items-end tw:p-6`
-      }
-    >
+    <div ref={box} className={wrapper}>
       {mounted && (
         <section
-          ref={panel}
+          ref={(element) => {
+            panel.current = element
+            float.ref(element)
+          }}
           id={panelId}
           role="dialog"
-          aria-labelledby={titleId}
+          aria-label="Designer"
           tabIndex={-1}
           hidden={!open}
-          className={`${SURFACE} tw:pointer-events-auto ${open ? 'tw:flex' : 'tw:hidden'} ${phone ? PHONE_SIZE : side ? SIDE_SURFACE : anchored ? 'tw:relative tw:w-full' : WIDE_SIZE}`}
+          className={`${surface} tw:pointer-events-auto tw:outline-none ${open ? 'tw:flex' : 'tw:hidden'}`}
+          style={float.style}
           onKeyDown={onKeyDown}
         >
-          {anchored && (
+          {anchored && !floating && (
             <div
               role="separator"
               tabIndex={0}
@@ -429,69 +382,48 @@ export function DesignerBubble({
               onKeyDown={onHandleKey}
             />
           )}
-          <div className="tw:flex tw:shrink-0 tw:items-center tw:gap-2 tw:border-b tw:border-solid tw:border-border tw:py-2 tw:pr-2 tw:pl-4">
-            <AgnesSparkle size={16} />
-            <div className="tw:flex tw:min-w-0 tw:flex-1 tw:items-center tw:gap-2">
-              <SectionTitle id={titleId} className="tw:m-0 tw:text-base tw:font-semibold">
-                Designer
-              </SectionTitle>
-              {about ? (
-                <span className="tw:inline-flex tw:min-w-0 tw:items-center tw:gap-1 tw:rounded-full tw:bg-muted tw:py-0.5 tw:pr-1 tw:pl-2 tw:text-xs">
-                  <span className="tw:max-w-48 tw:truncate" title={`About: ${about.title}`}>
-                    About: {about.title}
+          {float.moveHandle}
+          <div className="tw:border-b tw:border-solid tw:border-border">
+            <DockHeader
+              title="Designer"
+              extra={
+                about ? (
+                  <span className="tw:inline-flex tw:min-w-0 tw:items-center tw:gap-1 tw:rounded-full tw:bg-muted tw:py-0.5 tw:pr-1 tw:pl-2 tw:text-xs">
+                    <span className="tw:max-w-48 tw:truncate" title={`About: ${about.title}`}>
+                      About: {about.title}
+                    </span>
+                    <IconButton
+                      variant="invisible"
+                      size="icon-xs"
+                      label={`Ask about the whole workflow, not ${about.title}`}
+                      onClick={onAboutCleared}
+                    >
+                      <XIcon size={12} aria-hidden />
+                    </IconButton>
                   </span>
-                  <IconButton
-                    variant="invisible"
-                    size="icon-xs"
-                    label={`Ask about the whole workflow, not ${about.title}`}
-                    onClick={onAboutCleared}
-                  >
-                    <XIcon size={12} aria-hidden />
-                  </IconButton>
-                </span>
-              ) : null}
-            </div>
-            <IconButton
-              variant="invisible"
-              size="icon-sm"
-              label="Start over"
-              tooltip="Start over: the designer forgets this conversation, which stays here to read"
-              disabledReason={START_OVER_BLOCKED[startOver]}
-              onClick={askStartOver}
-            >
-              <RotateCcwIcon size={16} aria-hidden />
-            </IconButton>
-            {anchored && (side || layout.canDockRight) && (
-              <IconButton
-                variant="invisible"
-                size="icon-sm"
-                label={side ? 'Dock the designer at the bottom' : 'Dock the designer on the right'}
-                onClick={() => onLayout({ placement: side ? 'bottom' : 'right' })}
-              >
-                {side ? (
-                  <PanelBottomIcon size={16} aria-hidden />
-                ) : (
-                  <PanelRightIcon size={16} aria-hidden />
-                )}
-              </IconButton>
-            )}
-            <IconButton
-              variant="invisible"
-              size="icon-sm"
-              label="Minimize the designer"
-              aria-controls={panelId}
-              onClick={onMinimize}
-            >
-              <MinusIcon size={16} aria-hidden />
-            </IconButton>
-            <IconButton
-              variant="invisible"
-              size="icon-sm"
-              label="Close the designer"
-              onClick={onClose}
-            >
-              <XIcon size={16} aria-hidden />
-            </IconButton>
+                ) : null
+              }
+              onNew={askStartOver}
+              newLabel="Start over"
+              newTooltip="Start over: the designer forgets this conversation, which stays here to read"
+              newIcon={<RotateCcwIcon size={16} aria-hidden />}
+              newDisabledReason={START_OVER_BLOCKED[startOver]}
+              placements={
+                anchored
+                  ? {
+                      current: layout.placement,
+                      canDockRight: layout.canDockRight,
+                      rightReason: RIGHT_TOO_NARROW,
+                      onPlace: (placement) => {
+                        onLayout({ placement })
+                        window.requestAnimationFrame(() => panel.current?.focus())
+                      },
+                    }
+                  : null
+              }
+              onHide={onMinimize}
+              backTo={phone ? (workflowName ?? 'the workflow') : null}
+            />
           </div>
           <div className="tw:min-h-0 tw:flex-1">
             {unavailable ? (
@@ -524,26 +456,18 @@ export function DesignerBubble({
               />
             ) : null}
           </div>
+          {float.sizeHandle}
         </section>
       )}
       {!open && (
-        <div
-          ref={pillBox}
-          className="tw:pointer-events-auto tw:p-1 tw:rounded-popover tw:border tw:border-solid tw:border-border tw:bg-popover tw:shadow-lg tw:transition-transform tw:duration-150 tw:motion-reduce:transition-none"
-        >
-          <Button
-            ref={bubble}
-            type="button"
-            variant="invisible"
-            className="agnes-ai-pill"
-            aria-expanded={false}
-            aria-controls={mounted ? panelId : undefined}
-            onClick={onOpen}
-          >
-            <AgnesSparkle size={16} />
-            Ask the designer
-          </Button>
-        </div>
+        <DockLauncher
+          ref={bubble}
+          className="tw:pointer-events-auto tw:w-full"
+          askLabel={mounted ? 'Continue with the designer' : 'Ask the designer'}
+          onAsk={onOpen}
+          controls={mounted ? panelId : undefined}
+          shortcut={!phone}
+        />
       )}
     </div>
   )

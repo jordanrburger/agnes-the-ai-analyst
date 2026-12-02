@@ -1,11 +1,13 @@
 import { useCallback, useMemo, useState, useSyncExternalStore } from 'react'
+import type { FloatBox } from '../../patterns/agnesDockLayout'
 
-export type DockPlacement = 'bottom' | 'right'
+export type DockPlacement = 'bottom' | 'right' | 'float'
 
 export interface DockLayout {
   placement: DockPlacement
   height: number | null
   width: number | null
+  float?: FloatBox | null
 }
 
 export interface FittedDock extends DockLayout {
@@ -25,7 +27,9 @@ export const DOCK_BIG_STEP = 64
 export const DIAGRAM_MIN_WIDTH = 480
 export const DOCK_GAP = 16
 
-const DEFAULT_LAYOUT: DockLayout = { placement: 'bottom', height: null, width: null }
+// Workflows open the designer beside the diagram: a diagram copes with being
+// narrower, and the right side leaves its full height in view.
+const DEFAULT_LAYOUT: DockLayout = { placement: 'right', height: null, width: null }
 
 export function maxHeight(viewport: number): number {
   return Math.max(DOCK_MIN_HEIGHT, viewport - 120)
@@ -54,13 +58,29 @@ export function fitDock(
 ): FittedDock {
   const right = room !== null && canDockRight(room)
   return {
-    placement: layout.placement === 'right' && right ? 'right' : 'bottom',
+    placement: layout.placement === 'right' && !right ? 'bottom' : layout.placement,
     height: layout.height === null ? null : clampHeight(layout.height, viewportHeight),
     width: room === null ? DOCK_MIN_WIDTH : clampWidth(layout.width ?? DOCK_DEFAULT_WIDTH, room),
+    float: layout.float ?? null,
     canDockRight: right,
     maxHeight: maxHeight(viewportHeight),
     maxWidth: room === null ? DOCK_MIN_WIDTH : maxWidth(room),
   }
+}
+
+function floatBox(value: unknown): FloatBox | null {
+  if (typeof value !== 'object' || value === null) return null
+  const box = value as Record<string, unknown>
+  const [right, bottom, width, height] = [box.right, box.bottom, box.width, box.height]
+  return typeof right === 'number' &&
+    typeof bottom === 'number' &&
+    typeof width === 'number' &&
+    typeof height === 'number' &&
+    [right, bottom, width, height].every(Number.isFinite) &&
+    width > 0 &&
+    height > 0
+    ? { right, bottom, width, height }
+    : null
 }
 
 function size(value: unknown): number | null {
@@ -74,9 +94,13 @@ export function parseDock(raw: string | null): DockLayout {
     if (typeof value !== 'object' || value === null) return DEFAULT_LAYOUT
     const record = value as Record<string, unknown>
     return {
-      placement: record.placement === 'right' ? 'right' : 'bottom',
+      placement:
+        record.placement === 'right' || record.placement === 'float' || record.placement === 'bottom'
+          ? record.placement
+          : DEFAULT_LAYOUT.placement,
       height: size(record.height),
       width: size(record.width),
+      ...(floatBox(record.float) ? { float: floatBox(record.float) } : {}),
     }
   } catch {
     return DEFAULT_LAYOUT
@@ -152,7 +176,8 @@ export function useDesignerDock(
       if (
         next.placement === prev.placement &&
         next.height === prev.height &&
-        next.width === prev.width
+        next.width === prev.width &&
+        next.float === prev.float
       )
         return prev
       saveDock(next)

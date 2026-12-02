@@ -1,5 +1,5 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError } from '../../api/errors'
 import { AppLink, ViewerPage } from '../../patterns'
@@ -33,14 +33,29 @@ import { useAnswering, useFrameGrace } from '../../features/data-app-view/useAns
 import { AskAppBar } from '../../features/data-app-view/AskAppBar'
 import { CommandConfirmBar } from '../../features/data-app-view/CommandConfirmBar'
 import { useAppUiCommands } from '../../features/data-app-view/useAppUiCommands'
-import { AskPill, AskSheet, ResumeBar } from '../../features/data-app-view/AskSheet'
+import { AskSheet, NEEDS } from '../../features/data-app-view/AskSheet'
 import {
-  FloatingAsk,
-  readAskMode,
-  saveAskMode,
-  type AskMode,
-} from '../../features/data-app-view/FloatingAsk'
-import { SplitHandle, readShare } from '../../features/data-app-view/SplitHandle'
+  DEFAULT_SHARE,
+  MAX_SHARE,
+  MIN_SHARE,
+  readLegacyAskMode,
+  readShare,
+  saveShare,
+} from '../../features/data-app-view/askDockPrefs'
+import {
+  dockEscape,
+  DockLauncher,
+  DockSeam,
+  DockWindow,
+  useDockShortcut,
+} from '../../patterns/AgnesDock'
+import {
+  DOCK_MIN_WIDTH,
+  useDockLayout,
+  useRoomWidth,
+  type DockPlacement,
+  type DockSurface,
+} from '../../patterns/agnesDockLayout'
 import {
   askChatList,
   hasOlderAskChats,
@@ -111,6 +126,13 @@ export const Route = createFileRoute('/apps/view/$slug')({
 
 const ASK_PANEL = 'agnes'
 const WAITING_SHARE = 65
+const APP_DOCK: DockSurface = {
+  key: 'apps',
+  defaultPlacement: 'bottom',
+  hostMinWidth: 960,
+  legacyPlacement: () => (readLegacyAskMode() === 'float' ? 'float' : null),
+}
+const RIGHT_TOO_NARROW = 'Needs a wider window, or the app gets too narrow to read'
 
 const ASK_LEAVE_COPY = {
   title: 'Leave without sending your question?',
@@ -356,12 +378,24 @@ function DataAppViewRoute() {
   const [share, setShare] = useState(readShare)
   const dockShare = askWaiting ? Math.max(share, WAITING_SHARE) : share
   const composer = useRef<ComposerHandle | null>(null)
-  const [askMode, setAskMode] = useState<AskMode>(readAskMode)
   const narrow = useNarrow()
-  const floating = askMode === 'float' && !narrow
-  const switchAskMode = (mode: AskMode) => {
-    saveAskMode(mode)
-    setAskMode(mode)
+  const askRoom = useRef<HTMLDivElement | null>(null)
+  const besideDock = useRef<HTMLDivElement | null>(null)
+  const [measureAskRoom, askRoomWidth] = useRoomWidth()
+  const attachAskRoom = useCallback(
+    (element: HTMLDivElement | null) => {
+      askRoom.current = element
+      measureAskRoom(element)
+    },
+    [measureAskRoom],
+  )
+  const [dock, dockLayout, setDock] = useDockLayout(APP_DOCK, askRoomWidth)
+  const [dragWidth, setDragWidth] = useState<number | null>(null)
+  const besideWidth = dragWidth ?? dock.width
+  const floating = dock.placement === 'float' && !narrow
+  const beside = dock.placement === 'right' && !narrow
+  const placeAsk = (next: DockPlacement) => {
+    setDock({ placement: next })
     setPanel(ASK_PANEL)
     focusLater(() => composer.current)
   }
@@ -435,6 +469,20 @@ function DataAppViewRoute() {
     if (!ask.chatId && latest) ask.openChat(latest.id, latest.agentId ?? null)
     setPanel(ASK_PANEL)
   }
+  const hideAsk = () => {
+    setPanel(null)
+    focusLater(() => resume.current)
+  }
+  const continueAsk = () => {
+    openAsk()
+    focusLater(() => composer.current)
+  }
+  const askSomethingNew = () => {
+    ask.openChat(null)
+    setPanel(ASK_PANEL)
+    focusLater(() => composer.current)
+  }
+  useDockShortcut(canAsk, () => (panel === ASK_PANEL ? hideAsk() : continueAsk()))
   const [openedFromLink, setOpenedFromLink] = useState(false)
   const [linkedChat] = useState(() => search.chat ?? null)
   const linked = useQuery({
@@ -797,7 +845,8 @@ function DataAppViewRoute() {
             onDecline={commands.decline}
           />
         ) : null
-        const sheet = (float: boolean) => (
+        const askOpen = panel === ASK_PANEL
+        const sheet = (bottom: boolean) => (
           <AskSheet
             brand={brand}
             title={askTitle}
@@ -833,18 +882,20 @@ function DataAppViewRoute() {
                 : null
             }
             unavailable={availability.enabled ? null : availability.reason}
-            onNew={() => {
-              ask.openChat(null)
-              focusLater(() => composer.current)
-            }}
-            onClose={() => {
-              setPanel(null)
-              focusLater(() => resume.current ?? composer.current)
-            }}
-            floating={float}
+            onNew={askSomethingNew}
+            onClose={hideAsk}
             backTo={narrow ? entity.name : null}
-            onToggleMode={narrow ? null : () => switchAskMode(float ? 'dock' : 'float')}
-            share={float ? undefined : dockShare}
+            placements={
+              narrow
+                ? null
+                : {
+                    current: dock.placement,
+                    canDockRight: dock.canDockRight,
+                    rightReason: RIGHT_TOO_NARROW,
+                    onPlace: placeAsk,
+                  }
+            }
+            share={bottom && !narrow ? dockShare : undefined}
             empty={{
               about: askContext.label,
               starters: starterQuestions(entity.name, declared),
@@ -852,76 +903,134 @@ function DataAppViewRoute() {
             footer={askBar}
           />
         )
+        const launcher = (
+          <DockLauncher
+            ref={resume}
+            askLabel={
+              !availability.enabled
+                ? availability.reason
+                : resumeTitle !== null
+                  ? 'Ask something new…'
+                  : `Ask ${brand} about ${entity.name}`
+            }
+            onAsk={resumeTitle !== null ? askSomethingNew : continueAsk}
+            resume={
+              resumeTitle !== null
+                ? {
+                    title: resumeTitle,
+                    waiting: askWaitingOn ? NEEDS[askWaitingOn] : null,
+                    busy: ask.session.state.turnInFlight,
+                    onOpen: continueAsk,
+                  }
+                : null
+            }
+            note={
+              !availability.enabled && availability.link ? (
+                <AppLink href={availability.link.href}>{availability.link.label}</AppLink>
+              ) : null
+            }
+            shortcut={!narrow}
+          />
+        )
+        const bottomDock = askOpen && !floating && !beside
         const withAsk = (content: ReactNode) =>
           !canAsk ? (
             <div className="tw:flex tw:min-h-0 tw:min-w-0 tw:flex-1 tw:flex-col">
               {content}
               {confirmBar}
             </div>
-          ) : floating ? (
-            <div
-              ref={splitArea}
-              className="tw:relative tw:flex tw:min-h-0 tw:min-w-0 tw:flex-1 tw:flex-col"
-            >
-              <div className="tw:relative tw:flex tw:min-h-0 tw:flex-1 tw:flex-col tw:overflow-hidden">
-                {content}
-              </div>
-              {confirmBar}
-              <FloatingAsk
-                area={() => splitArea.current}
-                expanded={panel === ASK_PANEL}
-                pill={
-                  <AskPill
-                    ref={resume}
-                    brand={brand}
-                    title={resumeTitle}
-                    waiting={askWaitingOn}
-                    onOpen={() => {
-                      openAsk()
-                      focusLater(() => composer.current)
-                    }}
-                  />
-                }
-              >
-                {sheet(true)}
-              </FloatingAsk>
-            </div>
           ) : (
-            <div ref={splitArea} className="tw:flex tw:min-h-0 tw:min-w-0 tw:flex-1 tw:flex-col">
+            <div ref={attachAskRoom} className="tw:flex tw:min-h-0 tw:min-w-0 tw:flex-1">
               <div
-                className="tw:relative tw:flex tw:min-h-0 tw:flex-col tw:overflow-hidden"
-                inert={narrow && panel === ASK_PANEL}
-                style={{
-                  flex:
-                    panel !== ASK_PANEL ? '1 1 0%' : narrow ? '0 0 0%' : `${100 - dockShare} 1 0%`,
-                }}
+                ref={splitArea}
+                className="tw:relative tw:flex tw:min-h-0 tw:min-w-0 tw:flex-1 tw:flex-col"
               >
-                {content}
+                <div
+                  className="tw:relative tw:flex tw:min-h-0 tw:flex-col tw:overflow-hidden"
+                  inert={narrow && askOpen}
+                  style={{
+                    flex: !bottomDock
+                      ? '1 1 0%'
+                      : narrow
+                        ? '0 0 0%'
+                        : `${100 - dockShare} 1 0%`,
+                  }}
+                >
+                  {content}
+                </div>
+                {confirmBar}
+                {bottomDock ? (
+                  <>
+                    {!narrow && (
+                      <DockSeam
+                        orientation="horizontal"
+                        label="Resize the conversation"
+                        value={dockShare}
+                        min={MIN_SHARE}
+                        max={MAX_SHARE}
+                        step={5}
+                        bigStep={15}
+                        measure={({ clientY }) => {
+                          const box = splitArea.current?.getBoundingClientRect()
+                          return box && box.height > 0
+                            ? ((box.bottom - clientY) / box.height) * 100
+                            : dockShare
+                        }}
+                        onChange={setShare}
+                        onCommit={saveShare}
+                        onReset={() => {
+                          setShare(DEFAULT_SHARE)
+                          saveShare(DEFAULT_SHARE)
+                        }}
+                        className="tw:border-t tw:border-border tw:bg-background"
+                      />
+                    )}
+                    {sheet(true)}
+                  </>
+                ) : askOpen ? null : (
+                  launcher
+                )}
+                {askOpen && floating && (
+                  <DockWindow
+                    label={`${brand} conversation window`}
+                    box={dockLayout.float}
+                    area={() => {
+                      const area = splitArea.current
+                      return area ? { width: area.clientWidth, height: area.clientHeight } : null
+                    }}
+                    onBox={(box) => setDock({ float: box })}
+                    onHide={hideAsk}
+                  >
+                    {sheet(false)}
+                  </DockWindow>
+                )}
               </div>
-              {confirmBar}
-              {panel === ASK_PANEL ? (
-                <>
-                  {!narrow && (
-                    <SplitHandle
-                      share={dockShare}
-                      onChange={setShare}
-                      area={() => splitArea.current}
-                    />
-                  )}
+              {askOpen && beside && (
+                <div
+                  ref={besideDock}
+                  className="tw:relative tw:flex tw:min-h-0 tw:shrink-0 tw:flex-col tw:border-l tw:border-border"
+                  style={{ width: besideWidth }}
+                  onKeyDown={(event) => dockEscape(event, hideAsk, () => besideDock.current)}
+                >
+                  <DockSeam
+                    orientation="vertical"
+                    label="Resize the conversation"
+                    value={besideWidth}
+                    min={DOCK_MIN_WIDTH}
+                    max={dock.maxWidth}
+                    measure={({ clientX }) => {
+                      const box = askRoom.current?.getBoundingClientRect()
+                      return box ? box.right - clientX : dock.width
+                    }}
+                    onChange={setDragWidth}
+                    onCommit={(width) => {
+                      setDock({ width })
+                      setDragWidth(null)
+                    }}
+                    className="agnes-dock-beside-seam tw:absolute tw:inset-y-0"
+                  />
                   {sheet(false)}
-                </>
-              ) : (
-                <>
-                  {resumeTitle !== null && (
-                    <ResumeBar
-                      ref={resume}
-                      title={resumeTitle}
-                      waiting={askWaitingOn}
-                      onOpen={openAsk}
-                    />
-                  )}
-                  {askBar}
-                </>
+                </div>
               )}
             </div>
           )

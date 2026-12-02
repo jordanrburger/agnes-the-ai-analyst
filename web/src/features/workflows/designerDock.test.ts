@@ -2,19 +2,32 @@ import { describe, expect, it } from 'vitest'
 import { clampHeight, clampWidth, fitDock, parseDock } from './designerDock'
 
 describe('designer dock layout', () => {
-  it('reads a stored layout and falls back to the bottom for anything else', () => {
+  it('reads a stored layout and falls back to the right side for anything else', () => {
     expect(parseDock('{"placement":"right","height":300,"width":480}')).toEqual({
       placement: 'right',
       height: 300,
       width: 480,
     })
     expect(parseDock('{"placement":"left","height":-5,"width":"wide"}')).toEqual({
-      placement: 'bottom',
+      placement: 'right',
       height: null,
       width: null,
     })
-    expect(parseDock('not json')).toEqual({ placement: 'bottom', height: null, width: null })
-    expect(parseDock(null)).toEqual({ placement: 'bottom', height: null, width: null })
+    expect(parseDock('not json')).toEqual({ placement: 'right', height: null, width: null })
+    expect(parseDock(null)).toEqual({ placement: 'right', height: null, width: null })
+  })
+
+  it('remembers a floating window and keeps it floating wherever the room is', () => {
+    const saved = parseDock(
+      '{"placement":"float","float":{"right":20,"bottom":30,"width":400,"height":500}}',
+    )
+    expect(saved).toEqual({
+      placement: 'float',
+      height: null,
+      width: null,
+      float: { right: 20, bottom: 30, width: 400, height: 500 },
+    })
+    expect(fitDock(saved, 700, 800).placement).toBe('float')
   })
 
   it('keeps a resized dock between its limits for the window and the room beside the diagram', () => {

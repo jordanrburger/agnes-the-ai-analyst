@@ -1,0 +1,44 @@
+/* Handles and the floating window of the shared Agnes dock (AgnesDock.tsx). */
+.agnes-dock-seam--vertical {
+  width: 8px;
+  cursor: ew-resize;
+}
+
+.agnes-dock-seam__grip {
+  border-radius: var(--ds-radius-pill);
+  background: var(--ds-border);
+  transition: background-color 120ms ease;
+}
+
+.agnes-dock-seam--horizontal .agnes-dock-seam__grip {
+  width: 40px;
+  height: 4px;
+}
+
+.agnes-dock-seam--vertical .agnes-dock-seam__grip {
+  width: 4px;
+  height: 40px;
+}
+
+.agnes-dock-seam:hover .agnes-dock-seam__grip,
+.agnes-dock-seam:focus-visible .agnes-dock-seam__grip {
+  background: var(--ds-primary);
+}
+
+.agnes-dock-float {
+  z-index: 30;
+}
+
+.agnes-dock-corner {
+  width: 16px;
+  height: 16px;
+  cursor: nwse-resize;
+}
+
+.agnes-dock-resume {
+  max-width: 45%;
+}
+
+.agnes-dock-beside-seam {
+  left: -4px;
+}
