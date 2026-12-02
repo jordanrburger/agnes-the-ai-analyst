@@ -1749,7 +1749,10 @@ holds it, and nothing is saved.
   (`{persona_id: version}` for each expected answer it changes; a newer save
   answers 409 `expectation_changed` with `persona_id`; rewording a question
   while a persona the caller may not view as has an expected answer answers
-  403 `hidden_expectations`). A missing `trusted_path` keeps it and `null`
+  403 `hidden_expectations`). Rewording a question re-derives the checks of
+  every expected answer that stays, from its stored text for people the
+  request leaves out. An expected answer whose percentage reads two ways
+  (`1,200%`, `12.345%`) is refused with 422 `ambiguous_figure`. A missing `trusted_path` keeps it and `null`
   clears it; a path to a definition the caller cannot read is refused like an
   unknown one and shown without its name. `DELETE /questions/{question_id}`
   removes a question; `POST /sets/{set_id}/questions/reorder` `{ids}` sets the

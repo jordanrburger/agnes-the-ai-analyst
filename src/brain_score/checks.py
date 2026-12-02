@@ -81,6 +81,17 @@ class NoCheckableClaim(ValueError):
         self.message = message
 
 
+class AmbiguousFigure(ValueError):
+    def __init__(self, amount: Amount) -> None:
+        alt = amount.alt_value if amount.alt_value is not None else amount.value
+        message = (
+            f"Write {format(alt.normalize(), 'f')}% or {format(amount.value.normalize(), 'f')}% — "
+            f"'{amount.raw.strip()}' can be read either way."
+        )
+        super().__init__(message)
+        self.message = message
+
+
 def _extractor() -> StructuredExtractor:
     from connectors.llm.factory import create_routed_extractor
 
@@ -160,6 +171,8 @@ def _figure(
     if hit is None:
         return None
     at, amount = hit
+    if amount.percent and amount.alt_value is not None:
+        raise AmbiguousFigure(amount)
     start = at + amount.start
     approximate = _APPROXIMATE.search(text[max(0, start - _APPROXIMATE_REACH) : start]) is not None
     try:

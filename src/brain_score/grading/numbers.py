@@ -139,6 +139,8 @@ def find_amounts(text: str) -> list[Amount]:
                 alt_value = Decimal(digits + "." + frac_digits) * factor
             else:
                 value = Decimal(digits + ("." + frac_digits if frac_digits else "")) * factor
+            if decimal_mark:
+                alt_value = Decimal(digits + frac_digits)
         except InvalidOperation:
             continue
         if scaled:

@@ -15,7 +15,7 @@ from app.auth.super_admin import group_display_name, holds_full_data_access, sup
 from app.auth.view_as import viewer_still_permitted
 from app.instance_config import get_brain_score_settings
 from src.brain_score.access import may_use_persona, visible_fields
-from src.brain_score.checks import DERIVE_TIMEOUT_S, DERIVE_TRIES, NoCheckableClaim, derive_checks
+from src.brain_score.checks import DERIVE_TIMEOUT_S, DERIVE_TRIES, AmbiguousFigure, NoCheckableClaim, derive_checks
 from src.brain_score.types import DerivedChecks
 from src.repositories import (
     brain_score_repo,
@@ -542,6 +542,8 @@ def _derive(question: str, texts: list[tuple[str, str]]) -> dict[str, DerivedChe
             derived[text] = derive_checks(question, text)
         except NoCheckableClaim as exc:
             raise BrainScoreRefusal(422, "no_checkable_claim", exc.message, field=field) from None
+        except AmbiguousFigure as exc:
+            raise BrainScoreRefusal(422, "ambiguous_figure", exc.message, field=field) from None
         except Exception:
             logger.warning("Brain Score could not derive checks from an expected answer", exc_info=True)
             raise BrainScoreRefusal(503, "checks_unavailable", CHECKS_UNAVAILABLE_MESSAGE) from None
@@ -710,6 +712,11 @@ def edit_question(
         elif question_changed:
             changes.append((pid, answer, old["version"]))
     removed = [pid for pid in removals if pid in existing]
+    if question_changed:
+        listed = {pid for pid, _, _ in changes}
+        for pid, old in existing.items():
+            if pid not in listed and pid not in removed:
+                changes.append((pid, (old["expected_text"], f"per_persona.{pid}"), old["version"]))
     path = _edited_path(caller, trusted_path, current["trusted_path"])
     fields: dict[str, Any] = {}
     if question_changed:

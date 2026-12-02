@@ -5,7 +5,7 @@ from decimal import Decimal
 import pytest
 
 from connectors.llm.exceptions import LLMFormatError
-from src.brain_score.checks import NoCheckableClaim, derive_checks
+from src.brain_score.checks import AmbiguousFigure, NoCheckableClaim, derive_checks
 from src.brain_score.grading.answer import grade_answer
 from src.brain_score.grading.judge import JudgeUnavailable, JudgeVerdict
 from src.brain_score.grading.numbers import find_amounts
@@ -47,11 +47,12 @@ def test_amounts_in_czech_and_english_formats():
         Decimal("12.3456"),
         Decimal("1234567"),
     ]
-    assert [a.value for a in find_amounts("12.345%, 12,345 %, 1,234.5 % and 1.234,5 %")] == [
-        Decimal("12.345"),
-        Decimal("12.345"),
-        Decimal("1234.5"),
-        Decimal("1234.5"),
+    assert [(a.value, a.alt_value) for a in find_amounts("12.345%, 1,200 %, 1,234.5 %, 1 200% and 12.3456%")] == [
+        (Decimal("12.345"), Decimal("12345")),
+        (Decimal("1.200"), Decimal("1200")),
+        (Decimal("1234.5"), None),
+        (Decimal("1200"), None),
+        (Decimal("12.3456"), None),
     ]
 
 
@@ -251,7 +252,8 @@ def test_derive_checks_reads_figures_with_the_parser(monkeypatch):
             "Alice sold 40 units.": _reply(kind="list", values=[("units", "40", "units")], statements=["Alice"]),
             "2024 orders shipped.": _reply(values=[("orders", "2024", "orders")]),
             "Churn is 12.345%.": _reply(values=[("churn", "12.345%", "")]),
-            "Churn is 12,345 %.": _reply(values=[("churn", "12,345 %", "")]),
+            "ROI was 1,200 %.": _reply(values=[("roi", "1,200 %", "")]),
+            "Churn is 12.3456%.": _reply(values=[("churn", "12.3456%", "")]),
             "In 2024, we shipped 2024 orders.": _reply(values=[("orders", "2024", "orders")]),
             "We shipped 2100 orders, not 2024 orders.": _reply(
                 values=[("orders", "2100", "orders")], known_wrong=[("orders", "2024")]
@@ -279,9 +281,14 @@ def test_derive_checks_reads_figures_with_the_parser(monkeypatch):
     with pytest.raises(LLMFormatError):
         derive_checks("Top seller?", "Alice sold 40 units.")
     assert len(stub.seen) == 7
-    for text in ("Churn is 12.345%.", "Churn is 12,345 %."):
-        churn = derive_checks("Churn?", text).checks.values
-        assert [(v.value, v.unit, v.tolerance) for v in churn] == [(Decimal("12.345"), "%", Decimal("0.0005"))]
+    with pytest.raises(AmbiguousFigure, match="Write 12345% or 12.345%"):
+        derive_checks("Churn?", "Churn is 12.345%.")
+    with pytest.raises(AmbiguousFigure, match="Write 1200% or 1.2%"):
+        derive_checks("ROI?", "ROI was 1,200 %.")
+    churn = derive_checks("Churn?", "Churn is 12.3456%.").checks.values
+    assert [(v.value, v.unit, v.tolerance) for v in churn] == [(Decimal("12.3456"), "%", Decimal("0.00005"))]
+    roi = _checks(values=[ExpectedValue("roi", Decimal("1200"), "%", None, Decimal("0.5"))])
+    assert grade_answer("ROI was 1,200%.", roi, "", judge=_Judge()).grade == "right"
     counted = derive_checks("How many orders shipped?", "2024 orders shipped.").checks.values
     assert [(v.value, v.unit) for v in counted] == [(Decimal("2024"), "orders")]
     assert grade_answer("We shipped 2024 orders.", _checks(values=counted), "", judge=_Judge()).grade == "right"
