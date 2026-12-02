@@ -255,8 +255,12 @@ def _fail(resp, *, ref: str | None = None, as_json: bool = False) -> None:
 def _refuse_while_status_off() -> None:
     resp = api_get("/api/page-data/artifacts")
     if resp.status_code != 200:
-        _fail(resp)
-    if resp.json().get("status_enabled", True):
+        return
+    try:
+        enabled = resp.json().get("status_enabled", True)
+    except ValueError:
+        return
+    if enabled is not False:
         return
     typer.echo(f"Error: {lifecycle_rules.DISABLED_MESSAGE}", err=True)
     typer.echo(f"  hint: {lifecycle_rules.DISABLED_HINT}", err=True)
