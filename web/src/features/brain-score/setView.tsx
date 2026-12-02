@@ -11,6 +11,7 @@ import {
   PersonAvatar,
   StateView,
   StatusMark,
+  dateTime,
   formatNumber,
   formatUsd,
   momentText,
@@ -218,26 +219,29 @@ function cellWhere(set: SetDetail, cell: GridCell): string {
     .join(' · ')
 }
 
-function stopItem(run: RunRow): NoteItem | null {
+function stopWords(run: RunRow): { said: string; tone: 'warn' | 'danger' } | null {
   const reason = run.stop_reason
   if (!reason) return null
-  const budget =
-    run.budget_usd === null ? 'its budget' : `its budget of ${formatUsd(run.budget_usd)}`
-  if (reason === 'budget')
-    return { id: 'stopped', tone: 'warn', title: `This run stopped at ${budget}` }
-  if (reason === 'cancelled') return { id: 'stopped', tone: 'warn', title: 'This run was stopped' }
+  if (reason === 'budget') {
+    const budget =
+      run.budget_usd === null ? 'its budget' : `its budget of ${formatUsd(run.budget_usd)}`
+    return { said: `stopped at ${budget}`, tone: 'warn' }
+  }
+  if (reason === 'cancelled') return { said: 'stopped', tone: 'warn' }
   if (reason === 'switched_off')
-    return { id: 'stopped', tone: 'warn', title: 'This run stopped: Brain Score was switched off' }
+    return { said: 'stopped: Brain Score was switched off', tone: 'warn' }
   if (reason === 'persona_inactive' || reason === 'persona_missing')
-    return {
-      id: 'stopped',
-      tone: 'danger',
-      title: 'This run stopped: a person in it was deactivated',
-    }
+    return { said: 'stopped: a person in it was deactivated', tone: 'danger' }
+  return { said: 'stopped: you can no longer view as a person in it', tone: 'danger' }
+}
+
+function stopItem(run: RunRow): NoteItem | null {
+  const stop = stopWords(run)
+  if (!stop) return null
   return {
     id: 'stopped',
-    tone: 'danger',
-    title: 'This run stopped: you can no longer view as a person in it',
+    tone: stop.tone,
+    title: stop.said === 'stopped' ? 'This run was stopped' : `This run ${stop.said}`,
   }
 }
 
@@ -361,8 +365,15 @@ export function runActivityItems(
     title: isActiveRun(run.status)
       ? 'Now · running'
       : run.started_at
-        ? momentText(run.started_at, now, { withDay: true })
+        ? dateTime(run.started_at, now)
         : 'Queued',
+    context:
+      [
+        run.started_by_name ? `by ${run.started_by_name}` : null,
+        isActiveRun(run.status) ? null : stopWords(run)?.said,
+      ]
+        .filter(Boolean)
+        .join(' · ') || undefined,
     tone: runTone(run),
     when: runOutcome(run),
     current: run.id === selectedRunId,
