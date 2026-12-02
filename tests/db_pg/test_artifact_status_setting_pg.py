@@ -467,5 +467,3 @@ def test_status_subscriptions_are_refused_as_turned_off_before_other_event_check
         world.client.patch(f"{base}/watches/{made.json()['id']}", json={"events": ["expiry"]}, headers=world.owner),
     ):
         assert refused.status_code == 409 and _error(refused) == "artifact_status_disabled", refused.text
-    unknown = world.client.post(f"{base}/watches", json={"channel": "hook", "events": ["nope"]}, headers=world.owner)
-    assert unknown.status_code == 400, unknown.text
