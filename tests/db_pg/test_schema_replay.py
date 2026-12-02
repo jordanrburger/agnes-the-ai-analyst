@@ -11,6 +11,7 @@ import sqlalchemy as sa
 from alembic import command
 from alembic.config import Config
 
+from src.db_pg import _script_directory
 from tests.db_pg import _schema_replay
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -49,12 +50,7 @@ def _reset_public(engine) -> None:
 
 
 def _head_count() -> int:
-    from alembic.config import Config
-    from alembic.script import ScriptDirectory
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    return len(ScriptDirectory.from_config(cfg).get_heads())
+    return len(_script_directory().get_heads())
 
 
 def test_a_replayed_schema_matches_a_migrated_one(pg_engine, monkeypatch):

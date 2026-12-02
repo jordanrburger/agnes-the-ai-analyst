@@ -297,9 +297,6 @@ jobs:
       - name: Inline styles in web/src only go down
         run: python3 scripts/inline_style_ratchet.py
 
-      - name: Alembic revision graph loads
-        run: alembic heads
-
       - name: Repo-wide guards that catch cross-PR conflicts
         env:
           TESTING: "1"
@@ -1206,7 +1203,7 @@ jobs:
           fi
           failed_but_cleared() { [ "$cleared" = true ] && [ "$1" = failure ]; }
           if [ "${{ needs.queue-guards.result }}" != "$guards_want" ]; then
-            echo "::error::queue-guards result was '${{ needs.queue-guards.result }}', expected '$guards_want' — a merge-queue guard failed (sync-map, alembic heads, or a repo-wide guard test); see that job's log"
+            echo "::error::queue-guards result was '${{ needs.queue-guards.result }}', expected '$guards_want' — a merge-queue guard failed (sync-map or a repo-wide guard test); see that job's log"
             exit 1
           fi
           if [ "${{ needs.test-shard.result }}" != "$shard_want" ] && ! failed_but_cleared "${{ needs.test-shard.result }}"; then

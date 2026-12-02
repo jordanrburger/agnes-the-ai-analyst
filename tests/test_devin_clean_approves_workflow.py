@@ -90,8 +90,6 @@ case "$all" in
     user:{type:.author.__typename,id:.author.databaseId,node_id:.author.id,login:(.author.login+"[bot]")}
   }' "$FAKE_DIR/pr.json" | emit ;;
   *"/statuses?"*) cat "$FAKE_DIR/statuses.json" | emit ;;
-  *"/activity?"*) cat "$FAKE_DIR/proof_activity.json" | emit ;;
-  */commits/*) cat "$FAKE_DIR/proof_commit.json" | emit ;;
   *graphql*reviewThreads*)
     calls=$(( $(cat "$FAKE_DIR/thread_calls" 2>/dev/null || echo 0) + 1 ))
     echo "$calls" > "$FAKE_DIR/thread_calls"
