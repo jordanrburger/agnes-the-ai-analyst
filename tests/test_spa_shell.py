@@ -922,6 +922,7 @@ def test_artifacts_page_data_reads_the_instance_settings(
         "apps": False,
         "viewer": False,
         "metric_governance": False,
+        "status_enabled": True,
     }
     response = TestClient(shared_app).get("/api/page-data/artifacts")
     assert response.status_code == 200

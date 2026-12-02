@@ -653,12 +653,12 @@ html.agnes-presenting .pubmenu-notice { display: none; }
     status.appendChild(el("p", null, text));
   }
 
-  var statusWord = pubStatus === "final" ? "Final" : "Draft";
+  var statusWord = pubStatus === "final" ? "Final" : pubStatus === "draft" ? "Draft" : "";
   if (pageId) {
     statusLine(version ? "Page version " + version : "Page");
-    statusLine(statusWord ? "Artifact · " + statusWord : "");
-  } else {
-    statusLine(version ? "Version " + version + " · " + statusWord : statusWord);
+    if (statusWord) { statusLine("Artifact · " + statusWord); }
+  } else if (version || statusWord) {
+    statusLine(version ? "Version " + version + (statusWord ? " · " + statusWord : "") : statusWord);
   }
 
   if (pubStatus === "final" && expiresAt) {

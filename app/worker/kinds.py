@@ -1477,6 +1477,15 @@ def _run_webhook_deliver(payload: dict) -> None:
         raise RuntimeError(f"webhook-deliver: POST to webhook {webhook_id} failed")
 
 
+def _artifact_status_delivery_dropped(payload: dict) -> bool:
+    from src.artifacts.lifecycle import STATUS_EVENTS, status_enabled
+
+    kinds = set((payload.get("body") or {}).get("kinds") or [])
+    if not payload.get("expiry") and not STATUS_EVENTS.intersection(kinds):
+        return False
+    return not status_enabled()
+
+
 def _artifact_owner_deactivated(webhook: dict) -> bool:
     from src.artifacts.service import service as artifacts_service
 
@@ -1530,6 +1539,9 @@ def _run_artifact_webhook_deliver(payload: dict) -> Deferred | None:
 
         if held := delivery_held():
             return held
+    if _artifact_status_delivery_dropped(payload):
+        logger.info("artifact-webhook-deliver %s: Draft/Final status is turned off — dropped", webhook_id)
+        return None
     # An expiry reminder's delivery carries what it was queued for; if the
     # artifact's expiry settings changed since, it is dropped, never sent.
     expiry = payload.get("expiry")

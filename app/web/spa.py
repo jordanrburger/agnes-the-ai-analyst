@@ -2619,6 +2619,7 @@ def _sheet_engine_version() -> str:
 def _artifact_settings() -> dict[str, Any]:
     from app.instance_config import artifacts_config, artifacts_origin, get_artifact_viewer_enabled
     from app.switches import switch_value
+    from src.artifacts.lifecycle import status_enabled
     from src.artifacts.spaces import reader_enabled
 
     cfg = artifacts_config() or {}
@@ -2638,6 +2639,7 @@ def _artifact_settings() -> dict[str, Any]:
         "apps": get_artifacts_apps_merged_enabled() and data_apps_nav_enabled(),
         "viewer": get_artifact_viewer_enabled(),
         "metric_governance": get_metric_governance_enabled(),
+        "status_enabled": status_enabled(),
     }
 
 

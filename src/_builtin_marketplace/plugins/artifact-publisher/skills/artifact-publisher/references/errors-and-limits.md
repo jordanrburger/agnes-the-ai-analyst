@@ -31,6 +31,7 @@ way, so existence never leaks. Handle both codes.
 | `artifact_not_found` / `not_found` | 404 | No such artifact, version or thread, or you cannot see it | Public link: read via the reader host. Otherwise ask for access. |
 | `insufficient_level` | 403 | You can see it but not do this (publish without Editor, comment while limited to Commenters, moderate someone else's comment) | Comment instead of publishing; ask for the role you need. |
 | `finalized` | 409 | Status is `final` | Tell the user; an Editor may set `status="draft"` on request. |
+| `artifact_status_disabled` | 409 | The instance does not use Draft/Final status or valid-until dates | Leave out `status`, `expires_at` and the reminder fields, a `draft`/`final` filter and `final`/`expiry` webhook or watch events; tell the user. |
 | `invalid_state` | 409 | Wrong state for this call (for example trashed) | Restore it first, or stop. |
 | `retention_full` | 409 | Version cap reached | Document: ask first, delete enough old versions to fall below the limit, or ask an admin to raise it in Server config. Page: ask an admin to raise it in Server config. |
 | `quota_exceeded` | 429 | A per-day or per-hour counter is spent | Retry after the UTC day/hour rolls over. For the daily version limit an admin can also raise it in Server config. |

@@ -7,6 +7,7 @@ PHRASES: dict[str, str] = {
     "admin_analytics_migrate": "Move the analytics data to another storage engine",
     "admin_artifacts_data_approvals": "List the data approvals for artifacts",
     "admin_artifacts_deactivated_owners": "List deactivated people who still own artifacts",
+    "admin_artifacts_inventory": "List every artifact on the instance with its owner, sharing and opens",
     "admin_artifacts_overview": "Show the artifacts overview for the whole instance",
     "admin_artifacts_owned_by": "List the artifacts one person owns",
     "admin_artifacts_usage": "Show how much storage artifacts use",

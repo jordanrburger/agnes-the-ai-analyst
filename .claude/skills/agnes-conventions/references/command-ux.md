@@ -94,6 +94,7 @@ work — that is worse than not having the flag.
 | `agnes chat conversation [show] <agent>` | your one conversation with an agent is per-user server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes wallet discover` | the x402 discovery catalog is mirrored into server app-state on a schedule and searched there, never pulled locally; output names the server searched and the snapshot's refresh time, warns on stderr when the snapshot is stale, and ends with `source: server`. |
 | `agnes admin artifacts deactivated-owners` and `agnes admin artifacts owned-by` | who owns which artifacts, and which owners are deactivated, is server app-state, never pulled locally; text output ends with `source: server`. |
+| `agnes admin artifacts inventory` | every artifact's owner, sharing, reads and versions are server app-state, never pulled locally; text output ends with `source: server`, and `--csv` writes `source: server` to stderr. |
 | `agnes admin service-account show` | a service account, its groups, grants and tokens are server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes admin apps usage` | apps, their usage and the service accounts they run as are server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes admin issue connector list\|show` | Issue Connectors, their settings and health are server app-state, never pulled locally; text output ends with `source: server`. |

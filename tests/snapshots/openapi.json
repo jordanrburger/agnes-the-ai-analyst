@@ -5256,6 +5256,357 @@
         "title": "AdminAppRow",
         "type": "object"
       },
+      "AdminArtifactInventoryOwner": {
+        "properties": {
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "kind": {
+            "enum": [
+              "person",
+              "service_account"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "state": {
+            "description": "unknown when the owner's account no longer exists.",
+            "enum": [
+              "active",
+              "deactivated",
+              "unknown"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "kind",
+          "state"
+        ],
+        "title": "AdminArtifactInventoryOwner",
+        "type": "object"
+      },
+      "AdminArtifactInventoryPage": {
+        "properties": {
+          "as_of": {
+            "title": "As Of",
+            "type": "string"
+          },
+          "csv_row_cap": {
+            "description": "The most rows one CSV download holds.",
+            "title": "Csv Row Cap",
+            "type": "integer"
+          },
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/AdminArtifactInventoryRow"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "definitions": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "default": {},
+            "title": "Definitions",
+            "type": "object"
+          },
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "open_counts_on": {
+            "title": "Open Counts On",
+            "type": "boolean"
+          },
+          "opens_recorded_from": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Opens Recorded From"
+          },
+          "titles_shown": {
+            "title": "Titles Shown",
+            "type": "boolean"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "window_days": {
+            "title": "Window Days",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "data",
+          "has_more",
+          "total",
+          "as_of",
+          "window_days",
+          "open_counts_on",
+          "titles_shown",
+          "csv_row_cap"
+        ],
+        "title": "AdminArtifactInventoryPage",
+        "type": "object"
+      },
+      "AdminArtifactInventoryRow": {
+        "properties": {
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "data_mode": {
+            "title": "Data Mode",
+            "type": "string"
+          },
+          "everyone": {
+            "title": "Everyone",
+            "type": "boolean"
+          },
+          "groups": {
+            "title": "Groups",
+            "type": "boolean"
+          },
+          "guests": {
+            "title": "Guests",
+            "type": "boolean"
+          },
+          "import_state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Import State"
+          },
+          "kind": {
+            "enum": [
+              "document",
+              "sheet",
+              "space"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "last_activity_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Activity At"
+          },
+          "last_changed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Changed At"
+          },
+          "last_opened_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Opened At"
+          },
+          "last_version": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AdminArtifactInventoryVersion"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "live_data": {
+            "title": "Live Data",
+            "type": "boolean"
+          },
+          "opens": {
+            "title": "Opens",
+            "type": "integer"
+          },
+          "opens_recorded": {
+            "title": "Opens Recorded",
+            "type": "boolean"
+          },
+          "origin": {
+            "title": "Origin",
+            "type": "string"
+          },
+          "original_created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Original Created At"
+          },
+          "owner": {
+            "$ref": "#/components/schemas/AdminArtifactInventoryOwner"
+          },
+          "people": {
+            "title": "People",
+            "type": "boolean"
+          },
+          "public_link": {
+            "title": "Public Link",
+            "type": "boolean"
+          },
+          "public_link_password": {
+            "title": "Public Link Password",
+            "type": "boolean"
+          },
+          "readers": {
+            "title": "Readers",
+            "type": "integer"
+          },
+          "sharing": {
+            "enum": [
+              "private",
+              "people",
+              "groups",
+              "everyone",
+              "public_link"
+            ],
+            "title": "Sharing",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "title_hidden": {
+            "title": "Title Hidden",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "artifact_id",
+          "title",
+          "title_hidden",
+          "kind",
+          "status",
+          "origin",
+          "owner",
+          "sharing",
+          "public_link",
+          "public_link_password",
+          "everyone",
+          "groups",
+          "people",
+          "guests",
+          "live_data",
+          "data_mode",
+          "opens",
+          "readers",
+          "opens_recorded"
+        ],
+        "title": "AdminArtifactInventoryRow",
+        "type": "object"
+      },
+      "AdminArtifactInventoryVersion": {
+        "properties": {
+          "at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "At"
+          },
+          "number": {
+            "title": "Number",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "number"
+        ],
+        "title": "AdminArtifactInventoryVersion",
+        "type": "object"
+      },
       "AdminArtifactReasonBody": {
         "properties": {
           "reason": {
@@ -20034,12 +20385,28 @@
       "ArtifactFacetStatus": {
         "properties": {
           "draft": {
-            "title": "Draft",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null while the instance does not use Draft/Final.",
+            "title": "Draft"
           },
           "final": {
-            "title": "Final",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null while the instance does not use Draft/Final.",
+            "title": "Final"
           },
           "trashed": {
             "title": "Trashed",
@@ -22294,8 +22661,15 @@
             "title": "Source Version"
           },
           "status": {
-            "title": "Status",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
           },
           "title": {
             "title": "Title",
@@ -26791,8 +27165,15 @@
             "type": "string"
           },
           "status": {
-            "title": "Status",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
           },
           "title": {
             "title": "Title",
@@ -30248,11 +30629,17 @@
             "description": "How many days before an artifact expires readers are warned (artifacts.status_bars.expiry_warning_days).",
             "title": "Expiry Warning Days",
             "type": "integer"
+          },
+          "status_enabled": {
+            "description": "Whether this instance uses Draft/Final status and valid-until dates (features.artifact_status).",
+            "title": "Status Enabled",
+            "type": "boolean"
           }
         },
         "required": [
           "draft_mode",
-          "expiry_warning_days"
+          "expiry_warning_days",
+          "status_enabled"
         ],
         "title": "ArtifactViewerStatusBars",
         "type": "object"
@@ -30990,6 +31377,10 @@
             "title": "Static Previews",
             "type": "boolean"
           },
+          "status_enabled": {
+            "title": "Status Enabled",
+            "type": "boolean"
+          },
           "viewer": {
             "title": "Viewer",
             "type": "boolean"
@@ -31010,7 +31401,8 @@
           "origin",
           "apps",
           "viewer",
-          "metric_governance"
+          "metric_governance",
+          "status_enabled"
         ],
         "title": "ArtifactsPageData",
         "type": "object"
@@ -200855,6 +201247,365 @@
         ]
       }
     },
+    "/api/admin/artifacts/inventory": {
+      "get": {
+        "description": "Every artifact on the instance as one filterable list (admin): title,\nowner, sharing, status, versions, opens and last activity, never content.\nEvery admin sees every title, from the web, the CLI or an agent token,\nexcept a Brain page they cannot read, which stays \"Hidden artifact\". Built\nonce per window from Postgres and reused for\n``artifacts.admin_overview.cache_seconds``. The cursor is sealed and\ncarries the last row's sort position, so the next page continues after it on any process,\neven when the list was read again in between; a row whose sort value\nchanged between pages can move, and the CSV is the one consistent copy.\n``422 invalid_cursor`` or ``cursor_mismatch`` for a cursor of another\nlist, ``422 too_many_rows``\nwhen a CSV would exceed ``csv_row_cap`` (50,000) rows. Audit read\n``artifact.admin.inventory``.",
+        "operationId": "artifacts_inventory_api_admin_artifacts_inventory_get",
+        "parameters": [
+          {
+            "description": "Search titles you can see, owner names and emails and artifact ids. Every word must match.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "default": "",
+              "description": "Search titles you can see, owner names and emails and artifact ids. Every word must match.",
+              "maxLength": 200,
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "description": "private, people, groups, everyone or public_link; repeat for several.",
+            "in": "query",
+            "name": "sharing",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "private, people, groups, everyone or public_link; repeat for several.",
+              "title": "Sharing"
+            }
+          },
+          {
+            "description": "Only artifacts with (true) or without (false) active guests.",
+            "in": "query",
+            "name": "guests",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only artifacts with (true) or without (false) active guests.",
+              "title": "Guests"
+            }
+          },
+          {
+            "description": "active, deactivated or unknown; repeatable.",
+            "in": "query",
+            "name": "owner_state",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "active, deactivated or unknown; repeatable.",
+              "title": "Owner State"
+            }
+          },
+          {
+            "description": "Only artifacts this owner has: a user id or an exact email.",
+            "in": "query",
+            "name": "owner",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only artifacts this owner has: a user id or an exact email.",
+              "title": "Owner"
+            }
+          },
+          {
+            "description": "draft, final or trashed; repeatable. Default all.",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "draft, final or trashed; repeatable. Default all.",
+              "title": "Status"
+            }
+          },
+          {
+            "description": "document, sheet or space; repeatable.",
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "document, sheet or space; repeatable.",
+              "title": "Kind"
+            }
+          },
+          {
+            "description": "Only artifacts with (true) or without (false) live data.",
+            "in": "query",
+            "name": "live_data",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only artifacts with (true) or without (false) live data.",
+              "title": "Live Data"
+            }
+          },
+          {
+            "description": "At most this many opens in window.",
+            "in": "query",
+            "name": "max_opens",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 1000000000,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "At most this many opens in window.",
+              "title": "Max Opens"
+            }
+          },
+          {
+            "description": "Last activity is older than this many days.",
+            "in": "query",
+            "name": "inactive_days",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 36500,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Last activity is older than this many days.",
+              "title": "Inactive Days"
+            }
+          },
+          {
+            "description": "Created in this instance at least this many days ago.",
+            "in": "query",
+            "name": "min_age_days",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 36500,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Created in this instance at least this many days ago.",
+              "title": "Min Age Days"
+            }
+          },
+          {
+            "description": "Days counted for opens and readers: 7, 30 or 90.",
+            "in": "query",
+            "name": "window",
+            "required": false,
+            "schema": {
+              "default": 30,
+              "description": "Days counted for opens and readers: 7, 30 or 90.",
+              "title": "Window",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "title, owner, sharing, status, created, last_version, opens, last_opened or last_activity.",
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "default": "last_activity",
+              "description": "title, owner, sharing, status, created, last_version, opens, last_opened or last_activity.",
+              "title": "Sort",
+              "type": "string"
+            }
+          },
+          {
+            "description": "asc or desc; empty values sort last either way.",
+            "in": "query",
+            "name": "direction",
+            "required": false,
+            "schema": {
+              "default": "desc",
+              "description": "asc or desc; empty values sort last either way.",
+              "title": "Direction",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Rows a page, default 50, at most 200.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 200,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Rows a page, default 50, at most 200.",
+              "title": "Limit"
+            }
+          },
+          {
+            "description": "The next_cursor of the previous page.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 8192,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The next_cursor of the previous page.",
+              "title": "Cursor"
+            }
+          },
+          {
+            "description": "csv downloads every matching row, no paging.",
+            "in": "query",
+            "name": "format",
+            "required": false,
+            "schema": {
+              "default": "json",
+              "description": "csv downloads every matching row, no paging.",
+              "enum": [
+                "json",
+                "csv"
+              ],
+              "title": "Format",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminArtifactInventoryPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Artifacts Inventory",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
     "/api/admin/artifacts/overview": {
       "get": {
         "description": "One section of the instance-wide artifacts overview (Admin > Activity >\nArtifacts): counts, sizes, owners and states, never content. Titles follow\nthe Artifact handover rule; anything else is \"Hidden artifact\". Each\nsection and window is reused for ``artifacts.admin_overview.cache_seconds``\n(default 60). The exposure list is paged with ``page``, 20 a page. A condition that\ncould not be checked has ``count: null`` and ``status: could_not_check``.",
@@ -245397,7 +246148,7 @@
     },
     "/api/admin/telemetry/quiet": {
       "get": {
-        "description": "People whose session telemetry went quiet: they hold a telemetry token minted more than `quiet_after_hours` ago (`session_telemetry.quiet_after_hours`, 24 by default), had a Claude Code or Codex session uploaded within that window (`last_upload_at`, by `agnes push` or the session-start `agnes update`) and no telemetry for any of their sessions arrived in it (`last_received_at`, `null` when none of their retained sessions carries telemetry). `token_holders` counts every active person with a telemetry token. Answers 404 while the quiet telemetry switch is off.",
+        "description": "People whose session telemetry went quiet: they hold a telemetry token minted more than `quiet_after_hours` ago (`session_telemetry.quiet_after_hours`, 24 by default), had a Claude Code or Codex session whose last event falls within that window uploaded (`last_upload_at`, by `agnes push` or the session-start `agnes update`; uploading a finished session again does not count) and no telemetry for any of their sessions arrived in it (`last_received_at`, `null` when none of their retained sessions carries telemetry). `token_holders` counts every active person with a telemetry token. Answers 404 while the quiet telemetry switch is off.",
         "operationId": "quiet_telemetry_api_admin_telemetry_quiet_get",
         "parameters": [
           {
@@ -300137,7 +300888,7 @@
     },
     "/api/me/telemetry": {
       "get": {
-        "description": "When session telemetry from your account last reached this server (`last_received_at`, `null` when none of your retained sessions carries telemetry) and whether it went quiet: you hold a telemetry token minted more than `quiet_after_hours` ago, a Claude Code or Codex session of yours was uploaded in that time and none of your telemetry arrived in it. Using the CLI, this check included, does not count. `agnes telemetry status` prints it. Answers 404 while the quiet telemetry switch is off.",
+        "description": "When session telemetry from your account last reached this server (`last_received_at`, `null` when none of your retained sessions carries telemetry) and whether it went quiet: you hold a telemetry token minted more than `quiet_after_hours` ago, a Claude Code or Codex session of yours that ran in that time was uploaded and none of your telemetry arrived in it. Using the CLI, this check included, does not count. `agnes telemetry status` prints it. Answers 404 while the quiet telemetry switch is off.",
         "operationId": "get_my_telemetry_api_me_telemetry_get",
         "parameters": [
           {

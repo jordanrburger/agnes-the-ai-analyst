@@ -213,6 +213,10 @@ change the role. `level`: `reader`/`read` (default), `commenter`/`contribute`,
 | `expiry_reminder_days` | `--remind-days` | 0-365, `off`, `default` | Reminder lead time; refused (409) while an admin enforces one for all. |
 | `expiry_remind_editors` | `--remind-editors` / `--no-remind-editors` | bool | Remind Editors too, not only the owner. |
 | `expiry_reminder_agent_id` | `--remind-agent` | agent slug or id, or `none` | An agent that receives the reminder digest; owner or admin only (it runs as the owner). |
+
+`status`, `expires_at` and the three `expiry_*` fields exist only when the
+instance uses Draft/Final. Otherwise they read `null` and setting any of
+them, even to `null`, answers `409 artifact_status_disabled`.
 | `chat_enabled` | `--chat` / `--no-chat` | bool, default off | "Ask Agnes" on this artifact: the reader menu's Ask Agnes item and the companion page. Needs the instance switch `artifacts.chat.enabled` (`409 artifact_chat_disabled` otherwise). |
 | `chat_agent` | `--chat-agent` | agent slug or id, or `none` | An agent YOU own whose instructions the companion adopts (`chat_agent_id` in the row); it lends only its instructions, the reader's own access applies. `403 chat_agent_not_owned` for someone else's, `422 invalid_chat_agent` for none of yours. |
 | `chat_suggested_questions` | `--chat-question` (repeatable) / `--no-chat-questions` | list of up to 5 strings, `[]` clears | Questions readers are offered as chips on the Ask Agnes page and in a Discuss conversation until the conversation starts; a click puts the question in the composer for the reader to send. One line each, at most 200 characters, duplicates dropped (`422 invalid_chat_questions`). Write 2-4 short, concrete questions a reader would actually ask about THIS document ("Which region drove the Q3 drop?"), not generic ones. |
@@ -360,6 +364,7 @@ The bundle, starter and CSS are reader-host routes: `design-systems.md`.
 |---|---|---|
 | `admin_artifacts_usage` | `agnes admin artifacts usage` | `GET /api/admin/artifacts/usage` |
 | `admin_artifacts_overview` | `agnes admin artifacts overview [--section S] [--window N]` | `GET /api/admin/artifacts/overview` |
+| `admin_artifacts_inventory` | `agnes admin artifacts inventory [TERM] [--sharing S] [--status S] [--max-opens N] [--inactive-days N] [--sort F] [--all \| --csv]` | `GET /api/admin/artifacts/inventory` |
 | `admin_artifacts_public_link_off` | `agnes admin artifacts public-link-off ARTIFACT_ID --reason TEXT` | `POST /api/admin/artifacts/{id}/public-link/off` |
 | `admin_artifacts_previews_retry` | `agnes admin artifacts previews-retry --reason TEXT` | `POST /api/admin/artifacts/previews/retry-failed` |
 | `admin_artifacts_transfer` | `agnes admin artifacts transfer ARTIFACT_ID --to USER_ID` | `POST /api/admin/artifacts/{id}/transfer-ownership` |

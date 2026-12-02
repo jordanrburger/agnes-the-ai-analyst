@@ -44,6 +44,8 @@ from app.api.mcp.monitoring_tools import MONITORING_TOOL_NAMES, register_monitor
 from app.roles import gateway_origin, is_gateway_path
 from app.switches import get_switch
 from src.artifacts import edit_ops
+from src.artifacts import lifecycle as artifact_lifecycle
+from src.artifacts.errors import StatusDisabled
 from src.artifacts.recent_opens import PRIVATE_HISTORY_TOOL_NAMES
 from src.data_apps import tables as data_app_tables
 from src.data_apps.files import MCP_UPLOAD_MAX_BYTES
@@ -2016,6 +2018,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "design_system_import_examples",
     "admin_artifacts_usage",
     "admin_artifacts_overview",
+    "admin_artifacts_inventory",
     "admin_artifacts_public_link_off",
     "admin_artifacts_previews_retry",
     "admin_artifacts_transfer",
@@ -12028,7 +12031,7 @@ def register_foundation_tools(
 
     @tool(read_only=True, title="List People Whose Telemetry Went Quiet")
     async def admin_telemetry_quiet() -> dict:
-        """People with a telemetry token whose Claude Code or Codex sessions were uploaded recently but whose telemetry stopped arriving (admin only).
+        """People with a telemetry token whose recent Claude Code or Codex sessions were uploaded but whose telemetry stopped arriving (admin only).
 
         Mirrors ``GET /api/admin/telemetry/quiet`` and ``agnes admin telemetry quiet``.
         """
@@ -18424,7 +18427,9 @@ def register_foundation_tools(
         readable link to give a person (``https://<agnes>/a/<four-words>``, ``null`` before the first published
         version) and ``share_markdown`` the same link titled, ``[Title](share_url)``, for notes and messages.
         ``status`` is the DOCUMENT's ``"draft"`` /
-        ``"final"`` / ``"trashed"`` — read it before calling
+        ``"final"`` / ``"trashed"`` if this instance uses Draft/Final, else
+        ``null`` (``"trashed"`` still shows) and ``expires_at`` is ``null`` too —
+        read it before calling
         ``artifact_update``/``artifact_comment``, both of which 409 once
         it is ``"final"``. Mirrors
         ``GET /api/artifacts/{id}`` and ``agnes artifact show``. 404
@@ -18461,7 +18466,9 @@ def register_foundation_tools(
 
         Args:
             status: Filter by document status (``"draft"`` | ``"final"`` |
-                    ``"trashed"``). Omit for all statuses.
+                    ``"trashed"``). Omit for all statuses. ``"draft"`` and
+                    ``"final"`` work only if this instance uses Draft/Final,
+                    else ``409 artifact_status_disabled``.
             limit:  Max rows to return (default 50, max 200).
             view:   ``"mine"`` (you own it), ``"shared"`` (someone else's,
                     reachable through one of your groups, a Commenter/Editor
@@ -18637,7 +18644,9 @@ def register_foundation_tools(
         ``origin`` filters as there; ``origins`` counts every origin and ignores it.
         ``spaces`` counts each space you can read the same way and ignores ``space``.
 
-        Returns ``{"status": {"draft", "final", "trashed"}, "topics":
+        Returns ``{"status": {"draft", "final", "trashed"}`` (``draft`` and ``final`` are ``null``,
+        and filtering on them answers ``409 artifact_status_disabled``, unless this instance uses
+        Draft/Final), ``"topics":
         [{"topic", "count"}], "owners": [{"user_id", "name", "count"}],
         "agents": [{"agent_id", "name", "count"}], "made_by_my_agents",
         "origins": [{"origin", "count"}] (absent while the import is off),
@@ -21258,6 +21267,8 @@ def register_foundation_tools(
                              (opt-in, when focused artifact settings are enabled)
                              notifies a Draft-to-Final creation-phase completion
                              and identifies the current published version.
+                             ``expiry`` and ``final`` exist only if this instance
+                             uses Draft/Final, else ``409 artifact_status_disabled``.
                              ``engagement`` (opt-in) sends a measured visit's
                              numbers when it closes. ``certification`` (opt-in)
                              says a certified query this artifact uses was
@@ -21574,7 +21585,9 @@ def register_foundation_tools(
                              ``["version"]``. A comment change reaches you
                              only for comments you may see. ``read`` and
                              ``expiry`` only while you can manage the artifact
-                             (owner or Editor).
+                             (owner or Editor). ``expiry`` exists only if this
+                             instance uses Draft/Final, else
+                             ``409 artifact_status_disabled``.
 
         Mirrors ``POST /api/artifacts/{id}/watches`` and ``agnes artifact watch add``.
         """
@@ -21630,7 +21643,9 @@ def register_foundation_tools(
                              ``comment``, ``read``, ``expiry``. Kinds the watch
                              already has stay allowed; adding ``read`` or
                              ``expiry`` needs you to manage the artifact
-                             (owner or Editor).
+                             (owner or Editor). ``expiry`` exists only if this
+                             instance uses Draft/Final, else
+                             ``409 artifact_status_disabled``.
 
         Mirrors ``PATCH /api/artifacts/{id}/watches/{watch_id}`` and
         ``agnes artifact watch update``.
@@ -22593,6 +22608,9 @@ def register_foundation_tools(
         page's single Save does. Setting ``status="final"`` freezes the
         document: no more versions or comments until it is set back to
         ``"draft"``. Ask the user before making a document public or final.
+        ``status``, ``expires_at`` and the ``expiry_*`` fields exist only if this
+        instance uses Draft/Final; otherwise passing any of them answers
+        ``409 artifact_status_disabled`` and nothing is saved, so leave them out.
 
         Args:
             artifact_id:       The artifact's id, share id, or reader link.
@@ -22754,6 +22772,17 @@ def register_foundation_tools(
             fields["everyone_ends_at"] = everyone_value
         if link_given and visibility != "public":
             raise ValueError("public_link_ends_at needs visibility='public' in the same call")
+        if ("status" in fields or any(k in fields for k in artifact_lifecycle.LIFECYCLE_FIELDS)) and not (
+            await asyncio.to_thread(artifact_lifecycle.status_enabled)
+        ):
+            refused = StatusDisabled(artifact_lifecycle.DISABLED_MESSAGE, hint=artifact_lifecycle.DISABLED_HINT)
+            _raise_for_status_with_detail(
+                httpx.Response(
+                    refused.status,
+                    json={"detail": refused.as_dict()},
+                    request=httpx.Request("PATCH", f"{base_url}/api/artifacts/{_path_segment(artifact_id)}"),
+                )
+            )
         result: dict | None = None
         if visibility is not None:
             visibility_body: dict[str, Any] = {"visibility": visibility}
@@ -24763,6 +24792,84 @@ def register_foundation_tools(
             "/api/admin/artifacts/overview",
             params={"section": section, "window": int(window), "page": max(1, int(page)), "q": query[:200]},
         )
+
+    @tool(read_only=True, title="List the Artifact Inventory")
+    async def admin_artifacts_inventory(
+        query: str = "",
+        sharing: list[Literal["private", "people", "groups", "everyone", "public_link"]] | None = None,
+        guests: bool | None = None,
+        owner_state: list[Literal["active", "deactivated", "unknown"]] | None = None,
+        owner: str | None = None,
+        status: list[Literal["draft", "final", "trashed"]] | None = None,
+        kind: list[Literal["document", "sheet", "space"]] | None = None,
+        live_data: bool | None = None,
+        max_opens: int | None = None,
+        inactive_days: int | None = None,
+        min_age_days: int | None = None,
+        window: Literal[7, 30, 90] = 30,
+        sort: Literal[
+            "title", "owner", "sharing", "status", "created", "last_version", "opens", "last_opened", "last_activity"
+        ] = "last_activity",
+        direction: Literal["asc", "desc"] = "desc",
+        limit: int = 50,
+        cursor: str | None = None,
+    ) -> dict:
+        """Every artifact on the instance as one filterable list — admin only.
+
+        Title, owner, sharing, status, last version, opens and last activity,
+        never content. Every admin sees every title, except a Brain page they
+        cannot read ("Hidden artifact"). Server-only: the list is built on the
+        server, there is no local copy. Opens count reads in ``window``; 0
+        with ``opens_recorded: false`` means no recorded opens, not unused.
+
+        Args:
+            query:         Search titles, owner names and emails and artifact
+                ids; every word must match; at most 200 characters.
+            sharing:       Keep artifacts shared this way: ``private``,
+                ``people``, ``groups``, ``everyone``, ``public_link``. An
+                empty list matches nothing; leave out for all.
+            guests:        True: only with active guests; False: only without.
+            owner_state:   ``active``, ``deactivated`` or ``unknown`` owners.
+            owner:         Only artifacts this owner has: a user id or an exact email.
+            status:        ``draft``, ``final`` or ``trashed``; default all.
+            kind:          ``document``, ``sheet`` or ``space``.
+            live_data:     True: only with live data; False: only without.
+            max_opens:     At most this many opens in the window.
+            inactive_days: Last activity older than this many days.
+            min_age_days:  Created in this instance at least this many days ago.
+            window:        Days counted for opens and readers: 7, 30 or 90.
+            sort:          Ordering field; empty values sort last.
+            direction:     ``asc`` or ``desc``.
+            limit:         Rows a page, 1 to 200 (default 50).
+            cursor:        The ``next_cursor`` of the previous page.
+
+        Returns ``{data, has_more, next_cursor, total, as_of, window_days,
+        opens_recorded_from, open_counts_on, titles_shown, csv_row_cap,
+        definitions}``. Mirrors ``GET /api/admin/artifacts/inventory`` and ``agnes admin
+        artifacts inventory``.
+        """
+        params: dict[str, Any] = {
+            "q": query,
+            "window": window,
+            "sort": sort,
+            "direction": direction,
+            "limit": limit,
+        }
+        for name, values in (("sharing", sharing), ("owner_state", owner_state), ("status", status), ("kind", kind)):
+            if values is not None:
+                params[name] = list(values) or [""]
+        for name, value in (
+            ("guests", guests),
+            ("owner", owner),
+            ("live_data", live_data),
+            ("max_opens", max_opens),
+            ("inactive_days", inactive_days),
+            ("min_age_days", min_age_days),
+            ("cursor", cursor),
+        ):
+            if value is not None:
+                params[name] = value
+        return await _artifact_call("get", "/api/admin/artifacts/inventory", params=params)
 
     @tool(read_only=False, destructive=True, title="Revoke an Artifact's Public Link (Admin)")
     async def admin_artifacts_public_link_off(artifact_id: str, reason: str) -> dict:
