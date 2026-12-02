@@ -29,6 +29,7 @@ REPOSITORY_SHARE_CONFIG = "mirrors a principal of the owner's repository share c
 PREPARED_FOR_ACCOUNT = "encrypted for this account's id; the survivor's own numbers are prepared again"
 PREPARED_CONSENT = "a reader's own opt-in to keep their numbers; the survivor opts in again"
 READER_VERIFIED = "access verified through this account's own sign-in to the source; the survivor verifies again"
+SCORED_ACCESS = "expected answers were written for this account's access; the survivor is added to the set again"
 
 
 @dataclass(frozen=True)
@@ -251,7 +252,8 @@ _AGENT_REFS: tuple[Ref, ...] = (
     *_moves("agent_tool_approvals", "created_by"),
     *_moves("agent_triggers", "created_by"),
     *_moves("brain_score_sets", "created_by"),
-    *_moves("brain_score_personas", "user_id", "created_by"),
+    *_keeps("brain_score_personas", "user_id", SCORED_ACCESS, "user_id"),
+    *_moves("brain_score_personas", "created_by"),
     *_moves("brain_score_questions", "created_by"),
     *_moves("brain_score_expectations", "updated_by"),
     *_moves("brain_score_expectation_history", "changed_by"),
