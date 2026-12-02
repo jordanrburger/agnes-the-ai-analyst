@@ -82,7 +82,7 @@ _SKIP_SUBSTR = (
 # out of scope for the same construction reason as `claims` above.
 _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     "POST /api/admin/brain-score/sets": (
-        "brain_score_repo() is Postgres-only (0719_brain_score, A3 ratchet); the route is refused with the "
+        "brain_score_repo() is Postgres-only (0720_brain_score, A3 ratchet); the route is refused with the "
         "typed 501 on DuckDB, before the body is validated"
     ),
     "PUT /api/v1/me/agent-exchange-policy": (
