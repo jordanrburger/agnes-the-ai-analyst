@@ -7247,11 +7247,11 @@ def register_foundation_tools(
 
     @tool(read_only=False, idempotent=True, content_origin="web")
     async def computer_request_person(computer_id: str, reason: str) -> dict:
-        """Ask your owner to take over the computer you work on, when a step needs their own hands: a sign-in, a code sent to their phone, a captcha, a payment page. They get a notification on the Inbox and their phone with your reason, take control of the screen, and hand it back when done. After calling this, end your turn and wait: their Hand back sends you a message to carry on. Do not use it to ask a question; ask in the conversation instead.
+        """Ask your owner for their hands on the computer you work on, for the one step you cannot do yourself: a captcha you tried and could not pass, a code sent to their phone, a sign-in, card or payment details. Leave the browser on that step. They see your reason and the live screen in the conversation (and a notification on the Inbox and their phone), take control, do only that step and hand it back. After calling this, end your turn and wait: their Hand back sends you a message, and you then carry on with the rest of the task yourself from the same page. Never use it to hand over the whole task, and do not use it to ask a question; ask in the conversation instead.
 
         Args:
             computer_id: Your computer's id, as your session notice gives it.
-            reason: What they should do, in one or two sentences, up to 500 characters.
+            reason: The one step they should do, in one short sentence, up to 500 characters (for example "Tick the Cloudflare check on alza.cz").
 
         Mirrors ``POST /api/v1/computers/{computer_id}/hand-request``.
         """
@@ -7269,7 +7269,7 @@ def register_foundation_tools(
             return {
                 **data,
                 "status": "asked",
-                "next": "End your turn now; you get a message when the computer is handed back.",
+                "next": "Leave the page on that step and end your turn now; when the computer is handed back, carry on with the task yourself.",
             }
         detail = data.get("detail") if isinstance(data, dict) else None
         reason_code = detail.get("code") if isinstance(detail, dict) else detail

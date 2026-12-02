@@ -6086,7 +6086,7 @@
                 "type": "null"
               }
             ],
-            "description": "The agents' screens open on a running computer, besides the owner's own screen at `view_path`; present only with the `computer_browser` switch on and only on the single-computer read.",
+            "description": "The agents' screens open on a running computer, besides the owner's own screen at `view_path`; present only with the `computer_browser` switch on and only on the single-computer read; null when they could not be read this time.",
             "title": "Screens"
           },
           "sleeps_after_minutes": {
@@ -50622,7 +50622,7 @@
                 "type": "null"
               }
             ],
-            "description": "The agents' screens open on a running computer, besides the owner's own screen at `view_path`; present only with the `computer_browser` switch on and only on the single-computer read.",
+            "description": "The agents' screens open on a running computer, besides the owner's own screen at `view_path`; present only with the `computer_browser` switch on and only on the single-computer read; null when they could not be read this time.",
             "title": "Screens"
           },
           "sleeps_after_minutes": {
@@ -87438,6 +87438,24 @@
             "maxLength": 500,
             "title": "Note",
             "type": "string"
+          },
+          "reopen": {
+            "default": false,
+            "description": "The agent's browser closed while it waited: ask the agent to open the page again and ask once more, instead of carrying on.",
+            "title": "Reopen",
+            "type": "boolean"
+          },
+          "requested_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With `reopen`: the `requested_at` of the hand request being answered; a request replaced meanwhile answers `409 hand_request_replaced`.",
+            "title": "Requested At"
           }
         },
         "title": "HandBackBody",
@@ -87460,6 +87478,12 @@
       },
       "HandRequestOut": {
         "properties": {
+          "on_its_screen": {
+            "default": false,
+            "description": "The owner holds the screen of the agent that asked, so Hand back answers it.",
+            "title": "On Its Screen",
+            "type": "boolean"
+          },
           "reason": {
             "title": "Reason",
             "type": "string"
@@ -332154,7 +332178,7 @@
     },
     "/api/v1/computers/{computer_id}/hand-back": {
       "post": {
-        "description": "Hand a computer back to its agents: the hold is cleared, and so are the open hand request and its *Needs you* item unless the owner held another agent's screen than the one that asked. The conversation the owner helped gets a message from the owner that the computer is back (with the optional `note`), so the agent carries on: the one that asked for the hand, or the one whose screen the owner took. Only the owner, signed in as a person. Audited as `computer.hand_back`.",
+        "description": "Hand a computer back to its agents: the hold is cleared, and so are the open hand request and its *Needs you* item unless the owner held another agent's screen than the one that asked. The conversation the owner helped gets a message from the owner that the computer is back (with the optional `note`), so the agent carries on: the one that asked for the hand, or the one whose screen the owner took. With `reopen`, used when the agent's browser closed while it waited, the message asks the agent to open the page again and ask once more. The message is an automatic one the conversation does not show. Only the owner, signed in as a person. Audited as `computer.hand_back`.",
         "operationId": "hand_back_api_v1_computers__computer_id__hand_back_post",
         "parameters": [
           {

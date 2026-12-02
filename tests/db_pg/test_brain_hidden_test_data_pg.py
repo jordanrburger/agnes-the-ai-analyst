@@ -71,3 +71,33 @@ def test_a_runs_hidden_test_data_is_hidden_from_real_reads_and_deleted_with_its_
     assert runs.expired(now=now + timedelta(days=8)) == []
     with every_test_run():
         assert items.existing_ids(["mem_real", "mem_test"], reader=ORG) == {"mem_real"}
+
+
+def test_a_run_holds_back_notifications_pushes_and_follow_up_jobs(repos):
+    from app.notifications import publish_notification
+    from src.push.service import PushIntent, enqueue
+    from src.repositories import brain_test_held_repo, jobs_repo, notifications_inbox_repo
+
+    _, runs = repos
+    runs.record(RUN, now=datetime.now(UTC))
+    card = {
+        "kind": "decision_request",
+        "title": "Decide the warranty",
+        "event_key": "dr:1",
+        "target_type": "decision_request",
+        "target_id": "dr_1",
+    }
+    with bind_test_run(RUN):
+        publish_notification("u_real", card)
+        assert enqueue("u_real", PushIntent(kind="answer", session_id="c1", target_id="t1")) == 0
+        assert jobs_repo().enqueue("brain-pages-sync", {}, idempotency_key="brain-pages-sync") is None
+
+    assert notifications_inbox_repo().counts("u_real", ["decision_request"], []).get("needs_you", 0) == 0
+    held = brain_test_held_repo().for_run(RUN)
+    assert [(h["effect"], h["name"], h["recipient"], h["target_id"]) for h in held] == [
+        ("notification", "decision_request", "u_real", "dr_1"),
+        ("push", "answer", "u_real", "t1"),
+        ("job", "brain-pages-sync", None, None),
+    ]
+    assert jobs_repo().enqueue("brain-pages-sync", {}, idempotency_key="brain-pages-sync") is not None
+    assert runs.delete_data(RUN, deleted_by="admin-1", now=datetime.now(UTC)) == {"brain_test_held": 3}

@@ -89,6 +89,11 @@ def queue_job(jobs: Any, delivery_id: str, arm_generation: int, run_after: datet
 
 
 def enqueue(user_id: str, intent: PushIntent) -> int:
+    from src.brain_testing.holdback import hold, holding
+
+    if holding():
+        hold("push", name=intent.kind, recipient=user_id, target_id=intent.target_id)
+        return 0
     if intent.kind not in KINDS or not apns_enabled():
         return 0
     from src.repositories import RequiresPostgresBackend, jobs_repo, push_deliveries_repo, push_devices_repo

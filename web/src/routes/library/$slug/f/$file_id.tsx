@@ -295,7 +295,7 @@ function FileRoute() {
           onClose={() => setEditing(false)}
           onSave={async (body) => {
             await collections.update(page.collection_id, body)
-            toast('Changes saved', 'success')
+            toast('Collection details saved.', 'success')
             await query.refetch()
           }}
         />
