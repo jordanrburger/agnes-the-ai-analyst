@@ -30,7 +30,7 @@ from src.brain_score.run_trace import (
     definition_name,
     final_answer,
 )
-from src.brain_score.score import attempt_points
+from src.brain_score.score import NOT_GRADED, attempt_points
 from src.brain_score.types import Checks, PathGrade, ToolResult
 from src.observability import llm_context
 from src.repositories import brain_score_repo
@@ -45,9 +45,7 @@ CANCELLED_ERROR = "cancelled"
 ATTEMPT_FAILED = "attempt_failed"
 RUN_ENDED = "run_ended"
 _MICRO = Decimal("0.000001")
-_DIAGNOSED = frozenset({"wrong", "leak", "incomplete", "error", "needs_review", "changed", "asked_back"})
-_STOPPED = frozenset({"skipped_budget", "cancelled", "skipped"})
-_UNGRADED = frozenset({"error", *_STOPPED})
+_DIAGNOSED = frozenset({"wrong", "leak", "incomplete", "needs_review", "changed", "asked_back"})
 _GRADING_PURPOSES = ("answer_judge", "diagnosis")
 _STOP_STATUS = {
     "budget": "stopped_budget",
@@ -372,7 +370,6 @@ def _diagnosis(
                 answer_grade=graded.answer_grade,
                 path_grade=path,
                 persona_user_id=persona["user_id"],
-                persona_label=persona["label"] or persona["user_id"],
             )
     except Exception:
         logger.exception("brain score: diagnosing attempt %s failed", outcome.chat_id)
@@ -550,7 +547,7 @@ def _reconcile(run_id: str) -> None:
 
 
 def _graded_slot(attempt: dict) -> bool:
-    return attempt["status"] != "skipped" and attempt["answer_grade"] not in (None, *_UNGRADED)
+    return attempt["status"] != "skipped" and attempt["answer_grade"] not in (None, *NOT_GRADED)
 
 
 def _final_status(ctx: _Run) -> str:

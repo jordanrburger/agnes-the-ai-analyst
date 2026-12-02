@@ -11,7 +11,7 @@ from src.brain_score.grading.judge import JudgeUnavailable, JudgeVerdict
 from src.brain_score.grading.numbers import find_amounts
 from src.brain_score.grading.path import classify_path
 from src.brain_score.grading.trace import build_trace
-from src.brain_score.review import _figures_out
+from src.brain_score.review import _figures_out, _persona_out
 from src.brain_score.types import Checks, ExpectedValue
 from src.observability import current_llm_context
 
@@ -300,6 +300,7 @@ def test_derive_checks_reads_figures_with_the_parser(monkeypatch):
             "391": _reply(values=[("17 multiplied by 23", "391", "")]),
             "150, not 144": _reply(values=[("12 times 12", "150", "")], known_wrong=[("12 times 12", "144")]),
             "Exactly 1 397 orders": _reply(values=[("orders", "1 397", "orders")]),
+            "1 397 orders in total": _reply(values=[("number of orders", "1 397", "orders")]),
         }
     )
     monkeypatch.setattr("src.brain_score.checks._extractor", lambda: stub)
@@ -329,6 +330,10 @@ def test_derive_checks_reads_figures_with_the_parser(monkeypatch):
         == "We'll check that the answer says 12 times 12 is 150 and not 144."
     )
     assert derive_checks("Orders?", "Exactly 1 397 orders").summary == "We'll check that the answer says 1,397 orders."
+    assert (
+        derive_checks("Orders?", "1 397 orders in total").summary
+        == "We'll check that the answer says number of orders is 1,397."
+    )
 
 
 def test_derive_checks_refuses_text_without_a_checkable_claim(monkeypatch):
@@ -442,4 +447,8 @@ def test_review_text_hides_spelled_out_figures():
     assert _figures_out("It was 27 thousand CZK in a data set.", []) == "It was [figure] CZK in a data set."
     assert _figures_out("No one in finance sees one percent or one hundred.", []) == (
         "No one in finance sees [figure] percent or [figure]."
+    )
+    names = ["Finance lead", "Alice Novak", "alice@example.com", "Alice", "Novak"]
+    assert _persona_out("None within Alice Novak's reach; ask alice@example.com, Finance lead or Alice.", names) == (
+        "None within this person's reach; ask this person, this person or this person."
     )

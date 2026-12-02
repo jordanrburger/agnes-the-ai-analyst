@@ -231,10 +231,21 @@ def _with_unit(v: ExpectedValue) -> str:
 _BARE_LABELS = frozenset({"", "value", "answer", "result", "figure", "number"})
 
 
+def _names_unit(label: str, unit: str) -> bool:
+    return (
+        bool(unit) and unit != "%" and re.search(rf"(?<!\w){re.escape(unit)}(?!\w)", label, re.IGNORECASE) is not None
+    )
+
+
 def _value_text(v: ExpectedValue) -> str:
     label = v.label.strip()
-    bare = label.casefold() in _BARE_LABELS or label.casefold() == (v.unit or "").strip().casefold()
-    text = _with_unit(v) if bare else f"{label} is {_with_unit(v)}"
+    unit = (v.unit or "").strip()
+    if label.casefold() in _BARE_LABELS or label.casefold() == unit.casefold():
+        text = _with_unit(v)
+    elif _names_unit(label, unit):
+        text = f"{label} is {_number(v.value)}"
+    else:
+        text = f"{label} is {_with_unit(v)}"
     if v.tolerance >= 1:
         text += f" (±{_number(v.tolerance)})"
     if v.period:

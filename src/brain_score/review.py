@@ -11,10 +11,11 @@ from src.brain_score.types import Checks
 from src.corporate_memory.improvement_decision import within_ceiling
 from src.corporate_memory.policy import SCOPE_HELD_KEY
 from src.corporate_memory.scope import ALL
-from src.repositories import brain_score_repo, improvement_proposals_repo
+from src.repositories import brain_score_repo, improvement_proposals_repo, users_repo
 from src.repositories.improvement_proposals_pg import PROPOSAL_ACTIONS, TARGET_KIND_MEMORY
 
 FIGURE = "[figure]"
+PERSON = "this person"
 HELD_REASON = "Brain Score found this answering as one person, so an admin decides who gets it."
 SUBJECT_MAX = 200
 TITLE_MAX = 120
@@ -60,6 +61,20 @@ def _figures_out(text: str, forbidden: list[str]) -> str:
     for value in sorted({v.strip() for v in forbidden if v and v.strip()}, key=len, reverse=True):
         text = re.sub(re.escape(value), FIGURE, text, flags=re.IGNORECASE)
     return _RUN.sub(FIGURE, _NUMBER.sub(FIGURE, _SPELLED.sub(_spelled, text)))
+
+
+def _persona_names(persona_id: str, user_id: str) -> list[str]:
+    persona = brain_score_repo().get_persona(persona_id) or {}
+    user = users_repo().get_by_id(user_id) or {}
+    name = str(user.get("name") or "")
+    names = [str(persona.get("label") or ""), name, str(user.get("email") or ""), user_id]
+    return [*names, *(part for part in name.split() if len(part) >= 3)]
+
+
+def _persona_out(text: str, names: list[str]) -> str:
+    for name in sorted({n.strip() for n in names if n and n.strip()}, key=len, reverse=True):
+        text = re.sub(rf"(?<!\w){re.escape(name)}(?!\w)", PERSON, text, flags=re.IGNORECASE)
+    return text
 
 
 def _title(text: str) -> str:
@@ -110,9 +125,12 @@ def send_to_review(attempt_id: str, *, user: dict) -> str:
         return str(attempt["review_proposal_id"])
     forbidden = _forbidden(attempt)
     question = repo.get_question(attempt["question_id"]) or {}
-    fix = within_ceiling(redact_contact_details(_figures_out(str(diagnosis["suggested_fix"]).strip(), forbidden)))
+    names = _persona_names(attempt["persona_id"], persona_user_id)
+    fix = within_ceiling(
+        redact_contact_details(_figures_out(_persona_out(str(diagnosis["suggested_fix"]).strip(), names), forbidden))
+    )
     explanation = within_ceiling(
-        redact_contact_details(_figures_out(str(diagnosis.get("explanation") or ""), forbidden))
+        redact_contact_details(_figures_out(_persona_out(str(diagnosis.get("explanation") or ""), names), forbidden))
     )
     reason = f"{explanation} {HELD_REASON}".strip()
     with repo.transaction() as conn:
