@@ -26,6 +26,7 @@ const vm = require('node:vm');
 const SOURCE = require('node:fs').readFileSync(__SOURCE__, 'utf8');
 const COMPONENTS = require('node:fs').readFileSync(__COMPONENTS__, 'utf8');
 const SCENARIO = __SCENARIO__;
+const TRACE_DOM = __TRACE_DOM__;
 
 const calls = [];
 const events = [];
@@ -1398,6 +1399,42 @@ Object.assign(scenarios, {
       generation: all.generation === Agnes.settled().generation, picked: picked.selector, emptyKey: empty.key};
   },
 
+  async the_render_trace_skips_hidden_ancestors_and_cells_outside_the_screenshot() {
+    class Node {
+      constructor(tag, attrs, text, style, rect) {
+        this.tagName = tag.toUpperCase(); this.attrs = attrs || {}; this.children = []; this.parentElement = null;
+        this.nodeType = 1; this.innerText = text || ''; this.id = this.attrs.id || '';
+        this.style = Object.assign({display: 'block', visibility: 'visible', opacity: '1'}, style || {});
+        this.rect = rect || {left: 10, top: 10, width: 50, height: 20};
+      }
+      add(child) { child.parentElement = this; this.children.push(child); return child; }
+      get previousElementSibling() { const s = this.parentElement ? this.parentElement.children : []; return s[s.indexOf(this) - 1] || null; }
+      getAttribute(k) { return k in this.attrs ? String(this.attrs[k]) : null; }
+      hasAttribute(k) { return k in this.attrs; }
+      matches(sel) { return sel.split(',').some(one => one.trim().slice(1, -1) in this.attrs); }
+      closest(sel) { for (let n = this; n; n = n.parentElement) { if (n.matches(sel)) { return n; } } return null; }
+      contains(o) { for (let n = o; n; n = n.parentElement) { if (n === this) { return true; } } return false; }
+      querySelectorAll(sel) { const out = []; const walk = n => n.children.forEach(c => { if (c.matches(sel)) { out.push(c); } walk(c); }); walk(this); return out; }
+      querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
+      getClientRects() { for (let n = this; n; n = n.parentElement) { if (n.style.display === 'none') { return []; } } return [this.rect]; }
+      getBoundingClientRect() { return Object.assign({}, this.rect); }
+    }
+    const body = new Node('body');
+    const root = body.add(new Node('div', {id: 'k', 'data-agnes-query': 'q', 'data-agnes-source': 'component', 'data-agnes-result': 'r1'}));
+    root.add(new Node('div', {'data-agnes-column': 'value', 'data-agnes-format': 'number'}, '120'));
+    const faded = body.add(new Node('div', {}, '', {opacity: '0'}));
+    faded.add(new Node('span', {'data-agnes-query': 'q', 'data-agnes-column': 'value'}, '999'));
+    body.add(new Node('span', {'data-agnes-query': 'q', 'data-agnes-column': 'value'}, '777', {}, {left: 10, top: 5000, width: 50, height: 20}));
+    const still = body.add(new Node('div', {'data-agnes-dataset': 'plan', 'data-agnes-source': 'static'}));
+    still.add(new Node('b', {'data-agnes-column': 'target'}, '50'));
+    const world = {
+      document: {querySelectorAll: s => body.querySelectorAll(s), querySelector: s => body.querySelector(s)},
+      window: {scrollX: 0, scrollY: 0, innerWidth: 1280, innerHeight: 800},
+      getComputedStyle: n => n.style, CSS: {escape: v => v}, Intl, options: {max_elements: 10, clip: null, selector: null}
+    };
+    return vm.runInNewContext('(' + TRACE_DOM + ')(options)', world);
+  },
+
   async a_table_keeps_an_empty_key_apart_from_a_missing_one() {
     routes = {'GET /': [[200, {mode: 'shared', queries: [{name: 'a'}]}]],
       'GET /a': [[200, {columns: ['id', 'value'], rows: [['', 10], [null, 20]], result_id: 's1'}]]};
@@ -1441,13 +1478,26 @@ def _run(scenario: str) -> dict:
         _HARNESS.replace("__SOURCE__", json.dumps(str(HELPER)))
         .replace("__COMPONENTS__", json.dumps(str(COMPONENTS)))
         .replace("__SCENARIO__", json.dumps(scenario))
+        .replace("__TRACE_DOM__", json.dumps(_trace_dom_js()))
     )
     run = subprocess.run([node, "-"], input=script, capture_output=True, text=True, timeout=20, check=False)
     assert run.returncode == 0, run.stderr
     return json.loads(run.stdout.strip().splitlines()[-1])
 
 
-def test_parallel_cold_panels_share_one_refresh():
+def _trace_dom_js() -> str:
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "render_driver_trace", Path(__file__).parents[1] / "services/render/render_driver.py"
+    )
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.TRACE_DOM_JS
+
+
+def test_bind_marks():
     kept = _run("refresh_on_open")
     assert kept["during"] == {"a": "old", "refreshing": True, "asked": 1}
     assert kept["oldest"] == "1969-12-31T23:58:00+00:00" and kept["due"] is True and kept["notComputed"] == ["b"]
@@ -3662,3 +3712,12 @@ def test_r5_author_changes_to_returned_rows_never_reach_the_retained_result():
 
 def test_an_empty_table_key_stays_apart_from_a_missing_one():
     assert _run("a_table_keeps_an_empty_key_apart_from_a_missing_one") == ["", None]
+
+
+def test_the_render_trace_skips_hidden_ancestors_and_cells_outside_the_screenshot():
+    out = _run("the_render_trace_skips_hidden_ancestors_and_cells_outside_the_screenshot")
+    assert [(e["query"], e["text"], e["source"], e["result"]) for e in out["elements"]] == [
+        ("q", "120", "component", "r1"),
+        ("plan", "50", "static", None),
+    ]
+    assert out["hidden"] == 2 and out["elements"][0]["selector"] == "#k > div:nth-of-type(1)"
