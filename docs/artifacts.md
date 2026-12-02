@@ -3116,6 +3116,74 @@ Authors and admins see no numbers and cannot switch it on for anyone; turning
 the switch off is the admin's control. The audit trail carries the consent,
 read and preparation rows without values.
 
+### Admin artifact inventory
+
+`GET /api/admin/artifacts/inventory` (Admin › Activity › Artifacts ›
+Inventory, `agnes admin artifacts inventory`, MCP `admin_artifacts_inventory`)
+lists every artifact on the instance, trashed and importing ones included, as
+metadata: title, owner and the owner's account state, sharing, status, kind,
+live data, created dates, the newest published version, opens and readers in
+the window, `opens_recorded`, last opened, last changed and last activity. It
+never returns content, summaries, tags, comments or link secrets.
+
+Titles are the one place an admin sees more than Artifact handover shows:
+every caller that passes `require_admin` as a person sees every title,
+whatever the credential (a browser session, an `agnes init` token narrowed to
+stack data, an MCP connector or a chat), protected accounts' and with super
+admin mode on included, and still cannot open the content (the content routes
+keep their rules). The one exception is Brain pages: a Brain page the admin
+cannot read stays "Hidden artifact". A caller that is not a plain person (a
+restricted or channel principal, a closed sandbox) sees every title as
+"Hidden artifact" with no per-artifact lookup, and its search never matches a
+title and its title order is by id, so it cannot probe titles through `q`,
+`sort` or the CSV. The rest of the overview keeps the handover rule.
+
+Sharing is computed with the same live predicates as the Exposure tiles (an
+ended public link, grant or guest does not count): groups are live artifact
+group grants and live group-scoped `resource_grants`, named people are live
+artifact user grants. A public link counts only while it works now: not for
+an artifact in Trash and not while `artifacts.external_access` is `deny`, the
+same rule the reader host applies, and the password flag follows it. A Brain
+page takes its reach from its Brain, through the same batched lookup the
+artifacts list uses: the company Brain is Everyone, a domain Brain is the
+groups its memory domain is granted to (Everyone when granted to everyone),
+a closed page is Private, and every Brain page is Private while Brain Pages is
+off, the same switch check the access gate makes, read per request. The
+summary is the widest level
+(`public_link > everyone > groups > people > private`); restricted to
+artifacts that are not trashed or importing, its counts match the tiles. The
+flags overlap on purpose, so `sharing=everyone` also finds a public artifact
+shared with everyone. Opens are the deduplicated reads in `artifact_reads`
+(one reader once per 15 minutes; anonymous public-link readers share one
+identity per artifact) and `opens_recorded_from` is the oldest read still
+kept, not proof that reads were recorded all along. Last changed follows the
+effective-updated rule (an edit here, else the source's edit date of an
+imported artifact, else the newest of the current version, a page edit and
+creation); last version is the newest finalized artifact version, never a
+reservation or a page version.
+
+The list is read in one read-only `REPEATABLE READ` transaction per window,
+so the rows and `opens_recorded_from` come from one snapshot and every expiry
+is judged against one captured time (statement timeout 15 s, at most 100,000
+artifacts, else `503 too_many_artifacts`). It is held in the overview's
+single-flight cache for `artifacts.admin_overview.cache_seconds` and cleared
+with it, for example when an admin turns a public link off. Filters, order and
+the CSV run over one snapshot; the CSV is the one consistent copy. The cursor
+carries the filters, the title and public-link policy it was issued under (a
+cursor from another policy is `422 cursor_mismatch`) and the last row's sort
+position (its sort value and id). It is sealed with Fernet under a key derived
+from the instance session secret for this purpose alone, so no title or owner
+appears in a URL or an access log, a changed cursor is `422 invalid_cursor`,
+and replicas, which share the secret, accept each other's cursors. The longest
+valid title gives a cursor of about 6,250 characters; the route accepts up to
+8,192, which stays inside the 16 KB request head the server reads,
+so the next page is the rows after that position in whatever snapshot answers
+it, on any API replica, even after the list was read again; a row whose sort
+value changed between pages can move or be skipped. Titles are masked
+per caller after the cache, on copies, so callers never share masked or
+unmasked rows. A JSON page also carries `csv_row_cap`, the most rows one CSV
+download holds.
+
 ### Ownership: handing over a deactivated person's artifacts
 
 Deactivating a person leaves their artifacts with them. `GET /api/admin/
@@ -7939,7 +8007,7 @@ frames two rendered pages; the text diff is `artifact_diff`.
 | Sheets | `artifact_sheet_create` (`title`, `xlsx_base64` up to 2 MiB; private), `artifact_sheet_read` (`range`, `sheet` name or position from 1; untrusted cell data with the draft's `revision` and `generation`), `artifact_sheet_write` (`cells` of `{cell, input, sheet?}`, `base_revision`/`generation` default to the current draft, `idempotency_key` is sent as `mutation_id` and needs the `base_revision` and `generation` of the write it retries; a stale base is refused with `409 stale_revision`), `artifact_sheet_publish` (`revision` and `generation`, default the current ones; the result names the pair, and a retry with that pair returns the version the first call made). Only with `artifact_sheets`; importing into, exporting, resetting or rebasing a Sheet draft and its change log have no tool and stay CLI and editor actions |
 | Nearby artifacts | `artifact_nearby` (`page_id`, `heading`, `limit`; only with `better_search`) — the artifacts, Pages or sections closest to one; see [Nearby artifacts](#nearby-artifacts) |
 | Knowledge bundle | `artifact_knowledge` (`max_chars`) — everything the caller may see about one artifact in one call; see [Knowledge bundle](#knowledge-bundle) |
-| Admin | `admin_artifacts_usage`, `admin_artifacts_overview`, `admin_artifacts_public_link_off` (with a reason), `admin_artifacts_previews_retry` (with a reason), `admin_artifacts_transfer`, `admin_artifacts_deactivated_owners`, `admin_artifacts_owned_by`, `admin_artifacts_data_approvals`, `admin_artifacts_reassign`, `admin_artifacts_gc`, `admin_artifacts_audience` (read with no groups, set, or clear), `admin_artifacts_code_review` (approve anyway / revoke, with a reason) |
+| Admin | `admin_artifacts_usage`, `admin_artifacts_overview`, `admin_artifacts_inventory`, `admin_artifacts_public_link_off` (with a reason), `admin_artifacts_previews_retry` (with a reason), `admin_artifacts_transfer`, `admin_artifacts_deactivated_owners`, `admin_artifacts_owned_by`, `admin_artifacts_data_approvals`, `admin_artifacts_reassign`, `admin_artifacts_gc`, `admin_artifacts_audience` (read with no groups, set, or clear), `admin_artifacts_code_review` (approve anyway / revoke, with a reason) |
 
 `artifact_data` reads the live-data manifest plus current snapshots;
 `artifact_refresh` enqueues a `shared` refresh; `artifact_data_settings`
@@ -10067,6 +10135,7 @@ agnes artifact sheet reset <id> --to-version N [--yes]     # owners and managers
 
 agnes admin artifacts usage [--json]
 agnes admin artifacts overview [--section attention|usage|exposure|live_data|reading|services] [--window 7|30|90] [--page N] [--query TEXT] [--json]
+agnes admin artifacts inventory [TERM] [--sharing private|people|groups|everyone|public_link] [--guests|--no-guests] [--owner-state active|deactivated|unknown] [--owner <user>] [--status draft|final|trashed] [--kind document|sheet|space] [--live-data|--no-live-data] [--max-opens N] [--inactive-days N] [--min-age-days N] [--window 7|30|90] [--sort FIELD] [--desc|--asc] [--limit N] [--cursor C | --all] [--json | --csv]
 agnes admin artifacts public-link-off <id> --reason "…"
 agnes admin artifacts previews-retry --reason "…"
 agnes admin artifacts transfer <id> --to <user-id>

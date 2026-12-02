@@ -24,7 +24,7 @@ EXEMPT = {
     "admin",
     "fetch",
     "discuss",
-    "cos",
+    "my-agent",
     "diagnose",
     "setup",
     "scripts",

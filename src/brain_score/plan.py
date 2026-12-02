@@ -31,6 +31,7 @@ class Plan:
     estimate_usd: Decimal
     blocked_personas: list[dict] = field(default_factory=list)
     per_answer_usd: Decimal = DEFAULT_ATTEMPT_USD
+    questions: dict[str, dict] = field(default_factory=dict)
 
     def to_json(self) -> dict:
         return {
@@ -43,6 +44,7 @@ class Plan:
             "estimate_usd": str(self.estimate_usd),
             "blocked_personas": [dict(b) for b in self.blocked_personas],
             "per_answer_usd": str(self.per_answer_usd),
+            "questions": {k: dict(v) for k, v in self.questions.items()},
         }
 
     @classmethod
@@ -57,6 +59,7 @@ class Plan:
             estimate_usd=Decimal(str(data.get("estimate_usd") or "0")),
             blocked_personas=[dict(b) for b in data.get("blocked_personas") or []],
             per_answer_usd=Decimal(str(data.get("per_answer_usd") or DEFAULT_ATTEMPT_USD)),
+            questions={str(k): dict(v) for k, v in (data.get("questions") or {}).items()},
         )
 
 
@@ -67,6 +70,7 @@ class Selection:
     expectation_versions: dict[str, int]
     outcomes: dict[str, str]
     blocked_personas: list[dict]
+    questions: dict[str, dict] = field(default_factory=dict)
 
 
 def pair_key(question_id: str, persona_id: str) -> str:
@@ -130,7 +134,8 @@ def select_pairs(set_id: str, *, caller_user_id: str, persona_ids: list[str] | N
     blocked = [b for b in (_blocked(p, caller_user_id) for p in personas) if b is not None]
     blocked_ids = {b["persona_id"] for b in blocked}
     usable = {p["id"] for p in personas if p["id"] not in blocked_ids}
-    repeats = {q["id"]: int(q["repeats"]) for q in repo.list_questions(set_id)}
+    listed = {q["id"]: q for q in repo.list_questions(set_id)}
+    repeats = {question_id: int(q["repeats"]) for question_id, q in listed.items()}
     pairs: list[tuple[str, str]] = []
     slots: list[tuple[str, str, int]] = []
     versions: dict[str, int] = {}
@@ -144,7 +149,11 @@ def select_pairs(set_id: str, *, caller_user_id: str, persona_ids: list[str] | N
         slots.extend((question_id, persona_id, r) for r in range(repeats[question_id]))
         versions[key] = int(expectation["version"])
         outcomes[key] = str((expectation["checks"] or {}).get("outcome") or "answer")
-    return Selection(pairs, slots, versions, outcomes, blocked)
+    asked = {
+        question_id: {"question": listed[question_id]["question"], "trusted_path": listed[question_id]["trusted_path"]}
+        for question_id, _ in pairs
+    }
+    return Selection(pairs, slots, versions, outcomes, blocked, asked)
 
 
 def build_plan(set_id: str, *, caller_user_id: str, persona_ids: list[str] | None) -> Plan:
@@ -160,6 +169,7 @@ def build_plan(set_id: str, *, caller_user_id: str, persona_ids: list[str] | Non
         estimate_usd=estimate,
         blocked_personas=chosen.blocked_personas,
         per_answer_usd=per_answer,
+        questions=chosen.questions,
     )
 
 
@@ -167,6 +177,7 @@ def plan_hash(plan: Plan) -> str:
     canonical = json.dumps(
         {
             "slots": sorted(list(s) for s in plan.slots),
+            "questions": {k: [v.get("question"), v.get("trusted_path")] for k, v in plan.questions.items()},
             "weights": asdict(plan.weights),
             "grader_version": GRADER_VERSION,
             "judge_version": JUDGE_VERSION,

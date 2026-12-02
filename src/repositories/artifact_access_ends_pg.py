@@ -14,11 +14,14 @@ USER = "user"
 TARGET_KINDS = (PUBLIC_LINK, EVERYONE, GROUP, USER)
 
 
-def _ended(artifact_sql: str, kind: str, target_sql: str) -> str:
+NOW_SQL = "clock_timestamp()"
+
+
+def _ended(artifact_sql: str, kind: str, target_sql: str, at: str = NOW_SQL) -> str:
     return (
         "EXISTS (SELECT 1 FROM artifact_access_ends ae "
         f"WHERE ae.artifact_id = {artifact_sql} AND ae.target_kind = '{kind}' AND ae.target_id = {target_sql} "
-        "AND ae.ends_at <= clock_timestamp())"
+        f"AND ae.ends_at <= {at})"
     )
 
 
@@ -26,40 +29,40 @@ def public_link_ended_sql(artifact_sql: str) -> str:
     return _ended(artifact_sql, PUBLIC_LINK, "''")
 
 
-def everyone_ended_sql(artifact_sql: str) -> str:
-    return _ended(artifact_sql, EVERYONE, "''")
+def everyone_ended_sql(artifact_sql: str, at: str = NOW_SQL) -> str:
+    return _ended(artifact_sql, EVERYONE, "''", at)
 
 
-def group_ended_sql(artifact_sql: str, group_sql: str) -> str:
-    return _ended(artifact_sql, GROUP, group_sql)
+def group_ended_sql(artifact_sql: str, group_sql: str, at: str = NOW_SQL) -> str:
+    return _ended(artifact_sql, GROUP, group_sql, at)
 
 
-def user_ended_sql(artifact_sql: str, user_sql: str) -> str:
-    return _ended(artifact_sql, USER, user_sql)
+def user_ended_sql(artifact_sql: str, user_sql: str, at: str = NOW_SQL) -> str:
+    return _ended(artifact_sql, USER, user_sql, at)
 
 
 def public_link_live(artifact_sql: str) -> str:
     return f"NOT {public_link_ended_sql(artifact_sql)}"
 
 
-def everyone_live(artifact_sql: str) -> str:
-    return f"NOT {everyone_ended_sql(artifact_sql)}"
+def everyone_live(artifact_sql: str, at: str = NOW_SQL) -> str:
+    return f"NOT {everyone_ended_sql(artifact_sql, at)}"
 
 
-def group_live(artifact_sql: str, group_sql: str) -> str:
-    return f"NOT {group_ended_sql(artifact_sql, group_sql)}"
+def group_live(artifact_sql: str, group_sql: str, at: str = NOW_SQL) -> str:
+    return f"NOT {group_ended_sql(artifact_sql, group_sql, at)}"
 
 
-def user_live(artifact_sql: str, user_sql: str) -> str:
-    return f"NOT {user_ended_sql(artifact_sql, user_sql)}"
+def user_live(artifact_sql: str, user_sql: str, at: str = NOW_SQL) -> str:
+    return f"NOT {user_ended_sql(artifact_sql, user_sql, at)}"
 
 
-def resource_grant_live(alias: str) -> str:
+def resource_grant_live(alias: str, at: str = NOW_SQL) -> str:
     prefix = f"{alias}." if alias else "resource_grants."
     artifact = f"{prefix}resource_id"
     return (
-        f"(CASE WHEN {prefix}scope = 'everyone' THEN {everyone_live(artifact)} "
-        f"ELSE {group_live(artifact, prefix + 'group_id')} END)"
+        f"(CASE WHEN {prefix}scope = 'everyone' THEN {everyone_live(artifact, at)} "
+        f"ELSE {group_live(artifact, prefix + 'group_id', at)} END)"
     )
 
 

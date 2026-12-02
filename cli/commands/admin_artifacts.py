@@ -12,11 +12,21 @@ Thin wrappers over `app/api/artifacts_admin.py` (usage, transfer-ownership),
 from __future__ import annotations
 
 import json
+import re
 import shlex
+import sys
 
 import typer
 
-from cli.client import AdminChangeWaiting, AgnesTransportError, api_delete, api_get, api_post, api_put
+from cli.client import (
+    AdminChangeWaiting,
+    AgnesTransportError,
+    api_delete,
+    api_get,
+    api_get_stream,
+    api_post,
+    api_put,
+)
 from cli.fixed_width import fixed_width_row
 
 admin_artifacts_app = typer.Typer(help="Admin: Artifacts usage, ownership, GC, store credentials", no_args_is_help=True)
@@ -437,6 +447,216 @@ def overview(
         typer.echo(json.dumps(body, indent=2, default=str))
         return
     _echo_overview(body)
+
+
+_INVENTORY_CHOICES = {
+    "--sharing": ("private", "people", "groups", "everyone", "public_link"),
+    "--owner-state": ("active", "deactivated", "unknown"),
+    "--status": ("draft", "final", "trashed"),
+    "--kind": ("document", "sheet", "space"),
+    "--sort": (
+        "title",
+        "owner",
+        "sharing",
+        "status",
+        "created",
+        "last_version",
+        "opens",
+        "last_opened",
+        "last_activity",
+    ),
+}
+_SHARING_WORDS = {
+    "private": "Private",
+    "people": "Named people",
+    "groups": "Groups",
+    "everyone": "Everyone",
+    "public_link": "Public link",
+}
+_UNSAFE_TEXT = re.compile(r"[\x00-\x1f\x7f-\x9f]+")
+
+
+def _safe(text: object) -> str:
+    return _UNSAFE_TEXT.sub(" ", "" if text is None else str(text)).strip()
+
+
+def _choices(option: str, values: list[str] | None) -> list[str] | None:
+    if values is None:
+        return None
+    allowed = _INVENTORY_CHOICES[option]
+    for value in values:
+        if value not in allowed:
+            raise typer.BadParameter(f"{value!r} is not one of {', '.join(allowed)}", param_hint=option)
+    return values
+
+
+def _inventory_page(params: dict, cursor: str | None) -> dict:
+    resp = api_get(f"{_BASE}/inventory", params={**params, **({"cursor": cursor} if cursor else {})}, timeout=60.0)
+    if resp.status_code != 200:
+        _fail(resp)
+    return resp.json()
+
+
+def _inventory_all(params: dict) -> dict:
+    rows: dict[str, dict] = {}
+    first: dict | None = None
+    cursor = None
+    while True:
+        body = _inventory_page(params, cursor)
+        first = first or body
+        for row in body.get("data") or []:
+            rows.setdefault(row.get("artifact_id"), row)
+        cursor = body.get("next_cursor")
+        if not body.get("has_more") or not cursor:
+            return {**first, "data": list(rows.values()), "has_more": False, "next_cursor": None}
+
+
+def _echo_inventory(body: dict) -> None:
+    rows = body.get("data") or []
+    if not rows:
+        typer.echo("No artifact matches.")
+    else:
+        widths = (40, 30, 14, 10, 7, 26)
+        typer.echo(fixed_width_row(widths, "TITLE", "OWNER", "SHARING", "STATUS", "OPENS", "LAST ACTIVITY", "ID"))
+        for row in rows:
+            owner = row.get("owner") or {}
+            sharing = _SHARING_WORDS.get(row.get("sharing"), row.get("sharing"))
+            if row.get("guests"):
+                sharing = f"{sharing}, guests"
+            opens = str(row.get("opens", 0)) if row.get("opens") or row.get("opens_recorded") else "-"
+            typer.echo(
+                fixed_width_row(
+                    widths,
+                    _safe(row.get("title")),
+                    _safe(owner.get("email") or owner.get("name") or owner.get("user_id")),
+                    sharing,
+                    row.get("status"),
+                    opens,
+                    row.get("last_activity_at") or "",
+                    row.get("artifact_id"),
+                )
+            )
+    typer.echo(
+        f"{len(rows)} of {body.get('total', 0)} artifact(s) · opens in the last {body.get('window_days')} days"
+        f" · as of {body.get('as_of')}"
+    )
+    if not body.get("titles_shown", True):
+        typer.echo("Titles are hidden: this credential is not allowed to see them.", err=True)
+    elif hidden_count := sum(bool(row.get("title_hidden")) for row in rows):
+        typer.echo(f"{hidden_count} artifact title(s) hidden in these results.", err=True)
+    recorded_from = body.get("opens_recorded_from")
+    typer.echo(
+        f"Opens recorded from {recorded_from or 'no read kept'}; open counts are "
+        f"{'on' if body.get('open_counts_on') else 'off'} for the instance ('-' means no recorded opens)."
+    )
+    _more_hint(body)
+    typer.echo("source: server")
+
+
+@admin_artifacts_app.command("inventory", rich_help_panel=_PANEL_OPERATIONS)
+def inventory(
+    query: str = typer.Argument("", help="Search titles, owner names and emails, and artifact ids"),
+    sharing: list[str] | None = typer.Option(
+        None, "--sharing", help="private, people, groups, everyone or public_link; repeatable"
+    ),
+    guests: bool | None = typer.Option(None, "--guests/--no-guests", help="Only with, or only without, guests"),
+    owner_state: list[str] | None = typer.Option(
+        None, "--owner-state", help="active, deactivated or unknown; repeatable"
+    ),
+    owner: str | None = typer.Option(None, "--owner", help="Only artifacts this owner has (user id or exact email)"),
+    status: list[str] | None = typer.Option(None, "--status", help="draft, final or trashed; repeatable"),
+    kind: list[str] | None = typer.Option(None, "--kind", help="document, sheet or space; repeatable"),
+    live_data: bool | None = typer.Option(
+        None, "--live-data/--no-live-data", help="Only with, or only without, live data"
+    ),
+    max_opens: int | None = typer.Option(None, "--max-opens", min=0, help="At most this many opens in the window"),
+    inactive_days: int | None = typer.Option(
+        None, "--inactive-days", min=0, max=36500, help="Last activity older than this many days"
+    ),
+    min_age_days: int | None = typer.Option(
+        None, "--min-age-days", min=0, max=36500, help="Created here at least this many days ago"
+    ),
+    window: int = typer.Option(30, "--window", help="Days counted for opens: 7, 30 or 90"),
+    sort: str = typer.Option(
+        "last_activity",
+        "--sort",
+        help="title, owner, sharing, status, created, last_version, opens, last_opened or last_activity",
+    ),
+    descending: bool = typer.Option(True, "--desc/--asc", help="Order of --sort; empty values come last"),
+    limit: int | None = typer.Option(None, "--limit", min=1, max=200, help="Rows a page (default 50)"),
+    cursor: str | None = typer.Option(None, "--cursor", help="Continue from the cursor a previous page printed"),
+    every: bool = typer.Option(False, "--all", help="Follow the cursors and print every matching artifact"),
+    as_json: bool = typer.Option(False, "--json"),
+    as_csv: bool = typer.Option(False, "--csv", help="Write every matching artifact as CSV to stdout"),
+):
+    """List every artifact with its owner, sharing, opens and last activity.
+
+    The artifact inventory: titles, owners, sharing, status, versions, opens
+    and last activity, never content. Every admin sees every title, except a
+    Brain page they cannot read, which shows as Hidden artifact. This is
+    server-only: artifacts and their reads live on the server, there is no
+    local copy to search. Output ends with `source: server`.
+
+    The same list as Admin > Activity > Artifacts > Inventory and the MCP
+    tool `admin_artifacts_inventory`. Calls `GET /api/admin/artifacts/inventory`."""
+    if window not in (7, 30, 90):
+        raise typer.BadParameter("must be 7, 30 or 90", param_hint="--window")
+    _choices("--sort", [sort])
+    if as_csv:
+        given = [name for name, value in (("--cursor", cursor), ("--limit", limit), ("--all", every)) if value]
+        if given:
+            typer.echo(f"Error: --csv holds every matching artifact and takes no {', '.join(given)}.", err=True)
+            raise typer.Exit(2)
+        if as_json:
+            typer.echo("Error: choose one of --csv and --json.", err=True)
+            raise typer.Exit(2)
+    if every and cursor:
+        typer.echo("Error: --all starts from the first page and takes no --cursor.", err=True)
+        raise typer.Exit(2)
+    params: dict = {"q": query, "window": window, "sort": sort, "direction": "desc" if descending else "asc"}
+    for name, option, values in (
+        ("sharing", "--sharing", sharing),
+        ("owner_state", "--owner-state", owner_state),
+        ("status", "--status", status),
+        ("kind", "--kind", kind),
+    ):
+        picked = _choices(option, values)
+        if picked:
+            params[name] = picked
+    for name, value in (
+        ("guests", guests),
+        ("live_data", live_data),
+        ("max_opens", max_opens),
+        ("inactive_days", inactive_days),
+        ("min_age_days", min_age_days),
+    ):
+        if value is not None:
+            params[name] = value
+    if owner:
+        params["owner"] = owner
+    if as_csv:
+        with api_get_stream(f"{_BASE}/inventory", params={**params, "format": "csv"}, timeout=300.0) as resp:
+            if resp.status_code != 200:
+                resp.read()
+                _fail(resp)
+            sink = sys.stdout.buffer
+            for chunk in resp.iter_bytes():
+                sink.write(chunk)
+            sink.flush()
+            as_of = resp.headers.get("X-Export-As-Of") or "not reported"
+        typer.echo(f"as of: {as_of}", err=True)
+        typer.echo("source: server", err=True)
+        return
+    if limit is not None:
+        params["limit"] = limit
+    if every:
+        body = _inventory_all(params)
+    else:
+        body = _inventory_page(params, cursor)
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+        return
+    _echo_inventory(body)
 
 
 @admin_artifacts_app.command("data-approvals", rich_help_panel=_PANEL_OPERATIONS)

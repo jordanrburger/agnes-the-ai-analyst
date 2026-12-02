@@ -381,9 +381,16 @@ def _data_app_jobs_enabled() -> bool:
     return jobs_enabled()
 
 
+def _brain_score_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("brain_score"))
+
+
 GUARDS: dict[str, Callable[[], bool]] = {
     "knowledge": lambda: get_knowledge_enabled(),
     "knowledge_decisions": lambda: get_knowledge_enabled() and company_decisions_available(),
+    "knowledge_brain_score": lambda: get_knowledge_enabled() and _brain_score_enabled(),
     "knowledge_digests": get_knowledge_digests_ui_enabled,
     "studio": get_studio_enabled,
     "issue_reports": issue_reporting_available,
@@ -442,6 +449,7 @@ NOT_FOUND_GUARDS: Final = frozenset(
         "knowledge",
         "brain_learned",
         "knowledge_decisions",
+        "knowledge_brain_score",
         "agnes_features",
         "artifact_web_editor",
         "artifact_sheets",
@@ -1588,6 +1596,15 @@ def _schedule_proposal_owned(proposal_id: str, user: dict[str, Any]) -> bool:
         return False
 
 
+def _brain_score_set_exists(set_id: str, _user: dict[str, Any]) -> bool:
+    from src.repositories import RequiresPostgresBackend, brain_score_repo
+
+    try:
+        return brain_score_repo().get_set(set_id) is not None
+    except RequiresPostgresBackend:
+        return False
+
+
 def _semantic_object_exists(slug: str, object_id: str, user: dict[str, Any], query: Mapping[str, str]) -> bool:
     from contextlib import contextmanager
 
@@ -1737,6 +1754,7 @@ ENTITIES: dict[str, EntityLookup] = {
         not_found="decision_not_found",
         splat_exists=_company_decision_readable,
     ),
+    "brain_score_set": EntityLookup(exists=_brain_score_set_exists, not_found="set_not_found"),
     "decision_request": EntityLookup(exists=_decision_request_readable, not_found="request_not_found"),
     "decision_offer": EntityLookup(exists=_decision_offer_readable, not_found="offer_not_found"),
     "decision_item": EntityLookup(exists=_decision_item_shaped, not_found="item_not_found"),
@@ -2405,6 +2423,7 @@ def build_bootstrap(
         "connect_page": bool(switch_value("connect_page")),
         "diagram_full_screen": bool(switch_value("diagram_full_screen")),
         "better_search": bool(switch_value("better_search")),
+        "brain_score": bool(switch_value("brain_score")),
     }
     if any(switches.values()) or (uid is not None and route.path == "/dashboard"):
         bootstrap["switches"] = switches
