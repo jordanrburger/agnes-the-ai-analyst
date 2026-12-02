@@ -1154,7 +1154,7 @@ The Space where one Brain reads company memory as Brain Pages: **Brain · Compan
 _Avoid_: Brain (the rail destination), knowledge base, wiki, Area
 
 **Brain Page**:
-One page about one subject, such as MRR, written by Agnes for people in plain prose as a Markdown page from at least three Memory Items (fewer when one is a whole procedure), with a short "In short" at the top. Brain Pages have origin `brain`, live apart from ordinary artifacts and are listed under the Brain menu. Where two people disagree, it says so and who said what. Under Brain autopilot it can end with a short part for definitions of its subject that nobody has settled yet, which are not facts. Agnes publishes and rewrites it when its memory changes; people never edit it, they comment.
+One page about one subject, such as MRR, written by Agnes for people in plain prose as a Markdown page from at least three Memory Items (fewer when one is a whole procedure), with a short "In short" at the top. Brain Pages have origin `brain`, live apart from ordinary artifacts and are listed under the Brain menu. Where two people disagree, it says so and who said what. Under Brain autopilot it can end with a short part for definitions of its subject that nobody has settled yet, which are not facts. Agnes publishes and rewrites it when its memory changes; people never edit it, they comment. The facts of subjects with fewer items share one page per Brain, **General**, until their subject has three and gets its own page.
 _Avoid_: Topic Page, Area, wiki page, article, Topic (a business concept in Brain)
 
 **What the Brain learned**:
