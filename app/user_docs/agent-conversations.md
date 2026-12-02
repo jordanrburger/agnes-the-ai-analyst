@@ -8,8 +8,8 @@ requires: agent_conversations
 
 ## One conversation per agent
 
-An agent is not a topic. When your administrator has turned on agent
-conversations, you have one **main conversation** with each agent you can run:
+An agent is not a topic. Unless your administrator turned agent
+conversations off, you have one **main conversation** with each agent you can run:
 your own agents and the ones shared with you. It is created the first time you
 talk to the agent and from then on every time you come back you continue the
 same one, with everything said so far still there.
@@ -33,19 +33,15 @@ agnes chat revenue-analyst
 agnes chat revenue-analyst --new
 ```
 
-Where agent conversations are not turned on, `agnes chat <agent>` opens a new
-session each time, as it always has.
-
 `agnes chat conversations` lists your main conversation with each agent, with
 its open topics under it, and marks with a `*` what has something you have not
 read. `agnes chat conversations <agent>` lists your conversation
 with that one agent, marked `*`, with the id `agnes chat conversation-runs
---session` takes. Where agent conversations are not turned on, it lists every
-web chat you had with that agent instead, newest first. `agnes chat conversation read <agent> --seq N` marks the conversation read
+--session` takes. `agnes chat conversation read <agent> --seq N` marks the conversation read
 up to the agent's post number `N`; it never marks a topic. A program that shows
 your conversation takes `N` from `agent_post_seq` in what it displayed, for
 example in `agnes chat transcript <id> --json`, so nothing you have not seen is
-marked read. Where the simple agents list is on, `agnes chat conversation unread <agent>`
+marked read. Unless the simple agents list is turned off, `agnes chat conversation unread <agent>`
 marks it unread again, as **Mark as unread** on the Agents page does. Add `--json` to any of these commands for the raw data.
 
 Where your administrator has also turned on topics, you can keep several topics with an agent next to the main conversation, see [Topics with an agent](/documentation/agent-topics).

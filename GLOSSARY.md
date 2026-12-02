@@ -2397,8 +2397,8 @@ A person's change to a Background Run's task. Requested means the change is reco
 _Avoid_: Steering (the internal transport name), replacement run, follow-up
 
 **Agent Panel**:
-The side panel that shows one agent: its role and description, what it can reach and who owns it, and for its owner links on to the agent builder and their team channels with it. It opens from the agent's name in a conversation and from an agent's card on the agents page, with or without a conversation, and what it shows depends on who is looking: the owner, someone the agent is shared with, or an admin inspecting it. Someone who only belongs to a Chat Channel with the agent gets no panel. Exists only where the agent panel is turned on.
-_Avoid_: Agent details, agent drawer, agent profile (that is the agent's definition the owner edits in the builder), inspector
+The side panel that shows one agent: its role and description, what it can reach and who owns it, and for its owner the controls to set the agent up and their team channels with it. It opens from the agent's name in a conversation and from an agent's card on the agents page, with or without a conversation, and what it shows depends on who is looking: the owner, someone the agent is shared with, or an admin inspecting it. Someone who only belongs to a Chat Channel with the agent gets no panel. Exists only where the agent panel is turned on.
+_Avoid_: Agent details, agent drawer, agent profile (that is the agent's definition the owner edits in the panel or by asking the agent), inspector
 
 **New Agent**:
 The name an agent made with + carries until its owner tells it its job; the agent then names itself after the job. A New Agent nobody wrote to is removed after a day.

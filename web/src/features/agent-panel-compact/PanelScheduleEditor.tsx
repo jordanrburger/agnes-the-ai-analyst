@@ -2,9 +2,9 @@ import { useEffect, useRef, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import { StateView } from '../../patterns'
 import { ScheduleForm } from '../agent-builder/ScheduleForm'
-import { useBuilderSchedules } from '../agent-builder/useBuilderSchedules'
+import { focusField, useBuilderSchedules } from '../agent-builder/useBuilderSchedules'
 
-export type ScheduleTarget = { kind: 'new' } | { kind: 'edit'; id: string }
+export type ScheduleTarget = { kind: 'new' } | { kind: 'edit'; id: string; focus?: 'prompt' }
 
 export function PanelScheduleEditor({
   api,
@@ -24,6 +24,7 @@ export function PanelScheduleEditor({
   const loaded = useRef<string | null>(null)
   const wasBusy = useRef(false)
   const editId = target.kind === 'edit' ? target.id : null
+  const promptFirst = target.kind === 'edit' && target.focus === 'prompt'
   const row = editId ? state.rows?.find((r) => r.id === editId) : undefined
 
   const loadedEnabled = useRef<boolean | null>(null)
@@ -33,13 +34,14 @@ export function PanelScheduleEditor({
       loaded.current = row.id
       loadedEnabled.current = row.enabled
       state.startEdit(row)
+      if (promptFirst) focusField(() => state.promptRef.current)
       return
     }
     if (loadedEnabled.current === row.enabled) return
     const held = loadedEnabled.current
     loadedEnabled.current = row.enabled
     state.setDraft((draft) => (draft.enabled === held ? { ...draft, enabled: row.enabled } : draft))
-  }, [row, state])
+  }, [row, state, promptFirst])
 
   useEffect(() => {
     if (wasBusy.current && !state.busy && !state.error) onDone(true)

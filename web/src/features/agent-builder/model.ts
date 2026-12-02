@@ -1,6 +1,5 @@
 import type { components } from '../../api/schema'
 import { parseToolsHealth, type ToolsHealth } from './ingredients'
-import { builderRetired } from '../agents-list/model'
 
 export type PageContext = components['schemas']['AgentBuilderPageContext']
 export type KnowledgeSource = components['schemas']['KnowledgeSource']
@@ -273,12 +272,8 @@ export const sharingChip = (row: Pick<IndexRow, 'sharing'> | undefined): string 
     .map((chip) => chip.label)
     .join(', ')
 
-export function addressHint(status: AgentStatusWord): string {
-  if (builderRetired())
-    return 'Taken from its first name. Renaming keeps it, so scripts keep working.'
-  return status === 'ready'
-    ? 'Set when you marked it ready.'
-    : 'Follows the name until you mark it ready.'
+export function addressHint(_status: AgentStatusWord): string {
+  return 'Taken from its first name. Renaming keeps it, so scripts keep working.'
 }
 
 export const displayName = (agent: Pick<WorkingCopy, 'name'>, fallback: string): string =>

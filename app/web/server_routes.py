@@ -203,13 +203,8 @@ async def artefacts_redirect():
 
 @router.get("/agents/templates", include_in_schema=False)
 @router.get("/agents/templates/{template_id}", include_in_schema=False)
-def agent_templates_address(request: Request, template_id: str = "") -> RedirectResponse:
-    query = [
-        ("view", "templates"),
-        *((("tpl", template_id),) if template_id else ()),
-        *((k, v) for k, v in request.query_params.multi_items() if k not in ("view", "tpl", "open")),
-    ]
-    return RedirectResponse(f"/agents?{urlencode(query)}", status_code=307)
+def agent_templates_address(template_id: str = "") -> RedirectResponse:
+    return RedirectResponse("/agents", status_code=307)
 
 
 @router.get("/agents/{agent_id}", include_in_schema=False)

@@ -90,6 +90,7 @@ def _enable_chat(web_client, monkeypatch):
     import app.auth.access as access
 
     monkeypatch.setattr(access, "has_explicit_grant", lambda *a, **k: True)
+    monkeypatch.setattr("app.chat.agent_conversations.conversations_enabled", lambda: False)
     web_client.app.state.chat_config = SimpleNamespace(enabled=True)
 
 

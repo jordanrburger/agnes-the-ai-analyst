@@ -83,12 +83,7 @@ import { useVoiceFrames } from './useVoiceFrames'
 import { useVoiceRefresh } from './useVoiceRefresh'
 import { VoiceCallBar } from './VoiceCallBar'
 import { callTarget } from './voiceAgent'
-import {
-  agentPageMenu,
-  ARTIFACT_WATCHING_LABEL,
-  openAgentRunDetails,
-  personalAgentSettingsHref,
-} from './agentPage'
+import { agentPageMenu, openAgentRunDetails } from './agentPage'
 import { useTopicFirstShowRun } from './useTopicFirstShowRun'
 import {
   afterNextPaint,
@@ -247,7 +242,6 @@ import { ConversationHistory } from './ConversationHistory'
 import { guardOn, type Bootstrap } from '../../bootstrap'
 import { waitingOn } from './waitingOn'
 import { ChatLoading } from './ChatLoading'
-import { builderRetired } from '../agents-list/model'
 import {
   computerHintFor,
   rememberComputerHint,
@@ -539,7 +533,6 @@ export const ChatPage = ({
       (!lookupThread ||
         (!rail.isPending && (railRow !== undefined || !topicsOn || !topic.isPending))))
   const newestFirst = threadKind === 'main' || threadKind === 'topic'
-  const personal = railRow?.is_personal_agent === true
   const patchTopic = useMutation({
     mutationFn: (body: { title?: string; closed?: boolean }) =>
       client.patchTopic(chatId ?? '', body),
@@ -1918,14 +1911,6 @@ export const ChatPage = ({
           label: 'Copy transcript',
           onSelect: () => void copyTranscript(client, chatId, title, agent.label, newestFirst),
         },
-        ...(personal && !panelInParent && !builderRetired()
-          ? [
-              {
-                label: ARTIFACT_WATCHING_LABEL,
-                href: personalAgentSettingsHref(railRow?.agent_id),
-              },
-            ]
-          : []),
         ...pageMenu.map((item, i) => (i === 0 ? { ...item, separator: true } : item)),
         ...topicMenuTail(topicMenu),
       ]

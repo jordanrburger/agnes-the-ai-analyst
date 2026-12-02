@@ -12890,12 +12890,11 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
         "agent_conversations_enabled": {
             "kind": "bool",
-            "default": _flag_default("features", "agent_conversations_enabled", False),
+            "default": _flag_default("features", "agent_conversations_enabled", True),
             "hint": (
                 "Agent conversations: one main conversation per person and agent that keeps its full history "
-                "and renews its sandbox between turns. OFF keeps every agent chat a separate session and the "
-                "conversation routes answer 409 agent_conversations_disabled. Turn on only once every gateway, "
-                "API process and worker runs a release that carries it."
+                "and renews its sandbox between turns. ON by default. OFF keeps every agent chat a separate "
+                "session and the conversation routes answer 409 agent_conversations_disabled."
             ),
         },
         "agent_panel_enabled": {
@@ -13393,22 +13392,12 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "narrowed by the tool allowlist. OFF by default. Takes effect on the next request."
             ),
         },
-        "agent_builder_retired": {
-            "kind": "bool",
-            "default": _flag_default("features", "agent_builder_retired", False),
-            "hint": (
-                "Retire the agent builder: + creates an agent that names itself after its job, the agent panel "
-                "sets it up and the rest is changed by asking the agent in its chat; builder links open the "
-                "agent's chat. OFF by default. "
-                "Takes effect on the next page load."
-            ),
-        },
         "simple_agents_list": {
             "kind": "bool",
-            "default": _flag_default("features", "simple_agents_list", False),
+            "default": _flag_default("features", "simple_agents_list", True),
             "hint": (
                 "Simple agents list: Agnes first with her own conversation, then your agents by recent activity, "
-                "rename and delete in a row menu. OFF by default. Takes effect on the next page load."
+                "rename and delete in a row menu. ON by default. Takes effect on the next page load."
             ),
         },
         "agent_first_prompts": {
@@ -13438,10 +13427,10 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
         "agent_chat_setup": {
             "kind": "bool",
-            "default": _flag_default("features", "agent_chat_setup", False),
+            "default": _flag_default("features", "agent_chat_setup", True),
             "hint": (
                 "A person asks an agent in a live chat to create a new agent for them, and it is created at once. "
-                "OFF by default. Takes effect on the next request."
+                "ON by default. Takes effect on the next request."
             ),
         },
         "chat_artifact_sharing": {
@@ -13722,7 +13711,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("features", "agent_instruction_history", False),
             "hint": (
-                "Show each agent's owner every earlier version of its instructions in the builder, the CLI and "
+                "Show each agent's owner every earlier version of its instructions in the CLI and "
                 "the API, and let them restore one. Versions are recorded whether this is on or off. OFF by "
                 "default. Takes effect on the next request."
             ),
@@ -16595,6 +16584,9 @@ _RETIRED_CONFIG_KEYS: dict[tuple[str, ...], str] = {
     ("mcp", "source_url_runtime_enforce"): (
         "it is ignored; credentialed HTTP and SSE MCP calls always check the source url's scheme and literal IP. "
         "Send null to remove a leftover value."
+    ),
+    ("features", "agent_builder_retired"): (
+        "it is ignored; the agent builder is gone on every instance. Send null to remove a leftover value."
     ),
     ("features", "agents_inbox_next_enabled"): (
         "it is ignored; the Agents and Inbox workflow is on every instance. Send null to remove a leftover value."

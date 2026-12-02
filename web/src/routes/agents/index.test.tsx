@@ -134,43 +134,6 @@ const OWN_TEMPLATE = {
   pending_review: false,
 }
 
-const OWN_DETAIL = {
-  ...OWN_TEMPLATE,
-  section: 'mine',
-  instructions:
-    'You check the month-end close.\n\nHow to work:\n1. Confirm the month.\n2. List gaps.\n3. Cite sources.',
-  greeting: 'Which month should I check?',
-  tone: 'concise',
-  category: 'Finance',
-  suggested_schedule: {
-    cadence: 'cron 0 7 1 * *',
-    text: 'Monthly on the 1st at 07:00 UTC',
-    prompt: 'Check the close.',
-  },
-  suggested_data: [{ name: 'Finance ledger', package_id: 'p1' }],
-  suggested_data_names: ['Finance ledger'],
-  shared_with: [],
-  waiting_for: ['Sales Ops'],
-  declined_for: [],
-  source_agent_state: 'linked',
-}
-
-const BUILTIN_DETAIL = {
-  id: 'builtin:account-brief',
-  name: 'Account brief',
-  description: 'Pulls one page',
-  owner_name: null,
-  access: 'builtin',
-  used_count: 0,
-  section: 'builtin',
-  instructions: 'You prepare a one-page brief on a single customer account.',
-  greeting: 'Which account are you meeting with?',
-  tone: 'friendly',
-  category: 'Customer success',
-  suggested_schedule: null,
-  suggested_data: [],
-}
-
 const TEMPLATE_SECTIONS = [
   {
     key: 'team',
@@ -521,10 +484,7 @@ describe('AgentsPage', () => {
   it('offers Edit on a draft instead of a chat', async () => {
     mount({}, '/agents?open=a3')
     await screen.findByRole('heading', { name: 'Scratch' })
-    expect(screen.getByRole('link', { name: 'Edit' })).toHaveAttribute(
-      'href',
-      '/agents/build?open=a3',
-    )
+    expect(screen.getByRole('link', { name: 'Edit' })).toHaveAttribute('href', '/agents?open=a3')
     expect(screen.queryByRole('link', { name: 'Start a conversation' })).toBeNull()
   })
 
@@ -818,205 +778,7 @@ describe('AgentsPage', () => {
     )
   })
 
-  it('opens a template that is not yours on its own page in the Templates view', async () => {
-    mount(
-      {
-        'GET /api/v1/agent-templates': () => json({ sections: TEMPLATE_SECTIONS }),
-        'GET /api/v1/agent-templates/builtin%3Aaccount-brief': () => json(BUILTIN_DETAIL),
-      },
-      '/agents?view=templates&tpl=builtin:account-brief',
-    )
-    const page = await screen.findByRole('article', { name: 'Account brief' })
-    expect(screen.queryByRole('dialog', { name: 'New agent' })).toBeNull()
-    expect(await within(page).findByRole('link', { name: 'Use template' })).toHaveAttribute(
-      'href',
-      '/agents/build?template=builtin%3Aaccount-brief',
-    )
-    expect(within(page).getByText('From Agnes')).toBeInTheDocument()
-    expect(
-      within(page).getByText('Which account are you meeting with?', { exact: false }),
-    ).toBeInTheDocument()
-    expect(within(page).getByText('Customer success')).toBeInTheDocument()
-    expect(within(page).queryByRole('button', { name: 'Edit template' })).toBeNull()
-    const views = screen.getByRole('radiogroup', { name: 'Show agents' })
-    expect(within(views).getByRole('radio', { name: 'Templates' })).toBeChecked()
-  })
-
-  it('opens a shared template link even when it is not in your list yet', async () => {
-    mount(
-      {
-        'GET /api/v1/agent-templates': () => json({ sections: TEMPLATE_SECTIONS }),
-        'GET /api/v1/agent-templates/e77': () =>
-          json({
-            ...BUILTIN_DETAIL,
-            id: 'e77',
-            name: 'Pipeline review',
-            section: 'team',
-            owner_name: 'Finn Okafor',
-            access: 'groups',
-          }),
-      },
-      '/agents?view=templates&tpl=e77',
-    )
-    const page = await screen.findByRole('article', { name: 'Pipeline review' })
-    expect(within(page).getByText('Made by Finn Okafor')).toBeInTheDocument()
-  })
-
-  it('says so when a template link points at a template you cannot open', async () => {
-    const { history } = mount(
-      {
-        'GET /api/v1/agent-templates': () => json({ sections: TEMPLATE_SECTIONS }),
-        'GET /api/v1/agent-templates/gone': () =>
-          json({ detail: { code: 'template_not_found', message: 'Template not found' } }, 404),
-      },
-      '/agents?view=templates&tpl=gone',
-    )
-    await waitFor(() =>
-      expect(toastMock).toHaveBeenCalledWith(
-        "We couldn't find that template. It may have been deleted or not shared with you.",
-      ),
-    )
-    await waitFor(() => expect(history.location.search).not.toContain('tpl='))
-  })
-
-  it('lists every template you can use in the Templates view, yours first', async () => {
-    mount(
-      {
-        'GET /api/v1/agent-templates': () => json({ sections: TEMPLATE_SECTIONS }),
-        'GET /api/v1/agent-templates/e1': () => json(OWN_DETAIL),
-      },
-      '/agents?view=templates&tpl=e1',
-    )
-    expect(
-      await screen.findByRole('heading', { name: 'Close watcher', level: 2 }),
-    ).toBeInTheDocument()
-    const list = screen.getByRole('region', { name: 'Yours' }).parentElement!
-    expect(
-      within(list)
-        .getAllByRole('region')
-        .map((r) => r.getAttribute('aria-label')),
-    ).toEqual(['Yours', 'From your team', 'From Agnes'])
-    const yours = screen.getByRole('region', { name: 'Yours' })
-    expect(within(yours).getByText('Private')).toBeInTheDocument()
-    expect(within(yours).getByText('Waiting for approval: Sales Ops')).toBeInTheDocument()
-    expect(
-      within(screen.getByRole('region', { name: 'From your team' })).getByText('Used by 6'),
-    ).toBeInTheDocument()
-    const page = screen.getByRole('article', { name: 'Close watcher' })
-    expect(within(page).getByText('Made by you · Used by 3')).toBeInTheDocument()
-    expect(within(page).getByText('Sales Ops', { selector: 'dd *, dd' })).toBeInTheDocument()
-    expect(within(page).getByText('Monthly on the 1st at 07:00 UTC')).toBeInTheDocument()
-    expect(within(page).getByText('Finance ledger')).toBeInTheDocument()
-    expect(within(page).getByText('“Which month should I check?”')).toBeInTheDocument()
-    expect(within(page).getByRole('button', { name: 'Edit template' })).toBeInTheDocument()
-  })
-
-  it('filters the Templates view by category', async () => {
-    mount(
-      {
-        'GET /api/v1/agent-templates': () =>
-          json({
-            sections: TEMPLATE_SECTIONS.map((section) => ({
-              ...section,
-              templates: section.templates.map((t) => ({
-                ...t,
-                category: t.id === 't1' ? 'Finance' : 'Sales',
-              })),
-            })),
-            categories: ['Finance', 'Sales'],
-          }),
-        'GET /api/v1/agent-templates/t1': () =>
-          json({ ...BUILTIN_DETAIL, id: 't1', name: 'Revenue digest', section: 'team' }),
-      },
-      '/agents?view=templates&category=Finance',
-    )
-    expect(await screen.findByRole('region', { name: 'From your team' })).toBeInTheDocument()
-    expect(screen.queryByRole('region', { name: 'Yours' })).toBeNull()
-    expect(screen.queryByRole('region', { name: 'From Agnes' })).toBeNull()
-    expect(
-      screen.getByRole('button', { name: /Edit filter — Category: Finance/ }),
-    ).toBeInTheDocument()
-  })
-
-  it('shows Templates as a view next to the agent views', async () => {
-    const { history } = mount({
-      'GET /api/v1/agent-templates': () => json({ sections: TEMPLATE_SECTIONS }),
-    })
-    await screen.findAllByText('Close checker')
-    const views = screen.getByRole('radiogroup', { name: 'Show agents' })
-    expect(
-      within(views)
-        .getAllByRole('radio')
-        .map((r) => r.textContent),
-    ).toEqual(['All', 'Needs you1', 'Scheduled', 'Templates'])
-    await userEvent.click(within(views).getByRole('radio', { name: 'Templates' }))
-    await waitFor(() => expect(history.location.search).toContain('view=templates'))
-  })
-
-  it('closes the gallery when Browse all templates opens the Templates view', async () => {
-    const { history } = mount({
-      'GET /api/v1/agent-templates': () => json({ sections: TEMPLATE_SECTIONS }),
-    })
-    await screen.findAllByText('Close checker')
-    await userEvent.click(screen.getByRole('button', { name: 'New agent' }))
-    const dialog = await screen.findByRole('dialog', { name: 'New agent' })
-    await userEvent.click(within(dialog).getByRole('link', { name: 'Browse all templates (3)' }))
-    await waitFor(() => expect(history.location.search).toContain('view=templates'))
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New agent' })).toBeNull())
-  })
-
-  it('opens the gallery from New agent with templates by group, and Start blank in one click', async () => {
-    mount({
-      'GET /api/v1/agent-templates': () => json({ sections: TEMPLATE_SECTIONS }),
-      'GET /api/v1/agent-templates/t1': () =>
-        json({
-          ...BUILTIN_DETAIL,
-          id: 't1',
-          name: 'Revenue digest',
-          section: 'team',
-          greeting: 'Ready for the revenue digest.',
-        }),
-    })
-    await screen.findAllByText('Close checker')
-    await userEvent.click(screen.getByRole('button', { name: 'New agent' }))
-    const dialog = await screen.findByRole('dialog', { name: 'New agent' })
-    expect(within(dialog).getByLabelText('Describe the job')).not.toHaveFocus()
-    expect(
-      within(dialog)
-        .getAllByRole('group')
-        .map((g) => g.getAttribute('aria-label')),
-    ).toEqual(['Yours', 'From your team', 'From Agnes'])
-    const team = within(dialog).getByRole('option', { name: /Revenue digest/ })
-    expect(team).toHaveTextContent('Weekly revenue summary')
-    expect(team).toHaveTextContent('Used by 6')
-    expect(within(dialog).getByRole('option', { name: /Close watcher/ })).toHaveTextContent(
-      'Used by 3',
-    )
-    expect(within(dialog).getByRole('option', { name: /Account brief/ })).not.toHaveTextContent(
-      'Agnes',
-    )
-    expect(within(dialog).queryByRole('link', { name: 'Use template' })).toBeNull()
-    expect(within(dialog).getByRole('link', { name: 'Browse all templates (3)' })).toHaveAttribute(
-      'href',
-      '/agents?view=templates',
-    )
-    expect(within(dialog).getByRole('link', { name: 'Start blank' })).toHaveAttribute(
-      'href',
-      '/agents/build?new=1',
-    )
-
-    await userEvent.click(team)
-    expect(team).toHaveAttribute('aria-selected', 'true')
-    expect(await within(dialog).findByText('“Ready for the revenue digest.”')).toBeInTheDocument()
-    expect(within(dialog).getByText('Made by Tomas Berg · Used by 6')).toBeInTheDocument()
-    expect(within(dialog).getByRole('heading', { name: 'Instructions' })).toBeInTheDocument()
-    expect(within(dialog).getByRole('link', { name: 'Use template' })).toHaveAttribute(
-      'href',
-      '/agents/build?template=t1',
-    )
-  })
-
-  it('creates a New agent in one click once the builder is retired', async () => {
+  it('creates a New agent in one click when chat setup is on', async () => {
     const bodies: unknown[] = []
     mount(
       {
@@ -1027,7 +789,7 @@ describe('AgentsPage', () => {
       },
       PAGE,
       false,
-      { plugins_destination: false, agent_builder_retired: true, agent_chat_setup: true },
+      { plugins_destination: false, agent_chat_setup: true },
     )
     await screen.findAllByText('Close checker')
     await userEvent.click(screen.getByRole('button', { name: 'New agent' }))
@@ -1035,184 +797,44 @@ describe('AgentsPage', () => {
     expect(screen.queryByRole('dialog', { name: 'New agent' })).toBeNull()
   })
 
+  it('asks for a name when chat setup is off, and never links to the builder', async () => {
+    const bodies: unknown[] = []
+    mount(
+      {
+        'POST /api/v1/agents': async (req) => {
+          bodies.push(await req.json())
+          return json({ id: 'new1', name: 'Weekly digest' }, 201)
+        },
+      },
+      PAGE,
+      false,
+      { plugins_destination: false, agent_chat_setup: false },
+    )
+    await screen.findAllByText('Close checker')
+    await userEvent.click(screen.getByRole('button', { name: 'New agent' }))
+    const dialog = await screen.findByRole('dialog', { name: 'New agent' })
+    await userEvent.type(within(dialog).getByRole('textbox'), 'Weekly digest')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Create' }))
+    await waitFor(() =>
+      expect(bodies).toEqual([expect.objectContaining({ name: 'Weekly digest' })]),
+    )
+    expect(document.querySelector('a[href^="/agents/build"]')).toBeNull()
+  })
+
   it.each(['/agents?from_template=1', '/agents?view=templates&tpl=t1'])(
-    'offers no templates once the builder is retired: %s',
+    'offers no templates: %s',
     async (entry) => {
       mount(
         { 'GET /api/v1/agent-templates': () => json({ sections: TEMPLATE_SECTIONS }) },
         entry,
         false,
-        { plugins_destination: false, agent_builder_retired: true, agent_chat_setup: true },
+        { plugins_destination: false, agent_chat_setup: true },
       )
       await screen.findAllByText('Close checker')
       expect(screen.queryByRole('dialog', { name: 'New agent' })).toBeNull()
       expect(screen.queryByText('Revenue digest')).toBeNull()
     },
   )
-
-  it('drafts an agent from a described job in the gallery', async () => {
-    const assign = vi.fn()
-    vi.stubGlobal('location', { ...window.location, assign, replace: vi.fn() })
-    mount()
-    await screen.findAllByText('Close checker')
-    await userEvent.click(screen.getByRole('button', { name: 'New agent' }))
-    const dialog = await screen.findByRole('dialog', { name: 'New agent' })
-    expect(within(dialog).getByRole('link', { name: 'Start blank' })).toBeInTheDocument()
-    expect(within(dialog).getByRole('button', { name: 'Build it' })).toHaveAttribute(
-      'aria-disabled',
-      'true',
-    )
-    await userEvent.type(within(dialog).getByLabelText('Describe the job'), 'List stale deals')
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Build it' }))
-    expect(assign).toHaveBeenCalledWith('/agents/build?new=1')
-    expect(sessionStorage.getItem('agnes.agentBuilder.brief')).toBe('List stale deals')
-  })
-
-  it('opens the gallery from a from_template link', async () => {
-    mount({}, '/agents?from_template=1')
-    expect(await screen.findByRole('dialog', { name: 'New agent' })).toBeInTheDocument()
-  })
-
-  const ownTemplate = (calls: string[]) => {
-    let sections = TEMPLATE_SECTIONS
-    mount(
-      {
-        'GET /api/v1/agent-templates': () => json({ sections }),
-        'GET /api/v1/agent-templates/e1': () => json(OWN_DETAIL),
-        'PATCH /api/v1/agent-templates/e1': async (req) => {
-          calls.push(`edit ${JSON.stringify(await req.json())}`)
-          return json({ ...OWN_TEMPLATE, name: 'Close watcher v2' })
-        },
-        'POST /api/v1/agent-templates/e1/update-from-agent': () => {
-          calls.push('update')
-          return json({ ...OWN_TEMPLATE, pending_review: false })
-        },
-        'DELETE /api/v1/agent-templates/e1': () => {
-          calls.push('delete')
-          sections = TEMPLATE_SECTIONS.map((section) =>
-            section.key === 'mine' ? { ...section, templates: [] } : section,
-          )
-          return new Response(null, { status: 204 })
-        },
-      },
-      '/agents?view=templates&tpl=e1',
-    )
-    return screen.findByRole('article', { name: 'Close watcher' })
-  }
-
-  it('edits your own template', async () => {
-    const calls: string[] = []
-    const page = await ownTemplate(calls)
-    expect(within(page).getByText('Close checker')).toBeInTheDocument()
-    await userEvent.click(within(page).getByRole('button', { name: 'Edit template' }))
-    const edit = await screen.findByRole('dialog', { name: 'Edit template' })
-    expect(within(edit).getByLabelText('Instructions')).toHaveValue(OWN_DETAIL.instructions)
-    const name = within(edit).getByLabelText('Name')
-    await userEvent.clear(name)
-    await userEvent.type(name, 'Close watcher v2')
-    const greeting = within(edit).getByLabelText('Greeting')
-    await userEvent.clear(greeting)
-    await userEvent.type(greeting, 'Which month?')
-    await userEvent.click(within(edit).getByRole('button', { name: 'Save' }))
-    await waitFor(() =>
-      expect(calls).toEqual([
-        `edit ${JSON.stringify({ name: 'Close watcher v2', greeting: 'Which month?' })}`,
-      ]),
-    )
-  })
-
-  it('updates your own template from its agent', async () => {
-    const calls: string[] = []
-    const page = await ownTemplate(calls)
-    await userEvent.click(within(page).getByRole('button', { name: 'Update from agent' }))
-    const confirm = await screen.findByRole('dialog', {
-      name: 'Update “Close watcher” from “Close checker”?',
-    })
-    await userEvent.click(within(confirm).getByRole('button', { name: 'Update template' }))
-    await waitFor(() => expect(calls).toEqual(['update']))
-  })
-
-  it('deletes your own template', async () => {
-    const calls: string[] = []
-    await ownTemplate(calls)
-    await userEvent.click(screen.getByRole('button', { name: 'More actions for Close watcher' }))
-    await userEvent.click(await screen.findByRole('menuitem', { name: 'Delete' }))
-    const del = await screen.findByRole('dialog', { name: 'Delete “Close watcher”?' })
-    expect(del).toHaveTextContent(
-      'It was used 3 times. Agents already made from it keep working and don’t change.',
-    )
-    await userEvent.click(within(del).getByRole('button', { name: 'Delete' }))
-    await waitFor(() => expect(calls).toEqual(['delete']))
-    await waitFor(() => expect(screen.queryByRole('region', { name: 'Yours' })).toBeNull())
-  })
-
-  it('lets you choose another of your agents when the one it came from is gone', async () => {
-    const bodies: unknown[] = []
-    mount(
-      {
-        'GET /api/v1/agent-templates': () => json({ sections: TEMPLATE_SECTIONS }),
-        'GET /api/v1/agent-templates/e1': () =>
-          json({
-            ...OWN_DETAIL,
-            source_agent_id: null,
-            source_agent_name: null,
-            source_agent_state: 'gone',
-          }),
-        'POST /api/v1/agent-templates/e1/update-from-agent': async (req) => {
-          bodies.push(await req.json())
-          return json({
-            ...OWN_TEMPLATE,
-            source_agent_id: 'a1',
-            source_agent_name: 'Close checker',
-          })
-        },
-      },
-      '/agents?view=templates&tpl=e1',
-    )
-    const page = await screen.findByRole('article', { name: 'Close watcher' })
-    expect(within(page).getByText('The agent it came from was deleted')).toBeInTheDocument()
-    await userEvent.click(within(page).getByRole('button', { name: 'Choose an agent…' }))
-    const dialog = await screen.findByRole('dialog', {
-      name: 'Update “Close watcher” from one of your agents',
-    })
-    expect(within(dialog).getByRole('button', { name: 'Update template' })).toBeDisabled()
-    await userEvent.click(within(dialog).getByRole('combobox', { name: 'Agent' }))
-    await userEvent.click(await screen.findByRole('option', { name: 'Close checker' }))
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Update template' }))
-    await waitFor(() => expect(bodies).toEqual([{ agent_id: 'a1' }]))
-  })
-
-  it('shares a template through the same approval as agents', async () => {
-    mount(
-      {
-        'GET /api/v1/agent-templates': () =>
-          json({ sections: TEMPLATE_SECTIONS, share_approval_required: true }),
-        'GET /api/v1/agent-templates/e1': () => json(OWN_DETAIL),
-        'GET /api/sharing/groups': () =>
-          json([{ id: 'g_sales', name: 'Sales Ops', is_everyone: false }]),
-        'GET /api/sharing/store_entity/e1': () =>
-          json({
-            resource_type: 'store_entity',
-            resource_id: 'e1',
-            visibility: 'private',
-            group_ids: [],
-            pending_group_ids: ['g_sales'],
-            declined: [],
-          }),
-      },
-      '/agents?view=templates&tpl=e1',
-    )
-    const page = await screen.findByRole('article', { name: 'Close watcher' })
-    await userEvent.click(within(page).getByRole('button', { name: 'Share…' }))
-    const dialog = await screen.findByRole('dialog')
-    expect(await within(dialog).findByText('Sales Ops')).toBeInTheDocument()
-    expect(within(dialog).getAllByText('Waiting for approval').length).toBeGreaterThan(0)
-    expect(
-      within(dialog).getByText(
-        'Members can start their own agent from it. Their agents don’t change when you edit the template.',
-      ),
-    ).toBeInTheDocument()
-  })
 
   it('opens Share on a draft without publishing it, and marks it ready only on save', async () => {
     const calls: string[] = []
@@ -1254,38 +876,6 @@ describe('AgentsPage', () => {
     await waitFor(() => expect(calls).toEqual(['ready {"status":"ready"}', 'share ["g_fin"]']))
   })
 
-  it('saves an owned agent as a template and opens it in Templates', async () => {
-    const bodies: unknown[] = []
-    mount(
-      {
-        'POST /api/v1/agents/a1/template': async (req) => {
-          bodies.push(await req.json())
-          return json(
-            {
-              id: 'e9',
-              name: 'Close checker',
-              description: null,
-              owner_name: 'Dana',
-              access: 'private',
-              used_count: 0,
-            },
-            201,
-          )
-        },
-      },
-      '/agents?open=a1',
-    )
-    await screen.findByRole('heading', { name: 'Close checker' })
-    await userEvent.click(screen.getByRole('button', { name: 'Actions for Close checker' }))
-    await userEvent.click(await screen.findByRole('menuitem', { name: 'Save as template…' }))
-    await userEvent.click(await screen.findByRole('button', { name: 'Save template' }))
-    await waitFor(() =>
-      expect(bodies).toEqual([
-        expect.objectContaining({ name: 'Close checker', access: 'private' }),
-      ]),
-    )
-  })
-
   it("offers Start a conversation, then Edit, sharing and delete in an owned agent's menu", async () => {
     mount({}, '/agents?open=a1')
     await screen.findByRole('heading', { name: 'Close checker' })
@@ -1295,7 +885,7 @@ describe('AgentsPage', () => {
     const menu = await screen.findByRole('menu')
     expect(within(menu).getByRole('menuitem', { name: 'Edit' })).toHaveAttribute(
       'href',
-      '/agents/build?open=a1',
+      '/agents?open=a1',
     )
     expect(within(menu).queryByRole('menuitem', { name: 'Open builder' })).toBeNull()
     expect(within(menu).getByRole('menuitem', { name: 'Share…' })).toBeInTheDocument()
@@ -1349,85 +939,54 @@ describe('AgentsPage', () => {
     expect(screen.queryByRole('link', { name: /Close checker/ })).toBeNull()
   })
 
-  it('sends a link into a builder section on to the builder', async () => {
-    const replace = vi.fn()
-    vi.stubGlobal('location', { ...window.location, assign: vi.fn(), replace })
-    mount({}, '/agents?open=a2&section=schedules&schedule=s1')
-    await waitFor(() =>
-      expect(replace).toHaveBeenCalledWith('/agents/build?open=a2&section=schedules&schedule=s1'),
-    )
+  it('drops a builder section from the address and keeps the agent, schedule and request', async () => {
+    const { history } = mount({}, '/agents?open=a2&section=schedules&schedule=s1&ask=Hello')
+    await waitFor(() => expect(history.location.search).not.toContain('section'))
+    expect(history.location.search).toContain('open=a2')
+    expect(history.location.search).toContain('schedule=s1')
+    expect(history.location.search).toContain('ask=Hello')
   })
 
   it('welcomes someone with no agents across the whole page, Agnes not counted', async () => {
-    mount({
-      'GET /api/v1/agents/index': () =>
-        json({
-          agents: [agent({ id: 'agnes', slug: 'default', name: 'Default', is_default: true })],
-          attention_total: 0,
-          chat_enabled: true,
-          can_chat: true,
-          is_admin: false,
-        }),
-      'GET /api/v1/agent-templates': () =>
-        json({
-          sections: [
-            {
-              key: 'team',
-              templates: [
-                {
-                  id: 't1',
-                  name: 'Revenue digest',
-                  description: 'Weekly revenue summary',
-                  owner_name: 'Dana',
-                  access: 'everyone',
-                  used_count: 0,
-                },
-              ],
-            },
-          ],
-        }),
-    })
+    mount(
+      {
+        'GET /api/v1/agents/index': () =>
+          json({
+            agents: [agent({ id: 'agnes', slug: 'default', name: 'Default', is_default: true })],
+            attention_total: 0,
+            chat_enabled: true,
+            can_chat: true,
+            is_admin: false,
+          }),
+        'GET /api/v1/agent-templates': () =>
+          json({
+            sections: [
+              {
+                key: 'team',
+                templates: [
+                  {
+                    id: 't1',
+                    name: 'Revenue digest',
+                    description: 'Weekly revenue summary',
+                    owner_name: 'Dana',
+                    access: 'everyone',
+                    used_count: 0,
+                  },
+                ],
+              },
+            ],
+          }),
+      },
+      PAGE,
+      false,
+      { plugins_destination: false, agent_chat_setup: true },
+    )
     expect(await screen.findByLabelText('Describe a job')).toBeInTheDocument()
     expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1)
-    expect(await screen.findByRole('link', { name: 'Start blank' })).toHaveAttribute(
-      'href',
-      '/agents/build?new=1',
-    )
-    expect(await screen.findByRole('link', { name: /Revenue digest/ })).toHaveAttribute(
-      'href',
-      '/agents/build?template=t1',
-    )
+    expect(await screen.findByRole('button', { name: 'Start blank' })).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: /Revenue digest/ })).toBeNull()
     expect(screen.queryByRole('heading', { name: 'Agents' })).toBeNull()
     expect(screen.queryByText('Pick an agent to start a conversation.')).toBeNull()
-  })
-
-  it('hands a described job to the builder without putting it in the address', async () => {
-    const assign = vi.fn()
-    vi.stubGlobal('location', { ...window.location, assign, replace: vi.fn() })
-    mount({
-      'GET /api/v1/agents/index': () =>
-        json({
-          agents: [],
-          attention_total: 0,
-          chat_enabled: true,
-          can_chat: true,
-          is_admin: false,
-        }),
-    })
-    const field = await screen.findByLabelText('Describe a job')
-    expect(screen.getByRole('button', { name: 'Build it' })).toHaveAttribute(
-      'aria-disabled',
-      'true',
-    )
-    await userEvent.type(field, '{Enter}')
-    expect(assign).not.toHaveBeenCalled()
-    await userEvent.type(field, 'Summarise the pipeline every Monday')
-    await userEvent.click(screen.getByRole('button', { name: 'Build it' }))
-    expect(assign).toHaveBeenCalledWith('/agents/build?new=1')
-    expect(sessionStorage.getItem('agnes.agentBuilder.brief')).toBe(
-      'Summarise the pipeline every Monday',
-    )
-    sessionStorage.removeItem('agnes.agentBuilder.brief')
   })
 })
 
@@ -1517,7 +1076,10 @@ describe('AgentsPage list: order, status and empty states', () => {
   })
 
   it('says what each empty pill is for, without blaming filters', async () => {
-    const { unmount } = mount(index([SHARED]), '/agents?view=mine')
+    const { unmount } = mount(index([SHARED]), '/agents?view=mine', false, {
+      plugins_destination: false,
+      agent_chat_setup: true,
+    })
     expect(await screen.findByLabelText('Describe a job')).toBeInTheDocument()
     expect(screen.getAllByRole('button', { name: 'New agent' })).toHaveLength(1)
     expect(screen.queryByText('Pick an agent to start a conversation.')).toBeNull()
@@ -2166,13 +1728,6 @@ describe('AgentsPage landing', () => {
         "We couldn't open that agent. It may have been deleted or not shared with you.",
       ),
     )
-    await new Promise((r) => setTimeout(r, 30))
-    expect(opened(history)).toBeNull()
-  })
-
-  it('opens no agent in the Templates view', async () => {
-    const { history } = mount({}, '/agents?view=templates', true)
-    await screen.findByRole('radio', { name: 'Templates', checked: true })
     await new Promise((r) => setTimeout(r, 30))
     expect(opened(history)).toBeNull()
   })
