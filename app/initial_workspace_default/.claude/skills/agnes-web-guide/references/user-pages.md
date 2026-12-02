@@ -22,8 +22,7 @@ user sees there, and when to send them.
   search with no matches on one tab lists the tabs that have matches, plus
   Definitions and Plugins. A row opens a details panel beside the list. Skills, plugins and
   connections are on `/plugins`, hosted apps on `/apps`, agent templates in
-  the Agents page's *Templates* view (with the simple agents list on: **+**,
-  then **Start from a template**). What the Library holds depends
+  the Library (`agnes agent create --template`). What the Library holds depends
   on the instance's `named_browse_destinations` switch. **Switch off
   (default):** everything above, and an old `/library?view=skills`,
   `?view=connections` or `?section=skill|plugin|mcp_source` link forwards to
@@ -119,35 +118,29 @@ user sees there, and when to send them.
   each with Run now, and its run history, filterable by schedule; a run opens
   there with what happened and its transcript. A run stuck for over an hour
   can be stopped on the agent or dismissed on the run. Run outcomes need the
-  Postgres app-state backend. Where the admin switched on the simple agents
-  list (`simple_agents_list`), there are no views or Templates tab: the list
+  Postgres app-state backend. Unless the admin turned the simple agents
+  list off, there are no views: the list
   starts with Agnes (her own lasting conversation, never among Chats), then
   the user's agents by their newest message or finished run (a settings
   change doesn't move one), each with a one-line preview of its last
   message, an unread dot until it is opened, and a separate mark when it
   needs them; the ⋯ menu or a right-click holds Mark as unread, Rename and
-  Delete, **+** asks only for a name, and a magnifier opens search.
-- `/agents/build` — the agent builder (where the instance still has it): create a named, scoped agent over the
-  user's own stack — identity, knowledge, capabilities, surfaces,
-  schedules, boundaries. The model and other boundaries are admin-set
-  (shown read-only); issuing a PAT for calling the agent as an API happens
-  via the `agnes agent` CLI or the API, not on this page. When voice calls
-  are on, an agent that takes calls shows a *Call* button on its card, and
-  the owner's configuration pane has *Voice calls* (on/off, voice, language,
-  the phone number that reaches it, this month's usage) and *Instructions
-  from artifact* (follow an artifact's latest version instead of the typed
-  prompt; lists the artifact's Editors).
-- Where the instance retired the agent builder there is no builder or
-  settings page: `/agents/build` and `/agents/settings` open the agent's
-  chat (`/agents?open=<agent id>`). **+** on `/agents` creates a *New
-  agent* at once that asks for its job and names itself after it. The
-  agent's side panel sets it up (name, what it's for, instructions, what it
-  works with, schedules, where you reach it, Admin tools), and everything
-  else is changed by asking the agent in its chat. There is no *Save as
-  template*.
+  Delete, and a magnifier opens search. **+** creates a *New agent* at once
+  that asks for its job and names itself after it (where an admin turned
+  agent chat setup off, **+** asks for a name). The agent's side panel sets
+  it up: About (name, what it's for, Responsible for, instructions), Works
+  with (data, files, connections, skills, Git access, Admin tools), When it
+  runs (schedules and triggers with their address), Where you reach it (team
+  channels, voice calls) and Where it belongs. Everything else (instruction
+  sources, unattended approvals, allowed actions, run limits, runtime) is
+  changed by asking the agent in its chat; the CLI and API do the same.
+  There is no builder or settings page: `/agents/build` and
+  `/agents/settings` open the agent's chat (`/agents?open=<agent id>`). When
+  voice calls are on, an agent that takes calls shows a *Call* button on its
+  card.
 - `/agents/schedules` — an old address that now opens `/agents`; there is
   no separate schedules page. Schedules are added and edited in the
-  agent's side panel (or in the builder where it still exists).
+  agent's side panel, in *When it runs*.
 - `/home` — the landing hub. For a user whose workspace is not set up yet
   it walks through the install; once onboarded it is a shortcut hub.
 - `/artifacts` — every Artifact (self-contained HTML/Markdown

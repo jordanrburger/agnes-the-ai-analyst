@@ -2696,7 +2696,7 @@ What changes when that holds and no Claude credential exists:
   (`chat.copilot.choice.models`) refuses a Claude model added while chat has
   no Claude provider, with `422 chat_no_claude_provider` on that field. An
   agent create or a change of its `model` to a Claude model is refused with the
-  same code and reason; the agent builder has no model picker, so the refusal
+  same code and reason; the agent panel has no model picker, so the refusal
   is the only place this shows. `claude_model_refusal` in
   `app/api/server_config_ai_providers.py` decides it.
 - **Provider list.** The AI provider list drops chat's own Anthropic row

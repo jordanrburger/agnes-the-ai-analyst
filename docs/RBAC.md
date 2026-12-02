@@ -66,7 +66,7 @@ A declared `data_package` scope row stands for its member tables, and a
 declared `collection` row stands for the tables derived from it, both expanded
 LIVE per request, so a package edit or a new upload reaches every agent scoped
 to it without a re-save. A declared row only counts when the agent resolves it
-(its granter holds it, or an admin granted it). The `/agents` builder only ever
+(its granter holds it, or an admin granted it). The agent panel and the agent's chat only ever
 declares packages, memory domains and collections — never bare table ids — so
 an app-owned table reaches a `'selected'` agent only through a package.
 
