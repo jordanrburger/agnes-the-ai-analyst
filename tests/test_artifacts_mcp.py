@@ -82,6 +82,7 @@ def test_artifact_tools_registered():
         "artifact_code_review",
         "admin_artifacts_code_review",
         "admin_artifacts_overview",
+        "admin_artifacts_inventory",
         "admin_artifacts_public_link_off",
         "admin_artifacts_previews_retry",
     ):
