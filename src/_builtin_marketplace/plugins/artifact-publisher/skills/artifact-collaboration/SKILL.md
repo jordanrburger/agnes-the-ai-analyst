@@ -84,7 +84,8 @@ public reader URLs for existing Artifact Pages. See the publisher's
      say so: a password-protected link may still open in your user's
      browser, so ask them to paste the text or ask the owner to share it.
    - `status: "final"`: the content is frozen, but comments stay open
-     unless the author limited who can comment.
+     unless the author limited who can comment. `status: null` means the
+     instance does not use Draft/Final; nothing is frozen.
 2. **Discuss it with your user.** The comment is theirs; you draft it. Ask
    what they agree with, what they would change, what is missing. Send
    nothing they have not seen.
