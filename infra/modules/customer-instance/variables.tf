@@ -80,8 +80,10 @@ variable "prod_instance" {
     host script creates the pool on it when computers are turned on and
     recovers it from there after a VM replacement. A pool already on the boot
     disk stays there until an operator moves it (docs/computers.md → Move the
-    pool to a dedicated disk). The disk is
-    `prevent_destroy`, so a smaller size or 0 fails the plan; grow it only.
+    pool to a dedicated disk). Grow it only: a smaller size, or 0, makes
+    Terraform delete the disk with every computer's home on it, and it has no
+    snapshots. Move the homes off first (docs/computers.md → Retire the
+    dedicated disk).
     Same field on `dev_instances`.
   EOT
   type = object({

@@ -176,12 +176,29 @@ With `max_running` set, capacity is checked under a lock (`admit_start`). Size t
 
 ### Move the pool to a dedicated disk
 
-Only for a host that already has its pool on the boot disk; a host with the disk attached from the start needs none of this. An operator does this on the host; a session never does. Pause the host script for the whole move (remove its cron line), because it would create or recover a pool as soon as `agnes` is missing. The app and the sidecar find the pool by its name `agnes`, so the move keeps that name and nothing in `instance.yaml` changes:
+Only for a host whose pool is already on the boot disk. A host that had the disk attached before computers were turned on needs none of this. An operator does this on the host; a session never does. The pool keeps its name `agnes`, so nothing in `instance.yaml` changes.
 
-1. Attach a dedicated disk of 100 GiB or more to the host. On the GCE module (`infra/modules/customer-instance`, infra-v1.54.0 or later), set `computers_disk_gb` on the instance: the apply creates a pd-balanced disk and attaches it, without replacing the VM, as `/dev/disk/by-id/google-agnes-computers`, so step 3 takes `source=/dev/disk/by-id/google-agnes-computers`. The disk is `prevent_destroy`: lowering the size (a replacement) or setting it back to 0 fails the plan, because once the pool lives there it holds the only copy of every home volume. Grow it instead: the size change is an in-place resize, then the next tick grows a btrfs pool (on ZFS run `zpool online -e <pool> /dev/disk/by-id/google-agnes-computers`). To retire it, first move the pool off it with steps 2 to 4 below (export the home volumes, delete the machines, the home volumes and the pool after detaching it from the profiles, create it again elsewhere and import), then detach the disk (`gcloud compute instances detach-disk <vm> --disk <vm>-computers`), `terraform state rm` its resource, then set `computers_disk_gb` back to 0 in the same change and delete the disk in GCE.
-2. Hibernate every computer (`GET /api/admin/computers` shows none running) and export each home volume: `incus storage volume export agnes agnes-c-<id12>-home <file>`.
-3. Delete the machines (`incus delete agnes-c-<id12>`; their rows stay in the app) and the pool `agnes`, detaching it first from the profiles whose root disk names it, then create it again on the disk (`incus storage create agnes btrfs source=/dev/disk/by-id/google-agnes-computers`; only a btrfs pool is recovered after a VM replacement) and point those profiles back at it.
-4. Import each home volume: `incus storage volume import agnes <file> agnes-c-<id12>-home`. A computer's machine is recreated from the image at its next start, as after idle termination; its home comes back from the volume.
+Only the home folders move. Files elsewhere on a machine, such as packages installed on its root disk, are not kept.
+
+**No computer may start between steps 2 and 7**: it would get a new empty home. Do not reboot the host in that time, because the startup script puts the cron line back.
+
+1. Attach a dedicated disk of 100 GiB or more. On the GCE module (`infra/modules/customer-instance`, infra-v1.54.0 or later), set `computers_disk_gb`. The apply attaches it, without replacing the VM, as `/dev/disk/by-id/google-agnes-computers`.
+2. Pause the host script: save root's crontab (`crontab -l > <crontab-file>`) and remove its line that runs `agnes-auto-upgrade.sh` or `agnes-computers-tick.sh`. Wait for a run in progress to end (`flock /var/lock/agnes-auto-upgrade.lock true`), hibernate every computer (`GET /api/admin/computers` shows none running), then stop the sidecar: `docker stop agnes-computers-runner-1`.
+3. Export each home volume to a place with enough room, outside the pool and outside `/data`: `incus storage volume export agnes agnes-c-<id12>-home <file>`.
+4. Verify the exports before deleting anything. There must be one file for each volume in `incus storage volume list agnes type=custom`, and `tar -tf <file> > /dev/null` must read each file to its end without an error.
+5. Delete the machines (`incus delete agnes-c-<id12>`; their rows stay in the app), then the home volumes (`incus storage volume delete agnes agnes-c-<id12>-home`), because a pool that still holds volumes cannot be deleted. Remove the `root` device from the profiles `default` and `agnes-computer` (`incus profile device remove <profile> root`), then delete the pool: `incus storage delete agnes`.
+6. Create the pool on the disk and give both profiles their `root` device back: `incus storage create agnes btrfs source=/dev/disk/by-id/google-agnes-computers`, then `incus profile device add <profile> root disk path=/ pool=agnes`. Use btrfs: only a btrfs pool is recovered after a VM replacement.
+7. Import each home volume: `incus storage volume import agnes <file> agnes-c-<id12>-home`. Check that `incus storage volume list agnes type=custom` shows all of them.
+8. Turn the host script back on: `crontab <crontab-file>`. The next run starts the sidecar.
+9. Start a computer and check that its home has its files. Its machine is created again from the image. Keep the exports until you have checked the computers.
+
+The disk works like the data disk, but without daily snapshots. **Grow it only.** A larger `computers_disk_gb` grows the disk in place, and the next run of the host script grows a btrfs pool. A smaller value, or 0, makes Terraform delete the disk with every computer's home on it.
+
+### Retire the dedicated disk
+
+1. Follow steps 2 to 9 above, with one change: in step 6 create the pool on the boot disk, `incus storage create agnes btrfs size=24GiB`. It must have room for all the homes.
+2. Check that `incus storage show agnes` no longer names the disk.
+3. Set `computers_disk_gb` to 0 and apply. Terraform detaches and deletes the disk.
 
 ## Backups
 
