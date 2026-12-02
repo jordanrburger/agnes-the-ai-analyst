@@ -33,7 +33,7 @@ def _decode_row(row: Dict[str, Any]) -> Dict[str, Any]:
     """JSONB columns already decode to Python objects via psycopg — this
     only guards the (rare) case a driver returns them as text."""
     row.pop("type_undo", None)
-    for key in ("node_types", "edge_types", "document_sample", "dry_run_results", "questions"):
+    for key in ("node_types", "edge_types", "document_sample", "dry_run_results", "questions", "auto"):
         v = row.get(key)
         if isinstance(v, str):
             try:
@@ -251,6 +251,56 @@ class OntologyDraftsPgRepository:
                 .one()
             )
             return {**_decode_row(dict(updated)), **result}
+
+    def set_auto(self, draft_id: str, auto: dict) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("UPDATE ontology_drafts SET auto = CAST(:auto AS jsonb) WHERE id = :id"),
+                {"auto": json.dumps(auto), "id": draft_id},
+            )
+
+    def resolve_suggestion(self, draft_id: str, suggestion_id: str, accept: bool) -> dict | None:
+        with self._engine.begin() as conn:
+            row = (
+                conn.execute(sa.text("SELECT * FROM ontology_drafts WHERE id = :id FOR UPDATE"), {"id": draft_id})
+                .mappings()
+                .first()
+            )
+            if row is None:
+                return None
+            auto, nodes, edges = dict(row["auto"]), dict(row["node_types"]), dict(row["edge_types"])
+            pending = auto.get("suggestions") or []
+            found = next((item for item in pending if item["id"] == suggestion_id), None)
+            if found is None:
+                raise DraftTypeConflict("This suggestion has already been handled.")
+            auto["suggestions"] = [item for item in pending if item["id"] != suggestion_id]
+            changed = ""
+            if accept:
+                target = nodes if found["kind"] == "entity" else edges
+                if found["name"] in target:
+                    raise DraftTypeConflict("A type with this name is already in the draft.")
+                spec = found["spec"]
+                if found["kind"] == "relationship":
+                    absent = sorted({end for end in (spec.get("src"), spec.get("dst")) if end not in nodes})
+                    if absent:
+                        raise DraftTypeConflict(f"Add these entity types first: {', '.join(absent)}.")
+                target[found["name"]] = spec
+                changed = ", dry_run_results = '{}'::jsonb, saved_model_slug = NULL, updated_at = now()"
+            else:
+                auto["dismissed"] = [*(auto.get("dismissed") or []), found["name"]]
+            updated = (
+                conn.execute(
+                    sa.text(
+                        "UPDATE ontology_drafts SET node_types = CAST(:nodes AS jsonb), "
+                        "edge_types = CAST(:edges AS jsonb), auto = CAST(:auto AS jsonb)"
+                        f"{changed} WHERE id = :id RETURNING *"
+                    ),
+                    {"id": draft_id, "nodes": json.dumps(nodes), "edges": json.dumps(edges), "auto": json.dumps(auto)},
+                )
+                .mappings()
+                .one()
+            )
+            return _decode_row(dict(updated))
 
     def mark_saved(self, draft_id: str, *, saved_model_slug: str) -> None:
         """Record the semantic-model slug Save just created — a bookkeeping

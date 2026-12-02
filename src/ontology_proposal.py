@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import secrets
 import unicodedata
 from collections import defaultdict
 from collections.abc import Sequence
@@ -158,12 +159,63 @@ def pick_sample(rows: Sequence[dict[str, Any]], size: int) -> list[dict[str, Any
     return [row for round_ in rounds for row in round_ if row is not None][:size]
 
 
+def build_prompt(sources: Sequence[tuple[dict[str, str], str]]) -> str:
+    sentinel = secrets.token_hex(8)
+    documents = [fence(sentinel, f"File name: {reference['name']}\n\n{text}") for reference, text in sources]
+    return UNTRUSTED_NOTICE + "\n\n" + "\n\n".join(documents)
+
+
+def fence(sentinel: str, text: str) -> str:
+    return f"<<<UNTRUSTED_SOURCE_DATA {sentinel}>>>\n{text}\n<<<END_UNTRUSTED_SOURCE_DATA {sentinel}>>>"
+
+
+def additions_prompt(node_types: dict[str, Any], edge_types: dict[str, Any]) -> str:
+    return (
+        SYSTEM_PROMPT
+        + "\n\nThe ontology already has the types listed below. Return only types that are missing from it, "
+        "never a renamed or narrower copy of one of them. A relationship type may connect existing entity types. "
+        "Return empty lists when nothing is missing.\n"
+        f"Existing entity types: {', '.join(sorted(node_types)) or 'none'}\n"
+        f"Existing relationship types: {', '.join(sorted(edge_types)) or 'none'}"
+    )
+
+
+def new_suggestions(
+    result: dict[str, Any],
+    *,
+    sources: Sequence[tuple[dict[str, str], str]],
+    node_types: dict[str, Any],
+    edge_types: dict[str, Any],
+    auto: dict[str, Any],
+) -> list[dict[str, Any]]:
+    pending = auto.get("suggestions") or []
+    known = dict(node_types)
+    known.update({item["name"]: item["spec"] for item in pending if item["kind"] == "entity"})
+    refused = set(auto.get("dismissed") or []) | set(edge_types) | {item["name"] for item in pending}
+    found = proposal_to_ontology(result, fallback_name="", sources=sources, known=known)
+    fresh = [("entity", name, spec) for name, spec in found["node_types"].items()]
+    fresh += [("relationship", name, spec) for name, spec in found["edge_types"].items()]
+    return [
+        {"id": secrets.token_hex(6), "kind": kind, "name": name, "spec": spec}
+        for kind, name, spec in fresh
+        if name not in refused
+    ]
+
+
 def proposal_to_ontology(
-    result: dict[str, Any], *, fallback_name: str, sources: Sequence[tuple[dict[str, str], str]] = ()
+    result: dict[str, Any],
+    *,
+    fallback_name: str,
+    sources: Sequence[tuple[dict[str, str], str]] = (),
+    known: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     searchable = [(document, _flatten(text)) for document, text in sources]
     node_types: dict[str, Any] = {}
     taken: dict[str, str] = {}
+    for name, spec in (known or {}).items():
+        taken[name] = name
+        for synonym in (spec or {}).get("synonyms") or []:
+            taken[_slug(synonym)] = name
     for entity in result.get("entity_types") or []:
         if len(node_types) >= MAX_ENTITY_TYPES:
             break
@@ -202,9 +254,40 @@ def proposal_to_ontology(
             break
         name = _slug(relationship.get("name"))
         src, dst = _slug(relationship.get("from")), _slug(relationship.get("to"))
-        if name and name not in edge_types and name != "related_to" and src in node_types and dst in node_types:
+        ends = node_types.keys() | (known or {}).keys()
+        if name and name not in edge_types and name != "related_to" and src in ends and dst in ends:
             edge_types[name] = {"src": src, "dst": dst, "description": _clean(relationship.get("description"))}
             example = _verified_example(relationship.get("example"), searchable)
             if example:
                 edge_types[name][EXAMPLE_KEY] = example
     return {"name": _slug(result.get("name")) or fallback_name, "node_types": node_types, "edge_types": edge_types}
+
+
+def make_extractor(default_tier: str | None = None):
+    from app.instance_config import load_instance_config
+    from connectors.llm import create_routed_extractor
+
+    try:
+        instance_config = load_instance_config()
+    except (ValueError, FileNotFoundError):
+        instance_config = {}
+    ai_config = (instance_config or {}).get("ai")
+    return create_routed_extractor(
+        "semantic_layer", purpose="ontology_draft", default_tier=default_tier, ai_config=ai_config
+    )
+
+
+def call_model(extractor: Any, prompt: str, *, system: str, user_id: str | None, draft_id: str) -> dict[str, Any]:
+    from src.observability.llm_context import llm_context
+
+    with llm_context(workload="semantic_layer", purpose="ontology_draft", user_id=user_id, subject_id=draft_id):
+        result = extractor.extract_json(
+            prompt,
+            max_tokens=6000,
+            json_schema=PROPOSE_SCHEMA,
+            schema_name="ontology_proposal",
+            system=system,
+            timeout_s=90,
+            max_attempts=2,
+        )
+    return result or {}

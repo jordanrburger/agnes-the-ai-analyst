@@ -2591,6 +2591,12 @@ def _run_graph_record_reconcile(payload: dict) -> dict:
     return run_reconcile_job(payload)
 
 
+def _run_ontology_auto_proposal(payload: dict) -> dict:
+    from src.ontology_auto import run
+
+    return run(payload)
+
+
 def _run_session_topics_fit(payload: dict) -> dict:
     """``session-topics-fit`` — one whole-corpus KMeans fit over already-
     embedded facet rows, landing as a new active clustering run (design
@@ -4486,6 +4492,16 @@ def register_all_kinds() -> None:
         JobKind(
             name="collections-search-mirror",
             handler=_run_collections_search_mirror,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_HEARTBEAT_PROTECTED_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+
+    register_kind(
+        JobKind(
+            name="ontology-auto-proposal",
+            handler=_run_ontology_auto_proposal,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_HEARTBEAT_PROTECTED_LEASE_S,
             retry_in_seconds=None,

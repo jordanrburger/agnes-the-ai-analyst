@@ -173,6 +173,10 @@ _Avoid_: Global rule, policy
 The draft of Entity Types and Relationship Types the model writes into an empty ontology draft from a sample of Documents, each with an example Quote when one was found word for word in the sample. Nothing is live until an admin publishes the draft.
 _Avoid_: Suggestion, auto-ontology
 
+**Suggested Type**:
+An Entity Type or Relationship Type the model offers to an ontology draft that already has types, found in the organization's Documents. It waits until an admin adds it to the draft or dismisses it; a dismissed name is not offered again.
+_Avoid_: Suggestion (alone), Proposal (that fills an empty draft), candidate
+
 **Publish (ontology)**:
 Saving an ontology draft as the live Ontology. New and changed Documents use it; Documents already read change through a Re-read, except one Claim Extraction found nothing in, which the next normal pass reads again; the Ontology Map reads it at once.
 _Avoid_: Save to semantic layer, apply, activate

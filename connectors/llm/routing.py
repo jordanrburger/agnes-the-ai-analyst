@@ -47,6 +47,7 @@ CALL_SITE_DEFAULTS: dict[str, tuple[str | None, str | None]] = {
     "admin_ask/telemetry_ask": ("app.api.admin_usage:ask_legacy_model", None),
     "readiness": ("app.chat.readiness:probe_model", None),
     "builder/agent_avatar_role": ("app.agent_avatar_ai:avatar_role_model", None),
+    "semantic_layer/ontology_draft": (None, None),
 }
 UNROUTED_CALL_SITES: frozenset[str] = frozenset(
     {

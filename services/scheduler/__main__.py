@@ -1115,6 +1115,18 @@ def _agent_job_deliveries_schedule() -> "str | None":
     return "every 1m"
 
 
+def _ontology_auto_proposal_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no ontology-auto-proposal row")
+        return None
+    return "every 1h"
+
+
 def _graph_record_reconcile_schedule() -> "str | None":
     try:
         from src.repositories import use_pg
@@ -1701,6 +1713,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "agent-job-sweep": {
         "kind": "agent-job-sweep",
         "idempotency_key": "agent-job-sweep",
+    },
+    "ontology-auto-proposal": {
+        "kind": "ontology-auto-proposal",
+        "idempotency_key": "ontology-auto-proposal",
     },
     "graph-record-reconcile": {
         "kind": "graph-record-reconcile",
@@ -2825,6 +2841,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 "POST",
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["agent-job-sweep"],
+            )
+        )
+
+    ontology_sched = _ontology_auto_proposal_schedule()
+    if ontology_sched is not None:
+        jobs.append(
+            (
+                "ontology-auto-proposal",
+                ontology_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["ontology-auto-proposal"],
             )
         )
 

@@ -25,10 +25,11 @@ import {
   GRAPH_OFF_MESSAGE,
 } from '../../features/admin-ontology/status'
 import { useDraftWriter } from '../../features/admin-ontology/useDraftWriter'
-import { FactStrip, PanelStepsIndicator, StateView } from '../../patterns'
+import { FactStrip, Note, PanelStepsIndicator, StateView } from '../../patterns'
 import { AppLink } from '../../patterns/AppLink'
 import { FormPage, type FormPageSection } from '../../patterns/FormPage'
 import { useUrlSearchTerm } from '../../patterns/listState'
+import { pluralize } from '../../patterns/pluralize'
 import { useValidatedSearch } from '../../useValidatedSearch'
 
 const SUBTITLE =
@@ -204,6 +205,14 @@ function AdminOntologyRoute() {
       })}
       notes={(data) => (
         <>
+          {step !== 'review' && step !== 'publish' && !!data.draft.suggestions?.length && (
+            <Note
+              tone="neutral"
+              actions={[{ label: 'Review suggestions', onClick: () => goTo('review') }]}
+            >
+              {pluralize(data.draft.suggestions.length, 'suggested type')} found in your documents.
+            </Note>
+          )}
           {data.typeMap && data.typeMap.types.length > 0 && (
             <FactStrip
               label="What this ontology has extracted"

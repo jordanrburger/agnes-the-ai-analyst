@@ -1,6 +1,7 @@
 import { Button, Checkbox, FormGroup, Label, Textarea, TextInput } from '@keboola/design'
 import { useId, useState } from 'react'
 import { humanError } from '../../api/errorMessages'
+import { ApiError } from '../../api/errors'
 import {
   ChoiceList,
   ConfirmAction,
@@ -14,7 +15,7 @@ import type { FormPageSection } from '../../patterns/FormPage'
 import { pluralize } from '../../patterns/pluralize'
 import { matchesAllTerms, QUICK_FILTER_THRESHOLD } from '../../patterns/quickFilter'
 import { toast } from '../../patterns/toast'
-import { edgeTypes, nodeTypes, type Draft, type DraftUpdate } from './api'
+import { edgeTypes, nodeTypes, type Draft, type DraftUpdate, type Suggestion } from './api'
 import type { StepDeps } from './deps'
 import {
   ACCEPTED_KEY,
@@ -417,6 +418,105 @@ function AddTypes({ deps, onAdded }: { deps: StepDeps; onAdded: () => void }) {
   )
 }
 
+function suggestionText(suggestion: Suggestion): string {
+  const spec = suggestion.spec as Record<string, unknown>
+  const example = exampleOf(spec)
+  return [
+    typeDescription(spec),
+    suggestion.kind === 'relationship'
+      ? `Connects ${String(spec.src || '?')} → ${String(spec.dst || '?')}.`
+      : synonymsOf(spec).length
+        ? `Also called ${synonymsOf(spec).join(', ')}.`
+        : '',
+    example ? `“${example.quote}” (${example.document})` : '',
+  ]
+    .filter(Boolean)
+    .join(' ')
+}
+
+function SuggestionList({ deps }: { deps: StepDeps }) {
+  const [busy, setBusy] = useState<string | null>(null)
+  const [dismissing, setDismissing] = useState<Suggestion | null>(null)
+  const decide = async (suggestion: Suggestion, accept: boolean) => {
+    setBusy(suggestion.id)
+    const send = accept ? deps.client.acceptSuggestion : deps.client.dismissSuggestion
+    try {
+      await deps.adopt(await send(deps.draft.id, suggestion.id))
+      toast(accept ? `Added ${suggestion.name}` : `Dismissed ${suggestion.name}`, 'success')
+    } catch (failure) {
+      toast(humanError(failure), 'error')
+      if (failure instanceof ApiError && failure.status === 409) {
+        await deps.adopt(await deps.client.getDraft(deps.draft.id))
+      }
+    }
+    setBusy(null)
+    setDismissing(null)
+  }
+  const list = (
+    <TextRows
+      label="Suggested types"
+      rows={(deps.draft.suggestions ?? []).map((suggestion) => ({
+        key: suggestion.id,
+        title: `${suggestion.name} · ${KIND_WORD[suggestion.kind]}`,
+        body: suggestionText(suggestion),
+        action: (
+          <div className="tw:flex tw:gap-2">
+            <Button
+              type="button"
+              variant="secondary"
+              aria-label={`Dismiss ${suggestion.name}`}
+              disabled={busy !== null}
+              disabledReason={busy !== null ? 'Saving your last choice' : undefined}
+              onClick={() => setDismissing(suggestion)}
+            >
+              Dismiss
+            </Button>
+            <Button
+              type="button"
+              variant="secondary"
+              aria-label={`Add ${suggestion.name}`}
+              disabled={busy !== null}
+              disabledReason={busy !== null ? 'Saving your last choice' : undefined}
+              onClick={() => void decide(suggestion, true)}
+            >
+              Add
+            </Button>
+          </div>
+        ),
+      }))}
+    />
+  )
+  return (
+    <>
+      {list}
+      {dismissing && (
+        <ConfirmAction
+          open
+          title={`Dismiss ${dismissing.name}`}
+          body={`${dismissing.name} is removed from this list and its name is not suggested again. You can still add a type with this name by hand.`}
+          confirmLabel="Dismiss"
+          busy={busy !== null}
+          onCancel={() => setDismissing(null)}
+          onConfirm={() => void decide(dismissing, false)}
+        />
+      )}
+    </>
+  )
+}
+
+function suggestionSections(deps: StepDeps): FormPageSection[] {
+  if (!deps.draft.suggestions?.length) return []
+  return [
+    {
+      id: 'review-suggestions',
+      title: 'Suggested types',
+      description:
+        'Types the ontology does not have yet, found in your documents. Add the ones you want and edit them below. A dismissed type is not suggested again.',
+      body: () => <SuggestionList deps={deps} />,
+    },
+  ]
+}
+
 export function unreviewedCount(draft: Draft): number {
   return [...Object.values(nodeTypes(draft)), ...Object.values(edgeTypes(draft))].filter(
     (spec) => !isAccepted(spec ?? {}),
@@ -445,6 +545,7 @@ export function reviewSections(deps: StepDeps, search: TypeSearch): FormPageSect
   const shownRelationships = relationships.filter(matches)
   const nothingFound = total > 0 && shownEntities.length + shownRelationships.length === 0
   return [
+    ...suggestionSections(deps),
     {
       id: 'review-types',
       title: '4. Review: keep only what your questions need',

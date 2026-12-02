@@ -1,5 +1,5 @@
 import type { ApiClient } from '../../api/client'
-import { ApiError, unwrap } from '../../api/errors'
+import { unwrap } from '../../api/errors'
 import type { components } from '../../api/schema'
 import { formatUsd } from '../../patterns/numberFormat'
 import { publishable } from './model'
@@ -12,6 +12,7 @@ export type TypeMap = components['schemas']['GraphTypeMapOut']
 export type TypeDefs = Record<string, Record<string, unknown>>
 export type Impact = components['schemas']['OntologyImpactOut']
 export type CostEstimate = components['schemas']['OntologyCostOut']
+export type Suggestion = components['schemas']['OntologySuggestionOut']
 
 export interface StoredDryRun extends DryRun {
   collection_id: string
@@ -94,6 +95,22 @@ export function storedDryRun(draft: Draft): StoredDryRun | null {
   }
 }
 
+function hasTypes(draft: Draft): boolean {
+  return Object.keys(nodeTypes(draft)).length + Object.keys(edgeTypes(draft)).length > 0
+}
+
+export function pickDraft(drafts: Draft[], stored: string | null): Draft | null {
+  const mine = drafts.find((draft) => draft.id === stored)
+  if (mine && (hasTypes(mine) || mine.document_sample?.length || mine.questions?.length))
+    return mine
+  const waiting = drafts.find((draft) => draft.suggestions?.length)
+  if (waiting) return waiting
+  const filled = drafts
+    .filter(hasTypes)
+    .sort((a, b) => (b.updated_at ?? '').localeCompare(a.updated_at ?? ''))
+  return filled[0] ?? mine ?? drafts[0] ?? null
+}
+
 export function ontologyApi(api: ApiClient) {
   const draftPath = (draftId: string) => ({ params: { path: { draft_id: draftId } } })
 
@@ -101,13 +118,11 @@ export function ontologyApi(api: ApiClient) {
     unwrap(api.GET('/api/admin/ontology/drafts/{draft_id}', draftPath(id)))
 
   const loadDraft = async (): Promise<Draft> => {
-    const stored = storedDraftId()
-    if (stored) {
-      try {
-        return await getDraft(stored)
-      } catch (error) {
-        if (!(error instanceof ApiError) || error.status !== 404) throw error
-      }
+    const drafts = await unwrap(api.GET('/api/admin/ontology/drafts'))
+    const chosen = pickDraft(drafts, storedDraftId())
+    if (chosen) {
+      storeDraftId(chosen.id)
+      return chosen
     }
     const created = await unwrap(
       api.POST('/api/admin/ontology/drafts', { body: { name: 'Untitled ontology' } }),
@@ -136,6 +151,18 @@ export function ontologyApi(api: ApiClient) {
         api.POST('/api/admin/ontology/drafts/{draft_id}/import', {
           ...draftPath(draftId),
           body: { text },
+        }),
+      ),
+    acceptSuggestion: (draftId: string, suggestionId: string) =>
+      unwrap(
+        api.POST('/api/admin/ontology/drafts/{draft_id}/suggestions/{suggestion_id}/accept', {
+          params: { path: { draft_id: draftId, suggestion_id: suggestionId } },
+        }),
+      ),
+    dismissSuggestion: (draftId: string, suggestionId: string) =>
+      unwrap(
+        api.POST('/api/admin/ontology/drafts/{draft_id}/suggestions/{suggestion_id}/dismiss', {
+          params: { path: { draft_id: draftId, suggestion_id: suggestionId } },
         }),
       ),
     save: (draftId: string) =>
