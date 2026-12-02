@@ -214,11 +214,10 @@ def test_batches_of_40():
     assert len(result.assigned) == 85
 
 
-def test_invalid_slug_comes_from_the_title_and_an_omitted_item_waits_for_the_next_run():
+def test_an_item_with_an_invalid_slug_or_left_out_waits_for_the_next_run():
     fake = FakeExtractor(_answer([_row("a", "Bad Area!", "revenue"), _row("zzz", "finance", "x")]))
     result = assign_items([_item("a"), _item("b")], existing={}, structure=[], structure_requests=[], extractor=fake)
-    assert result.assigned["a"][1] == "revenue" and result.assigned["a"][0] != "other"
-    assert "b" not in result.assigned and "zzz" not in result.assigned
+    assert result.assigned == {}
     assert result.failed
 
 
