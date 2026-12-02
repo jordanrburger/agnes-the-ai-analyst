@@ -290,9 +290,9 @@ def _verdict_key(arguments: dict[str, Any], schema: Any, ignored: list[list[Any]
 
 
 def _lasting(verdict: Verdict | None) -> bool:
-    from src.schema_evaluation import WALL_CLOCK_TIMEOUT
+    from src.schema_evaluation import wall_clock_timeout
 
-    return verdict is not None and not (verdict.kind == "unevaluable" and verdict.message == WALL_CLOCK_TIMEOUT)
+    return verdict is not None and not (verdict.kind == "unevaluable" and verdict.message == wall_clock_timeout())
 
 
 def _release_in_flight(key: str, lock: threading.Lock) -> None:

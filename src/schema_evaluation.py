@@ -65,7 +65,10 @@ EVALUATION_WALL_CLOCK_S = 30
 
 _EVALUATOR_MODULE = "src._schema_eval_worker"
 
-WALL_CLOCK_TIMEOUT = f"it did not finish within {EVALUATION_WALL_CLOCK_S} seconds"
+
+def wall_clock_timeout() -> str:
+    return f"it did not finish within {EVALUATION_WALL_CLOCK_S} seconds"
+
 
 #: How many schemas the async callers evaluate at once, one child each: two, the CPUs the app
 #: container is given, and the memory a runaway may take is capped per child
@@ -156,7 +159,7 @@ def evaluate(instance: Any, schema: Any, ignored_paths: Any = ()) -> Verdict:
         except SubprocessJobError as exc:
             if exc.exit_code is None:  # the runner's only exit_code=None failure is the wall-clock timeout
                 logger.warning("schema evaluation outlasted %ss of wall clock and was killed", EVALUATION_WALL_CLOCK_S)
-                return Verdict("unevaluable", WALL_CLOCK_TIMEOUT)
+                return Verdict("unevaluable", wall_clock_timeout())
             if exc.exit_code == -signal.SIGXCPU:  # the kernel stopped it at its CPU limit: the evaluation itself
                 logger.warning("schema evaluation used its %s CPU seconds and was stopped", EVALUATION_CPU_S)
                 return Verdict("unevaluable", f"it did not finish within {EVALUATION_CPU_S} seconds of CPU time")
