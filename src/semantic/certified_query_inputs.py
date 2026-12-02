@@ -354,6 +354,27 @@ class InputSkippingCatalog:
         return getattr(self._catalog, name)
 
 
+def schema_checks(query: dict[str, Any], specs: list[ParamSpec], values: dict[str, Any]) -> list[tuple[Any, Any, Any]]:
+    from src import refresh_auth_cache
+    from src.artifacts.mcp_fetch import passthrough_tool
+    from src.artifacts.mcp_fetch_admission import first_page_arguments
+    from src.repositories import mcp_sources_repo
+
+    checks = []
+    for spec in normalize_inputs(query.get("inputs")):
+        try:
+            fetch = replace(spec, arguments=bound_arguments(spec.arguments, values))
+            tool = passthrough_tool(refresh_auth_cache.mcp_source_by_name(mcp_sources_repo(), fetch.source), fetch.tool)
+            schema = (tool or {}).get("input_schema")
+            if not isinstance(schema, (dict, bool)):
+                continue
+            arguments, unbound = admission_arguments(fetch.arguments, specs)
+            checks.append((first_page_arguments(replace(fetch, arguments=arguments)), schema, unbound))
+        except Exception:  # noqa: BLE001
+            continue
+    return checks
+
+
 def admit_run(query: dict[str, Any], specs: list[ParamSpec], values: dict[str, Any], caller: Any) -> None:
     for spec in normalize_inputs(query.get("inputs")):
         _admit(replace(spec, arguments=bound_arguments(spec.arguments, values)), specs, caller)

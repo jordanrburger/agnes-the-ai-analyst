@@ -352,3 +352,78 @@ def test_the_owner_only_chat_pin_exemption_never_covers_a_version_with_fetches(m
     over = {"schema": 1, "queries": [{"name": "value", "sql": sql, "max_rows": 1, "over": "fetches"}]}
     stored["over"] = json.dumps(over).encode()
     assert not owner_only_data._version_runs_only_the_pinned_query({"queries_key": "over"}, key)
+
+
+def _counted_child(monkeypatch):
+    from src import schema_evaluation
+
+    calls = []
+
+    def child(*args, **kwargs):
+        calls.append(1)
+        return {"verdict": "ok", "message": ""}
+
+    monkeypatch.setattr(schema_evaluation, "run_subprocess_job", child)
+    return calls
+
+
+def test_a_schema_check_is_reused_for_a_day_and_redone_when_the_schema_changes(monkeypatch):
+    from cachetools import TTLCache
+
+    now = [0.0]
+    monkeypatch.setattr(
+        admission,
+        "_verdicts",
+        TTLCache(maxsize=admission.VERDICT_CACHE_SIZE, ttl=admission.VERDICT_TTL_S, timer=lambda: now[0]),
+    )
+    calls = _counted_child(monkeypatch)
+
+    assert _admit().schema_checked
+    now[0] = 23 * 3600
+    assert _admit().schema_checked
+    assert len(calls) == 1
+
+    assert _admit(tool={**TOOL, "input_schema": {**SCHEMA, "title": "changed"}}).schema_checked
+    assert len(calls) == 2
+
+    now[0] = 25 * 3600
+    assert _admit().schema_checked
+    assert len(calls) == 3
+
+
+def test_a_requests_missing_schema_checks_run_together_on_the_bounded_pool(monkeypatch):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    from src import schema_evaluation
+    from tests._wait import wait_until
+
+    lock = threading.Lock()
+    release = threading.Event()
+    running = peak = 0
+
+    def child(*args, **kwargs):
+        nonlocal running, peak
+        with lock:
+            running += 1
+            peak = max(peak, running)
+        release.wait(10)
+        with lock:
+            running -= 1
+        return {"verdict": "ok", "message": ""}
+
+    monkeypatch.setattr(schema_evaluation, "run_subprocess_job", child)
+    workers = schema_evaluation._EVALUATION_WORKERS
+    checks = [({"q": "x"}, {**SCHEMA, "title": f"schema {n}"}, ()) for n in range(workers + 3)]
+    with ThreadPoolExecutor(max_workers=1) as caller:
+        done = caller.submit(admission.prefetch_verdicts, checks)
+        try:
+            wait_until(lambda: running == workers)
+        finally:
+            release.set()
+        assert done.result(timeout=10) == len(checks)
+    assert peak == workers
+    calls = _counted_child(monkeypatch)
+    for arguments, schema, ignored in checks:
+        assert admission._verdict(arguments, schema, ignored).kind == "ok"
+    assert calls == []

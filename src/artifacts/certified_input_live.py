@@ -269,6 +269,22 @@ def with_rows(live: Any, artifact: dict, viewer: Any, name: str, entry: dict) ->
     return {**{k: v for k, v in entry.items() if k != ROWS_OF}, "rows": rows}
 
 
+def prefetch_schema_checks(queries: list[Any]) -> None:
+    from src.artifacts.mcp_fetch_admission import prefetch_verdicts
+
+    checks = []
+    for query in queries:
+        try:
+            state = certified_entries.current(query)
+            if state.lapse is not None or state.definition is None or state.values is None:
+                continue
+            checks.extend(query_inputs.schema_checks(state.definition, state.specs, state.values))
+        except Exception:  # noqa: BLE001
+            log.warning("artifacts: could not list the schema checks of certified query %s", query.name, exc_info=True)
+    if len(checks) > 1:
+        prefetch_verdicts(checks)
+
+
 def refused_entry(query: Any, viewer: Any) -> dict | None:
     held = certified_entries.hold(query, None, mode="viewer")
     failure = _lapse_failure(held) if held is not None else scoped_gate(query, certified_entries.current(query), viewer)
