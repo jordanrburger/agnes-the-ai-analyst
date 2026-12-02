@@ -1059,6 +1059,29 @@ describe('chat stream: close codes', () => {
     },
   )
 
+  it.each([
+    ['after', ['provider_not_configured', 'session_awaiting_import']],
+    ['before', ['session_awaiting_import', 'provider_not_configured']],
+  ])(
+    'does not lock the conversation when "awaiting import" comes %s a missing chat engine',
+    async (_order, kinds) => {
+      const t = await connected()
+      await t.stream.send('m1', 'Why did revenue drop?')
+      kinds.forEach((kind, index) =>
+        t.serve({
+          type: 'error',
+          kind,
+          message: 'Cannot continue.',
+          persisted: true,
+          seq: index + 1,
+        }),
+      )
+      t.drop(CLOSE.refused, 'session_awaiting_import')
+      expect(t.phase()).not.toBe('readOnly')
+      expect(t.deps.onReadOnly).not.toHaveBeenCalled()
+    },
+  )
+
   it('stays closed after a normal close (1000)', async () => {
     const t = await connected()
     t.drop(CLOSE.normal)

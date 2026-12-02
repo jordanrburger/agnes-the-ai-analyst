@@ -17,6 +17,8 @@ _PATCH_TARGETS = ("*** Add File: ", "*** Update File: ", "*** Move to: ")
 QUALITY_SCRIPT = os.path.join("scripts", "post-edit-quality.sh")
 PR_NEXT_STEP_SCRIPT = os.path.join("scripts", "dev", "pr_next_step.py")
 PR_NEXT_STEP_TIMEOUT_SECONDS = 55
+PRE_PUSH_GATE_SCRIPT = os.path.join("scripts", "dev", "pre_pr_guards.py")
+GATE_REFUSED = 2
 PR_COMMAND_PATTERN = r"\b(?:git\s+push|gh\s+pr\s+(?:create|ready|merge))\b"
 VENV_PYTHON = os.path.join(".venv", "bin", "python")
 RULES_DIR = os.path.join(".claude", "rules")
@@ -168,6 +170,26 @@ def pr_next_step_output(payload: dict, root: str) -> str:
     return json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": message}}) + "\n"
 
 
+def pre_push_gate(payload: dict, root: str) -> str:
+    script = os.path.join(root, PRE_PUSH_GATE_SCRIPT)
+    if not os.path.isfile(script):
+        return ""
+    try:
+        result = subprocess.run(
+            [_python_for(root), script], input=json.dumps(payload), capture_output=True, text=True, check=False
+        )
+    except OSError:
+        return ""
+    message = result.stderr.strip()
+    if result.returncode == GATE_REFUSED:
+        output = {"permissionDecision": "deny", "permissionDecisionReason": message}
+    elif message:
+        output = {"additionalContext": message}
+    else:
+        return ""
+    return json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", **output}}) + "\n"
+
+
 def parse_rule(text: str) -> tuple[list[str], str]:
     if not text.startswith("---\n"):
         return [], text
@@ -271,6 +293,9 @@ def main(argv: list[str]) -> int:
         elif message:
             sys.stderr.write(message + "\n")
         return code
+    if payload.get("tool_name") == "Bash":
+        sys.stdout.write(pre_push_gate(payload, root))
+        return 0
     denied = ui_gate(root, "codex-pre-edit", payload)
     if denied:
         sys.stdout.write(denied)
